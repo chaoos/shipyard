@@ -100,6 +100,17 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .mem { font-variant-numeric: tabular-nums; }
 .bt { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: var(--info-bg); color: var(--info); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .bt.change { background: var(--warn-bg); color: var(--warn); }
+.wn { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: var(--warn-bg); color: var(--warn); white-space: nowrap; }
+.wn.err { background: var(--err-bg); color: var(--err); }
+.wn.zero { background: var(--ok-bg); color: var(--ok); }
+.diag { font-size: 12.5px; }
+.diag .flags { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
+.diag .flags a { padding: 1px 8px; border-radius: 999px; background: var(--code); color: var(--fg); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
+.diag .flags a.on { background: var(--accent); color: var(--accent-fg); }
+.diag table td { padding: 3px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.diag .loc { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; color: var(--muted); word-break: break-all; }
+.diag .msg { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+.diag tr.error .msg { color: var(--err); }
 .btrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
 .btrow select, .btrow input[type=text] { width: auto; padding: 3px 6px; font-size: 12.5px; }
 .btrow input[type=text] { width: 150px; }
@@ -239,6 +250,18 @@ function btChip(bt, built) {
     return `<span class="bt change" title="built as ${esc(bt.built || '(none)')}; the next build configures as ${esc(bt.next || '(none)')}">${esc(bt.built || '–')} → ${esc(bt.next || '–')}</span>`;
   return `<span class="bt" title="CMAKE_BUILD_TYPE">${esc(bt.built || bt.next)}</span>`;
 }
+// compiler warnings and errors of a build: distinct ones (same file, line and message), new since the previous
+// successful build; while it runs, the warning and error lines so far
+function warnChip(b, zero) {
+  if (!b) return '';
+  const live = b.progress && b.progress.counts;
+  if (live) return (live.errors ? `<span class="wn err" title="error lines so far">✖ ${live.errors}</span> ` : '')
+    + (live.warnings ? `<span class="wn" title="warning lines so far">⚠ ${live.warnings}</span>` : '');
+  if (b.warnings == null) return '';
+  const e = b.errors ? `<span class="wn err" title="${b.errors} distinct compiler errors">✖ ${b.errors}</span> ` : '';
+  if (!b.warnings) return e + (zero && !b.errors ? '<span class="wn zero" title="no compiler warnings">⚠ 0</span>' : '');
+  return e + `<span class="wn" title="${b.warnings} distinct compiler warnings (${b.warnings_total} warning lines)${b.warnings_new ? `, ${b.warnings_new} new since the previous successful build` : ''}${b.cmake_warnings ? `; ${b.cmake_warnings} CMake warnings` : ''}">⚠ ${b.warnings}${b.warnings_new ? ` · ${b.warnings_new} new` : ''}</span>`;
+}
 function progText(p) {
   if (!p) return '';
   if (p.phase === 'configure') return 'configuring';
@@ -295,10 +318,10 @@ function renderMatrix() {
       h += `<td class="cell${issel ? ' sel' : ''}" data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}">
         <div class="row">${badge(c.state)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
           <span style="margin-left:auto"><button class="small" data-build title="Build (and what it needs, if stale)">Build</button></span></div>
-        ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}</div>` : ''}
-        ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
+        ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
+        ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
         ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
-        ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">build ${c.last.id}: ${esc(c.last.error || c.last.state)}</div>` : ''}
+        ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">build ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
         ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
         ${c.missing && c.missing.length ? `<div class="cellerr" title="requires_env: the environment there does not set them">not set: ${c.missing.map(esc).join(', ')}</div>` : ''}</td>`;
     }
@@ -315,7 +338,7 @@ function renderRecent() {
   $('#recent').innerHTML = '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
     state.builds.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
       <td>${b.id}</td><td>${badge(b.state)}</td><td>${esc(b.code)}@${esc(b.machine)}${b.variant !== 'default' ? ':' + esc(b.variant) : ''}</td>
-      <td class="mono">${shaText(b)}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
+      <td class="mono">${shaText(b)} ${warnChip(b)}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
       <td class="meta">${esc(b.error || '')}</td></tr>`).join('') || '<tr><td class="meta">No builds yet.</td></tr>';
 }
 
@@ -442,6 +465,8 @@ function renderDetail() {
       + (d.error && !rec ? `<div class="banner err">${esc(d.error)}</div>` : '')
       + (tab === 'configure' && !text && !(d.error && !rec) ? '<p class="meta">No configure step (a code without one, e.g. plain make, builds right away).</p>' : `<pre>${esc(text || '')}</pre>`);
     if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
+  } else if (tab === 'warn') {
+    body = b ? diagView(b) : '<p class="meta">Never built.</p>';
   } else if (tab === 'next') {
     body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p><pre>${esc(d.preview.env_sh)}</pre>${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Reconfigure)</p><pre>${esc(d.preview.configure_sh)}</pre>` : ''}<p class="meta">build.sh</p><pre>${esc(d.preview.build_sh)}</pre>`;
   } else if (tab === 'fp') {
@@ -467,7 +492,7 @@ function renderDetail() {
         ${active.length ? `<button data-do="cancel">Cancel ${active.length > 1 ? 'all' : ''}</button>` : ''}
         <button data-do="close">✕</button></span></div>
     ${c && c.local && !c.local.error ? `<div class="meta">local clone: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
-    ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
+    ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${warnChip(b, true) ? ' · ' + warnChip(b, true) : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
     ${btRow(c)}
     ${b && b.state === 'running' && b.progress ? `<div class="prog">${progBar(b.progress)}<div class="row"><b style="color:var(--run);font-size:13px">${esc(progText(b.progress))}</b>
@@ -475,7 +500,7 @@ function renderDetail() {
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
     ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
     <div class="cols"><div>
-      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
+      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['warn', 'Warnings' + (b && b.warnings != null ? ` (${b.warnings + (b.errors || 0)})` : '')], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
         ${tab === 'log' && b ? `<label class="autoscroll" title="Keep the newest lines in view; off: scroll freely"><input type="checkbox" id="autoscroll" ${autoScroll ? 'checked' : ''}>autoscroll</label>` : ''}</div>
       ${body}</div>
       <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
@@ -486,6 +511,35 @@ function renderDetail() {
   shownPane = tab === 'log' ? pane : null;
   if (tab === 'log' && b) pollLog();
 }
+
+// the Warnings tab: errors first, then warnings (new ones first), filtered by flag
+let diagData = null, diagFor = null, diagFlag = null;
+function diagView(b) {
+  if (ACTIVE.includes(b.state)) return '<p class="meta">Counted when the build has ended (the badge shows the warning and error lines so far).</p>';
+  if (diagFor !== b.id) {
+    diagFor = b.id; diagData = null; diagFlag = null;
+    api(`/api/build/${b.id}/diagnostics`).then(d => { if (diagFor === b.id) { diagData = d; renderDetail(); } }).catch(e => toast(e.message));
+    return '<p class="meta">Loading…</p>';
+  }
+  if (!diagData) return '<p class="meta">Loading…</p>';
+  const d = diagData;
+  if (!d.items.length) return `<p class="meta">No compiler warnings or errors in this build's log${d.cmake_warnings ? ` (${d.cmake_warnings} CMake warnings in its configure step)` : ''}.</p>`;
+  const flags = {};
+  for (const x of d.items) if (x.kind === 'warning') flags[x.flag || '(no flag)'] = (flags[x.flag || '(no flag)'] || 0) + 1;
+  const items = d.items.filter(x => !diagFlag || (diagFlag === 'error' ? x.kind === 'error' : diagFlag === 'new' ? x.new : (x.flag || '(no flag)') === diagFlag && x.kind === 'warning'))
+    .sort((a, c) => (a.kind !== 'error') - (c.kind !== 'error') || !!c.new - !!a.new || (a.file < c.file ? -1 : a.file > c.file) || (a.line || 0) - (c.line || 0));
+  const chip = (k, label, n) => `<a data-dflag="${esc(k)}" class="${diagFlag === k ? 'on' : ''}">${esc(label)} ${n}</a>`;
+  return `<div class="diag"><div class="meta">${d.warnings} distinct warnings (${d.warnings_total} warning lines)${d.warnings_new ? `, ${d.warnings_new} new since the previous successful build` : ''}, ${d.errors} errors${d.cmake_warnings ? `; ${d.cmake_warnings} CMake warnings` : ''}</div>
+    <div class="flags">${diagFlag ? '<a data-dflag="">all</a>' : ''}${d.errors ? chip('error', 'errors', d.errors) : ''}${d.warnings_new ? chip('new', 'new', d.warnings_new) : ''}
+      ${Object.entries(flags).sort((a, c) => c[1] - a[1]).map(([f, n]) => chip(f, f, n)).join('')}</div>
+    <table>${items.slice(0, 500).map(x => `<tr class="${x.kind}"><td>${x.kind === 'error' ? '<span class="wn err">error</span>' : x.new ? '<span class="wn">new</span>' : ''}</td>
+      <td><div class="loc">${esc(x.file)}${x.line ? ':' + x.line : ''}${x.col ? ':' + x.col : ''}${x.n > 1 ? ` · ×${x.n}` : ''}${x.phase === 'configure' ? ' · configure step' : ''}</div><div class="msg">${esc(x.msg)}</div></td></tr>`).join('')}</table>
+    ${items.length > 500 ? `<p class="meta">… and ${items.length - 500} more (shipyard.py warnings ${b.id})</p>` : ''}</div>`;
+}
+document.addEventListener('click', ev => {
+  const f = ev.target.closest('[data-dflag]');
+  if (f) { diagFlag = f.dataset.dflag || null; renderDetail(); }
+});
 
 // changing the build type: the project's own types (its CMakeLists), cmake's, or any other; for all
 // machines, only this one, or the variant (where it is set now, by default)
@@ -516,7 +570,8 @@ function btRow(c) {
       <option value="machine" ${btInfo.scope === 'machine' ? 'selected' : ''}>only on ${esc(sel.machine)}</option>
       ${btInfo.variants ? `<option value="variant" ${btInfo.scope === 'variant' ? 'selected' : ''}>for the variant ${esc(sel.variant)}</option>` : ''}</select>
     <button class="small" data-do="set-bt">Set</button>
-    ${bt.unused ? `<span class="cellerr">build_type ${esc(bt.set)} is set, but the configure step does not pass it: use <code>{cmake_build_type}</code> or <code>-DCMAKE_BUILD_TYPE={build_type}</code> in it</span>` : ''}</div>`;
+    ${bt.unused ? `<span class="cellerr">build_type ${esc(bt.set)} is set, but the configure command passes -DCMAKE_BUILD_TYPE=${esc(bt.next)} itself: use <code>{cmake_build_type}</code> or <code>{build_type}</code> there</span>`
+      : bt.injected ? '<span class="meta" title="the configure command names no build type: configure.sh adds -DCMAKE_BUILD_TYPE to every cmake call that configures">(passed to cmake by shipyard)</span>' : ''}</div>`;
 }
 document.addEventListener('change', ev => {
   if (ev.target.id === 'bt-sel') { const c = $('#bt-custom'); c.hidden = ev.target.value !== '__custom'; if (!c.hidden) c.focus(); }
