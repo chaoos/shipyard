@@ -1204,6 +1204,10 @@ set +e
 bash -l "$d/fingerprint.sh" "$d/env.sh" > "$d/fingerprint" 2> /dev/null < /dev/null
 echo "[shipyard] modules: $(grep -m1 '^modules' "$d/fingerprint" | cut -c9- | grep . || echo '(no module command)')"
 echo "[shipyard] build directory: {v['build']}"
+# Colored output although it goes to a file (the page shows the colors; env.sh may switch it off again):
+# ninja, make and cmake (CLICOLOR_FORCE), compiler diagnostics in cmake projects (CMAKE_COLOR_DIAGNOSTICS,
+# cmake 3.24+, set when configuring), and other tools (FORCE_COLOR).
+export CLICOLOR_FORCE=1 CMAKE_COLOR_DIAGNOSTICS=ON FORCE_COLOR=1
 {self.configure_step(build, r, reconfigure)}echo build > "$d/phase"
 echo "[shipyard] build"
 exec bash -l "$d/build.sh" < /dev/null
