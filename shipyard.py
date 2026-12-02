@@ -97,7 +97,11 @@ COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none
            # diagnostics in its log (scan_diagnostics), once it ended: counts, and the distinct ones (JSON)
            ("builds", "warnings", "INTEGER"), ("builds", "warnings_total", "INTEGER"), ("builds", "warnings_new", "INTEGER"),
            ("builds", "errors", "INTEGER"), ("builds", "cmake_warnings", "INTEGER"), ("builds", "diagnostics", "TEXT"),
-           ("builds", "live_counts", "TEXT")]  # JSON, while it runs: warning and error lines so far
+           ("builds", "live_counts", "TEXT"),  # JSON, while it runs: warning and error lines so far
+           ("builds", "kind", "TEXT"),  # build (also NULL), or test: a test run of the build tests_of (nothing rebuilt)
+           ("builds", "tests_of", "INTEGER"), ("builds", "run_tests", "INTEGER"),  # (run_tests: a build that tests too)
+           ("builds", "tests", "TEXT"),  # JSON: the result of its test step (parse_tests)
+           ("builds", "install_sh", "TEXT"), ("builds", "test_sh", "TEXT")]
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last
 
 FINGERPRINT = r"""
@@ -125,7 +129,8 @@ def fingerprint_sh(requires=()) -> str:
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;:?]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[()][A-Za-z0-9]")
 # on the machine: the last line of a log that says where the build is (a phase or a progress line)
-PROGRESS_GREP = r"grep -aE '\[shipyard\] (configure \(|build$)|\[ *[0-9]{1,3}%\]|\[[0-9]+/[0-9]+\]'"
+PROGRESS_GREP = r"grep -aE '\[shipyard\] (configure \(|build$|install$|test$)|\[ *[0-9]{1,3}%\]|\[[0-9]+/[0-9]+\]| [0-9]+/[0-9]+ Test +#'"
+CTEST_RE = re.compile(r"^\s*(\d+)/(\d+) Test\s+#\d+:\s*(\S+)")  # ctest: "12/42 Test #12: name ....   Passed"
 PROGRESS_RE = re.compile(r"\[\s*(\d{1,3})%\]|\[(\d+)/(\d+)\]")  # cmake (makefiles): [ 48%]; ninja: [123/456]
 STAMP_RE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
 
@@ -138,8 +143,12 @@ def parse_progress(tail: str) -> dict | None:
     l = lines[k]
     if l.startswith("[shipyard] configure ("):
       return {"phase": "configure"}
-    if l.startswith("[shipyard] build"):
-      return {"phase": "build"}  # (no progress line since)
+    if l in ("[shipyard] build", "[shipyard] install", "[shipyard] test"):
+      return {"phase": l.split()[1]}  # (no progress line since)
+    t = CTEST_RE.match(l)
+    if t:
+      done, total = int(t[1]), int(t[2])
+      return {"phase": "test", "pct": 100 * done / max(total, 1), "done": done, "total": total, "step": t[3][:200]}
     m = PROGRESS_RE.search(l)
     if m and not l.startswith("[shipyard]"):
       if m[1] is not None:
@@ -244,6 +253,49 @@ def diag_key(d) -> tuple:
   return (d["kind"], d["file"], d["line"], d["msg"])
 
 
+CTEST_SUMMARY_RE = re.compile(r"(\d+)% tests passed, (\d+) tests? failed out of (\d+)")
+CTEST_FAILED_RE = re.compile(r"^\s*(\d+) - (\S+) \(([^)]*)\)")
+
+
+def parse_tests(log: bytes, exit_code) -> dict:
+  """The result of a test step from its part of the log: {exit, total, passed, failed, failed_tests: [{name, why}],
+  ctest} (without ctest's summary only the exit code counts)."""
+  only = PhaseFilter("test")
+  lines = [STAMP_RE.sub("", ANSI_RE.sub("", l)) for l in only(log.decode("utf-8", "replace"), final=True).splitlines()]
+  out = {"exit": exit_code, "total": None, "passed": None, "failed": None, "failed_tests": [], "ctest": False}
+  failing = False
+  for l in lines:
+    m = CTEST_SUMMARY_RE.search(l)
+    if m:
+      total, failed = int(m[3]), int(m[2])
+      out.update(total=total, failed=failed, passed=total - failed, ctest=True)
+    elif "No tests were found" in l:
+      out.update(total=0, failed=0, passed=0, ctest=True)
+    if l.strip().startswith("The following tests FAILED"):
+      failing = True
+      continue
+    if failing:
+      m = CTEST_FAILED_RE.match(l)
+      if m:
+        out["failed_tests"].append({"name": m[2], "why": m[3]})
+      elif l.strip():
+        failing = False
+  return out
+
+
+def tests_ok(t) -> bool:
+  return bool(t) and t.get("exit") == 0 and not t.get("failed")
+
+
+def tests_text(t) -> str:
+  if not t:
+    return ""
+  if t.get("total") is not None:
+    return (f"{t['total']} tests passed" if not t["failed"] and t["exit"] == 0
+            else f"{t['failed']} of {t['total']} tests failed" + (f" (exit code {t['exit']})" if not t["failed"] else ""))
+  return "tests passed" if t["exit"] == 0 else f"tests failed (exit code {t['exit']})"
+
+
 def missing_of(fingerprint: str | None) -> list[str]:
   return [l.split()[1] for l in (fingerprint or "").splitlines() if l.startswith("missing ")]
 
@@ -251,12 +303,15 @@ def missing_of(fingerprint: str | None) -> list[str]:
 # --- Configuration ----------------------------------------------------------------------------------
 
 MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description"}
-LAYER_KEYS = {"env", "configure", "build", "vars", "wrapper", "needs", "requires_env", "build_type"}
+LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
+              "requires_env", "build_type"}
 CODE_KEYS = LAYER_KEYS | {"path", "untracked", "machines", "variants", "on", "by", "description"}
 BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR has no table of its own
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
-  **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "configure", "build", "build_type")},
+  **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "configure", "build", "install", "test", "test_wrapper",
+                                                              "build_type")},
+  "test_on_build": (lambda v: isinstance(v, bool), "true or false"),
   "env": (lambda v: isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v), "shell lines (a string or a list of them)"),
   "vars": (lambda v: isinstance(v, dict) and all(isinstance(x, SCALAR) or isinstance(x, list) and all(isinstance(y, SCALAR) for y in x)
                                                   for x in v.values()), "a table of values (strings, numbers, true/false, lists)"),
@@ -487,8 +542,7 @@ def toml_value(v, multiline=False) -> str:
 
 
 ORDER = ["description", "host", "path", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
-         "requires_env", "env",
-         "configure", "build"]
+         "requires_env", "env", "configure", "build", "install", "test", "test_wrapper", "test_on_build"]
 
 
 def toml_table(path: list[str], data: dict) -> str:
@@ -673,7 +727,9 @@ def to_form(kind: str, d: dict) -> dict:
   """A machine or code as the page's form shows it (texts)."""
   def layer(l):
     return {"env": "\n".join(as_lines(l.get("env"))), "configure": str(l.get("configure", "")).strip("\n"),
-            "build": str(l.get("build", "")).strip("\n"),
+            "build": str(l.get("build", "")).strip("\n"), "install": str(l.get("install", "")).strip("\n"),
+            "test": str(l.get("test", "")).strip("\n"), "test_wrapper": str(l.get("test_wrapper", "")),
+            "test_on_build": bool(l.get("test_on_build")),
             "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
             "needs": needs_text(l.get("needs")) if "needs" in l else "",
             "requires_env": ", ".join(l.get("requires_env", [])), "build_type": str(l.get("build_type", ""))}
@@ -703,6 +759,13 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["configure"] = text("configure", l)
     if text("build", l).strip():
       out["build"] = text("build", l)
+    for k in ("install", "test"):
+      if text(k, l).strip():
+        out[k] = text(k, l)
+    if text("test_wrapper", l).strip():
+      out["test_wrapper"] = text("test_wrapper", l).strip()
+    if l.get("test_on_build"):
+      out["test_on_build"] = True
     if text("wrapper", l).strip():
       out["wrapper"] = text("wrapper", l).strip()
     if text("needs", l).strip():
@@ -1317,10 +1380,16 @@ rm -rf "$d"
     where = f"{code}@{machine}:{variant}"
     requires = list(dict.fromkeys(v for layer in layers[1:] for v in layer.get("requires_env", [])))  # (they add up)
     build, configure, wrapper = None, None, ""
+    install = test = test_wrapper = None
+    test_on_build = False
     for layer in layers:
       build = layer.get("build", build) if layer is not mc else None
       configure = layer.get("configure", configure) if layer is not mc else None
       wrapper = text_of(layer.get("wrapper", wrapper))
+      if layer is not mc:
+        install, test = layer.get("install", install), layer.get("test", test)
+        test_wrapper = layer.get("test_wrapper", test_wrapper)
+        test_on_build = layer.get("test_on_build", test_on_build)
     if not build:
       raise ValueError(f"{where}: no build command (codes.{code}.build)")
     env_lines = as_lines(mc.get("env"))
@@ -1331,10 +1400,13 @@ rm -rf "$d"
       env_lines += as_lines(layer.get("env"))
     env_lines = list(dict.fromkeys(env_lines))  # the same line once
     env_body = substitute("\n".join(env_lines), values, f"{where} env")
-    templates = str(build) + str(configure or "") + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
+    templates = str(build) + str(configure or "") + str(install or "") + str(test or "") + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
     uses_build_type = "{build_type}" in templates or "{cmake_build_type}" in templates
     build_body = substitute(str(build).strip("\n"), values, f"{where} build")
     configure_body = substitute(str(configure or "").strip("\n"), values, f"{where} configure")
+    install_body = substitute(str(install or "").strip("\n"), values, f"{where} install")
+    test_body = substitute(str(test or "").strip("\n"), values, f"{where} test")
+    test_wrapper = substitute(str(test_wrapper or ""), values, f"{where} test_wrapper").strip()
     wrapper = substitute(wrapper, values, f"{where} wrapper").strip()
     label = f"{where}" + (f" (build {build_id})" if build_id else "")
     env_sh = (f"# shipyard: environment of {label}\n# source it to use or rebuild the build by hand"
@@ -1347,6 +1419,8 @@ rm -rf "$d"
               f"cd {shlex.quote(values['src'])}\n{body}\n")
     build_sh = script("build", build_body)
     configure_sh = script("configure step", configure_body) if configure_body.strip() else None
+    install_sh = script("install step", install_body) if install_body.strip() else None
+    test_sh = script("tests", test_body) if test_body.strip() else None
     return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
             "layers": cfg.layer_names(code, machine, variant),
@@ -1355,7 +1429,10 @@ rm -rf "$d"
             "build_type_unused": bool(build_type) and not uses_build_type
                                  and detect_build_type(configure_body, build_body) != build_type,
             # (without a configure step as before, so that existing builds stay up to date)
-            "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body, wrapper),
+            "install_sh": install_sh, "test_sh": test_sh, "test_wrapper": test_wrapper, "test_on_build": bool(test_on_build),
+            # (without a configure or install step as before, so that existing builds stay up to date; tests change nothing)
+            "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body
+                                  + ("\0install\0" + install_body if install_sh else ""), wrapper),
             "configure_key": recipe_hash(env_body, configure_body, wrapper) if configure_sh else None}
 
   # what is built where
@@ -1371,14 +1448,21 @@ rm -rf "$d"
       self.snapshots[code] = (time.time(), snap)
     return snap
 
-  def last(self, code, machine, variant, states=None) -> dict | None:
-    sql = "SELECT * FROM builds WHERE code=? AND machine=? AND variant=?"
-    args = [code, machine, variant]
+  def last(self, code, machine, variant, states=None, kind="build") -> dict | None:
+    """The latest build (or test run: kind test) of code@machine:variant, in one of states."""
+    sql = "SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND COALESCE(kind, 'build')=?"
+    args = [code, machine, variant, kind]
     if states:
       sql += f" AND state IN ({','.join('?' * len(states))})"
       args += list(states)
     rows = self.q(sql + " ORDER BY id DESC LIMIT 1", args)
     return rows[0] if rows else None
+
+  def tests_of(self, build_id) -> dict | None:
+    """The latest test result of a build (its own test step, or a test run of it), with the id of the run."""
+    rows = self.q("SELECT id, tests, kind FROM builds WHERE (id=? OR tests_of=?) AND tests IS NOT NULL ORDER BY id DESC LIMIT 1",
+                  (build_id, build_id))
+    return dict(json.loads(rows[0]["tests"]), run=rows[0]["id"], kind=rows[0]["kind"] or "build") if rows else None
 
   def cell(self, code, machine, variant, memo=None) -> dict:
     """What is built of code:variant on machine, and why it is stale (reasons)."""
@@ -1394,6 +1478,7 @@ rm -rf "$d"
     active = self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state IN ({','.join('?' * len(ACTIVE))}) "
                     "ORDER BY id", (*key, *ACTIVE))
     out = {"code": code, "machine": machine, "variant": variant, "ok": brief(ok), "last": brief(last),
+           "tests": self.tests_of(ok["id"]) if ok else None,
            "active": [dict(brief(b), progress=self.progress_of(b)) for b in active], "reasons": [], "error": None}
     try:
       r = self.render(*key)
@@ -1459,11 +1544,12 @@ rm -rf "$d"
     return {"machines": machines, "rows": rows}
 
   # requesting builds
-  def request(self, specs: list[tuple], deps=True, reconfigure=False, clean=False) -> list[int]:
+  def request(self, specs: list[tuple], deps=True, reconfigure=False, clean=False, tests=False) -> list[int]:
     """Queue builds of (code, machine, variant), and of the codes they need that are stale or
     were never built (deps). Returns the ids of the builds asked for. reconfigure: run their
     configure step even if nothing changed (not that of the codes they need). clean: remove their
-    build directory first (and untracked files in their checkout: in-source builds), which configures anew."""
+    build directory first (and untracked files in their checkout: in-source builds), which configures anew.
+    tests: run their test step after building (the codes they need: only if test_on_build)."""
     cfg = self.config()
     planned, out, memo = {}, [], {}
 
@@ -1491,19 +1577,42 @@ rm -rf "$d"
           return planned[key]
       if queued:
         old = json.loads(queued["after"] or "[]")
-        self.x("UPDATE builds SET after=?, reconfigure=MAX(COALESCE(reconfigure, 0), ?), clean=MAX(COALESCE(clean, 0), ?) "
-               "WHERE id=?", (json.dumps(sorted(set(old + after))), int(reconfigure and explicit), int(clean and explicit),
-                              queued["id"]))
+        self.x("UPDATE builds SET after=?, reconfigure=MAX(COALESCE(reconfigure, 0), ?), clean=MAX(COALESCE(clean, 0), ?), "
+               "run_tests=MAX(COALESCE(run_tests, 0), ?) WHERE id=?",
+               (json.dumps(sorted(set(old + after))), int(reconfigure and explicit), int(clean and explicit),
+                int(tests and explicit), queued["id"]))
         planned[key] = queued["id"]
       else:
-        planned[key] = self.x("INSERT INTO builds (code, machine, variant, state, after, queued, reconfigure, clean) "
-                              "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)", (*key, json.dumps(after), time.time(),
-                                                                          int(reconfigure and explicit), int(clean and explicit)))[0]
+        planned[key] = self.x("INSERT INTO builds (code, machine, variant, state, after, queued, reconfigure, clean, run_tests) "
+                              "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
+                              (*key, json.dumps(after), time.time(), int(reconfigure and explicit), int(clean and explicit),
+                               int(tests and explicit)))[0]
       return planned[key]
 
     with self.lock:
       for spec in specs:
         out.append(plan(*spec, True))
+    self.wake.set()
+    return out
+
+  def request_tests(self, specs: list[tuple]) -> list[int]:
+    """Queue test runs: the test step against what is built (after a build of it that is queued or
+    running), nothing rebuilt. Returns their ids."""
+    out = []
+    with self.lock:
+      for key in specs:
+        self.config().check_cell(*key)
+        if not self.render(*key)["test_sh"]:
+          raise ValueError(f"{'@'.join(key[:2])}:{key[2]} has no test step (codes.{key[0]}.test)")
+        queued = self.last(*key, ("queued",), kind="test")
+        if queued:
+          out.append(queued["id"])
+          continue
+        before = self.last(*key, ACTIVE)
+        if not before and not self.last(*key, ("done",)):
+          raise ValueError(f"{'@'.join(key[:2])}:{key[2]} was never built: build it first (or build and test)")
+        out.append(self.x("INSERT INTO builds (code, machine, variant, state, after, queued, kind) VALUES (?, ?, ?, 'queued', ?, ?, 'test')",
+                          (*key, json.dumps([before["id"]] if before else []), time.time()))[0])
     self.wake.set()
     return out
 
@@ -1570,11 +1679,14 @@ rm -rf "$d"
   def start(self, build_id):
     """Ship the code and launch the build job on the machine."""
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    if b["kind"] == "test":
+      return self.start_tests(b)
     try:
       cfg = self.config()
       m = self.machine(b["machine"])
       root = self.root(m)
       r = self.render(b["code"], b["machine"], b["variant"], root, build_id)
+      run_tests = bool(r["test_sh"]) and (bool(b["run_tests"]) or r["test_on_build"])
       deps = {}
       for d, dv in r["needs"].items():
         dok = self.last(d, m.name, dv, ("done",))
@@ -1585,15 +1697,16 @@ rm -rf "$d"
       if "error" in snap:
         raise RuntimeError(snap["error"])
       self.x("UPDATE builds SET sha=?, base=?, branch=?, dirty=?, subject=?, recipe=?, env_sh=?, build_sh=?, wrapper=?, "
-             "deps=?, configure_sh=?, build_type=? WHERE id=?",
+             "deps=?, configure_sh=?, build_type=?, install_sh=?, test_sh=?, run_tests=? WHERE id=?",
              (snap["sha"], snap["base"], snap["branch"], int(snap["dirty"]), snap["subject"], r["recipe"], r["env_sh"],
-              r["build_sh"], r["wrapper"], json.dumps(deps), r["configure_sh"], r["build_type_detected"], build_id))
+              r["build_sh"], r["wrapper"], json.dumps(deps), r["configure_sh"], r["build_type_detected"],
+              r["install_sh"], r["test_sh"] if run_tests else None, int(run_tests), build_id))
       repo = f"{root}/repos/{b['code']}.git"
       self.push(m, cfg.codes[b["code"]]["path"], repo, snap["sha"], b["variant"])
       if self.one("SELECT state FROM builds WHERE id=?", (build_id,))["state"] != "starting":
         return  # cancelled meanwhile
       jobdir = f"{root}/jobs/{build_id}"
-      pid, node = self.launch(m, build_id, jobdir, repo, snap, r, bool(b["reconfigure"]), bool(b["clean"]))
+      pid, node = self.launch(m, build_id, jobdir, repo, snap, r, bool(b["reconfigure"]), bool(b["clean"]), run_tests)
       self.x("UPDATE builds SET state='running', pid=?, node=?, jobdir=? WHERE id=? AND state='starting'",
              (pid, node, jobdir, build_id))
       log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} started on {node}")
@@ -1604,6 +1717,73 @@ rm -rf "$d"
     finally:
       self.wake.set()
 
+  def start_tests(self, b):
+    """A test run: the test step against the build that is there (its source, build directory and
+    environment), in a job of its own."""
+    try:
+      m = self.machine(b["machine"])
+      root = self.root(m)
+      ok = self.last(b["code"], b["machine"], b["variant"], ("done",))
+      if not ok:
+        raise RuntimeError("never built: nothing to test")
+      r = self.render(b["code"], b["machine"], b["variant"], root, b["id"])
+      if not r["test_sh"]:
+        raise RuntimeError(f"no test step (codes.{b['code']}.test)")
+      self.x("UPDATE builds SET sha=?, base=?, branch=?, dirty=?, subject=?, tests_of=?, env_sh=?, test_sh=?, wrapper=?, "
+             "build_type=? WHERE id=?", (ok["sha"], ok["base"], ok["branch"], ok["dirty"], ok["subject"], ok["id"],
+                                         ok["env_sh"], r["test_sh"], r["wrapper"], ok["build_type"], b["id"]))
+      v = r["values"]
+      jobdir = f"{root}/jobs/{b['id']}"
+      cmd = f"""d=$(pwd)
+echo "[shipyard] test {b['id']}: {v['code']}@{v['machine']}:{v['variant']}, of build {ok['id']} ({ok['sha'][:10]} on {ok['branch']})"
+set +e
+bash -l "$d/fingerprint.sh" {shlex.quote(v['build'])}/env.sh > "$d/fingerprint" 2> /dev/null < /dev/null
+echo "[shipyard] build directory: {v['build']}"
+{self.requires_step(r)}export CLICOLOR_FORCE=1 FORCE_COLOR=1
+{self.test_step(r)}exit $(cat "$d/test_exit")
+"""
+      pid, node = self.start_job(m, b["id"], jobdir, {"test.sh": r["test_sh"], "fingerprint.sh": fingerprint_sh(r["requires_env"]),
+                                                      "cmd.sh": cmd}, r["wrapper"])
+      self.x("UPDATE builds SET state='running', pid=?, node=?, jobdir=? WHERE id=? AND state='starting'", (pid, node, jobdir, b["id"]))
+      log.info(f"test run {b['id']}: {b['code']}@{b['machine']}:{b['variant']} (build {ok['id']}) started on {node}")
+    except Exception as e:
+      log.warning(f"test run {b['id']}: {e}")
+      self.x("UPDATE builds SET state='failed', finished=?, error=? WHERE id=? AND state IN ('starting', 'queued')",
+             (time.time(), str(e), b["id"]))
+    finally:
+      self.wake.set()
+
+  def start_job(self, m: Machine, build_id, jobdir, files: dict, wrapper) -> tuple[int, str]:
+    """Write files (with cmd.sh) into a fresh job directory on the machine and start the job detached."""
+    q = shlex.quote
+    writes = "".join(f"cat > \"$d/{name}\" <<'{EOF}'\n{text}{'' if text.endswith(chr(10)) else chr(10)}{EOF}\n"
+                     for name, text in files.items())
+    out = m.sh(f"""set -e
+d={q(jobdir)}
+rm -rf "$d"; mkdir -p "$d"
+{writes}cat > "$d/ts.py" <<'{EOF}'
+{TIMESTAMPER}{EOF}
+cat > "$d/job.sh" <<'{EOF}'
+{job_script(wrapper)}{EOF}
+cd "$d"
+touch heartbeat
+setsid nohup bash job.sh shipyard_build_{build_id}. </dev/null >/dev/null 2>&1 &
+echo "$! $(hostname)"
+(cd .. && for old in $(ls -1t | tail -n +{KEEP_JOBS + 1}); do [ -e "$old/exit" ] && rm -rf "$old"; done) || true  # (finished ones)
+""", timeout=120)
+    pid, node = out.decode().split()[-2:]
+    return int(pid), node
+
+  @staticmethod
+  def test_step(r) -> str:
+    """Shell of the job: the test step (inside test_wrapper, e.g. srun on a node with GPUs); its exit code
+    goes to test_exit, and failing tests do not fail the build."""
+    return f"""echo test > "$d/phase"
+echo "[shipyard] test"
+{r['test_wrapper'] + ' ' if r['test_wrapper'] else ''}bash -l "$d/test.sh" < /dev/null
+echo $? > "$d/test_exit"
+"""
+
   def push(self, m: Machine, path, repo, sha, variant):
     """The commit into the bare repository on the machine (created if needed), over the shared ssh connection."""
     m.sh(f"[ -d {shlex.quote(repo)} ] || git init -q --bare {shlex.quote(repo)}", timeout=60)
@@ -1611,7 +1791,7 @@ rm -rf "$d"
     git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{variant}", cwd=Path(path).expanduser(),
         env={"GIT_SSH_COMMAND": shlex.join(SSH)}, timeout=3600)
 
-  def launch(self, m: Machine, build_id, jobdir, repo, snap, r, reconfigure=False, clean=False) -> tuple[int, str]:
+  def launch(self, m: Machine, build_id, jobdir, repo, snap, r, reconfigure=False, clean=False, run_tests=False) -> tuple[int, str]:
     v = r["values"]
     q = shlex.quote
     src, build, prefix, sha = q(v["src"]), q(v["build"]), q(v["prefix"]), q(snap["sha"])
@@ -1626,6 +1806,10 @@ cat > "$d/build.sh" <<'{EOF}'
 {r["build_sh"]}{EOF}
 cat > "$d/configure.sh" <<'{EOF}'
 {r["configure_sh"] or ""}{EOF}
+cat > "$d/install.sh" <<'{EOF}'
+{r["install_sh"] or ""}{EOF}
+cat > "$d/test.sh" <<'{EOF}'
+{r["test_sh"] or ""}{EOF}
 cat > "$d/fingerprint.sh" <<'{EOF}'
 {fingerprint_sh(r["requires_env"])}{EOF}
 cat > "$d/cmd.sh" <<'{EOF}'
@@ -1644,7 +1828,7 @@ echo "[shipyard] source: {v['src']}"
 {self.clean_step(src, build) if clean else ""}
 mkdir -p {build} {prefix}
 cp "$d/env.sh" "$d/build.sh" {build}/
-{f'cp "$d/configure.sh" {build}/' if r["configure_sh"] else f'rm -f {build}/configure.sh'}
+{" ".join(f'cp "$d/{k}.sh" {build}/;' if r[k + "_sh"] else f'rm -f {build}/{k}.sh;' for k in ("configure", "install", "test"))}
 set +e
 bash -l "$d/fingerprint.sh" "$d/env.sh" > "$d/fingerprint" 2> /dev/null < /dev/null
 echo "[shipyard] modules: $(grep -m1 '^modules' "$d/fingerprint" | cut -c9- | grep . || echo '(no module command)')"
@@ -1655,7 +1839,9 @@ echo "[shipyard] build directory: {v['build']}"
 export CLICOLOR_FORCE=1 CMAKE_COLOR_DIAGNOSTICS=ON FORCE_COLOR=1
 {self.configure_step(build, r, reconfigure)}echo build > "$d/phase"
 echo "[shipyard] build"
-exec bash -l "$d/build.sh" < /dev/null
+bash -l "$d/build.sh" < /dev/null || exit $?
+{'echo install > "$d/phase"' + chr(10) + 'echo "[shipyard] install"' + chr(10) + 'bash -l "$d/install.sh" < /dev/null || exit $?' if r["install_sh"] else ""}
+{self.test_step(r) if run_tests else ""}exit 0
 {EOF}
 cat > "$d/ts.py" <<'{EOF}'
 {TIMESTAMPER}{EOF}
@@ -1850,28 +2036,34 @@ fi
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
     d = shlex.quote(b["jobdir"])
     try:
-      out = m.sh(f'cat {d}/phase {d}/configured 2>/dev/null; echo "{MARK}"; cat {d}/missing 2>/dev/null; echo "{MARK}"; '
+      out = m.sh(f'cat {d}/phase {d}/configured 2>/dev/null; echo "test_exit=$(cat {d}/test_exit 2>/dev/null)"; '
+                 f'echo "{MARK}"; cat {d}/missing 2>/dev/null; echo "{MARK}"; '
                  f'cat {d}/fingerprint 2>/dev/null; echo "{MARK}"; cat {d}/log 2>/dev/null; true', timeout=300)
       head, missing, fp, text = out.split(MARK.encode() + b"\n", 3)
       missing = missing.decode().split()
       (self.logs / f"{build_id}.log").write_bytes(text)  # (as it is: offsets stay those of the log on the machine)
       fp = fp.decode("utf-8", "replace")
       words = head.decode().split()
-      phase = next((w for w in words if w in ("env", "configure", "build")), None)
+      phase = next((w for w in words if w in ("env", "configure", "build", "install", "test")), None)
       configured = next((w for w in words if w in ("ran", "skipped")), None)
+      test_exit = next((int(w[10:]) for w in words if w.startswith("test_exit=") and w[10:].lstrip("-").isdigit()), None)
     except Exception as e:
       log.warning(f"build {build_id}: could not fetch its log: {e}")
-      fp, phase, configured, missing, text = "", None, None, [], b""
+      fp, phase, configured, missing, text, test_exit = "", None, None, [], b"", None
+    tests = parse_tests(text, test_exit) if test_exit is not None else None
     cancelled = b["error"] == "cancelling"
     state = "lost" if rc is None else "done" if rc == 0 else "cancelled" if cancelled else "failed"
     error = (f"No heartbeat for a while (killed? the machine rebooted?): see {b['jobdir']}" if rc is None
              else None if rc == 0 else "cancelled" if cancelled
              else f"environment variables not set on {b['machine']}: {', '.join(missing)}" if phase == "env"
-             else f"configure step failed: exit code {rc}" if phase == "configure" else f"exit code {rc}")
+             else f"configure step failed: exit code {rc}" if phase == "configure"
+             else f"install step failed: exit code {rc}" if phase == "install"
+             else tests_text(tests) if b["kind"] == "test" and tests else f"exit code {rc}")
     if error and rc and re.search(rb"Does not match the generator used previously|CMakeCache\.txt directory .* is different", text or b""):
       error += "; the build directory was configured differently before: Clean build (build --clean) starts it anew"
-    self.x("UPDATE builds SET state=?, exit_code=?, finished=?, error=?, fingerprint=?, phase=?, configured=? "
-           "WHERE id=? AND state='running'", (state, rc, time.time(), error, fp or None, phase, configured, build_id))
+    self.x("UPDATE builds SET state=?, exit_code=?, finished=?, error=?, fingerprint=?, phase=?, configured=?, tests=? "
+           "WHERE id=? AND state='running'", (state, rc, time.time(), error, fp or None, phase, configured,
+                                              json.dumps(tests) if tests else None, build_id))
     self.tails.pop(build_id, None)
     self.progress.pop(build_id, None)
     self.memory.pop(build_id, None)
@@ -1885,7 +2077,7 @@ fi
     """The warnings and errors of a finished build (scanned from its log once, then kept), with how many
     of its warnings the previous successful build of the same code, machine and variant did not have."""
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
-    if b["state"] in ACTIVE:
+    if b["state"] in ACTIVE or b["kind"] == "test":
       return None
     if b["warnings"] is None:
       f = self.logs / f"{build_id}.log"
@@ -1893,6 +2085,7 @@ fi
         return None
       d = scan_diagnostics(f.read_bytes())
       prev = self.q("SELECT id FROM builds WHERE code=? AND machine=? AND variant=? AND state='done' AND id<? "
+                    "AND COALESCE(kind, 'build')='build' "
                     "ORDER BY id DESC LIMIT 1", (b["code"], b["machine"], b["variant"], build_id))
       before = self.diagnostics(prev[0]["id"]) if prev else None
       # new: not in the previous build, by file and message (a warning that only moved a few lines is old)
@@ -2002,7 +2195,8 @@ def brief(b) -> dict | None:
     return None
   return {k: b[k] for k in ("id", "state", "sha", "base", "branch", "dirty", "subject", "queued", "started", "finished",
                             "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean", "peak_mem", "build_type",
-                            "warnings", "warnings_total", "warnings_new", "errors", "cmake_warnings")}
+                            "warnings", "warnings_total", "warnings_new", "errors", "cmake_warnings", "kind", "tests_of",
+                            "run_tests")} | {"tests": json.loads(b["tests"]) if b.get("tests") else None}
 
 
 def fingerprint_diff(then: str, now: str) -> list[str]:
@@ -2058,7 +2252,8 @@ class Handler(BaseHandler):
     builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
     try:
       r = self.hub.render(*key)
-      preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "wrapper", "needs", "recipe", "requires_env")}, None
+      preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "install_sh", "test_sh", "test_wrapper",
+                                          "wrapper", "needs", "recipe", "requires_env")}, None
     except ValueError as e:
       preview, error = None, str(e)
     self.send_json({"cell": self.hub.cell(*key), "builds": [dict(brief(b), progress=self.hub.progress_of(b)) for b in builds],
@@ -2071,7 +2266,11 @@ class Handler(BaseHandler):
   def post_build(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
     self.send_json({"ids": self.hub.request(specs, bool(arg.get("deps", True)), bool(arg.get("reconfigure")),
-                                            bool(arg.get("clean")))})
+                                            bool(arg.get("clean")), bool(arg.get("tests")))})
+
+  def post_test(self, arg):
+    specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
+    self.send_json({"ids": self.hub.request_tests(specs)})
 
   def post_cancel(self, arg, bid):
     self.hub.cancel(int(bid))
@@ -2122,6 +2321,7 @@ Handler.ROUTES = [
   ("GET", r"/api/preview", Handler.get_preview),
   ("GET", r"/api/cell", Handler.get_cell),
   ("POST", r"/api/build", Handler.post_build),
+  ("POST", r"/api/test", Handler.post_test),
   ("POST", r"/api/build/(\d+)/cancel", Handler.post_cancel),
   ("POST", r"/api/check", Handler.post_check),
   ("POST", r"/api/machine/([^/]+)/(connect|disconnect|reconnect)", Handler.post_connection),
@@ -2179,6 +2379,8 @@ def cmd_status(y: Yard, args):
         why += f" [{c['error']}]"
       if c.get("missing"):
         why += f" [not set there: {', '.join(c['missing'])}]"
+      if c.get("tests"):
+        what += f", {tests_text(c['tests'])}"
       if ok and ok.get("warnings"):
         what += f", {ok['warnings']} warnings" + (f" ({ok['warnings_new']} new)" if ok.get("warnings_new") else "")
       if c["state"] in BAD and c["last"] and c["last"].get("errors"):
@@ -2218,7 +2420,7 @@ def cmd_show(y: Yard, args):
 
 class PhaseFilter:
   """Lines of a log (in chunks) that belong to one phase: prep (checkout, clean, environment),
-  configure (from [shipyard] configure (…)) or build (from [shipyard] build); None: all."""
+  configure (from [shipyard] configure (…)), build, install or test (from [shipyard] build, ...); None: all."""
 
   def __init__(self, phase=None):
     self.want, self.phase, self.pending = phase, "prep", ""
@@ -2235,8 +2437,8 @@ class PhaseFilter:
       plain = STAMP_RE.sub("", ANSI_RE.sub("", line))
       if plain.startswith("[shipyard] configure ("):
         self.phase = "configure"
-      elif plain == "[shipyard] build":
-        self.phase = "build"
+      elif plain in ("[shipyard] build", "[shipyard] install", "[shipyard] test"):
+        self.phase = plain.split()[1]
       if self.phase == self.want or (self.want == "configure" and re.match(r"\[shipyard\] configure: (skipped|none)", plain)):
         out.append(line + "\n")
     return "".join(out)
@@ -2252,7 +2454,8 @@ def follow(y: Yard, ids: list[int], phase=None):
       b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
       if b["state"] in ("queued", "starting"):
         if not announced:
-          print(paint(f"--- build {bid}: {b['code']}@{b['machine']}:{b['variant']} {b['state']}", "queued"), flush=True)
+          print(paint(f"--- {'test run' if b['kind'] == 'test' else 'build'} {bid}: {b['code']}@{b['machine']}:{b['variant']} "
+                      f"{b['state']}", "queued"), flush=True)
           announced = True
         time.sleep(1)
         continue
@@ -2264,8 +2467,10 @@ def follow(y: Yard, ids: list[int], phase=None):
       sys.stdout.flush()
       if state not in ACTIVE:
         b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
-        print(paint(f"--- build {bid}: {b['code']}@{b['machine']}:{b['variant']} {b['state']}"
-                    + (f" ({b['error']})" if b["error"] else ""), b["state"]), flush=True)
+        t = json.loads(b["tests"] or "null")
+        print(paint(f"--- {'test run' if b['kind'] == 'test' else 'build'} {bid}: {b['code']}@{b['machine']}:{b['variant']} {b['state']}"
+                    + (f" ({b['error']})" if b["error"] else "") + (f" ({tests_text(t)})" if t and b["kind"] != "test" else ""),
+                    b["state"]), flush=True)
         ok = ok and b["state"] == "done"
         break
       time.sleep(2)
@@ -2279,7 +2484,7 @@ def start_engine(y: Yard):
 
 def cmd_build(y: Yard, args):
   specs = [s for spec in args.spec for s in y.expand(spec)]
-  ids = y.request(specs, deps=not args.no_deps, reconfigure=args.reconfigure, clean=args.clean)
+  ids = y.request(specs, deps=not args.no_deps, reconfigure=args.reconfigure, clean=args.clean, tests=args.test)
   every = sorted({i for i in ids if i} | {a for i in ids if i for a in waits_for(y, i)})
   for bid in every:
     b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
@@ -2356,7 +2561,10 @@ def cmd_log(y: Yard, args):
 def cmd_builds(y: Yard, args):
   for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (args.n,)):
     sha = f"{b['sha'][:10]} {b['branch']}{' +changes' if b['dirty'] else ''}" if b["sha"] else ""
-    name = f"{b['code']}@{b['machine']}:{b['variant']}"
+    name = f"{b['code']}@{b['machine']}:{b['variant']}" + (f" (test of {b['tests_of']})" if b["kind"] == "test" else "")
+    t = json.loads(b["tests"] or "null")
+    if t and b["kind"] != "test":
+      b = dict(b, error=(b["error"] + "; " if b["error"] else "") + tests_text(t))
     print(f"{b['id']:>5}  {paint(f'{b['state']:<10}', b['state'])} {name:<28} {sha:<28} "
           f"{ago(b['finished'] or b['started'] or b['queued']):>8}" + (f"  {b['error']}" if b["error"] else ""))
 
@@ -2387,6 +2595,29 @@ def cmd_check(y: Yard, args):
       else:
         print(paint(f"{name}: the environment is as for build {r['build']}", "up to date"))
   return 1 if bad else 0
+
+
+def cmd_test(y: Yard, args):
+  """Test runs: the test step against what is built, nothing rebuilt."""
+  ids = y.request_tests([s for spec in args.spec for s in y.expand(spec)])
+  for bid in ids:
+    b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
+    print(f"test run {bid}: {b['code']}@{b['machine']}:{b['variant']} ({b['state']})")
+  if args.detach:
+    drive_in_background(y, args, ids)
+    return 0
+  start_engine(y)
+  try:
+    ok = follow(y, ids, args.phase)
+  except KeyboardInterrupt:
+    drive_in_background(y, args, ids)
+    return 130
+  for bid in ids:
+    b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
+    t = json.loads(b["tests"] or "null")
+    for f in (t or {}).get("failed_tests", []):
+      print(paint(f"  failed: {f['name']} ({f['why']})", "failed"))
+  return 0 if ok else 1
 
 
 def cmd_warnings(y: Yard, args):
@@ -2473,6 +2704,7 @@ def main() -> int:
   p = sub.add_parser("build", help="Build code@machine:variant (parts left out: all), and what it needs if stale.")
   p.add_argument("spec", nargs="+")
   p.add_argument("--no-deps", action="store_true", help="Build against what is built already, even if stale.")
+  p.add_argument("-t", "--test", action="store_true", help="Run the test step after building (of the builds named).")
   p.add_argument("--clean", action="store_true",
                  help="Remove the build directory (and untracked files in shipyard's checkout) first: a build from scratch "
                       "(of the builds named; the install prefix stays).")
@@ -2487,8 +2719,8 @@ def main() -> int:
   p = sub.add_parser("log", help="The log of a build (id or code@machine:variant; default: the last build).")
   p.add_argument("build", nargs="?")
   p.add_argument("-f", "--follow", action="store_true", help="Follow it until it ends.")
-  p.add_argument("-p", "--phase", choices=["prep", "configure", "build"],
-                 help="Only this part: prep (checkout, clean, environment), configure (its configure step) or build.")
+  p.add_argument("-p", "--phase", choices=["prep", "configure", "build", "install", "test"],
+                 help="Only this part: prep (checkout, clean, environment), configure, build, install or test.")
   p.set_defaults(fn=cmd_log)
   p = sub.add_parser("builds", help="The latest builds.")
   p.add_argument("-n", type=int, default=20)
@@ -2499,6 +2731,11 @@ def main() -> int:
   p = sub.add_parser("check", help="Compare the environment on the machine now with the one of the last build.")
   p.add_argument("spec", nargs="+")
   p.set_defaults(fn=cmd_check)
+  p = sub.add_parser("test", help="Run the test step against what is built of code@machine:variant (nothing rebuilt).")
+  p.add_argument("spec", nargs="+")
+  p.add_argument("-d", "--detach", action="store_true", help="Start them and return.")
+  p.add_argument("-p", "--phase", choices=["prep", "test"], help="Only this part of the log.")
+  p.set_defaults(fn=cmd_test)
   p = sub.add_parser("warnings", help="The compiler warnings and errors of a build (id or code@machine:variant; default: the last).")
   p.add_argument("build", nargs="?")
   p.add_argument("--new", action="store_true", help="Only those the previous successful build did not have.")
