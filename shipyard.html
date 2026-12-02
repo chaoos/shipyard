@@ -106,6 +106,15 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .tabs { display: flex; gap: 4px; margin: 12px 0 8px; flex-wrap: wrap; }
 .tabs a { padding: 4px 10px; border-radius: 6px; color: var(--fg); }
 .tabs a.on { background: var(--code); font-weight: 600; }
+.segs { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; margin-bottom: 8px; }
+.segs a { padding: 3px 12px; color: var(--fg); font-size: 12.5px; border-right: 1px solid var(--line); }
+.segs a:last-child { border-right: none; }
+.segs a:hover { text-decoration: none; background: var(--code); }
+.segs a.on { background: var(--accent); color: var(--accent-fg); }
+.segs a.on .meta { color: inherit; opacity: .8; }
+.segs a.empty:not(.on) { color: var(--muted); }
+.segs .live { color: var(--run); font-size: 10px; }
+.segs a.on .live { color: inherit; }
 .tabs .autoscroll { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
 .tabs a:hover { text-decoration: none; background: var(--code); }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
@@ -195,6 +204,15 @@ document.addEventListener('change', ev => {
   if (pre && autoScroll) pre.scrollTop = pre.scrollHeight;
 });
 let state = null, sel = null, tab = 'log', shownBuild = null, logOffset = 0, logBusy = false, cellData = null, popFor = null;
+// The log of the shown build, split at shipyard's markers into its phases: prep (checkout, clean, environment),
+// configure ([shipyard] configure (…)) and build ([shipyard] build). logPane: the part chosen (null: the current one).
+const PANES = [['prep', 'Preparation'], ['configure', 'Configure'], ['build', 'Build']];
+let logHtml = {prep: '', configure: '', build: ''}, logPhase = 'prep', logPending = '', logPane = null, logNote = '', shownPane = null;
+function resetLog() {
+  logOffset = 0; logHtml = {prep: '', configure: '', build: ''}; logPhase = 'prep'; logPending = ''; logPane = null; logNote = ''; ansiState = {};
+  const pre = $('#logpre'); if (pre) pre.innerHTML = '';
+}
+const paneNow = () => logPane || logPhase;
 
 // progress of a running build (from its log: cmake [ 48%], ninja [12/400]; the server estimates the time left)
 function fmtLeft(s) { return s < 60 ? '<1m' : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m`; }
@@ -307,7 +325,7 @@ async function loadCell() {
   if (same) { if (tab === 'log') pollLog(); return; }  // (nothing of this cell changed: no redraw)
   if (shownBuild === null || !cellData.builds.some(b => b.id === shownBuild)) {
     const b = cellData.builds[0];
-    if (b && b.id !== shownBuild) { shownBuild = b.id; logOffset = 0; $('#logpre') && ($('#logpre').innerHTML = ''); }
+    if (b && b.id !== shownBuild) { shownBuild = b.id; resetLog(); }
   }
   renderDetail();
 }
@@ -378,10 +396,19 @@ function renderDetail() {
   const d = cellData || {builds: []}, c = d.cell;
   const b = d.builds.find(x => x.id === shownBuild);
   const active = d.builds.filter(x => ACTIVE.includes(x.state));
-  const keepLog = $('#logpre') && tab === 'log' ? $('#logpre').innerHTML : '';
-  const keepScroll = $('#logpre') && tab === 'log' ? $('#logpre').scrollTop : null;
+  const pane = paneNow();
+  const keepScroll = $('#logpre') && tab === 'log' && shownPane === pane ? $('#logpre').scrollTop : null;
   let body = '';
-  if (tab === 'log') body = b ? `<pre class="log" id="logpre">${keepLog}</pre>` : '<p class="meta">Never built.</p>';
+  if (tab === 'log') {
+    const label = (p, l) => {
+      const note = p === 'configure' && !logHtml.configure.trim() ? (logNote || (b && b.configured === 'skipped' ? 'skipped' : '')) : '';
+      const empty = !logHtml[p].trim() && !note;
+      return `<a class="${pane === p ? 'on' : ''}${empty ? ' empty' : ''}" data-pane="${p}" title="${p === logPhase && b && ACTIVE.includes(b.state) ? 'running now' : ''}">${l}${note ? ` <span class="meta">(${note})</span>` : ''}${p === logPhase && b && ACTIVE.includes(b.state) ? ' <span class="live">●</span>' : ''}</a>`;
+    };
+    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>
+      <pre class="log" id="logpre">${logHtml[pane] || (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Reconfigure runs it anyway).') + '</span>' : '')}</pre>`
+      : '<p class="meta">Never built.</p>';
+  }
   else if (tab === 'env' || tab === 'configure' || tab === 'build') {
     const rec = b && b.id ? (d.full && d.full.id === b.id ? d.full : null) : null;
     const k = tab + '_sh', file = tab + '.sh';
@@ -430,7 +457,8 @@ function renderDetail() {
         <b>${x.id}</b>${badge(x.state)}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
     </div></div>`;
   const pre = $('#logpre');
-  if (pre && keepScroll !== null) pre.scrollTop = keepScroll;
+  if (pre) pre.scrollTop = keepScroll !== null ? keepScroll : autoScroll ? pre.scrollHeight : 0;
+  shownPane = tab === 'log' ? pane : null;
   if (tab === 'log' && b) pollLog();
 }
 
@@ -445,16 +473,32 @@ async function pollLog() {
   if (logBusy || shownBuild === null) return;
   logBusy = true;
   const id = shownBuild;
-  if (logOffset === 0) ansiState = {};
   try {
     const r = await api(`/api/build/${id}/log?offset=${logOffset}`);
-    if (id === shownBuild && $('#logpre')) {
-      const pre = $('#logpre');
-      if (r.text) {  // (only new text moves it: a finished log stays where it is scrolled to)
-        pre.insertAdjacentHTML('beforeend', fmtLog(r.text)); logOffset = r.offset;
-        if (autoScroll) pre.scrollTop = pre.scrollHeight;
+    if (id === shownBuild && (r.text || (logPending && !ACTIVE.includes(r.state)))) {
+      const paneBefore = paneNow(), phaseBefore = logPhase, noteBefore = logNote;
+      // complete lines go to the part of the phase they are in (a running log's last line waits for its end)
+      const lines = (logPending + r.text).split('\n');
+      logPending = ACTIVE.includes(r.state) ? lines.pop() : '';
+      logOffset = r.offset;
+      const added = {prep: '', configure: '', build: ''};
+      for (const line of lines) {
+        const plain = line.replace(ANSI, '').replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /, '');
+        if (plain.startsWith('[shipyard] configure (')) logPhase = 'configure';
+        else if (plain === '[shipyard] build') logPhase = 'build';
+        else if (/^\[shipyard\] configure: (skipped|none)/.test(plain)) logNote = plain.includes('none') ? 'none' : 'skipped';
+        added[logPhase] += fmtLog(line) + '\n';
       }
-    }
+      for (const p in added) logHtml[p] += added[p];
+      if (paneNow() !== paneBefore || logPhase !== phaseBefore || logNote !== noteBefore) renderDetail();  // (other part, labels)
+      else {
+        const pre = $('#logpre');
+        if (pre && added[paneNow()]) {  // (only new text moves it: a finished log stays where it is scrolled to)
+          pre.insertAdjacentHTML('beforeend', added[paneNow()]);
+          if (autoScroll) pre.scrollTop = pre.scrollHeight;
+        }
+      }
+    } else if (id === shownBuild) logOffset = r.offset;
   } catch (e) { /* the machine may be unreachable: try again later */ }
   logBusy = false;
 }
@@ -481,15 +525,17 @@ document.addEventListener('click', async ev => {
     const same = sel && q(sel) === q(next);
     sel = next;
     const id = cell.dataset.id ? +cell.dataset.id : null;
-    if (!same || id) { shownBuild = id; logOffset = 0; cellData = null; tab = 'log'; $('#detail').innerHTML = ''; }
+    if (!same || id) { shownBuild = id; resetLog(); cellData = null; tab = 'log'; $('#detail').innerHTML = ''; }
     setHash(); renderMatrix(); await loadCell();
     if (!same) $('#detail').scrollIntoView({behavior: 'smooth', block: 'nearest'});
     return;
   }
   const hb = t.closest('.hist [data-b]');
-  if (hb) { shownBuild = +hb.dataset.b; logOffset = 0; tab = 'log'; $('#logpre') && ($('#logpre').innerHTML = ''); return renderDetail(); }
+  if (hb) { shownBuild = +hb.dataset.b; resetLog(); tab = 'log'; return renderDetail(); }
   const tb = t.closest('[data-tab]');
-  if (tb && tb.dataset.tab) { tab = tb.dataset.tab; logOffset = 0; $('#logpre') && ($('#logpre').innerHTML = ''); return renderDetail(); }
+  if (tb && tb.dataset.tab) { tab = tb.dataset.tab; return renderDetail(); }
+  const pn = t.closest('[data-pane]');
+  if (pn) { logPane = pn.dataset.pane === logPhase && cellData && cellData.builds.some(x => x.id === shownBuild && ACTIVE.includes(x.state)) ? null : pn.dataset.pane; return renderDetail(); }
   const act = t.closest('[data-do]');
   if (act && sel) {
     const what = act.dataset.do;
@@ -546,7 +592,7 @@ function fromHash() {
   } else {
     view = 'builds';
     const m = h.match(/^([\w.-]+)@([\w.-]+)(?::([\w.-]+))?$/);
-    if (m) { sel = {code: m[1], machine: m[2], variant: m[3] || 'default'}; shownBuild = null; logOffset = 0; cellData = null; }
+    if (m) { sel = {code: m[1], machine: m[2], variant: m[3] || 'default'}; shownBuild = null; resetLog(); cellData = null; }
   }
   $('#v-builds').hidden = view !== 'builds';
   $('#v-config').hidden = view !== 'config';
