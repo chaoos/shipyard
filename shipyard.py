@@ -252,7 +252,8 @@ def missing_of(fingerprint: str | None) -> list[str]:
 
 MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description"}
 LAYER_KEYS = {"env", "configure", "build", "vars", "wrapper", "needs", "requires_env", "build_type"}
-CODE_KEYS = LAYER_KEYS | {"path", "untracked", "machines", "variants", "on", "description"}
+CODE_KEYS = LAYER_KEYS | {"path", "untracked", "machines", "variants", "on", "by", "description"}
+BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR has no table of its own
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
   **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "configure", "build", "build_type")},
@@ -268,6 +269,8 @@ TYPES = {  # key: (check, what it should be)
   "needs": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v) or isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
             "a list of codes, or a table {code = variant}"),
   "on": (lambda v: isinstance(v, dict), "tables [codes.C.on.MACHINE]"),
+  "by": (lambda v: isinstance(v, dict) and all(isinstance(x, dict) and all(isinstance(y, dict) for y in x.values())
+                                               for x in v.values()), "tables [codes.C.by.VAR.VALUE]"),
   "variants": (lambda v: isinstance(v, dict), "tables [codes.C.variants.VARIANT]"),
 }
 PLACEHOLDER = re.compile(r"(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}")  # {name}, {code.name}; not ${VAR}
@@ -299,6 +302,11 @@ class Config:
         if m not in self.machines:
           raise ValueError(f"codes.{name}.on.{m}: no machine {m!r}")
         self.check_keys(layer, LAYER_KEYS, f"codes.{name}.on.{m}")
+      for var, tables in c.get("by", {}).items():
+        if not re.fullmatch(r"[A-Za-z_]\w*", var):
+          raise ValueError(f"codes.{name}.by.{var}: chooses by a var of the machines, a name (letters, digits, _)")
+        for val, layer in tables.items():
+          self.check_keys(layer, LAYER_KEYS, f"codes.{name}.by.{var}.{val}")
       for v, layer in c.get("variants", {}).items():
         self.check_keys(layer, LAYER_KEYS | {"machines"}, f"codes.{name}.variants.{v}")
         for m in layer.get("machines", []):
@@ -308,7 +316,8 @@ class Config:
         if m not in self.machines:
           raise ValueError(f"codes.{name}.machines: no machine {m!r}")
     for name, c in self.codes.items():
-      for layer in [c, *c.get("on", {}).values(), *c.get("variants", {}).values()]:
+      for layer in [c, *c.get("on", {}).values(), *c.get("variants", {}).values(),
+                    *[l for t in c.get("by", {}).values() for l in t.values()]]:
         if not isinstance(layer.get("needs", []), (list, dict)):
           raise ValueError(f"codes.{name}: needs is a list of codes, or a table {{code = variant}}")
         for d in self.needs_of(layer):
@@ -402,10 +411,46 @@ class Config:
     if machine not in self.machines_of(code, variant):
       raise ValueError(f"{code}:{variant} is not built on {machine}")
 
-  def layers(self, code, machine, variant) -> list[dict]:
-    """The settings of a build, least specific first: code, code on the machine, variant."""
+  def by_layers(self, code, machine) -> list[tuple]:
+    """[(var, the machine's value, table key, layer)] of codes.C.by: for each var it chooses by, the
+    table of the machine's value of that var (or the default table)."""
+    c, out = self.codes[code], []
+    mvars = self.machines[machine].get("vars", {})
+    for var, tables in c.get("by", {}).items():
+      if var not in mvars:
+        if BY_DEFAULT in tables:
+          out.append((var, None, BY_DEFAULT, tables[BY_DEFAULT]))
+          continue
+        raise ValueError(f"codes.{code}.by.{var}: machine {machine} has no var {var} (add it to machines.{machine}.vars, "
+                         f"or a [codes.{code}.by.{var}.{BY_DEFAULT}] table)")
+      val = text_of(mvars[var])
+      if val in tables:
+        out.append((var, val, val, tables[val]))
+      elif BY_DEFAULT in tables:
+        out.append((var, val, BY_DEFAULT, tables[BY_DEFAULT]))
+      else:
+        raise ValueError(f"codes.{code}.by.{var}: no table for {var} = {val} (of machine {machine}): add "
+                         f"[codes.{code}.by.{var}.{val}] or [codes.{code}.by.{var}.{BY_DEFAULT}] "
+                         f"(there are: {', '.join(tables) or 'none'})")
+    return out
+
+  def layer_names(self, code, machine, variant) -> list[str]:
+    """What the layers of a build are, as the page shows them."""
     c = self.codes[code]
-    return [c, c.get("on", {}).get(machine, {}), c.get("variants", {}).get(variant, {}) if variant != "default" else {}]
+    names = ["code"] + [f"by {var}={val if val is not None else '(none)'}" + (" (default)" if key == BY_DEFAULT else "")
+                        for var, val, key, _ in self.by_layers(code, machine)]
+    if machine in c.get("on", {}):
+      names.append(f"on {machine}")
+    if variant != "default":
+      names.append(f"variant {variant}")
+    return names
+
+  def layers(self, code, machine, variant) -> list[dict]:
+    """The settings of a build, least specific first: code, the tables of codes.C.by its machine's vars
+    choose, code on the machine, variant."""
+    c = self.codes[code]
+    return [c, *[layer for *_, layer in self.by_layers(code, machine)], c.get("on", {}).get(machine, {}),
+            c.get("variants", {}).get(variant, {}) if variant != "default" else {}]
 
   def needs(self, code, machine, variant) -> dict:
     """{code: variant} it is built against: the same variant if that code has it, else default."""
@@ -446,14 +491,19 @@ ORDER = ["description", "host", "path", "root", "wrapper", "jobs", "max_builds",
 def toml_table(path: list[str], data: dict) -> str:
   """[path] with its keys, then its tables ([path.vars], [path.on.M], [path.variants.V], ...)."""
   head = "[" + ".".join(toml_key(p) for p in path) + "]"
-  short = lambda k, v: k not in ("on", "variants") and len(toml_value(v)) <= 90  # noqa: E731
+  short = lambda k, v: k not in ("on", "variants", "by") and len(toml_value(v)) <= 90  # noqa: E731
   plain = {k: v for k, v in data.items() if not isinstance(v, dict) or k == "needs" or short(k, v)}
   tables = {k: v for k, v in data.items() if k not in plain}
   lines = [f"{toml_key(k)} = {toml_value(plain[k], multiline=True)}"
            for k in sorted(plain, key=lambda k: (ORDER.index(k) if k in ORDER else len(ORDER), k))]
-  out = "\n".join([head] + lines) + "\n" if lines or len(path) == 2 else ""  # ([a.b.c] makes [a.b] too)
+  # ([a.b.c] makes [a.b] too; a by table is written even if empty: it matches)
+  out = "\n".join([head] + lines) + "\n" if lines or len(path) == 2 or (len(path) == 5 and path[2] == "by") else ""
   for k, v in tables.items():
-    if k in ("on", "variants"):
+    if k == "by":
+      for var, t in v.items():
+        for val, layer in t.items():
+          out += ("\n" if out else "") + toml_table(path + ["by", var, val], layer)
+    elif k in ("on", "variants"):
       for sub, layer in v.items():
         out += ("\n" if out else "") + toml_table(path + [k, sub], layer)
     elif v:
@@ -599,6 +649,7 @@ def to_form(kind: str, d: dict) -> dict:
   out.update(path=d.get("path", ""), description=d.get("description", ""), untracked=bool(d.get("untracked")),
              machines=list(d.get("machines", [])),
              on={m: layer(l) for m, l in d.get("on", {}).items()},
+             by={var: {val: layer(l) for val, l in t.items()} for var, t in d.get("by", {}).items()},
              variants={v: dict(layer(l), machines=list(l.get("machines", []))) for v, l in d.get("variants", {}).items()})
   return out
 
@@ -659,6 +710,16 @@ def from_form(kind: str, f: dict, name: str) -> dict:
   if f.get("machines"):
     out["machines"] = list(f["machines"])
   out.update(layer(f, where))
+  by = {}
+  for var, t in (f.get("by") or {}).items():
+    if not re.fullmatch(r"[A-Za-z_]\w*", var or ""):
+      raise ValueError(f"{where}: by {var!r}: the name of a machine var (letters, digits, _)")
+    for val, l in t.items():
+      if not str(val).strip():
+        raise ValueError(f"{where}: by {var}: a value (or {BY_DEFAULT}) for each table")
+      by.setdefault(var, {})[str(val).strip()] = layer(l, f"{where}.by.{var}.{val}")  # (an empty one counts: it matches)
+  if by:
+    out["by"] = by
   on = {m: layer(l, f"{where}.on.{m}") for m, l in (f.get("on") or {}).items()}
   on = {m: l for m, l in on.items() if l}
   if on:
@@ -975,7 +1036,8 @@ class Yard:
     c = cfg.codes[code]
     v = c.get("variants", {}).get(variant, {}) if variant != "default" else {}
     on = c.get("on", {}).get(machine, {})
-    for name, layer in (("variant", v), ("machine", on), ("code", c)):
+    by = [(f"by:{var}:{key}", layer) for var, _, key, layer in reversed(cfg.by_layers(code, machine))]
+    for name, layer in (("variant", v), ("machine", on), *by, ("code", c)):
       if "build_type" in layer or "build_type" in layer.get("vars", {}):
         return name
     return "code"
@@ -988,6 +1050,8 @@ class Yard:
     return {"project": project_build_types(cfg.codes[code]["path"]), "standard": STANDARD_BUILD_TYPES,
             "set": r["build_type"], "detected": r["build_type_detected"],
             "scope": self.build_type_layer(cfg, code, machine, variant), "unused": r["build_type_unused"],
+            "by": [{"scope": f"by:{var}:{key}", "label": f"{var} = {key}" + ("" if key != BY_DEFAULT else " (default)")}
+                   for var, _, key, _ in cfg.by_layers(code, machine)],
             "variants": variant != "default"}
 
   def set_build_type(self, code, machine, variant, value, scope=None) -> dict:
@@ -1005,8 +1069,13 @@ class Yard:
         raise ValueError("The default variant has no layer of its own: choose code or machine")
       path = {"code": ["codes", code], "machine": ["codes", code, "on", machine],
               "variant": ["codes", code, "variants", variant]}.get(scope)
+      if scope.startswith("by:") and scope.count(":") == 2:  # by:VAR:VALUE, of the tables this machine uses
+        _, var, key = scope.split(":")
+        if (var, key) not in [(v, k) for v, _, k, _ in cfg.by_layers(code, machine)]:
+          raise ValueError(f"{machine} does not use codes.{code}.by.{var}.{key}")
+        path = ["codes", code, "by", var, key]
       if not path:
-        raise ValueError(f"scope must be code, machine or variant, not {scope!r}")
+        raise ValueError(f"scope must be code, machine, variant or by:VAR:VALUE, not {scope!r}")
       data = json.loads(json.dumps(cfg.codes[code]))
       layer = data
       for k in path[2:]:
@@ -1220,9 +1289,8 @@ rm -rf "$d"
       raise ValueError(f"{where}: no build command (codes.{code}.build)")
     env_lines = as_lines(mc.get("env"))
     for d, dv in order:  # the environment of the codes it is built against, too
-      env_lines += as_lines(cfg.codes[d].get("env")) + as_lines(cfg.codes[d].get("on", {}).get(machine, {}).get("env"))
-      if dv != "default":
-        env_lines += as_lines(cfg.codes[d].get("variants", {}).get(dv, {}).get("env"))
+      for layer in cfg.layers(d, machine, dv):
+        env_lines += as_lines(layer.get("env"))
     for layer in layers[1:]:
       env_lines += as_lines(layer.get("env"))
     env_lines = list(dict.fromkeys(env_lines))  # the same line once
@@ -1245,6 +1313,7 @@ rm -rf "$d"
     configure_sh = script("configure step", configure_body) if configure_body.strip() else None
     return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
+            "layers": cfg.layer_names(code, machine, variant),
             "build_type_detected": detect_build_type(configure_body, build_body),
             # build_type is set but no command uses it ({build_type}, {cmake_build_type}, or the same value literally)
             "build_type_unused": bool(build_type) and not uses_build_type
@@ -1323,6 +1392,7 @@ rm -rf "$d"
     if r:
       out["missing"] = [v for v in out["missing"] if v in r["requires_env"]]
       out["requires_env"] = r["requires_env"]
+      out["layers"] = r["layers"]
       out["build_type"] = {"next": r["build_type_detected"], "set": r["build_type"], "built": ok and (ok.get("build_type") or detect_build_type(ok.get("configure_sh"), ok.get("build_sh"))),
                            "unused": r["build_type_unused"]}
     if active:
@@ -1345,8 +1415,11 @@ rm -rf "$d"
         rows.append({"code": code, "variant": v, "path": cfg.codes[code]["path"],
                      "description": cfg.codes[code].get("description", ""),
                      "cells": {m: self.cell(code, m, v, memo) for m in ms}})
+    by_vars = list(dict.fromkeys(v for c in cfg.codes.values() for v in c.get("by", {})))
     machines = [{"name": n, "host": m.get("host", ""), "root": m.get("root", "~/shipyard"),
-                 "description": m.get("description", "")} for n, m in cfg.machines.items()]
+                 "description": m.get("description", ""),
+                 "facts": {v: text_of(m["vars"][v]) for v in by_vars if v in m.get("vars", {})}}  # (what codes choose by)
+                for n, m in cfg.machines.items()]
     return {"machines": machines, "rows": rows}
 
   # requesting builds
@@ -2313,7 +2386,8 @@ def cmd_build_type(y: Yard, args):
     if args.value is None and not args.unset:
       bt = y.build_types(code, machine, variant)
       cell = y.cell(code, machine, variant).get("build_type") or {}
-      print(f"{name}: {bt['detected'] or '(none)'}" + (f" (set for the {bt['scope']})" if bt["set"] else "")
+      where = ("by " + " = ".join(bt["scope"].split(":")[1:])) if bt["scope"].startswith("by:") else f"for the {bt['scope']}"
+      print(f"{name}: {bt['detected'] or '(none)'}" + (f" (set {where})" if bt["set"] else "")
             + (f", built: {cell.get('built')}" if cell.get("built") and cell.get("built") != bt["detected"] else ""))
       if bt["unused"]:
         print(paint(f"  build_type {bt['set']} is set, but no command uses it: add {{cmake_build_type}} "

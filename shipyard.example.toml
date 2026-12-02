@@ -9,6 +9,8 @@
 # Settings come in layers, least specific first:
 #   [machines.M]                  how to enter M's environment, where things go there
 #   [codes.C]                     how to build C
+#   [codes.C.by.VAR.VALUE]        C on the machines whose var VAR is VALUE (e.g. gpu = nvidia; the
+#                                 value default: for the other machines)
 #   [codes.C.on.M]                C on machine M
 #   [codes.C.variants.V]          variant V of C (another build of the same code, e.g. debug)
 # env lines add up (machine, the codes C needs, C, C on M, the variant), vars are merged (the
@@ -32,7 +34,7 @@
 [machines.local]
 root = "~/shipyard"
 jobs = 16
-vars = { gpu_arch = "sm_86" }
+vars = { gpu = "none" }        # facts about the machine: codes choose their settings by them (by)
 
 [machines.gpu7]
 host = "gpu7"                    # ssh host (as in ~/.ssh/config); no host: this machine
@@ -40,7 +42,7 @@ root = "/scratch/roman/shipyard"
 env = '''
 module load gcc/12 openmpi/4.1 cuda/12.4
 '''
-vars = { gpu_arch = "sm_80" }
+vars = { gpu = "nvidia", gpu_arch = "sm_80", kokkos_arch = "AMPERE80" }
 
 [machines.daint]
 host = "daint"
@@ -50,14 +52,14 @@ root = "$SCRATCH/shipyard"       # expanded on the machine
 # wrapper = "srun -N1 -t 60 -A <account> uenv run --view=default prgenv-gnu/24.11:v1 --"
 wrapper = "uenv run --view=default prgenv-gnu/24.11:v1 --"
 jobs = 32
-vars = { gpu_arch = "sm_90" }
+vars = { gpu = "nvidia", gpu_arch = "sm_90", kokkos_arch = "HOPPER90" }
 max_builds = 2                   # builds at the same time on this machine (default 1)
 
 [machines.mi300]
 host = "mi300-test"
 root = "~/shipyard"
 env = ["module load rocm/6.2 openmpi", "export HIPCC_COMPILE_FLAGS_APPEND=-O3"]
-vars = { gpu_arch = "gfx942" }
+vars = { gpu = "amd", gpu_arch = "gfx942", kokkos_arch = "AMD_GFX942_APU" }
 
 
 [codes.quda]
@@ -108,3 +110,30 @@ env = "export MPI_HOME=$CRAY_MPICH_DIR MPI_INCLUDE=$CRAY_MPICH_DIR/include"   # 
 # path = "~/projects/legacy"
 # env = "source {src}/01-work/env.sh"
 # build = "bash 01-work/build.sh"
+
+
+# A Kokkos code: the same configure command everywhere, the backend chosen by the machine's gpu
+[codes.kronos]
+path = "~/projects/kronos"
+description = "kronos (Kokkos: OpenMP, CUDA or HIP by machine)"
+build_type = "Release"
+configure = '''
+cmake -G Ninja -S {src} -B {build} {cmake_build_type} \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_INSTALL_PREFIX={prefix} {backend}
+'''
+build = "cmake --build {build} -j {jobs} --target install"
+
+[codes.kronos.by.gpu.none]
+vars = { backend = ["-DKokkos_ENABLE_OPENMP=ON"] }
+
+[codes.kronos.by.gpu.nvidia]
+vars = { backend = ["-DKokkos_ENABLE_CUDA=ON", "-DKokkos_ENABLE_CUDA_CONSTEXPR=ON", "-DKokkos_ARCH_{kokkos_arch}=ON",
+                    "-DKokkos_ENABLE_OPENMP=ON"] }
+
+[codes.kronos.by.gpu.amd]
+vars = { backend = ["-DCMAKE_C_COMPILER=amdclang", "-DCMAKE_CXX_COMPILER=amdclang++", "-DKokkos_ENABLE_HIP=ON",
+                    "-DKokkos_ARCH_{kokkos_arch}=ON", "-DGPU_TARGETS={gpu_arch}"] }
+
+[codes.kronos.variants.omp]        # also a CPU-only build on the GPU machines
+vars = { backend = ["-DKokkos_ENABLE_OPENMP=ON"] }
+machines = ["gpu7", "daint"]
