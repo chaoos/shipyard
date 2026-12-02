@@ -931,6 +931,16 @@ class Handler(BaseHandler):
     text, offset, state = self.hub.read_log(int(bid), int(arg.get("offset", 0)))
     self.send_json({"text": text, "offset": offset, "state": state})
 
+  def get_cell(self, arg):
+    key = (arg["code"], arg["machine"], arg.get("variant", "default"))
+    builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
+    try:
+      r = self.hub.render(*key)
+      preview, error = {k: r[k] for k in ("env_sh", "build_sh", "wrapper", "needs", "recipe")}, None
+    except ValueError as e:
+      preview, error = None, str(e)
+    self.send_json({"cell": self.hub.cell(*key), "builds": [brief(b) for b in builds], "preview": preview, "error": error})
+
   def get_preview(self, arg):
     r = self.hub.render(arg["code"], arg["machine"], arg.get("variant", "default"))
     self.send_json({k: r[k] for k in ("env_sh", "build_sh", "wrapper", "needs", "recipe")})
@@ -956,6 +966,7 @@ Handler.ROUTES = [
   ("GET", r"/api/build/(\d+)", Handler.get_build),
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),
   ("GET", r"/api/preview", Handler.get_preview),
+  ("GET", r"/api/cell", Handler.get_cell),
   ("POST", r"/api/build", Handler.post_build),
   ("POST", r"/api/build/(\d+)/cancel", Handler.post_cancel),
   ("POST", r"/api/check", Handler.post_check),

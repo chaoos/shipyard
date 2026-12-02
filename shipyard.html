@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shipyard</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<style>
+:root { color-scheme: light dark; }
+:root {
+  --bg: #f7f7f5; --panel: #fff; --fg: #1d1d1f; --muted: #6b6b70; --line: #e2e2de; --accent: #1f7a6b;
+  --accent-fg: #fff; --code: #f0f0ec;
+  --ok: #1d7a3e; --ok-bg: #e2f3e7; --info: #3c5a99; --info-bg: #e5ecf9; --warn: #8a5a00; --warn-bg: #fbefd4;
+  --err: #b42318; --err-bg: #fde5e2; --run: #6d3fc0; --run-bg: #efe7fb; --none: #6b6b70; --none-bg: #eeeeea;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161618; --panel: #1f1f22; --fg: #e8e8ea; --muted: #9a9aa2; --line: #333338; --accent: #5cc4b0;
+    --accent-fg: #0d0d0f; --code: #2a2a2e;
+    --ok: #6fd28f; --ok-bg: #18301f; --info: #9fb6ec; --info-bg: #1d2840; --warn: #f0bf5a; --warn-bg: #3a2d10;
+    --err: #ff8a7a; --err-bg: #3d1a16; --run: #c3a3f5; --run-bg: #2c2140; --none: #9a9aa2; --none-bg: #2a2a2e;
+  }
+}
+:root[data-theme="dark"] {
+    --bg: #161618; --panel: #1f1f22; --fg: #e8e8ea; --muted: #9a9aa2; --line: #333338; --accent: #5cc4b0;
+    --accent-fg: #0d0d0f; --code: #2a2a2e;
+    --ok: #6fd28f; --ok-bg: #18301f; --info: #9fb6ec; --info-bg: #1d2840; --warn: #f0bf5a; --warn-bg: #3a2d10;
+    --err: #ff8a7a; --err-bg: #3d1a16; --run: #c3a3f5; --run-bg: #2c2140; --none: #9a9aa2; --none-bg: #2a2a2e;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); text-decoration: none; cursor: pointer; }
+a:hover { text-decoration: underline; }
+code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
+code { background: var(--code); padding: 1px 4px; border-radius: 4px; }
+pre { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow: auto; margin: 0; }
+pre.log { max-height: 65vh; white-space: pre; }
+pre .ts { color: var(--muted); }
+pre .sy { color: var(--accent); }
+pre .e { color: var(--err); }
+header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+header .brand { font-weight: 650; font-size: 15px; display: inline-flex; align-items: center; gap: 8px; }
+header .brand img { width: 22px; height: 22px; }
+header .cfg { color: var(--muted); font-size: 12.5px; }
+#conns { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.conn { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; cursor: pointer; background: var(--panel); color: var(--fg); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--none); }
+.dot.open { background: var(--ok); } .dot.error { background: var(--err); } .dot.disconnected { background: transparent; border: 1.5px solid var(--none); }
+main { padding: 16px; max-width: 1500px; margin: 0 auto; }
+h2 { font-size: 15px; margin: 22px 0 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+h2 .sub { font-weight: 400; color: var(--muted); font-size: 13px; }
+button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); cursor: pointer; white-space: nowrap; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+button.small { padding: 1px 7px; font-size: 12px; }
+button:disabled { opacity: .5; cursor: default; }
+.banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; white-space: pre-wrap; }
+.banner.err { background: var(--err-bg); color: var(--err); }
+.banner.info { background: var(--info-bg); color: var(--info); }
+.wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+th .host { font-weight: 400; }
+td.code { width: 260px; max-width: 260px; }
+td.code .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.code .name { font-weight: 600; }
+td.code .variant { color: var(--muted); font-weight: 400; }
+.meta { color: var(--muted); font-size: 12px; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+td.cell { min-width: 170px; cursor: pointer; }
+td.cell:hover { background: var(--code); }
+td.cell.sel { background: var(--code); box-shadow: inset 0 0 0 2px var(--accent); }
+td.na { color: var(--muted); text-align: center; vertical-align: middle; }
+.badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.s-up-to-date, .s-done { background: var(--ok-bg); color: var(--ok); }
+.s-stale { background: var(--warn-bg); color: var(--warn); }
+.s-running, .s-starting { background: var(--run-bg); color: var(--run); }
+.s-queued { background: var(--info-bg); color: var(--info); }
+.s-failed, .s-lost, .s-skipped { background: var(--err-bg); color: var(--err); }
+.s-never-built, .s-cancelled, .s-checking { background: var(--none-bg); color: var(--none); }
+.reasons { color: var(--warn); font-size: 12px; }
+.cellerr { color: var(--err); font-size: 12px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.detail { margin-top: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.detail h3 { margin: 0; font-size: 15px; }
+.tabs { display: flex; gap: 4px; margin: 12px 0 8px; flex-wrap: wrap; }
+.tabs a { padding: 4px 10px; border-radius: 6px; color: var(--fg); }
+.tabs a.on { background: var(--code); font-weight: 600; }
+.tabs a:hover { text-decoration: none; background: var(--code); }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
+@media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.hist { font-size: 12.5px; }
+.hist div { padding: 4px 6px; border-radius: 6px; cursor: pointer; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.hist div:hover, .hist div.on { background: var(--code); }
+.recent td { font-size: 12.5px; padding: 5px 10px; cursor: pointer; }
+.recent tr:hover td { background: var(--code); }
+.pop { position: fixed; z-index: 10; top: 52px; right: 16px; width: min(460px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
+.pop pre { white-space: pre-wrap; word-break: break-all; margin: 8px 0; }
+.diff .add { color: var(--ok); } .diff .del { color: var(--err); }
+#toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; max-width: calc(100vw - 32px); white-space: pre-wrap; z-index: 20; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand"><img src="/icon.svg" alt="">Shipyard</span>
+  <span class="cfg" id="cfg"></span>
+  <span id="conns"></span>
+</header>
+<main>
+  <div id="banner"></div>
+  <h2>Builds <span class="sub">codes × machines; click a cell for its log, scripts and history</span>
+    <span style="margin-left:auto" class="row"><button id="build-stale">Build all stale</button></span></h2>
+  <div class="wrap"><table id="matrix"></table></div>
+  <div id="detail"></div>
+  <h2>Recent builds</h2>
+  <div class="wrap"><table class="recent" id="recent"></table></div>
+</main>
+<div id="pop"></div>
+<div id="toast"></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const cls = s => 's-' + String(s).replace(/ /g, '-');
+const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
+const ACTIVE = ['queued', 'starting', 'running'];
+let state = null, sel = null, tab = 'log', shownBuild = null, logOffset = 0, logBusy = false, cellData = null, popFor = null;
+
+function ago(t) {
+  if (!t) return '';
+  const s = Date.now() / 1000 - t;
+  return s < 90 ? `${Math.round(s)}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago` : s < 129600 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
+}
+function dur(b) {
+  if (!b || !b.started) return '';
+  const s = (b.finished || Date.now() / 1000) - b.started;
+  return s < 90 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
+}
+const shaText = b => b && b.sha ? `${b.sha.slice(0, 10)} on ${esc(b.branch)}${b.dirty ? ' +changes' : ''}` : '';
+function toast(msg, ms = 3500) {
+  const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms);
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error: `HTTP ${r.status}`}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+const q = o => new URLSearchParams(o).toString();
+
+// --- matrix -----------------------------------------------------------------------------------------
+function renderMatrix() {
+  const s = state;
+  $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
+  $('#banner').innerHTML = s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '';
+  const ms = s.machines;
+  let h = `<tr><th>code</th>${ms.map(m => `<th title="${esc(m.description)}">${esc(m.name)}<br><span class="host">${esc(m.host || 'this machine')}</span></th>`).join('')}</tr>`;
+  for (const row of s.rows) {
+    const any = Object.values(row.cells)[0];
+    const loc = any ? any.local : null;
+    const head = loc ? (loc.error ? `<div class="cellerr">${esc(loc.error)}</div>` : `<div class="meta mono">${shaText(loc)}</div>`) : '';
+    h += `<tr><td class="code"><span class="name">${esc(row.code)}</span>${row.variant !== 'default' ? `<span class="variant">:${esc(row.variant)}</span>` : ''}
+      <div class="meta" title="${esc(row.path)}">${esc(row.description || row.path)}</div>${head}</td>`;
+    for (const m of ms) {
+      const c = row.cells[m.name];
+      if (!c) { h += '<td class="na">—</td>'; continue; }
+      const key = `${c.code}@${c.machine}:${c.variant}`;
+      const ok = c.ok, act = c.active.length ? c.active[c.active.length - 1] : null;
+      const issel = sel && key === `${sel.code}@${sel.machine}:${sel.variant}`;
+      h += `<td class="cell${issel ? ' sel' : ''}" data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}">
+        <div class="row">${badge(c.state)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
+          <span style="margin-left:auto"><button class="small" data-build title="Build (and what it needs, if stale)">Build</button></span></div>
+        ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">build ${ok.id} · ${ago(ok.finished)}</div>` : ''}
+        ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
+        ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">build ${c.last.id}: ${esc(c.last.error || c.last.state)}</div>` : ''}
+        ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}</td>`;
+    }
+    h += '</tr>';
+  }
+  if (!s.rows.length) h += `<tr><td colspan="${ms.length + 1}" class="meta">No codes configured.</td></tr>`;
+  $('#matrix').innerHTML = h;
+  const stale = s.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale');
+  $('#build-stale').disabled = !stale.length;
+  $('#build-stale').textContent = stale.length ? `Build all stale (${stale.length})` : 'Build all stale';
+}
+
+function renderRecent() {
+  $('#recent').innerHTML = '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
+    state.builds.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
+      <td>${b.id}</td><td>${badge(b.state)}</td><td>${esc(b.code)}@${esc(b.machine)}${b.variant !== 'default' ? ':' + esc(b.variant) : ''}</td>
+      <td class="mono">${shaText(b)}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}</td>
+      <td class="meta">${esc(b.error || '')}</td></tr>`).join('') || '<tr><td class="meta">No builds yet.</td></tr>';
+}
+
+function renderConns() {
+  const cs = state.connections;
+  $('#conns').innerHTML = Object.entries(cs).map(([n, c]) =>
+    `<span class="conn" data-m="${esc(n)}" title="${esc(c.error || c.state)}"><span class="dot ${c.state}"></span>${esc(n)}</span>`).join('');
+  if (popFor) renderPop();
+}
+
+function renderPop() {
+  const c = state.connections[popFor];
+  if (!c) { $('#pop').innerHTML = ''; popFor = null; return; }
+  $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${esc(popFor)}</b><span class="meta">${esc(c.host)}</span>${badge(c.state)}
+    <span style="margin-left:auto"><button class="small" data-close>✕</button></span></div>
+    ${c.error ? `<pre class="meta">${esc(c.error)}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(c.poll_error)}</pre>` : ''}
+    <p class="meta">${c.ok_at ? `last call worked ${ago(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
+    <pre>./shipyard.py connect ${esc(popFor)}</pre>
+    <div class="row"><button data-act="connect">Connect</button><button data-act="reconnect">Reconnect</button><button data-act="disconnect">Disconnect</button></div></div>`;
+}
+
+// --- detail of a cell ---------------------------------------------------------------------------------
+async function loadCell() {
+  if (!sel) return;
+  try { cellData = await api('/api/cell?' + q(sel)); } catch (e) { cellData = {error: e.message, builds: [], cell: null}; }
+  if (shownBuild === null || !cellData.builds.some(b => b.id === shownBuild)) {
+    const b = cellData.builds[0];
+    if (b && b.id !== shownBuild) { shownBuild = b.id; logOffset = 0; $('#logpre') && ($('#logpre').innerHTML = ''); }
+  }
+  renderDetail();
+}
+
+function fmtLog(text) {
+  return esc(text).split('\n').map(l => l.replace(/^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d )/, '<span class="ts">$1</span>')
+    .replace(/(\[shipyard\].*)$/, '<span class="sy">$1</span>').replace(/^(.*\b(?:error|Error|ERROR)\b.*)$/, '<span class="e">$1</span>')).join('\n');
+}
+
+function renderDetail() {
+  if (!sel) { $('#detail').innerHTML = ''; return; }
+  const d = cellData || {builds: []}, c = d.cell;
+  const b = d.builds.find(x => x.id === shownBuild);
+  const active = d.builds.filter(x => ACTIVE.includes(x.state));
+  const keepLog = $('#logpre') && tab === 'log' ? $('#logpre').innerHTML : '';
+  let body = '';
+  if (tab === 'log') body = b ? `<pre class="log" id="logpre">${keepLog}</pre>` : '<p class="meta">Never built.</p>';
+  else if (tab === 'env' || tab === 'build') {
+    const rec = b && b.id ? (d.full && d.full.id === b.id ? d.full : null) : null;
+    const text = rec ? rec[tab === 'env' ? 'env_sh' : 'build_sh'] : d.preview ? d.preview[tab === 'env' ? 'env_sh' : 'build_sh'] : '';
+    body = (rec ? `<p class="meta">as used by build ${rec.id}${rec.wrapper ? `, run inside <code>${esc(rec.wrapper)}</code>` : ''}; written next to the build as <code>${tab === 'env' ? 'env.sh' : 'build.sh'}</code></p>`
+                : `<p class="meta">as the next build would run it${d.preview && d.preview.wrapper ? `, inside <code>${esc(d.preview.wrapper)}</code>` : ''}</p>`)
+      + (d.error && !rec ? `<div class="banner err">${esc(d.error)}</div>` : '') + `<pre>${esc(text || '')}</pre>`;
+    if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
+  } else if (tab === 'next') {
+    body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p><pre>${esc(d.preview.env_sh)}</pre><p class="meta">build.sh</p><pre>${esc(d.preview.build_sh)}</pre>`;
+  } else if (tab === 'fp') {
+    const rec = d.full && b && d.full.id === b.id ? d.full : null;
+    if (b && !rec) loadFull(b.id);
+    const chk = c && c.check;
+    body = `<p class="meta">What build ${b ? b.id : '–'} was made with (after loading its environment). <b>Check</b> compares it with the machine now.</p>
+      ${chk ? `<p>${chk.diff ? badge('stale') + ' the environment changed' : badge('up to date') + ' the environment is the same'} <span class="meta">(checked ${ago(chk.at)})</span></p>
+        ${chk.diff ? `<pre class="diff">${chk.diff.split('\n').map(l => `<span class="${l[0] === '+' ? 'add' : 'del'}">${esc(l)}</span>`).join('\n')}</pre><p></p>` : ''}` : ''}
+      <pre>${esc(rec ? rec.fingerprint || '(none recorded)' : '')}</pre>`;
+  }
+  const deps = d.full && b && d.full.id === b.id && Object.keys(d.full.deps || {}).length
+    ? `<div class="meta">built against ${Object.entries(d.full.deps).map(([k, v]) => `${esc(k)} (build ${v})`).join(', ')}</div>` : '';
+  $('#detail').innerHTML = `<div class="detail">
+    <div class="row"><h3>${esc(sel.code)}@${esc(sel.machine)}${sel.variant !== 'default' ? ':' + esc(sel.variant) : ''}</h3>${c ? badge(c.state) : ''}
+      ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
+      <span style="margin-left:auto" class="row">
+        <button class="primary" data-do="build" title="Build it, and first what it needs if that is stale or was never built">Build</button>
+        <button data-do="build-nodeps" title="Build it against what is built already">Build alone</button>
+        <button data-do="check" title="Compare the environment on the machine now with the one of the last build">Check environment</button>
+        ${active.length ? `<button data-do="cancel">Cancel ${active.length > 1 ? 'all' : ''}</button>` : ''}
+        <button data-do="close">✕</button></span></div>
+    ${c && c.local && !c.local.error ? `<div class="meta">local clone: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
+    ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
+    ${deps}
+    <div class="cols"><div>
+      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['build', 'build.sh'], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}</div>
+      ${body}</div>
+      <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
+        <b>${x.id}</b>${badge(x.state)}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
+    </div></div>`;
+  if (tab === 'log' && b) pollLog();
+}
+
+async function loadFull(id) {
+  if (loadFull.busy === id) return;
+  loadFull.busy = id;
+  try { const r = await api(`/api/build/${id}`); if (cellData) { cellData.full = r; renderDetail(); } } catch (e) { toast(e.message); }
+  loadFull.busy = null;
+}
+
+async function pollLog() {
+  if (logBusy || shownBuild === null) return;
+  logBusy = true;
+  const id = shownBuild;
+  try {
+    const r = await api(`/api/build/${id}/log?offset=${logOffset}`);
+    if (id === shownBuild && $('#logpre')) {
+      const pre = $('#logpre'), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+      if (r.text) { pre.insertAdjacentHTML('beforeend', fmtLog(r.text)); logOffset = r.offset; }
+      if (atEnd) pre.scrollTop = pre.scrollHeight;
+    }
+  } catch (e) { /* the machine may be unreachable: try again later */ }
+  logBusy = false;
+}
+
+// --- actions ------------------------------------------------------------------------------------------
+async function build(specs, deps = true) {
+  try {
+    const r = await api('/api/build', {builds: specs, deps});
+    toast(`Queued: build ${r.ids.filter(x => x).join(', ') || '(nothing to do)'}`);
+    await refresh(); if (sel) { shownBuild = null; await loadCell(); }
+  } catch (e) { toast(e.message, 6000); }
+}
+
+document.addEventListener('click', async ev => {
+  const t = ev.target;
+  if (t.closest('[data-build]')) {
+    const td = t.closest('td.cell');
+    ev.stopPropagation();
+    return build([{code: td.dataset.code, machine: td.dataset.machine, variant: td.dataset.variant}]);
+  }
+  const cell = t.closest('td.cell, .recent tr[data-id]');
+  if (cell) {
+    const next = {code: cell.dataset.code, machine: cell.dataset.machine, variant: cell.dataset.variant};
+    const same = sel && q(sel) === q(next);
+    sel = next;
+    const id = cell.dataset.id ? +cell.dataset.id : null;
+    if (!same || id) { shownBuild = id; logOffset = 0; cellData = null; tab = 'log'; $('#detail').innerHTML = ''; }
+    setHash(); renderMatrix(); await loadCell();
+    if (!same) $('#detail').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    return;
+  }
+  const hb = t.closest('.hist [data-b]');
+  if (hb) { shownBuild = +hb.dataset.b; logOffset = 0; tab = 'log'; $('#logpre') && ($('#logpre').innerHTML = ''); return renderDetail(); }
+  const tb = t.closest('[data-tab]');
+  if (tb && tb.dataset.tab) { tab = tb.dataset.tab; logOffset = 0; $('#logpre') && ($('#logpre').innerHTML = ''); return renderDetail(); }
+  const act = t.closest('[data-do]');
+  if (act && sel) {
+    const what = act.dataset.do;
+    if (what === 'close') { sel = null; cellData = null; setHash(); renderDetail(); return renderMatrix(); }
+    if (what === 'build' || what === 'build-nodeps') return build([sel], what === 'build');
+    if (what === 'cancel') {
+      for (const b of cellData.builds.filter(x => ACTIVE.includes(x.state))) {
+        try { await api(`/api/build/${b.id}/cancel`, {}); } catch (e) { toast(e.message); }
+      }
+      return loadCell();
+    }
+    if (what === 'check') {
+      act.disabled = true; act.textContent = 'Checking…';
+      try {
+        const r = await api('/api/check', sel);
+        toast(r.build === null ? 'Never built: nothing to compare with' : r.diff.length ? `The environment changed since build ${r.build}` : `The environment is as for build ${r.build}`);
+        tab = 'fp'; await loadCell();
+      } catch (e) { toast(e.message, 6000); renderDetail(); }
+      return;
+    }
+  }
+  const cn = t.closest('.conn');
+  if (cn) { popFor = popFor === cn.dataset.m ? null : cn.dataset.m; return popFor ? renderPop() : ($('#pop').innerHTML = ''); }
+  if (t.closest('[data-close]')) { popFor = null; $('#pop').innerHTML = ''; return; }
+  const ca = t.closest('#pop [data-act]');
+  if (ca) {
+    ca.disabled = true;
+    try { const r = await api(`/api/machine/${encodeURIComponent(popFor)}/${ca.dataset.act}`, {}); toast(r.output, 6000); }
+    catch (e) { toast(e.message, 8000); }
+    return refresh();
+  }
+});
+
+$('#build-stale').onclick = () => build(state.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale')
+  .map(c => ({code: c.code, machine: c.machine, variant: c.variant})));
+
+function setHash() {
+  const h = sel ? `#${sel.code}@${sel.machine}${sel.variant !== 'default' ? ':' + sel.variant : ''}` : ' ';
+  history.replaceState(null, '', h === ' ' ? location.pathname : h);
+}
+function fromHash() {
+  const m = decodeURIComponent(location.hash.slice(1)).match(/^([\w.-]+)@([\w.-]+)(?::([\w.-]+))?$/);
+  if (m) { sel = {code: m[1], machine: m[2], variant: m[3] || 'default'}; shownBuild = null; logOffset = 0; cellData = null; }
+}
+fromHash();
+window.addEventListener('hashchange', () => { fromHash(); refresh(); });
+
+let lastVersion = null;
+async function refresh() {
+  try {
+    state = await api('/api/state');
+  } catch (e) {
+    $('#banner').innerHTML = `<div class="banner err">${esc(e.message)} — is shipyard.py serve running?</div>`;
+    return;
+  }
+  renderMatrix(); renderRecent(); renderConns();
+  if (sel && (state.version !== lastVersion || !cellData)) await loadCell();
+  else if (sel && tab === 'log') pollLog();
+  lastVersion = state.version;
+}
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 2500);
+</script>
+</body>
+</html>
