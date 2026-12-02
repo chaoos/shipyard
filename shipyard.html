@@ -181,6 +181,8 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .help code { font-size: 12px; overflow-wrap: anywhere; }
 .editor > .meta code { overflow-wrap: anywhere; }
 .err-inline { color: var(--err); white-space: pre-wrap; margin-top: 10px; }
+textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
+.fields .verr { color: var(--err); font-size: 12px; margin-top: 3px; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; max-width: calc(100vw - 32px); white-space: pre-wrap; z-index: 20; }
 </style>
 </head>
@@ -323,6 +325,7 @@ function renderMatrix() {
         ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
         ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">build ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
         ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
+        ${c.build_type && c.build_type.unused ? `<div class="cellerr" title="add {cmake_build_type} (or -DCMAKE_BUILD_TYPE={build_type}) to the configure command">build_type ${esc(c.build_type.set)} not used by any command</div>` : ''}
         ${c.missing && c.missing.length ? `<div class="cellerr" title="requires_env: the environment there does not set them">not set: ${c.missing.map(esc).join(', ')}</div>` : ''}</td>`;
     }
     h += '</tr>';
@@ -570,8 +573,7 @@ function btRow(c) {
       <option value="machine" ${btInfo.scope === 'machine' ? 'selected' : ''}>only on ${esc(sel.machine)}</option>
       ${btInfo.variants ? `<option value="variant" ${btInfo.scope === 'variant' ? 'selected' : ''}>for the variant ${esc(sel.variant)}</option>` : ''}</select>
     <button class="small" data-do="set-bt">Set</button>
-    ${bt.unused ? `<span class="cellerr">build_type ${esc(bt.set)} is set, but the configure command passes -DCMAKE_BUILD_TYPE=${esc(bt.next)} itself: use <code>{cmake_build_type}</code> or <code>{build_type}</code> there</span>`
-      : bt.injected ? '<span class="meta" title="the configure command names no build type: configure.sh adds -DCMAKE_BUILD_TYPE to every cmake call that configures">(passed to cmake by shipyard)</span>' : ''}</div>`;
+    ${bt.unused ? `<span class="cellerr">build_type ${esc(bt.set)} is set, but no command uses it: add <code>{cmake_build_type}</code> (or <code>-DCMAKE_BUILD_TYPE={build_type}</code>) to the configure command (<a href="#/config/codes/${esc(sel.code)}">edit</a>)</span>` : ''}</div>`;
 }
 document.addEventListener('change', ev => {
   if (ev.target.id === 'bt-sel') { const c = $('#bt-custom'); c.hidden = ev.target.value !== '__custom'; if (!c.hidden) c.focus(); }
@@ -850,7 +852,33 @@ function renderCfgEditor() {
     ${cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
     ${body}
     <div id="cfg-out"></div></div>`;
+  validateCfg();
 }
+
+// A build type that no command uses: the configure fields get a red border and say so (as you type).
+// Used: {build_type} or {cmake_build_type} in configure, build or a var (of any layer of the code).
+function validateCfg() {
+  const ed = $('#cfg-editor .editor');
+  if (!ed || !cfgSel || cfgSel.kind !== 'codes' || cfgTab !== 'form') return;
+  const fields = [...ed.querySelectorAll('[data-f]')];
+  const val = f => fields.filter(e => e.dataset.f === f).map(e => e.value || '').join('\n');
+  const set = fields.filter(e => e.dataset.f === 'build_type').map(e => e.value.trim()).filter(Boolean);
+  const used = /\{(cmake_)?build_type\}/.test(val('configure') + val('build') + val('vars'));
+  const literal = set.length && set.every(t => (val('configure') + val('build')).includes(`CMAKE_BUILD_TYPE=${t}`));
+  const bad = set.length && !used && !literal;
+  for (const c of fields.filter(e => e.dataset.f === 'configure')) {
+    const top = !c.closest('.sub');
+    const on = bad && (top || c.value.trim());  // (the code's configure, and those a machine or variant sets)
+    c.classList.toggle('invalid', !!on);
+    let msg = c.parentElement.querySelector('.verr');
+    if (on && !msg) { msg = document.createElement('div'); msg.className = 'verr'; c.after(msg); }
+    if (msg) {
+      if (on) msg.innerHTML = `build_type ${esc(set.join(', '))} is set, but no command uses it: add <code>{cmake_build_type}</code> (or <code>-DCMAKE_BUILD_TYPE={build_type}</code>)`;
+      else msg.remove();
+    }
+  }
+}
+document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor')) validateCfg(); });
 
 function gatherLayer(root) {
   const out = {};
@@ -927,10 +955,11 @@ document.addEventListener('click', ev => {
     cfgDirty = true;
     if (add.dataset.cfgAdd === 'on') $('#cfg-on').insertAdjacentHTML('beforeend', onBlock($('#cfg-add-on').value, EMPTY_LAYER));
     else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
+    validateCfg();
     return;
   }
   const rm = t.closest('[data-cfg-rm]');
-  if (rm) { cfgDirty = true; rm.closest('.sub').remove(); }
+  if (rm) { cfgDirty = true; rm.closest('.sub').remove(); validateCfg(); }
 });
 window.addEventListener('beforeunload', ev => { if (view === 'config' && cfgDirty) { ev.preventDefault(); ev.returnValue = ''; } });
 
