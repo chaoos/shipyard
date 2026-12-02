@@ -515,7 +515,7 @@ class Yard:
         out["reasons"].append("environment changed")
       out["check"] = chk[0] if chk and chk[0]["build"] == ok["id"] else None
     if active:
-      out["state"] = active[-1]["state"] if any(b["state"] == "running" for b in active) is False else "running"
+      out["state"] = "running" if any(b["state"] == "running" for b in active) else active[-1]["state"]
     elif last and last["state"] in BAD and (not ok or last["id"] > ok["id"]):
       out["state"] = last["state"]
     elif not ok:
@@ -730,7 +730,7 @@ cd "$d"
 touch heartbeat
 setsid nohup bash job.sh shipyard_build_{build_id}. </dev/null >/dev/null 2>&1 &
 echo "$! $(hostname)"
-(cd .. && ls -1t | tail -n +{KEEP_JOBS + 1} | xargs -r rm -rf) || true
+(cd .. && for old in $(ls -1t | tail -n +{KEEP_JOBS + 1}); do [ -e "$old/exit" ] && rm -rf "$old"; done) || true  # (finished ones)
 """, timeout=120)
     pid, node = out.decode().split()[-2:]
     return int(pid), node
@@ -775,8 +775,9 @@ echo "$! $(hostname)"
     d = shlex.quote(b["jobdir"])
     try:
       out = m.sh(f'cat {d}/log 2>/dev/null; echo "{MARK}"; cat {d}/fingerprint 2>/dev/null; true', timeout=300)
-      text, _, fp = out.decode("utf-8", "replace").partition(MARK + "\n")
-      (self.logs / f"{build_id}.log").write_text(text)
+      text, _, fp = out.rpartition(MARK.encode() + b"\n")
+      (self.logs / f"{build_id}.log").write_bytes(text)  # (as it is: offsets stay those of the log on the machine)
+      fp = fp.decode("utf-8", "replace")
     except Exception as e:
       log.warning(f"build {build_id}: could not fetch its log: {e}")
       fp = ""
@@ -1173,7 +1174,7 @@ def cmd_connect(y: Yard, args):
   if m.connected() is not None:
     print(f"{m.name}: already connected")
   else:
-    rc = subprocess.call([*[a for a in SSH_BASE if a != "BatchMode=yes"], "-o", "ControlMaster=yes",
+    rc = subprocess.call([*["BatchMode=no" if a == "BatchMode=yes" else a for a in SSH_BASE], "-o", "ControlMaster=yes",
                           "-o", "ControlPersist=yes", "-fN", m.host])
     if rc:
       return rc
