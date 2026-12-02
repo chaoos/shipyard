@@ -1,0 +1,399 @@
+"""
+Shared parts of the hubs (plot_hub.py, shipyard.py): ssh to the machines over one shared
+connection, detached jobs that report through files, and the local web server with its access
+token. Standard library only.
+
+ssh runs non-interactively (BatchMode) over a shared connection (ControlMaster) whose socket
+all hubs use, so a host connected once (by hand for a password or MFA: MASTER_HINT) serves them all.
+"""
+
+from __future__ import annotations
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urlparse
+
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+CONTROL_PATH = "~/.ssh/plot_hub-%C"  # (the name from before there were several hubs: open connections stay valid)
+SSH_BASE = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30",
+            "-o", f"ControlPath={CONTROL_PATH}"]
+SSH = [*SSH_BASE, "-o", "ControlMaster=auto", "-o", "ControlPersist=30m"]  # shares (or opens) one connection
+MASTER_HINT = f"ssh -o ControlMaster=yes -o ControlPath={CONTROL_PATH} -o ControlPersist=yes -fN"
+EOF = "PLOT_HUB_EOF"  # here-document delimiter in the scripts sent to the machines
+HEARTBEAT_STALE = 90  # s without a heartbeat: the job is lost (killed, machine rebooted)
+
+# Prefixes every line (and every \r segment, e.g. of a progress bar) of a job's output with the time,
+# passing it on at once. Runs on the target with its system python3.
+TIMESTAMPER = r"""import os, re, sys, time
+start = True
+while True:
+  data = os.read(0, 65536)
+  if not data:
+    break
+  out = bytearray()
+  for part in re.split(rb"([\r\n])", data):
+    if part in (b"\r", b"\n"):
+      out += part
+      start = True
+    elif part:
+      if start:
+        out += time.strftime("%Y-%m-%d %H:%M:%S ").encode()
+        start = False
+      out += part
+  os.write(1, out)
+"""
+
+
+def job_script(wrapper: str = "") -> str:
+  """job.sh of a detached job, run in its job directory next to cmd.sh and ts.py (TIMESTAMPER)."""
+  return f"""# Runs the command in its own process group and reports through files here, so that any
+# login node of the target can follow it: heartbeat (touched while running), exit (the exit
+# code at the end); a file cancel stops it (TERM, KILL after 15 s). Its output goes to log,
+# each line with the time (without python3: as it is).
+if command -v python3 > /dev/null 2>&1; then exec 3> >(python3 -I -u ts.py >> log); ts=$!; else exec 3>> log; ts=; fi
+setsid {wrapper} bash -l cmd.sh >&3 2>&3 < /dev/null &
+job=$!
+n=0
+while kill -0 "$job" 2>/dev/null; do
+  touch heartbeat
+  if [ -e cancel ]; then
+    [ $n = 0 ] && kill -TERM -- -"$job" 2>/dev/null
+    n=$((n + 1))
+    [ $n = 8 ] && kill -KILL -- -"$job" 2>/dev/null
+  fi
+  sleep 2
+done
+wait "$job"
+rc=$?
+exec 3>&-  # the timestamper ends once it has written everything
+[ -n "$ts" ] && for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$ts" 2>/dev/null || break; sleep 0.2; done
+echo $rc > exit.tmp && mv exit.tmp exit
+"""
+
+
+def job_state_sh(d: str) -> str:
+  """Shell that prints the state of the job in directory d (quoted): its exit code, running or lost."""
+  fresh = f'[ $(( $(date +%s) - $(stat -c %Y {d}/heartbeat) )) -lt {HEARTBEAT_STALE} ]'
+  return (f'$(if [ -s {d}/exit ]; then cat {d}/exit; elif [ -e {d}/heartbeat ]; then {fresh} && echo running '
+          f'|| echo lost; else echo lost; fi)')
+
+
+class NotFound(Exception):
+  pass
+
+
+class Disconnected(RuntimeError):
+  """The target was disconnected in the hub: no ssh calls until it is connected again."""
+
+
+def git(*args, cwd=None, timeout=120, env=None) -> str:
+  env = dict(os.environ, GIT_TERMINAL_PROMPT="0", **(env or {}))
+  r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+  if r.returncode:
+    raise RuntimeError(f"git {args[0]}: {(r.stderr or r.stdout).strip()}")
+  return r.stdout.strip()
+
+
+def is_git_dir(path) -> bool:
+  return Path(path, ".git").exists()
+
+
+def shpath(p: str) -> str:
+  """A path for a shell script: absolute as it is, ~ and relative paths relative to $HOME."""
+  if p.startswith("/"):
+    return shlex.quote(p)
+  p = p[2:] if p.startswith("~/") else "" if p == "~" else p
+  return '"$HOME"' + ("/" + shlex.quote(p) if p else "")
+
+
+# --- Machines over ssh ----------------------------------------------------------------------------
+
+class SshTarget:
+  """This machine (no host) or an ssh host. Needs name, host, local and disconnected, and a hub
+  with contact_ok(name) and contact_failed(name, error)."""
+
+  hub = name = host = None
+  local = disconnected = False
+
+  def sh(self, script, data: bytes | None = None, timeout=60) -> bytes:
+    """Run a bash script on the target (data goes to stdin, then the script must be one line)."""
+    if self.disconnected and not self.local:
+      raise Disconnected(f"{self.name} is disconnected (connect it in the connection overlay)")
+    if self.local:
+      cmd, inp = ["bash", "-c", script], data
+    elif data is None:
+      cmd, inp = [*SSH, self.host, "bash -s"], script.encode()
+    else:
+      cmd, inp = [*SSH, self.host, "bash -c " + shlex.quote(script)], data
+    kw = {"input": inp} if inp is not None else {"stdin": subprocess.DEVNULL}
+    try:
+      r = subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=Path.home(), **kw)
+    except subprocess.TimeoutExpired:
+      if not self.local:
+        self.hub.contact_failed(self.name, f"no answer within {timeout} s")
+      raise
+    if r.returncode:
+      err = r.stderr.decode(errors="replace").strip() or f"exit code {r.returncode}"
+      if not self.local and r.returncode == 255:  # ssh itself failed (a command failing is no connection problem)
+        self.hub.contact_failed(self.name, err)
+      raise RuntimeError(f"{self.name}: {err}")
+    if not self.local:
+      self.hub.contact_ok(self.name)
+    return r.stdout
+
+  def connected(self) -> int | None:
+    """The pid of the shared ssh connection if it is open (asks the local master, never logs in)."""
+    try:
+      r = subprocess.run([*SSH, "-O", "check", self.host], capture_output=True, timeout=5)
+    except subprocess.TimeoutExpired:
+      return None
+    m = re.search(rb"pid=(\d+)", r.stderr)
+    return (int(m[1]) if m else 0) if r.returncode == 0 else None
+
+  def connect(self) -> str:
+    """Open the shared connection, kept until disconnected. Without prompts (BatchMode): a host
+    that needs a password or MFA must be connected in a terminal (MASTER_HINT)."""
+    if self.connected() is not None:
+      return "Already connected."
+    msg = ""
+    for attempt in range(2):
+      with tempfile.TemporaryFile() as err:  # ssh -f keeps running: no pipes it would hold open
+        r = subprocess.run([*SSH_BASE, "-o", "ControlMaster=yes", "-o", "ControlPersist=yes", "-fN", self.host],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, timeout=30)
+        err.seek(0)
+        msg = " ".join(err.read().decode(errors="replace").split())
+      # ssh may complain about the new master (e.g. another call opened one at the same time, or
+      # an old one was still closing): what counts is whether a connection is open now.
+      for _ in range(10):
+        if self.connected() is not None:
+          return f"Connected to {self.host}."
+        if r.returncode and "Permission denied" in msg:
+          break
+        time.sleep(0.3)
+      if "Permission denied" in msg or "Could not resolve" in msg:
+        break
+    self.hub.contact_failed(self.name, msg or f"exit code {r.returncode}")
+    raise RuntimeError(f"Connecting to {self.host} failed: {msg.rstrip('.') or r.returncode}. If it needs a password "
+                       f"or MFA, connect in a terminal: {MASTER_HINT} {self.host}")
+
+  def disconnect(self) -> str:
+    """Close the shared connection and wait until it is gone (a new one must not meet the old one)."""
+    if self.connected() is None:
+      return "Not connected."
+    r = subprocess.run([*SSH_BASE, "-O", "exit", self.host], capture_output=True, timeout=15)
+    if r.returncode:
+      raise RuntimeError(r.stderr.decode(errors="replace").strip() or f"exit code {r.returncode}")
+    for _ in range(20):
+      if self.connected() is None:
+        break
+      time.sleep(0.25)
+    time.sleep(0.5)  # it removes its socket when it is done
+    return f"Disconnected from {self.host}."
+
+
+# --- Web server -----------------------------------------------------------------------------------
+
+LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><style>
+:root { color-scheme: light dark; --bg: #f7f7f5; --panel: #fff; --fg: #1d1d1f; --muted: #6b6b70; --line: #e2e2de; --accent: #2f5fd0; --err: #b42318; }
+@media (prefers-color-scheme: dark) { :root { --bg: #161618; --panel: #1f1f22; --fg: #e8e8ea; --muted: #9a9aa2; --line: #333338; --accent: #6f95f0; --err: #ff8a7a; } }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
+form { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px; width: min(420px, calc(100vw - 32px)); }
+h1 { font-size: 18px; margin: 0 0 6px; } p { color: var(--muted); margin: 0 0 14px; } .err { color: var(--err); }
+input, button { font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
+input { width: 100%; box-sizing: border-box; margin-bottom: 10px; font-family: ui-monospace, Menlo, monospace; }
+button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; }
+</style></head><body><form method="get" action="/">
+<h1>{title}</h1><p>Enter the token that <code>{script}</code> printed in its terminal.</p>{error}
+<input name="token" type="password" autocomplete="current-password" placeholder="token" autofocus required>
+<button>Open</button></form></body></html>"""
+
+
+class BaseHandler(BaseHTTPRequestHandler):
+  """Routes (ROUTES: [(method, regex, function(handler, arg, *groups))]), the access token, and
+  the protections of a server that runs commands: Host header, JSON posts only."""
+
+  ROUTES: list = []
+  ICONS: dict = {}  # {"svg"|"png": (path, content type)}
+  TITLE = SCRIPT = ""
+
+  @property
+  def hub(self):
+    return self.server.hub
+
+  def log_message(self, fmt, *args):
+    logging.getLogger(self.server_version).debug(fmt % args)
+
+  def send_json(self, obj, code=200):
+    data = json.dumps(obj).encode()
+    self.send_response(code)
+    self.send_header("Content-Type", "application/json")
+    self.send_header("Content-Length", str(len(data)))
+    self.send_header("Cache-Control", "no-store")
+    self.end_headers()
+    self.wfile.write(data)
+
+  def send_bytes(self, data, ctype, name, attachment=False):
+    """data (a version from the archive: never changes) as a file."""
+    self.send_response(200)
+    self.send_header("Content-Type", ctype)
+    self.send_header("Content-Length", str(len(data)))
+    ascii_name = re.sub(r'[^\w.+-]', "_", name)
+    self.send_header("Content-Disposition", f'{"attachment" if attachment else "inline"}; filename="{ascii_name}"; '
+                                            f"filename*=UTF-8''{quote(name)}")
+    self.send_header("Cache-Control", "max-age=31536000, immutable")
+    self.end_headers()
+    self.wfile.write(data)
+
+  def send_path(self, path, ctype, name=None, immutable=False, attachment=False):
+    name = name or Path(path).name
+    self.send_response(200)
+    self.send_header("Content-Type", ctype)
+    self.send_header("Content-Length", str(os.path.getsize(path)))
+    ascii_name = re.sub(r'[^\w.+-]', "_", name)
+    self.send_header("Content-Disposition", f'{"attachment" if attachment else "inline"}; filename="{ascii_name}"; '
+                                            f"filename*=UTF-8''{quote(name)}")
+    # A versioned URL (?v=mtime&s=size) never changes: the browser keeps it.
+    self.send_header("Cache-Control", "max-age=31536000, immutable" if immutable else "no-cache")
+    self.end_headers()
+    with open(path, "rb") as f:
+      shutil.copyfileobj(f, self.wfile)
+
+  def host_ok(self) -> bool:
+    # Against DNS rebinding: a page elsewhere must not drive this server, which runs commands.
+    if self.server.public:
+      return True
+    host = self.headers.get("Host", "")
+    host = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+    return host.strip("[]").lower() in (*LOOPBACK, *self.server.allowed_hosts)
+
+  def do_GET(self):
+    self.dispatch("GET")
+
+  def do_POST(self):
+    self.dispatch("POST")
+
+  def authorized(self, method, url) -> bool:
+    """Whether the request carries the token (cookie, or ?token= which then sets the cookie);
+    otherwise it is answered here: the token prompt for pages, 401 for the API."""
+    token = self.server.token
+    if not token:
+      return True
+    given = parse_qs(url.query).get("token", [None])[0] if method == "GET" else None
+    if given is not None and hmac.compare_digest(given.encode(), token.encode()):
+      rest = urlencode([(k, v) for k, v in parse_qsl(url.query) if k != "token"])
+      self.send_response(303)  # drop the token from the address bar
+      self.send_header("Location", url.path + ("?" + rest if rest else ""))
+      self.send_header("Set-Cookie", f"{self.server.cookie}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000")
+      self.send_header("Content-Length", "0")
+      self.end_headers()
+      return False
+    try:
+      cookie = SimpleCookie(self.headers.get("Cookie", "")).get(self.server.cookie)
+    except CookieError:
+      cookie = None
+    if given is None and cookie and hmac.compare_digest(cookie.value.encode(), token.encode()):
+      return True
+    if method == "GET" and (given is not None or url.path == "/"):
+      page = LOGIN_PAGE.replace("{title}", self.TITLE).replace("{script}", self.SCRIPT)
+      data = page.replace("{error}", '<p class="err">Wrong token.</p>' if given is not None else "").encode()
+      self.send_response(401 if given is not None else 200)
+      self.send_header("Content-Type", "text/html; charset=utf-8")
+      self.send_header("Content-Length", str(len(data)))
+      self.send_header("Cache-Control", "no-store")
+      self.end_headers()
+      self.wfile.write(data)
+    else:
+      self.send_json({"error": "Token required"}, 401)
+    return False
+
+  def dispatch(self, method):
+    url = urlparse(self.path)
+    try:
+      if not self.host_ok():
+        return self.send_json({"error": "Forbidden host"}, 403)
+      if method == "GET" and (m := re.fullmatch(r"/(?:icon\.(svg|png)|favicon\.ico)", url.path)):  # also on the login page
+        icon = self.ICONS.get(m.group(1) or "png")
+        if not icon:
+          raise NotFound(url.path)
+        return self.send_path(*icon)
+      if not self.authorized(method, url):
+        return
+      if method == "POST":
+        # A JSON content type cannot be sent cross-origin without a preflight, which we never allow.
+        if "application/json" not in self.headers.get("Content-Type", ""):
+          return self.send_json({"error": "Expected JSON"}, 415)
+        arg = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+      else:
+        arg = {k: v[0] for k, v in parse_qs(url.query).items() if k != "token"}
+      for m, pattern, fn in self.ROUTES:
+        if m == method and (match := re.fullmatch(pattern, url.path)):
+          return fn(self, arg, *map(unquote, match.groups()))
+      raise NotFound(url.path)
+    except NotFound as e:
+      self.send_json({"error": f"Not found: {e}"}, 404)
+    except (ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
+      self.send_json({"error": str(e)}, 400)
+    except (BrokenPipeError, ConnectionResetError):
+      pass
+    except Exception as e:
+      logging.getLogger(self.server_version).exception(f"{method} {self.path}")
+      self.send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+
+def access_token(state_dir: Path, new=False) -> str:
+  """The access token, kept in the state directory (only the user may read it) across restarts."""
+  f = state_dir / "token"
+  if not new and f.exists() and f.read_text().strip():
+    return f.read_text().strip()
+  token = secrets.token_urlsafe(24)
+  f.touch(mode=0o600)
+  f.chmod(0o600)
+  f.write_text(token + "\n")
+  return token
+
+
+def add_server_args(parser, port: int, state_dir: str, what: str):
+  """The options of the web server: --port, --host, --allow-host, --state-dir, --new-token, --no-token, -v."""
+  parser.add_argument("-p", "--port", type=int, default=port, help=f"Port to listen on (default: {port}).")
+  parser.add_argument("--host", default="127.0.0.1",
+                      help="Address to listen on (default: 127.0.0.1). Anything else exposes a command runner!")
+  parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                      help="Also accept requests for this host name, e.g. behind a reverse proxy such as "
+                           "tailscale serve (repeatable).")
+  parser.add_argument("--state-dir", type=Path, default=Path(state_dir).expanduser(),
+                      help=f"{what} (default: {state_dir}).")
+  parser.add_argument("--new-token", action="store_true",
+                      help="Replace the access token (kept in the state directory), which logs out every browser.")
+  parser.add_argument("--no-token", action="store_true", help="No access token (anyone who can connect may run commands).")
+  parser.add_argument("-v", "--verbose", action="store_true", help="Log every HTTP request.")
+
+
+def serve(handler, hub, args, name: str, cookie: str):
+  """Run the web server for hub (with hub.dir) until Ctrl-C, with the options of add_server_args."""
+  log = logging.getLogger(handler.server_version)
+  server = ThreadingHTTPServer((args.host, args.port), handler)
+  server.daemon_threads = True
+  server.hub, server.public = hub, args.host not in LOOPBACK
+  server.allowed_hosts = tuple(h.lower() for h in args.allow_host)
+  server.token, server.cookie = None if args.no_token else access_token(hub.dir, args.new_token), f"{cookie}_{args.port}"
+  if server.token:
+    log.info(f"{name} on http://localhost:{args.port}/?token={server.token} (state in {hub.dir})")
+  else:
+    log.warning(f"{name} on http://localhost:{args.port} WITHOUT a token: anyone who can connect may run commands")
+  try:
+    server.serve_forever()
+  except KeyboardInterrupt:
+    pass
