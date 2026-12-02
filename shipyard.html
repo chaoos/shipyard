@@ -1002,7 +1002,7 @@ function renderCfgEditor() {
       ${layerFields(f, false)}
     </div>
     <p class="help">Placeholders: <code>{src}</code> <code>{build}</code> <code>{prefix}</code> <code>{jobs}</code> <code>{root}</code> <code>{machine}</code> <code>{code}</code> <code>{variant}</code>,
-      every var (of the machine and the code), and <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of the codes it needs. <code>\${VAR}</code> stays a shell variable.</p>
+      every var (of the machine and the code), and <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of the codes it needs. <code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set, e.g. <code>{kokkos_arch|-DKokkos_ARCH_*=ON}</code>). <code>\${VAR}</code> stays a shell variable.</p>
     <div class="subhead">By machine property <span class="help">settings for the machines whose var has a value, e.g. gpu = nvidia (set the vars on the machines; default: the other machines)</span>
       <button class="small" data-cfg-add="by">+ Add</button></div>
     ${byDatalists()}
