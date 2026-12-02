@@ -98,6 +98,11 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 @keyframes pbusy { from { margin-left: 0; } to { margin-left: 70%; } }
 .prog { margin: 10px 0 2px; }
 .mem { font-variant-numeric: tabular-nums; }
+.bt { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: var(--info-bg); color: var(--info); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.bt.change { background: var(--warn-bg); color: var(--warn); }
+.btrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+.btrow select, .btrow input[type=text] { width: auto; padding: 3px 6px; font-size: 12.5px; }
+.btrow input[type=text] { width: 150px; }
 .mem.low { color: var(--err); font-weight: 600; }
 .prog .pbar { height: 9px; }
 .prog .step { color: var(--muted); font-size: 12px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -227,6 +232,13 @@ function memText(p, long) {
   return `<span class="mem${low ? ' low' : ''}" title="resident memory of the build's ${m.procs} processes (peak ${fmtMem(m.peak)}); the machine: ${fmtMem(m.avail)} of ${fmtMem(m.total)} available">`
     + `${fmtMem(m.rss)}` + (long ? ` in ${m.procs} processes · peak ${fmtMem(m.peak)} · machine: ${fmtMem(m.avail)} of ${fmtMem(m.total)} free` : '') + '</span>';
 }
+// the build type (CMAKE_BUILD_TYPE) of a cell: as built, and what the next build configures with if that differs
+function btChip(bt, built) {
+  if (!bt || (!bt.built && !bt.next)) return '';
+  if ((built || bt.built) && (bt.next || null) !== (bt.built || null))
+    return `<span class="bt change" title="built as ${esc(bt.built || '(none)')}; the next build configures as ${esc(bt.next || '(none)')}">${esc(bt.built || '–')} → ${esc(bt.next || '–')}</span>`;
+  return `<span class="bt" title="CMAKE_BUILD_TYPE">${esc(bt.built || bt.next)}</span>`;
+}
 function progText(p) {
   if (!p) return '';
   if (p.phase === 'configure') return 'configuring';
@@ -284,7 +296,7 @@ function renderMatrix() {
         <div class="row">${badge(c.state)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
           <span style="margin-left:auto"><button class="small" data-build title="Build (and what it needs, if stale)">Build</button></span></div>
         ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}</div>` : ''}
-        ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">build ${ok.id} · ${ago(ok.finished)}</div>` : ''}
+        ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
         ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
         ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">build ${c.last.id}: ${esc(c.last.error || c.last.state)}</div>` : ''}
         ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
@@ -457,6 +469,7 @@ function renderDetail() {
     ${c && c.local && !c.local.error ? `<div class="meta">local clone: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
     ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
+    ${btRow(c)}
     ${b && b.state === 'running' && b.progress ? `<div class="prog">${progBar(b.progress)}<div class="row"><b style="color:var(--run);font-size:13px">${esc(progText(b.progress))}</b>
       <span class="step" style="flex:1;min-width:0">${esc(b.progress.step || '')}</span></div>
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
@@ -473,6 +486,41 @@ function renderDetail() {
   shownPane = tab === 'log' ? pane : null;
   if (tab === 'log' && b) pollLog();
 }
+
+// changing the build type: the project's own types (its CMakeLists), cmake's, or any other; for all
+// machines, only this one, or the variant (where it is set now, by default)
+let btInfo = null, btFor = null;
+async function loadBuildTypes() {
+  const key = q(sel);
+  if (btFor === key || !sel) return;
+  btFor = key;
+  try { btInfo = await api('/api/build_types?' + key); } catch (e) { btInfo = {error: e.message}; }
+  if (btFor === key) renderDetail();
+}
+function btRow(c) {
+  if (!sel || !c || !c.build_type) return '';
+  if (!btInfo || btFor !== q(sel)) { loadBuildTypes(); return ''; }
+  if (btInfo.error) return '';
+  const bt = c.build_type, cur = btInfo.set || btInfo.detected || '';
+  const known = [...btInfo.project, ...btInfo.standard.filter(t => !btInfo.project.includes(t))];
+  const opt = t => `<option ${t === cur ? 'selected' : ''}>${esc(t)}</option>`;
+  const custom = cur && !known.includes(cur);
+  return `<div class="btrow"><span>build type ${btChip(bt, !!c.ok) || '<span class="meta">none</span>'}</span>
+    <select id="bt-sel"><option value="">(none)</option>
+      ${btInfo.project.length ? `<optgroup label="${esc(sel.code)}">${btInfo.project.map(opt).join('')}</optgroup>` : ''}
+      <optgroup label="cmake">${btInfo.standard.filter(t => !btInfo.project.includes(t)).map(opt).join('')}</optgroup>
+      <option value="__custom" ${custom ? 'selected' : ''}>custom…</option></select>
+    <input type="text" id="bt-custom" placeholder="e.g. Coverage" value="${custom ? esc(cur) : ''}" ${custom ? '' : 'hidden'} spellcheck="false">
+    <select id="bt-scope" title="where it is set">
+      <option value="code" ${btInfo.scope === 'code' ? 'selected' : ''}>for all machines</option>
+      <option value="machine" ${btInfo.scope === 'machine' ? 'selected' : ''}>only on ${esc(sel.machine)}</option>
+      ${btInfo.variants ? `<option value="variant" ${btInfo.scope === 'variant' ? 'selected' : ''}>for the variant ${esc(sel.variant)}</option>` : ''}</select>
+    <button class="small" data-do="set-bt">Set</button>
+    ${bt.unused ? `<span class="cellerr">build_type ${esc(bt.set)} is set, but the configure step does not pass it: use <code>{cmake_build_type}</code> or <code>-DCMAKE_BUILD_TYPE={build_type}</code> in it</span>` : ''}</div>`;
+}
+document.addEventListener('change', ev => {
+  if (ev.target.id === 'bt-sel') { const c = $('#bt-custom'); c.hidden = ev.target.value !== '__custom'; if (!c.hidden) c.focus(); }
+});
 
 async function loadFull(id) {
   if (loadFull.busy === id) return;
@@ -554,6 +602,16 @@ document.addEventListener('click', async ev => {
     if (what === 'close') { sel = null; cellData = null; setHash(); renderDetail(); return renderMatrix(); }
     if (what === 'build' || what === 'build-nodeps') return build([sel], what === 'build');
     if (what === 'reconfigure') return build([sel], true, true);
+    if (what === 'set-bt') {
+      const v = $('#bt-sel').value === '__custom' ? $('#bt-custom').value.trim() : $('#bt-sel').value;
+      try {
+        const r = await api('/api/build_type', {...sel, value: v, scope: $('#bt-scope').value});
+        toast((r.value ? `Build type ${r.value}` : 'Build type removed') + ` (${{code: 'all machines', machine: 'only on ' + sel.machine, variant: 'variant ' + sel.variant}[r.scope]}): the next build configures with it.`
+          + (r.kept_comments ? '' : ' (The code\'s TOML was written anew.)') + (r.note ? ' ' + r.note : ''), 6000);
+        btFor = null; await refresh(); await loadCell();
+      } catch (e) { toast(e.message, 8000); }
+      return;
+    }
     if (what === 'clean') {
       if (!confirm(`Clean build of ${sel.code}@${sel.machine}: remove its build directory (and untracked files in shipyard's checkout) on ${sel.machine} first, then configure and build from scratch?`)) return;
       return build([sel], true, false, true);
@@ -662,6 +720,9 @@ function layerFields(l, inherit) {
     + fld('wrapper', 'wrapper', l.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix the build runs inside' + over})
     + fld('vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: 'name = value, one per line: {name} in env, build and wrapper' + (inherit ? '; added to those of the code' : '')})
     + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', hint: 'codes it is built against: {quda.prefix}, …' + over})
+    + fld('build type', 'build_type', l.build_type, {mono: true, ph: inherit ? '' : 'Release',
+          hint: 'CMAKE_BUILD_TYPE: {build_type}, and {cmake_build_type} = -DCMAKE_BUILD_TYPE=…' + (inherit ? ' (empty: as for the code)' : ' (empty: none)')
+            + '; e.g. Debug, Release, RelWithDebInfo, MinSizeRel, or the project\'s own'})
     + fld('requires env', 'requires_env', l.requires_env, {mono: true, ph: 'MPI_HOME, MPI_INCLUDE, GCC',
           hint: 'environment variables the environment must set: a build stops before configuring if one is not set' + (inherit ? '; added to those of the code' : '')});
 }
@@ -672,7 +733,7 @@ const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>
 const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key value="${esc(v)}" style="width:180px" placeholder="debug">
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${layerFields(l, true)}</div></div>`;
-const EMPTY_LAYER = {env: '', configure: '', build: '', requires_env: '', wrapper: '', vars: '', needs: ''};
+const EMPTY_LAYER = {env: '', configure: '', build: '', requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 
 function renderCfgEditor() {
   const ed = $('#cfg-editor');
