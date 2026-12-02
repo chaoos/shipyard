@@ -329,6 +329,9 @@ TYPES = {  # key: (check, what it should be)
   "variants": (lambda v: isinstance(v, dict), "tables [codes.C.variants.VARIANT]"),
 }
 PLACEHOLDER = re.compile(r"(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}")  # {name}, {code.name}; not ${VAR}
+# {name|pattern}: the pattern once per element of the var (* the element), separated by spaces; a plain value is
+# one element, an empty one, an empty list or a var that is not set: nothing. E.g. {kokkos_arch|-DKokkos_ARCH_*=ON}
+PATTERN = re.compile(r"(?<!\$)\{([A-Za-z_]\w*)\|([^{}]*)\}")
 
 
 class Config:
@@ -849,7 +852,26 @@ def as_lines(v) -> list[str]:
   return [l for x in (v if isinstance(v, list) else [v]) for l in str(x).strip("\n").splitlines()]
 
 
-def substitute(text: str, values: dict, where: str) -> str:
+def elements_of(v) -> list[str]:
+  """The elements of a var for {name|pattern}: a list's, a value as one, nothing for "" and []."""
+  if isinstance(v, list):
+    return [text_of(x) for x in v if text_of(x) != ""]
+  return [] if text_of(v) == "" else [text_of(v)]
+
+
+def expand_patterns(text: str, lists: dict, where: str) -> str:
+  """{name|pattern} in text, with the elements of the vars (lists: name -> elements)."""
+  def one(m):
+    if "*" not in m[2]:
+      raise ValueError(f"{where}: {{{m[1]}|{m[2]}}}: the pattern needs a * (where each element goes)")
+    return " ".join(m[2].replace("*", e) for e in lists.get(m[1], []))
+  return PATTERN.sub(one, text)
+
+
+def substitute(text: str, values: dict, where: str, lists: dict | None = None) -> str:
+  if lists is not None:
+    text = expand_patterns(text, lists, where)
+
   def one(m):
     if m[1] not in values:
       raise ValueError(f"{where}: unknown placeholder {{{m[1]}}} (known: {', '.join(sorted(values))}; "
@@ -1254,7 +1276,8 @@ class Yard:
     self.set_setting(f"root:{m.name}:{m.root_expr}", root)
     mc = cfg.machines[name]
     values = {**{k: text_of(v) for k, v in mc.get("vars", {}).items()}, "root": root, "machine": name}
-    env = PLACEHOLDER.sub(lambda x: values.get(x[1], x[0]), "\n".join(as_lines(mc.get("env"))))
+    lists = {k: elements_of(v) for k, v in mc.get("vars", {}).items()}
+    env = PLACEHOLDER.sub(lambda x: values.get(x[1], x[0]), expand_patterns("\n".join(as_lines(mc.get("env"))), lists, name))
     wrapper = text_of(mc.get("wrapper", ""))
     out = m.sh(f'''echo "root: {root}"
 echo "git: $(git --version 2>&1)"
@@ -1369,13 +1392,17 @@ rm -rf "$d"
       if "build_type" in layer and layer is not mc:
         build_type = layer["build_type"]
     raw.pop("build_type", None)
+    lists = {}  # (for {name|pattern}: the elements of each var, the most specific layer's)
+    for layer in layers:
+      lists.update({k: elements_of(v) for k, v in layer.get("vars", {}).items()})
     values["build_type"] = build_type or ""
     values["cmake_build_type"] = f"-DCMAKE_BUILD_TYPE={shlex.quote(build_type)}" if build_type else ""
     for k in raw:
       if k in values:
         raise ValueError(f"{code}: vars.{k} would hide the built-in {{{k}}}")
     for _ in range(5):  # vars may use other placeholders (also other vars)
-      raw = {k: PLACEHOLDER.sub(lambda m: {**values, **raw}.get(m[1], m[0]), v) for k, v in raw.items()}
+      raw = {k: PLACEHOLDER.sub(lambda m: {**values, **raw}.get(m[1], m[0]), expand_patterns(v, lists, f"{code} vars.{k}"))
+             for k, v in raw.items()}
     values.update(raw)
     where = f"{code}@{machine}:{variant}"
     requires = list(dict.fromkeys(v for layer in layers[1:] for v in layer.get("requires_env", [])))  # (they add up)
@@ -1399,15 +1426,15 @@ rm -rf "$d"
     for layer in layers[1:]:
       env_lines += as_lines(layer.get("env"))
     env_lines = list(dict.fromkeys(env_lines))  # the same line once
-    env_body = substitute("\n".join(env_lines), values, f"{where} env")
+    env_body = substitute("\n".join(env_lines), values, f"{where} env", lists)
     templates = str(build) + str(configure or "") + str(install or "") + str(test or "") + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
     uses_build_type = "{build_type}" in templates or "{cmake_build_type}" in templates
-    build_body = substitute(str(build).strip("\n"), values, f"{where} build")
-    configure_body = substitute(str(configure or "").strip("\n"), values, f"{where} configure")
-    install_body = substitute(str(install or "").strip("\n"), values, f"{where} install")
-    test_body = substitute(str(test or "").strip("\n"), values, f"{where} test")
-    test_wrapper = substitute(str(test_wrapper or ""), values, f"{where} test_wrapper").strip()
-    wrapper = substitute(wrapper, values, f"{where} wrapper").strip()
+    build_body = substitute(str(build).strip("\n"), values, f"{where} build", lists)
+    configure_body = substitute(str(configure or "").strip("\n"), values, f"{where} configure", lists)
+    install_body = substitute(str(install or "").strip("\n"), values, f"{where} install", lists)
+    test_body = substitute(str(test or "").strip("\n"), values, f"{where} test", lists)
+    test_wrapper = substitute(str(test_wrapper or ""), values, f"{where} test_wrapper", lists).strip()
+    wrapper = substitute(wrapper, values, f"{where} wrapper", lists).strip()
     label = f"{where}" + (f" (build {build_id})" if build_id else "")
     env_sh = (f"# shipyard: environment of {label}\n# source it to use or rebuild the build by hand"
               + (f"; run inside: {wrapper}" if wrapper else "") + f"\n{env_body}\n"

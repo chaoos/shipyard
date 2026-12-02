@@ -19,7 +19,9 @@
 # Placeholders in env, configure, build, wrapper and vars: {src} (the checkout), {build} (the build directory,
 # kept between builds), {prefix} (where to install), {root}, {jobs}, {machine}, {code}, {variant},
 # every var, and of each code C needs {C.prefix}, {C.src}, {C.build}, {C.variant}. ${VAR} is a
-# shell variable, as usual. A list is joined with spaces, true/false become ON/OFF. Write shell lines
+# shell variable, as usual. {name|-DX_*=ON} repeats the pattern for each element of the var (* is the
+# element; nothing if the var is empty or not set): {kokkos_arch|-DKokkos_ARCH_*=ON} with
+# kokkos_arch = ["ZEN2", "AMPERE80"] gives -DKokkos_ARCH_ZEN2=ON -DKokkos_ARCH_AMPERE80=ON. A list is joined with spaces, true/false become ON/OFF. Write shell lines
 # as '''literal''' strings: in """basic""" ones, TOML joins a line ending in \ with the next.
 #
 # On machine M everything lives under its root:
@@ -34,7 +36,7 @@
 [machines.local]
 root = "~/shipyard"
 jobs = 16
-vars = { gpu = "none" }        # facts about the machine: codes choose their settings by them (by)
+vars = { gpu = "none", kokkos_arch = ["ZEN3"] }   # facts about the machine: codes choose their settings by them (by)
 
 [machines.gpu7]
 host = "gpu7"                    # ssh host (as in ~/.ssh/config); no host: this machine
@@ -42,7 +44,7 @@ root = "/scratch/roman/shipyard"
 env = '''
 module load gcc/12 openmpi/4.1 cuda/12.4
 '''
-vars = { gpu = "nvidia", gpu_arch = "sm_80", kokkos_arch = "AMPERE80" }
+vars = { gpu = "nvidia", gpu_arch = "sm_80", kokkos_arch = ["ZEN2", "AMPERE80"] }   # (host and GPU)
 
 [machines.daint]
 host = "daint"
@@ -52,14 +54,14 @@ root = "$SCRATCH/shipyard"       # expanded on the machine
 # wrapper = "srun -N1 -t 60 -A <account> uenv run --view=default prgenv-gnu/24.11:v1 --"
 wrapper = "uenv run --view=default prgenv-gnu/24.11:v1 --"
 jobs = 32
-vars = { gpu = "nvidia", gpu_arch = "sm_90", kokkos_arch = "HOPPER90" }
+vars = { gpu = "nvidia", gpu_arch = "sm_90", kokkos_arch = ["ARMV9_GRACE", "HOPPER90"] }
 max_builds = 2                   # builds at the same time on this machine (default 1)
 
 [machines.mi300]
 host = "mi300-test"
 root = "~/shipyard"
 env = ["module load rocm/6.2 openmpi", "export HIPCC_COMPILE_FLAGS_APPEND=-O3"]
-vars = { gpu = "amd", gpu_arch = "gfx942", kokkos_arch = "AMD_GFX942_APU" }
+vars = { gpu = "amd", gpu_arch = "gfx942", kokkos_arch = ["AMD_GFX942_APU"] }
 
 
 [codes.quda]
@@ -133,15 +135,15 @@ install = "cmake --install {build}"
 test = "ctest --test-dir {build} --output-on-failure"
 
 [codes.kronos.by.gpu.none]
-vars = { backend = ["-DKokkos_ENABLE_OPENMP=ON"] }
+vars = { backend = ["{kokkos_arch|-DKokkos_ARCH_*=ON}", "-DKokkos_ENABLE_OPENMP=ON"] }
 
 [codes.kronos.by.gpu.nvidia]
-vars = { backend = ["-DKokkos_ENABLE_CUDA=ON", "-DKokkos_ENABLE_CUDA_CONSTEXPR=ON", "-DKokkos_ARCH_{kokkos_arch}=ON",
+vars = { backend = ["-DKokkos_ENABLE_CUDA=ON", "-DKokkos_ENABLE_CUDA_CONSTEXPR=ON", "{kokkos_arch|-DKokkos_ARCH_*=ON}",
                     "-DKokkos_ENABLE_OPENMP=ON"] }
 
 [codes.kronos.by.gpu.amd]
 vars = { backend = ["-DCMAKE_C_COMPILER=amdclang", "-DCMAKE_CXX_COMPILER=amdclang++", "-DKokkos_ENABLE_HIP=ON",
-                    "-DKokkos_ARCH_{kokkos_arch}=ON", "-DGPU_TARGETS={gpu_arch}"] }
+                    "{kokkos_arch|-DKokkos_ARCH_*=ON}", "-DGPU_TARGETS={gpu_arch}"] }
 
 [codes.kronos.variants.omp]        # also a CPU-only build on the GPU machines
 vars = { backend = ["-DKokkos_ENABLE_OPENMP=ON"] }
