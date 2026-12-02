@@ -365,7 +365,7 @@ def access_token(state_dir: Path, new=False) -> str:
   return token
 
 
-def add_server_args(parser, port: int, state_dir: str, what: str):
+def add_server_args(parser, port: int, state_dir: str | None, what: str = ""):
   """The options of the web server: --port, --host, --allow-host, --state-dir, --new-token, --no-token, -v."""
   parser.add_argument("-p", "--port", type=int, default=port, help=f"Port to listen on (default: {port}).")
   parser.add_argument("--host", default="127.0.0.1",
@@ -373,8 +373,9 @@ def add_server_args(parser, port: int, state_dir: str, what: str):
   parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                       help="Also accept requests for this host name, e.g. behind a reverse proxy such as "
                            "tailscale serve (repeatable).")
-  parser.add_argument("--state-dir", type=Path, default=Path(state_dir).expanduser(),
-                      help=f"{what} (default: {state_dir}).")
+  if state_dir:  # (None: the program has its own)
+    parser.add_argument("--state-dir", type=Path, default=Path(state_dir).expanduser(),
+                        help=f"{what} (default: {state_dir}).")
   parser.add_argument("--new-token", action="store_true",
                       help="Replace the access token (kept in the state directory), which logs out every browser.")
   parser.add_argument("--no-token", action="store_true", help="No access token (anyone who can connect may run commands).")

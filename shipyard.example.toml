@@ -1,0 +1,92 @@
+# Shipyard configuration: copy to ~/.config/shipyard/shipyard.toml (or point -c / $SHIPYARD_CONFIG
+# at it), ideally in a git repository of its own. It is read again whenever it changes.
+#
+# Settings come in layers, least specific first:
+#   [machines.M]                  how to enter M's environment, where things go there
+#   [codes.C]                     how to build C
+#   [codes.C.on.M]                C on machine M
+#   [codes.C.variants.V]          variant V of C (another build of the same code, e.g. debug)
+# env lines add up (machine, the codes C needs, C, C on M, the variant), vars are merged (the
+# more specific wins), build, wrapper and needs are replaced.
+#
+# Placeholders in env, build, wrapper and vars: {src} (the checkout), {build} (the build directory,
+# kept between builds), {prefix} (where to install), {root}, {jobs}, {machine}, {code}, {variant},
+# every var, and of each code C needs {C.prefix}, {C.src}, {C.build}, {C.variant}. ${VAR} is a
+# shell variable, as usual. A list is joined with spaces, true/false become ON/OFF.
+#
+# On machine M everything lives under its root:
+#   repos/C.git          bare repository the code is pushed into
+#   src/C/V/             worktree, checked out at the commit being built
+#   build/C/V/           build directory (with env.sh and build.sh of the last build, to rerun by hand)
+#   install/C/V/         {prefix}
+#   jobs/ID/             the build job: log, env.sh, build.sh, fingerprint
+
+# include = ["codes/*.toml"]     # more files, relative to this one
+
+[machines.local]
+root = "~/shipyard"
+jobs = 16
+vars = { gpu_arch = "sm_86" }
+
+[machines.gpu7]
+host = "gpu7"                    # ssh host (as in ~/.ssh/config); no host: this machine
+root = "/scratch/roman/shipyard"
+env = """
+module load gcc/12 openmpi/4.1 cuda/12.4
+"""
+vars = { gpu_arch = "sm_80" }
+
+[machines.daint]
+host = "daint"
+root = "$SCRATCH/shipyard"       # expanded on the machine
+# uenv start opens a shell of its own: enter the uenv as a wrapper around the whole build. To build
+# on a compute node instead of a login node, put srun in front, e.g.
+# wrapper = "srun -N1 -t 60 -A <account> uenv run --view=default prgenv-gnu/24.11:v1 --"
+wrapper = "uenv run --view=default prgenv-gnu/24.11:v1 --"
+jobs = 32
+vars = { gpu_arch = "sm_90" }
+max_builds = 2                   # builds at the same time on this machine (default 1)
+
+[machines.mi300]
+host = "mi300-test"
+root = "~/shipyard"
+env = ["module load rocm/6.2 openmpi", "export HIPCC_COMPILE_FLAGS_APPEND=-O3"]
+vars = { gpu_arch = "gfx942" }
+
+
+[codes.quda]
+path = "~/projects/quda"         # the local clone: what is checked out there is built, with uncommitted changes
+description = "QUDA (cmake)"
+vars = { target = "CUDA", build_type = "RELEASE", extra = "" }
+build = """
+cmake -S {src} -B {build} -G Ninja -DCMAKE_INSTALL_PREFIX={prefix} \
+  -DQUDA_TARGET_TYPE={target} -DQUDA_GPU_ARCH={gpu_arch} -DCMAKE_BUILD_TYPE={build_type} \
+  -DQUDA_MPI=ON -DQUDA_DIRAC_DEFAULT_OFF=ON -DQUDA_DIRAC_WILSON=ON -DQUDA_DIRAC_CLOVER=ON {extra}
+cmake --build {build} -j {jobs} --target install
+"""
+machines = ["local", "gpu7", "daint", "mi300"]   # where it is built (default: everywhere)
+
+[codes.quda.on.mi300]
+vars = { target = "HIP", extra = "-DCMAKE_HIP_ARCHITECTURES={gpu_arch}" }
+
+[codes.quda.variants.debug]
+vars = { build_type = "DEVEL" }
+machines = ["local", "gpu7"]
+
+
+[codes.openqcd]
+path = "~/projects/openQCD"
+description = "openQCD with QUDA (make)"
+needs = ["quda"]                 # built against quda of the same variant (or default); {quda.prefix}
+env = "export LD_LIBRARY_PATH={quda.prefix}/lib:$LD_LIBRARY_PATH"
+build = "make -C main -j {jobs} qcd1 QUDA_HOME={quda.prefix} GCC=mpicc MPI_INCLUDE=$MPI_HOME/include"
+
+[codes.openqcd.on.daint]
+build = "make -C main -j {jobs} qcd1 QUDA_HOME={quda.prefix} GCC=mpicc MPI_INCLUDE=$CRAY_MPICH_DIR/include"
+
+
+# A repository that has its own scripts already (e.g. 01-work/env.sh and 01-work/build.sh):
+# [codes.legacy]
+# path = "~/projects/legacy"
+# env = "source {src}/01-work/env.sh"
+# build = "bash 01-work/build.sh"

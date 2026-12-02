@@ -1,0 +1,1237 @@
+#!/usr/bin/env python3
+"""
+Shipyard: get code to the machines and build it there, against the machine's own environment
+(modules, uenv, spack, ...) and against your other codes. It does not run anything else.
+
+One TOML file (keep it in a git repository of its own) says, per machine, how to enter its
+environment and, per code, how to build it; settings come in layers: machine, code, code on a
+machine, variant. The code always comes from your local clones: the commit you have checked out,
+with its uncommitted changes as a commit of their own (git add -u into a temporary index), is
+pushed over ssh into a bare repository on the machine and checked out in a worktree there; the
+build directory stays, so a rebuild is incremental. Nothing goes through GitHub, nothing is pulled.
+
+Every build is recorded: the commit (and branch, uncommitted changes), the resolved env.sh and
+build.sh (also written next to the build, to rerun or source by hand), the builds of the codes it
+was built against, and a fingerprint of the environment (loaded modules, compilers, MPI, CUDA/ROCm,
+paths). A build is stale when the code, its recipe or a code it needs changed since, and Check
+compares the fingerprint with the machine now (e.g. after maintenance changed default modules).
+
+  ./shipyard.py status                       the codes x machines matrix
+  ./shipyard.py build quda@daint             build (and what it needs, if stale), follow the log
+  ./shipyard.py show openqcd@mi300:debug     the env.sh and build.sh it would run
+  ./shipyard.py serve                        the same as a web page, http://localhost:8766
+
+Builds run detached on the machine (setsid) and report through files, like plot_hub's jobs: they
+survive this program and the ssh connection, and are followed again when it starts (also by
+another shipyard process: the database is shared). The ssh connection is the one plot_hub uses.
+State (SQLite database, logs, token) lives in --state-dir (default ~/.shipyard).
+"""
+
+from __future__ import annotations
+import argparse
+import glob
+import hashlib
+import json
+import logging
+import os
+import re
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+from collections import defaultdict
+from pathlib import Path
+
+from hub_core import (EOF, MASTER_HINT, SSH, SSH_BASE, TIMESTAMPER, BaseHandler, NotFound, SshTarget,
+                      add_server_args, git, job_script, job_state_sh, serve)
+
+HUB_DIR = Path(__file__).resolve().parent
+HTML_FILE = HUB_DIR / "shipyard.html"
+ICONS = {k: (p, t) for k, (p, t) in {"svg": (HUB_DIR / "shipyard_icon.svg", "image/svg+xml"),
+                                     "png": (HUB_DIR / "shipyard_icon.png", "image/png")}.items() if p.exists()}
+DEFAULT_CONFIG = "~/.config/shipyard/shipyard.toml"
+MARK = "@@shipyard@@"
+POLL_SECONDS = 3
+SNAPSHOT_TTL = 5  # s a snapshot of a local clone counts as current
+KEEP_JOBS = 30  # job directories kept per machine
+ACTIVE = ("queued", "starting", "running")
+BAD = ("failed", "cancelled", "lost", "skipped")
+
+log = logging.getLogger("shipyard")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS builds (
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL, machine TEXT NOT NULL, variant TEXT NOT NULL,
+  state TEXT NOT NULL,     -- queued, starting, running, done, failed, cancelled, lost, skipped
+  after TEXT,              -- JSON [build ids] that must be done first (the codes it needs)
+  sha TEXT, base TEXT, branch TEXT, dirty INTEGER, subject TEXT,  -- what was built (sha: with uncommitted changes)
+  recipe TEXT,             -- hash of env.sh, build.sh and wrapper as resolved
+  env_sh TEXT, build_sh TEXT, wrapper TEXT, deps TEXT,  -- deps: JSON {code: build id} built against
+  fingerprint TEXT, queued REAL, started REAL, finished REAL, exit_code INTEGER, pid INTEGER, node TEXT,
+  jobdir TEXT, error TEXT);
+CREATE INDEX IF NOT EXISTS builds_cell ON builds (code, machine, variant, state);
+CREATE TABLE IF NOT EXISTS checks (
+  code TEXT, machine TEXT, variant TEXT, build INTEGER, at REAL, fingerprint TEXT, diff TEXT,
+  PRIMARY KEY (code, machine, variant));
+"""
+
+# Printed on the machine after its environment is loaded: what a build was made with.
+FINGERPRINT = r"""
+echo "host $(hostname)"
+if type module > /dev/null 2>&1; then echo "modules $(module -t list 2>&1 | grep -v ':$' | sort | tr '\n' ' ')"; fi
+for t in cc c++ CC ftn gcc g++ gfortran clang icx nvc nvc++ mpicc mpicxx mpif90 nvcc hipcc amdclang cmake ninja make python3; do
+  p=$(command -v "$t" 2> /dev/null) || continue
+  echo "tool $t $p $("$t" --version 2>&1 < /dev/null | grep -m1 -E '[0-9]+\.[0-9]+')"
+done
+for v in PATH LD_LIBRARY_PATH CPATH LIBRARY_PATH PKG_CONFIG_PATH CMAKE_PREFIX_PATH CUDA_HOME CUDA_PATH ROCM_PATH \
+         MPI_HOME MPICH_DIR CRAY_MPICH_DIR CRAY_CUDATOOLKIT_DIR UENV_MOUNT_LIST UENV_VIEW SPACK_ENV; do
+  [ -n "${!v}" ] && echo "env $v=${!v}"
+done
+true
+"""
+
+# --- Configuration ----------------------------------------------------------------------------------
+
+MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description"}
+LAYER_KEYS = {"env", "build", "vars", "wrapper", "needs"}
+CODE_KEYS = LAYER_KEYS | {"path", "untracked", "machines", "variants", "on", "description"}
+PLACEHOLDER = re.compile(r"(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}")  # {name}, {code.name}; not ${VAR}
+
+
+class Config:
+  """The TOML file (and the files its include = [globs] names, relative to it), merged."""
+
+  def __init__(self, path: Path):
+    self.path = path
+    self.machines, self.codes, self.files = {}, {}, []
+    self.load(path)
+    for name, m in self.machines.items():
+      self.check_keys(m, MACHINE_KEYS, f"machines.{name}")
+    for name, c in self.codes.items():
+      self.check_keys(c, CODE_KEYS, f"codes.{name}")
+      if not c.get("path"):
+        raise ValueError(f"codes.{name}: path (the local clone) is missing")
+      for m, layer in c.get("on", {}).items():
+        if m not in self.machines:
+          raise ValueError(f"codes.{name}.on.{m}: no machine {m!r}")
+        self.check_keys(layer, LAYER_KEYS, f"codes.{name}.on.{m}")
+      for v, layer in c.get("variants", {}).items():
+        self.check_keys(layer, LAYER_KEYS | {"machines"}, f"codes.{name}.variants.{v}")
+      for m in c.get("machines", []):
+        if m not in self.machines:
+          raise ValueError(f"codes.{name}.machines: no machine {m!r}")
+    for name, c in self.codes.items():
+      for layer in [c, *c.get("on", {}).values(), *c.get("variants", {}).values()]:
+        for d in self.needs_of(layer):
+          if d not in self.codes:
+            raise ValueError(f"codes.{name}: needs {d!r}, which is not a code")
+    self.mtime = self.stamp()
+
+  def load(self, path: Path):
+    self.files.append(path)
+    with open(path, "rb") as f:
+      data = tomllib.load(f)
+    for k in data:
+      if k not in ("machines", "codes", "include"):
+        raise ValueError(f"{path.name}: unknown section {k!r} (machines, codes, include)")
+    for k, v in data.get("machines", {}).items():
+      if k in self.machines:
+        raise ValueError(f"{path.name}: machine {k!r} defined twice")
+      self.machines[k] = v
+    for k, v in data.get("codes", {}).items():
+      if k in self.codes:
+        raise ValueError(f"{path.name}: code {k!r} defined twice")
+      self.codes[k] = v
+    for pattern in data.get("include", []):
+      for f in sorted(glob.glob(str(path.parent / os.path.expanduser(pattern)))):
+        if Path(f).resolve() not in [p.resolve() for p in self.files]:
+          self.load(Path(f))
+
+  @staticmethod
+  def check_keys(d, allowed, where):
+    if not isinstance(d, dict):
+      raise ValueError(f"{where}: expected a table")
+    unknown = set(d) - allowed
+    if unknown:
+      raise ValueError(f"{where}: unknown key(s) {', '.join(sorted(unknown))} (allowed: {', '.join(sorted(allowed))})")
+
+  def stamp(self):
+    return tuple(p.stat().st_mtime if p.exists() else 0 for p in self.files)
+
+  @staticmethod
+  def needs_of(layer) -> dict:
+    n = layer.get("needs", {})
+    return {d: None for d in n} if isinstance(n, list) else dict(n)
+
+  def variants(self, code) -> list[str]:
+    return ["default", *[v for v in self.codes[code].get("variants", {}) if v != "default"]]
+
+  def machines_of(self, code, variant="default") -> list[str]:
+    c = self.codes[code]
+    ms = c.get("variants", {}).get(variant, {}).get("machines") or c.get("machines") or list(self.machines)
+    return [m for m in self.machines if m in ms]
+
+  def check_cell(self, code, machine, variant):
+    if code not in self.codes:
+      raise ValueError(f"No code {code!r} (codes: {', '.join(self.codes) or 'none'})")
+    if machine not in self.machines:
+      raise ValueError(f"No machine {machine!r} (machines: {', '.join(self.machines) or 'none'})")
+    if variant not in self.variants(code):
+      raise ValueError(f"{code} has no variant {variant!r} (variants: {', '.join(self.variants(code))})")
+    if machine not in self.machines_of(code, variant):
+      raise ValueError(f"{code}:{variant} is not built on {machine}")
+
+  def layers(self, code, machine, variant) -> list[dict]:
+    """The settings of a build, least specific first: code, code on the machine, variant."""
+    c = self.codes[code]
+    return [c, c.get("on", {}).get(machine, {}), c.get("variants", {}).get(variant, {}) if variant != "default" else {}]
+
+  def needs(self, code, machine, variant) -> dict:
+    """{code: variant} it is built against: the same variant if that code has it, else default."""
+    out = {}
+    for layer in self.layers(code, machine, variant):
+      if "needs" in layer:
+        out = self.needs_of(layer)
+    return {d: v or (variant if variant in self.variants(d) else "default") for d, v in out.items()}
+
+
+def text_of(v) -> str:
+  if isinstance(v, bool):
+    return "ON" if v else "OFF"
+  if isinstance(v, list):
+    return " ".join(text_of(x) for x in v)
+  return str(v)
+
+
+def as_lines(v) -> list[str]:
+  if not v:
+    return []
+  return [l for x in (v if isinstance(v, list) else [v]) for l in str(x).strip("\n").splitlines()]
+
+
+def substitute(text: str, values: dict, where: str) -> str:
+  def one(m):
+    if m[1] not in values:
+      raise ValueError(f"{where}: unknown placeholder {{{m[1]}}} (known: {', '.join(sorted(values))}; "
+                       "a shell variable is ${NAME})")
+    return values[m[1]]
+  return PLACEHOLDER.sub(one, text)
+
+
+def recipe_hash(env_sh, build_sh, wrapper) -> str:
+  return hashlib.sha1(f"{env_sh}\0{build_sh}\0{wrapper}".encode()).hexdigest()[:16]
+
+
+def parse_spec(spec: str) -> tuple:
+  """code@machine:variant (or code:variant@machine), each part may be left out (any)."""
+  m = re.fullmatch(r"([\w.-]*)(?:@([\w.-]*))?(?::([\w.-]*))?", spec.strip()) or \
+      re.fullmatch(r"([\w.-]*)(?::(?P<v>[\w.-]*))?(?:@(?P<m>[\w.-]*))?", spec.strip())
+  if not m:
+    raise ValueError(f"Not code@machine:variant: {spec!r}")
+  if "v" in m.re.groupindex:
+    return m[1] or None, m["m"] or None, m["v"] or None
+  return m[1] or None, m[2] or None, m[3] or None
+
+
+# --- Local clones -------------------------------------------------------------------------------------
+
+def snapshot(path: str, untracked=False) -> dict:
+  """The code to build from a local clone: HEAD, or a commit of the working tree on top of it
+  (the same changes give the same commit). Only tracked files unless untracked (git add -A)."""
+  root = Path(path).expanduser()
+  if not (root / ".git").exists():
+    raise RuntimeError(f"{root} is not a git clone")
+  head = git("rev-parse", "HEAD", cwd=root)
+  branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
+  index = Path(git("rev-parse", "--git-path", "index", cwd=root))
+  index = index if index.is_absolute() else root / index
+  with tempfile.TemporaryDirectory(prefix="shipyard-") as tmp:
+    tmp_index = Path(tmp) / "index"
+    if index.exists():
+      shutil.copy(index, tmp_index)
+    env = {"GIT_INDEX_FILE": str(tmp_index)}
+    git("add", "-A" if untracked else "-u", cwd=root, env=env, timeout=600)
+    tree = git("write-tree", cwd=root, env=env)
+  subject = git("log", "-1", "--format=%s", head, cwd=root)
+  if tree == git("rev-parse", "HEAD^{tree}", cwd=root):
+    return {"sha": head, "base": head, "branch": branch, "dirty": False, "subject": subject}
+  date = git("log", "-1", "--format=%cI", head, cwd=root)
+  who = {"GIT_AUTHOR_NAME": "shipyard", "GIT_AUTHOR_EMAIL": "shipyard@localhost", "GIT_AUTHOR_DATE": date,
+         "GIT_COMMITTER_NAME": "shipyard", "GIT_COMMITTER_EMAIL": "shipyard@localhost", "GIT_COMMITTER_DATE": date}
+  sha = git("commit-tree", tree, "-p", head, "-m", f"shipyard: uncommitted changes on {branch}", cwd=root, env=who)
+  git("update-ref", f"refs/shipyard/snapshots/{sha}", sha, cwd=root)  # keeps it (for diffs later)
+  return {"sha": sha, "base": head, "branch": branch, "dirty": True, "subject": subject}
+
+
+# --- Machines -----------------------------------------------------------------------------------------
+
+class Machine(SshTarget):
+  def __init__(self, yard, name, cfg: dict, disconnected=False):
+    self.hub, self.name = yard, name
+    self.host = str(cfg.get("host", "")).strip()
+    self.local = not self.host
+    self.root_expr = str(cfg.get("root") or "~/shipyard")
+    self.max_builds = int(cfg.get("max_builds", 1))
+    self.disconnected = disconnected
+
+  def root_sh(self) -> str:
+    """The root as a shell word: ~ is $HOME, $VARIABLES are expanded on the machine."""
+    r = self.root_expr
+    if r == "~" or r.startswith("~/"):
+      r = "$HOME" + r[1:]
+    return '"' + r.replace('"', '\\"') + '"'
+
+  def resolve_root(self) -> str:
+    out = self.sh(f'cd; printf "%s\\n" {self.root_sh()}', timeout=30).decode().strip()
+    if not out.startswith("/"):
+      out = self.sh('printf "%s\\n" "$HOME"', timeout=30).decode().strip() + "/" + out
+    return out.rstrip("/")
+
+
+class Yard:
+  def __init__(self, state_dir: Path, config_path: Path):
+    self.dir, self.config_path = state_dir, config_path
+    self.logs = state_dir / "logs"
+    for d in (self.dir, self.logs, Path.home() / ".ssh"):
+      d.mkdir(parents=True, exist_ok=True)
+    self.lock = threading.RLock()
+    self.wake = threading.Event()
+    self.contact: dict[str, dict] = {}
+    self.conn_cache = (0.0, {})
+    self.snapshots: dict = {}  # code -> (time, snapshot or error)
+    self.tails: dict[int, str] = {}  # running build -> its log as read last
+    self.poll_errors: dict[str, str] = {}
+    self.version = 0  # changes whenever something the page shows changed
+    self.starting: list[threading.Thread] = []  # builds being shipped and launched
+    self._config, self.config_error = None, None
+    self.db = sqlite3.connect(state_dir / "shipyard.sqlite", check_same_thread=False, timeout=30)
+    self.db.row_factory = sqlite3.Row
+    self.db.execute("PRAGMA journal_mode=WAL")
+    self.db.executescript(SCHEMA)
+    self.db.commit()
+
+  # database
+  def q(self, sql, args=()) -> list[dict]:
+    with self.lock:
+      return [dict(r) for r in self.db.execute(sql, args)]
+
+  def x(self, sql, args=()) -> tuple[int, int]:
+    """(lastrowid, rowcount)"""
+    with self.lock:
+      cur = self.db.execute(sql, args)
+      self.db.commit()
+    self.changed()
+    return cur.lastrowid, cur.rowcount
+
+  def one(self, sql, args=()) -> dict:
+    rows = self.q(sql, args)
+    if not rows:
+      raise NotFound("not found")
+    return rows[0]
+
+  def changed(self):
+    self.version += 1
+
+  def setting(self, key, default=None):
+    rows = self.q("SELECT value FROM settings WHERE key=?", (key,))
+    return rows[0]["value"] if rows else default
+
+  def set_setting(self, key, value):
+    self.x("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
+
+  # configuration
+  def config(self) -> Config:
+    """The configuration, read again when one of its files changed; raises its error."""
+    with self.lock:
+      c = self._config
+      if c is None or c.stamp() != c.mtime or c.path != self.config_path:
+        try:
+          self._config, self.config_error = Config(self.config_path), None
+        except FileNotFoundError:
+          self._config, self.config_error = None, (f"No configuration at {self.config_path}: copy "
+                                                   f"{HUB_DIR / 'shipyard.example.toml'} there and edit it")
+        except (ValueError, tomllib.TOMLDecodeError, OSError) as e:
+          self._config, self.config_error = None, f"{self.config_path}: {e}"
+        self.snapshots.clear()
+        self.changed()
+      if self._config is None:
+        raise ValueError(self.config_error)
+      return self._config
+
+  def machine(self, name) -> Machine:
+    cfg = self.config()
+    if name not in cfg.machines:
+      raise ValueError(f"No machine {name!r}")
+    return Machine(self, name, cfg.machines[name], self.setting(f"disconnected:{name}") == "1")
+
+  def contact_ok(self, name):
+    c = self.contact.setdefault(name, {})
+    if c.get("error"):
+      self.conn_cache = (0.0, {})
+      self.changed()
+    c["ok_at"] = time.time()
+    c.pop("error", None)
+
+  def contact_failed(self, name, error):
+    self.contact.setdefault(name, {}).update(error=error, error_at=time.time())
+    self.conn_cache = (0.0, {})
+    self.changed()
+
+  def root(self, m: Machine, resolve=True) -> str | None:
+    """The root directory on the machine (asked once, then remembered for its root setting)."""
+    key = f"root:{m.name}:{m.root_expr}"
+    r = self.setting(key)
+    if r is None and resolve:
+      r = m.resolve_root()
+      self.set_setting(key, r)
+    return r
+
+  # rendering a build
+  def render(self, code, machine, variant, root=None, build_id=None) -> dict:
+    """env.sh, build.sh, wrapper, paths and needs of a build, resolved (root: on the machine)."""
+    cfg = self.config()
+    cfg.check_cell(code, machine, variant)
+    mc = cfg.machines[machine]
+    root = root or self.root(self.machine(machine), resolve=False) or Machine(self, machine, mc).root_expr
+
+    def paths(c, v):
+      return {"src": f"{root}/src/{c}/{v}", "build": f"{root}/build/{c}/{v}", "prefix": f"{root}/install/{c}/{v}"}
+    values = {"machine": machine, "code": code, "variant": variant, "root": root,
+              "jobs": text_of(mc.get("jobs", "$(nproc)")), **paths(code, variant)}
+    needs = cfg.needs(code, machine, variant)
+    order, seen = [], set()
+
+    def walk(c, v, stack):  # the codes it needs, all levels, the ones needed first
+      for d, dv in cfg.needs(c, machine, v).items():
+        if (d, dv) in stack:
+          raise ValueError(f"{code}: circular needs ({' -> '.join(x for x, _ in stack)} -> {d})")
+        if (d, dv) not in seen:
+          seen.add((d, dv))
+          walk(d, dv, stack + [(d, dv)])
+          order.append((d, dv))
+    walk(code, variant, [(code, variant)])
+    for d, dv in reversed(order):  # every code below it (their env lines may name the codes they need)
+      for k, val in {**paths(d, dv), "variant": dv}.items():
+        values[f"{d}.{k}"] = val
+    layers = [mc] + cfg.layers(code, machine, variant)
+    raw = {}
+    for layer in layers:
+      raw.update({k: text_of(v) for k, v in layer.get("vars", {}).items()})
+    for k in raw:
+      if k in values:
+        raise ValueError(f"{code}: vars.{k} would hide the built-in {{{k}}}")
+    for _ in range(5):  # vars may use other placeholders (also other vars)
+      raw = {k: PLACEHOLDER.sub(lambda m: {**values, **raw}.get(m[1], m[0]), v) for k, v in raw.items()}
+    values.update(raw)
+    where = f"{code}@{machine}:{variant}"
+    build, wrapper = None, ""
+    for layer in layers:
+      build = layer.get("build", build) if layer is not mc else None
+      wrapper = text_of(layer.get("wrapper", wrapper))
+    if not build:
+      raise ValueError(f"{where}: no build command (codes.{code}.build)")
+    env_lines = as_lines(mc.get("env"))
+    for d, dv in order:  # the environment of the codes it is built against, too
+      env_lines += as_lines(cfg.codes[d].get("env")) + as_lines(cfg.codes[d].get("on", {}).get(machine, {}).get("env"))
+      if dv != "default":
+        env_lines += as_lines(cfg.codes[d].get("variants", {}).get(dv, {}).get("env"))
+    for layer in layers[1:]:
+      env_lines += as_lines(layer.get("env"))
+    env_lines = list(dict.fromkeys(env_lines))  # the same line once
+    env_body = substitute("\n".join(env_lines), values, f"{where} env")
+    build_body = substitute(str(build).strip("\n"), values, f"{where} build")
+    wrapper = substitute(wrapper, values, f"{where} wrapper").strip()
+    label = f"{where}" + (f" (build {build_id})" if build_id else "")
+    env_sh = (f"# shipyard: environment of {label}\n# source it to use or rebuild the build by hand"
+              + (f"; run inside: {wrapper}" if wrapper else "") + f"\n{env_body}\n"
+              f"export SHIPYARD_SRC={shlex.quote(values['src'])} SHIPYARD_BUILD={shlex.quote(values['build'])} "
+              f"SHIPYARD_PREFIX={shlex.quote(values['prefix'])}\n")
+    build_sh = (f"#!/bin/bash\n# shipyard: build of {label}" + (f"; run inside: {wrapper}" if wrapper else "") +
+                f"\nsource {shlex.quote(values['build'] + '/env.sh')}\nset -eo pipefail\n"
+                f"cd {shlex.quote(values['src'])}\n{build_body}\n")
+    return {"env_sh": env_sh, "build_sh": build_sh, "wrapper": wrapper, "needs": needs, "values": values,
+            "recipe": recipe_hash(env_body, build_body, wrapper)}
+
+  # what is built where
+  def snapshot(self, code, fresh=False) -> dict:
+    """{sha, base, branch, dirty, subject} of the code's local clone now, or {error}."""
+    t, snap = self.snapshots.get(code, (0, None))
+    if fresh or time.time() - t > SNAPSHOT_TTL:
+      c = self.config().codes[code]
+      try:
+        snap = snapshot(c["path"], bool(c.get("untracked")))
+      except Exception as e:
+        snap = {"error": str(e)}
+      self.snapshots[code] = (time.time(), snap)
+    return snap
+
+  def last(self, code, machine, variant, states=None) -> dict | None:
+    sql = "SELECT * FROM builds WHERE code=? AND machine=? AND variant=?"
+    args = [code, machine, variant]
+    if states:
+      sql += f" AND state IN ({','.join('?' * len(states))})"
+      args += list(states)
+    rows = self.q(sql + " ORDER BY id DESC LIMIT 1", args)
+    return rows[0] if rows else None
+
+  def cell(self, code, machine, variant, memo=None) -> dict:
+    """What is built of code:variant on machine, and why it is stale (reasons)."""
+    memo = {} if memo is None else memo
+    key = (code, machine, variant)
+    if key in memo:
+      return memo[key]
+    memo[key] = {"state": "checking", "reasons": []}  # (a cycle: render reports it)
+    ok, last = self.last(*key, ("done",)), self.last(*key)
+    active = self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state IN ({','.join('?' * len(ACTIVE))}) "
+                    "ORDER BY id", (*key, *ACTIVE))
+    out = {"code": code, "machine": machine, "variant": variant, "ok": brief(ok), "last": brief(last),
+           "active": [brief(b) for b in active], "reasons": [], "error": None}
+    try:
+      r = self.render(*key)
+    except Exception as e:
+      r, out["error"] = None, str(e)
+    snap = self.snapshot(code)
+    out["local"] = snap
+    if ok:
+      if snap.get("sha") and snap["sha"] != ok["sha"]:
+        out["reasons"].append("code changed")
+      if r and self.root(self.machine(machine), resolve=False) and r["recipe"] != ok["recipe"]:
+        out["reasons"].append("recipe changed")
+      built_against = json.loads(ok["deps"] or "{}")
+      for d, dv in (r["needs"] if r else {}).items():
+        dok = self.last(d, machine, dv, ("done",))
+        if not dok or dok["id"] != built_against.get(d):
+          out["reasons"].append(f"{d} rebuilt")
+        elif self.cell(d, machine, dv, memo)["reasons"]:
+          out["reasons"].append(f"{d} stale")
+      chk = self.q("SELECT * FROM checks WHERE code=? AND machine=? AND variant=?", key)
+      if chk and chk[0]["build"] == ok["id"] and chk[0]["diff"]:
+        out["reasons"].append("environment changed")
+      out["check"] = chk[0] if chk and chk[0]["build"] == ok["id"] else None
+    if active:
+      out["state"] = active[-1]["state"] if any(b["state"] == "running" for b in active) is False else "running"
+    elif last and last["state"] in BAD and (not ok or last["id"] > ok["id"]):
+      out["state"] = last["state"]
+    elif not ok:
+      out["state"] = "never built"
+    else:
+      out["state"] = "stale" if out["reasons"] else "up to date"
+    memo[key] = out
+    return out
+
+  def matrix(self) -> dict:
+    cfg = self.config()
+    memo, rows = {}, []
+    for code in cfg.codes:
+      for v in cfg.variants(code):
+        ms = cfg.machines_of(code, v)
+        rows.append({"code": code, "variant": v, "path": cfg.codes[code]["path"],
+                     "description": cfg.codes[code].get("description", ""),
+                     "cells": {m: self.cell(code, m, v, memo) for m in ms}})
+    machines = [{"name": n, "host": m.get("host", ""), "root": m.get("root", "~/shipyard"),
+                 "description": m.get("description", "")} for n, m in cfg.machines.items()]
+    return {"machines": machines, "rows": rows}
+
+  # requesting builds
+  def request(self, specs: list[tuple], deps=True) -> list[int]:
+    """Queue builds of (code, machine, variant), and of the codes they need that are stale or
+    were never built (deps). Returns the ids of the builds asked for."""
+    cfg = self.config()
+    planned, out, memo = {}, [], {}
+
+    def plan(code, machine, variant, explicit, stack=()):
+      key = (code, machine, variant)
+      if key in planned:
+        return planned[key]
+      if key in stack:
+        raise ValueError(f"circular needs: {' -> '.join(c for c, _, _ in stack)} -> {code}")
+      cfg.check_cell(*key)
+      after = []
+      for d, dv in cfg.needs(*key).items():
+        if deps:
+          dep = plan(d, machine, dv, False, stack + (key,))
+          if dep:
+            after.append(dep)
+        elif not self.last(d, machine, dv, ("done",)) and not self.last(d, machine, dv, ACTIVE):
+          raise ValueError(f"{code}@{machine}:{variant} needs {d}:{dv}, which was never built there (build with its needs)")
+      queued = self.last(*key, ("queued",))
+      if not explicit and not after:
+        c = self.cell(*key, memo)
+        if c["state"] in ("up to date", "running", "starting") or queued:
+          active = self.last(*key, ("queued", "starting", "running"))
+          planned[key] = active["id"] if active else None
+          return planned[key]
+      if queued:
+        old = json.loads(queued["after"] or "[]")
+        self.x("UPDATE builds SET after=? WHERE id=?", (json.dumps(sorted(set(old + after))), queued["id"]))
+        planned[key] = queued["id"]
+      else:
+        planned[key] = self.x("INSERT INTO builds (code, machine, variant, state, after, queued) VALUES (?, ?, ?, 'queued', ?, ?)",
+                              (*key, json.dumps(after), time.time()))[0]
+      return planned[key]
+
+    with self.lock:
+      for spec in specs:
+        out.append(plan(*spec, True))
+    self.wake.set()
+    return out
+
+  def expand(self, spec: str) -> list[tuple]:
+    """code@machine:variant with parts left out: all of them (variant: default)."""
+    cfg = self.config()
+    code, machine, variant = parse_spec(spec)
+    for part, known, what in ((code, cfg.codes, "code"), (machine, cfg.machines, "machine")):
+      if part and part not in known:
+        raise ValueError(f"No {what} {part!r} (known: {', '.join(known)})")
+    if code and variant and variant not in cfg.variants(code):
+      raise ValueError(f"{code} has no variant {variant!r} (variants: {', '.join(cfg.variants(code))})")
+    out = [(c, m, variant or "default") for c in ([code] if code else cfg.codes) if (variant or "default") in cfg.variants(c)
+           for m in cfg.machines_of(c, variant or "default") if not machine or m == machine]
+    if not out:
+      raise ValueError(f"{spec}: nothing to build there")
+    return out
+
+  # running builds
+  def scheduler(self):
+    while True:
+      try:
+        self.schedule()
+      except Exception:
+        log.exception("scheduler")
+      self.wake.wait(POLL_SECONDS)
+      self.wake.clear()
+
+  def schedule(self):
+    builds = self.q("SELECT * FROM builds WHERE state IN ('queued', 'starting', 'running') ORDER BY id")
+    busy = defaultdict(int)
+    cells = set()
+    for b in builds:
+      if b["state"] != "queued":
+        busy[b["machine"]] += 1
+        cells.add((b["code"], b["machine"], b["variant"]))
+    for b in builds:
+      if b["state"] != "queued":
+        continue
+      after = json.loads(b["after"] or "[]")
+      states = {r["id"]: r["state"] for r in self.q(f"SELECT id, state FROM builds WHERE id IN ({','.join('?' * len(after))})", after)} if after else {}
+      failed = [i for i in after if states.get(i) in BAD]
+      if failed:
+        self.x("UPDATE builds SET state='skipped', finished=?, error=? WHERE id=? AND state='queued'",
+               (time.time(), f"build {failed[0]} (that it needs) did not succeed", b["id"]))
+        continue
+      if any(states.get(i) != "done" for i in after):
+        continue
+      key = (b["code"], b["machine"], b["variant"])
+      try:
+        m = self.machine(b["machine"])
+      except ValueError as e:
+        self.x("UPDATE builds SET state='failed', finished=?, error=? WHERE id=?", (time.time(), str(e), b["id"]))
+        continue
+      if m.disconnected or busy[m.name] >= m.max_builds or key in cells:
+        continue
+      if self.x("UPDATE builds SET state='starting', started=? WHERE id=? AND state='queued'", (time.time(), b["id"]))[1]:
+        busy[m.name] += 1
+        cells.add(key)
+        t = threading.Thread(target=self.start, args=(b["id"],), daemon=True)
+        self.starting = [x for x in self.starting if x.is_alive()] + [t]
+        t.start()
+
+  def start(self, build_id):
+    """Ship the code and launch the build job on the machine."""
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    try:
+      cfg = self.config()
+      m = self.machine(b["machine"])
+      root = self.root(m)
+      r = self.render(b["code"], b["machine"], b["variant"], root, build_id)
+      deps = {}
+      for d, dv in r["needs"].items():
+        dok = self.last(d, m.name, dv, ("done",))
+        if not dok:
+          raise RuntimeError(f"needs {d}:{dv}, which was never built on {m.name}")
+        deps[d] = dok["id"]
+      snap = self.snapshot(b["code"], fresh=True)
+      if "error" in snap:
+        raise RuntimeError(snap["error"])
+      self.x("UPDATE builds SET sha=?, base=?, branch=?, dirty=?, subject=?, recipe=?, env_sh=?, build_sh=?, wrapper=?, "
+             "deps=? WHERE id=?", (snap["sha"], snap["base"], snap["branch"], int(snap["dirty"]), snap["subject"],
+                                   r["recipe"], r["env_sh"], r["build_sh"], r["wrapper"], json.dumps(deps), build_id))
+      repo = f"{root}/repos/{b['code']}.git"
+      self.push(m, cfg.codes[b["code"]]["path"], repo, snap["sha"], b["variant"])
+      if self.one("SELECT state FROM builds WHERE id=?", (build_id,))["state"] != "starting":
+        return  # cancelled meanwhile
+      jobdir = f"{root}/jobs/{build_id}"
+      pid, node = self.launch(m, build_id, jobdir, repo, snap, r)
+      self.x("UPDATE builds SET state='running', pid=?, node=?, jobdir=? WHERE id=? AND state='starting'",
+             (pid, node, jobdir, build_id))
+      log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} started on {node}")
+    except Exception as e:
+      log.warning(f"build {build_id}: {e}")
+      self.x("UPDATE builds SET state='failed', finished=?, error=? WHERE id=? AND state IN ('starting', 'queued')",
+             (time.time(), str(e), build_id))
+    finally:
+      self.wake.set()
+
+  def push(self, m: Machine, path, repo, sha, variant):
+    """The commit into the bare repository on the machine (created if needed), over the shared ssh connection."""
+    m.sh(f"[ -d {shlex.quote(repo)} ] || git init -q --bare {shlex.quote(repo)}", timeout=60)
+    url = repo if m.local else f"{m.host}:{repo}"
+    git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{variant}", cwd=Path(path).expanduser(),
+        env={"GIT_SSH_COMMAND": shlex.join(SSH)}, timeout=3600)
+
+  def launch(self, m: Machine, build_id, jobdir, repo, snap, r) -> tuple[int, str]:
+    v = r["values"]
+    q = shlex.quote
+    src, build, prefix, sha = q(v["src"]), q(v["build"]), q(v["prefix"]), q(snap["sha"])
+    what = f"{v['code']}@{v['machine']}:{v['variant']}"
+    desc = f"{snap['sha'][:10]} on {snap['branch']}" + (" (with uncommitted changes)" if snap["dirty"] else "")
+    out = m.sh(f"""set -e
+d={q(jobdir)}
+rm -rf "$d"; mkdir -p "$d"
+cat > "$d/env.sh" <<'{EOF}'
+{r["env_sh"]}{EOF}
+cat > "$d/build.sh" <<'{EOF}'
+{r["build_sh"]}{EOF}
+cat > "$d/fingerprint.sh" <<'{EOF}'
+source "$1" > /dev/null 2>&1
+{FINGERPRINT}{EOF}
+cat > "$d/cmd.sh" <<'{EOF}'
+d=$(pwd)
+echo "[shipyard] build {build_id}: {what}, {desc}"
+set -e
+git --git-dir={q(repo)} worktree prune
+if [ -e {src}/.git ]; then
+  git -C {src} checkout -q --detach -f {sha}
+else
+  mkdir -p "$(dirname {src})"
+  git --git-dir={q(repo)} worktree add -q --detach -f {src} {sha}
+fi
+if [ -f {src}/.gitmodules ]; then git -C {src} submodule update -q --init --recursive; fi
+echo "[shipyard] source: {v['src']}"
+mkdir -p {build} {prefix}
+cp "$d/env.sh" "$d/build.sh" {build}/
+set +e
+bash -l "$d/fingerprint.sh" "$d/env.sh" > "$d/fingerprint" 2> /dev/null < /dev/null
+echo "[shipyard] modules: $(grep -m1 '^modules' "$d/fingerprint" | cut -c9- | grep . || echo '(no module command)')"
+echo "[shipyard] build directory: {v['build']}"
+exec bash -l "$d/build.sh"
+{EOF}
+cat > "$d/ts.py" <<'{EOF}'
+{TIMESTAMPER}{EOF}
+cat > "$d/job.sh" <<'{EOF}'
+{job_script(r["wrapper"])}{EOF}
+cd "$d"
+touch heartbeat
+setsid nohup bash job.sh shipyard_build_{build_id}. </dev/null >/dev/null 2>&1 &
+echo "$! $(hostname)"
+(cd .. && ls -1t | tail -n +{KEEP_JOBS + 1} | xargs -r rm -rf) || true
+""", timeout=120)
+    pid, node = out.decode().split()[-2:]
+    return int(pid), node
+
+  def poller(self):
+    while True:
+      try:
+        self.poll()
+      except Exception:
+        log.exception("poller")
+      time.sleep(POLL_SECONDS)
+
+  def poll(self):
+    running = self.q("SELECT * FROM builds WHERE state='running'")
+    by_machine = defaultdict(list)
+    for b in running:
+      by_machine[b["machine"]].append(b)
+    for name, builds in by_machine.items():
+      try:
+        m = self.machine(name)
+        if m.disconnected:
+          continue
+        parts = [f'echo "{MARK} {b["id"]} {job_state_sh(shlex.quote(b["jobdir"]))}"; '
+                 f'tail -c 6000 {shlex.quote(b["jobdir"])}/log 2>/dev/null; echo' for b in builds]
+        out = m.sh("\n".join(parts) + "\ntrue", timeout=60).decode("utf-8", "replace")
+        self.poll_errors.pop(name, None)
+      except Exception as e:
+        self.poll_errors[name] = str(e)
+        continue
+      for chunk in out.split(MARK + " ")[1:]:
+        head, _, tail = chunk.partition("\n")
+        bid, state = (head.split() + ["lost"])[:2]
+        bid = int(bid)
+        if self.tails.get(bid) != tail:
+          self.tails[bid] = tail
+          self.changed()
+        if state != "running":
+          self.finish(m, bid, int(state) if state.lstrip("-").isdigit() else None)
+
+  def finish(self, m: Machine, build_id, rc):
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    d = shlex.quote(b["jobdir"])
+    try:
+      out = m.sh(f'cat {d}/log 2>/dev/null; echo "{MARK}"; cat {d}/fingerprint 2>/dev/null; true', timeout=300)
+      text, _, fp = out.decode("utf-8", "replace").partition(MARK + "\n")
+      (self.logs / f"{build_id}.log").write_text(text)
+    except Exception as e:
+      log.warning(f"build {build_id}: could not fetch its log: {e}")
+      fp = ""
+    cancelled = b["error"] == "cancelling"
+    state = "lost" if rc is None else "done" if rc == 0 else "cancelled" if cancelled else "failed"
+    error = (f"No heartbeat for a while (killed? the machine rebooted?): see {b['jobdir']}" if rc is None
+             else None if rc == 0 else "cancelled" if cancelled else f"exit code {rc}")
+    self.x("UPDATE builds SET state=?, exit_code=?, finished=?, error=?, fingerprint=? WHERE id=? AND state='running'",
+           (state, rc, time.time(), error, fp or None, build_id))
+    self.tails.pop(build_id, None)
+    log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} {state}")
+    self.wake.set()
+
+  def cancel(self, build_id):
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    if b["state"] in ("queued", "starting"):
+      self.x("UPDATE builds SET state='cancelled', finished=?, error='cancelled' WHERE id=? AND state IN ('queued', 'starting')",
+             (time.time(), build_id))
+    elif b["state"] == "running":
+      self.x("UPDATE builds SET error='cancelling' WHERE id=?", (build_id,))
+      self.machine(b["machine"]).sh(f"touch {shlex.quote(b['jobdir'])}/cancel", timeout=30)
+    else:
+      raise ValueError(f"Build {build_id} is {b['state']}")
+    self.wake.set()
+
+  def read_log(self, build_id, offset=0) -> tuple[str, int, str]:
+    """(log text from byte offset, the new offset, state). A running build is read on its machine."""
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    f = self.logs / f"{build_id}.log"
+    if b["state"] == "running" and b["jobdir"]:
+      data = self.machine(b["machine"]).sh(f"tail -c +{int(offset) + 1} {shlex.quote(b['jobdir'])}/log 2>/dev/null | head -c 4000000; true",
+                                           timeout=60)
+    elif f.exists():
+      with open(f, "rb") as fh:
+        fh.seek(int(offset))
+        data = fh.read()
+    else:
+      data = b""
+    if b["error"] and b["state"] in BAD and not f.exists() and offset == 0:
+      data += f"[shipyard] {b['error']}\n".encode()
+    cut = len(data)
+    while cut and (data[cut - 1] & 0xC0) == 0x80:  # (not in the middle of a character)
+      cut -= 1
+    if cut and data[cut - 1] >= 0xC0:
+      cut -= 1
+    cut = cut if cut else len(data)
+    return data[:cut].decode("utf-8", "replace"), int(offset) + cut, b["state"]
+
+  def check(self, code, machine, variant) -> dict:
+    """The environment on the machine now, compared with the fingerprint of the last build."""
+    ok = self.last(code, machine, variant, ("done",))
+    m = self.machine(machine)
+    root = self.root(m)
+    r = self.render(code, machine, variant, root)
+    script = (f'd=$(mktemp -d)\ncat > "$d/env.sh" <<\'{EOF}\'\n{r["env_sh"]}{EOF}\n'
+              f'cat > "$d/fp.sh" <<\'{EOF}\'\nsource "$1" > /dev/null 2>&1\n{FINGERPRINT}{EOF}\n'
+              f'{r["wrapper"]} bash -l "$d/fp.sh" "$d/env.sh" 2> /dev/null < /dev/null\nrm -rf "$d"\n')
+    now = m.sh(script, timeout=180).decode("utf-8", "replace")
+    then = (ok or {}).get("fingerprint") or ""
+    diff = fingerprint_diff(then, now) if ok else []
+    self.x("INSERT OR REPLACE INTO checks VALUES (?, ?, ?, ?, ?, ?, ?)",
+           (code, machine, variant, ok["id"] if ok else None, time.time(), now, "\n".join(diff)))
+    return {"build": ok["id"] if ok else None, "fingerprint": now, "diff": diff}
+
+  # connections
+  def connections(self) -> dict:
+    when, res = self.conn_cache
+    if time.time() - when > 5:
+      res = {}
+      try:
+        names = list(self.config().machines)
+      except ValueError:
+        names = []
+      for name in names:
+        m = self.machine(name)
+        if m.local:
+          continue
+        pid, c = m.connected(), self.contact.get(name, {})
+        state = "disconnected" if m.disconnected else "error" if c.get("error") else "open" if pid is not None else "closed"
+        res[name] = {"host": m.host, "state": state, "error": c.get("error", ""), "ok_at": c.get("ok_at"),
+                     "poll_error": self.poll_errors.get(name, ""), "hint": f"{MASTER_HINT} {m.host}"}
+      self.conn_cache = (time.time(), res)
+    return res
+
+  def connection(self, name, action) -> str:
+    m = self.machine(name)
+    if m.local:
+      raise ValueError("This machine needs no connection")
+    try:
+      if action == "disconnect":
+        self.set_setting(f"disconnected:{name}", "1")
+        return m.disconnect() + " Shipyard makes no calls to it until you connect it again."
+      out = (m.disconnect() + "\n" if action == "reconnect" else "") + m.connect()
+      self.set_setting(f"disconnected:{name}", "0")
+      self.contact.get(name, {}).pop("error", None)
+      return out
+    finally:
+      self.conn_cache = (0.0, {})
+      self.changed()
+      self.wake.set()
+
+
+def brief(b) -> dict | None:
+  if not b:
+    return None
+  return {k: b[k] for k in ("id", "state", "sha", "base", "branch", "dirty", "subject", "queued", "started", "finished",
+                            "exit_code", "error", "node")}
+
+
+def fingerprint_diff(then: str, now: str) -> list[str]:
+  """Lines that differ (without the host: login nodes differ), - then, + now."""
+  def norm(text):  # (a path list with an entry twice is the same path list)
+    out = []
+    for l in text.splitlines():
+      if l.strip() and not l.startswith("host "):
+        if l.startswith("env ") and "=" in l:
+          k, v = l.split("=", 1)
+          l = k + "=" + ":".join(dict.fromkeys(v.split(":")))
+        out.append(l)
+    return out
+  a, b = norm(then), norm(now)
+  return [f"- {l}" for l in a if l not in b] + [f"+ {l}" for l in b if l not in a]
+
+
+# --- Web server ---------------------------------------------------------------------------------------
+
+class Handler(BaseHandler):
+  server_version = "shipyard"
+  ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard.py"
+
+  def page(self, arg):
+    self.send_path(HTML_FILE, "text/html; charset=utf-8")
+
+  def get_state(self, arg):
+    y = self.hub
+    out = {"version": y.version, "config_path": str(y.config_path), "connections": y.connections()}
+    try:
+      out.update(y.matrix())
+      out["config_error"] = None
+    except ValueError as e:
+      out.update(machines=[], rows=[], config_error=str(e))
+    out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"])
+                     for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (int(arg.get("limit", 50)),))]
+    self.send_json(out)
+
+  def get_build(self, arg, bid):
+    b = self.hub.one("SELECT * FROM builds WHERE id=?", (int(bid),))
+    b["after"], b["deps"] = json.loads(b["after"] or "[]"), json.loads(b["deps"] or "{}")
+    self.send_json(b)
+
+  def get_log(self, arg, bid):
+    text, offset, state = self.hub.read_log(int(bid), int(arg.get("offset", 0)))
+    self.send_json({"text": text, "offset": offset, "state": state})
+
+  def get_preview(self, arg):
+    r = self.hub.render(arg["code"], arg["machine"], arg.get("variant", "default"))
+    self.send_json({k: r[k] for k in ("env_sh", "build_sh", "wrapper", "needs", "recipe")})
+
+  def post_build(self, arg):
+    specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
+    self.send_json({"ids": self.hub.request(specs, bool(arg.get("deps", True)))})
+
+  def post_cancel(self, arg, bid):
+    self.hub.cancel(int(bid))
+    self.send_json({})
+
+  def post_check(self, arg):
+    self.send_json(self.hub.check(arg["code"], arg["machine"], arg.get("variant", "default")))
+
+  def post_connection(self, arg, name, action):
+    self.send_json({"output": self.hub.connection(name, action)})
+
+
+Handler.ROUTES = [
+  ("GET", r"/", Handler.page),
+  ("GET", r"/api/state", Handler.get_state),
+  ("GET", r"/api/build/(\d+)", Handler.get_build),
+  ("GET", r"/api/build/(\d+)/log", Handler.get_log),
+  ("GET", r"/api/preview", Handler.get_preview),
+  ("POST", r"/api/build", Handler.post_build),
+  ("POST", r"/api/build/(\d+)/cancel", Handler.post_cancel),
+  ("POST", r"/api/check", Handler.post_check),
+  ("POST", r"/api/machine/([^/]+)/(connect|disconnect|reconnect)", Handler.post_connection),
+]
+
+
+# --- Command line ---------------------------------------------------------------------------------------
+
+COLORS = {"up to date": "32", "done": "32", "stale": "33", "running": "35", "starting": "35", "queued": "36",
+          "failed": "31", "lost": "31", "skipped": "31", "cancelled": "90", "never built": "90"}
+
+
+def paint(text, state):
+  return f"\033[{COLORS.get(state, '0')}m{text}\033[0m" if sys.stdout.isatty() else text
+
+
+def ago(t) -> str:
+  if not t:
+    return ""
+  s = time.time() - t
+  return f"{int(s)}s ago" if s < 90 else f"{int(s / 60)}m ago" if s < 5400 else \
+         f"{int(s / 3600)}h ago" if s < 129600 else f"{int(s / 86400)}d ago"
+
+
+def cmd_status(y: Yard, args):
+  mx = y.matrix()
+  for row in mx["rows"]:
+    name = row["code"] + ("" if row["variant"] == "default" else f":{row['variant']}")
+    local = next(iter(row["cells"].values()), {}).get("local", {}) if row["cells"] else {}
+    head = (f"{local['sha'][:10]} on {local['branch']}" + (" +changes" if local.get("dirty") else "")) if local.get("sha") \
+      else local.get("error", "")
+    print(f"{name}  ({row['path']}: {head})")
+    for m, c in row["cells"].items():
+      ok = c["ok"]
+      what = f"{ok['sha'][:10]} on {ok['branch']}{' +changes' if ok['dirty'] else ''}, build {ok['id']}, {ago(ok['finished'])}" if ok else ""
+      why = f" ({', '.join(c['reasons'])})" if c["reasons"] else ""
+      if c["state"] in BAD and c["last"]:
+        why += f" (build {c['last']['id']}: {c['last']['error']})"
+      if c["error"]:
+        why += f" [{c['error']}]"
+      print(f"  {m:<12} {paint(c['state'], c['state']):<22} {what}{why}")
+
+
+def cmd_show(y: Yard, args):
+  for spec in args.spec:
+    for code, machine, variant in y.expand(spec):
+      m = y.machine(machine)
+      root = y.root(m, resolve=args.resolve) if not m.disconnected else None
+      r = y.render(code, machine, variant, root)
+      print(f"### {code}@{machine}:{variant}" + ("" if root else "  (root not resolved yet: --resolve asks the machine)"))
+      if r["needs"]:
+        print("# needs: " + ", ".join(f"{d}:{v}" for d, v in r["needs"].items()))
+      print(f"# env.sh\n{r['env_sh']}# build.sh\n{r['build_sh']}")
+
+
+def follow(y: Yard, ids: list[int]):
+  """Print the logs of the builds as they run, in order; returns whether all succeeded."""
+  pending, ok = list(dict.fromkeys(ids)), True
+  for bid in pending:
+    offset, announced = 0, False
+    while True:
+      b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
+      if b["state"] in ("queued", "starting"):
+        if not announced:
+          print(paint(f"--- build {bid}: {b['code']}@{b['machine']}:{b['variant']} {b['state']}", "queued"), flush=True)
+          announced = True
+        time.sleep(1)
+        continue
+      try:
+        text, offset, state = y.read_log(bid, offset)
+      except Exception as e:
+        text, state = f"[shipyard] reading the log failed: {e}\n", b["state"]
+      sys.stdout.write(text)
+      sys.stdout.flush()
+      if state not in ACTIVE:
+        b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
+        print(paint(f"--- build {bid}: {b['code']}@{b['machine']}:{b['variant']} {b['state']}"
+                    + (f" ({b['error']})" if b["error"] else ""), b["state"]), flush=True)
+        ok = ok and b["state"] == "done"
+        break
+      time.sleep(2)
+  return ok
+
+
+def start_engine(y: Yard):
+  threading.Thread(target=y.scheduler, daemon=True).start()
+  threading.Thread(target=y.poller, daemon=True).start()
+
+
+def cmd_build(y: Yard, args):
+  specs = [s for spec in args.spec for s in y.expand(spec)]
+  ids = y.request(specs, deps=not args.no_deps)
+  every = sorted({i for i in ids if i} | {a for i in ids if i for a in waits_for(y, i)})
+  for bid in every:
+    b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
+    print(f"build {bid}: {b['code']}@{b['machine']}:{b['variant']} ({b['state']})")
+  if args.detach:
+    drive_in_background(y, args, every)
+    return 0
+  start_engine(y)
+  try:
+    return 0 if follow(y, every) else 1
+  except KeyboardInterrupt:
+    for t in y.starting:  # (a build being shipped: launched, or not, but not half)
+      t.join()
+    drive_in_background(y, args, every)
+    return 130
+
+
+def drive_in_background(y: Yard, args, ids):
+  """A process of its own that starts the builds (also those that wait for others) and follows
+  them until they ended; its output goes to drive.log in the state directory."""
+  ids = [i for i in ids if y.one("SELECT state FROM builds WHERE id=?", (i,))["state"] in ACTIVE]
+  if not ids:
+    return
+  with open(y.dir / "drive.log", "ab") as out:
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "-c", str(y.config_path), "--state-dir", str(y.dir),
+                      "drive", *map(str, ids)], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+  print(f"The builds go on in the background (`shipyard.py log -f {ids[-1]}`, `shipyard.py status`, or the web page).")
+
+
+def cmd_drive(y: Yard, args):
+  logging.getLogger().setLevel(logging.INFO)
+  start_engine(y)
+  while y.q(f"SELECT 1 FROM builds WHERE id IN ({','.join('?' * len(args.ids))}) AND state IN ('queued', 'starting', 'running')",
+            args.ids):
+    time.sleep(POLL_SECONDS)
+  time.sleep(1)
+
+
+def waits_for(y: Yard, bid, seen=None) -> set:
+  seen = set() if seen is None else seen
+  for a in json.loads(y.one("SELECT after FROM builds WHERE id=?", (bid,))["after"] or "[]"):
+    if a not in seen:
+      seen.add(a)
+      waits_for(y, a, seen)
+  return seen
+
+
+def resolve_build(y: Yard, what) -> int:
+  if what is None:
+    rows = y.q("SELECT id FROM builds ORDER BY id DESC LIMIT 1")
+    if not rows:
+      raise ValueError("No builds yet")
+    return rows[0]["id"]
+  if str(what).isdigit():
+    return int(what)
+  code, machine, variant = parse_spec(what)
+  b = y.last(code, machine, variant or "default") if code and machine else None
+  if not b:
+    raise ValueError(f"No build of {what}")
+  return b["id"]
+
+
+def cmd_log(y: Yard, args):
+  bid = resolve_build(y, args.build)
+  if args.follow:
+    start_engine(y)
+    return 0 if follow(y, [bid]) else 1
+  text, _, state = y.read_log(bid)
+  sys.stdout.write(text)
+  b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
+  print(paint(f"--- build {bid}: {b['code']}@{b['machine']}:{b['variant']} {state}", state))
+
+
+def cmd_builds(y: Yard, args):
+  for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (args.n,)):
+    sha = f"{b['sha'][:10]} {b['branch']}{' +changes' if b['dirty'] else ''}" if b["sha"] else ""
+    name = f"{b['code']}@{b['machine']}:{b['variant']}"
+    print(f"{b['id']:>5}  {paint(f'{b['state']:<10}', b['state'])} {name:<28} {sha:<28} "
+          f"{ago(b['finished'] or b['started'] or b['queued']):>8}" + (f"  {b['error']}" if b["error"] else ""))
+
+
+def cmd_cancel(y: Yard, args):
+  for bid in args.ids:
+    y.cancel(int(bid))
+    print(f"build {bid}: cancelled" if y.one("SELECT state FROM builds WHERE id=?", (int(bid),))["state"] == "cancelled"
+          else f"build {bid}: asked to stop")
+
+
+def cmd_check(y: Yard, args):
+  bad = False
+  for spec in args.spec:
+    for code, machine, variant in y.expand(spec):
+      r = y.check(code, machine, variant)
+      name = f"{code}@{machine}:{variant}"
+      if r["build"] is None:
+        print(f"{name}: never built; the environment now:\n{r['fingerprint']}")
+      elif r["diff"]:
+        bad = True
+        print(paint(f"{name}: the environment changed since build {r['build']}:", "stale"))
+        print("\n".join("  " + l for l in r["diff"]))
+      else:
+        print(paint(f"{name}: the environment is as for build {r['build']}", "up to date"))
+  return 1 if bad else 0
+
+
+def cmd_connect(y: Yard, args):
+  """In this terminal: password and MFA prompts work (no BatchMode)."""
+  m = y.machine(args.machine)
+  if m.local:
+    raise ValueError("This machine needs no connection")
+  if m.connected() is not None:
+    print(f"{m.name}: already connected")
+  else:
+    rc = subprocess.call([*[a for a in SSH_BASE if a != "BatchMode=yes"], "-o", "ControlMaster=yes",
+                          "-o", "ControlPersist=yes", "-fN", m.host])
+    if rc:
+      return rc
+    print(f"{m.name}: connected")
+  y.set_setting(f"disconnected:{m.name}", "0")
+  return 0
+
+
+def cmd_serve(y: Yard, args):
+  start_engine(y)
+  serve(Handler, y, args, "Shipyard", "shipyard")
+
+
+def main() -> int:
+  parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+  parser.add_argument("-c", "--config", type=Path, default=Path(os.environ.get("SHIPYARD_CONFIG", DEFAULT_CONFIG)),
+                      help=f"The configuration (default: $SHIPYARD_CONFIG or {DEFAULT_CONFIG}).")
+  parser.add_argument("--state-dir", type=Path, default=Path("~/.shipyard").expanduser(),
+                      help="Database, logs and access token (default: ~/.shipyard).")
+  sub = parser.add_subparsers(dest="cmd", required=True)
+  p = sub.add_parser("status", help="What is built where, and what is stale.")
+  p.set_defaults(fn=cmd_status)
+  p = sub.add_parser("build", help="Build code@machine:variant (parts left out: all), and what it needs if stale.")
+  p.add_argument("spec", nargs="+")
+  p.add_argument("--no-deps", action="store_true", help="Build against what is built already, even if stale.")
+  p.add_argument("-d", "--detach", action="store_true", help="Start the builds and return (follow them with log -f).")
+  p.set_defaults(fn=cmd_build)
+  p = sub.add_parser("show", help="The env.sh and build.sh of code@machine:variant, as they would run.")
+  p.add_argument("spec", nargs="+")
+  p.add_argument("--resolve", action="store_true", help="Ask the machine for its root directory if not known yet.")
+  p.set_defaults(fn=cmd_show)
+  p = sub.add_parser("log", help="The log of a build (id or code@machine:variant; default: the last build).")
+  p.add_argument("build", nargs="?")
+  p.add_argument("-f", "--follow", action="store_true", help="Follow it until it ends.")
+  p.set_defaults(fn=cmd_log)
+  p = sub.add_parser("builds", help="The latest builds.")
+  p.add_argument("-n", type=int, default=20)
+  p.set_defaults(fn=cmd_builds)
+  p = sub.add_parser("cancel", help="Cancel builds (ids).")
+  p.add_argument("ids", nargs="+")
+  p.set_defaults(fn=cmd_cancel)
+  p = sub.add_parser("check", help="Compare the environment on the machine now with the one of the last build.")
+  p.add_argument("spec", nargs="+")
+  p.set_defaults(fn=cmd_check)
+  p = sub.add_parser("connect", help="Open the shared ssh connection to a machine here (password, MFA).")
+  p.add_argument("machine")
+  p.set_defaults(fn=cmd_connect)
+  p = sub.add_parser("drive")  # (internal: --detach)
+  p.add_argument("ids", nargs="+", type=int)
+  p.set_defaults(fn=cmd_drive)
+  p = sub.add_parser("serve", help="The web page.")
+  add_server_args(p, 8766, None)
+  p.set_defaults(fn=cmd_serve)
+  args = parser.parse_args()
+  logging.basicConfig(level=logging.DEBUG if getattr(args, "verbose", False) else logging.INFO if args.cmd == "serve"
+                      else logging.WARNING, format="%(asctime)s | %(levelname)-5s | %(message)s")
+  y = Yard(args.state_dir.expanduser().resolve(), args.config.expanduser().resolve())
+  n = y.x("UPDATE builds SET state='failed', finished=?, error='interrupted while starting' WHERE state='starting' "
+          "AND started < ?", (time.time(), time.time() - 3600))[1]
+  if n:
+    log.warning(f"{n} build(s) were being started an hour ago: marked as failed")
+  try:
+    if args.cmd != "serve":
+      y.config()
+    return args.fn(y, args) or 0
+  except (ValueError, RuntimeError, NotFound) as e:
+    print(f"shipyard: {e}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+  sys.exit(main())
