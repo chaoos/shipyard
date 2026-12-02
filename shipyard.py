@@ -987,7 +987,7 @@ class Yard:
     r = self.render(code, machine, variant)
     return {"project": project_build_types(cfg.codes[code]["path"]), "standard": STANDARD_BUILD_TYPES,
             "set": r["build_type"], "detected": r["build_type_detected"],
-            "scope": self.build_type_layer(cfg, code, machine, variant), "injected": r["build_type_injected"],
+            "scope": self.build_type_layer(cfg, code, machine, variant), "unused": r["build_type_unused"],
             "variants": variant != "default"}
 
   def set_build_type(self, code, machine, variant, value, scope=None) -> dict:
@@ -1227,6 +1227,8 @@ rm -rf "$d"
       env_lines += as_lines(layer.get("env"))
     env_lines = list(dict.fromkeys(env_lines))  # the same line once
     env_body = substitute("\n".join(env_lines), values, f"{where} env")
+    templates = str(build) + str(configure or "") + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
+    uses_build_type = "{build_type}" in templates or "{cmake_build_type}" in templates
     build_body = substitute(str(build).strip("\n"), values, f"{where} build")
     configure_body = substitute(str(configure or "").strip("\n"), values, f"{where} configure")
     wrapper = substitute(wrapper, values, f"{where} wrapper").strip()
@@ -1235,19 +1237,6 @@ rm -rf "$d"
               + (f"; run inside: {wrapper}" if wrapper else "") + f"\n{env_body}\n"
               f"export SHIPYARD_SRC={shlex.quote(values['src'])} SHIPYARD_BUILD={shlex.quote(values['build'])} "
               f"SHIPYARD_PREFIX={shlex.quote(values['prefix'])}\n")
-    # build_type, if the commands do not pass it themselves: every cmake call that configures (not --build,
-    # --install, -E, -P, ...) gets -DCMAKE_BUILD_TYPE=..., in the configure step (else in the build step)
-    injected = bool(build_type) and detect_build_type(configure_body, build_body) is None
-    if injected:
-      inject = (f"# shipyard: build_type {build_type}: cmake calls that configure get -DCMAKE_BUILD_TYPE={build_type}\n"
-                "cmake() {\n  case \"$1\" in\n    --build|--install|--open|-E|-P|--version|--help*|--system-information|--find-package)"
-                ' command cmake "$@";;\n'
-                f'    *) command cmake "$@" -DCMAKE_BUILD_TYPE={shlex.quote(build_type)};;\n  esac\n}}\nexport -f cmake\n')
-      if configure_body.strip():
-        configure_body = inject + configure_body
-      else:
-        build_body = inject + build_body
-
     def script(what, body):
       return (f"#!/bin/bash\n# shipyard: {what} of {label}" + (f"; run inside: {wrapper}" if wrapper else "") +
               f"\nsource {shlex.quote(values['build'] + '/env.sh')}\nset -eo pipefail\n"
@@ -1256,8 +1245,10 @@ rm -rf "$d"
     configure_sh = script("configure step", configure_body) if configure_body.strip() else None
     return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
-            "build_type_detected": build_type if injected else detect_build_type(configure_body, build_body),
-            "build_type_injected": injected,
+            "build_type_detected": detect_build_type(configure_body, build_body),
+            # build_type is set but no command uses it ({build_type}, {cmake_build_type}, or the same value literally)
+            "build_type_unused": bool(build_type) and not uses_build_type
+                                 and detect_build_type(configure_body, build_body) != build_type,
             # (without a configure step as before, so that existing builds stay up to date)
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body, wrapper),
             "configure_key": recipe_hash(env_body, configure_body, wrapper) if configure_sh else None}
@@ -1333,8 +1324,7 @@ rm -rf "$d"
       out["missing"] = [v for v in out["missing"] if v in r["requires_env"]]
       out["requires_env"] = r["requires_env"]
       out["build_type"] = {"next": r["build_type_detected"], "set": r["build_type"], "built": ok and (ok.get("build_type") or detect_build_type(ok.get("configure_sh"), ok.get("build_sh"))),
-                           "injected": r["build_type_injected"],
-                           "unused": bool(r["build_type"]) and r["build_type_detected"] != r["build_type"]}
+                           "unused": r["build_type_unused"]}
     if active:
       out["state"] = "running" if any(b["state"] == "running" for b in active) else active[-1]["state"]
     elif last and last["state"] in BAD and (not ok or last["id"] > ok["id"]):
@@ -2085,6 +2075,8 @@ def cmd_status(y: Yard, args):
       if c["state"] in BAD and c["last"] and c["last"].get("errors"):
         why += f" [{c['last']['errors']} errors]"
       bt = c.get("build_type") or {}
+      if bt.get("unused"):
+        why += f" [build_type {bt['set']} is set, but no command uses it]"
       if bt.get("built") or bt.get("next"):
         what += f" [{bt['built'] or '-'}" + (f" -> {bt['next'] or '-'}" if bt.get("next") != bt.get("built") and ok else "") + "]"
       p = next((a["progress"] for a in c["active"] if a.get("progress")), None)
@@ -2323,11 +2315,9 @@ def cmd_build_type(y: Yard, args):
       cell = y.cell(code, machine, variant).get("build_type") or {}
       print(f"{name}: {bt['detected'] or '(none)'}" + (f" (set for the {bt['scope']})" if bt["set"] else "")
             + (f", built: {cell.get('built')}" if cell.get("built") and cell.get("built") != bt["detected"] else ""))
-      if bt["set"] and bt["detected"] != bt["set"]:
-        print(f"  build_type {bt['set']} is set, but the configure step passes -DCMAKE_BUILD_TYPE={bt['detected']} itself "
-              "(use {cmake_build_type} or {build_type} there)")
-      elif bt.get("injected"):
-        print("  (passed to cmake by shipyard: the configure command does not name a build type)")
+      if bt["unused"]:
+        print(paint(f"  build_type {bt['set']} is set, but no command uses it: add {{cmake_build_type}} "
+                    "(or -DCMAKE_BUILD_TYPE={build_type}) to the configure command", "failed"))
       print("  choices: " + ", ".join(bt["project"] + [t for t in bt["standard"] if t not in bt["project"]]) + " (or any other)")
       continue
     r = y.set_build_type(code, machine, variant, None if args.unset else args.value, args.scope)
