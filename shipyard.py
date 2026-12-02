@@ -88,7 +88,8 @@ CREATE TABLE IF NOT EXISTS checks (
 COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none: the code has no configure step)
            ("builds", "reconfigure", "INTEGER"),  # configure even if nothing changed
            ("builds", "configured", "TEXT"),  # ran, skipped (unchanged), or none
-           ("builds", "phase", "TEXT")]  # configure or build: where it was when it ended
+           ("builds", "phase", "TEXT"),
+           ("builds", "progress", "TEXT")]  # JSON, while it runs: where it is (parse_progress), the time it needs still  # configure or build: where it was when it ended
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last
 
 FINGERPRINT = r"""
@@ -112,6 +113,34 @@ def fingerprint_sh(requires=()) -> str:
   whether it is set (required NAME=value, or missing NAME)."""
   req = "".join(f'if [ -n "${{{v}}}" ]; then echo "required {v}=${{{v}}}"; else echo "missing {v}"; fi\n' for v in requires)
   return f'source "$1" > /dev/null 2>&1 || echo "env: loading failed (exit code $?)"\n{FINGERPRINT}{req}'
+
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;:?]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[()][A-Za-z0-9]")
+PROGRESS_RE = re.compile(r"\[\s*(\d{1,3})%\]|\[(\d+)/(\d+)\]")  # cmake (makefiles): [ 48%]; ninja: [123/456]
+STAMP_RE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
+
+
+def parse_progress(tail: str) -> dict | None:
+  """Where a running build is, from the end of its log: {phase, pct, done, total, step}, or None."""
+  text = ANSI_RE.sub("", tail)
+  lines = [STAMP_RE.sub("", l) for l in text.replace("\r", "\n").splitlines()]
+  for k in range(len(lines) - 1, -1, -1):
+    l = lines[k]
+    if l.startswith("[shipyard] configure ("):
+      return {"phase": "configure"}
+    if l.startswith("[shipyard] build"):
+      return {"phase": "build"}  # (no progress line since)
+    m = PROGRESS_RE.search(l)
+    if m and not l.startswith("[shipyard]"):
+      if m[1] is not None:
+        pct, done, total = min(100, int(m[1])), None, None
+      else:
+        done, total = int(m[2]), int(m[3])
+        if not total or done > total:
+          continue
+        pct = 100 * done / total
+      return {"phase": "build", "pct": pct, "done": done, "total": total, "step": l[m.end():].strip()[:200]}
+  return None
 
 
 def missing_of(fingerprint: str | None) -> list[str]:
@@ -624,6 +653,7 @@ class Yard:
     self.conn_cache = (0.0, {})
     self.snapshots: dict = {}  # code -> (time, snapshot or error)
     self.tails: dict[int, str] = {}  # running build -> its log as read last
+    self.progress: dict[int, dict] = {}  # running build -> parse_progress of its log, with t0, p0, eta
     self.poll_errors: dict[str, str] = {}
     self.version = 0  # changes whenever something the page shows changed
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
@@ -1019,7 +1049,7 @@ rm -rf "$d"
     active = self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state IN ({','.join('?' * len(ACTIVE))}) "
                     "ORDER BY id", (*key, *ACTIVE))
     out = {"code": code, "machine": machine, "variant": variant, "ok": brief(ok), "last": brief(last),
-           "active": [brief(b) for b in active], "reasons": [], "error": None}
+           "active": [dict(brief(b), progress=self.progress_of(b)) for b in active], "reasons": [], "error": None}
     try:
       r = self.render(*key)
     except Exception as e:
@@ -1360,9 +1390,48 @@ fi
         bid = int(bid)
         if self.tails.get(bid) != tail:
           self.tails[bid] = tail
+          self.track_progress(bid, tail)
           self.changed()
         if state != "running":
           self.finish(m, bid, int(state) if state.lstrip("-").isdigit() else None)
+
+  def track_progress(self, bid, tail):
+    """The progress of a running build and the time it needs still, at the pace since its first
+    progress line (a configure step in between starts over)."""
+    p = parse_progress(tail)
+    old = self.progress.get(bid) or {}
+    if p is None:
+      return
+    if "pct" not in p:
+      if old.get("phase") == p["phase"] and p["phase"] == "build" and "pct" in old:
+        return  # (warnings after the last progress line, or the log tail is all diagnostics)
+      self.progress[bid] = p
+      self.save_progress(bid)
+      return
+    now = time.time()
+    if old.get("phase") != "build" or "t0" not in old or p["pct"] < old.get("p0", 0):
+      p["t0"], p["p0"] = now, p["pct"]
+    else:
+      p["t0"], p["p0"] = old["t0"], old["p0"]
+    gained, spent = p["pct"] - p["p0"], now - p["t0"]
+    p["eta"] = spent * (100 - p["pct"]) / gained if gained > 0 and spent > 5 else None
+    self.progress[bid] = p
+    self.save_progress(bid)
+
+  def save_progress(self, bid):
+    """(in the database: other shipyard processes, e.g. status, show it too)"""
+    p = self.progress.get(bid)
+    self.x("UPDATE builds SET progress=? WHERE id=?", (json.dumps(dict(p, at=time.time())) if p else None, bid))
+
+  def progress_of(self, b) -> dict | None:
+    if not b or b["state"] != "running":
+      return None
+    p = self.progress.get(b["id"])
+    if p is None:  # (followed by another shipyard process)
+      p = json.loads(self.one("SELECT progress FROM builds WHERE id=?", (b["id"],))["progress"] or "null")
+      if p and p.get("eta") is not None:
+        p["eta"] = max(0, p["eta"] - (time.time() - p["at"]))
+    return {k: v for k, v in p.items() if k not in ("t0", "p0", "at")} if p else None
 
   def finish(self, m: Machine, build_id, rc):
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
@@ -1389,6 +1458,8 @@ fi
     self.x("UPDATE builds SET state=?, exit_code=?, finished=?, error=?, fingerprint=?, phase=?, configured=? "
            "WHERE id=? AND state='running'", (state, rc, time.time(), error, fp or None, phase, configured, build_id))
     self.tails.pop(build_id, None)
+    self.progress.pop(build_id, None)
+    self.x("UPDATE builds SET progress=NULL WHERE id=?", (build_id,))
     log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} {state}")
     self.wake.set()
 
@@ -1521,7 +1592,7 @@ class Handler(BaseHandler):
       out["config_error"] = None
     except ValueError as e:
       out.update(machines=[], rows=[], config_error=str(e))
-    out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"])
+    out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=y.progress_of(b))
                      for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (int(arg.get("limit", 50)),))]
     self.send_json(out)
 
@@ -1542,7 +1613,8 @@ class Handler(BaseHandler):
       preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "wrapper", "needs", "recipe", "requires_env")}, None
     except ValueError as e:
       preview, error = None, str(e)
-    self.send_json({"cell": self.hub.cell(*key), "builds": [brief(b) for b in builds], "preview": preview, "error": error})
+    self.send_json({"cell": self.hub.cell(*key), "builds": [dict(brief(b), progress=self.hub.progress_of(b)) for b in builds],
+                    "preview": preview, "error": error})
 
   def get_preview(self, arg):
     r = self.hub.render(arg["code"], arg["machine"], arg.get("variant", "default"))
@@ -1644,6 +1716,11 @@ def cmd_status(y: Yard, args):
         why += f" [{c['error']}]"
       if c.get("missing"):
         why += f" [not set there: {', '.join(c['missing'])}]"
+      p = next((a["progress"] for a in c["active"] if a.get("progress")), None)
+      if p:
+        why += " [" + ("configuring" if p["phase"] == "configure" else "building" if "pct" not in p else
+                       f"{int(p['pct'])}%" + (f" ({p['done']}/{p['total']})" if p.get("total") else "")
+                       + (f", ~{max(1, round(p['eta'] / 60))}m left" if p.get("eta") else "")) + "]"
       print(f"  {m:<12} {paint(c['state'], c['state']):<22} {what}{why}")
 
 
