@@ -63,8 +63,9 @@ vars = { gpu_arch = "gfx942" }
 [codes.quda]
 path = "~/projects/quda"         # the local clone: what is checked out there is built, with uncommitted changes
 description = "QUDA (cmake)"
-# CMAKE_BUILD_TYPE: {build_type}, or {cmake_build_type} for -DCMAKE_BUILD_TYPE=... (nothing if none);
-# the page offers QUDA's own types (DEVEL, RELEASE, STRICT, ...) read from its CMakeLists.txt
+# CMAKE_BUILD_TYPE: setting it is enough (cmake calls that configure get -DCMAKE_BUILD_TYPE=...), or
+# place it yourself with {cmake_build_type} (as below) or {build_type}; the page offers QUDA's own
+# types (DEVEL, RELEASE, STRICT, ...) read from its CMakeLists.txt
 build_type = "RELEASE"
 vars = { target = "CUDA", extra = "" }
 # configure runs before build, but only when needed: the first time in the build directory, when

@@ -93,7 +93,11 @@ COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none
            ("builds", "progress", "TEXT"),  # JSON, while it runs: where it is (parse_progress), the time it needs still
            ("builds", "memory", "TEXT"),  # JSON, while it runs: memory of its processes and of the machine (memory_sh)
            ("builds", "peak_mem", "INTEGER"),  # the most memory (kB) its processes used at once (as seen every few s)
-           ("builds", "build_type", "TEXT")]  # CMAKE_BUILD_TYPE it was configured with (as its commands say)
+           ("builds", "build_type", "TEXT"),  # CMAKE_BUILD_TYPE it was configured with (as its commands say)
+           # diagnostics in its log (scan_diagnostics), once it ended: counts, and the distinct ones (JSON)
+           ("builds", "warnings", "INTEGER"), ("builds", "warnings_total", "INTEGER"), ("builds", "warnings_new", "INTEGER"),
+           ("builds", "errors", "INTEGER"), ("builds", "cmake_warnings", "INTEGER"), ("builds", "diagnostics", "TEXT"),
+           ("builds", "live_counts", "TEXT")]  # JSON, while it runs: warning and error lines so far
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last
 
 FINGERPRINT = r"""
@@ -182,6 +186,62 @@ def project_build_types(path) -> list[str]:
         if tok and re.fullmatch(r"[\w-]+", tok):
           out.append(tok)
   return list(dict.fromkeys(out))
+
+
+# Compiler diagnostics (after timestamps and colors are taken off): gcc, clang, gfortran, icx, nvc (file:line[:col]:),
+# nvcc and other EDG front ends (file(line):), and the linker or the driver (ld: warning:, warning:).
+DIAG_RES = [
+  re.compile(r"^(?P<file>[^\s:][^:]*?):(?P<line>\d+)(?::(?P<col>\d+))?:\s+(?P<kind>warning|error|fatal error)(?:\s*#\S+)?:\s*(?P<msg>.*)$", re.I),
+  re.compile(r"^(?P<file>\S[^(]*?)\((?P<line>\d+)\):\s+(?P<kind>warning|error)(?:\s*#(?P<code>[\w-]+))?:?\s*(?P<msg>.*)$", re.I),
+  re.compile(r"^(?:(?P<file>[^\s:]+):\s+)?(?P<kind>warning|error):\s+(?P<msg>.*)$"),
+]
+CMAKE_WARNING_RE = re.compile(r"^CMake (?:Deprecation |Dev )?Warning\b")
+FLAG_RE = re.compile(r"\[(-W[\w=+-]+|#[\w-]+-D)\]\s*$")
+# on the machine, while a build runs: how many warning and error lines its log has so far
+COUNT_SH = (r"""awk '{gsub(/\033\[[0-9;]*[A-Za-z]/, ""); if ($0 ~ /[^ ]: [Ww]arning[: #]/) w++; """
+            r"""else if ($0 ~ /[^ ]: (fatal )?error[: #]/) e++} END {print w+0, e+0}' {log} 2>/dev/null""")
+MAX_DIAGNOSTICS = 2000  # distinct ones kept per build
+
+
+def scan_diagnostics(data: bytes) -> dict:
+  """Warnings and errors in a build log: {warnings (distinct), warnings_total, errors (distinct),
+  cmake_warnings, items: [{kind, file, line, col, msg, flag, n, phase}]} (distinct: file, line, message)."""
+  items, phase, total, cmake = {}, "prep", 0, 0
+  for raw in data.decode("utf-8", "replace").splitlines():
+    line = STAMP_RE.sub("", ANSI_RE.sub("", raw)).strip()
+    if line.startswith("[shipyard]"):
+      if line.startswith("[shipyard] configure ("):
+        phase = "configure"
+      elif line == "[shipyard] build":
+        phase = "build"
+      continue
+    if CMAKE_WARNING_RE.match(line):
+      cmake += 1
+      continue
+    for rx in DIAG_RES:
+      m = rx.match(line)
+      if m:
+        kind = "error" if "error" in m["kind"].lower() else "warning"
+        msg = m["msg"].strip()
+        flag = FLAG_RE.search(msg)
+        code = m.groupdict().get("code")
+        key = (kind, m["file"] or "", m.groupdict().get("line") or "", msg)
+        if kind == "warning":
+          total += 1
+        if key in items:
+          items[key]["n"] += 1
+        elif len(items) < MAX_DIAGNOSTICS:
+          items[key] = {"kind": kind, "file": m["file"] or "", "line": int(m.groupdict().get("line") or 0) or None,
+                        "col": int(m.groupdict().get("col") or 0) or None, "msg": msg[:500],
+                        "flag": flag[1] if flag else (f"#{code}" if code else None), "n": 1, "phase": phase}
+        break
+  vals = list(items.values())
+  return {"warnings": sum(1 for d in vals if d["kind"] == "warning"), "warnings_total": total,
+          "errors": sum(1 for d in vals if d["kind"] == "error"), "cmake_warnings": cmake, "items": vals}
+
+
+def diag_key(d) -> tuple:
+  return (d["kind"], d["file"], d["line"], d["msg"])
 
 
 def missing_of(fingerprint: str | None) -> list[str]:
@@ -722,6 +782,7 @@ class Yard:
     self.tails: dict[int, str] = {}  # running build -> its log as read last
     self.progress: dict[int, dict] = {}  # running build -> parse_progress of its log, with t0, p0, eta
     self.memory: dict[int, dict] = {}  # running build -> memory of its processes and of the machine (track_memory)
+    self.live_counts: dict[int, list] = {}  # running build -> [warning lines, error lines] so far
     self.poll_errors: dict[str, str] = {}
     self.version = 0  # changes whenever something the page shows changed
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
@@ -926,7 +987,7 @@ class Yard:
     r = self.render(code, machine, variant)
     return {"project": project_build_types(cfg.codes[code]["path"]), "standard": STANDARD_BUILD_TYPES,
             "set": r["build_type"], "detected": r["build_type_detected"],
-            "scope": self.build_type_layer(cfg, code, machine, variant),
+            "scope": self.build_type_layer(cfg, code, machine, variant), "injected": r["build_type_injected"],
             "variants": variant != "default"}
 
   def set_build_type(self, code, machine, variant, value, scope=None) -> dict:
@@ -1174,6 +1235,19 @@ rm -rf "$d"
               + (f"; run inside: {wrapper}" if wrapper else "") + f"\n{env_body}\n"
               f"export SHIPYARD_SRC={shlex.quote(values['src'])} SHIPYARD_BUILD={shlex.quote(values['build'])} "
               f"SHIPYARD_PREFIX={shlex.quote(values['prefix'])}\n")
+    # build_type, if the commands do not pass it themselves: every cmake call that configures (not --build,
+    # --install, -E, -P, ...) gets -DCMAKE_BUILD_TYPE=..., in the configure step (else in the build step)
+    injected = bool(build_type) and detect_build_type(configure_body, build_body) is None
+    if injected:
+      inject = (f"# shipyard: build_type {build_type}: cmake calls that configure get -DCMAKE_BUILD_TYPE={build_type}\n"
+                "cmake() {\n  case \"$1\" in\n    --build|--install|--open|-E|-P|--version|--help*|--system-information|--find-package)"
+                ' command cmake "$@";;\n'
+                f'    *) command cmake "$@" -DCMAKE_BUILD_TYPE={shlex.quote(build_type)};;\n  esac\n}}\nexport -f cmake\n')
+      if configure_body.strip():
+        configure_body = inject + configure_body
+      else:
+        build_body = inject + build_body
+
     def script(what, body):
       return (f"#!/bin/bash\n# shipyard: {what} of {label}" + (f"; run inside: {wrapper}" if wrapper else "") +
               f"\nsource {shlex.quote(values['build'] + '/env.sh')}\nset -eo pipefail\n"
@@ -1182,7 +1256,8 @@ rm -rf "$d"
     configure_sh = script("configure step", configure_body) if configure_body.strip() else None
     return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
-            "build_type_detected": detect_build_type(configure_body, build_body),
+            "build_type_detected": build_type if injected else detect_build_type(configure_body, build_body),
+            "build_type_injected": injected,
             # (without a configure step as before, so that existing builds stay up to date)
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body, wrapper),
             "configure_key": recipe_hash(env_body, configure_body, wrapper) if configure_sh else None}
@@ -1217,6 +1292,9 @@ rm -rf "$d"
       return memo[key]
     memo[key] = {"state": "checking", "reasons": []}  # (a cycle: render reports it)
     ok, last = self.last(*key, ("done",)), self.last(*key)
+    for b in (ok, last):  # (builds from before warnings were counted: scanned once now)
+      if b and b["warnings"] is None and b["state"] not in ACTIVE and self.diagnostics(b["id"]):
+        b.update(self.one("SELECT * FROM builds WHERE id=?", (b["id"],)))
     active = self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state IN ({','.join('?' * len(ACTIVE))}) "
                     "ORDER BY id", (*key, *ACTIVE))
     out = {"code": code, "machine": machine, "variant": variant, "ok": brief(ok), "last": brief(last),
@@ -1255,6 +1333,7 @@ rm -rf "$d"
       out["missing"] = [v for v in out["missing"] if v in r["requires_env"]]
       out["requires_env"] = r["requires_env"]
       out["build_type"] = {"next": r["build_type_detected"], "set": r["build_type"], "built": ok and (ok.get("build_type") or detect_build_type(ok.get("configure_sh"), ok.get("build_sh"))),
+                           "injected": r["build_type_injected"],
                            "unused": bool(r["build_type"]) and r["build_type_detected"] != r["build_type"]}
     if active:
       out["state"] = "running" if any(b["state"] == "running" for b in active) else active[-1]["state"]
@@ -1579,7 +1658,8 @@ fi
         parts = [f'echo "{MARK} {b["id"]} {job_state_sh(shlex.quote(b["jobdir"]))}"; '
                  f'tail -c 6000 {shlex.quote(b["jobdir"])}/log 2>/dev/null; echo; echo "{MARK}P"; '
                  f'{PROGRESS_GREP} {shlex.quote(b["jobdir"])}/log 2>/dev/null | tail -n 1; echo "{MARK}M"; '
-                 f'{self.memory_sh(b)}' for b in builds]
+                 f'{self.memory_sh(b)}; echo "{MARK}W"; {COUNT_SH.replace("{log}", shlex.quote(b["jobdir"]) + "/log")}'
+                 for b in builds]
         out = m.sh("\n".join(parts) + "\ntrue", timeout=60).decode("utf-8", "replace")
         self.poll_errors.pop(name, None)
       except Exception as e:
@@ -1587,11 +1667,13 @@ fi
         continue
       for chunk in out.split(MARK + " ")[1:]:
         head, _, rest = chunk.partition("\n")
+        rest, _, counts = rest.rpartition(MARK + "W\n")
         rest, _, mem = rest.rpartition(MARK + "M\n")
         tail, _, where = rest.rpartition(MARK + "P\n")
         bid, state = (head.split() + ["lost"])[:2]
         bid = int(bid)
         self.track_memory(bid, mem)
+        self.track_counts(bid, counts)
         if self.tails.get(bid) != tail:
           self.tails[bid] = tail
           self.track_progress(bid, where or tail)
@@ -1621,6 +1703,12 @@ fi
     p["eta"] = spent * (100 - p["pct"]) / gained if gained > 0 and spent > 5 else None
     self.progress[bid] = p
     self.save_progress(bid)
+
+  def track_counts(self, bid, text):
+    nums = [int(x) for x in text.split() if x.isdigit()]
+    if len(nums) == 2 and self.live_counts.get(bid) != nums:
+      self.live_counts[bid] = nums
+      self.x("UPDATE builds SET live_counts=? WHERE id=?", (json.dumps({"warnings": nums[0], "errors": nums[1]}), bid))
 
   def track_memory(self, bid, text):
     nums = text.split()
@@ -1654,6 +1742,9 @@ fi
       mem = json.loads(self.one("SELECT memory FROM builds WHERE id=?", (b["id"],))["memory"] or "null")
     if mem:
       p["mem"] = mem
+    counts = json.loads(self.one("SELECT live_counts FROM builds WHERE id=?", (b["id"],))["live_counts"] or "null")
+    if counts:
+      p["counts"] = counts
     return p or None
 
   def finish(self, m: Machine, build_id, rc):
@@ -1685,9 +1776,37 @@ fi
     self.tails.pop(build_id, None)
     self.progress.pop(build_id, None)
     self.memory.pop(build_id, None)
-    self.x("UPDATE builds SET progress=NULL, memory=NULL WHERE id=?", (build_id,))
+    self.live_counts.pop(build_id, None)
+    self.x("UPDATE builds SET progress=NULL, memory=NULL, live_counts=NULL WHERE id=?", (build_id,))
+    self.diagnostics(build_id)
     log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} {state}")
     self.wake.set()
+
+  def diagnostics(self, build_id) -> dict | None:
+    """The warnings and errors of a finished build (scanned from its log once, then kept), with how many
+    of its warnings the previous successful build of the same code, machine and variant did not have."""
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    if b["state"] in ACTIVE:
+      return None
+    if b["warnings"] is None:
+      f = self.logs / f"{build_id}.log"
+      if not f.exists():
+        return None
+      d = scan_diagnostics(f.read_bytes())
+      prev = self.q("SELECT id FROM builds WHERE code=? AND machine=? AND variant=? AND state='done' AND id<? "
+                    "ORDER BY id DESC LIMIT 1", (b["code"], b["machine"], b["variant"], build_id))
+      before = self.diagnostics(prev[0]["id"]) if prev else None
+      # new: not in the previous build, by file and message (a warning that only moved a few lines is old)
+      old = {(x["kind"], x["file"], x["msg"]) for x in before["items"]} if before else None
+      for x in d["items"]:
+        x["new"] = old is not None and x["kind"] == "warning" and (x["kind"], x["file"], x["msg"]) not in old
+      new = sum(1 for x in d["items"] if x.get("new")) if old is not None else None
+      self.x("UPDATE builds SET warnings=?, warnings_total=?, warnings_new=?, errors=?, cmake_warnings=?, diagnostics=? "
+             "WHERE id=?", (d["warnings"], d["warnings_total"], new, d["errors"], d["cmake_warnings"],
+                           json.dumps(d["items"]), build_id))
+      return dict(d, warnings_new=new)
+    return {"warnings": b["warnings"], "warnings_total": b["warnings_total"], "warnings_new": b["warnings_new"],
+            "errors": b["errors"], "cmake_warnings": b["cmake_warnings"], "items": json.loads(b["diagnostics"] or "[]")}
 
   def cancel(self, build_id):
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
@@ -1783,7 +1902,8 @@ def brief(b) -> dict | None:
   if not b:
     return None
   return {k: b[k] for k in ("id", "state", "sha", "base", "branch", "dirty", "subject", "queued", "started", "finished",
-                            "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean", "peak_mem", "build_type")}
+                            "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean", "peak_mem", "build_type",
+                            "warnings", "warnings_total", "warnings_new", "errors", "cmake_warnings")}
 
 
 def fingerprint_diff(then: str, now: str) -> list[str]:
@@ -1826,6 +1946,9 @@ class Handler(BaseHandler):
     b = self.hub.one("SELECT * FROM builds WHERE id=?", (int(bid),))
     b["after"], b["deps"] = json.loads(b["after"] or "[]"), json.loads(b["deps"] or "{}")
     self.send_json(b)
+
+  def get_diagnostics(self, arg, bid):
+    self.send_json(self.hub.diagnostics(int(bid)) or {"items": [], "running": True})
 
   def get_log(self, arg, bid):
     text, offset, state = self.hub.read_log(int(bid), int(arg.get("offset", 0)))
@@ -1896,6 +2019,7 @@ Handler.ROUTES = [
   ("GET", r"/api/state", Handler.get_state),
   ("GET", r"/api/build/(\d+)", Handler.get_build),
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),
+  ("GET", r"/api/build/(\d+)/diagnostics", Handler.get_diagnostics),
   ("GET", r"/api/preview", Handler.get_preview),
   ("GET", r"/api/cell", Handler.get_cell),
   ("POST", r"/api/build", Handler.post_build),
@@ -1956,6 +2080,10 @@ def cmd_status(y: Yard, args):
         why += f" [{c['error']}]"
       if c.get("missing"):
         why += f" [not set there: {', '.join(c['missing'])}]"
+      if ok and ok.get("warnings"):
+        what += f", {ok['warnings']} warnings" + (f" ({ok['warnings_new']} new)" if ok.get("warnings_new") else "")
+      if c["state"] in BAD and c["last"] and c["last"].get("errors"):
+        why += f" [{c['last']['errors']} errors]"
       bt = c.get("build_type") or {}
       if bt.get("built") or bt.get("next"):
         what += f" [{bt['built'] or '-'}" + (f" -> {bt['next'] or '-'}" if bt.get("next") != bt.get("built") and ok else "") + "]"
@@ -1964,6 +2092,8 @@ def cmd_status(y: Yard, args):
         why += " [" + ("configuring" if p.get("phase") == "configure" else "building" if "pct" not in p else
                        f"{int(p['pct'])}%" + (f" ({p['done']}/{p['total']})" if p.get("total") else "")
                        + (f", ~{max(1, round(p['eta'] / 60))}m left" if p.get("eta") else ""))
+        if p.get("counts") and (p["counts"]["warnings"] or p["counts"]["errors"]):
+          why += f", {p['counts']['warnings']} warning lines" + (f", {p['counts']['errors']} errors" if p["counts"]["errors"] else "")
         if p.get("mem"):
           mm = p["mem"]
           why += f", {gb(mm['rss'])} in {mm['procs']} processes, {gb(mm['avail'])} of {gb(mm['total'])} free"
@@ -2157,6 +2287,33 @@ def cmd_check(y: Yard, args):
   return 1 if bad else 0
 
 
+def cmd_warnings(y: Yard, args):
+  """The warnings and errors of a build, grouped by flag; the new ones (since the previous successful
+  build of the same code, machine and variant) marked."""
+  bid = resolve_build(y, args.build)
+  b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
+  d = y.diagnostics(bid)
+  name = f"build {bid}: {b['code']}@{b['machine']}:{b['variant']}"
+  if d is None:
+    print(f"{name} is {b['state']}: its warnings are counted when it ended")
+    return 0
+  items = [x for x in d["items"] if not args.new or x.get("new")]
+  items.sort(key=lambda x: (x["kind"] != "error", not x.get("new"), x["flag"] or "~", x["file"], x["line"] or 0))
+  for x in items:
+    loc = x["file"] + (f":{x['line']}" if x["line"] else "") + (f":{x['col']}" if x["col"] else "")
+    tag = paint("error", "failed") if x["kind"] == "error" else paint("new", "stale") if x.get("new") else "     "
+    print(f"{tag:<5} {loc}: {x['msg']}" + (f"  (x{x['n']})" if x["n"] > 1 else ""))
+  flags = defaultdict(int)
+  for x in d["items"]:
+    if x["kind"] == "warning":
+      flags[x["flag"] or "(no flag)"] += 1
+  print(f"--- {name}: {d['warnings']} warning{'' if d['warnings'] == 1 else 's'} ({d['warnings_total']} lines)"
+        + (f", {d['warnings_new']} new" if d.get("warnings_new") else "") + f", {d['errors']} errors"
+        + (f", {d['cmake_warnings']} CMake warnings" if d["cmake_warnings"] else ""))
+  if flags:
+    print("    " + ", ".join(f"{k} {v}" for k, v in sorted(flags.items(), key=lambda kv: -kv[1])))
+
+
 def cmd_build_type(y: Yard, args):
   """Show or set the build type (CMAKE_BUILD_TYPE) of code@machine:variant."""
   for code, machine, variant in y.expand(args.spec):
@@ -2167,8 +2324,10 @@ def cmd_build_type(y: Yard, args):
       print(f"{name}: {bt['detected'] or '(none)'}" + (f" (set for the {bt['scope']})" if bt["set"] else "")
             + (f", built: {cell.get('built')}" if cell.get("built") and cell.get("built") != bt["detected"] else ""))
       if bt["set"] and bt["detected"] != bt["set"]:
-        print(f"  build_type {bt['set']} is set but the configure step does not pass it: use {{cmake_build_type}} "
-              "or -DCMAKE_BUILD_TYPE={build_type} in it")
+        print(f"  build_type {bt['set']} is set, but the configure step passes -DCMAKE_BUILD_TYPE={bt['detected']} itself "
+              "(use {cmake_build_type} or {build_type} there)")
+      elif bt.get("injected"):
+        print("  (passed to cmake by shipyard: the configure command does not name a build type)")
       print("  choices: " + ", ".join(bt["project"] + [t for t in bt["standard"] if t not in bt["project"]]) + " (or any other)")
       continue
     r = y.set_build_type(code, machine, variant, None if args.unset else args.value, args.scope)
@@ -2239,6 +2398,10 @@ def main() -> int:
   p = sub.add_parser("check", help="Compare the environment on the machine now with the one of the last build.")
   p.add_argument("spec", nargs="+")
   p.set_defaults(fn=cmd_check)
+  p = sub.add_parser("warnings", help="The compiler warnings and errors of a build (id or code@machine:variant; default: the last).")
+  p.add_argument("build", nargs="?")
+  p.add_argument("--new", action="store_true", help="Only those the previous successful build did not have.")
+  p.set_defaults(fn=cmd_warnings)
   p = sub.add_parser("build-type", help="Show or set the build type (CMAKE_BUILD_TYPE) of code@machine:variant.")
   p.add_argument("spec")
   p.add_argument("value", nargs="?", help="e.g. Release, Debug, RelWithDebInfo, or the project's own (STRICT, ...).")
