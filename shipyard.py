@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS checks (
 # Printed on the machine after its environment is loaded: what a build was made with.
 COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none: the code has no configure step)
            ("builds", "reconfigure", "INTEGER"),  # configure even if nothing changed
+           ("builds", "clean", "INTEGER"),  # remove the build directory (and what the build left in the checkout) first
            ("builds", "configured", "TEXT"),  # ran, skipped (unchanged), or none
            ("builds", "phase", "TEXT"),
            ("builds", "progress", "TEXT")]  # JSON, while it runs: where it is (parse_progress), the time it needs still  # configure or build: where it was when it ended
@@ -1108,10 +1109,11 @@ rm -rf "$d"
     return {"machines": machines, "rows": rows}
 
   # requesting builds
-  def request(self, specs: list[tuple], deps=True, reconfigure=False) -> list[int]:
+  def request(self, specs: list[tuple], deps=True, reconfigure=False, clean=False) -> list[int]:
     """Queue builds of (code, machine, variant), and of the codes they need that are stale or
     were never built (deps). Returns the ids of the builds asked for. reconfigure: run their
-    configure step even if nothing changed (not that of the codes they need)."""
+    configure step even if nothing changed (not that of the codes they need). clean: remove their
+    build directory first (and untracked files in their checkout: in-source builds), which configures anew."""
     cfg = self.config()
     planned, out, memo = {}, [], {}
 
@@ -1139,13 +1141,14 @@ rm -rf "$d"
           return planned[key]
       if queued:
         old = json.loads(queued["after"] or "[]")
-        self.x("UPDATE builds SET after=?, reconfigure=MAX(COALESCE(reconfigure, 0), ?) WHERE id=?",
-               (json.dumps(sorted(set(old + after))), int(reconfigure and explicit), queued["id"]))
+        self.x("UPDATE builds SET after=?, reconfigure=MAX(COALESCE(reconfigure, 0), ?), clean=MAX(COALESCE(clean, 0), ?) "
+               "WHERE id=?", (json.dumps(sorted(set(old + after))), int(reconfigure and explicit), int(clean and explicit),
+                              queued["id"]))
         planned[key] = queued["id"]
       else:
-        planned[key] = self.x("INSERT INTO builds (code, machine, variant, state, after, queued, reconfigure) "
-                              "VALUES (?, ?, ?, 'queued', ?, ?, ?)", (*key, json.dumps(after), time.time(),
-                                                                       int(reconfigure and explicit)))[0]
+        planned[key] = self.x("INSERT INTO builds (code, machine, variant, state, after, queued, reconfigure, clean) "
+                              "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)", (*key, json.dumps(after), time.time(),
+                                                                          int(reconfigure and explicit), int(clean and explicit)))[0]
       return planned[key]
 
     with self.lock:
@@ -1240,7 +1243,7 @@ rm -rf "$d"
       if self.one("SELECT state FROM builds WHERE id=?", (build_id,))["state"] != "starting":
         return  # cancelled meanwhile
       jobdir = f"{root}/jobs/{build_id}"
-      pid, node = self.launch(m, build_id, jobdir, repo, snap, r, bool(b["reconfigure"]))
+      pid, node = self.launch(m, build_id, jobdir, repo, snap, r, bool(b["reconfigure"]), bool(b["clean"]))
       self.x("UPDATE builds SET state='running', pid=?, node=?, jobdir=? WHERE id=? AND state='starting'",
              (pid, node, jobdir, build_id))
       log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} started on {node}")
@@ -1258,7 +1261,7 @@ rm -rf "$d"
     git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{variant}", cwd=Path(path).expanduser(),
         env={"GIT_SSH_COMMAND": shlex.join(SSH)}, timeout=3600)
 
-  def launch(self, m: Machine, build_id, jobdir, repo, snap, r, reconfigure=False) -> tuple[int, str]:
+  def launch(self, m: Machine, build_id, jobdir, repo, snap, r, reconfigure=False, clean=False) -> tuple[int, str]:
     v = r["values"]
     q = shlex.quote
     src, build, prefix, sha = q(v["src"]), q(v["build"]), q(v["prefix"]), q(snap["sha"])
@@ -1288,6 +1291,7 @@ else
 fi
 if [ -f {src}/.gitmodules ]; then git -C {src} submodule update -q --init --recursive; fi
 echo "[shipyard] source: {v['src']}"
+{self.clean_step(src, build) if clean else ""}
 mkdir -p {build} {prefix}
 cp "$d/env.sh" "$d/build.sh" {build}/
 {f'cp "$d/configure.sh" {build}/' if r["configure_sh"] else f'rm -f {build}/configure.sh'}
@@ -1315,6 +1319,18 @@ echo "$! $(hostname)"
 """, timeout=120)
     pid, node = out.decode().split()[-2:]
     return int(pid), node
+
+  @staticmethod
+  def clean_step(src, build) -> str:
+    """Shell of the job: a clean build. The build directory goes (with the cmake cache, and the marker
+    of the configure step), and so does what is not tracked in the checkout (objects of in-source
+    builds); both are shipyard's own (under its root), never the local clone. The install prefix stays."""
+    return f"""case {build} in */build/*) ;; *) echo "[shipyard] clean: {build} does not look like a build directory"; exit 2;; esac
+echo "[shipyard] clean: removing the build directory and untracked files in the checkout"
+rm -rf {build}
+git -C {src} clean -q -ffdx
+if [ -f {src}/.gitmodules ]; then git -C {src} submodule foreach -q --recursive git clean -q -ffdx; fi
+"""
 
   @staticmethod
   def requires_step(r) -> str:
@@ -1448,13 +1464,15 @@ fi
       configured = next((w for w in words if w in ("ran", "skipped")), None)
     except Exception as e:
       log.warning(f"build {build_id}: could not fetch its log: {e}")
-      fp, phase, configured, missing = "", None, None, []
+      fp, phase, configured, missing, text = "", None, None, [], b""
     cancelled = b["error"] == "cancelling"
     state = "lost" if rc is None else "done" if rc == 0 else "cancelled" if cancelled else "failed"
     error = (f"No heartbeat for a while (killed? the machine rebooted?): see {b['jobdir']}" if rc is None
              else None if rc == 0 else "cancelled" if cancelled
              else f"environment variables not set on {b['machine']}: {', '.join(missing)}" if phase == "env"
              else f"configure step failed: exit code {rc}" if phase == "configure" else f"exit code {rc}")
+    if error and rc and re.search(rb"Does not match the generator used previously|CMakeCache\.txt directory .* is different", text or b""):
+      error += "; the build directory was configured differently before: Clean build (build --clean) starts it anew"
     self.x("UPDATE builds SET state=?, exit_code=?, finished=?, error=?, fingerprint=?, phase=?, configured=? "
            "WHERE id=? AND state='running'", (state, rc, time.time(), error, fp or None, phase, configured, build_id))
     self.tails.pop(build_id, None)
@@ -1557,7 +1575,7 @@ def brief(b) -> dict | None:
   if not b:
     return None
   return {k: b[k] for k in ("id", "state", "sha", "base", "branch", "dirty", "subject", "queued", "started", "finished",
-                            "exit_code", "error", "node", "configured", "reconfigure", "phase")}
+                            "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean")}
 
 
 def fingerprint_diff(then: str, now: str) -> list[str]:
@@ -1622,7 +1640,8 @@ class Handler(BaseHandler):
 
   def post_build(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
-    self.send_json({"ids": self.hub.request(specs, bool(arg.get("deps", True)), bool(arg.get("reconfigure")))})
+    self.send_json({"ids": self.hub.request(specs, bool(arg.get("deps", True)), bool(arg.get("reconfigure")),
+                                            bool(arg.get("clean")))})
 
   def post_cancel(self, arg, bid):
     self.hub.cancel(int(bid))
@@ -1773,7 +1792,7 @@ def start_engine(y: Yard):
 
 def cmd_build(y: Yard, args):
   specs = [s for spec in args.spec for s in y.expand(spec)]
-  ids = y.request(specs, deps=not args.no_deps, reconfigure=args.reconfigure)
+  ids = y.request(specs, deps=not args.no_deps, reconfigure=args.reconfigure, clean=args.clean)
   every = sorted({i for i in ids if i} | {a for i in ids if i for a in waits_for(y, i)})
   for bid in every:
     b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
@@ -1917,6 +1936,9 @@ def main() -> int:
   p = sub.add_parser("build", help="Build code@machine:variant (parts left out: all), and what it needs if stale.")
   p.add_argument("spec", nargs="+")
   p.add_argument("--no-deps", action="store_true", help="Build against what is built already, even if stale.")
+  p.add_argument("--clean", action="store_true",
+                 help="Remove the build directory (and untracked files in shipyard's checkout) first: a build from scratch "
+                      "(of the builds named; the install prefix stays).")
   p.add_argument("-r", "--reconfigure", action="store_true",
                  help="Run the configure step even if nothing changed since the last one (of the builds named).")
   p.add_argument("-d", "--detach", action="store_true", help="Start the builds and return (follow them with log -f).")
