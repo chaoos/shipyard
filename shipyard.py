@@ -176,15 +176,23 @@ def detect_build_type(*texts) -> str | None:
   return found
 
 
-def project_build_types(path) -> list[str]:
+def project_build_types(path, rev=None) -> list[str]:
   """The build types a cmake project offers (set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS ...)
-  in its top CMakeLists.txt or cmake/*.cmake), from the local clone."""
+  in its top CMakeLists.txt or cmake/*.cmake), from the local clone (its working tree, or commit rev)."""
   root = Path(path).expanduser()
   out = []
-  for f in [root / "CMakeLists.txt", *sorted((root / "cmake").glob("*.cmake"))[:200]]:
+  if rev:
     try:
-      text = f.read_text(errors="replace")
-    except OSError:
+      names = git("ls-tree", "--name-only", f"{rev}:cmake", cwd=root).splitlines()
+    except Exception:
+      names = []
+    files = ["CMakeLists.txt", *[f"cmake/{n}" for n in sorted(names) if n.endswith(".cmake")][:200]]
+  else:
+    files = [root / "CMakeLists.txt", *sorted((root / "cmake").glob("*.cmake"))[:200]]
+  for f in files:
+    try:
+      text = git("show", f"{rev}:{f}", cwd=root) if rev else f.read_text(errors="replace")
+    except Exception:
       continue
     sets = {m[1]: m[2] for m in re.finditer(r"\bset\s*\(\s*(\w+)\s+([^)]*)\)", text, re.I) if "CACHE" not in m[2]}
     for m in re.finditer(r"CMAKE_BUILD_TYPE\s+PROPERTY\s+STRINGS\s+([^)]*)\)", text, re.I):
@@ -306,11 +314,12 @@ def missing_of(fingerprint: str | None) -> list[str]:
 MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description"}
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
               "requires_env", "build_type"}
-CODE_KEYS = LAYER_KEYS | {"path", "untracked", "machines", "variants", "on", "by", "description"}
+CODE_KEYS = LAYER_KEYS | {"path", "branch", "untracked", "machines", "variants", "on", "by", "description"}
+VARIANT_KEYS = LAYER_KEYS | {"machines", "branch"}
 BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR has no table of its own
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
-  **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "configure", "build", "install", "test", "test_wrapper",
+  **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "branch", "configure", "build", "install", "test", "test_wrapper",
                                                               "build_type")},
   "test_on_build": (lambda v: isinstance(v, bool), "true or false"),
   "env": (lambda v: isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v), "shell lines (a string or a list of them)"),
@@ -367,7 +376,7 @@ class Config:
         for val, layer in tables.items():
           self.check_keys(layer, LAYER_KEYS, f"codes.{name}.by.{var}.{val}")
       for v, layer in c.get("variants", {}).items():
-        self.check_keys(layer, LAYER_KEYS | {"machines"}, f"codes.{name}.variants.{v}")
+        self.check_keys(layer, VARIANT_KEYS, f"codes.{name}.variants.{v}")
         for m in layer.get("machines", []):
           if m not in self.machines:
             raise ValueError(f"codes.{name}.variants.{v}.machines: no machine {m!r}")
@@ -545,7 +554,7 @@ def toml_value(v, multiline=False) -> str:
   raise ValueError(f"Cannot write {v!r} as TOML")
 
 
-ORDER = ["description", "host", "path", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
+ORDER = ["description", "host", "path", "branch", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
          "requires_env", "env", "configure", "build", "install", "test", "test_wrapper", "test_on_build"]
 
 
@@ -742,11 +751,12 @@ def to_form(kind: str, d: dict) -> dict:
             "env": "\n".join(as_lines(d.get("env"))), "wrapper": d.get("wrapper", ""),
             "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {}))}
   out = layer(d)
-  out.update(path=d.get("path", ""), description=d.get("description", ""), untracked=bool(d.get("untracked")),
-             machines=list(d.get("machines", [])),
+  out.update(path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
+             untracked=bool(d.get("untracked")), machines=list(d.get("machines", [])),
              on={m: layer(l) for m, l in d.get("on", {}).items()},
              by={var: {val: layer(l) for val, l in t.items()} for var, t in d.get("by", {}).items()},
-             variants={v: dict(layer(l), machines=list(l.get("machines", []))) for v, l in d.get("variants", {}).items()})
+             variants={v: dict(layer(l), machines=list(l.get("machines", [])), branch=l.get("branch", ""))
+                       for v, l in d.get("variants", {}).items()})
   return out
 
 
@@ -805,7 +815,7 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["vars"] = v
     return out
   out = {}
-  for k in ("description", "path"):
+  for k in ("description", "path", "branch"):
     if text(k).strip():
       out[k] = text(k).strip()
   if f.get("untracked"):
@@ -834,6 +844,8 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     variants[v] = layer(l, f"{where}.variants.{v}")
     if l.get("machines"):
       variants[v]["machines"] = list(l["machines"])
+    if text("branch", l).strip():
+      variants[v]["branch"] = text("branch", l).strip()
   if variants:
     out["variants"] = variants
   return out
@@ -898,14 +910,31 @@ def parse_spec(spec: str) -> tuple:
 
 # --- Local clones -------------------------------------------------------------------------------------
 
-def snapshot(path: str, untracked=False) -> dict:
+def resolve_branch(root: Path, branch: str) -> tuple[str, str]:
+  """(commit, name) of a branch (or tag, or commit) in a local clone; a branch that is not there locally
+  is taken from origin (origin/B, as of the last fetch)."""
+  for name in (branch, f"origin/{branch}"):
+    try:
+      return git("rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", cwd=root), name
+    except Exception:
+      continue
+  raise RuntimeError(f"no branch {branch} in {root} (nor origin/{branch}: git fetch?)")
+
+
+def snapshot(path: str, untracked=False, branch=None) -> dict:
   """The code to build from a local clone: HEAD, or a commit of the working tree on top of it
-  (the same changes give the same commit). Only tracked files unless untracked (git add -A)."""
+  (the same changes give the same commit). Only tracked files unless untracked (git add -A).
+  With a branch other than the one checked out: the last commit on that branch."""
   root = Path(path).expanduser()
   if not (root / ".git").exists():
     raise RuntimeError(f"{root} is not a git clone")
   head = git("rev-parse", "HEAD", cwd=root)
-  branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
+  current = git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
+  if branch and branch != current:
+    sha, name = resolve_branch(root, branch)
+    return {"sha": sha, "base": sha, "branch": name, "dirty": False, "checked_out": False,
+            "subject": git("log", "-1", "--format=%s", sha, cwd=root)}
+  branch = current
   index = Path(git("rev-parse", "--git-path", "index", cwd=root))
   index = index if index.is_absolute() else root / index
   with tempfile.TemporaryDirectory(prefix="shipyard-") as tmp:
@@ -917,13 +946,13 @@ def snapshot(path: str, untracked=False) -> dict:
     tree = git("write-tree", cwd=root, env=env)
   subject = git("log", "-1", "--format=%s", head, cwd=root)
   if tree == git("rev-parse", "HEAD^{tree}", cwd=root):
-    return {"sha": head, "base": head, "branch": branch, "dirty": False, "subject": subject}
+    return {"sha": head, "base": head, "branch": branch, "dirty": False, "checked_out": True, "subject": subject}
   date = git("log", "-1", "--format=%cI", head, cwd=root)
   who = {"GIT_AUTHOR_NAME": "shipyard", "GIT_AUTHOR_EMAIL": "shipyard@localhost", "GIT_AUTHOR_DATE": date,
          "GIT_COMMITTER_NAME": "shipyard", "GIT_COMMITTER_EMAIL": "shipyard@localhost", "GIT_COMMITTER_DATE": date}
   sha = git("commit-tree", tree, "-p", head, "-m", f"shipyard: uncommitted changes on {branch}", cwd=root, env=who)
   git("update-ref", f"refs/shipyard/snapshots/{sha}", sha, cwd=root)  # keeps it (for diffs later)
-  return {"sha": sha, "base": head, "branch": branch, "dirty": True, "subject": subject}
+  return {"sha": sha, "base": head, "branch": branch, "dirty": True, "checked_out": True, "subject": subject}
 
 
 # --- Machines -----------------------------------------------------------------------------------------
@@ -961,7 +990,7 @@ class Yard:
     self.wake = threading.Event()
     self.contact: dict[str, dict] = {}
     self.conn_cache = (0.0, {})
-    self.snapshots: dict = {}  # code -> (time, snapshot or error)
+    self.snapshots: dict = {}  # (code, branch) -> (time, snapshot or error)
     self.tails: dict[int, str] = {}  # running build -> its log as read last
     self.progress: dict[int, dict] = {}  # running build -> parse_progress of its log, with t0, p0, eta
     self.memory: dict[int, dict] = {}  # running build -> memory of its processes and of the machine (track_memory)
@@ -1169,7 +1198,9 @@ class Yard:
     cfg = self.config()
     cfg.check_cell(code, machine, variant)
     r = self.render(code, machine, variant)
-    return {"project": project_build_types(cfg.codes[code]["path"]), "standard": STANDARD_BUILD_TYPES,
+    snap = self.snapshot(code, variant)
+    rev = snap.get("sha") if snap.get("checked_out") is False else None
+    return {"project": project_build_types(cfg.codes[code]["path"], rev), "standard": STANDARD_BUILD_TYPES,
             "set": r["build_type"], "detected": r["build_type_detected"],
             "scope": self.build_type_layer(cfg, code, machine, variant), "unused": r["build_type_unused"],
             "by": [{"scope": f"by:{var}:{key}", "label": f"{var} = {key}" + ("" if key != BY_DEFAULT else " (default)")}
@@ -1464,16 +1495,21 @@ rm -rf "$d"
             "configure_key": recipe_hash(env_body, configure_body, wrapper) if configure_sh else None}
 
   # what is built where
-  def snapshot(self, code, fresh=False) -> dict:
-    """{sha, base, branch, dirty, subject} of the code's local clone now, or {error}."""
-    t, snap = self.snapshots.get(code, (0, None))
+  def branch_of(self, code, variant="default", cfg=None) -> str | None:
+    """The branch a variant of a code is built from (its own, the code's), or None: what is checked out."""
+    c = (cfg or self.config()).codes[code]
+    return (c.get("variants", {}).get(variant, {}).get("branch") or c.get("branch") or "").strip() or None
+
+  def snapshot(self, code, variant="default", fresh=False) -> dict:
+    """{sha, base, branch, dirty, subject} of what is built of the code's variant now (from its local clone), or {error}."""
+    c, branch = self.config().codes[code], self.branch_of(code, variant)
+    t, snap = self.snapshots.get((code, branch), (0, None))
     if fresh or time.time() - t > SNAPSHOT_TTL:
-      c = self.config().codes[code]
       try:
-        snap = snapshot(c["path"], bool(c.get("untracked")))
+        snap = snapshot(c["path"], bool(c.get("untracked")), branch)
       except Exception as e:
         snap = {"error": str(e)}
-      self.snapshots[code] = (time.time(), snap)
+      self.snapshots[(code, branch)] = (time.time(), snap)
     return snap
 
   def last(self, code, machine, variant, states=None, kind="build") -> dict | None:
@@ -1512,7 +1548,7 @@ rm -rf "$d"
       r = self.render(*key)
     except Exception as e:
       r, out["error"] = None, str(e)
-    snap = self.snapshot(code)
+    snap = self.snapshot(code, variant)
     out["local"] = snap
     if ok:
       if snap.get("sha") and snap["sha"] != ok["sha"]:
@@ -1721,7 +1757,7 @@ rm -rf "$d"
         if not dok:
           raise RuntimeError(f"needs {d}:{dv}, which was never built on {m.name}")
         deps[d] = dok["id"]
-      snap = self.snapshot(b["code"], fresh=True)
+      snap = self.snapshot(b["code"], b["variant"], fresh=True)
       if "error" in snap:
         raise RuntimeError(snap["error"])
       self.x("UPDATE builds SET sha=?, base=?, branch=?, dirty=?, subject=?, recipe=?, env_sh=?, build_sh=?, wrapper=?, "

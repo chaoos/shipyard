@@ -550,7 +550,7 @@ function renderDetail() {
         <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) ? 'disabled' : ''} title="Compare the environment on the machine now with the one of the last build">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
         <button data-do="close">✕</button></span></div>
-    ${c && c.local && !c.local.error ? `<div class="meta">local clone: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
+    ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? 'branch ' + esc(c.local.branch) + ' of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
     ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})` : `build ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
     ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
@@ -945,7 +945,7 @@ const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>
   <div class="fields">${layerFields(l, true)}</div></div>`;
 const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key value="${esc(v)}" style="width:180px" placeholder="debug">
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
-  <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${layerFields(l, true)}</div></div>`;
+  <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${fld('branch', 'branch', l.branch || '', {mono: true, ph: 'empty: as for the code', hint: 'build another branch of the local clone for this variant'})}${layerFields(l, true)}</div></div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
 // default: for the others). The machines' vars from their forms (name = value lines), for suggestions.
 function machineVars(m) {
@@ -1024,7 +1024,8 @@ function renderCfgEditor() {
     body = `<div class="fields">
       ${fld('name', 'name', name || '', {mono: true, ph: 'quda'})}
       ${fld('description', 'description', f.description)}
-      ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone: what is checked out there is built, with its uncommitted changes'})}
+      ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone: what is checked out there is built, with its uncommitted changes (unless a branch is given)'})}
+      ${fld('branch', 'branch', f.branch, {mono: true, ph: 'empty: what is checked out', hint: 'build this branch of the local clone instead (its last commit; with the uncommitted changes if it is the one checked out). Not there locally: origin/branch, as of the last git fetch. A tag or commit works too'})}
       ${fld('untracked', 'untracked', '', {html: `<div class="checks"><label><input type="checkbox" data-f="untracked" ${f.untracked ? 'checked' : ''}>also files git does not track (git add -A; else new files need git add)</label></div>`})}
       ${fld('machines', 'machines', '', {html: machineChecks('machines', f.machines), hint: 'where it is built; none checked: everywhere'})}
       ${layerFields(f, false)}
