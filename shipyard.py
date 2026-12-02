@@ -117,6 +117,8 @@ def fingerprint_sh(requires=()) -> str:
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;:?]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[()][A-Za-z0-9]")
+# on the machine: the last line of a log that says where the build is (a phase or a progress line)
+PROGRESS_GREP = r"grep -aE '\[shipyard\] (configure \(|build$)|\[ *[0-9]{1,3}%\]|\[[0-9]+/[0-9]+\]'"
 PROGRESS_RE = re.compile(r"\[\s*(\d{1,3})%\]|\[(\d+)/(\d+)\]")  # cmake (makefiles): [ 48%]; ninja: [123/456]
 STAMP_RE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
 
@@ -1393,20 +1395,24 @@ fi
         m = self.machine(name)
         if m.disconnected:
           continue
+        # its state, the end of its log, and the last line that says where it is (from the whole log:
+        # the end may be all warnings)
         parts = [f'echo "{MARK} {b["id"]} {job_state_sh(shlex.quote(b["jobdir"]))}"; '
-                 f'tail -c 6000 {shlex.quote(b["jobdir"])}/log 2>/dev/null; echo' for b in builds]
+                 f'tail -c 6000 {shlex.quote(b["jobdir"])}/log 2>/dev/null; echo; echo "{MARK}P"; '
+                 f'{PROGRESS_GREP} {shlex.quote(b["jobdir"])}/log 2>/dev/null | tail -n 1' for b in builds]
         out = m.sh("\n".join(parts) + "\ntrue", timeout=60).decode("utf-8", "replace")
         self.poll_errors.pop(name, None)
       except Exception as e:
         self.poll_errors[name] = str(e)
         continue
       for chunk in out.split(MARK + " ")[1:]:
-        head, _, tail = chunk.partition("\n")
+        head, _, rest = chunk.partition("\n")
+        tail, _, where = rest.rpartition(MARK + "P\n")
         bid, state = (head.split() + ["lost"])[:2]
         bid = int(bid)
         if self.tails.get(bid) != tail:
           self.tails[bid] = tail
-          self.track_progress(bid, tail)
+          self.track_progress(bid, where or tail)
           self.changed()
         if state != "running":
           self.finish(m, bid, int(state) if state.lstrip("-").isdigit() else None)
