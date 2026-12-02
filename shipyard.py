@@ -477,7 +477,10 @@ def toml_value(v, multiline=False) -> str:
       return "'''\n" + v.strip("\n") + "\n'''"  # (literal: backslashes stay, a shell's line continuations too)
     return json.dumps(v, ensure_ascii=False)  # (a JSON string is a TOML basic string)
   if isinstance(v, list):
-    return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    one = "[" + ", ".join(toml_value(x) for x in v) + "]"
+    if multiline and len(one) > 80:  # (one element per line; not inside an inline table, which TOML keeps on one line)
+      return "[\n" + "".join(f"  {toml_value(x)},\n" for x in v) + "]"
+    return one
   if isinstance(v, dict):
     return "{ " + ", ".join(f"{toml_key(k)} = {toml_value(x)}" for k, x in v.items()) + " }" if v else "{}"
   raise ValueError(f"Cannot write {v!r} as TOML")
@@ -600,15 +603,46 @@ def vars_text(d: dict) -> str:
         plain = True
       out.append(f"{k} = {v}" if plain else f"{k} = {toml_value(v)}")
     else:
-      out.append(f"{k} = {toml_value(v)}")
+      out.append(f"{k} = {toml_value(v, multiline=isinstance(v, list))}")  # (a long list: one element per line)
   return "\n".join(out)
 
 
+def bracket_depth(text: str) -> int:
+  """How many [ ] and { } are open at the end of text (outside of strings)."""
+  depth, q, comment = 0, None, False
+  for ch in text:
+    if comment:
+      comment = ch != "\n"
+    elif q:
+      if ch == q:
+        q = None
+    elif ch in "\"'":
+      q = ch
+    elif ch in "[{":
+      depth += 1
+    elif ch in "]}":
+      depth -= 1
+    elif ch == "#":
+      comment = True  # (to the end of the line)
+  return depth
+
+
 def parse_vars(text: str, where: str) -> dict:
-  out = {}
+  """name = value lines; a value is TOML ("text", 42, true, a list over several lines) or else plain text."""
+  out, entries, cur = {}, [], None
   for n, line in enumerate((text or "").splitlines(), 1):
+    if cur and bracket_depth(cur[1]) > 0:  # (a list or table that goes on)
+      cur[1] += "\n" + line
+      continue
+    if cur:
+      entries.append(cur)
+      cur = None
     if not line.strip() or line.strip().startswith("#"):
       continue
+    cur = [n, line]
+  if cur:
+    entries.append(cur)
+  for n, line in entries:
     if "=" not in line:
       raise ValueError(f"{where}, line {n}: expected name = value")
     k, v = (x.strip() for x in line.split("=", 1))
@@ -616,7 +650,9 @@ def parse_vars(text: str, where: str) -> dict:
       raise ValueError(f"{where}, line {n}: {k!r} is no name (letters, digits, _)")
     try:
       out[k] = tomllib.loads(f"x = {v}")["x"]  # a TOML value: "text", 42, true, ["a", "b"]
-    except tomllib.TOMLDecodeError:
+    except tomllib.TOMLDecodeError as e:
+      if v.startswith(("[", "{")) or "\n" in v:
+        raise ValueError(f"{where}, line {n} ({k}): {e}") from None
       out[k] = v  # else the text as it is
   return out
 
