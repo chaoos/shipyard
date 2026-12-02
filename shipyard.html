@@ -412,11 +412,12 @@ function renderDetail() {
         <button class="primary" data-do="build" title="Build it, and first what it needs if that is stale or was never built">Build</button>
         <button data-do="build-nodeps" title="Build it against what is built already">Build alone</button>
         ${(d.preview && d.preview.configure_sh) ? '<button data-do="reconfigure" title="Build it, running its configure step even if nothing changed">Reconfigure</button>' : ''}
+        <button data-do="clean" title="Remove the build directory (and untracked files in shipyard's checkout) first: a build from scratch">Clean build</button>
         <button data-do="check" title="Compare the environment on the machine now with the one of the last build">Check environment</button>
         ${active.length ? `<button data-do="cancel">Cancel ${active.length > 1 ? 'all' : ''}</button>` : ''}
         <button data-do="close">✕</button></span></div>
     ${c && c.local && !c.local.error ? `<div class="meta">local clone: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
-    ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
+    ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
     ${b && b.state === 'running' && b.progress ? `<div class="prog">${progBar(b.progress)}<div class="row"><b style="color:var(--run);font-size:13px">${esc(progText(b.progress))}</b>
       <span class="step" style="flex:1;min-width:0">${esc(b.progress.step || '')}</span></div></div>` : ''}
@@ -459,9 +460,9 @@ async function pollLog() {
 }
 
 // --- actions ------------------------------------------------------------------------------------------
-async function build(specs, deps = true, reconfigure = false) {
+async function build(specs, deps = true, reconfigure = false, clean = false) {
   try {
-    const r = await api('/api/build', {builds: specs, deps, reconfigure});
+    const r = await api('/api/build', {builds: specs, deps, reconfigure, clean});
     toast(`Queued: build ${r.ids.filter(x => x).join(', ') || '(nothing to do)'}`);
     await refresh(); if (sel) { shownBuild = null; await loadCell(); }
   } catch (e) { toast(e.message, 6000); }
@@ -495,6 +496,10 @@ document.addEventListener('click', async ev => {
     if (what === 'close') { sel = null; cellData = null; setHash(); renderDetail(); return renderMatrix(); }
     if (what === 'build' || what === 'build-nodeps') return build([sel], what === 'build');
     if (what === 'reconfigure') return build([sel], true, true);
+    if (what === 'clean') {
+      if (!confirm(`Clean build of ${sel.code}@${sel.machine}: remove its build directory (and untracked files in shipyard's checkout) on ${sel.machine} first, then configure and build from scratch?`)) return;
+      return build([sel], true, false, true);
+    }
     if (what === 'cancel') {
       for (const b of cellData.builds.filter(x => ACTIVE.includes(x.state))) {
         try { await api(`/api/build/${b.id}/cancel`, {}); } catch (e) { toast(e.message); }
