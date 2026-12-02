@@ -105,10 +105,23 @@ done
 true
 """
 
+
+
+def fingerprint_sh(requires=()) -> str:
+  """Prints the fingerprint of the environment that env.sh ($1) loads, and of each required variable
+  whether it is set (required NAME=value, or missing NAME)."""
+  req = "".join(f'if [ -n "${{{v}}}" ]; then echo "required {v}=${{{v}}}"; else echo "missing {v}"; fi\n' for v in requires)
+  return f'source "$1" > /dev/null 2>&1 || echo "env: loading failed (exit code $?)"\n{FINGERPRINT}{req}'
+
+
+def missing_of(fingerprint: str | None) -> list[str]:
+  return [l.split()[1] for l in (fingerprint or "").splitlines() if l.startswith("missing ")]
+
+
 # --- Configuration ----------------------------------------------------------------------------------
 
 MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description"}
-LAYER_KEYS = {"env", "configure", "build", "vars", "wrapper", "needs"}
+LAYER_KEYS = {"env", "configure", "build", "vars", "wrapper", "needs", "requires_env"}
 CODE_KEYS = LAYER_KEYS | {"path", "untracked", "machines", "variants", "on", "description"}
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
@@ -120,6 +133,8 @@ TYPES = {  # key: (check, what it should be)
   "max_builds": (lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1, "a number (1 or more)"),
   "machines": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of machine names"),
   "untracked": (lambda v: isinstance(v, bool), "true or false"),
+  "requires_env": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z_]\w*", x) for x in v),
+                   "a list of names of environment variables"),
   "needs": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v) or isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
             "a list of codes, or a table {code = variant}"),
   "on": (lambda v: isinstance(v, dict), "tables [codes.C.on.MACHINE]"),
@@ -293,7 +308,7 @@ def toml_value(v, multiline=False) -> str:
   raise ValueError(f"Cannot write {v!r} as TOML")
 
 
-ORDER = ["description", "host", "path", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "env",
+ORDER = ["description", "host", "path", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "requires_env", "env",
          "configure", "build"]
 
 
@@ -420,7 +435,8 @@ def to_form(kind: str, d: dict) -> dict:
     return {"env": "\n".join(as_lines(l.get("env"))), "configure": str(l.get("configure", "")).strip("\n"),
             "build": str(l.get("build", "")).strip("\n"),
             "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
-            "needs": needs_text(l.get("needs")) if "needs" in l else ""}
+            "needs": needs_text(l.get("needs")) if "needs" in l else "",
+            "requires_env": ", ".join(l.get("requires_env", []))}
   if kind == "machines":
     return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
             "env": "\n".join(as_lines(d.get("env"))), "wrapper": d.get("wrapper", ""),
@@ -450,6 +466,12 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["wrapper"] = text("wrapper", l).strip()
     if text("needs", l).strip():
       out["needs"] = parse_needs(l["needs"])
+    req = [x for x in re.split(r"[,\s]+", text("requires_env", l)) if x]
+    if req:
+      bad = [x for x in req if not re.fullmatch(r"[A-Za-z_]\w*", x)]
+      if bad:
+        raise ValueError(f"{where} requires_env: {', '.join(bad)} is no name of an environment variable")
+      out["requires_env"] = list(dict.fromkeys(req))
     v = parse_vars(l.get("vars", ""), f"{where} vars")
     if v:
       out["vars"] = v
@@ -830,8 +852,36 @@ source "$1" > /dev/null 2>&1 || echo "env: loading failed (exit code $?)"
 {FINGERPRINT}{EOF}
 {wrapper} bash -l "$d/fp.sh" "$d/env.sh" 2>&1 < /dev/null | grep -v '^env '
 rm -rf "$d"
-''', timeout=180)
-    return out.decode("utf-8", "replace").strip()
+''', timeout=180).decode("utf-8", "replace").strip()
+    # the environment variables the codes built here require (with the environment of each)
+    parts, lines = [], []
+    for code in cfg.codes:
+      for v in cfg.variants(code):
+        if name not in cfg.machines_of(code, v):
+          continue
+        try:
+          r = self.render(code, name, v, root)
+        except ValueError as e:
+          lines.append(f"{code}:{v}: {e}")
+          continue
+        if r["requires_env"]:
+          parts.append((f"{code}:{v}", f'''d=$(mktemp -d)
+cat > "$d/env.sh" <<'{EOF}'
+{r["env_sh"]}{EOF}
+cat > "$d/fp.sh" <<'{EOF}'
+{fingerprint_sh(r["requires_env"])}{EOF}
+echo "{MARK} {code}:{v}"
+{r["wrapper"]} bash -l "$d/fp.sh" "$d/env.sh" 2> /dev/null < /dev/null | grep -E '^(required|missing) '
+rm -rf "$d"
+'''))
+    if parts:
+      res = m.sh("\n".join(p for _, p in parts), timeout=60 + 60 * len(parts)).decode("utf-8", "replace")
+      for chunk in res.split(MARK + " ")[1:]:
+        what, _, body = chunk.partition("\n")
+        missing = [l.split()[1] for l in body.splitlines() if l.startswith("missing ")]
+        lines.append(f"{what}: " + (f"NOT SET: {', '.join(missing)}" if missing else "required variables set"))
+        lines += ["  " + l.split(" ", 1)[1] for l in body.splitlines() if l.startswith("required ")]
+    return out + ("\n\nrequires_env of the codes built here:\n" + "\n".join(lines) if lines else "")
 
   def machine(self, name) -> Machine:
     cfg = self.config()
@@ -899,6 +949,7 @@ rm -rf "$d"
       raw = {k: PLACEHOLDER.sub(lambda m: {**values, **raw}.get(m[1], m[0]), v) for k, v in raw.items()}
     values.update(raw)
     where = f"{code}@{machine}:{variant}"
+    requires = list(dict.fromkeys(v for layer in layers[1:] for v in layer.get("requires_env", [])))  # (they add up)
     build, configure, wrapper = None, None, ""
     for layer in layers:
       build = layer.get("build", build) if layer is not mc else None
@@ -930,7 +981,7 @@ rm -rf "$d"
     build_sh = script("build", build_body)
     configure_sh = script("configure step", configure_body) if configure_body.strip() else None
     return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
-            "values": values,
+            "values": values, "requires_env": requires,
             # (without a configure step as before, so that existing builds stay up to date)
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body, wrapper),
             "configure_key": recipe_hash(env_body, configure_body, wrapper) if configure_sh else None}
@@ -991,6 +1042,17 @@ rm -rf "$d"
       if chk and chk[0]["build"] == ok["id"] and chk[0]["diff"]:
         out["reasons"].append("environment changed")
       out["check"] = chk[0] if chk and chk[0]["build"] == ok["id"] else None
+    chk = self.q("SELECT * FROM checks WHERE code=? AND machine=? AND variant=?", key)
+    last_end = (last or {}).get("finished") or 0
+    # variables it requires that the environment does not set: as the last check found them (if newer
+    # than the last build), else as the last build found them
+    if chk and chk[0]["at"] > last_end:
+      out["missing"] = missing_of(chk[0]["fingerprint"]) if r is None or r["requires_env"] else []
+    else:
+      out["missing"] = missing_of((last or {}).get("fingerprint")) if last and last.get("fingerprint") else []
+    if r:
+      out["missing"] = [v for v in out["missing"] if v in r["requires_env"]]
+      out["requires_env"] = r["requires_env"]
     if active:
       out["state"] = "running" if any(b["state"] == "running" for b in active) else active[-1]["state"]
     elif last and last["state"] in BAD and (not ok or last["id"] > ok["id"]):
@@ -1182,8 +1244,7 @@ cat > "$d/build.sh" <<'{EOF}'
 cat > "$d/configure.sh" <<'{EOF}'
 {r["configure_sh"] or ""}{EOF}
 cat > "$d/fingerprint.sh" <<'{EOF}'
-source "$1" > /dev/null 2>&1
-{FINGERPRINT}{EOF}
+{fingerprint_sh(r["requires_env"])}{EOF}
 cat > "$d/cmd.sh" <<'{EOF}'
 d=$(pwd)
 echo "[shipyard] build {build_id}: {what}, {desc}"
@@ -1204,7 +1265,7 @@ set +e
 bash -l "$d/fingerprint.sh" "$d/env.sh" > "$d/fingerprint" 2> /dev/null < /dev/null
 echo "[shipyard] modules: $(grep -m1 '^modules' "$d/fingerprint" | cut -c9- | grep . || echo '(no module command)')"
 echo "[shipyard] build directory: {v['build']}"
-# Colored output although it goes to a file (the page shows the colors; env.sh may switch it off again):
+{self.requires_step(r)}# Colored output although it goes to a file (the page shows the colors; env.sh may switch it off again):
 # ninja, make and cmake (CLICOLOR_FORCE), compiler diagnostics in cmake projects (CMAKE_COLOR_DIAGNOSTICS,
 # cmake 3.24+, set when configuring), and other tools (FORCE_COLOR).
 export CLICOLOR_FORCE=1 CMAKE_COLOR_DIAGNOSTICS=ON FORCE_COLOR=1
@@ -1224,6 +1285,23 @@ echo "$! $(hostname)"
 """, timeout=120)
     pid, node = out.decode().split()[-2:]
     return int(pid), node
+
+  @staticmethod
+  def requires_step(r) -> str:
+    """Shell of the job: stop before anything is configured or built if a variable the code
+    requires (requires_env) is not set by the environment (as fingerprint.sh found it)."""
+    if not r["requires_env"]:
+      return ""
+    return f"""missing=$(grep '^missing ' "$d/fingerprint" | cut -c9- | tr '\\n' ' ' | sed 's/ *$//')
+if [ -n "$missing" ] || [ ! -s "$d/fingerprint" ]; then
+  echo env > "$d/phase"
+  echo "${{missing:-{' '.join(r['requires_env'])}}}" > "$d/missing"
+  echo "[shipyard] environment variables not set: ${{missing:-(could not check: {' '.join(r['requires_env'])})}}"
+  echo "[shipyard] {r['values']['code']} requires them (requires_env): set them in the env of the machine or of the code"
+  exit 3
+fi
+grep '^required ' "$d/fingerprint" | sed 's/^required /[shipyard] required: /'
+"""
 
   @staticmethod
   def configure_step(build, r, reconfigure) -> str:
@@ -1290,21 +1368,23 @@ fi
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
     d = shlex.quote(b["jobdir"])
     try:
-      out = m.sh(f'cat {d}/phase {d}/configured 2>/dev/null; echo "{MARK}"; cat {d}/fingerprint 2>/dev/null; '
-                 f'echo "{MARK}"; cat {d}/log 2>/dev/null; true', timeout=300)
-      head, fp, text = out.split(MARK.encode() + b"\n", 2)
+      out = m.sh(f'cat {d}/phase {d}/configured 2>/dev/null; echo "{MARK}"; cat {d}/missing 2>/dev/null; echo "{MARK}"; '
+                 f'cat {d}/fingerprint 2>/dev/null; echo "{MARK}"; cat {d}/log 2>/dev/null; true', timeout=300)
+      head, missing, fp, text = out.split(MARK.encode() + b"\n", 3)
+      missing = missing.decode().split()
       (self.logs / f"{build_id}.log").write_bytes(text)  # (as it is: offsets stay those of the log on the machine)
       fp = fp.decode("utf-8", "replace")
       words = head.decode().split()
-      phase = next((w for w in words if w in ("configure", "build")), None)
+      phase = next((w for w in words if w in ("env", "configure", "build")), None)
       configured = next((w for w in words if w in ("ran", "skipped")), None)
     except Exception as e:
       log.warning(f"build {build_id}: could not fetch its log: {e}")
-      fp, phase, configured = "", None, None
+      fp, phase, configured, missing = "", None, None, []
     cancelled = b["error"] == "cancelling"
     state = "lost" if rc is None else "done" if rc == 0 else "cancelled" if cancelled else "failed"
     error = (f"No heartbeat for a while (killed? the machine rebooted?): see {b['jobdir']}" if rc is None
              else None if rc == 0 else "cancelled" if cancelled
+             else f"environment variables not set on {b['machine']}: {', '.join(missing)}" if phase == "env"
              else f"configure step failed: exit code {rc}" if phase == "configure" else f"exit code {rc}")
     self.x("UPDATE builds SET state=?, exit_code=?, finished=?, error=?, fingerprint=?, phase=?, configured=? "
            "WHERE id=? AND state='running'", (state, rc, time.time(), error, fp or None, phase, configured, build_id))
@@ -1354,14 +1434,15 @@ fi
     root = self.root(m)
     r = self.render(code, machine, variant, root)
     script = (f'd=$(mktemp -d)\ncat > "$d/env.sh" <<\'{EOF}\'\n{r["env_sh"]}{EOF}\n'
-              f'cat > "$d/fp.sh" <<\'{EOF}\'\nsource "$1" > /dev/null 2>&1\n{FINGERPRINT}{EOF}\n'
+              f'cat > "$d/fp.sh" <<\'{EOF}\'\n{fingerprint_sh(r["requires_env"])}{EOF}\n'
               f'{r["wrapper"]} bash -l "$d/fp.sh" "$d/env.sh" 2> /dev/null < /dev/null\nrm -rf "$d"\n')
     now = m.sh(script, timeout=180).decode("utf-8", "replace")
     then = (ok or {}).get("fingerprint") or ""
     diff = fingerprint_diff(then, now) if ok else []
     self.x("INSERT OR REPLACE INTO checks VALUES (?, ?, ?, ?, ?, ?, ?)",
            (code, machine, variant, ok["id"] if ok else None, time.time(), now, "\n".join(diff)))
-    return {"build": ok["id"] if ok else None, "fingerprint": now, "diff": diff}
+    return {"build": ok["id"] if ok else None, "fingerprint": now, "diff": diff, "missing": missing_of(now),
+            "requires_env": r["requires_env"]}
 
   # connections
   def connections(self) -> dict:
@@ -1458,7 +1539,7 @@ class Handler(BaseHandler):
     builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
     try:
       r = self.hub.render(*key)
-      preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "wrapper", "needs", "recipe")}, None
+      preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "wrapper", "needs", "recipe", "requires_env")}, None
     except ValueError as e:
       preview, error = None, str(e)
     self.send_json({"cell": self.hub.cell(*key), "builds": [brief(b) for b in builds], "preview": preview, "error": error})
@@ -1561,6 +1642,8 @@ def cmd_status(y: Yard, args):
         why += f" (build {c['last']['id']}: {c['last']['error']})"
       if c["error"]:
         why += f" [{c['error']}]"
+      if c.get("missing"):
+        why += f" [not set there: {', '.join(c['missing'])}]"
       print(f"  {m:<12} {paint(c['state'], c['state']):<22} {what}{why}")
 
 
@@ -1708,6 +1791,10 @@ def cmd_check(y: Yard, args):
     for code, machine, variant in y.expand(spec):
       r = y.check(code, machine, variant)
       name = f"{code}@{machine}:{variant}"
+      if r["missing"]:
+        bad = True
+        print(paint(f"{name}: required environment variables not set: {', '.join(r['missing'])} "
+                    f"(requires_env; set them in the env of the machine or of the code)", "failed"))
       if r["build"] is None:
         print(f"{name}: never built; the environment now:\n{r['fingerprint']}")
       elif r["diff"]:

@@ -87,11 +87,17 @@ path = "~/projects/openQCD"
 description = "openQCD with QUDA (make)"
 needs = ["quda"]                 # built against quda of the same variant (or default); {quda.prefix}
 # (no configure step: make builds right away)
-env = "export LD_LIBRARY_PATH={quda.prefix}/lib:$LD_LIBRARY_PATH"
-build = "make -C main -j {jobs} qcd1 QUDA_HOME={quda.prefix} GCC=mpicc MPI_INCLUDE=$MPI_HOME/include"
+# Its Makefiles read these from the environment: a build stops before anything is built if the
+# environment of the machine (or of the code there) does not set one (Test on a machine checks them).
+requires_env = ["MPI_HOME", "MPI_INCLUDE", "GCC"]
+env = '''
+export LD_LIBRARY_PATH={quda.prefix}/lib:$LD_LIBRARY_PATH
+export GCC=mpicc MPI_INCLUDE=$MPI_HOME/include
+'''
+build = "make -C main -j {jobs} qcd1 QUDA_HOME={quda.prefix}"
 
 [codes.openqcd.on.daint]
-build = "make -C main -j {jobs} qcd1 QUDA_HOME={quda.prefix} GCC=mpicc MPI_INCLUDE=$CRAY_MPICH_DIR/include"
+env = "export MPI_HOME=$CRAY_MPICH_DIR MPI_INCLUDE=$CRAY_MPICH_DIR/include"   # (added to those above)
 
 
 # A repository that has its own scripts already (e.g. 01-work/env.sh and 01-work/build.sh):
