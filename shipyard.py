@@ -2736,7 +2736,8 @@ def main() -> int:
   p.add_argument("-d", "--detach", action="store_true", help="Start them and return.")
   p.add_argument("-p", "--phase", choices=["prep", "test"], help="Only this part of the log.")
   p.set_defaults(fn=cmd_test)
-  p = sub.add_parser("warnings", help="The compiler warnings and errors of a build (id or code@machine:variant; default: the last).")
+  p = sub.add_parser("warnings", aliases=["errors"],
+                     help="The compiler warnings and errors of a build (id or code@machine:variant; default: the last).")
   p.add_argument("build", nargs="?")
   p.add_argument("--new", action="store_true", help="Only those the previous successful build did not have.")
   p.set_defaults(fn=cmd_warnings)

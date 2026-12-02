@@ -130,6 +130,7 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 .tabs { display: flex; gap: 4px; margin: 12px 0 8px; flex-wrap: wrap; }
 .tabs a { padding: 4px 10px; border-radius: 6px; color: var(--fg); }
 .tabs a.on { background: var(--code); font-weight: 600; }
+.tabs .tab-err { color: var(--err); }
 .segs { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; margin-bottom: 8px; }
 .segs a { padding: 3px 12px; color: var(--fg); font-size: 12.5px; border-right: 1px solid var(--line); }
 .segs a:last-child { border-right: none; }
@@ -539,7 +540,7 @@ function renderDetail() {
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
     ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
     <div class="cols"><div>
-      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ['warn', 'Warnings' + (b && b.warnings != null ? ` (${b.warnings + (b.errors || 0)})` : '')], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
+      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ['warn', 'Warnings & errors' + (b && b.warnings != null ? ` (${b.warnings}${b.errors ? ` · <span class="tab-err">${b.errors}</span>` : ''})` : '')], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
         ${tab === 'log' && b ? `<label class="autoscroll" title="Keep the newest lines in view; off: scroll freely"><input type="checkbox" id="autoscroll" ${autoScroll ? 'checked' : ''}>autoscroll</label>` : ''}</div>
       ${body}</div>
       <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
@@ -554,7 +555,7 @@ function renderDetail() {
 // the Warnings tab: errors first, then warnings (new ones first), filtered by flag
 let diagData = null, diagFor = null, diagFlag = null;
 function diagView(b) {
-  if (ACTIVE.includes(b.state)) return '<p class="meta">Counted when the build has ended (the badge shows the warning and error lines so far).</p>';
+  if (ACTIVE.includes(b.state)) return '<p class="meta">Warnings and errors are counted when the build has ended (the badge shows the lines so far).</p>';
   if (diagFor !== b.id) {
     diagFor = b.id; diagData = null; diagFlag = null;
     api(`/api/build/${b.id}/diagnostics`).then(d => { if (diagFor === b.id) { diagData = d; renderDetail(); } }).catch(e => toast(e.message));
