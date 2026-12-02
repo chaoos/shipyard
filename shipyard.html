@@ -101,16 +101,53 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .pop { position: fixed; z-index: 10; top: 52px; right: 16px; width: min(460px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
 .pop pre { white-space: pre-wrap; word-break: break-all; margin: 8px 0; }
 .diff .add { color: var(--ok); } .diff .del { color: var(--err); }
+nav { display: flex; gap: 4px; }
+nav a { padding: 5px 10px; border-radius: 6px; color: var(--fg); }
+nav a.active { background: var(--code); font-weight: 600; }
+nav a:hover { text-decoration: none; background: var(--code); }
+.cfg-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 800px) { .cfg-grid { grid-template-columns: minmax(0, 1fr); } }
+.list { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.list h4 { margin: 4px 4px 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; display: flex; align-items: center; }
+.list h4 button { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.list a.item { display: block; padding: 5px 8px; border-radius: 6px; color: var(--fg); }
+.list a.item:hover { background: var(--code); text-decoration: none; }
+.list a.item.on { background: var(--code); font-weight: 600; }
+.list a.item .meta { font-weight: 400; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list .sep { height: 12px; }
+.editor { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.editor h3 { margin: 0; font-size: 15px; }
+.fields { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px 12px; align-items: start; margin-top: 10px; }
+@media (max-width: 700px) { .fields { grid-template-columns: minmax(0, 1fr); } }
+.fields label { padding-top: 5px; font-size: 13px; }
+.fields .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+input[type=text], textarea, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); width: 100%; }
+textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; min-height: 60px; resize: vertical; }
+textarea.big { min-height: 150px; }
+textarea.raw { min-height: 420px; }
+input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
+.checks { display: flex; gap: 4px 14px; flex-wrap: wrap; padding-top: 5px; }
+.checks label { padding: 0; display: inline-flex; gap: 5px; align-items: center; }
+.sub { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+.sub .row b { font-size: 13px; }
+.sub > .row select, .sub > .row input { width: auto; flex: 0 1 220px; }
+.subhead { margin: 18px 0 4px; font-size: 13px; font-weight: 650; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.subhead select { width: auto; }
+.help { font-size: 12.5px; color: var(--muted); }
+.help code { font-size: 12px; overflow-wrap: anywhere; }
+.editor > .meta code { overflow-wrap: anywhere; }
+.err-inline { color: var(--err); white-space: pre-wrap; margin-top: 10px; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; max-width: calc(100vw - 32px); white-space: pre-wrap; z-index: 20; }
 </style>
 </head>
 <body>
 <header>
   <span class="brand"><img src="/icon.svg" alt="">Shipyard</span>
+  <nav><a href="#" id="nav-builds">Builds</a><a href="#/config" id="nav-config">Configuration</a></nav>
   <span class="cfg" id="cfg"></span>
   <span id="conns"></span>
 </header>
-<main>
+<main id="v-builds">
   <div id="banner"></div>
   <h2>Builds <span class="sub">codes × machines; click a cell for its log, scripts and history</span>
     <span style="margin-left:auto" class="row"><button id="build-stale">Build all stale</button></span></h2>
@@ -118,6 +155,10 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
   <div id="detail"></div>
   <h2>Recent builds</h2>
   <div class="wrap"><table class="recent" id="recent"></table></div>
+</main>
+<main id="v-config" hidden>
+  <div id="cfg-banner"></div>
+  <div class="cfg-grid"><div class="list" id="cfg-list"></div><div id="cfg-editor"></div></div>
 </main>
 <div id="pop"></div>
 <div id="toast"></div>
@@ -181,7 +222,7 @@ function renderMatrix() {
     }
     h += '</tr>';
   }
-  if (!s.rows.length) h += `<tr><td colspan="${ms.length + 1}" class="meta">No codes configured.</td></tr>`;
+  if (!s.rows.length || !ms.length) h += `<tr><td colspan="${ms.length + 1}" class="meta">No ${ms.length ? 'codes' : 'machines'} configured yet: add them under <a href="#/config">Configuration</a>.</td></tr>`;
   $('#matrix').innerHTML = h;
   const stale = s.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale');
   $('#build-stale').disabled = !stale.length;
@@ -369,15 +410,238 @@ $('#build-stale').onclick = () => build(state.rows.flatMap(r => Object.values(r.
   .map(c => ({code: c.code, machine: c.machine, variant: c.variant})));
 
 function setHash() {
+  if (view !== 'builds') return;
   const h = sel ? `#${sel.code}@${sel.machine}${sel.variant !== 'default' ? ':' + sel.variant : ''}` : ' ';
   history.replaceState(null, '', h === ' ' ? location.pathname : h);
 }
 function fromHash() {
-  const m = decodeURIComponent(location.hash.slice(1)).match(/^([\w.-]+)@([\w.-]+)(?::([\w.-]+))?$/);
-  if (m) { sel = {code: m[1], machine: m[2], variant: m[3] || 'default'}; shownBuild = null; logOffset = 0; cellData = null; }
+  const h = decodeURIComponent(location.hash.slice(1));
+  const c = h.match(/^\/config(?:\/(machines|codes)(?:\/([\w-]+))?)?$/);
+  if (c) {
+    view = 'config';
+    cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
+  } else {
+    view = 'builds';
+    const m = h.match(/^([\w.-]+)@([\w.-]+)(?::([\w.-]+))?$/);
+    if (m) { sel = {code: m[1], machine: m[2], variant: m[3] || 'default'}; shownBuild = null; logOffset = 0; cellData = null; }
+  }
+  $('#v-builds').hidden = view !== 'builds';
+  $('#v-config').hidden = view !== 'config';
+  $('#nav-builds').classList.toggle('active', view === 'builds');
+  $('#nav-config').classList.toggle('active', view === 'config');
 }
+
+// --- configuration ---------------------------------------------------------------------------------------
+let view = 'builds', cfgData = null, cfgSel = null, cfgTab = 'form', cfgDirty = false, cfgShown = null, cfgOut = '';
+const KINDS = {machines: 'Machine', codes: 'Code'};
+
+async function loadConfig() {
+  try { cfgData = await api('/api/config'); } catch (e) { $('#cfg-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
+  renderCfgList(); renderCfgEditor();
+}
+
+function cfgHash(kind, name) { location.hash = kind ? `#/config/${kind}/${name || '_new'}` : '#/config'; }
+
+function renderCfgList() {
+  const d = cfgData;
+  $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
+    + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '');
+  const item = (kind, n, e) => `<a class="item ${cfgSel && cfgSel.kind === kind && cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}">${esc(n)}
+      <span class="meta">${esc(kind === 'machines' ? (e.form.host || 'this machine') : (e.form.description || e.form.path))}</span></a>`;
+  $('#cfg-list').innerHTML = `
+    <h4>Machines <button class="small" data-cfg-new="machines">+ Add</button></h4>
+    ${Object.entries(d.machines).map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
+    <div class="sep"></div>
+    <h4>Codes <button class="small" data-cfg-new="codes" ${Object.keys(d.machines).length ? '' : 'disabled title="Add a machine first"'}>+ Add</button></h4>
+    ${Object.entries(d.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
+    <div class="sep"></div>
+    <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/NAME.toml</code>, <code>codes/NAME.toml</code>).</div>
+    <div class="sep"></div>
+    ${d.git ? `<label class="help" style="display:flex;gap:6px;align-items:flex-start"><input type="checkbox" id="cfg-commit" ${d.commit ? 'checked' : ''}>Commit every change to git</label>`
+            : `<div class="help">Make <code>${esc(d.dir)}</code> a git repository (<code>git init</code>) to commit every change.</div>`}`;
+}
+
+const machineChecks = (key, chosen) => `<div class="checks" data-f="${key}" data-multi>${Object.keys(cfgData.machines).map(m =>
+  `<label><input type="checkbox" value="${esc(m)}" ${(chosen || []).includes(m) ? 'checked' : ''}>${esc(m)}</label>`).join('')}</div>`;
+
+function fld(label, key, value, o = {}) {
+  const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
+  const input = o.area ? `<textarea data-f="${key}" class="${o.area === 'big' ? 'big' : ''}" spellcheck="false"${ph}>${esc(value)}</textarea>`
+    : o.html ? o.html : `<input type="text" data-f="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}>`;
+  return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
+}
+
+function layerFields(l, inherit) {
+  const over = inherit ? ' (empty: as for the code)' : '';
+  return fld('env', 'env', l.env, {area: true, ph: 'module load …', hint: 'shell lines that set up the environment' + (inherit ? ', added to those of the code' : '')})
+    + fld('build', 'build', l.build, {area: 'big', ph: inherit ? '' : 'cmake -S {src} -B {build} -DCMAKE_INSTALL_PREFIX={prefix}\ncmake --build {build} -j {jobs} --target install',
+          hint: 'shell lines, run in {src}' + over})
+    + fld('wrapper', 'wrapper', l.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix the build runs inside' + over})
+    + fld('vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: 'name = value, one per line: {name} in env, build and wrapper' + (inherit ? '; added to those of the code' : '')})
+    + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', hint: 'codes it is built against: {quda.prefix}, …' + over});
+}
+
+const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>on</b><select data-key>${Object.keys(cfgData.machines).map(x =>
+  `<option ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
+  <div class="fields">${layerFields(l, true)}</div></div>`;
+const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key value="${esc(v)}" style="width:180px" placeholder="debug">
+  <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
+  <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${layerFields(l, true)}</div></div>`;
+const EMPTY_LAYER = {env: '', build: '', wrapper: '', vars: '', needs: ''};
+
+function renderCfgEditor() {
+  const ed = $('#cfg-editor');
+  if (!cfgData || !cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; cfgShown = null; return; }
+  const {kind, name} = cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
+  if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; return; }
+  const key = `${kind}/${name}/${cfgTab}`;
+  if (cfgShown === key) return;  // (keeps what is being typed)
+  cfgShown = key; cfgDirty = false; cfgOut = '';
+  const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: ''}
+    : {path: '', description: '', untracked: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
+  const file = e ? (e.alone ? `<div class="meta">file <code>${esc(e.file)}</code></div>`
+    : `<div class="meta">defined in <code>${esc(e.file)}</code> with others: saving moves it into <code>${esc(cfgData.dir)}/${kind}/${esc(name)}.toml</code> (the rest of that file stays as it is)</div>`)
+    : `<div class="meta">goes into <code>${esc(cfgData.dir)}/${kind}/NAME.toml</code></div>`;
+  let body;
+  if (cfgTab === 'toml') {
+    const raw = e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n'
+      : '[codes.NAME]\npath = "~/projects/NAME"\nbuild = \'\'\'\n\n\'\'\'\n');
+    body = `<p class="help">The ${kind.slice(0, -1)} as TOML: comments stay. The tables must all be <code>[${kind}.NAME…]</code> of one ${kind.slice(0, -1)} (renaming it here renames it).</p>
+      <textarea class="raw" id="cfg-raw" spellcheck="false">${esc(raw)}</textarea>`;
+  } else if (kind === 'machines') {
+    body = `<div class="fields">
+      ${fld('name', 'name', name || '', {mono: true, ph: 'daint', hint: 'letters, digits, _ and -; used in code@machine'})}
+      ${fld('description', 'description', f.description)}
+      ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this machine', hint: 'ssh host, as in ~/.ssh/config'})}
+      ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there'})}
+      ${fld('env', 'env', f.env, {area: true, ph: 'module load gcc openmpi cuda', hint: 'shell lines that enter the environment (before those of the codes)'})}
+      ${fld('wrapper', 'wrapper', f.wrapper, {mono: true, ph: 'uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix every build runs inside (e.g. a uenv, or srun … to build on a compute node)'})}
+      ${fld('jobs', 'jobs', f.jobs, {mono: true, ph: '$(nproc)', hint: '{jobs}: parallel compile jobs'})}
+      ${fld('max_builds', 'max_builds', f.max_builds, {mono: true, ph: '1', hint: 'builds at the same time on this machine'})}
+      ${fld('vars', 'vars', f.vars, {area: true, ph: 'gpu_arch = sm_90', hint: 'name = value, one per line: {name} in env, build and wrapper (a code can override them)'})}
+    </div>`;
+  } else {
+    body = `<div class="fields">
+      ${fld('name', 'name', name || '', {mono: true, ph: 'quda'})}
+      ${fld('description', 'description', f.description)}
+      ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone: what is checked out there is built, with its uncommitted changes'})}
+      ${fld('untracked', 'untracked', '', {html: `<div class="checks"><label><input type="checkbox" data-f="untracked" ${f.untracked ? 'checked' : ''}>also files git does not track (git add -A; else new files need git add)</label></div>`})}
+      ${fld('machines', 'machines', '', {html: machineChecks('machines', f.machines), hint: 'where it is built; none checked: everywhere'})}
+      ${layerFields(f, false)}
+    </div>
+    <p class="help">Placeholders: <code>{src}</code> <code>{build}</code> <code>{prefix}</code> <code>{jobs}</code> <code>{root}</code> <code>{machine}</code> <code>{code}</code> <code>{variant}</code>,
+      every var (of the machine and the code), and <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of the codes it needs. <code>\${VAR}</code> stays a shell variable.</p>
+    <div class="subhead">On a machine <span class="help">settings for one machine only</span>
+      <select id="cfg-add-on">${Object.keys(cfgData.machines).map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button></div>
+    <div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>
+    <div class="subhead">Variants <span class="help">other builds of the same code (e.g. debug), as rows of their own</span><button class="small" data-cfg-add="variants">+ Add</button></div>
+    <div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>`;
+  }
+  const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
+  ed.innerHTML = `<div class="editor">
+    <div class="row"><h3>${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(name)}</h3>
+      <span style="margin-left:auto" class="row">
+        ${kind === 'machines' && !isNew ? '<button data-cfg="test" title="ssh, the root, git and the environment there">Test</button>' : ''}
+        ${!isNew ? '<button data-cfg="delete">Delete</button>' : ''}
+        <button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button></span></div>
+    ${file}
+    <div class="tabs"><a class="${cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a></div>
+    ${cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
+    ${body}
+    <div id="cfg-out"></div></div>`;
+}
+
+function gatherLayer(root) {
+  const out = {};
+  for (const el of root.querySelectorAll('[data-f]')) {
+    const sub = el.closest('.sub');
+    if ((root.classList.contains('sub') ? sub !== root : !!sub)) continue;  // (fields of this level only)
+    const k = el.dataset.f;
+    if (el.hasAttribute('data-multi')) out[k] = [...el.querySelectorAll('input:checked')].map(x => x.value);
+    else if (el.type === 'checkbox') out[k] = el.checked;
+    else out[k] = el.value;
+  }
+  return out;
+}
+
+function gatherForm() {
+  const ed = $('#cfg-editor .editor');
+  const f = gatherLayer(ed);
+  if (cfgSel.kind === 'codes') {
+    f.on = {}; f.variants = {};
+    for (const b of ed.querySelectorAll('.sub[data-layer]')) {
+      const k = b.querySelector('[data-key]').value.trim(), l = gatherLayer(b);
+      if (!k) throw new Error(b.dataset.layer === 'on' ? 'Choose the machine of each "on" block' : 'Every variant needs a name');
+      if (f[b.dataset.layer][k]) throw new Error(`${k} twice in ${b.dataset.layer === 'on' ? '"on a machine"' : 'variants'}`);
+      f[b.dataset.layer][k] = l;
+    }
+  }
+  return f;
+}
+
+function cfgShowOut(html) { cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
+
+async function cfgAction(what) {
+  const {kind, name} = cfgSel;
+  try {
+    if (what === 'save') {
+      let body;
+      if (cfgTab === 'toml') body = {raw: $('#cfg-raw').value};
+      else { const f = gatherForm(); body = {form: f, name: f.name}; }
+      const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
+      cfgDirty = false; cfgShown = null;
+      toast(r.note || `Saved ${r.file}`, r.note ? 8000 : 3000);
+      await loadConfig();
+      if (r.name !== name) cfgHash(kind, r.name);
+    } else if (what === 'delete') {
+      if (!confirm(`Delete ${kind.slice(0, -1)} ${name}? (Its builds stay on the machines and in the history.)`)) return;
+      const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
+      toast(r.note || `Removed from ${r.file}`); cfgDirty = false; cfgShown = null; cfgHash(); await loadConfig();
+    } else if (what === 'test') {
+      cfgShowOut('<p class="meta">Testing…</p>');
+      const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
+      cfgShowOut(`<p class="help">ssh, the root, git and the environment (with the machine's env and wrapper):</p><pre>${esc(r.output)}</pre>`);
+    }
+  } catch (e) { cfgShowOut(`<div class="err-inline">${esc(e.message)}</div>`); }
+}
+
+function leaveCfg() { return !cfgDirty || confirm('Discard the changes you have not saved?'); }
+
+document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor')) cfgDirty = true; });
+document.addEventListener('change', ev => {
+  if (ev.target.closest('#cfg-editor')) cfgDirty = true;
+  if (ev.target.id === 'cfg-commit') api('/api/config/commit', {on: ev.target.checked}).then(loadConfig).catch(e => { toast(e.message, 6000); loadConfig(); });
+});
+document.addEventListener('click', ev => {
+  const t = ev.target;
+  if (t.closest('#cfg-list a.item') && !leaveCfg()) { ev.preventDefault(); return; }
+  const n = t.closest('[data-cfg-new]');
+  if (n) { if (leaveCfg()) { cfgTab = 'form'; cfgShown = null; cfgHash(n.dataset.cfgNew); } return; }
+  const ct = t.closest('[data-ctab]');
+  if (ct) { if (ct.dataset.ctab !== cfgTab && leaveCfg()) { cfgTab = ct.dataset.ctab; renderCfgEditor(); } return; }
+  const c = t.closest('[data-cfg]');
+  if (c) { c.disabled = true; cfgAction(c.dataset.cfg).finally(() => { c.disabled = false; }); return; }
+  const add = t.closest('[data-cfg-add]');
+  if (add) {
+    cfgDirty = true;
+    if (add.dataset.cfgAdd === 'on') $('#cfg-on').insertAdjacentHTML('beforeend', onBlock($('#cfg-add-on').value, EMPTY_LAYER));
+    else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
+    return;
+  }
+  const rm = t.closest('[data-cfg-rm]');
+  if (rm) { cfgDirty = true; rm.closest('.sub').remove(); }
+});
+window.addEventListener('beforeunload', ev => { if (view === 'config' && cfgDirty) { ev.preventDefault(); ev.returnValue = ''; } });
+
 fromHash();
-window.addEventListener('hashchange', () => { fromHash(); refresh(); });
+let lastHash = location.hash;
+window.addEventListener('hashchange', () => {
+  if (view === 'config' && cfgDirty && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
+  lastHash = location.hash;
+  fromHash();
+  if (view === 'config') { cfgShown = null; loadConfig(); } else refresh();
+});
+if (view === 'config') loadConfig();
 
 let lastVersion = null;
 async function refresh() {
@@ -387,7 +651,9 @@ async function refresh() {
     $('#banner').innerHTML = `<div class="banner err">${esc(e.message)} — is shipyard.py serve running?</div>`;
     return;
   }
-  renderMatrix(); renderRecent(); renderConns();
+  renderConns();
+  if (view !== 'builds') return;
+  renderMatrix(); renderRecent();
   if (sel && (state.version !== lastVersion || !cellData)) await loadCell();
   else if (sel && tab === 'log') pollLog();
   lastVersion = state.version;
