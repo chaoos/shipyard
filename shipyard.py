@@ -92,7 +92,8 @@ COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none
            ("builds", "phase", "TEXT"),  # configure or build: where it was when it ended
            ("builds", "progress", "TEXT"),  # JSON, while it runs: where it is (parse_progress), the time it needs still
            ("builds", "memory", "TEXT"),  # JSON, while it runs: memory of its processes and of the machine (memory_sh)
-           ("builds", "peak_mem", "INTEGER")]  # the most memory (kB) its processes used at once (as seen every few s)
+           ("builds", "peak_mem", "INTEGER"),  # the most memory (kB) its processes used at once (as seen every few s)
+           ("builds", "build_type", "TEXT")]  # CMAKE_BUILD_TYPE it was configured with (as its commands say)
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last
 
 FINGERPRINT = r"""
@@ -148,6 +149,41 @@ def parse_progress(tail: str) -> dict | None:
   return None
 
 
+STANDARD_BUILD_TYPES = ["Debug", "Release", "RelWithDebInfo", "MinSizeRel"]
+BUILD_TYPE_RE = re.compile(r"""-DCMAKE_BUILD_TYPE(?::[A-Z]+)?=(?:"([^"]*)"|'([^']*)'|([^\s;|&)]+))""")
+
+
+def detect_build_type(*texts) -> str | None:
+  """The CMAKE_BUILD_TYPE the commands configure with (the last one given), or None."""
+  found = None
+  for t in texts:
+    for m in BUILD_TYPE_RE.finditer(t or ""):
+      found = next(g for g in m.groups() if g is not None)
+  return found
+
+
+def project_build_types(path) -> list[str]:
+  """The build types a cmake project offers (set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS ...)
+  in its top CMakeLists.txt or cmake/*.cmake), from the local clone."""
+  root = Path(path).expanduser()
+  out = []
+  for f in [root / "CMakeLists.txt", *sorted((root / "cmake").glob("*.cmake"))[:200]]:
+    try:
+      text = f.read_text(errors="replace")
+    except OSError:
+      continue
+    sets = {m[1]: m[2] for m in re.finditer(r"\bset\s*\(\s*(\w+)\s+([^)]*)\)", text, re.I) if "CACHE" not in m[2]}
+    for m in re.finditer(r"CMAKE_BUILD_TYPE\s+PROPERTY\s+STRINGS\s+([^)]*)\)", text, re.I):
+      items = m[1]
+      for _ in range(3):  # (${VALID_BUILD_TYPES} -> set(VALID_BUILD_TYPES DEVEL RELEASE ...))
+        items = re.sub(r"\$\{(\w+)\}", lambda v: sets.get(v[1], ""), items)
+      for tok in re.split(r"[\s;]+", items):
+        tok = tok.strip("\"'")
+        if tok and re.fullmatch(r"[\w-]+", tok):
+          out.append(tok)
+  return list(dict.fromkeys(out))
+
+
 def missing_of(fingerprint: str | None) -> list[str]:
   return [l.split()[1] for l in (fingerprint or "").splitlines() if l.startswith("missing ")]
 
@@ -155,11 +191,11 @@ def missing_of(fingerprint: str | None) -> list[str]:
 # --- Configuration ----------------------------------------------------------------------------------
 
 MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description"}
-LAYER_KEYS = {"env", "configure", "build", "vars", "wrapper", "needs", "requires_env"}
+LAYER_KEYS = {"env", "configure", "build", "vars", "wrapper", "needs", "requires_env", "build_type"}
 CODE_KEYS = LAYER_KEYS | {"path", "untracked", "machines", "variants", "on", "description"}
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
-  **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "configure", "build")},
+  **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "configure", "build", "build_type")},
   "env": (lambda v: isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v), "shell lines (a string or a list of them)"),
   "vars": (lambda v: isinstance(v, dict) and all(isinstance(x, SCALAR) or isinstance(x, list) and all(isinstance(y, SCALAR) for y in x)
                                                   for x in v.values()), "a table of values (strings, numbers, true/false, lists)"),
@@ -342,7 +378,8 @@ def toml_value(v, multiline=False) -> str:
   raise ValueError(f"Cannot write {v!r} as TOML")
 
 
-ORDER = ["description", "host", "path", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "requires_env", "env",
+ORDER = ["description", "host", "path", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
+         "requires_env", "env",
          "configure", "build"]
 
 
@@ -415,6 +452,29 @@ def entity_text(text: str, kind: str, name: str) -> tuple[str, str]:
   return "".join(mine).strip("\n") + "\n", re.sub(r"\n{3,}", "\n\n", "".join(rest))
 
 
+def set_toml_key(text: str, path: list[str], key: str, value: str | None) -> str:
+    """text with key = "value" in table [path] (the line replaced, or added under the table's header;
+    the table added at the end if missing); without the line if value is empty. Single-line values only."""
+    lines = text.splitlines(keepends=True)
+    line = f"{toml_key(key)} = {toml_value(value)}\n" if value else ""
+    for p, a, b in toml_blocks(text):
+      if p == path:
+        for i in range(a + 1, b):
+          if re.match(rf"\s*{re.escape(key)}\s*=", lines[i]):
+            indent = re.match(r"\s*", lines[i])[0]
+            lines[i] = indent + line if line else ""
+            if not line and len(path) > 2 and not "".join(lines[a + 1:b]).strip():
+              lines[a:b] = []  # (a table of a machine or variant with nothing left)
+            return re.sub(r"\n{3,}", "\n\n", "".join(lines))
+        if line:
+          lines.insert(a + 1, line)
+        return "".join(lines)
+    if not line:
+      return text
+    head = "[" + ".".join(toml_key(x) for x in path) + "]"
+    return text.rstrip("\n") + f"\n\n{head}\n{line}"
+
+
 def is_number(text: str) -> bool:
   return bool(re.fullmatch(r"-?\d+", text.strip()))
 
@@ -470,7 +530,7 @@ def to_form(kind: str, d: dict) -> dict:
             "build": str(l.get("build", "")).strip("\n"),
             "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
             "needs": needs_text(l.get("needs")) if "needs" in l else "",
-            "requires_env": ", ".join(l.get("requires_env", []))}
+            "requires_env": ", ".join(l.get("requires_env", [])), "build_type": str(l.get("build_type", ""))}
   if kind == "machines":
     return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
             "env": "\n".join(as_lines(d.get("env"))), "wrapper": d.get("wrapper", ""),
@@ -500,6 +560,8 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["wrapper"] = text("wrapper", l).strip()
     if text("needs", l).strip():
       out["needs"] = parse_needs(l["needs"])
+    if text("build_type", l).strip():
+      out["build_type"] = text("build_type", l).strip()
     req = [x for x in re.split(r"[,\s]+", text("requires_env", l)) if x]
     if req:
       bad = [x for x in req if not re.fullmatch(r"[A-Za-z_]\w*", x)]
@@ -774,7 +836,7 @@ class Yard:
                        "inline table?): move it into a file of its own by hand")
     return f, rest
 
-  def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False) -> dict:
+  def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False, data=None) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<name>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written."""
@@ -795,7 +857,7 @@ class Yard:
         new = (new_name or name or "").strip()
         if not re.fullmatch(r"[\w-]+", new):
           raise ValueError(f"Name {new!r}: use letters, digits, _ and -")
-        text = entity_toml(kind, new, from_form(kind, form or {}, new))
+        text = entity_toml(kind, new, data if data is not None else from_form(kind, form or {}, new))
       if not re.fullmatch(r"[\w-]+", new):
         raise ValueError(f"Name {new!r}: use letters, digits, _ and -")
       if create and (kind, new) in cfg.origin:
@@ -818,10 +880,98 @@ class Yard:
       if target.exists() and target not in overrides and not (not create and target == cfg.origin[(kind, name)]):
         raise ValueError(f"{target} exists already (and is not this {kind[:-1]}'s)")
       overrides[target] = text
-      Config(cfg.path, overrides)  # (raises if the configuration would not be valid)
+      self.check_renders(cfg, Config(cfg.path, overrides))  # (raises if the configuration would not be valid)
       self.write_config(overrides, f"shipyard: {'add' if create else 'edit'} {kind[:-1]} {new}"
                         + (f" (was {name})" if not create and new != name else ""))
       return {"name": new, "file": str(target)}
+
+  def render_errors(self, cfg: Config) -> dict:
+    """{(code, machine, variant): error} of the builds of a configuration that do not resolve."""
+    keep, out = self._config, {}
+    self._config = cfg  # (render reads the configuration from here; under self.lock)
+    try:
+      for code in cfg.codes:
+        for v in cfg.variants(code):
+          for m in cfg.machines_of(code, v):
+            try:
+              self.render(code, m, v)
+            except ValueError as e:
+              out[(code, m, v)] = str(e)
+    finally:
+      self._config = keep
+    return out
+
+  def check_renders(self, old: Config, new: Config):
+    """Refuses a change that makes a build fail to resolve (placeholders, layers) that did before."""
+    before, after = self.render_errors(old), self.render_errors(new)
+    worse = [e for k, e in after.items() if before.get(k) != e]
+    if worse:
+      raise ValueError(worse[0] + (f" (and {len(worse) - 1} more)" if len(worse) > 1 else ""))
+
+  def build_type_layer(self, cfg: Config, code, machine, variant) -> str:
+    """Where the build type of code@machine:variant comes from: variant, machine or code (the most
+    specific layer that sets it; code if none does)."""
+    c = cfg.codes[code]
+    v = c.get("variants", {}).get(variant, {}) if variant != "default" else {}
+    on = c.get("on", {}).get(machine, {})
+    for name, layer in (("variant", v), ("machine", on), ("code", c)):
+      if "build_type" in layer or "build_type" in layer.get("vars", {}):
+        return name
+    return "code"
+
+  def build_types(self, code, machine, variant) -> dict:
+    """What the page offers to choose from: the project's own build types and cmake's, the one set and where."""
+    cfg = self.config()
+    cfg.check_cell(code, machine, variant)
+    r = self.render(code, machine, variant)
+    return {"project": project_build_types(cfg.codes[code]["path"]), "standard": STANDARD_BUILD_TYPES,
+            "set": r["build_type"], "detected": r["build_type_detected"],
+            "scope": self.build_type_layer(cfg, code, machine, variant),
+            "variants": variant != "default"}
+
+  def set_build_type(self, code, machine, variant, value, scope=None) -> dict:
+    """Set (or with an empty value, remove) the build type of a code: for all machines (scope code), only
+    on this machine (machine) or for the variant (variant); by default where it is set now. Only that
+    line of its TOML changes (comments stay) when it can; else the code is written anew."""
+    value = (value or "").strip()
+    if value and not re.fullmatch(r"[\w.+-]+", value):
+      raise ValueError(f"Build type {value!r}: letters, digits, _ . + and - only")
+    with self.lock:
+      cfg = self.config()
+      cfg.check_cell(code, machine, variant)
+      scope = scope or self.build_type_layer(cfg, code, machine, variant)
+      if scope == "variant" and variant == "default":
+        raise ValueError("The default variant has no layer of its own: choose code or machine")
+      path = {"code": ["codes", code], "machine": ["codes", code, "on", machine],
+              "variant": ["codes", code, "variants", variant]}.get(scope)
+      if not path:
+        raise ValueError(f"scope must be code, machine or variant, not {scope!r}")
+      data = json.loads(json.dumps(cfg.codes[code]))
+      layer = data
+      for k in path[2:]:
+        layer = layer.setdefault(k, {})
+      legacy = "build_type" in layer.get("vars", {})
+      if legacy:
+        del layer["vars"]["build_type"]
+        if not layer["vars"]:
+          del layer["vars"]
+      if value:
+        layer["build_type"] = value
+      else:
+        layer.pop("build_type", None)
+      if scope == "machine" and not data["on"][machine]:
+        del data["on"][machine]
+        if not data["on"]:
+          del data["on"]
+      f = cfg.origin[("codes", code)]
+      text = cfg.read(f) if cfg.alone("codes", code) else entity_text(cfg.read(f), "codes", code)[0]
+      new_text = None if legacy else set_toml_key(text, path, "build_type", value)
+      try:
+        ok = new_text is not None and tomllib.loads(new_text) == {"codes": {code: data}}
+      except tomllib.TOMLDecodeError:
+        ok = False
+      r = self.save_entity("codes", code, raw=new_text) if ok else self.save_entity("codes", code, data=data)
+      return dict(r, scope=scope, value=value or None, kept_comments=ok)
 
   def delete_entity(self, kind, name) -> dict:
     if kind not in ("machines", "codes"):
@@ -978,6 +1128,20 @@ rm -rf "$d"
     raw = {}
     for layer in layers:
       raw.update({k: text_of(v) for k, v in layer.get("vars", {}).items()})
+    # build_type (the most specific layer that sets it; formerly a var of that name): {build_type},
+    # and {cmake_build_type}, -DCMAKE_BUILD_TYPE=... or nothing
+    build_type = None
+    for layer in layers:  # (the most specific layer wins, whichever way it sets it)
+      lv = layer.get("vars", {})
+      if "build_type" in layer and "build_type" in lv:
+        raise ValueError(f"{code}: build_type is set, and also as vars.build_type in the same table: keep build_type")
+      if "build_type" in lv:
+        build_type = text_of(lv["build_type"])
+      if "build_type" in layer and layer is not mc:
+        build_type = layer["build_type"]
+    raw.pop("build_type", None)
+    values["build_type"] = build_type or ""
+    values["cmake_build_type"] = f"-DCMAKE_BUILD_TYPE={shlex.quote(build_type)}" if build_type else ""
     for k in raw:
       if k in values:
         raise ValueError(f"{code}: vars.{k} would hide the built-in {{{k}}}")
@@ -1017,7 +1181,8 @@ rm -rf "$d"
     build_sh = script("build", build_body)
     configure_sh = script("configure step", configure_body) if configure_body.strip() else None
     return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
-            "values": values, "requires_env": requires,
+            "values": values, "requires_env": requires, "build_type": build_type or None,
+            "build_type_detected": detect_build_type(configure_body, build_body),
             # (without a configure step as before, so that existing builds stay up to date)
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body, wrapper),
             "configure_key": recipe_hash(env_body, configure_body, wrapper) if configure_sh else None}
@@ -1089,6 +1254,8 @@ rm -rf "$d"
     if r:
       out["missing"] = [v for v in out["missing"] if v in r["requires_env"]]
       out["requires_env"] = r["requires_env"]
+      out["build_type"] = {"next": r["build_type_detected"], "set": r["build_type"], "built": ok and (ok.get("build_type") or detect_build_type(ok.get("configure_sh"), ok.get("build_sh"))),
+                           "unused": bool(r["build_type"]) and r["build_type_detected"] != r["build_type"]}
     if active:
       out["state"] = "running" if any(b["state"] == "running" for b in active) else active[-1]["state"]
     elif last and last["state"] in BAD and (not ok or last["id"] > ok["id"]):
@@ -1240,9 +1407,9 @@ rm -rf "$d"
       if "error" in snap:
         raise RuntimeError(snap["error"])
       self.x("UPDATE builds SET sha=?, base=?, branch=?, dirty=?, subject=?, recipe=?, env_sh=?, build_sh=?, wrapper=?, "
-             "deps=?, configure_sh=? WHERE id=?",
+             "deps=?, configure_sh=?, build_type=? WHERE id=?",
              (snap["sha"], snap["base"], snap["branch"], int(snap["dirty"]), snap["subject"], r["recipe"], r["env_sh"],
-              r["build_sh"], r["wrapper"], json.dumps(deps), r["configure_sh"], build_id))
+              r["build_sh"], r["wrapper"], json.dumps(deps), r["configure_sh"], r["build_type_detected"], build_id))
       repo = f"{root}/repos/{b['code']}.git"
       self.push(m, cfg.codes[b["code"]]["path"], repo, snap["sha"], b["variant"])
       if self.one("SELECT state FROM builds WHERE id=?", (build_id,))["state"] != "starting":
@@ -1616,7 +1783,7 @@ def brief(b) -> dict | None:
   if not b:
     return None
   return {k: b[k] for k in ("id", "state", "sha", "base", "branch", "dirty", "subject", "queued", "started", "finished",
-                            "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean", "peak_mem")}
+                            "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean", "peak_mem", "build_type")}
 
 
 def fingerprint_diff(then: str, now: str) -> list[str]:
@@ -1710,6 +1877,13 @@ class Handler(BaseHandler):
     self.hub.set_commit(bool(arg.get("on")))
     self.send_json({})
 
+  def get_build_types(self, arg):
+    self.send_json(self.hub.build_types(arg["code"], arg["machine"], arg.get("variant", "default")))
+
+  def post_build_type(self, arg):
+    r = self.hub.set_build_type(arg["code"], arg["machine"], arg.get("variant", "default"), arg.get("value"), arg.get("scope"))
+    self.send_json(dict(r, note=self.hub.commit_note))
+
   def post_machine_test(self, arg, name):
     self.send_json({"output": self.hub.test_machine(name)})
 
@@ -1730,6 +1904,8 @@ Handler.ROUTES = [
   ("POST", r"/api/machine/([^/]+)/(connect|disconnect|reconnect)", Handler.post_connection),
   ("POST", r"/api/machine/([^/]+)/test", Handler.post_machine_test),
   ("GET", r"/api/config", Handler.get_config),
+  ("GET", r"/api/build_types", Handler.get_build_types),
+  ("POST", r"/api/build_type", Handler.post_build_type),
   ("POST", r"/api/config/commit", Handler.post_config_commit),
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),
@@ -1780,6 +1956,9 @@ def cmd_status(y: Yard, args):
         why += f" [{c['error']}]"
       if c.get("missing"):
         why += f" [not set there: {', '.join(c['missing'])}]"
+      bt = c.get("build_type") or {}
+      if bt.get("built") or bt.get("next"):
+        what += f" [{bt['built'] or '-'}" + (f" -> {bt['next'] or '-'}" if bt.get("next") != bt.get("built") and ok else "") + "]"
       p = next((a["progress"] for a in c["active"] if a.get("progress")), None)
       if p:
         why += " [" + ("configuring" if p.get("phase") == "configure" else "building" if "pct" not in p else
@@ -1978,6 +2157,28 @@ def cmd_check(y: Yard, args):
   return 1 if bad else 0
 
 
+def cmd_build_type(y: Yard, args):
+  """Show or set the build type (CMAKE_BUILD_TYPE) of code@machine:variant."""
+  for code, machine, variant in y.expand(args.spec):
+    name = f"{code}@{machine}:{variant}"
+    if args.value is None and not args.unset:
+      bt = y.build_types(code, machine, variant)
+      cell = y.cell(code, machine, variant).get("build_type") or {}
+      print(f"{name}: {bt['detected'] or '(none)'}" + (f" (set for the {bt['scope']})" if bt["set"] else "")
+            + (f", built: {cell.get('built')}" if cell.get("built") and cell.get("built") != bt["detected"] else ""))
+      if bt["set"] and bt["detected"] != bt["set"]:
+        print(f"  build_type {bt['set']} is set but the configure step does not pass it: use {{cmake_build_type}} "
+              "or -DCMAKE_BUILD_TYPE={build_type} in it")
+      print("  choices: " + ", ".join(bt["project"] + [t for t in bt["standard"] if t not in bt["project"]]) + " (or any other)")
+      continue
+    r = y.set_build_type(code, machine, variant, None if args.unset else args.value, args.scope)
+    where = {"code": f"codes.{code}", "machine": f"codes.{code}.on.{machine}", "variant": f"codes.{code}.variants.{variant}"}
+    print(f"{name}: build type {r['value'] or 'removed'} in {where[r['scope']]} ({r['file']})"
+          + ("" if r["kept_comments"] else ", written anew") + "; the next build configures with it")
+    if y.commit_note:
+      print(y.commit_note)
+
+
 def cmd_connect(y: Yard, args):
   """In this terminal: password and MFA prompts work (no BatchMode)."""
   m = y.machine(args.machine)
@@ -2038,6 +2239,15 @@ def main() -> int:
   p = sub.add_parser("check", help="Compare the environment on the machine now with the one of the last build.")
   p.add_argument("spec", nargs="+")
   p.set_defaults(fn=cmd_check)
+  p = sub.add_parser("build-type", help="Show or set the build type (CMAKE_BUILD_TYPE) of code@machine:variant.")
+  p.add_argument("spec")
+  p.add_argument("value", nargs="?", help="e.g. Release, Debug, RelWithDebInfo, or the project's own (STRICT, ...).")
+  p.add_argument("--unset", action="store_true", help="Remove it.")
+  g = p.add_mutually_exclusive_group()
+  g.add_argument("--all-machines", dest="scope", action="store_const", const="code", help="For the code on every machine.")
+  g.add_argument("--only-here", dest="scope", action="store_const", const="machine", help="Only on this machine.")
+  g.add_argument("--variant", dest="scope", action="store_const", const="variant", help="For the variant.")
+  p.set_defaults(fn=cmd_build_type)
   p = sub.add_parser("connect", help="Open the shared ssh connection to a machine here (password, MFA).")
   p.add_argument("machine")
   p.set_defaults(fn=cmd_connect)

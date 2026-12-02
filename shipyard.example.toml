@@ -63,12 +63,15 @@ vars = { gpu_arch = "gfx942" }
 [codes.quda]
 path = "~/projects/quda"         # the local clone: what is checked out there is built, with uncommitted changes
 description = "QUDA (cmake)"
-vars = { target = "CUDA", build_type = "RELEASE", extra = "" }
+# CMAKE_BUILD_TYPE: {build_type}, or {cmake_build_type} for -DCMAKE_BUILD_TYPE=... (nothing if none);
+# the page offers QUDA's own types (DEVEL, RELEASE, STRICT, ...) read from its CMakeLists.txt
+build_type = "RELEASE"
+vars = { target = "CUDA", extra = "" }
 # configure runs before build, but only when needed: the first time in the build directory, when
 # it, the environment or the wrapper changed, or when asked for (Reconfigure, build -r)
 configure = '''
 cmake -S {src} -B {build} -G Ninja -DCMAKE_INSTALL_PREFIX={prefix} \
-  -DQUDA_TARGET_TYPE={target} -DQUDA_GPU_ARCH={gpu_arch} -DCMAKE_BUILD_TYPE={build_type} \
+  -DQUDA_TARGET_TYPE={target} -DQUDA_GPU_ARCH={gpu_arch} {cmake_build_type} \
   -DQUDA_MPI=ON -DQUDA_DIRAC_DEFAULT_OFF=ON -DQUDA_DIRAC_WILSON=ON -DQUDA_DIRAC_CLOVER=ON {extra}
 '''
 build = "cmake --build {build} -j {jobs} --target install"
@@ -78,7 +81,7 @@ machines = ["local", "gpu7", "daint", "mi300"]   # where it is built (default: e
 vars = { target = "HIP", extra = "-DCMAKE_HIP_ARCHITECTURES={gpu_arch}" }
 
 [codes.quda.variants.debug]
-vars = { build_type = "DEVEL" }
+build_type = "DEVEL"
 machines = ["local", "gpu7"]
 
 
