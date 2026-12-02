@@ -295,15 +295,18 @@ function renderDetail() {
   const keepScroll = $('#logpre') && tab === 'log' ? $('#logpre').scrollTop : null;
   let body = '';
   if (tab === 'log') body = b ? `<pre class="log" id="logpre">${keepLog}</pre>` : '<p class="meta">Never built.</p>';
-  else if (tab === 'env' || tab === 'build') {
+  else if (tab === 'env' || tab === 'configure' || tab === 'build') {
     const rec = b && b.id ? (d.full && d.full.id === b.id ? d.full : null) : null;
-    const text = rec ? rec[tab === 'env' ? 'env_sh' : 'build_sh'] : d.preview ? d.preview[tab === 'env' ? 'env_sh' : 'build_sh'] : '';
-    body = (rec ? `<p class="meta">as used by build ${rec.id}${rec.wrapper ? `, run inside <code>${esc(rec.wrapper)}</code>` : ''}; written next to the build as <code>${tab === 'env' ? 'env.sh' : 'build.sh'}</code></p>`
+    const k = tab + '_sh', file = tab + '.sh';
+    const text = rec ? rec[k] : d.preview ? d.preview[k] : '';
+    const ran = rec && tab === 'configure' && rec.configure_sh ? ({ran: ' It ran in this build.', skipped: ' It was skipped in this build (nothing had changed since the last one).'}[rec.configured] || '') : '';
+    body = (rec ? `<p class="meta">as used by build ${rec.id}${rec.wrapper ? `, run inside <code>${esc(rec.wrapper)}</code>` : ''}; written next to the build as <code>${file}</code>.${ran}</p>`
                 : `<p class="meta">as the next build would run it${d.preview && d.preview.wrapper ? `, inside <code>${esc(d.preview.wrapper)}</code>` : ''}</p>`)
-      + (d.error && !rec ? `<div class="banner err">${esc(d.error)}</div>` : '') + `<pre>${esc(text || '')}</pre>`;
+      + (d.error && !rec ? `<div class="banner err">${esc(d.error)}</div>` : '')
+      + (tab === 'configure' && !text && !(d.error && !rec) ? '<p class="meta">No configure step (a code without one, e.g. plain make, builds right away).</p>' : `<pre>${esc(text || '')}</pre>`);
     if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
   } else if (tab === 'next') {
-    body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p><pre>${esc(d.preview.env_sh)}</pre><p class="meta">build.sh</p><pre>${esc(d.preview.build_sh)}</pre>`;
+    body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p><pre>${esc(d.preview.env_sh)}</pre>${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Reconfigure)</p><pre>${esc(d.preview.configure_sh)}</pre>` : ''}<p class="meta">build.sh</p><pre>${esc(d.preview.build_sh)}</pre>`;
   } else if (tab === 'fp') {
     const rec = d.full && b && d.full.id === b.id ? d.full : null;
     if (b && !rec) loadFull(b.id);
@@ -321,14 +324,15 @@ function renderDetail() {
       <span style="margin-left:auto" class="row">
         <button class="primary" data-do="build" title="Build it, and first what it needs if that is stale or was never built">Build</button>
         <button data-do="build-nodeps" title="Build it against what is built already">Build alone</button>
+        ${(d.preview && d.preview.configure_sh) ? '<button data-do="reconfigure" title="Build it, running its configure step even if nothing changed">Reconfigure</button>' : ''}
         <button data-do="check" title="Compare the environment on the machine now with the one of the last build">Check environment</button>
         ${active.length ? `<button data-do="cancel">Cancel ${active.length > 1 ? 'all' : ''}</button>` : ''}
         <button data-do="close">✕</button></span></div>
     ${c && c.local && !c.local.error ? `<div class="meta">local clone: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
-    ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
+    ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
     <div class="cols"><div>
-      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['build', 'build.sh'], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
+      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
         ${tab === 'log' && b ? `<label class="autoscroll" title="Keep the newest lines in view; off: scroll freely"><input type="checkbox" id="autoscroll" ${autoScroll ? 'checked' : ''}>autoscroll</label>` : ''}</div>
       ${body}</div>
       <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
@@ -364,9 +368,9 @@ async function pollLog() {
 }
 
 // --- actions ------------------------------------------------------------------------------------------
-async function build(specs, deps = true) {
+async function build(specs, deps = true, reconfigure = false) {
   try {
-    const r = await api('/api/build', {builds: specs, deps});
+    const r = await api('/api/build', {builds: specs, deps, reconfigure});
     toast(`Queued: build ${r.ids.filter(x => x).join(', ') || '(nothing to do)'}`);
     await refresh(); if (sel) { shownBuild = null; await loadCell(); }
   } catch (e) { toast(e.message, 6000); }
@@ -399,6 +403,7 @@ document.addEventListener('click', async ev => {
     const what = act.dataset.do;
     if (what === 'close') { sel = null; cellData = null; setHash(); renderDetail(); return renderMatrix(); }
     if (what === 'build' || what === 'build-nodeps') return build([sel], what === 'build');
+    if (what === 'reconfigure') return build([sel], true, true);
     if (what === 'cancel') {
       for (const b of cellData.builds.filter(x => ACTIVE.includes(x.state))) {
         try { await api(`/api/build/${b.id}/cancel`, {}); } catch (e) { toast(e.message); }
@@ -495,8 +500,10 @@ function fld(label, key, value, o = {}) {
 function layerFields(l, inherit) {
   const over = inherit ? ' (empty: as for the code)' : '';
   return fld('env', 'env', l.env, {area: true, ph: 'module load …', hint: 'shell lines that set up the environment' + (inherit ? ', added to those of the code' : '')})
-    + fld('build', 'build', l.build, {area: 'big', ph: inherit ? '' : 'cmake -S {src} -B {build} -DCMAKE_INSTALL_PREFIX={prefix}\ncmake --build {build} -j {jobs} --target install',
-          hint: 'shell lines, run in {src}' + over})
+    + fld('configure', 'configure', l.configure, {area: true, ph: inherit ? '' : 'cmake -S {src} -B {build} -DCMAKE_INSTALL_PREFIX={prefix}',
+          hint: 'shell lines, run in {src} before build: the first time, when they, the environment or the wrapper changed, or with Reconfigure; empty: no configure step (e.g. make)' + over})
+    + fld('build', 'build', l.build, {area: 'big', ph: inherit ? '' : 'cmake --build {build} -j {jobs} --target install',
+          hint: 'shell lines, run in {src} every time' + over})
     + fld('wrapper', 'wrapper', l.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix the build runs inside' + over})
     + fld('vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: 'name = value, one per line: {name} in env, build and wrapper' + (inherit ? '; added to those of the code' : '')})
     + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', hint: 'codes it is built against: {quda.prefix}, …' + over});
@@ -508,7 +515,7 @@ const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>
 const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key value="${esc(v)}" style="width:180px" placeholder="debug">
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${layerFields(l, true)}</div></div>`;
-const EMPTY_LAYER = {env: '', build: '', wrapper: '', vars: '', needs: ''};
+const EMPTY_LAYER = {env: '', configure: '', build: '', wrapper: '', vars: '', needs: ''};
 
 function renderCfgEditor() {
   const ed = $('#cfg-editor');
