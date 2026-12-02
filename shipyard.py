@@ -2367,13 +2367,6 @@ class Handler(BaseHandler):
     self.hub.set_commit(bool(arg.get("on")))
     self.send_json({})
 
-  def get_build_types(self, arg):
-    self.send_json(self.hub.build_types(arg["code"], arg["machine"], arg.get("variant", "default")))
-
-  def post_build_type(self, arg):
-    r = self.hub.set_build_type(arg["code"], arg["machine"], arg.get("variant", "default"), arg.get("value"), arg.get("scope"))
-    self.send_json(dict(r, note=self.hub.commit_note))
-
   def post_machine_test(self, arg, name):
     self.send_json({"output": self.hub.test_machine(name)})
 
@@ -2396,8 +2389,6 @@ Handler.ROUTES = [
   ("POST", r"/api/machine/([^/]+)/(connect|disconnect|reconnect)", Handler.post_connection),
   ("POST", r"/api/machine/([^/]+)/test", Handler.post_machine_test),
   ("GET", r"/api/config", Handler.get_config),
-  ("GET", r"/api/build_types", Handler.get_build_types),
-  ("POST", r"/api/build_type", Handler.post_build_type),
   ("POST", r"/api/config/commit", Handler.post_config_commit),
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),

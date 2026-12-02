@@ -121,8 +121,6 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 .diag .msg { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .diag tr.error .msg { color: var(--err); }
 .btrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
-.btrow select, .btrow input[type=text] { width: auto; padding: 3px 6px; font-size: 12.5px; }
-.btrow input[type=text] { width: 150px; }
 .mem.low { color: var(--err); font-weight: 600; }
 .prog .pbar { height: 9px; }
 .prog .step { color: var(--muted); font-size: 12px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -601,41 +599,14 @@ document.addEventListener('click', ev => {
   if (f) { diagFlag = f.dataset.dflag || null; renderDetail(); }
 });
 
-// changing the build type: the project's own types (its CMakeLists), cmake's, or any other; for all
-// machines, only this one, or the variant (where it is set now, by default)
-let btInfo = null, btFor = null;
-async function loadBuildTypes() {
-  const key = q(sel);
-  if (btFor === key || !sel) return;
-  btFor = key;
-  try { btInfo = await api('/api/build_types?' + key); } catch (e) { btInfo = {error: e.message}; }
-  if (btFor === key) renderDetail();
-}
+// the build type (set in the configuration: build_type), and an error if no command uses it
 function btRow(c) {
   if (!sel || !c || !c.build_type) return '';
-  if (!btInfo || btFor !== q(sel)) { loadBuildTypes(); return ''; }
-  if (btInfo.error) return '';
-  const bt = c.build_type, cur = btInfo.set || btInfo.detected || '';
-  const known = [...btInfo.project, ...btInfo.standard.filter(t => !btInfo.project.includes(t))];
-  const opt = t => `<option ${t === cur ? 'selected' : ''}>${esc(t)}</option>`;
-  const custom = cur && !known.includes(cur);
+  const bt = c.build_type;
+  if (!bt.set && !bt.built && !bt.next && !bt.unused) return '';
   return `<div class="btrow"><span>build type ${btChip(bt, !!c.ok) || '<span class="meta">none</span>'}</span>
-    <select id="bt-sel"><option value="">(none)</option>
-      ${btInfo.project.length ? `<optgroup label="${esc(sel.code)}">${btInfo.project.map(opt).join('')}</optgroup>` : ''}
-      <optgroup label="cmake">${btInfo.standard.filter(t => !btInfo.project.includes(t)).map(opt).join('')}</optgroup>
-      <option value="__custom" ${custom ? 'selected' : ''}>custom…</option></select>
-    <input type="text" id="bt-custom" placeholder="e.g. Coverage" value="${custom ? esc(cur) : ''}" ${custom ? '' : 'hidden'} spellcheck="false">
-    <select id="bt-scope" title="where it is set">
-      <option value="code" ${btInfo.scope === 'code' ? 'selected' : ''}>for all machines</option>
-      ${(btInfo.by || []).map(o => `<option value="${esc(o.scope)}" ${btInfo.scope === o.scope ? 'selected' : ''}>for ${esc(o.label)}</option>`).join('')}
-      <option value="machine" ${btInfo.scope === 'machine' ? 'selected' : ''}>only on ${esc(sel.machine)}</option>
-      ${btInfo.variants ? `<option value="variant" ${btInfo.scope === 'variant' ? 'selected' : ''}>for the variant ${esc(sel.variant)}</option>` : ''}</select>
-    <button class="small" data-do="set-bt">Set</button>
     ${bt.unused ? `<span class="cellerr">build_type ${esc(bt.set)} is set, but no command uses it: add <code>{cmake_build_type}</code> (or <code>-DCMAKE_BUILD_TYPE={build_type}</code>) to the configure command (<a href="#/config/codes/${esc(sel.code)}">edit</a>)</span>` : ''}</div>`;
 }
-document.addEventListener('change', ev => {
-  if (ev.target.id === 'bt-sel') { const c = $('#bt-custom'); c.hidden = ev.target.value !== '__custom'; if (!c.hidden) c.focus(); }
-});
 
 async function loadFull(id) {
   if (loadFull.busy === id) return;
@@ -769,17 +740,6 @@ document.addEventListener('click', async ev => {
     if (what === 'reconfigure') return build([sel], true, true, false, what);
     if (what === 'build-test') return build([sel], true, false, false, what, true);
     if (what === 'test') return runTests([sel]);
-    if (what === 'set-bt') {
-      const v = $('#bt-sel').value === '__custom' ? $('#bt-custom').value.trim() : $('#bt-sel').value;
-      pulse(act, true);
-      try {
-        const r = await api('/api/build_type', {...sel, value: v, scope: $('#bt-scope').value});
-        toast((r.value ? `Build type ${r.value}` : 'Build type removed') + ` (${({code: 'all machines', machine: 'only on ' + sel.machine, variant: 'variant ' + sel.variant}[r.scope] || r.scope.replace(/^by:(\w+):/, 'for $1 = '))}): the next build configures with it.`
-          + (r.kept_comments ? '' : ' (The code\'s TOML was written anew.)') + (r.note ? ' ' + r.note : ''), 6000);
-        btFor = null; await refresh(); await loadCell();
-      } catch (e) { toast(e.message, 8000); pulse(act, false); }
-      return;
-    }
     if (what === 'clean') {
       if (!confirm(`Clean build of ${sel.code}@${sel.machine}: remove its build directory (and untracked files in shipyard's checkout) on ${sel.machine} first, then configure and build from scratch?`)) return;
       return build([sel], true, false, true, 'clean');
