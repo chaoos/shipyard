@@ -29,6 +29,7 @@ State (SQLite database, logs, token) lives in --state-dir (default ~/.shipyard).
 
 from __future__ import annotations
 import argparse
+import fnmatch
 import glob
 import hashlib
 import json
@@ -101,16 +102,40 @@ true
 MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description"}
 LAYER_KEYS = {"env", "build", "vars", "wrapper", "needs"}
 CODE_KEYS = LAYER_KEYS | {"path", "untracked", "machines", "variants", "on", "description"}
+SCALAR = (str, int, float, bool)
+TYPES = {  # key: (check, what it should be)
+  **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "build")},
+  "env": (lambda v: isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v), "shell lines (a string or a list of them)"),
+  "vars": (lambda v: isinstance(v, dict) and all(isinstance(x, SCALAR) or isinstance(x, list) and all(isinstance(y, SCALAR) for y in x)
+                                                  for x in v.values()), "a table of values (strings, numbers, true/false, lists)"),
+  "jobs": (lambda v: isinstance(v, (int, str)) and not isinstance(v, bool), "a number or a shell expression"),
+  "max_builds": (lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1, "a number (1 or more)"),
+  "machines": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of machine names"),
+  "untracked": (lambda v: isinstance(v, bool), "true or false"),
+  "needs": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v) or isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
+            "a list of codes, or a table {code = variant}"),
+  "on": (lambda v: isinstance(v, dict), "tables [codes.C.on.MACHINE]"),
+  "variants": (lambda v: isinstance(v, dict), "tables [codes.C.variants.VARIANT]"),
+}
 PLACEHOLDER = re.compile(r"(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}")  # {name}, {code.name}; not ${VAR}
 
 
 class Config:
-  """The TOML file (and the files its include = [globs] names, relative to it), merged."""
+  """The TOML file, every file in machines/ and codes/ next to it (one machine or code each, as
+  the page writes them), and the files its include = [globs] names, relative to it; merged.
+  overrides: {path: text, or None for a removed file} to check a change before it is written."""
 
-  def __init__(self, path: Path):
-    self.path = path
-    self.machines, self.codes, self.files = {}, {}, []
-    self.load(path)
+  def __init__(self, path: Path, overrides: dict | None = None):
+    self.path, self.dir = path, path.parent
+    self.overrides = {Path(k): v for k, v in (overrides or {}).items()}
+    self.machines, self.codes, self.files, self.patterns = {}, {}, [], []
+    self.origin: dict[tuple, Path] = {}  # (kind, name) -> the file it is defined in
+    self.contents: dict[Path, dict] = {}  # file -> what it defines: {"machines": [..], "codes": [..], "include": bool}
+    if path in self.overrides or path.exists():
+      self.load(path)
+    for kind in ("machines", "codes"):
+      for f in self.glob(self.dir / kind / "*.toml"):
+        self.load(f)
     for name, m in self.machines.items():
       self.check_keys(m, MACHINE_KEYS, f"machines.{name}")
     for name, c in self.codes.items():
@@ -123,35 +148,64 @@ class Config:
         self.check_keys(layer, LAYER_KEYS, f"codes.{name}.on.{m}")
       for v, layer in c.get("variants", {}).items():
         self.check_keys(layer, LAYER_KEYS | {"machines"}, f"codes.{name}.variants.{v}")
+        for m in layer.get("machines", []):
+          if m not in self.machines:
+            raise ValueError(f"codes.{name}.variants.{v}.machines: no machine {m!r}")
       for m in c.get("machines", []):
         if m not in self.machines:
           raise ValueError(f"codes.{name}.machines: no machine {m!r}")
     for name, c in self.codes.items():
       for layer in [c, *c.get("on", {}).values(), *c.get("variants", {}).values()]:
+        if not isinstance(layer.get("needs", []), (list, dict)):
+          raise ValueError(f"codes.{name}: needs is a list of codes, or a table {{code = variant}}")
         for d in self.needs_of(layer):
           if d not in self.codes:
             raise ValueError(f"codes.{name}: needs {d!r}, which is not a code")
     self.mtime = self.stamp()
 
+  def read(self, path: Path) -> str:
+    if path in self.overrides:
+      return self.overrides[path]
+    return path.read_text()
+
+  def glob(self, pattern: Path) -> list[Path]:
+    """Files matching pattern, with the overrides (new files in, removed files out)."""
+    found = {Path(f) for f in glob.glob(str(pattern))}
+    found |= {p for p, t in self.overrides.items() if t is not None and fnmatch.fnmatch(str(p), str(pattern))}
+    return sorted(p for p in found if self.overrides.get(p, "") is not None)
+
   def load(self, path: Path):
+    if path.resolve() in [p.resolve() for p in self.files]:
+      return
     self.files.append(path)
-    with open(path, "rb") as f:
-      data = tomllib.load(f)
+    try:
+      data = tomllib.loads(self.read(path))
+    except tomllib.TOMLDecodeError as e:
+      raise ValueError(f"{path}: {e}") from None
     for k in data:
       if k not in ("machines", "codes", "include"):
         raise ValueError(f"{path.name}: unknown section {k!r} (machines, codes, include)")
-    for k, v in data.get("machines", {}).items():
-      if k in self.machines:
-        raise ValueError(f"{path.name}: machine {k!r} defined twice")
-      self.machines[k] = v
-    for k, v in data.get("codes", {}).items():
-      if k in self.codes:
-        raise ValueError(f"{path.name}: code {k!r} defined twice")
-      self.codes[k] = v
+    self.contents[path] = {"machines": list(data.get("machines", {})), "codes": list(data.get("codes", {})),
+                           "include": bool(data.get("include"))}
+    for kind, into in (("machines", self.machines), ("codes", self.codes)):
+      for k, v in data.get(kind, {}).items():
+        if k in into:
+          raise ValueError(f"{kind[:-1]} {k!r} is defined twice: in {self.origin[(kind, k)]} and in {path}")
+        if not re.fullmatch(r"[\w.-]+", k) or "." in k:
+          raise ValueError(f"{path.name}: {kind[:-1]} name {k!r}: use letters, digits, _ and -")
+        into[k] = v
+        self.origin[(kind, k)] = path
     for pattern in data.get("include", []):
-      for f in sorted(glob.glob(str(path.parent / os.path.expanduser(pattern)))):
-        if Path(f).resolve() not in [p.resolve() for p in self.files]:
-          self.load(Path(f))
+      base = path.parent / os.path.expanduser(pattern)
+      self.patterns.append(base)
+      for f in self.glob(base):
+        self.load(f)
+
+  def alone(self, kind, name) -> bool:
+    """Whether the file it is defined in defines nothing else (and is not the main file)."""
+    f = self.origin[(kind, name)]
+    c = self.contents[f]
+    return f != self.path and not c["include"] and c[kind] == [name] and not c["codes" if kind == "machines" else "machines"]
 
   @staticmethod
   def check_keys(d, allowed, where):
@@ -160,9 +214,17 @@ class Config:
     unknown = set(d) - allowed
     if unknown:
       raise ValueError(f"{where}: unknown key(s) {', '.join(sorted(unknown))} (allowed: {', '.join(sorted(allowed))})")
+    for k, v in d.items():
+      ok, what = TYPES.get(k, (lambda v: True, ""))
+      if not ok(v):
+        raise ValueError(f"{where}.{k}: expected {what}, not {v!r}")
 
   def stamp(self):
-    return tuple(p.stat().st_mtime if p.exists() else 0 for p in self.files)
+    """Changes when a file changed, appeared or went away."""
+    files = set(self.files) | {self.path}
+    for pattern in [self.dir / "machines" / "*.toml", self.dir / "codes" / "*.toml", *self.patterns]:
+      files |= {Path(f) for f in glob.glob(str(pattern))}
+    return tuple(sorted((str(p), p.stat().st_mtime if p.exists() else 0) for p in files))
 
   @staticmethod
   def needs_of(layer) -> dict:
@@ -199,6 +261,229 @@ class Config:
       if "needs" in layer:
         out = self.needs_of(layer)
     return {d: v or (variant if variant in self.variants(d) else "default") for d, v in out.items()}
+
+
+# --- Writing the configuration -------------------------------------------------------------------------
+
+def toml_key(k: str) -> str:
+  return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k)
+
+
+def toml_value(v, multiline=False) -> str:
+  if isinstance(v, bool):
+    return "true" if v else "false"
+  if isinstance(v, (int, float)):
+    return repr(v)
+  if isinstance(v, str):
+    if multiline and "\n" in v.strip("\n") and "'''" not in v and "\r" not in v:
+      return "'''\n" + v.strip("\n") + "\n'''"  # (literal: backslashes stay, a shell's line continuations too)
+    return json.dumps(v, ensure_ascii=False)  # (a JSON string is a TOML basic string)
+  if isinstance(v, list):
+    return "[" + ", ".join(toml_value(x) for x in v) + "]"
+  if isinstance(v, dict):
+    return "{ " + ", ".join(f"{toml_key(k)} = {toml_value(x)}" for k, x in v.items()) + " }" if v else "{}"
+  raise ValueError(f"Cannot write {v!r} as TOML")
+
+
+ORDER = ["description", "host", "path", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "env",
+         "build"]
+
+
+def toml_table(path: list[str], data: dict) -> str:
+  """[path] with its keys, then its tables ([path.vars], [path.on.M], [path.variants.V], ...)."""
+  head = "[" + ".".join(toml_key(p) for p in path) + "]"
+  short = lambda k, v: k not in ("on", "variants") and len(toml_value(v)) <= 90  # noqa: E731
+  plain = {k: v for k, v in data.items() if not isinstance(v, dict) or k == "needs" or short(k, v)}
+  tables = {k: v for k, v in data.items() if k not in plain}
+  lines = [f"{toml_key(k)} = {toml_value(plain[k], multiline=True)}"
+           for k in sorted(plain, key=lambda k: (ORDER.index(k) if k in ORDER else len(ORDER), k))]
+  out = "\n".join([head] + lines) + "\n" if lines or len(path) == 2 else ""  # ([a.b.c] makes [a.b] too)
+  for k, v in tables.items():
+    if k in ("on", "variants"):
+      for sub, layer in v.items():
+        out += ("\n" if out else "") + toml_table(path + [k, sub], layer)
+    elif v:
+      out += ("\n" if out else "") + toml_table(path + [k], v)
+  return out
+
+
+def entity_toml(kind: str, name: str, data: dict) -> str:
+  return toml_table([kind, name], data)
+
+
+def toml_blocks(text: str) -> list[tuple]:
+  """The tables of a TOML text: [(key path or None for the part before the first table, first line,
+  line after the last)], skipping lines inside multi-line strings."""
+  lines, blocks, start, path, quote = text.splitlines(keepends=True), [], 0, None, None
+  for i, line in enumerate(lines):
+    if quote is None:
+      m = re.match(r"\s*\[\[?\s*(.+?)\s*\]\]?\s*(#.*)?$", line)
+      if m:
+        blocks.append((path, start, i))
+        start, path = i, split_key(m[1])
+    # (multi-line strings: count the delimiters outside of other strings, roughly)
+    for d in re.findall(r"\"\"\"|'''", line):
+      if quote is None:
+        quote = d
+      elif quote == d:
+        quote = None
+  blocks.append((path, start, len(lines)))
+  return blocks
+
+
+def split_key(key: str) -> list[str]:
+  parts, cur, q = [], "", None
+  for ch in key:
+    if q:
+      if ch == q:
+        q = None
+      else:
+        cur += ch
+    elif ch in "\"'":
+      q = ch
+    elif ch == ".":
+      parts.append(cur.strip())
+      cur = ""
+    else:
+      cur += ch
+  return parts + [cur.strip()]
+
+
+def entity_text(text: str, kind: str, name: str) -> tuple[str, str]:
+  """(the tables of the machine or code in text, the text without them)."""
+  lines = text.splitlines(keepends=True)
+  mine, rest = [], []
+  for path, a, b in toml_blocks(text):
+    (mine if path and path[:2] == [kind, name] else rest).extend(lines[a:b])
+  return "".join(mine).strip("\n") + "\n", re.sub(r"\n{3,}", "\n\n", "".join(rest))
+
+
+def is_number(text: str) -> bool:
+  return bool(re.fullmatch(r"-?\d+", text.strip()))
+
+
+def vars_text(d: dict) -> str:
+  """vars as lines key = value: plain strings without quotes (unless they would read as something else)."""
+  out = []
+  for k, v in d.items():
+    if isinstance(v, str) and v == v.strip() and v and "\n" not in v:
+      try:
+        plain = not isinstance(tomllib.loads(f"x = {v}")["x"], (str, bool, int, float, list, dict))
+      except tomllib.TOMLDecodeError:
+        plain = True
+      out.append(f"{k} = {v}" if plain else f"{k} = {toml_value(v)}")
+    else:
+      out.append(f"{k} = {toml_value(v)}")
+  return "\n".join(out)
+
+
+def parse_vars(text: str, where: str) -> dict:
+  out = {}
+  for n, line in enumerate((text or "").splitlines(), 1):
+    if not line.strip() or line.strip().startswith("#"):
+      continue
+    if "=" not in line:
+      raise ValueError(f"{where}, line {n}: expected name = value")
+    k, v = (x.strip() for x in line.split("=", 1))
+    if not re.fullmatch(r"[A-Za-z_]\w*", k):
+      raise ValueError(f"{where}, line {n}: {k!r} is no name (letters, digits, _)")
+    try:
+      out[k] = tomllib.loads(f"x = {v}")["x"]  # a TOML value: "text", 42, true, ["a", "b"]
+    except tomllib.TOMLDecodeError:
+      out[k] = v  # else the text as it is
+  return out
+
+
+def needs_text(n) -> str:
+  if isinstance(n, dict):
+    return ", ".join(f"{d}:{v}" if v else d for d, v in n.items())
+  return ", ".join(n or [])
+
+
+def parse_needs(text: str):
+  items = [x.strip() for x in re.split(r"[,\s]+", text or "") if x.strip()]
+  pairs = [tuple(x.split(":", 1)) if ":" in x else (x, "") for x in items]
+  return {d: v for d, v in pairs} if any(v for _, v in pairs) else [d for d, _ in pairs]
+
+
+def to_form(kind: str, d: dict) -> dict:
+  """A machine or code as the page's form shows it (texts)."""
+  def layer(l):
+    return {"env": "\n".join(as_lines(l.get("env"))), "build": str(l.get("build", "")).strip("\n"),
+            "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
+            "needs": needs_text(l.get("needs")) if "needs" in l else ""}
+  if kind == "machines":
+    return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
+            "env": "\n".join(as_lines(d.get("env"))), "wrapper": d.get("wrapper", ""),
+            "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {}))}
+  out = layer(d)
+  out.update(path=d.get("path", ""), description=d.get("description", ""), untracked=bool(d.get("untracked")),
+             machines=list(d.get("machines", [])),
+             on={m: layer(l) for m, l in d.get("on", {}).items()},
+             variants={v: dict(layer(l), machines=list(l.get("machines", []))) for v, l in d.get("variants", {}).items()})
+  return out
+
+
+def from_form(kind: str, f: dict, name: str) -> dict:
+  """The table of a machine or code from the page's form (empty fields left out)."""
+  def text(k, src=None):
+    return str((src or f).get(k) or "").strip("\n").rstrip()
+
+  def layer(l, where):
+    out = {}
+    if text("env", l).strip():
+      out["env"] = text("env", l).strip("\n")
+    if text("build", l).strip():
+      out["build"] = text("build", l)
+    if text("wrapper", l).strip():
+      out["wrapper"] = text("wrapper", l).strip()
+    if text("needs", l).strip():
+      out["needs"] = parse_needs(l["needs"])
+    v = parse_vars(l.get("vars", ""), f"{where} vars")
+    if v:
+      out["vars"] = v
+    return out
+  where = f"{kind}.{name}"
+  if kind == "machines":
+    out = {}
+    for k in ("description", "host", "root", "wrapper"):
+      if text(k).strip():
+        out[k] = text(k).strip()
+    if text("env").strip():
+      out["env"] = text("env").strip("\n")
+    if text("jobs").strip():
+      out["jobs"] = int(text("jobs")) if is_number(text("jobs")) else text("jobs").strip()
+    if text("max_builds").strip():
+      if not is_number(text("max_builds")) or int(text("max_builds")) < 1:
+        raise ValueError(f"{where}: max_builds must be a number of builds (1 or more)")
+      out["max_builds"] = int(text("max_builds"))
+    v = parse_vars(f.get("vars", ""), f"{where} vars")
+    if v:
+      out["vars"] = v
+    return out
+  out = {}
+  for k in ("description", "path"):
+    if text(k).strip():
+      out[k] = text(k).strip()
+  if f.get("untracked"):
+    out["untracked"] = True
+  if f.get("machines"):
+    out["machines"] = list(f["machines"])
+  out.update(layer(f, where))
+  on = {m: layer(l, f"{where}.on.{m}") for m, l in (f.get("on") or {}).items()}
+  on = {m: l for m, l in on.items() if l}
+  if on:
+    out["on"] = on
+  variants = {}
+  for v, l in (f.get("variants") or {}).items():
+    if not re.fullmatch(r"[\w-]+", v or ""):
+      raise ValueError(f"{where}: variant name {v!r}: use letters, digits, _ and -")
+    variants[v] = layer(l, f"{where}.variants.{v}")
+    if l.get("machines"):
+      variants[v]["machines"] = list(l["machines"])
+  if variants:
+    out["variants"] = variants
+  return out
 
 
 def text_of(v) -> str:
@@ -309,6 +594,7 @@ class Yard:
     self.poll_errors: dict[str, str] = {}
     self.version = 0  # changes whenever something the page shows changed
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
+    self.commit_note = None  # what went wrong committing the last change of the configuration
     self._config, self.config_error = None, None
     self.db = sqlite3.connect(state_dir / "shipyard.sqlite", check_same_thread=False, timeout=30)
     self.db.row_factory = sqlite3.Row
@@ -353,9 +639,6 @@ class Yard:
       if c is None or c.stamp() != c.mtime or c.path != self.config_path:
         try:
           self._config, self.config_error = Config(self.config_path), None
-        except FileNotFoundError:
-          self._config, self.config_error = None, (f"No configuration at {self.config_path}: copy "
-                                                   f"{HUB_DIR / 'shipyard.example.toml'} there and edit it")
         except (ValueError, tomllib.TOMLDecodeError, OSError) as e:
           self._config, self.config_error = None, f"{self.config_path}: {e}"
         self.snapshots.clear()
@@ -363,6 +646,178 @@ class Yard:
       if self._config is None:
         raise ValueError(self.config_error)
       return self._config
+
+  # editing the configuration (the page)
+  def config_view(self) -> dict:
+    out = {"path": str(self.config_path), "dir": str(self.config_path.parent), "error": None, "machines": {},
+           "codes": {}, "git": self.config_git() is not None, "commit": self.setting("commit_config") == "1",
+           "example": str(HUB_DIR / "shipyard.example.toml")}
+    try:
+      cfg = self.config()
+    except ValueError as e:
+      out["error"] = str(e)
+      return out
+    for kind in ("machines", "codes"):
+      for name, d in getattr(cfg, kind).items():
+        f, alone = cfg.origin[(kind, name)], cfg.alone(kind, name)
+        text = cfg.read(f)
+        out[kind][name] = {"form": to_form(kind, d), "file": str(f), "alone": alone,
+                           "raw": text if alone else entity_text(text, kind, name)[0]}
+    return out
+
+  def config_git(self) -> Path | None:
+    """The top of the git repository the configuration is in, if any."""
+    try:
+      return Path(git("rev-parse", "--show-toplevel", cwd=self.config_path.parent, timeout=10))
+    except Exception:
+      return None
+
+  def references(self, cfg: Config, kind, name) -> list[str]:
+    out = []
+    for c, d in cfg.codes.items():
+      layers = [("", d), *[(f".on.{m}", l) for m, l in d.get("on", {}).items()],
+                *[(f".variants.{v}", l) for v, l in d.get("variants", {}).items()]]
+      for where, l in layers:
+        if kind == "codes" and name in cfg.needs_of(l) and c != name:
+          out.append(f"codes.{c}{where}.needs")
+        if kind == "machines" and name in l.get("machines", []):
+          out.append(f"codes.{c}{where}.machines")
+      if kind == "machines" and name in d.get("on", {}):
+        out.append(f"codes.{c}.on.{name}")
+    return out
+
+  def without(self, cfg: Config, kind, name) -> tuple[Path, str | None]:
+    """(the file the machine or code is in, its text without it; None: remove the file)."""
+    f = cfg.origin[(kind, name)]
+    if cfg.alone(kind, name):
+      return f, None
+    text = cfg.read(f)
+    rest = entity_text(text, kind, name)[1]
+    expect = tomllib.loads(text)
+    del expect[kind][name]
+    got = tomllib.loads(rest)
+    norm = lambda d: {k: v for k, v in d.items() if v not in ({}, [])}  # noqa: E731
+    if norm(got) != norm(expect):
+      raise ValueError(f"{kind[:-1]} {name} cannot be taken out of {f} by itself (is it written as dotted keys or an "
+                       "inline table?): move it into a file of its own by hand")
+    return f, rest
+
+  def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False) -> dict:
+    """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
+    It goes into a file of its own, <config dir>/<kind>/<name>.toml (taken out of a file it shares
+    with others); the whole configuration is checked before anything is written."""
+    if kind not in ("machines", "codes"):
+      raise NotFound(kind)
+    with self.lock:
+      cfg = self.config()
+      if raw is not None:
+        try:
+          data = tomllib.loads(raw)
+        except tomllib.TOMLDecodeError as e:
+          raise ValueError(f"TOML: {e}") from None
+        names = list(data.get(kind, {}))
+        if set(data) != {kind} or len(names) != 1:
+          raise ValueError(f"Expected the tables of one {kind[:-1]}: [{kind}.NAME], [{kind}.NAME.…]")
+        new, text = names[0], raw.strip("\n") + "\n"
+      else:
+        new = (new_name or name or "").strip()
+        if not re.fullmatch(r"[\w-]+", new):
+          raise ValueError(f"Name {new!r}: use letters, digits, _ and -")
+        text = entity_toml(kind, new, from_form(kind, form or {}, new))
+      if not re.fullmatch(r"[\w-]+", new):
+        raise ValueError(f"Name {new!r}: use letters, digits, _ and -")
+      if create and (kind, new) in cfg.origin:
+        raise ValueError(f"There is a {kind[:-1]} {new} already")
+      if not create and (kind, name) not in cfg.origin:
+        raise NotFound(f"{kind[:-1]} {name}")
+      if not create and new != name:
+        if (kind, new) in cfg.origin:
+          raise ValueError(f"There is a {kind[:-1]} {new} already")
+        refs = self.references(cfg, kind, name)
+        if refs:
+          raise ValueError(f"{name} is named in {', '.join(refs)}: rename it there too (or change those first)")
+      overrides, target = {}, cfg.dir / kind / f"{new}.toml"
+      if not create:
+        old, rest = self.without(cfg, kind, name)
+        if rest is None and new == name:
+          target = old  # (a file of its own already: it stays where it is)
+        else:
+          overrides[old] = rest
+      if target.exists() and target not in overrides and not (not create and target == cfg.origin[(kind, name)]):
+        raise ValueError(f"{target} exists already (and is not this {kind[:-1]}'s)")
+      overrides[target] = text
+      Config(cfg.path, overrides)  # (raises if the configuration would not be valid)
+      self.write_config(overrides, f"shipyard: {'add' if create else 'edit'} {kind[:-1]} {new}"
+                        + (f" (was {name})" if not create and new != name else ""))
+      return {"name": new, "file": str(target)}
+
+  def delete_entity(self, kind, name) -> dict:
+    if kind not in ("machines", "codes"):
+      raise NotFound(kind)
+    with self.lock:
+      cfg = self.config()
+      if (kind, name) not in cfg.origin:
+        raise NotFound(f"{kind[:-1]} {name}")
+      refs = self.references(cfg, kind, name)
+      if refs:
+        raise ValueError(f"{name} is named in {', '.join(refs)}: change those first")
+      f, rest = self.without(cfg, kind, name)
+      Config(cfg.path, {f: rest})
+      self.write_config({f: rest}, f"shipyard: remove {kind[:-1]} {name}")
+      return {"file": str(f)}
+
+  def write_config(self, files: dict, message: str):
+    for f, text in files.items():
+      f = Path(f)
+      if text is None:
+        f.unlink(missing_ok=True)
+        continue
+      f.parent.mkdir(parents=True, exist_ok=True)
+      tmp = f.with_name(f".{f.name}.tmp")
+      tmp.write_text(text)
+      tmp.replace(f)
+    self.commit_note = None
+    top = self.config_git() if self.setting("commit_config") == "1" else None
+    if top:
+      try:
+        paths = [str(Path(f).resolve().relative_to(top)) for f in files]
+        git("add", "-A", "--", *paths, cwd=top)
+        if git("diff", "--cached", "--name-only", "--", *paths, cwd=top):
+          git("commit", "-q", "-m", message, "--", *paths, cwd=top)
+      except Exception as e:
+        self.commit_note = f"Saved, but committing failed: {e}"
+    self._config = None
+    self.snapshots.clear()
+    self.changed()
+
+  def set_commit(self, on: bool):
+    if on and self.config_git() is None:
+      raise ValueError(f"{self.config_path.parent} is not in a git repository (git init it first)")
+    self.set_setting("commit_config", "1" if on else "0")
+
+  def test_machine(self, name) -> str:
+    """Whether shipyard can work there: ssh, the root, git, and the environment (with its wrapper)."""
+    cfg = self.config()
+    m = self.machine(name)
+    root = m.resolve_root()
+    self.set_setting(f"root:{m.name}:{m.root_expr}", root)
+    mc = cfg.machines[name]
+    values = {**{k: text_of(v) for k, v in mc.get("vars", {}).items()}, "root": root, "machine": name}
+    env = PLACEHOLDER.sub(lambda x: values.get(x[1], x[0]), "\n".join(as_lines(mc.get("env"))))
+    wrapper = text_of(mc.get("wrapper", ""))
+    out = m.sh(f'''echo "root: {root}"
+echo "git: $(git --version 2>&1)"
+d=$(mktemp -d)
+cat > "$d/env.sh" <<'{EOF}'
+{env}
+{EOF}
+cat > "$d/fp.sh" <<'{EOF}'
+source "$1" > /dev/null 2>&1 || echo "env: loading failed (exit code $?)"
+{FINGERPRINT}{EOF}
+{wrapper} bash -l "$d/fp.sh" "$d/env.sh" 2>&1 < /dev/null | grep -v '^env '
+rm -rf "$d"
+''', timeout=180)
+    return out.decode("utf-8", "replace").strip()
 
   def machine(self, name) -> Machine:
     cfg = self.config()
@@ -957,6 +1412,28 @@ class Handler(BaseHandler):
   def post_check(self, arg):
     self.send_json(self.hub.check(arg["code"], arg["machine"], arg.get("variant", "default")))
 
+  def get_config(self, arg):
+    self.send_json(self.hub.config_view())
+
+  def post_config_create(self, arg, kind):
+    r = self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"), create=True)
+    self.send_json(dict(r, note=self.hub.commit_note))
+
+  def post_config_save(self, arg, kind, name):
+    r = self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"))
+    self.send_json(dict(r, note=self.hub.commit_note))
+
+  def post_config_delete(self, arg, kind, name):
+    r = self.hub.delete_entity(kind, name)
+    self.send_json(dict(r, note=self.hub.commit_note))
+
+  def post_config_commit(self, arg):
+    self.hub.set_commit(bool(arg.get("on")))
+    self.send_json({})
+
+  def post_machine_test(self, arg, name):
+    self.send_json({"output": self.hub.test_machine(name)})
+
   def post_connection(self, arg, name, action):
     self.send_json({"output": self.hub.connection(name, action)})
 
@@ -972,6 +1449,12 @@ Handler.ROUTES = [
   ("POST", r"/api/build/(\d+)/cancel", Handler.post_cancel),
   ("POST", r"/api/check", Handler.post_check),
   ("POST", r"/api/machine/([^/]+)/(connect|disconnect|reconnect)", Handler.post_connection),
+  ("POST", r"/api/machine/([^/]+)/test", Handler.post_machine_test),
+  ("GET", r"/api/config", Handler.get_config),
+  ("POST", r"/api/config/commit", Handler.post_config_commit),
+  ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
+  ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),
+  ("POST", r"/api/config/(machines|codes)/([\w-]+)/delete", Handler.post_config_delete),
 ]
 
 
@@ -995,6 +1478,9 @@ def ago(t) -> str:
 
 def cmd_status(y: Yard, args):
   mx = y.matrix()
+  if not mx["machines"] or not mx["rows"]:
+    print(f"Nothing configured yet ({y.config_path}): add machines and codes on the page (shipyard.py serve), "
+          f"or start from {HUB_DIR / 'shipyard.example.toml'}")
   for row in mx["rows"]:
     name = row["code"] + ("" if row["variant"] == "default" else f":{row['variant']}")
     local = next(iter(row["cells"].values()), {}).get("local", {}) if row["cells"] else {}

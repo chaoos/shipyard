@@ -1,5 +1,10 @@
 # Shipyard configuration: copy to ~/.config/shipyard/shipyard.toml (or point -c / $SHIPYARD_CONFIG
-# at it), ideally in a git repository of its own. It is read again whenever it changes.
+# at it), ideally in a git repository of its own. It is read again whenever it changes. Or start
+# empty and add machines and codes on the page (shipyard.py serve, Configuration).
+#
+# Every file in machines/ and codes/ next to it is read too: the page keeps each machine and code
+# in a file of its own there (machines/daint.toml: [machines.daint]), and moves one out of this
+# file the first time you save it there.
 #
 # Settings come in layers, least specific first:
 #   [machines.M]                  how to enter M's environment, where things go there
@@ -12,7 +17,8 @@
 # Placeholders in env, build, wrapper and vars: {src} (the checkout), {build} (the build directory,
 # kept between builds), {prefix} (where to install), {root}, {jobs}, {machine}, {code}, {variant},
 # every var, and of each code C needs {C.prefix}, {C.src}, {C.build}, {C.variant}. ${VAR} is a
-# shell variable, as usual. A list is joined with spaces, true/false become ON/OFF.
+# shell variable, as usual. A list is joined with spaces, true/false become ON/OFF. Write shell lines
+# as '''literal''' strings: in """basic""" ones, TOML joins a line ending in \ with the next.
 #
 # On machine M everything lives under its root:
 #   repos/C.git          bare repository the code is pushed into
@@ -21,7 +27,7 @@
 #   install/C/V/         {prefix}
 #   jobs/ID/             the build job: log, env.sh, build.sh, fingerprint
 
-# include = ["codes/*.toml"]     # more files, relative to this one
+# include = ["more/*.toml"]      # more files, relative to this one
 
 [machines.local]
 root = "~/shipyard"
@@ -31,9 +37,9 @@ vars = { gpu_arch = "sm_86" }
 [machines.gpu7]
 host = "gpu7"                    # ssh host (as in ~/.ssh/config); no host: this machine
 root = "/scratch/roman/shipyard"
-env = """
+env = '''
 module load gcc/12 openmpi/4.1 cuda/12.4
-"""
+'''
 vars = { gpu_arch = "sm_80" }
 
 [machines.daint]
@@ -58,12 +64,12 @@ vars = { gpu_arch = "gfx942" }
 path = "~/projects/quda"         # the local clone: what is checked out there is built, with uncommitted changes
 description = "QUDA (cmake)"
 vars = { target = "CUDA", build_type = "RELEASE", extra = "" }
-build = """
+build = '''
 cmake -S {src} -B {build} -G Ninja -DCMAKE_INSTALL_PREFIX={prefix} \
   -DQUDA_TARGET_TYPE={target} -DQUDA_GPU_ARCH={gpu_arch} -DCMAKE_BUILD_TYPE={build_type} \
   -DQUDA_MPI=ON -DQUDA_DIRAC_DEFAULT_OFF=ON -DQUDA_DIRAC_WILSON=ON -DQUDA_DIRAC_CLOVER=ON {extra}
 cmake --build {build} -j {jobs} --target install
-"""
+'''
 machines = ["local", "gpu7", "daint", "mi300"]   # where it is built (default: everywhere)
 
 [codes.quda.on.mi300]
