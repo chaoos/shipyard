@@ -2151,7 +2151,8 @@ def cmd_status(y: Yard, args):
       if bt.get("unused"):
         why += f" [build_type {bt['set']} is set, but no command uses it]"
       if bt.get("built") or bt.get("next"):
-        what += f" [{bt['built'] or '-'}" + (f" -> {bt['next'] or '-'}" if bt.get("next") != bt.get("built") and ok else "") + "]"
+        what += (f" [{bt['built'] or '-'}" + (f" -> {bt['next'] or '-'}" if bt.get("next") != bt.get("built") else "") + "]"
+                 if ok else f" [{bt['next']}]")
       p = next((a["progress"] for a in c["active"] if a.get("progress")), None)
       if p:
         why += " [" + ("configuring" if p.get("phase") == "configure" else "building" if "pct" not in p else
