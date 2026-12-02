@@ -139,6 +139,9 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 .segs a.on .meta { color: inherit; opacity: .8; }
 .segs a.empty:not(.on) { color: var(--muted); }
 .segs .live { color: var(--run); font-size: 10px; }
+.segs.loading a { pointer-events: none; opacity: .5; }
+pre.loadlog { color: var(--muted); }
+.pulse { animation: skel .8s ease-in-out infinite alternate; }
 .segs a.on .live { color: inherit; }
 .tabs .autoscroll { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
 .tabs a:hover { text-decoration: none; background: var(--code); }
@@ -240,14 +243,18 @@ let state = null, sel = null, tab = 'log', shownBuild = null, logOffset = 0, log
 const PANES = [['prep', 'Preparation'], ['configure', 'Configure'], ['build', 'Build'], ['install', 'Install'], ['test', 'Test']];
 const emptyLog = () => ({prep: '', configure: '', build: '', install: '', test: ''});
 let logHtml = emptyLog(), logPhase = 'prep', logPending = '', logPane = null, logNote = '', shownPane = null;
+// While a log is loading (the first read, from the machine for a running build, and a long log in chunks),
+// the log area says so, and the parts show once it caught up: logLoading = {size} or null.
+let logLoading = {size: null};
 function resetLog() {
-  logOffset = 0; logHtml = emptyLog(); logPhase = 'prep'; logPending = ''; logPane = null; logNote = ''; ansiState = {};
+  logOffset = 0; logLoading = {size: null}; logHtml = emptyLog(); logPhase = 'prep'; logPending = ''; logPane = null; logNote = ''; ansiState = {};
   const pre = $('#logpre'); if (pre) pre.innerHTML = '';
 }
 const paneNow = () => logPane || logPhase;
 
 // progress of a running build (from its log: cmake [ 48%], ninja [12/400]; the server estimates the time left)
 function fmtLeft(s) { return s < 60 ? '<1m' : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m`; }
+function fmtBytes(n) { return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} kB`; }
 function fmtMem(kb) { return kb >= 1048576 * 0.95 ? `${(kb / 1048576).toFixed(1)} GB` : `${Math.round(kb / 1024)} MB`; }
 // memory of a running build's processes (with the machine's: free of total, red when little is left)
 function memText(p, long) {
@@ -479,7 +486,12 @@ function renderDetail() {
   const pane = paneNow();
   const keepScroll = $('#logpre') && tab === 'log' && shownPane === pane ? $('#logpre').scrollTop : null;
   let body = '';
-  if (tab === 'log') {
+  if (tab === 'log' && b && logLoading) {
+    const where = b.state === 'running' ? ` from ${esc(sel.machine)}` : '';
+    const prog = logLoading.size ? ` · ${fmtBytes(logOffset)} of ${fmtBytes(logLoading.size)}` : '';
+    body = `<div class="segs loading">${PANES.map(([, l]) => `<a class="empty">${l}</a>`).join('')}</div>
+      <pre class="log loadlog"><span class="pulse">Loading the log of ${b.kind === 'test' ? 'test run' : 'build'} ${b.id}${where}…${prog}</span></pre>`;
+  } else if (tab === 'log') {
     const label = (p, l) => {
       const note = p === 'configure' && !logHtml.configure.trim() ? (logNote || (b && b.configured === 'skipped' ? 'skipped' : '')) : '';
       const empty = !logHtml[p].trim() && !note;
@@ -649,7 +661,8 @@ async function pollLog() {
         added[logPhase] += fmtLog(line) + '\n';
       }
       for (const p in added) logHtml[p] += added[p];
-      if (paneNow() !== paneBefore || logPhase !== phaseBefore || logNote !== noteBefore) renderDetail();  // (other part, labels)
+      if (logLoading) { /* (shown when caught up) */ }
+      else if (paneNow() !== paneBefore || logPhase !== phaseBefore || logNote !== noteBefore) renderDetail();  // (other part, labels)
       else {
         const pre = $('#logpre');
         if (pre && added[paneNow()]) {  // (only new text moves it: a finished log stays where it is scrolled to)
@@ -658,6 +671,13 @@ async function pollLog() {
         }
       }
     } else if (id === shownBuild) logOffset = r.offset;
+    if (id === shownBuild) {  // (still behind: the next chunk at once; caught up: the parts show)
+      const behind = r.size != null && logOffset < r.size && r.text;
+      const was = logLoading;
+      logLoading = behind ? {size: r.size} : null;
+      if (was || logLoading) renderDetail();
+      if (behind) setTimeout(pollLog, 0);
+    }
   } catch (e) { /* the machine may be unreachable: try again later */ }
   logBusy = false;
 }
