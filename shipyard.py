@@ -61,6 +61,7 @@ MARK = "@@shipyard@@"
 POLL_SECONDS = 3
 SNAPSHOT_TTL = 5  # s a snapshot of a local clone counts as current
 KEEP_JOBS = 30  # job directories kept per machine
+LOG_CHUNK = int(os.environ.get("SHIPYARD_LOG_CHUNK", 4_000_000))  # bytes of a log per read
 ACTIVE = ("queued", "starting", "running")
 BAD = ("failed", "cancelled", "lost", "skipped")
 
@@ -2139,19 +2140,24 @@ fi
       raise ValueError(f"Build {build_id} is {b['state']}")
     self.wake.set()
 
-  def read_log(self, build_id, offset=0) -> tuple[str, int, str]:
-    """(log text from byte offset, the new offset, state). A running build is read on its machine."""
+  def read_log(self, build_id, offset=0) -> tuple[str, int, str, int]:
+    """(log text from byte offset, at most LOG_CHUNK bytes, the new offset, state, the size of the whole log).
+    A running build is read on its machine."""
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
     f = self.logs / f"{build_id}.log"
     if b["state"] == "running" and b["jobdir"]:
-      data = self.machine(b["machine"]).sh(f"tail -c +{int(offset) + 1} {shlex.quote(b['jobdir'])}/log 2>/dev/null | head -c 4000000; true",
-                                           timeout=60)
+      log_ = shlex.quote(b["jobdir"]) + "/log"
+      out = self.machine(b["machine"]).sh(f'echo "$(wc -c < {log_} 2>/dev/null || echo 0)"; '
+                                          f"tail -c +{int(offset) + 1} {log_} 2>/dev/null | head -c {LOG_CHUNK}; true", timeout=60)
+      head, _, data = out.partition(b"\n")
+      size = int(head) if head.strip().isdigit() else 0
     elif f.exists():
+      size = f.stat().st_size
       with open(f, "rb") as fh:
         fh.seek(int(offset))
-        data = fh.read()
+        data = fh.read(LOG_CHUNK)
     else:
-      data = b""
+      data, size = b"", 0
     if b["error"] and b["state"] in BAD and not f.exists() and offset == 0:
       data += f"[shipyard] {b['error']}\n".encode()
     cut = len(data)
@@ -2160,7 +2166,7 @@ fi
     if cut and data[cut - 1] >= 0xC0:
       cut -= 1
     cut = cut if cut else len(data)
-    return data[:cut].decode("utf-8", "replace"), int(offset) + cut, b["state"]
+    return data[:cut].decode("utf-8", "replace"), int(offset) + cut, b["state"], max(size, int(offset) + cut)
 
   def check(self, code, machine, variant) -> dict:
     """The environment on the machine now, compared with the fingerprint of the last build."""
@@ -2271,8 +2277,8 @@ class Handler(BaseHandler):
     self.send_json(self.hub.diagnostics(int(bid)) or {"items": [], "running": True})
 
   def get_log(self, arg, bid):
-    text, offset, state = self.hub.read_log(int(bid), int(arg.get("offset", 0)))
-    self.send_json({"text": text, "offset": offset, "state": state})
+    text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)))
+    self.send_json({"text": text, "offset": offset, "state": state, "size": size})
 
   def get_cell(self, arg):
     key = (arg["code"], arg["machine"], arg.get("variant", "default"))
@@ -2487,11 +2493,14 @@ def follow(y: Yard, ids: list[int], phase=None):
         time.sleep(1)
         continue
       try:
-        text, offset, state = y.read_log(bid, offset)
+        text, offset, state, size = y.read_log(bid, offset)
       except Exception as e:
-        text, state = f"[shipyard] reading the log failed: {e}\n", b["state"]
-      sys.stdout.write(only(text, final=state not in ACTIVE))
+        text, state, size = f"[shipyard] reading the log failed: {e}\n", b["state"], offset
+      behind = offset < size and bool(text)  # (more of the log than one read gives)
+      sys.stdout.write(only(text, final=state not in ACTIVE and not behind))
       sys.stdout.flush()
+      if behind:
+        continue
       if state not in ACTIVE:
         b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
         t = json.loads(b["tests"] or "null")
@@ -2579,7 +2588,12 @@ def cmd_log(y: Yard, args):
   if args.follow:
     start_engine(y)
     return 0 if follow(y, [bid], args.phase) else 1
-  text, _, state = y.read_log(bid)
+  text, offset, state, size = "", 0, None, 1
+  while offset < size:  # (in chunks)
+    chunk, offset, state, size = y.read_log(bid, offset)
+    text += chunk
+    if not chunk:
+      break
   sys.stdout.write(PhaseFilter(args.phase)(text, final=True))
   b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
   print(paint(f"--- build {bid}: {b['code']}@{b['machine']}:{b['variant']} {state}", state))
