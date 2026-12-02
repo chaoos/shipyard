@@ -65,6 +65,9 @@ button:hover { border-color: var(--muted); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 button.small { padding: 1px 7px; font-size: 12px; }
 button:disabled { opacity: .5; cursor: default; }
+/* a button whose action is under way: it pulses until its effect is seen (and takes no second click) */
+button.busy { animation: skel .6s ease-in-out infinite alternate; cursor: progress; }
+@keyframes skel { from { opacity: .4; } to { opacity: 1; } }
 .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; white-space: pre-wrap; }
 .banner.err { background: var(--err-bg); color: var(--err); }
 .banner.info { background: var(--info-bg); color: var(--info); }
@@ -319,7 +322,7 @@ function renderMatrix() {
       const issel = sel && key === `${sel.code}@${sel.machine}:${sel.variant}`;
       h += `<td class="cell${issel ? ' sel' : ''}" data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}">
         <div class="row">${badge(c.state)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
-          <span style="margin-left:auto"><button class="small" data-build title="Build (and what it needs, if stale)">Build</button></span></div>
+          <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a build of it is ' + esc(c.active[c.active.length - 1].state) : 'Build (and what it needs, if stale)'}" ${c.active.length || pend.has('build:' + key) ? 'disabled' : ''}>Build</button></span></div>
         ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
         ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
         ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
@@ -371,7 +374,8 @@ async function loadCell() {
   const same = cellData && $('#detail .detail') && JSON.stringify(next) === JSON.stringify({...cellData, full: undefined});
   if (cellData && cellData.full) next.full = cellData.full;
   cellData = next;
-  if (same) { if (tab === 'log') pollLog(); return; }  // (nothing of this cell changed: no redraw)
+  if (settle()) renderMatrix();
+  else if (same) { if (tab === 'log') pollLog(); return; }  // (nothing of this cell changed: no redraw)
   if (shownBuild === null || !cellData.builds.some(b => b.id === shownBuild)) {
     const b = cellData.builds[0];
     if (b && b.id !== shownBuild) { shownBuild = b.id; resetLog(); }
@@ -445,6 +449,10 @@ function renderDetail() {
   const d = cellData || {builds: []}, c = d.cell;
   const b = d.builds.find(x => x.id === shownBuild);
   const active = d.builds.filter(x => ACTIVE.includes(x.state));
+  // the build buttons: off while a build of it is queued or running; the one clicked pulses until its build shows
+  const ck = cellKey(sel), pb = pend.get('build:' + ck);
+  const bbtn = (name, cls, title, label) => `<button class="${cls}${pb && pb.btn === name ? ' busy' : ''}" data-do="${name}"
+    title="${active.length ? 'a build of it is ' + esc(active[active.length - 1].state) : title}" ${active.length || pb ? 'disabled' : ''}>${label}</button>`;
   const pane = paneNow();
   const keepScroll = $('#logpre') && tab === 'log' && shownPane === pane ? $('#logpre').scrollTop : null;
   let body = '';
@@ -487,12 +495,12 @@ function renderDetail() {
     <div class="row"><h3>${esc(sel.code)}@${esc(sel.machine)}${sel.variant !== 'default' ? ':' + esc(sel.variant) : ''}</h3>${c ? badge(c.state) : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
-        <button class="primary" data-do="build" title="Build it, and first what it needs if that is stale or was never built">Build</button>
-        <button data-do="build-nodeps" title="Build it against what is built already">Build alone</button>
-        ${(d.preview && d.preview.configure_sh) ? '<button data-do="reconfigure" title="Build it, running its configure step even if nothing changed">Reconfigure</button>' : ''}
-        <button data-do="clean" title="Remove the build directory (and untracked files in shipyard's checkout) first: a build from scratch">Clean build</button>
-        <button data-do="check" title="Compare the environment on the machine now with the one of the last build">Check environment</button>
-        ${active.length ? `<button data-do="cancel">Cancel ${active.length > 1 ? 'all' : ''}</button>` : ''}
+        ${bbtn('build', 'primary', 'Build it, and first what it needs if that is stale or was never built', 'Build')}
+        ${bbtn('build-nodeps', '', 'Build it against what is built already', 'Build alone')}
+        ${(d.preview && d.preview.configure_sh) ? bbtn('reconfigure', '', 'Build it, running its configure step even if nothing changed', 'Reconfigure') : ''}
+        ${bbtn('clean', '', "Remove the build directory (and untracked files in shipyard's checkout) first: a build from scratch", 'Clean build')}
+        <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) ? 'disabled' : ''} title="Compare the environment on the machine now with the one of the last build">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
+        ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
         <button data-do="close">✕</button></span></div>
     ${c && c.local && !c.local.error ? `<div class="meta">local clone: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
     ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${warnChip(b, true) ? ' · ' + warnChip(b, true) : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
@@ -621,12 +629,41 @@ async function pollLog() {
 }
 
 // --- actions ------------------------------------------------------------------------------------------
-async function build(specs, deps = true, reconfigure = false, clean = false) {
+// Actions under way: the button that started one pulses and takes no second click, and the buttons it
+// would collide with are off, until its effect is seen: a build until it shows up (queued or later), a
+// cancel until the build is no longer active, everything else until the server answered.
+// Keys: build:<cell>, cancel:<cell>, check:<cell>, bt:<cell>, with <cell> = code@machine:variant.
+const pend = new Map();
+const cellKey = c => `${c.code}@${c.machine}:${c.variant || 'default'}`;
+function buildStates() {
+  const m = new Map();
+  for (const b of (state && state.builds) || []) m.set(b.id, b.state);
+  for (const b of (cellData && cellData.builds) || []) m.set(b.id, b.state);
+  return m;
+}
+function settle() {  // whether an action's effect showed (its buttons change)
+  const st = buildStates();
+  let changed = false;
+  for (const [k, p] of pend) {
+    if ((p.kind === 'build' && p.ids && p.ids.every(i => st.has(i))) ||
+        (p.kind === 'cancel' && p.ids.every(i => !ACTIVE.includes(st.get(i))))) { pend.delete(k); changed = true; }
+  }
+  return changed;
+}
+function rerender() { if (view === 'builds' && state) renderMatrix(); if (sel) renderDetail(); }
+function pulse(el, on) { if (el) { el.classList.toggle('busy', on); el.disabled = on; } }
+
+async function build(specs, deps = true, reconfigure = false, clean = false, btn = 'build') {
+  const keys = specs.map(s => 'build:' + cellKey(s));
+  for (const k of keys) pend.set(k, {kind: 'build', btn, ids: null});
+  rerender();
   try {
     const r = await api('/api/build', {builds: specs, deps, reconfigure, clean});
+    keys.forEach((k, i) => r.ids[i] ? pend.set(k, {kind: 'build', btn, ids: [r.ids[i]]}) : pend.delete(k));  // (ids: one per spec)
     toast(`Queued: build ${r.ids.filter(x => x).join(', ') || '(nothing to do)'}`);
-    await refresh(); if (sel) { shownBuild = null; await loadCell(); }
-  } catch (e) { toast(e.message, 6000); }
+  } catch (e) { keys.forEach(k => pend.delete(k)); toast(e.message, 6000); }
+  await refresh(); if (sel) { shownBuild = null; await loadCell(); }
+  settle(); rerender();
 }
 
 document.addEventListener('click', async ev => {
@@ -634,7 +671,7 @@ document.addEventListener('click', async ev => {
   if (t.closest('[data-build]')) {
     const td = t.closest('td.cell');
     ev.stopPropagation();
-    return build([{code: td.dataset.code, machine: td.dataset.machine, variant: td.dataset.variant}]);
+    return build([{code: td.dataset.code, machine: td.dataset.machine, variant: td.dataset.variant}], true, false, false, 'cell');
   }
   const cell = t.closest('td.cell, .recent tr[data-id]');
   if (cell) {
@@ -657,36 +694,41 @@ document.addEventListener('click', async ev => {
   if (act && sel) {
     const what = act.dataset.do;
     if (what === 'close') { sel = null; cellData = null; setHash(); renderDetail(); return renderMatrix(); }
-    if (what === 'build' || what === 'build-nodeps') return build([sel], what === 'build');
-    if (what === 'reconfigure') return build([sel], true, true);
+    if (what === 'build' || what === 'build-nodeps') return build([sel], what === 'build', false, false, what);
+    if (what === 'reconfigure') return build([sel], true, true, false, what);
     if (what === 'set-bt') {
       const v = $('#bt-sel').value === '__custom' ? $('#bt-custom').value.trim() : $('#bt-sel').value;
+      pulse(act, true);
       try {
         const r = await api('/api/build_type', {...sel, value: v, scope: $('#bt-scope').value});
         toast((r.value ? `Build type ${r.value}` : 'Build type removed') + ` (${{code: 'all machines', machine: 'only on ' + sel.machine, variant: 'variant ' + sel.variant}[r.scope]}): the next build configures with it.`
           + (r.kept_comments ? '' : ' (The code\'s TOML was written anew.)') + (r.note ? ' ' + r.note : ''), 6000);
         btFor = null; await refresh(); await loadCell();
-      } catch (e) { toast(e.message, 8000); }
+      } catch (e) { toast(e.message, 8000); pulse(act, false); }
       return;
     }
     if (what === 'clean') {
       if (!confirm(`Clean build of ${sel.code}@${sel.machine}: remove its build directory (and untracked files in shipyard's checkout) on ${sel.machine} first, then configure and build from scratch?`)) return;
-      return build([sel], true, false, true);
+      return build([sel], true, false, true, 'clean');
     }
     if (what === 'cancel') {
-      for (const b of cellData.builds.filter(x => ACTIVE.includes(x.state))) {
-        try { await api(`/api/build/${b.id}/cancel`, {}); } catch (e) { toast(e.message); }
+      const ids = cellData.builds.filter(x => ACTIVE.includes(x.state)).map(x => x.id), key = 'cancel:' + cellKey(sel);
+      pend.set(key, {kind: 'cancel', ids}); renderDetail();
+      for (const id of ids) {
+        try { await api(`/api/build/${id}/cancel`, {}); } catch (e) { toast(e.message); }
       }
-      return loadCell();
+      await refresh(); await loadCell();
+      return;
     }
     if (what === 'check') {
-      act.disabled = true; act.textContent = 'Checking…';
+      const key = 'check:' + cellKey(sel);
+      pend.set(key, {kind: 'call'}); renderDetail();
       try {
         const r = await api('/api/check', sel);
         toast((r.missing.length ? `Not set there: ${r.missing.join(', ')}. ` : r.requires_env.length ? 'The required variables are set. ' : '')
           + (r.build === null ? 'Never built: nothing to compare with' : r.diff.length ? `The environment changed since build ${r.build}` : `The environment is as for build ${r.build}`), 6000);
-        tab = 'fp'; await loadCell();
-      } catch (e) { toast(e.message, 6000); renderDetail(); }
+        pend.delete(key); tab = 'fp'; await loadCell(); renderDetail();
+      } catch (e) { pend.delete(key); toast(e.message, 6000); renderDetail(); }
       return;
     }
   }
@@ -695,15 +737,24 @@ document.addEventListener('click', async ev => {
   if (t.closest('[data-close]')) { popFor = null; $('#pop').innerHTML = ''; return; }
   const ca = t.closest('#pop [data-act]');
   if (ca) {
-    ca.disabled = true;
+    if (ca.classList.contains('busy')) return;
+    pulse(ca, true);
     try { const r = await api(`/api/machine/${encodeURIComponent(popFor)}/${ca.dataset.act}`, {}); toast(r.output, 6000); }
     catch (e) { toast(e.message, 8000); }
+    pulse(ca, false);
     return refresh();
   }
 });
 
-$('#build-stale').onclick = () => build(state.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale')
-  .map(c => ({code: c.code, machine: c.machine, variant: c.variant})));
+$('#build-stale').onclick = async () => {
+  const b = $('#build-stale');
+  if (b.classList.contains('busy')) return;
+  pulse(b, true);
+  try {
+    await build(state.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale')
+      .map(c => ({code: c.code, machine: c.machine, variant: c.variant})), true, false, false, 'stale');
+  } finally { b.classList.remove('busy'); renderMatrix(); }
+};
 
 function setHash() {
   if (view !== 'builds') return;
@@ -949,7 +1000,7 @@ document.addEventListener('click', ev => {
   const ct = t.closest('[data-ctab]');
   if (ct) { if (ct.dataset.ctab !== cfgTab && leaveCfg()) { cfgTab = ct.dataset.ctab; renderCfgEditor(); } return; }
   const c = t.closest('[data-cfg]');
-  if (c) { c.disabled = true; cfgAction(c.dataset.cfg).finally(() => { c.disabled = false; }); return; }
+  if (c) { if (c.classList.contains('busy')) return; pulse(c, true); cfgAction(c.dataset.cfg).finally(() => pulse(c, false)); return; }
   const add = t.closest('[data-cfg-add]');
   if (add) {
     cfgDirty = true;
@@ -982,8 +1033,10 @@ async function refresh() {
     return;
   }
   renderConns();
+  const settled = settle();
   if (view !== 'builds') return;
   renderMatrix(); renderRecent();
+  if (settled && sel && cellData) renderDetail();
   if (sel && (state.version !== lastVersion || !cellData)) await loadCell();
   else if (sel && tab === 'log') pollLog();
   lastVersion = state.version;
