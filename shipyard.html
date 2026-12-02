@@ -90,6 +90,7 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .tabs { display: flex; gap: 4px; margin: 12px 0 8px; flex-wrap: wrap; }
 .tabs a { padding: 4px 10px; border-radius: 6px; color: var(--fg); }
 .tabs a.on { background: var(--code); font-weight: 600; }
+.tabs .autoscroll { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
 .tabs a:hover { text-decoration: none; background: var(--code); }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
@@ -168,6 +169,15 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const cls = s => 's-' + String(s).replace(/ /g, '-');
 const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
 const ACTIVE = ['queued', 'starting', 'running'];
+let autoScroll = true;
+try { autoScroll = localStorage.getItem('shipyard.autoscroll') !== '0'; } catch { }
+document.addEventListener('change', ev => {
+  if (ev.target.id !== 'autoscroll') return;
+  autoScroll = ev.target.checked;
+  try { localStorage.setItem('shipyard.autoscroll', autoScroll ? '1' : '0'); } catch { }
+  const pre = $('#logpre');
+  if (pre && autoScroll) pre.scrollTop = pre.scrollHeight;
+});
 let state = null, sel = null, tab = 'log', shownBuild = null, logOffset = 0, logBusy = false, cellData = null, popFor = null;
 
 function ago(t) {
@@ -277,6 +287,7 @@ function renderDetail() {
   const b = d.builds.find(x => x.id === shownBuild);
   const active = d.builds.filter(x => ACTIVE.includes(x.state));
   const keepLog = $('#logpre') && tab === 'log' ? $('#logpre').innerHTML : '';
+  const keepScroll = $('#logpre') && tab === 'log' ? $('#logpre').scrollTop : null;
   let body = '';
   if (tab === 'log') body = b ? `<pre class="log" id="logpre">${keepLog}</pre>` : '<p class="meta">Never built.</p>';
   else if (tab === 'env' || tab === 'build') {
@@ -312,11 +323,14 @@ function renderDetail() {
     ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
     <div class="cols"><div>
-      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['build', 'build.sh'], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}</div>
+      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['build', 'build.sh'], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
+        ${tab === 'log' && b ? `<label class="autoscroll" title="Keep the newest lines in view; off: scroll freely"><input type="checkbox" id="autoscroll" ${autoScroll ? 'checked' : ''}>autoscroll</label>` : ''}</div>
       ${body}</div>
       <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
         <b>${x.id}</b>${badge(x.state)}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
     </div></div>`;
+  const pre = $('#logpre');
+  if (pre) pre.scrollTop = autoScroll ? pre.scrollHeight : keepScroll ?? 0;
   if (tab === 'log' && b) pollLog();
 }
 
@@ -334,9 +348,9 @@ async function pollLog() {
   try {
     const r = await api(`/api/build/${id}/log?offset=${logOffset}`);
     if (id === shownBuild && $('#logpre')) {
-      const pre = $('#logpre'), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+      const pre = $('#logpre');
       if (r.text) { pre.insertAdjacentHTML('beforeend', fmtLog(r.text)); logOffset = r.offset; }
-      if (atEnd) pre.scrollTop = pre.scrollHeight;
+      if (autoScroll) pre.scrollTop = pre.scrollHeight;
     }
   } catch (e) { /* the machine may be unreachable: try again later */ }
   logBusy = false;
