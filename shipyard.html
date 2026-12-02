@@ -101,6 +101,9 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 @keyframes pbusy { from { margin-left: 0; } to { margin-left: 70%; } }
 .prog { margin: 10px 0 2px; }
 .mem { font-variant-numeric: tabular-nums; }
+th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: var(--run-bg); color: var(--run); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.layers .ly { display: inline-block; padding: 0 6px; margin-right: 3px; border-radius: 4px; background: var(--code); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
+.layers .ly.by { background: var(--run-bg); color: var(--run); }
 .bt { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: var(--info-bg); color: var(--info); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .bt.change { background: var(--warn-bg); color: var(--warn); }
 .wn { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: var(--warn-bg); color: var(--warn); white-space: nowrap; }
@@ -185,6 +188,10 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .editor > .meta code { overflow-wrap: anywhere; }
 .err-inline { color: var(--err); white-space: pre-wrap; margin-top: 10px; }
 textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
+.lf { display: contents; }
+.lf.off { display: none; }
+.lfadd { grid-column: 1 / -1; display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 12.5px; }
+.lfadd a[hidden] { display: none; }
 .fields .verr { color: var(--err); font-size: 12px; margin-top: 3px; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; max-width: calc(100vw - 32px); white-space: pre-wrap; z-index: 20; }
 </style>
@@ -307,7 +314,8 @@ function renderMatrix() {
   $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
   $('#banner').innerHTML = s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '';
   const ms = s.machines;
-  let h = `<tr><th>code</th>${ms.map(m => `<th title="${esc(m.description)}">${esc(m.name)}<br><span class="host">${esc(m.host || 'this machine')}</span></th>`).join('')}</tr>`;
+  let h = `<tr><th>code</th>${ms.map(m => `<th title="${esc(m.description)}">${esc(m.name)}<br><span class="host">${esc(m.host || 'this machine')}</span>
+    ${Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="machines.${esc(m.name)}.vars.${esc(k)}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('')}</th>`).join('')}</tr>`;
   for (const row of s.rows) {
     const any = Object.values(row.cells)[0];
     const loc = any ? any.local : null;
@@ -505,6 +513,7 @@ function renderDetail() {
     ${c && c.local && !c.local.error ? `<div class="meta">local clone: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
     ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${warnChip(b, true) ? ' · ' + warnChip(b, true) : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
+    ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
     ${btRow(c)}
     ${b && b.state === 'running' && b.progress ? `<div class="prog">${progBar(b.progress)}<div class="row"><b style="color:var(--run);font-size:13px">${esc(progText(b.progress))}</b>
       <span class="step" style="flex:1;min-width:0">${esc(b.progress.step || '')}</span></div>
@@ -578,6 +587,7 @@ function btRow(c) {
     <input type="text" id="bt-custom" placeholder="e.g. Coverage" value="${custom ? esc(cur) : ''}" ${custom ? '' : 'hidden'} spellcheck="false">
     <select id="bt-scope" title="where it is set">
       <option value="code" ${btInfo.scope === 'code' ? 'selected' : ''}>for all machines</option>
+      ${(btInfo.by || []).map(o => `<option value="${esc(o.scope)}" ${btInfo.scope === o.scope ? 'selected' : ''}>for ${esc(o.label)}</option>`).join('')}
       <option value="machine" ${btInfo.scope === 'machine' ? 'selected' : ''}>only on ${esc(sel.machine)}</option>
       ${btInfo.variants ? `<option value="variant" ${btInfo.scope === 'variant' ? 'selected' : ''}>for the variant ${esc(sel.variant)}</option>` : ''}</select>
     <button class="small" data-do="set-bt">Set</button>
@@ -701,7 +711,7 @@ document.addEventListener('click', async ev => {
       pulse(act, true);
       try {
         const r = await api('/api/build_type', {...sel, value: v, scope: $('#bt-scope').value});
-        toast((r.value ? `Build type ${r.value}` : 'Build type removed') + ` (${{code: 'all machines', machine: 'only on ' + sel.machine, variant: 'variant ' + sel.variant}[r.scope]}): the next build configures with it.`
+        toast((r.value ? `Build type ${r.value}` : 'Build type removed') + ` (${({code: 'all machines', machine: 'only on ' + sel.machine, variant: 'variant ' + sel.variant}[r.scope] || r.scope.replace(/^by:(\w+):/, 'for $1 = '))}): the next build configures with it.`
           + (r.kept_comments ? '' : ' (The code\'s TOML was written anew.)') + (r.note ? ' ' + r.note : ''), 6000);
         btFor = null; await refresh(); await loadCell();
       } catch (e) { toast(e.message, 8000); pulse(act, false); }
@@ -818,7 +828,30 @@ function fld(label, key, value, o = {}) {
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
 }
 
+// In the tables of a machine, a property or a variant only the settings they have are shown, with links to
+// add the others (a table usually changes one or two things).
+const LAYER_FIELDS = [['env', 'env'], ['configure', 'configure'], ['build', 'build'], ['wrapper', 'wrapper'], ['vars', 'vars'],
+                      ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
 function layerFields(l, inherit) {
+  const all = layerFieldsAll(l, inherit);
+  if (!inherit) return all;
+  const wrap = document.createElement('div');
+  wrap.innerHTML = all;
+  const out = [], kids = [...wrap.children];
+  for (let i = 0; i < kids.length; i += 2) {  // (label, field)
+    const key = kids[i + 1].querySelector('[data-f]').dataset.f, has = String(l[key] || '').trim() !== '';
+    out.push(`<div class="lf${has ? '' : ' off'}" data-lf="${key}">${kids[i].outerHTML}${kids[i + 1].outerHTML}</div>`);
+  }
+  return out.join('') + `<div class="lfadd">${LAYER_FIELDS.map(([k, n]) => `<a data-lfadd="${k}" ${String(l[k] || '').trim() ? 'hidden' : ''}>+ ${n}</a>`).join('')}</div>`;
+}
+document.addEventListener('click', ev => {
+  const a = ev.target.closest('[data-lfadd]');
+  if (!a) return;
+  const sub = a.closest('.fields'), f = sub.querySelector(`.lf[data-lf="${a.dataset.lfadd}"]`);
+  f.classList.remove('off'); a.hidden = true;
+  const input = f.querySelector('[data-f]'); if (input) input.focus();
+});
+function layerFieldsAll(l, inherit) {
   const over = inherit ? ' (empty: as for the code)' : '';
   return fld('env', 'env', l.env, {area: true, ph: 'module load …', hint: 'shell lines that set up the environment' + (inherit ? ', added to those of the code' : '')})
     + fld('configure', 'configure', l.configure, {area: true, ph: inherit ? '' : 'cmake -S {src} -B {build} -DCMAKE_INSTALL_PREFIX={prefix}',
@@ -841,6 +874,47 @@ const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>
 const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key value="${esc(v)}" style="width:180px" placeholder="debug">
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${layerFields(l, true)}</div></div>`;
+// "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
+// default: for the others). The machines' vars from their forms (name = value lines), for suggestions.
+function machineVars(m) {
+  const out = {};
+  for (const line of ((cfgData.machines[m] || {}).form || {}).vars?.split('\n') || []) {
+    const mm = line.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.*?)\s*$/);
+    if (mm) out[mm[1]] = mm[2].replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
+  }
+  return out;
+}
+function byMatches(v, val) {  // the machines a by table is for
+  const ms = Object.keys(cfgData.machines);
+  if (val === 'default') {
+    const own = new Set([...document.querySelectorAll('#cfg-by .sub')].filter(b => b.querySelector('[data-key]').value.trim() === v)
+      .map(b => b.querySelector('[data-key2]').value.trim()));
+    return ms.filter(m => !own.has(machineVars(m)[v]));
+  }
+  return ms.filter(m => machineVars(m)[v] === val);
+}
+function byMatchText(v, val) {
+  if (!v || !val) return '';
+  const ms = byMatches(v, val);
+  return ms.length ? `for ${ms.map(esc).join(', ')}` : `<span class="cellerr">no machine has ${esc(v)} = ${esc(val)}</span>`;
+}
+function byDatalists() {
+  const vars = {}, ms = Object.keys(cfgData.machines);
+  for (const m of ms) for (const [k, v] of Object.entries(machineVars(m))) (vars[k] = vars[k] || new Set()).add(v);
+  return `<datalist id="dl-mvars">${Object.keys(vars).map(k => `<option value="${esc(k)}">`).join('')}</datalist>
+    <datalist id="dl-mvals">${[...new Set(Object.values(vars).flatMap(x => [...x]))].map(v => `<option value="${esc(v)}">`).join('')}<option value="default"></datalist>`;
+}
+const byBlock = (v, val, l) => `<div class="sub" data-layer="by"><div class="row"><b>by</b>
+  <input type="text" data-key value="${esc(v)}" placeholder="gpu" list="dl-mvars" style="width:140px" title="a var of the machines">
+  <b>=</b><input type="text" data-key2 value="${esc(val)}" placeholder="nvidia" list="dl-mvals" style="width:160px" title="its value (default: for the machines without a table of their own)">
+  <span class="meta bymatch">${byMatchText(v, val)}</span>
+  <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
+  <div class="fields">${layerFields(l, true)}</div></div>`;
+document.addEventListener('input', ev => {
+  if (ev.target.closest('#cfg-by') && (ev.target.matches('[data-key]') || ev.target.matches('[data-key2]')))
+    for (const b of document.querySelectorAll('#cfg-by .sub'))
+      b.querySelector('.bymatch').innerHTML = byMatchText(b.querySelector('[data-key]').value.trim(), b.querySelector('[data-key2]').value.trim());
+});
 const EMPTY_LAYER = {env: '', configure: '', build: '', requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 
 function renderCfgEditor() {
@@ -885,7 +959,11 @@ function renderCfgEditor() {
     </div>
     <p class="help">Placeholders: <code>{src}</code> <code>{build}</code> <code>{prefix}</code> <code>{jobs}</code> <code>{root}</code> <code>{machine}</code> <code>{code}</code> <code>{variant}</code>,
       every var (of the machine and the code), and <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of the codes it needs. <code>\${VAR}</code> stays a shell variable.</p>
-    <div class="subhead">On a machine <span class="help">settings for one machine only</span>
+    <div class="subhead">By machine property <span class="help">settings for the machines whose var has a value, e.g. gpu = nvidia (set the vars on the machines; default: the other machines)</span>
+      <button class="small" data-cfg-add="by">+ Add</button></div>
+    ${byDatalists()}
+    <div id="cfg-by">${Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => byBlock(v, val, l))).join('')}</div>
+    <div class="subhead">On a machine <span class="help">settings for one machine only (after those by property)</span>
       <select id="cfg-add-on">${Object.keys(cfgData.machines).map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button></div>
     <div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>
     <div class="subhead">Variants <span class="help">other builds of the same code (e.g. debug), as rows of their own</span><button class="small" data-cfg-add="variants">+ Add</button></div>
@@ -948,8 +1026,15 @@ function gatherForm() {
   const ed = $('#cfg-editor .editor');
   const f = gatherLayer(ed);
   if (cfgSel.kind === 'codes') {
-    f.on = {}; f.variants = {};
-    for (const b of ed.querySelectorAll('.sub[data-layer]')) {
+    f.on = {}; f.variants = {}; f.by = {};
+    for (const b of ed.querySelectorAll('.sub[data-layer=by]')) {
+      const v = b.querySelector('[data-key]').value.trim(), val = b.querySelector('[data-key2]').value.trim();
+      if (!v || !val) throw new Error('Each "by" table needs a var and a value (or default)');
+      f.by[v] = f.by[v] || {};
+      if (f.by[v][val]) throw new Error(`by ${v} = ${val} twice`);
+      f.by[v][val] = gatherLayer(b);
+    }
+    for (const b of ed.querySelectorAll('.sub[data-layer=on], .sub[data-layer=variants]')) {
       const k = b.querySelector('[data-key]').value.trim(), l = gatherLayer(b);
       if (!k) throw new Error(b.dataset.layer === 'on' ? 'Choose the machine of each "on" block' : 'Every variant needs a name');
       if (f[b.dataset.layer][k]) throw new Error(`${k} twice in ${b.dataset.layer === 'on' ? '"on a machine"' : 'variants'}`);
@@ -1004,7 +1089,10 @@ document.addEventListener('click', ev => {
   const add = t.closest('[data-cfg-add]');
   if (add) {
     cfgDirty = true;
-    if (add.dataset.cfgAdd === 'on') $('#cfg-on').insertAdjacentHTML('beforeend', onBlock($('#cfg-add-on').value, EMPTY_LAYER));
+    if (add.dataset.cfgAdd === 'by') {
+      const last = [...document.querySelectorAll('#cfg-by .sub [data-key]')].pop();
+      $('#cfg-by').insertAdjacentHTML('beforeend', byBlock(last ? last.value : '', '', EMPTY_LAYER));
+    } else if (add.dataset.cfgAdd === 'on') $('#cfg-on').insertAdjacentHTML('beforeend', onBlock($('#cfg-add-on').value, EMPTY_LAYER));
     else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
     validateCfg();
     return;
