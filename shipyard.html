@@ -823,7 +823,8 @@ const machineChecks = (key, chosen) => `<div class="checks" data-f="${key}" data
 
 function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
-  const input = o.area ? `<textarea data-f="${key}" class="${o.area === 'big' ? 'big' : ''}" spellcheck="false"${ph}>${esc(value)}</textarea>`
+  const rows = Math.min(24, String(value || '').split('\n').length + 1);  // (as high as its content, a list over lines too)
+  const input = o.area ? `<textarea data-f="${key}" class="${o.area === 'big' ? 'big' : ''}" rows="${rows}" spellcheck="false"${ph}>${esc(value)}</textarea>`
     : o.html ? o.html : `<input type="text" data-f="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}>`;
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
 }
@@ -859,7 +860,7 @@ function layerFieldsAll(l, inherit) {
     + fld('build', 'build', l.build, {area: 'big', ph: inherit ? '' : 'cmake --build {build} -j {jobs} --target install',
           hint: 'shell lines, run in {src} every time' + over})
     + fld('wrapper', 'wrapper', l.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix the build runs inside' + over})
-    + fld('vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: 'name = value, one per line: {name} in env, build and wrapper' + (inherit ? '; added to those of the code' : '')})
+    + fld('vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: 'name = value, one per line: {name} in env, build and wrapper; a list ["-DA=ON", "-DB=ON"] (also over several lines) becomes the elements separated by spaces' + (inherit ? '; added to those of the code' : '')})
     + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', hint: 'codes it is built against: {quda.prefix}, …' + over})
     + fld('build type', 'build_type', l.build_type, {mono: true, ph: inherit ? '' : 'Release',
           hint: 'CMAKE_BUILD_TYPE: {build_type}, and {cmake_build_type} = -DCMAKE_BUILD_TYPE=…' + (inherit ? ' (empty: as for the code)' : ' (empty: none)')
