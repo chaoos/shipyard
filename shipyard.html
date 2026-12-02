@@ -268,7 +268,12 @@ function renderPop() {
 // --- detail of a cell ---------------------------------------------------------------------------------
 async function loadCell() {
   if (!sel) return;
-  try { cellData = await api('/api/cell?' + q(sel)); } catch (e) { cellData = {error: e.message, builds: [], cell: null}; }
+  let next;
+  try { next = await api('/api/cell?' + q(sel)); } catch (e) { next = {error: e.message, builds: [], cell: null}; }
+  const same = cellData && $('#detail .detail') && JSON.stringify(next) === JSON.stringify({...cellData, full: undefined});
+  if (cellData && cellData.full) next.full = cellData.full;
+  cellData = next;
+  if (same) { if (tab === 'log') pollLog(); return; }  // (nothing of this cell changed: no redraw)
   if (shownBuild === null || !cellData.builds.some(b => b.id === shownBuild)) {
     const b = cellData.builds[0];
     if (b && b.id !== shownBuild) { shownBuild = b.id; logOffset = 0; $('#logpre') && ($('#logpre').innerHTML = ''); }
@@ -330,7 +335,7 @@ function renderDetail() {
         <b>${x.id}</b>${badge(x.state)}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
     </div></div>`;
   const pre = $('#logpre');
-  if (pre) pre.scrollTop = autoScroll ? pre.scrollHeight : keepScroll ?? 0;
+  if (pre && keepScroll !== null) pre.scrollTop = keepScroll;
   if (tab === 'log' && b) pollLog();
 }
 
@@ -349,8 +354,10 @@ async function pollLog() {
     const r = await api(`/api/build/${id}/log?offset=${logOffset}`);
     if (id === shownBuild && $('#logpre')) {
       const pre = $('#logpre');
-      if (r.text) { pre.insertAdjacentHTML('beforeend', fmtLog(r.text)); logOffset = r.offset; }
-      if (autoScroll) pre.scrollTop = pre.scrollHeight;
+      if (r.text) {  // (only new text moves it: a finished log stays where it is scrolled to)
+        pre.insertAdjacentHTML('beforeend', fmtLog(r.text)); logOffset = r.offset;
+        if (autoScroll) pre.scrollTop = pre.scrollHeight;
+      }
     }
   } catch (e) { /* the machine may be unreachable: try again later */ }
   logBusy = false;
