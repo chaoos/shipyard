@@ -97,6 +97,8 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .pbar.busy > div { width: 30% !important; animation: pbusy 1.4s ease-in-out infinite alternate; }
 @keyframes pbusy { from { margin-left: 0; } to { margin-left: 70%; } }
 .prog { margin: 10px 0 2px; }
+.mem { font-variant-numeric: tabular-nums; }
+.mem.low { color: var(--err); font-weight: 600; }
 .prog .pbar { height: 9px; }
 .prog .step { color: var(--muted); font-size: 12px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cellerr { color: var(--err); font-size: 12px; }
@@ -216,6 +218,15 @@ const paneNow = () => logPane || logPhase;
 
 // progress of a running build (from its log: cmake [ 48%], ninja [12/400]; the server estimates the time left)
 function fmtLeft(s) { return s < 60 ? '<1m' : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m`; }
+function fmtMem(kb) { return kb >= 1048576 * 0.95 ? `${(kb / 1048576).toFixed(1)} GB` : `${Math.round(kb / 1024)} MB`; }
+// memory of a running build's processes (with the machine's: free of total, red when little is left)
+function memText(p, long) {
+  const m = p && p.mem;
+  if (!m) return '';
+  const low = m.total && m.avail < 0.1 * m.total;
+  return `<span class="mem${low ? ' low' : ''}" title="resident memory of the build's ${m.procs} processes (peak ${fmtMem(m.peak)}); the machine: ${fmtMem(m.avail)} of ${fmtMem(m.total)} available">`
+    + `${fmtMem(m.rss)}` + (long ? ` in ${m.procs} processes · peak ${fmtMem(m.peak)} · machine: ${fmtMem(m.avail)} of ${fmtMem(m.total)} free` : '') + '</span>';
+}
 function progText(p) {
   if (!p) return '';
   if (p.phase === 'configure') return 'configuring';
@@ -272,7 +283,7 @@ function renderMatrix() {
       h += `<td class="cell${issel ? ' sel' : ''}" data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}">
         <div class="row">${badge(c.state)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
           <span style="margin-left:auto"><button class="small" data-build title="Build (and what it needs, if stale)">Build</button></span></div>
-        ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}</div>` : ''}
+        ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}</div>` : ''}
         ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">build ${ok.id} · ${ago(ok.finished)}</div>` : ''}
         ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
         ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">build ${c.last.id}: ${esc(c.last.error || c.last.state)}</div>` : ''}
@@ -292,7 +303,7 @@ function renderRecent() {
   $('#recent').innerHTML = '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
     state.builds.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
       <td>${b.id}</td><td>${badge(b.state)}</td><td>${esc(b.code)}@${esc(b.machine)}${b.variant !== 'default' ? ':' + esc(b.variant) : ''}</td>
-      <td class="mono">${shaText(b)}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}</td>
+      <td class="mono">${shaText(b)}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
       <td class="meta">${esc(b.error || '')}</td></tr>`).join('') || '<tr><td class="meta">No builds yet.</td></tr>';
 }
 
@@ -444,10 +455,11 @@ function renderDetail() {
         ${active.length ? `<button data-do="cancel">Cancel ${active.length > 1 ? 'all' : ''}</button>` : ''}
         <button data-do="close">✕</button></span></div>
     ${c && c.local && !c.local.error ? `<div class="meta">local clone: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
-    ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
+    ${b ? `<div class="meta">build ${b.id}: ${badge(b.state)} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
     ${b && b.state === 'running' && b.progress ? `<div class="prog">${progBar(b.progress)}<div class="row"><b style="color:var(--run);font-size:13px">${esc(progText(b.progress))}</b>
-      <span class="step" style="flex:1;min-width:0">${esc(b.progress.step || '')}</span></div></div>` : ''}
+      <span class="step" style="flex:1;min-width:0">${esc(b.progress.step || '')}</span></div>
+      ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
     ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
     <div class="cols"><div>
       <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
