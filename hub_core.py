@@ -64,6 +64,7 @@ def job_script(wrapper: str = "") -> str:
 if command -v python3 > /dev/null 2>&1; then exec 3> >(python3 -I -u ts.py >> log); ts=$!; else exec 3>> log; ts=; fi
 setsid {wrapper} bash -l cmd.sh >&3 2>&3 < /dev/null &
 job=$!
+echo "$job" > session  # (the command leads a session of its own: its processes, e.g. for their memory)
 n=0
 while kill -0 "$job" 2>/dev/null; do
   touch heartbeat

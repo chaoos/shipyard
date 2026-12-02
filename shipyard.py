@@ -89,8 +89,10 @@ COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none
            ("builds", "reconfigure", "INTEGER"),  # configure even if nothing changed
            ("builds", "clean", "INTEGER"),  # remove the build directory (and what the build left in the checkout) first
            ("builds", "configured", "TEXT"),  # ran, skipped (unchanged), or none
-           ("builds", "phase", "TEXT"),
-           ("builds", "progress", "TEXT")]  # JSON, while it runs: where it is (parse_progress), the time it needs still  # configure or build: where it was when it ended
+           ("builds", "phase", "TEXT"),  # configure or build: where it was when it ended
+           ("builds", "progress", "TEXT"),  # JSON, while it runs: where it is (parse_progress), the time it needs still
+           ("builds", "memory", "TEXT"),  # JSON, while it runs: memory of its processes and of the machine (memory_sh)
+           ("builds", "peak_mem", "INTEGER")]  # the most memory (kB) its processes used at once (as seen every few s)
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last
 
 FINGERPRINT = r"""
@@ -657,6 +659,7 @@ class Yard:
     self.snapshots: dict = {}  # code -> (time, snapshot or error)
     self.tails: dict[int, str] = {}  # running build -> its log as read last
     self.progress: dict[int, dict] = {}  # running build -> parse_progress of its log, with t0, p0, eta
+    self.memory: dict[int, dict] = {}  # running build -> memory of its processes and of the machine (track_memory)
     self.poll_errors: dict[str, str] = {}
     self.version = 0  # changes whenever something the page shows changed
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
@@ -1385,6 +1388,15 @@ fi
         log.exception("poller")
       time.sleep(POLL_SECONDS)
 
+  @staticmethod
+  def memory_sh(b) -> str:
+    """Shell on the machine: the resident memory (kB) and number of the build's processes (its session),
+    and the machine's total and available memory (kB); nothing if it runs on another node (it cannot be seen)."""
+    d = shlex.quote(b["jobdir"])
+    return (f's=$(cat {d}/session 2>/dev/null); if [ -n "$s" ] && [ "$(hostname)" = {shlex.quote(b["node"] or "")} ]; then '
+            f'echo "$(ps -o rss= -s "$s" 2>/dev/null | awk \'{{t+=$1; n++}} END {{print t+0, n+0}}\') '
+            f'$(awk \'/^MemTotal:/ {{t=$2}} /^MemAvailable:/ {{a=$2}} END {{print t+0, a+0}}\' /proc/meminfo)"; fi')
+
   def poll(self):
     running = self.q("SELECT * FROM builds WHERE state='running'")
     by_machine = defaultdict(list)
@@ -1399,7 +1411,8 @@ fi
         # the end may be all warnings)
         parts = [f'echo "{MARK} {b["id"]} {job_state_sh(shlex.quote(b["jobdir"]))}"; '
                  f'tail -c 6000 {shlex.quote(b["jobdir"])}/log 2>/dev/null; echo; echo "{MARK}P"; '
-                 f'{PROGRESS_GREP} {shlex.quote(b["jobdir"])}/log 2>/dev/null | tail -n 1' for b in builds]
+                 f'{PROGRESS_GREP} {shlex.quote(b["jobdir"])}/log 2>/dev/null | tail -n 1; echo "{MARK}M"; '
+                 f'{self.memory_sh(b)}' for b in builds]
         out = m.sh("\n".join(parts) + "\ntrue", timeout=60).decode("utf-8", "replace")
         self.poll_errors.pop(name, None)
       except Exception as e:
@@ -1407,9 +1420,11 @@ fi
         continue
       for chunk in out.split(MARK + " ")[1:]:
         head, _, rest = chunk.partition("\n")
+        rest, _, mem = rest.rpartition(MARK + "M\n")
         tail, _, where = rest.rpartition(MARK + "P\n")
         bid, state = (head.split() + ["lost"])[:2]
         bid = int(bid)
+        self.track_memory(bid, mem)
         if self.tails.get(bid) != tail:
           self.tails[bid] = tail
           self.track_progress(bid, where or tail)
@@ -1440,6 +1455,19 @@ fi
     self.progress[bid] = p
     self.save_progress(bid)
 
+  def track_memory(self, bid, text):
+    nums = text.split()
+    if len(nums) != 4 or not all(n.isdigit() for n in nums):
+      return
+    rss, procs, total, avail = map(int, nums)
+    if not procs:
+      return
+    old = self.memory.get(bid) or {}
+    m = {"rss": rss, "procs": procs, "total": total, "avail": avail, "peak": max(rss, old.get("peak", 0))}
+    if m != old:
+      self.memory[bid] = m
+      self.x("UPDATE builds SET memory=?, peak_mem=? WHERE id=?", (json.dumps(m), m["peak"], bid))
+
   def save_progress(self, bid):
     """(in the database: other shipyard processes, e.g. status, show it too)"""
     p = self.progress.get(bid)
@@ -1453,7 +1481,13 @@ fi
       p = json.loads(self.one("SELECT progress FROM builds WHERE id=?", (b["id"],))["progress"] or "null")
       if p and p.get("eta") is not None:
         p["eta"] = max(0, p["eta"] - (time.time() - p["at"]))
-    return {k: v for k, v in p.items() if k not in ("t0", "p0", "at")} if p else None
+    p = {k: v for k, v in p.items() if k not in ("t0", "p0", "at")} if p else {}
+    mem = self.memory.get(b["id"])
+    if mem is None:
+      mem = json.loads(self.one("SELECT memory FROM builds WHERE id=?", (b["id"],))["memory"] or "null")
+    if mem:
+      p["mem"] = mem
+    return p or None
 
   def finish(self, m: Machine, build_id, rc):
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
@@ -1483,7 +1517,8 @@ fi
            "WHERE id=? AND state='running'", (state, rc, time.time(), error, fp or None, phase, configured, build_id))
     self.tails.pop(build_id, None)
     self.progress.pop(build_id, None)
-    self.x("UPDATE builds SET progress=NULL WHERE id=?", (build_id,))
+    self.memory.pop(build_id, None)
+    self.x("UPDATE builds SET progress=NULL, memory=NULL WHERE id=?", (build_id,))
     log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} {state}")
     self.wake.set()
 
@@ -1581,7 +1616,7 @@ def brief(b) -> dict | None:
   if not b:
     return None
   return {k: b[k] for k in ("id", "state", "sha", "base", "branch", "dirty", "subject", "queued", "started", "finished",
-                            "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean")}
+                            "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean", "peak_mem")}
 
 
 def fingerprint_diff(then: str, now: str) -> list[str]:
@@ -1712,6 +1747,10 @@ def paint(text, state):
   return f"\033[{COLORS.get(state, '0')}m{text}\033[0m" if sys.stdout.isatty() else text
 
 
+def gb(kb) -> str:
+  return f"{kb / 1048576:.1f} GB" if kb >= 1048576 * 0.95 else f"{kb / 1024:.0f} MB"
+
+
 def ago(t) -> str:
   if not t:
     return ""
@@ -1743,9 +1782,13 @@ def cmd_status(y: Yard, args):
         why += f" [not set there: {', '.join(c['missing'])}]"
       p = next((a["progress"] for a in c["active"] if a.get("progress")), None)
       if p:
-        why += " [" + ("configuring" if p["phase"] == "configure" else "building" if "pct" not in p else
+        why += " [" + ("configuring" if p.get("phase") == "configure" else "building" if "pct" not in p else
                        f"{int(p['pct'])}%" + (f" ({p['done']}/{p['total']})" if p.get("total") else "")
-                       + (f", ~{max(1, round(p['eta'] / 60))}m left" if p.get("eta") else "")) + "]"
+                       + (f", ~{max(1, round(p['eta'] / 60))}m left" if p.get("eta") else ""))
+        if p.get("mem"):
+          mm = p["mem"]
+          why += f", {gb(mm['rss'])} in {mm['procs']} processes, {gb(mm['avail'])} of {gb(mm['total'])} free"
+        why += "]"
       print(f"  {m:<12} {paint(c['state'], c['state']):<22} {what}{why}")
 
 
