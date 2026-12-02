@@ -18,6 +18,7 @@ compares the fingerprint with the machine now (e.g. after maintenance changed de
 
   ./shipyard.py status                       the codes x machines matrix
   ./shipyard.py build quda@daint             build (and what it needs, if stale), follow the log
+  ./shipyard.py build -r quda@daint          the same, running its configure step even if unchanged
   ./shipyard.py show openqcd@mi300:debug     the env.sh and build.sh it would run
   ./shipyard.py serve                        the same as a web page, http://localhost:8766
 
@@ -76,6 +77,7 @@ CREATE TABLE IF NOT EXISTS builds (
   env_sh TEXT, build_sh TEXT, wrapper TEXT, deps TEXT,  -- deps: JSON {code: build id} built against
   fingerprint TEXT, queued REAL, started REAL, finished REAL, exit_code INTEGER, pid INTEGER, node TEXT,
   jobdir TEXT, error TEXT);
+-- (newer columns: COLUMNS)
 CREATE INDEX IF NOT EXISTS builds_cell ON builds (code, machine, variant, state);
 CREATE TABLE IF NOT EXISTS checks (
   code TEXT, machine TEXT, variant TEXT, build INTEGER, at REAL, fingerprint TEXT, diff TEXT,
@@ -83,6 +85,12 @@ CREATE TABLE IF NOT EXISTS checks (
 """
 
 # Printed on the machine after its environment is loaded: what a build was made with.
+COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none: the code has no configure step)
+           ("builds", "reconfigure", "INTEGER"),  # configure even if nothing changed
+           ("builds", "configured", "TEXT"),  # ran, skipped (unchanged), or none
+           ("builds", "phase", "TEXT")]  # configure or build: where it was when it ended
+CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last
+
 FINGERPRINT = r"""
 echo "host $(hostname)"
 if type module > /dev/null 2>&1; then echo "modules $(module -t list 2>&1 | grep -v ':$' | sort | tr '\n' ' ')"; fi
@@ -100,11 +108,11 @@ true
 # --- Configuration ----------------------------------------------------------------------------------
 
 MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description"}
-LAYER_KEYS = {"env", "build", "vars", "wrapper", "needs"}
+LAYER_KEYS = {"env", "configure", "build", "vars", "wrapper", "needs"}
 CODE_KEYS = LAYER_KEYS | {"path", "untracked", "machines", "variants", "on", "description"}
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
-  **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "build")},
+  **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "configure", "build")},
   "env": (lambda v: isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v), "shell lines (a string or a list of them)"),
   "vars": (lambda v: isinstance(v, dict) and all(isinstance(x, SCALAR) or isinstance(x, list) and all(isinstance(y, SCALAR) for y in x)
                                                   for x in v.values()), "a table of values (strings, numbers, true/false, lists)"),
@@ -286,7 +294,7 @@ def toml_value(v, multiline=False) -> str:
 
 
 ORDER = ["description", "host", "path", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "env",
-         "build"]
+         "configure", "build"]
 
 
 def toml_table(path: list[str], data: dict) -> str:
@@ -409,7 +417,8 @@ def parse_needs(text: str):
 def to_form(kind: str, d: dict) -> dict:
   """A machine or code as the page's form shows it (texts)."""
   def layer(l):
-    return {"env": "\n".join(as_lines(l.get("env"))), "build": str(l.get("build", "")).strip("\n"),
+    return {"env": "\n".join(as_lines(l.get("env"))), "configure": str(l.get("configure", "")).strip("\n"),
+            "build": str(l.get("build", "")).strip("\n"),
             "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
             "needs": needs_text(l.get("needs")) if "needs" in l else ""}
   if kind == "machines":
@@ -433,6 +442,8 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     out = {}
     if text("env", l).strip():
       out["env"] = text("env", l).strip("\n")
+    if text("configure", l).strip():
+      out["configure"] = text("configure", l)
     if text("build", l).strip():
       out["build"] = text("build", l)
     if text("wrapper", l).strip():
@@ -600,6 +611,9 @@ class Yard:
     self.db.row_factory = sqlite3.Row
     self.db.execute("PRAGMA journal_mode=WAL")
     self.db.executescript(SCHEMA)
+    for table, col, decl in COLUMNS:
+      if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
+        self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     self.db.commit()
 
   # database
@@ -885,9 +899,10 @@ rm -rf "$d"
       raw = {k: PLACEHOLDER.sub(lambda m: {**values, **raw}.get(m[1], m[0]), v) for k, v in raw.items()}
     values.update(raw)
     where = f"{code}@{machine}:{variant}"
-    build, wrapper = None, ""
+    build, configure, wrapper = None, None, ""
     for layer in layers:
       build = layer.get("build", build) if layer is not mc else None
+      configure = layer.get("configure", configure) if layer is not mc else None
       wrapper = text_of(layer.get("wrapper", wrapper))
     if not build:
       raise ValueError(f"{where}: no build command (codes.{code}.build)")
@@ -901,17 +916,24 @@ rm -rf "$d"
     env_lines = list(dict.fromkeys(env_lines))  # the same line once
     env_body = substitute("\n".join(env_lines), values, f"{where} env")
     build_body = substitute(str(build).strip("\n"), values, f"{where} build")
+    configure_body = substitute(str(configure or "").strip("\n"), values, f"{where} configure")
     wrapper = substitute(wrapper, values, f"{where} wrapper").strip()
     label = f"{where}" + (f" (build {build_id})" if build_id else "")
     env_sh = (f"# shipyard: environment of {label}\n# source it to use or rebuild the build by hand"
               + (f"; run inside: {wrapper}" if wrapper else "") + f"\n{env_body}\n"
               f"export SHIPYARD_SRC={shlex.quote(values['src'])} SHIPYARD_BUILD={shlex.quote(values['build'])} "
               f"SHIPYARD_PREFIX={shlex.quote(values['prefix'])}\n")
-    build_sh = (f"#!/bin/bash\n# shipyard: build of {label}" + (f"; run inside: {wrapper}" if wrapper else "") +
-                f"\nsource {shlex.quote(values['build'] + '/env.sh')}\nset -eo pipefail\n"
-                f"cd {shlex.quote(values['src'])}\n{build_body}\n")
-    return {"env_sh": env_sh, "build_sh": build_sh, "wrapper": wrapper, "needs": needs, "values": values,
-            "recipe": recipe_hash(env_body, build_body, wrapper)}
+    def script(what, body):
+      return (f"#!/bin/bash\n# shipyard: {what} of {label}" + (f"; run inside: {wrapper}" if wrapper else "") +
+              f"\nsource {shlex.quote(values['build'] + '/env.sh')}\nset -eo pipefail\n"
+              f"cd {shlex.quote(values['src'])}\n{body}\n")
+    build_sh = script("build", build_body)
+    configure_sh = script("configure step", configure_body) if configure_body.strip() else None
+    return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
+            "values": values,
+            # (without a configure step as before, so that existing builds stay up to date)
+            "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body, wrapper),
+            "configure_key": recipe_hash(env_body, configure_body, wrapper) if configure_sh else None}
 
   # what is built where
   def snapshot(self, code, fresh=False) -> dict:
@@ -994,9 +1016,10 @@ rm -rf "$d"
     return {"machines": machines, "rows": rows}
 
   # requesting builds
-  def request(self, specs: list[tuple], deps=True) -> list[int]:
+  def request(self, specs: list[tuple], deps=True, reconfigure=False) -> list[int]:
     """Queue builds of (code, machine, variant), and of the codes they need that are stale or
-    were never built (deps). Returns the ids of the builds asked for."""
+    were never built (deps). Returns the ids of the builds asked for. reconfigure: run their
+    configure step even if nothing changed (not that of the codes they need)."""
     cfg = self.config()
     planned, out, memo = {}, [], {}
 
@@ -1024,11 +1047,13 @@ rm -rf "$d"
           return planned[key]
       if queued:
         old = json.loads(queued["after"] or "[]")
-        self.x("UPDATE builds SET after=? WHERE id=?", (json.dumps(sorted(set(old + after))), queued["id"]))
+        self.x("UPDATE builds SET after=?, reconfigure=MAX(COALESCE(reconfigure, 0), ?) WHERE id=?",
+               (json.dumps(sorted(set(old + after))), int(reconfigure and explicit), queued["id"]))
         planned[key] = queued["id"]
       else:
-        planned[key] = self.x("INSERT INTO builds (code, machine, variant, state, after, queued) VALUES (?, ?, ?, 'queued', ?, ?)",
-                              (*key, json.dumps(after), time.time()))[0]
+        planned[key] = self.x("INSERT INTO builds (code, machine, variant, state, after, queued, reconfigure) "
+                              "VALUES (?, ?, ?, 'queued', ?, ?, ?)", (*key, json.dumps(after), time.time(),
+                                                                       int(reconfigure and explicit)))[0]
       return planned[key]
 
     with self.lock:
@@ -1115,14 +1140,15 @@ rm -rf "$d"
       if "error" in snap:
         raise RuntimeError(snap["error"])
       self.x("UPDATE builds SET sha=?, base=?, branch=?, dirty=?, subject=?, recipe=?, env_sh=?, build_sh=?, wrapper=?, "
-             "deps=? WHERE id=?", (snap["sha"], snap["base"], snap["branch"], int(snap["dirty"]), snap["subject"],
-                                   r["recipe"], r["env_sh"], r["build_sh"], r["wrapper"], json.dumps(deps), build_id))
+             "deps=?, configure_sh=? WHERE id=?",
+             (snap["sha"], snap["base"], snap["branch"], int(snap["dirty"]), snap["subject"], r["recipe"], r["env_sh"],
+              r["build_sh"], r["wrapper"], json.dumps(deps), r["configure_sh"], build_id))
       repo = f"{root}/repos/{b['code']}.git"
       self.push(m, cfg.codes[b["code"]]["path"], repo, snap["sha"], b["variant"])
       if self.one("SELECT state FROM builds WHERE id=?", (build_id,))["state"] != "starting":
         return  # cancelled meanwhile
       jobdir = f"{root}/jobs/{build_id}"
-      pid, node = self.launch(m, build_id, jobdir, repo, snap, r)
+      pid, node = self.launch(m, build_id, jobdir, repo, snap, r, bool(b["reconfigure"]))
       self.x("UPDATE builds SET state='running', pid=?, node=?, jobdir=? WHERE id=? AND state='starting'",
              (pid, node, jobdir, build_id))
       log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} started on {node}")
@@ -1140,7 +1166,7 @@ rm -rf "$d"
     git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{variant}", cwd=Path(path).expanduser(),
         env={"GIT_SSH_COMMAND": shlex.join(SSH)}, timeout=3600)
 
-  def launch(self, m: Machine, build_id, jobdir, repo, snap, r) -> tuple[int, str]:
+  def launch(self, m: Machine, build_id, jobdir, repo, snap, r, reconfigure=False) -> tuple[int, str]:
     v = r["values"]
     q = shlex.quote
     src, build, prefix, sha = q(v["src"]), q(v["build"]), q(v["prefix"]), q(snap["sha"])
@@ -1153,6 +1179,8 @@ cat > "$d/env.sh" <<'{EOF}'
 {r["env_sh"]}{EOF}
 cat > "$d/build.sh" <<'{EOF}'
 {r["build_sh"]}{EOF}
+cat > "$d/configure.sh" <<'{EOF}'
+{r["configure_sh"] or ""}{EOF}
 cat > "$d/fingerprint.sh" <<'{EOF}'
 source "$1" > /dev/null 2>&1
 {FINGERPRINT}{EOF}
@@ -1171,11 +1199,14 @@ if [ -f {src}/.gitmodules ]; then git -C {src} submodule update -q --init --recu
 echo "[shipyard] source: {v['src']}"
 mkdir -p {build} {prefix}
 cp "$d/env.sh" "$d/build.sh" {build}/
+{f'cp "$d/configure.sh" {build}/' if r["configure_sh"] else f'rm -f {build}/configure.sh'}
 set +e
 bash -l "$d/fingerprint.sh" "$d/env.sh" > "$d/fingerprint" 2> /dev/null < /dev/null
 echo "[shipyard] modules: $(grep -m1 '^modules' "$d/fingerprint" | cut -c9- | grep . || echo '(no module command)')"
 echo "[shipyard] build directory: {v['build']}"
-exec bash -l "$d/build.sh"
+{self.configure_step(build, r, reconfigure)}echo build > "$d/phase"
+echo "[shipyard] build"
+exec bash -l "$d/build.sh" < /dev/null
 {EOF}
 cat > "$d/ts.py" <<'{EOF}'
 {TIMESTAMPER}{EOF}
@@ -1189,6 +1220,32 @@ echo "$! $(hostname)"
 """, timeout=120)
     pid, node = out.decode().split()[-2:]
     return int(pid), node
+
+  @staticmethod
+  def configure_step(build, r, reconfigure) -> str:
+    """Shell of the job: the configure step, if the code has one and it is needed: the first time in
+    this build directory, when the environment, the configure step or the wrapper changed, or asked for."""
+    if not r["configure_sh"]:
+      return 'echo "[shipyard] configure: none (no configure step)"\n'
+    marker, key = f"{build}/{CONFIGURED}", shlex.quote(r["configure_key"])
+    return f"""last=$(cat {marker} 2> /dev/null)
+if [ {int(reconfigure)} = 1 ]; then why="asked for"
+elif [ -z "$last" ]; then why="first time in this build directory"
+elif [ "$last" = unfinished ]; then why="the last one did not finish"
+elif [ "$last" != {key} ]; then why="the environment, the configure step or the wrapper changed"
+else why=; fi
+if [ -n "$why" ]; then
+  echo "[shipyard] configure ($why)"
+  echo configure > "$d/phase"
+  echo unfinished > {marker}
+  bash -l "$d/configure.sh" < /dev/null || exit $?
+  echo {key} > {marker}
+  echo ran > "$d/configured"
+else
+  echo "[shipyard] configure: skipped (as last time; Reconfigure runs it anyway)"
+  echo skipped > "$d/configured"
+fi
+"""
 
   def poller(self):
     while True:
@@ -1229,19 +1286,24 @@ echo "$! $(hostname)"
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
     d = shlex.quote(b["jobdir"])
     try:
-      out = m.sh(f'cat {d}/log 2>/dev/null; echo "{MARK}"; cat {d}/fingerprint 2>/dev/null; true', timeout=300)
-      text, _, fp = out.rpartition(MARK.encode() + b"\n")
+      out = m.sh(f'cat {d}/phase {d}/configured 2>/dev/null; echo "{MARK}"; cat {d}/fingerprint 2>/dev/null; '
+                 f'echo "{MARK}"; cat {d}/log 2>/dev/null; true', timeout=300)
+      head, fp, text = out.split(MARK.encode() + b"\n", 2)
       (self.logs / f"{build_id}.log").write_bytes(text)  # (as it is: offsets stay those of the log on the machine)
       fp = fp.decode("utf-8", "replace")
+      words = head.decode().split()
+      phase = next((w for w in words if w in ("configure", "build")), None)
+      configured = next((w for w in words if w in ("ran", "skipped")), None)
     except Exception as e:
       log.warning(f"build {build_id}: could not fetch its log: {e}")
-      fp = ""
+      fp, phase, configured = "", None, None
     cancelled = b["error"] == "cancelling"
     state = "lost" if rc is None else "done" if rc == 0 else "cancelled" if cancelled else "failed"
     error = (f"No heartbeat for a while (killed? the machine rebooted?): see {b['jobdir']}" if rc is None
-             else None if rc == 0 else "cancelled" if cancelled else f"exit code {rc}")
-    self.x("UPDATE builds SET state=?, exit_code=?, finished=?, error=?, fingerprint=? WHERE id=? AND state='running'",
-           (state, rc, time.time(), error, fp or None, build_id))
+             else None if rc == 0 else "cancelled" if cancelled
+             else f"configure step failed: exit code {rc}" if phase == "configure" else f"exit code {rc}")
+    self.x("UPDATE builds SET state=?, exit_code=?, finished=?, error=?, fingerprint=?, phase=?, configured=? "
+           "WHERE id=? AND state='running'", (state, rc, time.time(), error, fp or None, phase, configured, build_id))
     self.tails.pop(build_id, None)
     log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} {state}")
     self.wake.set()
@@ -1339,7 +1401,7 @@ def brief(b) -> dict | None:
   if not b:
     return None
   return {k: b[k] for k in ("id", "state", "sha", "base", "branch", "dirty", "subject", "queued", "started", "finished",
-                            "exit_code", "error", "node")}
+                            "exit_code", "error", "node", "configured", "reconfigure", "phase")}
 
 
 def fingerprint_diff(then: str, now: str) -> list[str]:
@@ -1392,18 +1454,18 @@ class Handler(BaseHandler):
     builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
     try:
       r = self.hub.render(*key)
-      preview, error = {k: r[k] for k in ("env_sh", "build_sh", "wrapper", "needs", "recipe")}, None
+      preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "wrapper", "needs", "recipe")}, None
     except ValueError as e:
       preview, error = None, str(e)
     self.send_json({"cell": self.hub.cell(*key), "builds": [brief(b) for b in builds], "preview": preview, "error": error})
 
   def get_preview(self, arg):
     r = self.hub.render(arg["code"], arg["machine"], arg.get("variant", "default"))
-    self.send_json({k: r[k] for k in ("env_sh", "build_sh", "wrapper", "needs", "recipe")})
+    self.send_json({k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "wrapper", "needs", "recipe")})
 
   def post_build(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
-    self.send_json({"ids": self.hub.request(specs, bool(arg.get("deps", True)))})
+    self.send_json({"ids": self.hub.request(specs, bool(arg.get("deps", True)), bool(arg.get("reconfigure")))})
 
   def post_cancel(self, arg, bid):
     self.hub.cancel(int(bid))
@@ -1507,7 +1569,8 @@ def cmd_show(y: Yard, args):
       print(f"### {code}@{machine}:{variant}" + ("" if root else "  (root not resolved yet: --resolve asks the machine)"))
       if r["needs"]:
         print("# needs: " + ", ".join(f"{d}:{v}" for d, v in r["needs"].items()))
-      print(f"# env.sh\n{r['env_sh']}# build.sh\n{r['build_sh']}")
+      print(f"# env.sh\n{r['env_sh']}" + (f"# configure.sh\n{r['configure_sh']}" if r["configure_sh"] else "")
+            + f"# build.sh\n{r['build_sh']}")
 
 
 def follow(y: Yard, ids: list[int]):
@@ -1546,7 +1609,7 @@ def start_engine(y: Yard):
 
 def cmd_build(y: Yard, args):
   specs = [s for spec in args.spec for s in y.expand(spec)]
-  ids = y.request(specs, deps=not args.no_deps)
+  ids = y.request(specs, deps=not args.no_deps, reconfigure=args.reconfigure)
   every = sorted({i for i in ids if i} | {a for i in ids if i for a in waits_for(y, i)})
   for bid in every:
     b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
@@ -1686,6 +1749,8 @@ def main() -> int:
   p = sub.add_parser("build", help="Build code@machine:variant (parts left out: all), and what it needs if stale.")
   p.add_argument("spec", nargs="+")
   p.add_argument("--no-deps", action="store_true", help="Build against what is built already, even if stale.")
+  p.add_argument("-r", "--reconfigure", action="store_true",
+                 help="Run the configure step even if nothing changed since the last one (of the builds named).")
   p.add_argument("-d", "--detach", action="store_true", help="Start the builds and return (follow them with log -f).")
   p.set_defaults(fn=cmd_build)
   p = sub.add_parser("show", help="The env.sh and build.sh of code@machine:variant, as they would run.")

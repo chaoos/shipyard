@@ -12,9 +12,9 @@
 #   [codes.C.on.M]                C on machine M
 #   [codes.C.variants.V]          variant V of C (another build of the same code, e.g. debug)
 # env lines add up (machine, the codes C needs, C, C on M, the variant), vars are merged (the
-# more specific wins), build, wrapper and needs are replaced.
+# more specific wins), configure, build, wrapper and needs are replaced.
 #
-# Placeholders in env, build, wrapper and vars: {src} (the checkout), {build} (the build directory,
+# Placeholders in env, configure, build, wrapper and vars: {src} (the checkout), {build} (the build directory,
 # kept between builds), {prefix} (where to install), {root}, {jobs}, {machine}, {code}, {variant},
 # every var, and of each code C needs {C.prefix}, {C.src}, {C.build}, {C.variant}. ${VAR} is a
 # shell variable, as usual. A list is joined with spaces, true/false become ON/OFF. Write shell lines
@@ -23,7 +23,7 @@
 # On machine M everything lives under its root:
 #   repos/C.git          bare repository the code is pushed into
 #   src/C/V/             worktree, checked out at the commit being built
-#   build/C/V/           build directory (with env.sh and build.sh of the last build, to rerun by hand)
+#   build/C/V/           build directory (with env.sh, configure.sh and build.sh of the last build, to rerun by hand)
 #   install/C/V/         {prefix}
 #   jobs/ID/             the build job: log, env.sh, build.sh, fingerprint
 
@@ -64,12 +64,14 @@ vars = { gpu_arch = "gfx942" }
 path = "~/projects/quda"         # the local clone: what is checked out there is built, with uncommitted changes
 description = "QUDA (cmake)"
 vars = { target = "CUDA", build_type = "RELEASE", extra = "" }
-build = '''
+# configure runs before build, but only when needed: the first time in the build directory, when
+# it, the environment or the wrapper changed, or when asked for (Reconfigure, build -r)
+configure = '''
 cmake -S {src} -B {build} -G Ninja -DCMAKE_INSTALL_PREFIX={prefix} \
   -DQUDA_TARGET_TYPE={target} -DQUDA_GPU_ARCH={gpu_arch} -DCMAKE_BUILD_TYPE={build_type} \
   -DQUDA_MPI=ON -DQUDA_DIRAC_DEFAULT_OFF=ON -DQUDA_DIRAC_WILSON=ON -DQUDA_DIRAC_CLOVER=ON {extra}
-cmake --build {build} -j {jobs} --target install
 '''
+build = "cmake --build {build} -j {jobs} --target install"
 machines = ["local", "gpu7", "daint", "mi300"]   # where it is built (default: everywhere)
 
 [codes.quda.on.mi300]
@@ -84,6 +86,7 @@ machines = ["local", "gpu7"]
 path = "~/projects/openQCD"
 description = "openQCD with QUDA (make)"
 needs = ["quda"]                 # built against quda of the same variant (or default); {quda.prefix}
+# (no configure step: make builds right away)
 env = "export LD_LIBRARY_PATH={quda.prefix}/lib:$LD_LIBRARY_PATH"
 build = "make -C main -j {jobs} qcd1 QUDA_HOME={quda.prefix} GCC=mpicc MPI_INCLUDE=$MPI_HOME/include"
 
