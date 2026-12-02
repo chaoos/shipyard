@@ -1756,11 +1756,38 @@ def cmd_show(y: Yard, args):
             + f"# build.sh\n{r['build_sh']}")
 
 
-def follow(y: Yard, ids: list[int]):
-  """Print the logs of the builds as they run, in order; returns whether all succeeded."""
+class PhaseFilter:
+  """Lines of a log (in chunks) that belong to one phase: prep (checkout, clean, environment),
+  configure (from [shipyard] configure (…)) or build (from [shipyard] build); None: all."""
+
+  def __init__(self, phase=None):
+    self.want, self.phase, self.pending = phase, "prep", ""
+
+  def __call__(self, text: str, final=False) -> str:
+    if not self.want:
+      return text
+    lines = (self.pending + text).split("\n")
+    self.pending = "" if final else lines.pop()
+    if final and lines and lines[-1] == "":
+      lines.pop()  # (the end of the last line, not a line)
+    out = []
+    for line in lines:
+      plain = STAMP_RE.sub("", ANSI_RE.sub("", line))
+      if plain.startswith("[shipyard] configure ("):
+        self.phase = "configure"
+      elif plain == "[shipyard] build":
+        self.phase = "build"
+      if self.phase == self.want or (self.want == "configure" and re.match(r"\[shipyard\] configure: (skipped|none)", plain)):
+        out.append(line + "\n")
+    return "".join(out)
+
+
+def follow(y: Yard, ids: list[int], phase=None):
+  """Print the logs of the builds as they run, in order (only phase: prep, configure or build);
+  returns whether all succeeded."""
   pending, ok = list(dict.fromkeys(ids)), True
   for bid in pending:
-    offset, announced = 0, False
+    offset, announced, only = 0, False, PhaseFilter(phase)
     while True:
       b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
       if b["state"] in ("queued", "starting"):
@@ -1773,7 +1800,7 @@ def follow(y: Yard, ids: list[int]):
         text, offset, state = y.read_log(bid, offset)
       except Exception as e:
         text, state = f"[shipyard] reading the log failed: {e}\n", b["state"]
-      sys.stdout.write(text)
+      sys.stdout.write(only(text, final=state not in ACTIVE))
       sys.stdout.flush()
       if state not in ACTIVE:
         b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
@@ -1859,9 +1886,9 @@ def cmd_log(y: Yard, args):
   bid = resolve_build(y, args.build)
   if args.follow:
     start_engine(y)
-    return 0 if follow(y, [bid]) else 1
+    return 0 if follow(y, [bid], args.phase) else 1
   text, _, state = y.read_log(bid)
-  sys.stdout.write(text)
+  sys.stdout.write(PhaseFilter(args.phase)(text, final=True))
   b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
   print(paint(f"--- build {bid}: {b['code']}@{b['machine']}:{b['variant']} {state}", state))
 
@@ -1950,6 +1977,8 @@ def main() -> int:
   p = sub.add_parser("log", help="The log of a build (id or code@machine:variant; default: the last build).")
   p.add_argument("build", nargs="?")
   p.add_argument("-f", "--follow", action="store_true", help="Follow it until it ends.")
+  p.add_argument("-p", "--phase", choices=["prep", "configure", "build"],
+                 help="Only this part: prep (checkout, clean, environment), configure (its configure step) or build.")
   p.set_defaults(fn=cmd_log)
   p = sub.add_parser("builds", help="The latest builds.")
   p.add_argument("-n", type=int, default=20)
