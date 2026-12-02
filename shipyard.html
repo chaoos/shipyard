@@ -468,6 +468,9 @@ function renderDetail() {
   if (!sel) { $('#detail').innerHTML = ''; return; }
   const d = cellData || {builds: []}, c = d.cell;
   const b = d.builds.find(x => x.id === shownBuild);
+  // the build whose warnings and errors count: for a test run (nothing compiled) the build it tested
+  const wb = b && b.kind === 'test' && b.tests_of
+    ? d.builds.find(x => x.id === b.tests_of) || {id: b.tests_of, state: 'done', kind: 'build'} : b;
   const active = d.builds.filter(x => ACTIVE.includes(x.state));
   // the build buttons: off while a build of it is queued or running; the one clicked pulses until its build shows
   const ck = cellKey(sel), pb = pend.get('build:' + ck);
@@ -501,7 +504,8 @@ function renderDetail() {
                               test: rec ? 'This build did not run tests.' : 'No test step.'}[tab]}</p>` : `<pre>${esc(text || '')}</pre>`);
     if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
   } else if (tab === 'warn') {
-    body = b ? diagView(b) : '<p class="meta">Never built.</p>';
+    body = b ? (wb !== b ? `<p class="meta">Of build ${wb.id}, which test run ${b.id} tested (a test run compiles nothing).</p>` : '') + diagView(wb)
+      : '<p class="meta">Never built.</p>';
   } else if (tab === 'next') {
     body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p><pre>${esc(d.preview.env_sh)}</pre>${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Reconfigure)</p><pre>${esc(d.preview.configure_sh)}</pre>` : ''}<p class="meta">build.sh</p><pre>${esc(d.preview.build_sh)}</pre>`
       + (d.preview.install_sh ? `<p class="meta">install.sh</p><pre>${esc(d.preview.install_sh)}</pre>` : '')
@@ -531,7 +535,7 @@ function renderDetail() {
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
         <button data-do="close">✕</button></span></div>
     ${c && c.local && !c.local.error ? `<div class="meta">local clone: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
-    ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})` : `build ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${warnChip(b, true) ? ' · ' + warnChip(b, true) : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
+    ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})` : `build ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
     ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
     ${btRow(c)}
@@ -540,7 +544,7 @@ function renderDetail() {
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
     ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
     <div class="cols"><div>
-      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ['warn', 'Warnings & errors' + (b && b.warnings != null ? ` (${b.warnings}${b.errors ? ` · <span class="tab-err">${b.errors}</span>` : ''})` : '')], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
+      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ['warn', 'Warnings & errors' + (wb && wb.warnings != null ? ` (${wb.warnings}${wb.errors ? ` · <span class="tab-err">${wb.errors}</span>` : ''})` : '')], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
         ${tab === 'log' && b ? `<label class="autoscroll" title="Keep the newest lines in view; off: scroll freely"><input type="checkbox" id="autoscroll" ${autoScroll ? 'checked' : ''}>autoscroll</label>` : ''}</div>
       ${body}</div>
       <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
