@@ -102,6 +102,10 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .stages button { border: 0; border-radius: 0; border-left: 1px solid var(--line); }
 .stages button:first-child { border-left: 0; }
 .queue { font-size: 12.5px; color: var(--muted); }
+.segs a.old:not(.on) { color: var(--warn); }
+.oldmark { color: var(--warn); }
+.segs a.on .oldmark { color: inherit; }
+.partold { background: var(--warn-bg); color: var(--warn); border-radius: 6px; padding: 5px 9px; margin: 4px 0 6px; font-size: 12.5px; }
 .partver { display: flex; gap: 8px; align-items: center; margin: 4px 0 6px; flex-wrap: wrap; }
 .partver select { width: auto; padding: 2px 6px; font-size: 12.5px; }
 .queue .kind { color: var(--fg); font-weight: 600; }
@@ -275,6 +279,26 @@ function partSource(p) {
   if (p === 'prep' || logHtml[p].trim() || (b.sections && b.sections.includes(p))) return b.id;
   const before = d.builds.find(x => x.id < b.id && x.sections && x.sections.includes(p));
   return before ? before.id : null;
+}
+// A part is outdated when a job after it (up to the shown one) ran an earlier stage, or cleaned: e.g. the build
+// part after a Configure, which it did not run on. (The shown job: also the parts it ran so far.)
+const STAGE_ORDER = {configure: 1, build: 2, install: 3, test: 4};
+const partsOf = j => [...new Set([...(j.sections || []), ...(j.id === shownBuild ? Object.keys(logHtml).filter(k => logHtml[k].trim()) : [])])];
+// what a later job changed, said once: "configure 34 (configured again)", "update 40 (configured and built again)"
+function oldText(o) {
+  const what = o.why === 'cleaned' ? 'removed the build directory'
+    : o.why.split(', ').map(q => ({configure: 'configured', build: 'built', install: 'installed'}[q])).join(' and ') + ' again';
+  return `${kindOf(o.job)} ${o.job.id} ${what} after it`;
+}
+function outdated(p, src) {
+  if (!STAGE_ORDER[p] || src === null || !cellData) return null;
+  for (const j of cellData.builds) {  // (newest first)
+    if (j.id > shownBuild || j.id <= src) continue;
+    if (j.kind === 'clean' && j.state === 'done') return {job: j, why: 'cleaned'};
+    const before = partsOf(j).filter(q => STAGE_ORDER[q] && STAGE_ORDER[q] < STAGE_ORDER[p]);
+    if (before.length) return {job: j, why: before.join(', ')};
+  }
+  return null;
 }
 const partVersions = p => (cellData ? cellData.builds : []).filter(x => (x.sections && x.sections.includes(p)) || (x.id === shownBuild && logHtml[p].trim()));
 async function loadOther(id, p) {
@@ -548,9 +572,11 @@ function renderDetail() {
   } else if (tab === 'log') {
     const label = (p, l) => {
       const note = p === 'configure' && !logHtml.configure.trim() ? (logNote || (b && b.configured === 'skipped' ? 'skipped' : '')) : '';
-      const src = partSource(p), other = src !== null && src !== b.id;
+      const src = partSource(p), other = src !== null && src !== b.id, old = outdated(p, src);
       const empty = !logHtml[p].trim() && !note && !other;
-      return `<a class="${pane === p ? 'on' : ''}${empty ? ' empty' : ''}" data-pane="${p}" title="${p === logPhase && b && ACTIVE.includes(b.state) ? 'running now' : other ? `from ${kindOf(d.builds.find(x => x.id === src))} ${src}` : ''}">${l}${other ? ` <span class="meta">· ${src}</span>` : note ? ` <span class="meta">(${note})</span>` : ''}${p === logPhase && b && ACTIVE.includes(b.state) ? ' <span class="live">●</span>' : ''}</a>`;
+      const tip = p === logPhase && b && ACTIVE.includes(b.state) ? 'running now'
+        : (other ? `from ${kindOf(d.builds.find(x => x.id === src))} ${src}` : '') + (old ? `${other ? '; ' : ''}not up to date: ${oldText(old)}` : '');
+      return `<a class="${pane === p ? 'on' : ''}${empty ? ' empty' : ''}${old ? ' old' : ''}" data-pane="${p}" title="${esc(tip)}">${l}${other ? ` <span class="meta">· ${src}</span>` : note ? ` <span class="meta">(${note})</span>` : ''}${old ? ' <span class="oldmark">⚠</span>' : ''}${p === logPhase && b && ACTIVE.includes(b.state) ? ' <span class="live">●</span>' : ''}</a>`;
     };
     // the part shown: this job's, or the version of another job (the last one that ran it, or the one chosen)
     const src = partSource(pane), srcJob = d.builds.find(x => x.id === src), vers = partVersions(pane);
@@ -561,12 +587,14 @@ function renderDetail() {
       else text = o.error ? `<span class="cellerr">${esc(o.error)}</span>` : o.html;
       from = `${kindOf(srcJob)} ${src}, ${ago(srcJob.finished || srcJob.started)}` + (partVer[pane] ? '' : ` — ${kindOf(b)} ${b.id} did not run this part${pane === 'configure' && b.configured === 'skipped' ? ' (nothing had changed)' : ''}`);
     }
+    const old = outdated(pane, src);
+    const oldNote = old ? `<div class="partold">⚠ Not up to date: ${esc(oldText(old))}, so this ${pane} part ${pane === 'test' ? 'did not test' : 'did not run on'} what is there now. ${pane === 'build' ? 'Build' : pane === 'install' ? 'Install' : pane === 'test' ? 'Test' : 'Configure'} (or Update) runs it again.</div>` : '';
     const verSel = vers.length > 1 || (src !== null && src !== b.id)
       ? `<div class="partver meta">${from ? `<span>${esc(from)}</span>` : `<span>this ${kindOf(b)}'s</span>`}
           <select data-partver="${pane}" title="the ${pane} part of other jobs">${vers.map(x => `<option value="${x.id}" ${x.id === src ? 'selected' : ''}>${kindOf(x)} ${x.id} · ${ago(x.finished || x.started || x.queued)}${x.id === b.id ? ' (this one)' : ''}</option>`).join('')}</select></div>` : '';
     const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
       ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
-    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${failed}${verSel}
+    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${failed}${verSel}${oldNote}
       <pre class="log" id="logpre">${text || (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre>`
       : '<p class="meta">Never built.</p>';
   }
