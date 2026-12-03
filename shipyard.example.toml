@@ -12,7 +12,8 @@
 #   [codes.C.by.VAR.VALUE]        C on the machines whose var VAR is VALUE (e.g. gpu = nvidia; the
 #                                 value default: for the other machines)
 #   [codes.C.on.M]                C on machine M
-#   [codes.C.variants.V]          variant V of C (another build of the same code, e.g. debug)
+#   [codes.C.variants.V]          variant V of C (another build of the same code, e.g. debug; with
+#                                 slashes quoted: [codes.C.variants."feature/x"], src/C/feature+x/ there)
 # env lines add up (machine, the codes C needs, C, C on M, the variant), vars are merged (the
 # more specific wins), configure, build, wrapper and needs are replaced.
 #

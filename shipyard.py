@@ -376,6 +376,8 @@ class Config:
         for val, layer in tables.items():
           self.check_keys(layer, LAYER_KEYS, f"codes.{name}.by.{var}.{val}")
       for v, layer in c.get("variants", {}).items():
+        if not VARIANT_RE.fullmatch(v):
+          raise ValueError(f"codes.{name}.variants: name {v!r}: use {VARIANT_RULE}")
         self.check_keys(layer, VARIANT_KEYS, f"codes.{name}.variants.{v}")
         for m in layer.get("machines", []):
           if m not in self.machines:
@@ -839,8 +841,8 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     out["on"] = on
   variants = {}
   for v, l in (f.get("variants") or {}).items():
-    if not re.fullmatch(r"[\w-]+", v or ""):
-      raise ValueError(f"{where}: variant name {v!r}: use letters, digits, _ and -")
+    if not VARIANT_RE.fullmatch(v or ""):
+      raise ValueError(f"{where}: variant name {v!r}: use {VARIANT_RULE}")
     variants[v] = layer(l, f"{where}.variants.{v}")
     if l.get("machines"):
       variants[v]["machines"] = list(l["machines"])
@@ -897,10 +899,20 @@ def recipe_hash(env_sh, build_sh, wrapper) -> str:
   return hashlib.sha1(f"{env_sh}\0{build_sh}\0{wrapper}".encode()).hexdigest()[:16]
 
 
+VARIANT_RE = re.compile(r"[\w-][\w.-]*(?:/[\w-][\w.-]*)*")  # (e.g. feature/new-dslash)
+VARIANT_RULE = "letters, digits, _, - and . (not first), parts separated by /"
+
+
+def variant_dir(v: str) -> str:
+  """The variant in names of directories and refs on the machines: / becomes + (feature/x: feature+x,
+  so that variants a and a/b do not nest, nor their refs)."""
+  return v.replace("/", "+")
+
+
 def parse_spec(spec: str) -> tuple:
   """code@machine:variant (or code:variant@machine), each part may be left out (any)."""
-  m = re.fullmatch(r"([\w.-]*)(?:@([\w.-]*))?(?::([\w.-]*))?", spec.strip()) or \
-      re.fullmatch(r"([\w.-]*)(?::(?P<v>[\w.-]*))?(?:@(?P<m>[\w.-]*))?", spec.strip())
+  m = re.fullmatch(r"([\w.-]*)(?:@([\w.-]*))?(?::([\w./-]*))?", spec.strip()) or \
+      re.fullmatch(r"([\w.-]*)(?::(?P<v>[\w./-]*))?(?:@(?P<m>[\w.-]*))?", spec.strip())
   if not m:
     raise ValueError(f"Not code@machine:variant: {spec!r}")
   if "v" in m.re.groupindex:
@@ -1390,7 +1402,8 @@ rm -rf "$d"
     root = root or self.root(self.machine(machine), resolve=False) or Machine(self, machine, mc).root_expr
 
     def paths(c, v):
-      return {"src": f"{root}/src/{c}/{v}", "build": f"{root}/build/{c}/{v}", "prefix": f"{root}/install/{c}/{v}"}
+      d = variant_dir(v)
+      return {"src": f"{root}/src/{c}/{d}", "build": f"{root}/build/{c}/{d}", "prefix": f"{root}/install/{c}/{d}"}
     values = {"machine": machine, "code": code, "variant": variant, "root": root,
               "jobs": text_of(mc.get("jobs", "$(nproc)")), **paths(code, variant)}
     needs = cfg.needs(code, machine, variant)
@@ -1852,7 +1865,7 @@ echo $? > "$d/test_exit"
     """The commit into the bare repository on the machine (created if needed), over the shared ssh connection."""
     m.sh(f"[ -d {shlex.quote(repo)} ] || git init -q --bare {shlex.quote(repo)}", timeout=60)
     url = repo if m.local else f"{m.host}:{repo}"
-    git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{variant}", cwd=Path(path).expanduser(),
+    git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{variant_dir(variant)}", cwd=Path(path).expanduser(),
         env={"GIT_SSH_COMMAND": shlex.join(SSH)}, timeout=3600)
 
   def launch(self, m: Machine, build_id, jobdir, repo, snap, r, reconfigure=False, clean=False, run_tests=False) -> tuple[int, str]:

@@ -802,7 +802,7 @@ function fromHash() {
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
   } else {
     view = 'builds';
-    const m = h.match(/^([\w.-]+)@([\w.-]+)(?::([\w.-]+))?$/);
+    const m = h.match(/^([\w.-]+)@([\w.-]+)(?::([\w.\/-]+))?$/);
     if (m) { sel = {code: m[1], machine: m[2], variant: m[3] || 'default'}; shownBuild = null; resetLog(); cellData = null; }
   }
   $('#v-builds').hidden = view !== 'builds';
@@ -903,7 +903,7 @@ function layerFieldsAll(l, inherit) {
 const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>on</b><select data-key>${Object.keys(cfgData.machines).map(x =>
   `<option ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${layerFields(l, true)}</div></div>`;
-const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key value="${esc(v)}" style="width:180px" placeholder="debug">
+const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key value="${esc(v)}" style="width:180px" placeholder="debug" title="letters, digits, _, -, . and / (e.g. feature/x)">
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${fld('branch', 'branch', l.branch || '', {mono: true, ph: 'empty: as for the code', hint: 'build another branch of the local clone for this variant'})}${layerFields(l, true)}</div></div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
