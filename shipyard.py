@@ -1042,8 +1042,8 @@ def recipe_hash(env_sh, build_sh, wrapper) -> str:
   return hashlib.sha1(f"{env_sh}\0{build_sh}\0{wrapper}".encode()).hexdigest()[:16]
 
 
-VARIANT_RE = re.compile(r"[\w-][\w.-]*(?:/[\w-][\w.-]*)*")  # (e.g. feature/new-dslash)
-VARIANT_RULE = "letters, digits, _, - and . (not first), parts separated by /"
+VARIANT_RE = re.compile(r"[\w-][\w.:-]*(?:/[\w-][\w.:-]*)*")  # (e.g. feature/new-dslash, gnu:12)
+VARIANT_RULE = "letters, digits, _, -, . and : (not first), parts separated by /"
 
 
 def ref_name(target: str, variant: str) -> str:
@@ -1062,19 +1062,45 @@ def env_of(target: str) -> str | None:
 
 def variant_dir(v: str) -> str:
   """The variant in names of directories and refs on the machines: / becomes + (feature/x: feature+x,
-  so that variants a and a/b do not nest, nor their refs). The same for environments (gnu/12: envs/gnu+12)."""
-  return v.replace("/", "+")
+  so that variants a and a/b do not nest, nor their refs), : becomes = (git refuses : in refs, and PATH
+  would split a prefix at it). The same for environments (gnu/12: envs/gnu+12)."""
+  return v.replace("/", "+").replace(":", "=")
 
 
-def parse_spec(spec: str) -> tuple:
-  """code@machine:variant (or code:variant@machine), each part may be left out (any); machine: also machine%env."""
-  m = re.fullmatch(r"([\w.-]*)(?:@([\w.%/-]*))?(?::([\w./-]*))?", spec.strip()) or \
-      re.fullmatch(r"([\w.-]*)(?::(?P<v>[\w./-]*))?(?:@(?P<m>[\w.%/-]*))?", spec.strip())
-  if not m:
+def dir_name(d: str) -> str:
+  """The variant or environment of a name made by variant_dir."""
+  return d.replace("+", "/").replace("=", ":")
+
+
+def spec_splits(spec: str) -> list[tuple]:
+  """The readings of code@machine:variant (or code:variant@machine; each part may be left out): a variant
+  or environment may have a colon itself, so code@daint%gnu:12:debug is (daint%gnu, 12:debug) or
+  (daint%gnu:12, debug). code:variant@machine has one reading."""
+  s = spec.strip()
+  left, at, right = s.partition("@")
+  code, colon, variant = left.partition(":")
+  if colon or not at:
+    return [(code or None, right or None, variant or None)]
+  cuts = [i for i, ch in enumerate(right) if ch == ":"]
+  return [(code or None, right or None, None)] + [(code or None, right[:i] or None, right[i + 1:] or None) for i in cuts]
+
+
+def parse_spec(spec: str, cfg=None) -> tuple:
+  """code@machine:variant (or code:variant@machine), each part may be left out (any); machine: also
+  machine%env. Of several readings (colons in names), the one whose machine (and variant) cfg knows."""
+  alts = [a for a in spec_splits(spec) if re.fullmatch(r"[\w.-]*", a[0] or "")
+          and re.fullmatch(r"[\w.%/:-]*", a[1] or "") and re.fullmatch(r"[\w./:-]*", a[2] or "")]
+  if not alts:
     raise ValueError(f"Not code@machine:variant: {spec!r}")
-  if "v" in m.re.groupindex:
-    return m[1] or None, m["m"] or None, m["v"] or None
-  return m[1] or None, m[2] or None, m[3] or None
+  if len(alts) > 1 and cfg is not None:
+    known = [a for a in alts if not a[1] or a[1] in cfg.machines or a[1] in cfg.targets]
+    if len(known) > 1:  # (then the variant decides)
+      known = [a for a in known if not a[2] or any(a[2] in cfg.variants(c) for c in ([a[0]] if a[0] in cfg.codes else cfg.codes))]
+    if len(known) > 1:
+      raise ValueError(f"{spec}: " + " or ".join(f"{a[1]} (variant {a[2] or 'default'})" for a in known)
+                       + "? Write code:variant@machine")
+    alts = known or alts
+  return alts[0]
 
 
 # --- Local clones -------------------------------------------------------------------------------------
@@ -1558,7 +1584,7 @@ for d in src/*/* build/*/* install/*/* envs/*/src/*/* envs/*/build/*/* envs/*/in
 for r in repos/*.git; do [ -d "$r" ] && echo "repo $r" && git --git-dir="$r" for-each-ref --format="ref $r %(refname)" refs/shipyard/; done
 true""", timeout=60).decode("utf-8", "replace")
     found: dict = {}  # (env or "", code, dir; None: the whole code) -> paths
-    name_ok, dir_ok = re.compile(r"[\w-]+").fullmatch, re.compile(r"[\w.+-]+").fullmatch
+    name_ok, dir_ok = re.compile(r"[\w-]+").fullmatch, re.compile(r"[\w.+=-]+").fullmatch
     for line in out.splitlines():
       what, _, rest = line.partition(" ")
       if what == "dir":
@@ -1575,7 +1601,7 @@ true""", timeout=60).decode("utf-8", "replace")
         c, (d, _, e) = repo[len("repos/"):-len(".git")], ref[len("refs/shipyard/"):].partition("%")
         if name_ok(c) and dir_ok(d) and c in codes and (e, c, d) not in keep:
           found.setdefault((e, c, d), [])
-    items = [{"code": c, "dir": d, "env": e.replace("+", "/") or None, "variant": d.replace("+", "/") if d else None, "whole": d is None,
+    items = [{"code": c, "dir": d, "env": dir_name(e) or None, "variant": dir_name(d) if d else None, "whole": d is None,
               "paths": sorted(ps)}
              for (e, c, d), ps in sorted(found.items(), key=lambda kv: (kv[0][1], kv[0][0], kv[0][2] or ""))]
     paths = [p for i in items for p in i["paths"]]
@@ -2453,7 +2479,7 @@ rm -rf "$d"
   def expand(self, spec: str) -> list[tuple]:
     """code@machine:variant with parts left out: all of them (variant: default)."""
     cfg = self.config()
-    code, machine, variant = parse_spec(spec)
+    code, machine, variant = parse_spec(spec, cfg)
     for part, known, what in ((code, cfg.codes, "code"), (machine, [*cfg.machines, *cfg.targets], "machine")):
       if part and part not in known:
         raise ValueError(f"No {what} {part!r} (known: {', '.join(dict.fromkeys(known))})")
@@ -3337,7 +3363,7 @@ def cmd_status(y: Yard, args):
   if not mx["machines"] or not mx["rows"]:
     print(f"Nothing configured yet ({y.config_path}): add machines and codes on the page (shipyard.py serve), "
           f"or start from {HUB_DIR / 'shipyard.example.toml'}")
-  terms = [parse_glob_spec(t) for x in args.specs for t in re.split(r"[\s,]+", x) if t]
+  terms = [a for x in args.specs for t in re.split(r"[\s,]+", x) if t for a in spec_splits(t)]  # (any reading)
   states = [k for k in STATUS_FILTERS if getattr(args, k)]
 
   def shown(c):
@@ -3403,7 +3429,7 @@ def remote_text(r: dict, plain=False) -> str:
 
 def cmd_remote(y: Yard, args):
   cfg = y.config()
-  codes = sorted({c for spec in args.specs for c in fnmatch.filter(cfg.codes, parse_glob_spec(spec)[0] or "*")}) \
+  codes = sorted({c for spec in args.specs for c in fnmatch.filter(cfg.codes, spec_splits(spec)[0][0] or "*")}) \
     if args.specs else list(cfg.codes)
   if args.specs and not codes:
     raise ValueError("No code matches")
@@ -3433,15 +3459,6 @@ def cmd_remote(y: Yard, args):
 
 STATUS_FILTERS = {"stale": lambda c: c["state"] == "stale", "failed": lambda c: c["state"] in ("failed", "lost", "skipped"),
                   "running": lambda c: bool(c["active"]), "never": lambda c: c["state"] == "never built"}
-
-
-def parse_glob_spec(t: str) -> tuple:
-  """code@machine:variant (or code:variant@machine) with * and ?, each part may be left out."""
-  m = re.fullmatch(r"([^@:]*):([^@]*)@(.*)", t)
-  if m:
-    return m[1], m[3], m[2]
-  m = re.fullmatch(r"([^@:]*)(?:@([^:]*))?(?::(.*))?", t)
-  return m[1], m[2], m[3]
 
 
 def t_ok(t, c) -> bool:
@@ -3643,7 +3660,7 @@ def resolve_build(y: Yard, what) -> int:
     return rows[0]["id"]
   if str(what).isdigit():
     return int(what)
-  code, machine, variant = parse_spec(what)
+  code, machine, variant = parse_spec(what, y.config())
   b = y.last(code, machine, variant or "default", kind=(*JOB_KINDS, "test")) if code and machine else None
   if not b:
     raise ValueError(f"No build of {what}")

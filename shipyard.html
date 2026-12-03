@@ -326,7 +326,7 @@ document.addEventListener('change', ev => {
   const pre = $('#logpre');
   if (pre && autoScroll) pre.scrollTop = pre.scrollHeight;
 });
-let state = null, sel = null, tab = 'log', shownBuild = null, logOffset = 0, logBusy = false, cellData = null, popFor = null;
+let hashOpen = false, state = null, sel = null, tab = 'log', shownBuild = null, logOffset = 0, logBusy = false, cellData = null, popFor = null;
 // The log of the shown build, split at shipyard's markers into its phases: prep (checkout, clean, environment),
 // configure ([shipyard] configure (…)) and build ([shipyard] build). logPane: the part chosen (null: the current one).
 const PANES = [['prep', 'Preparation'], ['configure', 'Configure'], ['build', 'Build'], ['install', 'Install'], ['test', 'Test']];
@@ -513,11 +513,18 @@ const ST_CHIPS = [['stale', 'stale', c => c.state === 'stale'], ['failed', 'fail
 const RANK = {failed: 0, lost: 0, skipped: 0, stale: 1, running: 2, starting: 2, queued: 2, 'never built': 3, configured: 4, cleaned: 4, checking: 5, 'up to date': 6};
 const rank = c => RANK[c.state] ?? 5;
 const globRe = p => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
-function parseTerm(t) {  // code@machine:variant or code:variant@machine, each part may be left out
-  const m = t.match(/^([^@:]*)(?:@([^:]*))?(?::(.*))?$/) || [];
-  const n = t.match(/^([^@:]*):([^@]*)@(.*)$/);
-  const [code, machine, variant] = n ? [n[1], n[3], n[2]] : [m[1], m[2], m[3]];
-  return {code: code ? globRe(code) : null, machine: machine ? globRe(machine) : null, variant: variant ? globRe(variant) : null};
+// the readings of code@machine:variant or code:variant@machine (each part may be left out): names may have
+// colons (gnu:12), so code@daint%gnu:12:debug is daint%gnu with 12:debug, or daint%gnu:12 with debug
+function specSplits(t) {
+  const at = t.indexOf('@'), left = at < 0 ? t : t.slice(0, at), right = at < 0 ? '' : t.slice(at + 1);
+  const c = left.indexOf(':'), code = c < 0 ? left : left.slice(0, c), variant = c < 0 ? '' : left.slice(c + 1);
+  if (c >= 0 || at < 0) return [[code, right, variant]];
+  const out = [[code, right, '']];
+  for (let i = 0; i < right.length; i++) if (right[i] === ':') out.push([code, right.slice(0, i), right.slice(i + 1)]);
+  return out;
+}
+function parseTerm(t) {  // (a list: any reading matches)
+  return specSplits(t).map(([code, machine, variant]) => ({code: code ? globRe(code) : null, machine: machine ? globRe(machine) : null, variant: variant ? globRe(variant) : null}));
 }
 function queryOk(c, terms) {
   return !terms.length || terms.some(t => (!t.code || t.code.test(c.code)) && (!t.variant || t.variant.test(c.variant))
@@ -629,7 +636,7 @@ function renderMatrix() {
   $('#banner').innerHTML = s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '';
   const {codes, machs} = matrixAxes(s);
   const all = s.rows.flatMap(r => Object.values(r.cells));
-  const terms = mv.q.split(/[\s,]+/).filter(Boolean).map(parseTerm);
+  const terms = mv.q.split(/[\s,]+/).filter(Boolean).flatMap(parseTerm);
   const inQuery = all.filter(c => queryOk(c, terms));
   const chip = ST_CHIPS.find(x => x[0] === mv.st);
   const pass = c => queryOk(c, terms) && (!chip || chip[2](c));
@@ -1226,7 +1233,7 @@ $('#build-stale').onclick = async () => {
   if (b.classList.contains('busy')) return;
   pulse(b, true);
   try {
-    const terms = mv.q.split(/[\s,]+/).filter(Boolean).map(parseTerm), chip = ST_CHIPS.find(x => x[0] === mv.st);
+    const terms = mv.q.split(/[\s,]+/).filter(Boolean).flatMap(parseTerm), chip = ST_CHIPS.find(x => x[0] === mv.st);
     await build(state.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale' && queryOk(c, terms) && (!chip || chip[2](c)))
       .map(c => ({code: c.code, machine: c.machine, variant: c.variant})), 'stale');
   } finally { b.classList.remove('busy'); renderMatrix(); }
@@ -1234,7 +1241,7 @@ $('#build-stale').onclick = async () => {
 
 function setHash() {
   if (view !== 'builds') return;
-  const h = sel ? `#${sel.code}@${sel.machine.replace('%', '%25')}${sel.variant !== 'default' ? ':' + sel.variant : ''}` : ' ';
+  const h = sel ? `#${sel.code}${sel.variant !== 'default' ? ':' + sel.variant : ''}@${sel.machine.replace('%', '%25')}` : ' ';  // (code:variant@machine: one reading)
   history.replaceState(null, '', h === ' ' ? location.pathname : h);
 }
 function fromHash() {
@@ -1246,8 +1253,11 @@ function fromHash() {
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
   } else {
     view = 'builds';
-    const m = h.match(/^([\w.-]+)@([\w.%\/-]+)(?::([\w.\/-]+))?$/);
-    if (m) { sel = {code: m[1], machine: m[2], variant: m[3] || 'default'}; shownBuild = null; resetLog(); cellData = null; }
+    let alts = /^[\w.-]+(:[\w.\/:-]+)?@[\w.%\/:-]+$/.test(h) ? specSplits(h) : [];
+    // (an older link code@machine:variant: the reading that is a cell, if the matrix is there yet)
+    if (alts.length > 1 && state) alts = alts.filter(([c, m, v]) => state.rows.some(r => r.code === c && r.variant === (v || 'default') && r.cells[m])).concat(alts);
+    if (alts.length) { const [c, m, v] = alts[alts.length > 1 && !state ? 1 : 0]; sel = {code: c, machine: m, variant: v || 'default'}; shownBuild = null; resetLog(); cellData = null; }
+    hashOpen = alts.length > 1 && !state;  // (read again when the matrix is there)
   }
   $('#v-builds').hidden = view !== 'builds';
   $('#v-config').hidden = view !== 'config';
@@ -1372,12 +1382,12 @@ function syncSource(fields) {
   const br = [...fields.querySelectorAll('input[data-f=branch]')].find(e => e.closest('.fields') === fields);
   if (cb && br) { br.disabled = cb.checked; if (cb.checked) br.value = ''; }
 }
-const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key data-orig="${esc(v)}" value="${esc(v)}" style="width:180px" placeholder="debug" title="letters, digits, _, -, . and / (e.g. feature/x)">
+const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key data-orig="${esc(v)}" value="${esc(v)}" style="width:180px" placeholder="debug" title="letters, digits, _, -, ., : and / (e.g. feature/x)">
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
 // over its builds so far (stale: they were built without it, in other directories).
-const envBlock = (n, l, adopt) => `<div class="sub" data-layer="envs"><div class="row"><b>environment</b><input type="text" data-key data-orig="${esc(n)}" value="${esc(n)}" style="width:160px" placeholder="gnu" title="letters, digits, _, -, . and / (e.g. gnu/12)">
+const envBlock = (n, l, adopt) => `<div class="sub" data-layer="envs"><div class="row"><b>environment</b><input type="text" data-key data-orig="${esc(n)}" value="${esc(n)}" style="width:160px" placeholder="gnu" title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)">
   ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
@@ -1682,6 +1692,7 @@ async function refresh() {
     return;
   }
   renderConns();
+  if (hashOpen) { fromHash(); setHash(); }
   const settled = settle();
   if (view !== 'builds') return;
   renderMatrix(); renderRecent();
