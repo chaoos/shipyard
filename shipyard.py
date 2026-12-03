@@ -1821,12 +1821,16 @@ rm -rf "$d"
       out["state"] = "stale" if out["reasons"] else "up to date"
     # the stages one can run on their own now (None), or why not; with jobs queued or running, those decide
     busy = bool(active)
+    under = {k: self.stage_under_way(key, k) for k in ("configure", "compile", "install", "test", "clean")} if busy else {}
     out["stages"] = {
       "configure": None if r and r["configure_sh"] else "no configure step",
       "compile": None if r and (busy or not r["configure_sh"] or configured) else "not configured: Configure first (or Update)",
       "install": "no install step" if not (r and r["install_sh"]) else None if ok or busy else "nothing built",
       "test": "no test step" if not (r and r["test_sh"]) else None if ok or busy else "nothing built",
       "clean": None if busy or last or cfg_state else "nothing to remove"}
+    for k, why in under.items():
+      if why and not out["stages"][k]:
+        out["stages"][k] = why
     out["plan"] = self.plan_text(code, machine, variant, r, cfg_state, memo) if r else None
     memo[key] = out
     return out
@@ -1927,6 +1931,9 @@ rm -rf "$d"
         self.config().check_cell(*key)
         if not self.render(*key)["test_sh"]:
           raise ValueError(f"{'@'.join(key[:2])}:{key[2]} has no test step (codes.{key[0]}.test)")
+        doing = self.stage_under_way(key, "test")
+        if doing:
+          raise ValueError(f"{'@'.join(key[:2])}:{key[2]}: {doing}")
         queued = self.last(*key, ("queued",), kind=(*JOB_KINDS, "test"))
         if queued and queued["kind"] == "test":
           out.append(queued["id"])
@@ -1941,6 +1948,19 @@ rm -rf "$d"
     self.wake.set()
     return out
 
+  def stage_under_way(self, key, stage) -> str | None:
+    """Why a stage of a cell cannot be asked for again now: a job of it is queued or running, or a running job
+    (an update) is in that phase; None if it can."""
+    part = {"compile": "build"}.get(stage, stage)
+    for b in self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state IN ({','.join('?' * len(ACTIVE))}) "
+                    "ORDER BY id", (*key, *ACTIVE)):
+      kind = b["kind"] or "build"
+      if kind == stage:
+        return f"{KIND_LABEL[kind]} {b['id']} is {b['state']} already"
+      if b["state"] == "running" and (self.progress_of(b) or {}).get("phase") == part:
+        return f"{KIND_LABEL[kind]} {b['id']} is running its {part} step"
+    return None
+
   def request_stage(self, specs: list[tuple], stage) -> list[int]:
     """Queue jobs of one stage (configure, compile, install, clean) of (code, machine, variant): only that, on
     what is there (never the codes it needs), after the jobs queued for it already. Returns their ids."""
@@ -1952,6 +1972,9 @@ rm -rf "$d"
         self.config().check_cell(*key)
         r, what = self.render(*key), f"{key[0]}@{key[1]}:{key[2]}"
         busy = self.last(*key, ACTIVE, kind=None)  # (it decides what is there when this one runs)
+        doing = self.stage_under_way(key, stage)
+        if doing:
+          raise ValueError(f"{what}: {doing}")
         if stage == "configure" and not r["configure_sh"]:
           raise ValueError(f"{what} has no configure step (codes.{key[0]}.configure)")
         if stage == "install" and not r["install_sh"]:
