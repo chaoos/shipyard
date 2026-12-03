@@ -129,6 +129,8 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 .wn { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: var(--warn-bg); color: var(--warn); white-space: nowrap; }
 .wn.err { background: var(--err-bg); color: var(--err); }
 .wn.zero { background: var(--ok-bg); color: var(--ok); }
+.diag table { width: 100%; }
+.diag table td:first-child { width: 1%; white-space: nowrap; }
 .diag { font-size: 12.5px; }
 .diag .flags { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
 .diag .flags a { padding: 1px 8px; border-radius: 999px; background: var(--code); color: var(--fg); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
@@ -645,8 +647,7 @@ function renderDetail() {
                               test: rec ? 'This build did not run tests.' : 'No test step.'}[tab]}</p>` : `<pre>${esc(text || '')}</pre>`);
     if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
   } else if (tab === 'warn') {
-    body = b ? (wb !== b ? `<p class="meta">Of build ${wb.id}, which test run ${b.id} tested (a test run compiles nothing).</p>` : '') + diagView(wb)
-      : '<p class="meta">Never built.</p>';
+    body = b ? diagParts(b) : '<p class="meta">Never built.</p>';
   } else if (tab === 'next') {
     body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p><pre>${esc(d.preview.env_sh)}</pre>${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Configure)</p><pre>${esc(d.preview.configure_sh)}</pre>` : ''}<p class="meta">build.sh</p><pre>${esc(d.preview.build_sh)}</pre>`
       + (d.preview.install_sh ? `<p class="meta">install.sh</p><pre>${esc(d.preview.install_sh)}</pre>` : '')
@@ -682,7 +683,7 @@ function renderDetail() {
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
     ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
     <div class="cols"><div>
-      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ['warn', 'Warnings & errors' + (wb && wb.warnings != null ? ` (${wb.warnings}${wb.errors ? ` · <span class="tab-err">${wb.errors}</span>` : ''})` : '')], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
+      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
         ${tab === 'log' && b ? `<label class="autoscroll" title="Keep the newest lines in view; off: scroll freely"><input type="checkbox" id="autoscroll" ${autoScroll ? 'checked' : ''}>autoscroll</label>` : ''}</div>
       ${body}</div>
       <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
@@ -694,29 +695,77 @@ function renderDetail() {
   if (tab === 'log' && b) pollLog();
 }
 
-// the Warnings tab: errors first, then warnings (new ones first), filtered by flag
-let diagData = null, diagFor = null, diagFlag = null;
-function diagView(b) {
-  if (ACTIVE.includes(b.state)) return '<p class="meta">Warnings and errors are counted when the build has ended (the badge shows the lines so far).</p>';
-  if (diagFor !== b.id) {
-    diagFor = b.id; diagData = null; diagFlag = null;
-    api(`/api/build/${b.id}/diagnostics`).then(d => { if (diagFor === b.id) { diagData = d; renderDetail(); } }).catch(e => toast(e.message));
-    return '<p class="meta">Loading…</p>';
+// The Warnings tab, like the log: by part (prep, configure, build, install, test), each part from the job that ran
+// it last (partSource, the same versions as the log's); errors first, then warnings (new ones first), filtered by flag.
+let diagCache = {}, diagFlag = null, diagFlagPart = null;
+function diagOf(id) {  // the diagnostics of a finished job (loaded once)
+  if (!(id in diagCache)) {
+    diagCache[id] = null;
+    api(`/api/build/${id}/diagnostics`).then(d => { diagCache[id] = d; renderDetail(); }).catch(e => { delete diagCache[id]; toast(e.message); });
   }
-  if (!diagData) return '<p class="meta">Loading…</p>';
-  const d = diagData;
-  if (!d.items.length) return `<p class="meta">No compiler warnings or errors in this build's log${d.cmake_warnings ? ` (${d.cmake_warnings} CMake warnings in its configure step)` : ''}.</p>`;
+  return diagCache[id];
+}
+// [warnings, errors] of a part, from the builds list (null: not known yet)
+function partCounts(p) {
+  const src = partSource(p), j = src !== null && cellData ? cellData.builds.find(x => x.id === src) : null;
+  if (!j || ACTIVE.includes(j.state)) return null;
+  const d = diagCache[j.id];
+  if (d && d.parts) return d.parts[p] || [0, 0];
+  return j.diag_parts ? j.diag_parts[p] || [0, 0] : null;
+}
+function warnTabCount(b, wb) {
+  if (!b) return '';
+  const cs = PANES.map(([p]) => partSource(p) === null ? [0, 0] : partCounts(p));
+  let w, e;
+  if (cs.every(x => x)) { w = cs.reduce((a, x) => a + x[0], 0); e = cs.reduce((a, x) => a + x[1], 0); }
+  else if (wb && wb.warnings != null) { w = wb.warnings; e = wb.errors; }
+  else return '';
+  return ` (${w}${e ? ` · <span class="tab-err">${e}</span>` : ''})`;
+}
+// the part shown first: the one chosen (also in the log), else one with errors, else the build, else one with any
+function diagPane() {
+  if (logPane) return logPane;
+  const cs = Object.fromEntries(PANES.map(([p]) => [p, partCounts(p)]));
+  return PANES.map(([p]) => p).find(p => cs[p] && cs[p][1]) || (cs.build && cs.build[0] ? 'build' : null)
+    || PANES.map(([p]) => p).find(p => cs[p] && cs[p][0]) || 'build';
+}
+function diagParts(b) {
+  const d = cellData, pane = diagPane();
+  const segs = PANES.map(([p, l]) => {
+    const src = partSource(p), other = src !== null && src !== b.id, old = outdated(p, src), n = partCounts(p);
+    const tip = (other ? `from ${kindOf(d.builds.find(x => x.id === src))} ${src}` : '') + (old ? `${other ? '; ' : ''}not up to date: ${oldText(old)}` : '');
+    const count = (n && n[0] ? ` <span class="wn" title="${n[0]} distinct warnings">${n[0]}</span>` : '') + (n && n[1] ? ` <span class="wn err" title="${n[1]} errors">${n[1]}</span>` : '');
+    return `<a class="${pane === p ? 'on' : ''}${src === null || (n && !n[0] && !n[1]) ? ' empty' : ''}${old ? ' old' : ''}" data-pane="${p}" title="${esc(tip)}">${l}${other ? ` <span class="meta">· ${src}</span>` : ''}${count}${old ? ' <span class="oldmark">⚠</span>' : ''}</a>`;
+  }).join('');
+  const src = partSource(pane), srcJob = src !== null ? d.builds.find(x => x.id === src) : null, vers = partVersions(pane);
+  const from = srcJob && src !== b.id ? `${kindOf(srcJob)} ${src}, ${ago(srcJob.finished || srcJob.started)}` + (partVer[pane] ? '' : ` — ${kindOf(b)} ${b.id} did not run this part`) : '';
+  const verSel = vers.length > 1 || from
+    ? `<div class="partver meta">${from ? `<span>${esc(from)}</span>` : `<span>this ${kindOf(b)}'s</span>`}
+        <select data-partver="${pane}" title="the ${pane} part of other jobs">${vers.map(x => `<option value="${x.id}" ${x.id === src ? 'selected' : ''}>${kindOf(x)} ${x.id} · ${ago(x.finished || x.started || x.queued)}${x.id === b.id ? ' (this one)' : ''}</option>`).join('')}</select></div>` : '';
+  const old = outdated(pane, src);
+  const oldNote = old ? `<div class="partold">⚠ Not up to date: ${esc(oldText(old))}.</div>` : '';
+  return `<div class="segs">${segs}</div>${verSel}${oldNote}` + (srcJob ? diagView(srcJob, pane) : `<p class="meta">No job ran the ${pane} part yet.</p>`);
+}
+function diagView(b, part) {
+  if (ACTIVE.includes(b.state)) return `<p class="meta">Warnings and errors are counted when ${kindOf(b)} ${b.id} has ended (the badge shows the lines so far).</p>`;
+  const d = diagOf(b.id);
+  if (!d) return '<p class="meta">Loading…</p>';
+  if (diagFlagPart !== part) { diagFlag = null; diagFlagPart = part; }
+  const all = d.items.filter(x => (x.phase || 'build') === part);
+  const cm = part === 'configure' && d.cmake_warnings ? `; ${d.cmake_warnings} CMake warnings (see the log)` : '';
+  if (!all.length) return `<p class="meta">No compiler warnings or errors in the ${part} part of ${kindOf(b)} ${b.id}${cm}.</p>`;
   const flags = {};
-  for (const x of d.items) if (x.kind === 'warning') flags[x.flag || '(no flag)'] = (flags[x.flag || '(no flag)'] || 0) + 1;
-  const items = d.items.filter(x => !diagFlag || (diagFlag === 'error' ? x.kind === 'error' : diagFlag === 'new' ? x.new : (x.flag || '(no flag)') === diagFlag && x.kind === 'warning'))
+  for (const x of all) if (x.kind === 'warning') flags[x.flag || '(no flag)'] = (flags[x.flag || '(no flag)'] || 0) + 1;
+  const nw = all.filter(x => x.kind === 'warning').length, ne = all.length - nw, nn = all.filter(x => x.new).length;
+  const items = all.filter(x => !diagFlag || (diagFlag === 'error' ? x.kind === 'error' : diagFlag === 'new' ? x.new : (x.flag || '(no flag)') === diagFlag && x.kind === 'warning'))
     .sort((a, c) => (a.kind !== 'error') - (c.kind !== 'error') || !!c.new - !!a.new || (a.file < c.file ? -1 : a.file > c.file) || (a.line || 0) - (c.line || 0));
   const chip = (k, label, n) => `<a data-dflag="${esc(k)}" class="${diagFlag === k ? 'on' : ''}">${esc(label)} ${n}</a>`;
-  return `<div class="diag"><div class="meta">${d.warnings} distinct warnings (${d.warnings_total} warning lines)${d.warnings_new ? `, ${d.warnings_new} new since the previous successful build` : ''}, ${d.errors} errors${d.cmake_warnings ? `; ${d.cmake_warnings} CMake warnings` : ''}</div>
-    <div class="flags">${diagFlag ? '<a data-dflag="">all</a>' : ''}${d.errors ? chip('error', 'errors', d.errors) : ''}${d.warnings_new ? chip('new', 'new', d.warnings_new) : ''}
+  return `<div class="diag"><div class="meta">${nw} distinct warnings${nn ? `, ${nn} new since the last successful job that ran this part` : ''}, ${ne} errors${cm}</div>
+    <div class="flags">${diagFlag ? '<a data-dflag="">all</a>' : ''}${ne ? chip('error', 'errors', ne) : ''}${nn ? chip('new', 'new', nn) : ''}
       ${Object.entries(flags).sort((a, c) => c[1] - a[1]).map(([f, n]) => chip(f, f, n)).join('')}</div>
     <table>${items.slice(0, 500).map(x => `<tr class="${x.kind}"><td>${x.kind === 'error' ? '<span class="wn err">error</span>' : x.new ? '<span class="wn">new</span>' : ''}</td>
-      <td><div class="loc">${esc(x.file)}${x.line ? ':' + x.line : ''}${x.col ? ':' + x.col : ''}${x.n > 1 ? ` · ×${x.n}` : ''}${x.phase === 'configure' ? ' · configure step' : ''}</div><div class="msg">${esc(x.msg)}</div></td></tr>`).join('')}</table>
-    ${items.length > 500 ? `<p class="meta">… and ${items.length - 500} more (shipyard.py warnings ${b.id})</p>` : ''}</div>`;
+      <td><div class="loc">${esc(x.file)}${x.line ? ':' + x.line : ''}${x.col ? ':' + x.col : ''}${x.n > 1 ? ` · ×${x.n}` : ''}</div><div class="msg">${esc(x.msg)}</div></td></tr>`).join('')}</table>
+    ${items.length > 500 ? `<p class="meta">… and ${items.length - 500} more (shipyard.py warnings ${b.id} -p ${part})</p>` : ''}</div>`;
 }
 document.addEventListener('click', ev => {
   const f = ev.target.closest('[data-dflag]');

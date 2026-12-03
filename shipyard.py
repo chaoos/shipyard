@@ -105,6 +105,8 @@ COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none
            # diagnostics in its log (scan_diagnostics), once it ended: counts, and the distinct ones (JSON)
            ("builds", "warnings", "INTEGER"), ("builds", "warnings_total", "INTEGER"), ("builds", "warnings_new", "INTEGER"),
            ("builds", "errors", "INTEGER"), ("builds", "cmake_warnings", "INTEGER"), ("builds", "diagnostics", "TEXT"),
+           # JSON {part: [warnings, errors]} (distinct, per part of the log: prep, configure, build, install, test)
+           ("builds", "diag_parts", "TEXT"),
            ("builds", "live_counts", "TEXT"),  # JSON, while it runs: warning and error lines so far
            # code:variant it was built as, when that code or variant was renamed since: its directories on
            # the machine have the old name (stale until built again; prune removes them)
@@ -152,6 +154,9 @@ STAMP_RE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
 
 # shipyard's lines that start a part of a log (as the page splits it): the others belong to the part before
 SECTION_RE = re.compile(rb"^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d )?\[shipyard\] (configure \(|build$|install$|test$)", re.M)
+
+
+LOG_PARTS = ("prep", "configure", "build", "install", "test")
 
 
 def log_sections(data: bytes) -> dict:
@@ -252,15 +257,16 @@ MAX_DIAGNOSTICS = 2000  # distinct ones kept per build
 
 def scan_diagnostics(data: bytes) -> dict:
   """Warnings and errors in a build log: {warnings (distinct), warnings_total, errors (distinct),
-  cmake_warnings, items: [{kind, file, line, col, msg, flag, n, phase}]} (distinct: file, line, message)."""
+  cmake_warnings, items: [{kind, file, line, col, msg, flag, n, phase}]} (distinct: file, line, message, part of the log;
+  phase: the part, prep, configure, build, install or test)."""
   items, phase, total, cmake = {}, "prep", 0, 0
   for raw in data.decode("utf-8", "replace").splitlines():
     line = STAMP_RE.sub("", ANSI_RE.sub("", raw)).strip()
     if line.startswith("[shipyard]"):
       if line.startswith("[shipyard] configure ("):
         phase = "configure"
-      elif line == "[shipyard] build":
-        phase = "build"
+      elif line in ("[shipyard] build", "[shipyard] install", "[shipyard] test"):
+        phase = line.split()[1]
       continue
     if CMAKE_WARNING_RE.match(line):
       cmake += 1
@@ -272,7 +278,7 @@ def scan_diagnostics(data: bytes) -> dict:
         msg = m["msg"].strip()
         flag = FLAG_RE.search(msg)
         code = m.groupdict().get("code")
-        key = (kind, m["file"] or "", m.groupdict().get("line") or "", msg)
+        key = (kind, m["file"] or "", m.groupdict().get("line") or "", msg, phase)
         if kind == "warning":
           total += 1
         if key in items:
@@ -283,7 +289,10 @@ def scan_diagnostics(data: bytes) -> dict:
                         "flag": flag[1] if flag else (f"#{code}" if code else None), "n": 1, "phase": phase}
         break
   vals = list(items.values())
-  return {"warnings": sum(1 for d in vals if d["kind"] == "warning"), "warnings_total": total,
+  parts = {}
+  for d in vals:
+    parts.setdefault(d["phase"], [0, 0])[d["kind"] == "error"] += 1
+  return {"warnings": sum(1 for d in vals if d["kind"] == "warning"), "warnings_total": total, "parts": parts,
           "errors": sum(1 for d in vals if d["kind"] == "error"), "cmake_warnings": cmake, "items": vals}
 
 
@@ -2556,31 +2565,39 @@ fi
     self.wake.set()
 
   def diagnostics(self, build_id) -> dict | None:
-    """The warnings and errors of a finished build (scanned from its log once, then kept), with how many
-    of its warnings the previous successful build of the same code, machine and variant did not have."""
+    """The warnings and errors of a finished job (scanned from its log once, then kept), by part of the log;
+    new: the warnings of a part that the last successful job before it that ran that part did not have."""
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
-    if b["state"] in ACTIVE or b["kind"] == "test":
+    if b["state"] in ACTIVE:
       return None
-    if b["warnings"] is None:
-      f = self.logs / f"{build_id}.log"
+    f = self.logs / f"{build_id}.log"
+    if b["warnings"] is None or (b["diag_parts"] is None and f.exists()):  # (also: scanned before it had parts)
       if not f.exists():
         return None
       d = scan_diagnostics(f.read_bytes())
-      prev = self.q("SELECT id FROM builds WHERE code=? AND machine=? AND variant=? AND state='done' AND id<? "
-                    "AND COALESCE(kind, 'build') IN ('build', 'compile') "
-                    "ORDER BY id DESC LIMIT 1", (b["code"], b["machine"], b["variant"], build_id))
-      before = self.diagnostics(prev[0]["id"]) if prev else None
-      # new: not in the previous build, by file and message (a warning that only moved a few lines is old)
-      old = {(x["kind"], x["file"], x["msg"]) for x in before["items"]} if before else None
-      for x in d["items"]:
-        x["new"] = old is not None and x["kind"] == "warning" and (x["kind"], x["file"], x["msg"]) not in old
-      new = sum(1 for x in d["items"] if x.get("new")) if old is not None else None
-      self.x("UPDATE builds SET warnings=?, warnings_total=?, warnings_new=?, errors=?, cmake_warnings=?, diagnostics=? "
-             "WHERE id=?", (d["warnings"], d["warnings_total"], new, d["errors"], d["cmake_warnings"],
-                           json.dumps(d["items"]), build_id))
+      earlier = self.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state='done' AND id<? "
+                       "ORDER BY id DESC LIMIT 30", (b["code"], b["machine"], b["variant"], build_id))
+      new, compared = 0, False
+      for part in {x["phase"] for x in d["items"]}:
+        prev = next((e for e in earlier if part == "prep" or part in (self.sections_of(e) or {})), None)
+        before = self.diagnostics(prev["id"]) if prev else None
+        if before is None:
+          continue
+        compared = True
+        # new: not in that part before, by file and message (a warning that only moved a few lines is old)
+        old = {(x["kind"], x["file"], x["msg"]) for x in before["items"] if x.get("phase", "build") == part}
+        for x in d["items"]:
+          if x["phase"] == part and x["kind"] == "warning" and (x["kind"], x["file"], x["msg"]) not in old:
+            x["new"] = True
+            new += 1
+      new = new if compared else None
+      self.x("UPDATE builds SET warnings=?, warnings_total=?, warnings_new=?, errors=?, cmake_warnings=?, diagnostics=?, "
+             "diag_parts=? WHERE id=?", (d["warnings"], d["warnings_total"], new, d["errors"], d["cmake_warnings"],
+                                         json.dumps(d["items"]), json.dumps(d["parts"]), build_id))
       return dict(d, warnings_new=new)
     return {"warnings": b["warnings"], "warnings_total": b["warnings_total"], "warnings_new": b["warnings_new"],
-            "errors": b["errors"], "cmake_warnings": b["cmake_warnings"], "items": json.loads(b["diagnostics"] or "[]")}
+            "errors": b["errors"], "cmake_warnings": b["cmake_warnings"], "items": json.loads(b["diagnostics"] or "[]"),
+            "parts": json.loads(b["diag_parts"] or "{}")}
 
   def cancel(self, build_id):
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
@@ -2698,7 +2715,8 @@ def brief(b) -> dict | None:
   return {k: b[k] for k in ("id", "state", "sha", "base", "branch", "dirty", "subject", "queued", "started", "finished",
                             "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean", "peak_mem", "build_type",
                             "warnings", "warnings_total", "warnings_new", "errors", "cmake_warnings", "kind", "tests_of",
-                            "run_tests")} | {"tests": json.loads(b["tests"]) if b.get("tests") else None}
+                            "run_tests")} | {"tests": json.loads(b["tests"]) if b.get("tests") else None,
+                                             "diag_parts": json.loads(b["diag_parts"]) if b.get("diag_parts") else None}
 
 
 def fingerprint_diff(then: str, now: str) -> list[str]:
@@ -3083,19 +3101,24 @@ def resolve_build(y: Yard, what) -> int:
   return b["id"]
 
 
-def cmd_log(y: Yard, args):
+def part_source(y: Yard, args, part) -> int:
+  """The job asked for; with a part and code@machine:variant, the last job that ran that part (e.g. the configure
+  step before a Build alone)."""
   bid = resolve_build(y, args.build)
-  if args.phase and args.phase != "prep" and args.build and not str(args.build).isdigit():
-    # (code@machine:variant: the part of the last job that ran it, e.g. the configure step before a Build alone)
+  if part and part != "prep" and args.build and not str(args.build).isdigit():
     b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
-    if b["state"] not in ACTIVE and args.phase not in (y.sections_of(b) or {}):
+    if b["state"] not in ACTIVE and part not in (y.sections_of(b) or {}):
       for o in y.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND id<? ORDER BY id DESC LIMIT 200",
                    (b["code"], b["machine"], b["variant"], bid)):
-        if args.phase in (y.sections_of(o) or {}):
-          print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid} did not run {args.phase}: "
+        if part in (y.sections_of(o) or {}):
+          print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid} did not run {part}: "
                       f"that of {KIND_LABEL[o['kind'] or 'build']} {o['id']}", "queued"))
-          bid = o["id"]
-          break
+          return o["id"]
+  return bid
+
+
+def cmd_log(y: Yard, args):
+  bid = part_source(y, args, args.phase)
   if args.follow:
     start_engine(y)
     return 0 if follow(y, [bid], args.phase) else 1
@@ -3173,28 +3196,42 @@ def cmd_test(y: Yard, args):
 
 
 def cmd_warnings(y: Yard, args):
-  """The warnings and errors of a build, grouped by flag; the new ones (since the previous successful
-  build of the same code, machine and variant) marked."""
-  bid = resolve_build(y, args.build)
+  """The warnings and errors of a job, by part of its log (-p: one part; with code@machine:variant, of the last
+  job that ran it), grouped by flag; the new ones (since the last successful job that ran that part) marked."""
+  bid = part_source(y, args, args.part)
   b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
   d = y.diagnostics(bid)
-  name = f"build {bid}: {b['code']}@{b['machine']}:{b['variant']}"
+  name = f"{KIND_LABEL[b['kind'] or 'build']} {bid}: {b['code']}@{b['machine']}:{b['variant']}"
   if d is None:
     print(f"{name} is {b['state']}: its warnings are counted when it ended")
     return 0
-  items = [x for x in d["items"] if not args.new or x.get("new")]
-  items.sort(key=lambda x: (x["kind"] != "error", not x.get("new"), x["flag"] or "~", x["file"], x["line"] or 0))
+  every = [x for x in d["items"] if not args.part or x.get("phase", "build") == args.part]
+  items = [x for x in every if not args.new or x.get("new")]
+  order = {p: i for i, p in enumerate(LOG_PARTS)}
+  items.sort(key=lambda x: (order.get(x.get("phase"), 9), x["kind"] != "error", not x.get("new"), x["flag"] or "~",
+                            x["file"], x["line"] or 0))
+  part = None
   for x in items:
+    if x.get("phase") != part and not args.part:
+      part = x.get("phase")
+      print(paint(f"[{part}]", "queued"))
     loc = x["file"] + (f":{x['line']}" if x["line"] else "") + (f":{x['col']}" if x["col"] else "")
     tag = paint("error", "failed") if x["kind"] == "error" else paint("new", "stale") if x.get("new") else "     "
     print(f"{tag:<5} {loc}: {x['msg']}" + (f"  (x{x['n']})" if x["n"] > 1 else ""))
   flags = defaultdict(int)
-  for x in d["items"]:
+  for x in every:
     if x["kind"] == "warning":
       flags[x["flag"] or "(no flag)"] += 1
-  print(f"--- {name}: {d['warnings']} warning{'' if d['warnings'] == 1 else 's'} ({d['warnings_total']} lines)"
-        + (f", {d['warnings_new']} new" if d.get("warnings_new") else "") + f", {d['errors']} errors"
-        + (f", {d['cmake_warnings']} CMake warnings" if d["cmake_warnings"] else ""))
+  if args.part:
+    w, e = sum(x["kind"] == "warning" for x in every), sum(x["kind"] == "error" for x in every)
+    n = sum(1 for x in every if x.get("new"))
+    print(f"--- {name}, {args.part}: {w} warning{'' if w == 1 else 's'}" + (f", {n} new" if n else "") + f", {e} errors")
+  else:
+    print(f"--- {name}: {d['warnings']} warning{'' if d['warnings'] == 1 else 's'} ({d['warnings_total']} lines)"
+          + (f", {d['warnings_new']} new" if d.get("warnings_new") else "") + f", {d['errors']} errors"
+          + (f", {d['cmake_warnings']} CMake warnings" if d["cmake_warnings"] else "")
+          + (" — " + ", ".join(f"{p}: {v[0]}" + (f" + {v[1]} errors" if v[1] else "") for p, v in
+                                sorted(d.get("parts", {}).items(), key=lambda kv: order.get(kv[0], 9))) if len(d.get("parts") or {}) > 1 else ""))
   if flags:
     print("    " + ", ".join(f"{k} {v}" for k, v in sorted(flags.items(), key=lambda kv: -kv[1])))
 
@@ -3340,9 +3377,11 @@ def main() -> int:
   p.add_argument("-p", "--phase", choices=["prep", "test"], help="Only this part of the log.")
   p.set_defaults(fn=cmd_test)
   p = sub.add_parser("warnings", aliases=["errors"],
-                     help="The compiler warnings and errors of a build (id or code@machine:variant; default: the last).")
+                     help="The compiler warnings and errors of a job, by part of its log (id or code@machine:variant; default: the last).")
   p.add_argument("build", nargs="?")
-  p.add_argument("--new", action="store_true", help="Only those the previous successful build did not have.")
+  p.add_argument("-p", "--part", choices=LOG_PARTS, help="Only this part of the log (with code@machine:variant: "
+                 "of the last job that ran it).")
+  p.add_argument("--new", action="store_true", help="Only those the last successful job that ran that part did not have.")
   p.set_defaults(fn=cmd_warnings)
   p = sub.add_parser("build-type", help="Show or set the build type (CMAKE_BUILD_TYPE) of code@machine:variant.")
   p.add_argument("spec")
