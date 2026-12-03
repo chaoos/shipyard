@@ -315,7 +315,8 @@ function dur(b) {
   const s = (b.finished || Date.now() / 1000) - b.started;
   return s < 90 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
 }
-const shaText = b => b && b.sha ? `${b.sha.slice(0, 10)} on ${esc(b.branch)}${b.dirty ? ' +changes' : ''}` : '';
+const onBranch = b => b.branch && !b.sha.startsWith(b.branch) ? ` on ${esc(b.branch)}` : '';  // (none for a commit hash)
+const shaText = b => b && b.sha ? `${b.sha.slice(0, 10)}${onBranch(b)}${b.dirty ? ' +changes' : ''}` : '';
 function toast(msg, ms = 3500) {
   const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
   clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms);
@@ -548,7 +549,7 @@ function renderDetail() {
         <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) ? 'disabled' : ''} title="Compare the environment on the machine now with the one of the last build">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
         <button data-do="close">✕</button></span></div>
-    ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? 'branch ' + esc(c.local.branch) + ' of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
+    ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
     ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})` : `build ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean build' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
     ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
@@ -903,9 +904,23 @@ function layerFieldsAll(l, inherit) {
 const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>on</b><select data-key>${Object.keys(cfgData.machines).map(x =>
   `<option ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${layerFields(l, true)}</div></div>`;
+// What is built: a branch, tag or commit of the local clone, or (checkbox, instead) its current state.
+const sourceFields = (l, inherit) => fld('branch', 'branch', l.current ? '' : (l.branch || ''), {mono: true,
+    ph: inherit ? 'empty: as for the code' : 'empty: what is checked out (with uncommitted changes to tracked files)',
+    hint: 'a branch, tag or commit hash of the local clone: exactly that commit (a branch not there locally: origin/branch, as of the last git fetch)'})
+  + fld('current state', 'current', '', {html: `<div class="checks"><label><input type="checkbox" data-f="current" ${l.current ? 'checked' : ''}>the current state of the code (whatever is checked out, with uncommitted changes and untracked files; not those .gitignore leaves out)</label></div>`,
+    hint: 'instead of a branch' + (inherit ? ', also if the code has one' : '')});
+document.addEventListener('change', ev => {  // (the current state replaces the branch)
+  if (ev.target.matches('input[data-f=current]')) syncSource(ev.target.closest('.fields'));
+});
+function syncSource(fields) {
+  const cb = [...fields.querySelectorAll('input[data-f=current]')].find(e => e.closest('.fields') === fields);
+  const br = [...fields.querySelectorAll('input[data-f=branch]')].find(e => e.closest('.fields') === fields);
+  if (cb && br) { br.disabled = cb.checked; if (cb.checked) br.value = ''; }
+}
 const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key value="${esc(v)}" style="width:180px" placeholder="debug" title="letters, digits, _, -, . and / (e.g. feature/x)">
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
-  <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${fld('branch', 'branch', l.branch || '', {mono: true, ph: 'empty: as for the code', hint: 'build another branch of the local clone for this variant'})}${layerFields(l, true)}</div></div>`;
+  <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
 // default: for the others). The machines' vars from their forms (name = value lines), for suggestions.
 function machineVars(m) {
@@ -958,7 +973,7 @@ function renderCfgEditor() {
   if (cfgShown === key) return;  // (keeps what is being typed)
   cfgShown = key; cfgDirty = false; cfgOut = '';
   const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: ''}
-    : {path: '', description: '', untracked: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
+    : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
   const file = e ? (e.alone ? `<div class="meta">file <code>${esc(e.file)}</code></div>`
     : `<div class="meta">defined in <code>${esc(e.file)}</code> with others: saving moves it into <code>${esc(cfgData.dir)}/${kind}/${esc(name)}.toml</code> (the rest of that file stays as it is)</div>`)
     : `<div class="meta">goes into <code>${esc(cfgData.dir)}/${kind}/NAME.toml</code></div>`;
@@ -984,9 +999,8 @@ function renderCfgEditor() {
     body = `<div class="fields">
       ${fld('name', 'name', name || '', {mono: true, ph: 'quda'})}
       ${fld('description', 'description', f.description)}
-      ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone: what is checked out there is built, with its uncommitted changes (unless a branch is given)'})}
-      ${fld('branch', 'branch', f.branch, {mono: true, ph: 'empty: what is checked out', hint: 'build this branch of the local clone instead (its last commit; with the uncommitted changes if it is the one checked out). Not there locally: origin/branch, as of the last git fetch. A tag or commit works too'})}
-      ${fld('untracked', 'untracked', '', {html: `<div class="checks"><label><input type="checkbox" data-f="untracked" ${f.untracked ? 'checked' : ''}>also files git does not track (git add -A; else new files need git add)</label></div>`})}
+      ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone the code comes from'})}
+      ${sourceFields(f, false)}
       ${fld('machines', 'machines', '', {html: machineChecks('machines', f.machines), hint: 'where it is built; none checked: everywhere'})}
       ${layerFields(f, false)}
     </div>
@@ -1014,6 +1028,7 @@ function renderCfgEditor() {
     ${cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
     ${body}
     <div id="cfg-out"></div></div>`;
+  ed.querySelectorAll('.fields').forEach(syncSource);
   validateCfg();
 }
 

@@ -314,8 +314,8 @@ def missing_of(fingerprint: str | None) -> list[str]:
 MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description"}
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
               "requires_env", "build_type"}
-CODE_KEYS = LAYER_KEYS | {"path", "branch", "untracked", "machines", "variants", "on", "by", "description"}
-VARIANT_KEYS = LAYER_KEYS | {"machines", "branch"}
+CODE_KEYS = LAYER_KEYS | {"path", "branch", "current", "untracked", "machines", "variants", "on", "by", "description"}
+VARIANT_KEYS = LAYER_KEYS | {"machines", "branch", "current"}
 BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR has no table of its own
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
@@ -329,6 +329,7 @@ TYPES = {  # key: (check, what it should be)
   "max_builds": (lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1, "a number (1 or more)"),
   "machines": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of machine names"),
   "untracked": (lambda v: isinstance(v, bool), "true or false"),
+  "current": (lambda v: isinstance(v, bool), "true or false"),
   "requires_env": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z_]\w*", x) for x in v),
                    "a list of names of environment variables"),
   "needs": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v) or isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
@@ -366,6 +367,9 @@ class Config:
       self.check_keys(c, CODE_KEYS, f"codes.{name}")
       if not c.get("path"):
         raise ValueError(f"codes.{name}: path (the local clone) is missing")
+      for where, layer in [(f"codes.{name}", c), *[(f"codes.{name}.variants.{v}", l) for v, l in c.get("variants", {}).items()]]:
+        if layer.get("branch") and layer.get("current"):
+          raise ValueError(f"{where}: branch or current = true (the current state of the clone), not both")
       for m, layer in c.get("on", {}).items():
         if m not in self.machines:
           raise ValueError(f"codes.{name}.on.{m}: no machine {m!r}")
@@ -556,7 +560,7 @@ def toml_value(v, multiline=False) -> str:
   raise ValueError(f"Cannot write {v!r} as TOML")
 
 
-ORDER = ["description", "host", "path", "branch", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
+ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
          "requires_env", "env", "configure", "build", "install", "test", "test_wrapper", "test_on_build"]
 
 
@@ -754,10 +758,11 @@ def to_form(kind: str, d: dict) -> dict:
             "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {}))}
   out = layer(d)
   out.update(path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
-             untracked=bool(d.get("untracked")), machines=list(d.get("machines", [])),
+             current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
              on={m: layer(l) for m, l in d.get("on", {}).items()},
              by={var: {val: layer(l) for val, l in t.items()} for var, t in d.get("by", {}).items()},
-             variants={v: dict(layer(l), machines=list(l.get("machines", [])), branch=l.get("branch", ""))
+             variants={v: dict(layer(l), machines=list(l.get("machines", [])), branch=l.get("branch", ""),
+                           current=bool(l.get("current")))
                        for v, l in d.get("variants", {}).items()})
   return out
 
@@ -817,11 +822,13 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["vars"] = v
     return out
   out = {}
-  for k in ("description", "path", "branch"):
+  for k in ("description", "path"):
     if text(k).strip():
       out[k] = text(k).strip()
-  if f.get("untracked"):
-    out["untracked"] = True
+  if f.get("current"):  # (also what untracked = true was)
+    out["current"] = True
+  elif text("branch").strip():
+    out["branch"] = text("branch").strip()
   if f.get("machines"):
     out["machines"] = list(f["machines"])
   out.update(layer(f, where))
@@ -846,7 +853,9 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     variants[v] = layer(l, f"{where}.variants.{v}")
     if l.get("machines"):
       variants[v]["machines"] = list(l["machines"])
-    if text("branch", l).strip():
+    if l.get("current"):
+      variants[v]["current"] = True
+    elif text("branch", l).strip():
       variants[v]["branch"] = text("branch", l).strip()
   if variants:
     out["variants"] = variants
@@ -923,30 +932,32 @@ def parse_spec(spec: str) -> tuple:
 # --- Local clones -------------------------------------------------------------------------------------
 
 def resolve_branch(root: Path, branch: str) -> tuple[str, str]:
-  """(commit, name) of a branch (or tag, or commit) in a local clone; a branch that is not there locally
-  is taken from origin (origin/B, as of the last fetch)."""
+  """(commit, name) of a branch, tag or commit (hash, also abbreviated) in a local clone; a branch that
+  is not there locally is taken from origin (origin/B, as of the last fetch)."""
   for name in (branch, f"origin/{branch}"):
     try:
-      return git("rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", cwd=root), name
+      sha = git("rev-parse", "--verify", "--quiet", f"{name}^{{commit}}", cwd=root)
     except Exception:
       continue
-  raise RuntimeError(f"no branch {branch} in {root} (nor origin/{branch}: git fetch?)")
+    return sha, (sha[:10] if re.fullmatch(r"[0-9a-f]{4,40}", name) and sha.startswith(name) else name)
+  what = "commit" if re.fullmatch(r"[0-9a-f]{4,40}", branch) else "branch"
+  raise RuntimeError(f"no {what} {branch} in {root}" + (f" (nor origin/{branch}: git fetch?)" if what == "branch" else " (git fetch?)"))
 
 
 def snapshot(path: str, untracked=False, branch=None) -> dict:
   """The code to build from a local clone: HEAD, or a commit of the working tree on top of it
-  (the same changes give the same commit). Only tracked files unless untracked (git add -A).
-  With a branch other than the one checked out: the last commit on that branch."""
+  (the same changes give the same commit). Only tracked files unless untracked (git add -A: the current
+  state, new files too, except those .gitignore leaves out). With a branch (or tag, or commit): that
+  commit, nothing of the working tree."""
   root = Path(path).expanduser()
   if not (root / ".git").exists():
     raise RuntimeError(f"{root} is not a git clone")
-  head = git("rev-parse", "HEAD", cwd=root)
-  current = git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
-  if branch and branch != current:
+  if branch:
     sha, name = resolve_branch(root, branch)
     return {"sha": sha, "base": sha, "branch": name, "dirty": False, "checked_out": False,
             "subject": git("log", "-1", "--format=%s", sha, cwd=root)}
-  branch = current
+  head = git("rev-parse", "HEAD", cwd=root)
+  branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
   index = Path(git("rev-parse", "--git-path", "index", cwd=root))
   index = index if index.is_absolute() else root / index
   with tempfile.TemporaryDirectory(prefix="shipyard-") as tmp:
@@ -958,13 +969,13 @@ def snapshot(path: str, untracked=False, branch=None) -> dict:
     tree = git("write-tree", cwd=root, env=env)
   subject = git("log", "-1", "--format=%s", head, cwd=root)
   if tree == git("rev-parse", "HEAD^{tree}", cwd=root):
-    return {"sha": head, "base": head, "branch": branch, "dirty": False, "checked_out": True, "subject": subject}
+    return {"sha": head, "base": head, "branch": branch, "dirty": False, "checked_out": True, "current": untracked, "subject": subject}
   date = git("log", "-1", "--format=%cI", head, cwd=root)
   who = {"GIT_AUTHOR_NAME": "shipyard", "GIT_AUTHOR_EMAIL": "shipyard@localhost", "GIT_AUTHOR_DATE": date,
          "GIT_COMMITTER_NAME": "shipyard", "GIT_COMMITTER_EMAIL": "shipyard@localhost", "GIT_COMMITTER_DATE": date}
   sha = git("commit-tree", tree, "-p", head, "-m", f"shipyard: uncommitted changes on {branch}", cwd=root, env=who)
   git("update-ref", f"refs/shipyard/snapshots/{sha}", sha, cwd=root)  # keeps it (for diffs later)
-  return {"sha": sha, "base": head, "branch": branch, "dirty": True, "checked_out": True, "subject": subject}
+  return {"sha": sha, "base": head, "branch": branch, "dirty": True, "checked_out": True, "current": untracked, "subject": subject}
 
 
 # --- Machines -----------------------------------------------------------------------------------------
@@ -1002,7 +1013,7 @@ class Yard:
     self.wake = threading.Event()
     self.contact: dict[str, dict] = {}
     self.conn_cache = (0.0, {})
-    self.snapshots: dict = {}  # (code, branch) -> (time, snapshot or error)
+    self.snapshots: dict = {}  # (code, source) -> (time, snapshot or error)
     self.tails: dict[int, str] = {}  # running build -> its log as read last
     self.progress: dict[int, dict] = {}  # running build -> parse_progress of its log, with t0, p0, eta
     self.memory: dict[int, dict] = {}  # running build -> memory of its processes and of the machine (track_memory)
@@ -1508,21 +1519,28 @@ rm -rf "$d"
             "configure_key": recipe_hash(env_body, configure_body, wrapper) if configure_sh else None}
 
   # what is built where
-  def branch_of(self, code, variant="default", cfg=None) -> str | None:
-    """The branch a variant of a code is built from (its own, the code's), or None: what is checked out."""
+  def source_of(self, code, variant="default", cfg=None) -> tuple[str | None, bool]:
+    """What a variant of a code is built from: (branch, tag or commit, None) and whether the current state of
+    the clone with untracked files (current = true); the variant's setting, else the code's. Neither: what
+    is checked out, with the uncommitted changes of tracked files."""
     c = (cfg or self.config()).codes[code]
-    return (c.get("variants", {}).get(variant, {}).get("branch") or c.get("branch") or "").strip() or None
+    for layer in (c.get("variants", {}).get(variant, {}), c):
+      if layer.get("current") or (layer is c and layer.get("untracked")):
+        return None, True
+      if str(layer.get("branch") or "").strip():
+        return layer["branch"].strip(), False
+    return None, False
 
   def snapshot(self, code, variant="default", fresh=False) -> dict:
     """{sha, base, branch, dirty, subject} of what is built of the code's variant now (from its local clone), or {error}."""
-    c, branch = self.config().codes[code], self.branch_of(code, variant)
-    t, snap = self.snapshots.get((code, branch), (0, None))
+    c, source = self.config().codes[code], self.source_of(code, variant)
+    t, snap = self.snapshots.get((code, source), (0, None))
     if fresh or time.time() - t > SNAPSHOT_TTL:
       try:
-        snap = snapshot(c["path"], bool(c.get("untracked")), branch)
+        snap = snapshot(c["path"], source[1], source[0])
       except Exception as e:
         snap = {"error": str(e)}
-      self.snapshots[(code, branch)] = (time.time(), snap)
+      self.snapshots[(code, source)] = (time.time(), snap)
     return snap
 
   def last(self, code, machine, variant, states=None, kind="build") -> dict | None:
@@ -1812,7 +1830,7 @@ rm -rf "$d"
       v = r["values"]
       jobdir = f"{root}/jobs/{b['id']}"
       cmd = f"""d=$(pwd)
-echo "[shipyard] test {b['id']}: {v['code']}@{v['machine']}:{v['variant']}, of build {ok['id']} ({ok['sha'][:10]} on {ok['branch']})"
+echo "[shipyard] test {b['id']}: {v['code']}@{v['machine']}:{v['variant']}, of build {ok['id']} ({ok['sha'][:10]}{on_branch(ok)})"
 set +e
 bash -l "$d/fingerprint.sh" {shlex.quote(v['build'])}/env.sh > "$d/fingerprint" 2> /dev/null < /dev/null
 echo "[shipyard] build directory: {v['build']}"
@@ -1873,7 +1891,7 @@ echo $? > "$d/test_exit"
     q = shlex.quote
     src, build, prefix, sha = q(v["src"]), q(v["build"]), q(v["prefix"]), q(snap["sha"])
     what = f"{v['code']}@{v['machine']}:{v['variant']}"
-    desc = f"{snap['sha'][:10]} on {snap['branch']}" + (" (with uncommitted changes)" if snap["dirty"] else "")
+    desc = f"{snap['sha'][:10]}{on_branch(snap)}" + (" (with uncommitted changes)" if snap["dirty"] else "")
     out = m.sh(f"""set -e
 d={q(jobdir)}
 rm -rf "$d"; mkdir -p "$d"
@@ -2415,6 +2433,12 @@ COLORS = {"up to date": "32", "done": "32", "stale": "33", "running": "35", "sta
           "failed": "31", "lost": "31", "skipped": "31", "cancelled": "90", "never built": "90"}
 
 
+def on_branch(b) -> str:
+  """ on BRANCH of a build or snapshot (nothing for one of a commit hash: its branch is the hash)."""
+  br = b.get("branch") or ""
+  return "" if not br or (b.get("sha") or "").startswith(br) else f" on {br}"
+
+
 def paint(text, state):
   return f"\033[{COLORS.get(state, '0')}m{text}\033[0m" if sys.stdout.isatty() else text
 
@@ -2439,12 +2463,12 @@ def cmd_status(y: Yard, args):
   for row in mx["rows"]:
     name = row["code"] + ("" if row["variant"] == "default" else f":{row['variant']}")
     local = next(iter(row["cells"].values()), {}).get("local", {}) if row["cells"] else {}
-    head = (f"{local['sha'][:10]} on {local['branch']}" + (" +changes" if local.get("dirty") else "")) if local.get("sha") \
+    head = (f"{local['sha'][:10]}{on_branch(local)}" + (" +changes" if local.get("dirty") else "")) if local.get("sha") \
       else local.get("error", "")
     print(f"{name}  ({row['path']}: {head})")
     for m, c in row["cells"].items():
       ok = c["ok"]
-      what = f"{ok['sha'][:10]} on {ok['branch']}{' +changes' if ok['dirty'] else ''}, build {ok['id']}, {ago(ok['finished'])}" if ok else ""
+      what = f"{ok['sha'][:10]}{on_branch(ok)}{' +changes' if ok['dirty'] else ''}, build {ok['id']}, {ago(ok['finished'])}" if ok else ""
       why = f" ({', '.join(c['reasons'])})" if c["reasons"] else ""
       if c["state"] in BAD and c["last"]:
         why += f" (build {c['last']['id']}: {c['last']['error']})"
@@ -2641,7 +2665,7 @@ def cmd_log(y: Yard, args):
 
 def cmd_builds(y: Yard, args):
   for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (args.n,)):
-    sha = f"{b['sha'][:10]} {b['branch']}{' +changes' if b['dirty'] else ''}" if b["sha"] else ""
+    sha = f"{b['sha'][:10]}{on_branch(b)}{' +changes' if b['dirty'] else ''}" if b["sha"] else ""
     name = f"{b['code']}@{b['machine']}:{b['variant']}" + (f" (test of {b['tests_of']})" if b["kind"] == "test" else "")
     t = json.loads(b["tests"] or "null")
     if t and b["kind"] != "test":

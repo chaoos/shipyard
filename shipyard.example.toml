@@ -66,7 +66,8 @@ vars = { gpu = "amd", gpu_arch = "gfx942", kokkos_arch = ["AMD_GFX942_APU"] }
 
 
 [codes.quda]
-path = "~/projects/quda"         # the local clone: what is checked out there is built, with uncommitted changes (or: branch = "...")
+path = "~/projects/quda"         # the local clone: what is checked out there is built, with uncommitted changes
+                                 # (or: branch = "a branch, tag or commit", or current = true: with untracked files too)
 description = "QUDA (cmake)"
 # CMAKE_BUILD_TYPE: a command must use it, as {cmake_build_type} (-DCMAKE_BUILD_TYPE=..., below) or
 # {build_type}; the page offers QUDA's own types (DEVEL, RELEASE, STRICT, ...) read from its CMakeLists.txt
@@ -94,7 +95,7 @@ build_type = "DEVEL"
 machines = ["local", "gpu7"]
 
 # a branch next to what is checked out: its last commit in the local clone (or origin/develop, as of
-# the last git fetch); branch = "..." on the code itself builds that instead of what is checked out
+# the last git fetch; a tag or commit hash works too); on the code itself it replaces what is checked out
 [codes.quda.variants.develop]
 branch = "develop"
 machines = ["gpu7"]
