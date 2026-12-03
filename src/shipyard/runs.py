@@ -1,26 +1,31 @@
 """Running studies: their builds, snapshots, job arrays, the minimal monitoring of their jobs, outputs and results."""
 
 from __future__ import annotations
+import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import shlex
 import shutil
 import tarfile
+import tempfile
 import threading
 import time
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 
 from .hub import EOF, NotFound, TIMESTAMPER, job_script as detached_script, job_state_sh
 from .common import ACTIVE, BAD, MARK, log
-from .config import text_of
+from .config import Config, text_of
 from .names import base_of
 from .params import param_values, split_instance, value_text
 from .render import build_paths
-from .studies import (ALWAYS_COLLECT, FAILED, FINAL, Study, extract_metrics, job_script, merge_run, results_csv,
-                      run_dir_name, run_layers, shell_runner, study_files, task_file, write_if_changed)
+from .studies import (ALWAYS_COLLECT, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, extract_metrics, job_script, merge_options,
+                      merge_run, results_csv, run_dir_name, run_layers, shell_runner, study_files, study_from_form,
+                      study_sources, study_to_form, study_toml, task_file, write_if_changed)
 
 UNDER_WAY = ("waiting", "submitting", "pending", "running")
 SLURM_STATES = {"COMPLETED": "completed", "FAILED": "failed", "TIMEOUT": "timeout", "OUT_OF_MEMORY": "oom",
@@ -72,6 +77,225 @@ class Runs:
       raise ValueError(s["error"])
     return s
 
+  # creating and editing studies (the page)
+  def study_locations(self) -> list[dict]:
+    """Where new studies can go: the studies globs with one * as a whole directory name (DIR/*/study.toml)."""
+    out = []
+    for pat in self.config().study_patterns:
+      parts = Path(os.path.normpath(pat)).parts
+      wild = [i for i, x in enumerate(parts) if any(c in x for c in "*?[")]
+      if len(wild) == 1 and parts[wild[0]] == "*" and 0 < wild[0] < len(parts) - 1:
+        i = wild[0]
+        out.append({"pattern": os.path.normpath(pat), "dir": str(Path(*parts[:i])), "file": str(Path(*parts[i + 1:]))})
+    return out
+
+  def add_studies_glob(self, pattern: str) -> dict:
+    """Add studies = [pattern] to the main configuration file (only if it has none: then edit it by hand)."""
+    pattern = pattern.strip()
+    if not pattern.endswith(".toml") or "*" not in pattern:
+      raise ValueError(f"{pattern!r}: a glob of study files, e.g. ~/studies/*/study.toml")
+    f = self.config_path
+    text = f.read_text() if f.exists() else ""  # (a configuration of machines/ and codes/ only: the file is new)
+    if re.search(r"^\s*studies\s*=", text, re.M):
+      raise ValueError(f"{f} has studies = [...] already: add the glob there")
+    new = f"studies = [{json.dumps(pattern)}]\n" + ("\n" if text.strip() else "") + text
+    Config(f, {f: new})  # (checked first)
+    self.write_config({f: new}, f"shipyard: studies in {pattern}")
+    return {"locations": self.study_locations()}
+
+  def study_entry(self, name) -> tuple[Path, dict | Study]:
+    s = self.studies().get(name)
+    if s is None:
+      raise NotFound(f"No study {name!r}")
+    return Path(s.path if isinstance(s, Study) else s["path"]), s
+
+  def study_form(self, name) -> dict:
+    """A study as the page's form shows it (also one that is wrong, if its file reads at all)."""
+    f, s = self.study_entry(name)
+    try:
+      data = tomllib.loads(f.read_text())
+    except (tomllib.TOMLDecodeError, OSError) as e:
+      raise ValueError(f"{f}: {e}") from None
+    form = study_to_form(data, f.parent)
+    form["name"] = name
+    return {"form": form, "error": None if isinstance(s, Study) else s["error"], "path": str(f),
+            "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,)))}
+
+  def study_draft(self, name, form, location=None) -> dict:
+    """What saving the page's form would write: {f (study.toml now), target (where it goes), data, files, old, new}.
+    name None: a new study in location (a studies glob)."""
+    new = str(form.get("name") or "").strip()
+    if not NAME_RE.fullmatch(new):
+      raise ValueError(f"name {new!r}: letters, digits, _, - and . (not first)")
+    studies = self.studies()
+    if name is None:
+      loc = next((x for x in self.study_locations() if x["pattern"] == location), None)
+      if not loc:
+        raise ValueError("choose where the study goes (a studies glob DIR/*/study.toml)")
+      f = Path(loc["dir"]) / new / loc["file"]
+      if f.parent.exists():
+        raise ValueError(f"{f.parent} exists already")
+      old = {"_dir": new}
+    else:
+      f, _ = self.study_entry(name)
+      try:
+        old = tomllib.loads(f.read_text())
+      except (tomllib.TOMLDecodeError, OSError):
+        old = {}
+      old["_dir"] = f.parent.name
+    if new != name and new in studies:
+      raise ValueError(f"there is a study {new} already")
+    if name is not None and new != name and self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,)):
+      raise ValueError(f"{name} has runs: it keeps its name")
+    data, files = study_from_form(form, old)
+    # renamed (no runs yet): its directory too, if it is named after it
+    if name is not None and new != name and f.parent.name == name and not (f.parent.parent / new).exists():
+      data.pop("name", None)
+      target = f.parent.parent / new / f.name
+    else:
+      target = f
+    return {"f": f, "target": target, "data": data, "files": files, "old": old, "new": new}
+
+  @contextlib.contextmanager
+  def draft_study(self, draft: dict):
+    """The study of a draft, in a scratch directory next to where it goes (removed afterwards)."""
+    f, new, data = draft["f"], draft["new"], draft["data"]
+    parent = draft["target"].parent.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    check = Path(tempfile.mkdtemp(prefix=f".{new}.check-", dir=parent))  # (hidden: no study glob finds it)
+    try:
+      (check / f.name).parent.mkdir(parents=True, exist_ok=True)
+      for rel, t in draft["files"].items():
+        (check / rel).parent.mkdir(parents=True, exist_ok=True)
+        (check / rel).write_text(t)
+      text = study_toml(data)
+      (check / f.name).write_text(f"name = {json.dumps(new)}\n" + (text if "name" not in data else text.split("\n", 1)[1]))
+      yield Study(check / f.name, self.config())
+    finally:
+      shutil.rmtree(check, ignore_errors=True)
+
+  def save_study(self, name, form, location=None) -> dict:
+    """Create (name None: in location, a studies glob) or change a study from the page's form: its study.toml, job
+    script, files and hooks. Checked as a whole first (in a scratch directory); nothing is written if it is wrong."""
+    dr = self.study_draft(name, form, location)
+    f, target, data, files, old = dr["f"], dr["target"], dr["data"], dr["files"], dr["old"]
+    with self.draft_study(dr) as s:
+      s.points()
+    if target != f:
+      f.parent.rename(target.parent)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    for rel in study_sources(old) - set(files):  # (files the form no longer has)
+      (target.parent / rel).unlink(missing_ok=True)
+    for rel, t in {**files, f.name: study_toml(data)}.items():
+      p = target.parent / rel
+      p.parent.mkdir(parents=True, exist_ok=True)
+      tmp = p.with_name(f".{p.name}.tmp")
+      tmp.write_text(t)
+      tmp.replace(p)
+    self.changed()
+    return {"name": dr["new"], "path": str(target)}
+
+  def preview_run(self, s: Study, pick: dict | None) -> tuple:
+    """(the chosen run, or the first without a problem; how it runs; its array; all runs (brief); problems) of a study
+    (for the page: before it is saved). Where on the machine: its root as configured (not asked for)."""
+    runs, problems = self.runs_of(s)
+    brief = [{"target": r["target"], "slug": r["point"]["slug"], "rep": r["rep"], "values": r["point"]["values"],
+              "problem": r["problem"], "node_hours": r["node_hours"]} for r in runs]
+    pick = pick or {}
+    run = next((r for r in runs if r["target"] == pick.get("target") and r["point"]["slug"] == pick.get("slug")
+                and r["rep"] == int(pick.get("rep") or 1)), None)
+    run = run or next((r for r in runs if not r["problem"]), None) or (runs[0] if runs else None)
+    if run is None:
+      raise ValueError("no runs: choose targets")
+    if run["problem"] or not run["instance"]:
+      raise ValueError(f"{run['target']} {run['point']['slug']}: {run['problem']}")
+    m = self.machine(run["target"])
+    root = self.root(m, resolve=False) or m.root_expr
+    rr = self.resolve_run(s, run, root, None)
+    a = {"id": "N", "jobdir": f"{root}/studies/{s.name}/jobs/aN", "ntasks": sum(
+           1 for r in runs if r["target"] == run["target"] and r["instance"] == run["instance"] and not r["problem"]),
+         "target": run["target"], "sbatch": rr["sbatch"], "env_sh": f"{root}/studies/{s.name}/snapshots/…/env.sh",
+         "requires_run_env": rr["requires_run_env"], "launcher": rr["launcher"]}
+    return run, rr, a, brief, problems
+
+  def study_preview(self, name, form, location=None, pick=None) -> dict:
+    """The page's form, worked out without saving it: its runs, and for one run its job script, its files, the
+    placeholders it has and the script of its job array."""
+    dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
+    with self.draft_study(dr) as s:
+      out = {"runs": [], "problems": []}
+      try:
+        run, rr, a, out["runs"], out["problems"] = self.preview_run(s, pick)
+      except ValueError as e:
+        out["error"] = str(e)
+        if not out["runs"]:
+          try:
+            pts, _ = s.points()
+            out["runs"] = [{"target": "", "slug": p["slug"], "rep": 1, "values": p["values"], "problem": p["problem"]} for p in pts]
+          except ValueError:
+            pass
+        return out
+      out["pick"] = {"target": run["target"], "slug": run["point"]["slug"], "rep": run["rep"]}
+      out.update({k: rr[k] for k in ("script", "files", "sbatch", "dropped", "launcher", "run_dir", "run_env", "res")})
+      out["files"] = {k: v for k, v in rr["files"].items() if k != RUN_SCRIPT}
+      out["array_script"] = job_script(s, a)
+      out["node_hours"] = s.node_hours(rr["res"])
+      shown = set()
+      ph = []
+      def add(group, keys):
+        for k in keys:
+          if k in rr["values"] and k not in shown:
+            shown.add(k)
+            ph.append({"name": k, "value": value_text(rr["values"][k]), "group": group})
+      lead = list(s.lead_axes())
+      over = (s.scaling or {}).get("over")
+      add("scaling", [over, f"{over}_grid", "size", "local_size"] if over else [])
+      add("point", [k for k in rr["groups"]["point"] if k not in lead])
+      add("launch", rr["groups"]["launch"])
+      add("run", rr["groups"]["run"])
+      add("build", sorted(rr["groups"]["build"]))
+      out["placeholders"] = ph
+      return out
+
+  def test_study_script(self, name, form, location=None, pick=None) -> dict:
+    """sbatch --test-only of a run's job array on its machine: whether Slurm accepts the options (and when it would
+    start). Nothing runs: the script goes to a temporary directory there, which is removed again."""
+    dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
+    with self.draft_study(dr) as s:
+      run, rr, a, _, _ = self.preview_run(s, pick)
+      if rr["launcher"] != "slurm":
+        return {"ok": None, "text": f"{run['target']} runs without Slurm (the shell launcher): nothing to test"}
+      m = self.machine(run["target"])
+      script = job_script(s, a)
+    out = m.sh(f"""d=$(mktemp -d) || exit 0
+cat > "$d/job.sh" <<'{EOF}'
+{script}
+{EOF}
+cd "$d" && sbatch --test-only job.sh 2>&1; echo "shipyard-rc=$?"
+rm -rf "$d"
+""", timeout=90).decode("utf-8", "replace")
+    m_rc = re.search(r"shipyard-rc=(\d+)", out)
+    text = re.sub(r"shipyard-rc=\d+\s*", "", out).strip()
+    ok = bool(m_rc) and m_rc[1] == "0"
+    when = re.search(r"to start at (\S+)", text)
+    return {"ok": ok, "target": run["target"], "raw": text,
+            "text": (f"Slurm accepts it; it would start at {when[1].replace('T', ' ')}" if ok and when else
+                     "Slurm accepts it" if ok else f"Slurm rejects it: {text[:500] or 'no answer'}")}
+
+  def delete_study(self, name) -> dict:
+    """Remove a study: its directory (definition, collected outputs, results) and its runs in the database. Not
+    while runs are under way; the runs' directories on the machines stay (prune)."""
+    f, _ = self.study_entry(name)
+    if self.q(f"SELECT 1 FROM runs WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))}) LIMIT 1", (name, *UNDER_WAY)):
+      raise ValueError(f"{name} has runs under way: cancel them first")
+    with self.lock:
+      self.x("DELETE FROM arrays WHERE id IN (SELECT array FROM runs WHERE study=?)", (name,))
+      self.x("DELETE FROM runs WHERE study=?", (name,))
+      self.x("DELETE FROM studies WHERE name=?", (name,))
+    shutil.rmtree(f.parent)
+    self.changed()
+    return {"removed": str(f.parent)}
+
   def pins(self, name) -> dict:
     rows = self.q("SELECT pins FROM studies WHERE name=?", (name,))
     return json.loads(rows[0]["pins"] or "{}") if rows else {}
@@ -108,7 +332,7 @@ class Runs:
             try:
               inst = s.instance(v, p["values"], commit)
               cfg.check_cell(s.code, t, inst)
-              res = s.resources({**tvars, **p["values"]})
+              res = self.run_resources(s, t, p["values"], tvars)
             except ValueError as e:
               problem = str(e)
           for rep in range(1, s.repeats + 1):
@@ -116,9 +340,15 @@ class Runs:
                         "res": res, "node_hours": s.node_hours(res) if res else None})
     return out, problems
 
+  @staticmethod
+  def run_resources(s: Study, target, values, tvars) -> dict:
+    """{nodes, ntasks, time} of a point's job script (its #SBATCH lines; placeholders not known yet stay)."""
+    return s.script_of({**tvars, **values, "study": s.name, "target": target}, lenient=True)["res"]
+
   def resolve_run(self, s: Study, run: dict, root: str, snap: dict | None) -> dict:
     """How a run runs: {run_dir, run_env, launch, sbatch (options of its array), requires_run_env, launcher,
-    inputs {name: text}}. snap: the snapshot's paths (None: the build's own, for the plan)."""
+    files {name: text} (with the job script), script, dropped, values, groups}. snap: the snapshot's paths (None: the
+    build's own, for the plan)."""
     cfg = self.config()
     t, inst, p = run["target"], run["instance"], run["point"]
     r = self.render(s.code, t, inst, root)
@@ -128,33 +358,39 @@ class Runs:
     values = {k: x for k, x in v.items() if k not in ("jobs",)}
     if snap:  # (what the job runs: the snapshot)
       values.update(snap)
-    values.update({"study": s.name, "study_dir": study_dir, "target": t, "repeat": str(run["rep"]), "point": p["slug"],
-                   "run_dir": run_dir, "instance": inst})
-    for k in p["values"]:
-      if k in values and k not in r["params"] and k not in param_values(r["params"]):
-        raise ValueError(f"point value {k} has the name of a placeholder of shipyard's ({{{k}}}): rename the axis")
-    values.update({k: value_text(x) for k, x in p["values"].items()})
-    res = run["res"]
-    values.update(nodes=str(res.get("nodes", 1)), ntasks=str(res.get("ntasks", 1)))
-    layers = run_layers(cfg, s.code, t, inst, r["order"]) + [(f"{s.name}: run", s.data.get("run", {}))]
+    run_vals = {"study": s.name, "study_dir": study_dir, "target": t, "repeat": str(run["rep"]), "point": p["slug"],
+                "run_dir": run_dir, "instance": inst}
+    values.update(run_vals)
+    layers = run_layers(cfg, s.code, t, inst, r["order"])
     merged = merge_run(layers)
     launcher = s.launcher or merged["launcher"] or "slurm"
+    srun = merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
+    values["srun"] = " ".join(x for x in (s.fill(srun, values, "srun"), s.fill(merged["rank_wrapper"], values, "rank_wrapper"))
+                              if x.strip())
+    for k in p["values"]:
+      if k in values and k not in r["params"] and k not in param_values(r["params"]):
+        raise ValueError(f"the value {k} has the name of one of shipyard's placeholders ({{{k}}}): rename it")
+    values.update({k: value_text(x) for k, x in p["values"].items()})
+    sc = s.script_of(values)
+    values = sc["values"]
     fill = lambda text, where: s.fill(text, values, where)  # noqa: E731
     run_env = [fill(line, "run env") for line in merged["env"]]
-    srun = merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
-    launch = " ".join(x for x in (fill(srun, "srun"), fill(merged["rank_wrapper"], "rank_wrapper"),
-                                  fill(s.command, "command")) if x.strip())
-    sbatch = s.sbatch_lines(res) + [fill(o, "sbatch") for o in merged["sbatch"]]
-    inputs = {}
-    for name, tmpl in s.data.get("inputs", {}).items():
-      if "/" in name and ".." in Path(name).parts or name.startswith("/"):
-        raise ValueError(f"inputs: {name!r}: a path inside the run's directory")
+    sbatch = merge_options([fill(o, "sbatch") for o in merged["sbatch"]] + sc["sbatch"])
+    files = {}
+    for x in s.files:
       try:
-        inputs[name] = fill((s.dir / tmpl).read_text(), f"inputs.{name}")
+        text = (s.dir / x["source"]).read_text()
       except OSError as e:
-        raise ValueError(f"inputs.{name}: {e}") from None
-    return {"run_dir": run_dir, "run_env": run_env, "launch": launch, "sbatch": sbatch, "launcher": launcher,
-            "requires_run_env": merged["requires_run_env"], "inputs": inputs, "env_sh": r["env_sh"]}
+        raise ValueError(f"file {x['name']}: {e}") from None
+      files[x["name"]] = fill(text, f"file {x['name']}") if x["fill"] else text
+    files[RUN_SCRIPT] = sc["text"]
+    req = merged["requires_run_env"] + [v for v in s.data.get("run", {}).get("requires_run_env", [])
+                                        if v not in merged["requires_run_env"]]
+    groups = {"run": list(run_vals), "launch": ["srun", "nodes", "ntasks"], "point": list(p["values"]),
+              "build": [k for k in r["values"] if k != "jobs"]}
+    return {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
+            "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
+            "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"]}
 
   def study_plan(self, name) -> dict:
     """What the study is, and what submitting it would do: its runs (with their state so far), the builds they need,
@@ -209,7 +445,7 @@ class Runs:
     groups = {(r["target"], r["instance"], json.dumps(r["res"], sort_keys=True)) for r in out_runs if r["instance"] and not r["problem"]}
     return {"name": s.name, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
-            "axes": {**s.axes, **s.zip}, "results": str(s.results), "launcher": s.launcher,
+            "axes": {**s.lead_axes(), **s.axes, **s.zip}, "results": str(s.results), "launcher": s.launcher,
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "definition": s.path.read_text(),
             "metrics": [e["name"] for e in s.extract], "counts": self.counts(out_runs)}
@@ -349,8 +585,7 @@ class Runs:
       for row in rows:
         run = {"target": target, "instance": inst, "rep": row["rep"],
                "point": {"slug": row["slug"], "values": json.loads(row["point"])}}
-        run["res"] = s.resources({**{k: text_of(x) for k, x in self.config().targets[target].get("vars", {}).items()},
-                                  **run["point"]["values"]})
+        run["res"] = {}
         rr = self.resolve_run(s, run, root, snap)
         rr["env_sh"] = f"{snap_dir}/env.sh"
         shapes[(rr["launcher"], tuple(rr["sbatch"]), tuple(rr["requires_run_env"]))].append((row, rr))
@@ -377,7 +612,7 @@ class Runs:
       w.append(f"cat > \"$d/tasks/{i}.sh\" <<'{EOF}'\n{task_file(rr)}{EOF}")
       rd = q(rr["run_dir"])
       w.append(f"mkdir -p {rd}; rm -f {rd}/shipyard.exit {rd}/shipyard.started {rd}/shipyard.cancel")
-      for name, text in rr["inputs"].items():
+      for name, text in rr["files"].items():
         w.append(f"mkdir -p \"$(dirname {rd}/{q(name)})\"; cat > {rd}/{q(name)} <<'{EOF}'\n{text}{'' if text.endswith(chr(10)) else chr(10)}{EOF}")
     if launcher == "slurm":
       w.append('cd "$d" && sbatch --parsable job.sh')

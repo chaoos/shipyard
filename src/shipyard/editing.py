@@ -36,6 +36,15 @@ class Editing:
         text = cfg.read(f)
         out[kind][name] = {"form": to_form(kind, d), "file": str(f), "alone": alone,
                            "raw": text if alone else entity_text(text, kind, name)[0]}
+        if kind == "codes":  # (the files a parameter build gets: the templates' texts, edited on the page)
+          rows = []
+          for dest, src in d.get("files", {}).items():
+            try:
+              t = (cfg.dir / Path(src).expanduser()).read_text()
+            except OSError as e:
+              t = f"(cannot read {src}: {e})"
+            rows.append({"path": dest, "source": src, "text": t})
+          out[kind][name]["form"]["files"] = rows
     return out
 
   def config_git(self) -> Path | None:
@@ -58,6 +67,26 @@ class Editing:
       if kind == "machines":
         out += [f"codes.{c}.on.{m}" for m in d.get("on", {}) if base_of(m) == name]
     return out
+
+  @staticmethod
+  def files_from_form(cfg: Config, code: str, rows) -> tuple[dict, dict]:
+    """({path in the checkout: template file}, {template file: its text}) of the form's generated files; a new
+    one's template goes to templates/CODE/PATH next to the configuration."""
+    files, texts = {}, {}
+    for row in rows or []:
+      dest = str(row.get("path") or "").strip()
+      if not dest:
+        if str(row.get("text") or "").strip():
+          raise ValueError(f"codes.{code}: a generated file without a path")
+        continue
+      if dest.startswith(("/", "~")) or ".." in Path(dest).parts:
+        raise ValueError(f"codes.{code}: generated file {dest!r}: a path inside the checkout (e.g. include/global.h)")
+      if dest in files:
+        raise ValueError(f"codes.{code}: generated file {dest} twice")
+      src = str(row.get("source") or "").strip() or f"templates/{code}/{dest}"
+      files[dest] = src
+      texts[cfg.dir / Path(src).expanduser()] = str(row.get("text") or "")
+    return files, texts
 
   def without(self, cfg: Config, kind, name) -> tuple[Path, str | None]:
     """(the file the machine or code is in, its text without it; None: remove the file)."""
@@ -83,6 +112,7 @@ class Editing:
     moves its builds to the new name (rename_history)."""
     if kind not in ("machines", "codes"):
       raise NotFound(kind)
+    templates = {}
     with self.lock:
       cfg = self.config()
       if raw is not None:
@@ -99,17 +129,22 @@ class Editing:
         if not re.fullmatch(r"[\w-]+", new):
           raise ValueError(f"Name {new!r}: use letters, digits, _ and -")
         if data is None:
-          data = from_form(kind, form or {}, new)
+          form = form or {}
+          data = from_form(kind, form, new)
+          if kind == "codes" and "files" in form:
+            data_files, templates = self.files_from_form(cfg, new, form["files"])
+            if data_files:
+              data["files"] = data_files
           if not create and (kind, name) in cfg.origin:  # (what the form does not show stays: edit it as TOML)
             old = getattr(cfg, kind)[name]
-            for k in (("params", "files", "run") if kind == "codes" else ("run",)):
-              if k in old:
+            for k, shown in (("params", "params"), ("files", "files"), ("run", "run_env")):
+              if k in old and shown not in form and (kind == "codes" or k == "run"):
                 data[k] = old[k]
             if kind == "machines":
               back = {n: o for o, n in (renames or {}).items()}
               for e, el in data.get("envs", {}).items():
                 was = (old.get("envs") or {}).get(back.get(e, e), {})
-                if "run" in was:
+                if "run" in was and "run_env" not in (form.get("envs") or {}).get(e, {}):
                   el["run"] = was["run"]
         text = entity_toml(kind, new, data)
       if not re.fullmatch(r"[\w-]+", new):
@@ -135,6 +170,7 @@ class Editing:
         raise ValueError(f"{target} exists already (and is not this {kind[:-1]}'s)")
       overrides[target] = text
       after = Config(cfg.path, overrides)
+      overrides.update(templates)
       self.check_renders(cfg, after)  # (raises if the configuration would not be valid)
       self.write_config(overrides, f"shipyard: {'add' if create else 'edit'} {kind[:-1]} {new}"
                         + (f" (was {name})" if not create and new != name else ""))

@@ -217,6 +217,42 @@ def parse_needs(text: str):
   return {d: v for d, v in pairs} if any(v for _, v in pairs) else [d for d, _ in pairs]
 
 
+RUN_FORM = ("run_env", "run_srun", "run_rank_wrapper", "run_sbatch", "run_requires_run_env", "run_launcher")
+
+
+def run_form(r: dict) -> dict:
+  """A run table ([... .run]: how the binaries run, for studies) as the form's fields run_*."""
+  r = r or {}
+  return {"run_env": "\n".join(as_lines(r.get("env"))), "run_srun": str(r.get("srun", "")),
+          "run_rank_wrapper": str(r.get("rank_wrapper", "")), "run_sbatch": "\n".join(r.get("sbatch", [])),
+          "run_requires_run_env": ", ".join(r.get("requires_run_env", [])), "run_launcher": str(r.get("launcher", ""))}
+
+
+def run_from_form(f: dict, where: str) -> dict:
+  """The run table of the form's fields run_* (empty ones left out)."""
+  t = lambda k: str(f.get(k) or "").strip("\n").rstrip()  # noqa: E731
+  out = {}
+  if t("run_env").strip():
+    out["env"] = t("run_env").strip("\n")
+  for k in ("srun", "rank_wrapper"):
+    if t(f"run_{k}").strip():
+      out[k] = t(f"run_{k}").strip()
+  sb = [x.strip() for x in t("run_sbatch").splitlines() if x.strip()]
+  if sb:
+    out["sbatch"] = sb
+  req = [x for x in re.split(r"[,\s]+", t("run_requires_run_env")) if x]
+  if req:
+    bad = [x for x in req if not re.fullmatch(r"[A-Za-z_]\w*", x)]
+    if bad:
+      raise ValueError(f"{where} run: requires_run_env: {', '.join(bad)} is no name of an environment variable")
+    out["requires_run_env"] = list(dict.fromkeys(req))
+  if t("run_launcher").strip():
+    if t("run_launcher").strip() not in ("slurm", "shell"):
+      raise ValueError(f"{where} run: launcher is slurm or shell")
+    out["launcher"] = t("run_launcher").strip()
+  return out
+
+
 def to_form(kind: str, d: dict) -> dict:
   """A machine or code as the page's form shows it (texts)."""
   def layer(l):
@@ -231,10 +267,13 @@ def to_form(kind: str, d: dict) -> dict:
     return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
             "wrapper": d.get("wrapper", ""),
             "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {})),
+            **run_form(d.get("run")),
             "envs": {e: {"description": l.get("description", ""), "env": "\n".join(as_lines(l.get("env"))),
-                         "wrapper": l.get("wrapper", ""), "jobs": str(l.get("jobs", "")), "vars": vars_text(l.get("vars", {}))}
+                         "wrapper": l.get("wrapper", ""), "jobs": str(l.get("jobs", "")), "vars": vars_text(l.get("vars", {})),
+                         **run_form(l.get("run"))}
                      for e, l in (d.get("envs") or {}).items()}}
   out = layer(d)
+  out.update(run_form(d.get("run")), params=vars_text(d.get("params", {})))
   out.update(path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
              current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
              envs=list(d["envs"]) if "envs" in d else None,
@@ -298,6 +337,10 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     v = parse_vars(f.get("vars", ""), f"{where} vars")
     if v:
       out["vars"] = v
+    if "run_env" in f:  # (a form without them: kept as they were, save_entity)
+      r = run_from_form(f, where)
+      if r:
+        out["run"] = r
     envs = {}
     for e, l in (f.get("envs") or {}).items():
       e = str(e).strip()
@@ -316,6 +359,10 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       ev = parse_vars(l.get("vars", ""), f"{where}.envs.{e} vars")
       if ev:
         el["vars"] = ev
+      if "run_env" in l:
+        r = run_from_form(l, f"{where}.envs.{e}")
+        if r:
+          el["run"] = r
       envs[e] = el
     if envs:
       out["envs"] = envs
@@ -333,6 +380,17 @@ def from_form(kind: str, f: dict, name: str) -> dict:
   if f.get("envs"):  # (none: all of them)
     out["envs"] = list(f["envs"])
   out.update(layer(f, where))
+  if "params" in f:
+    ps = parse_vars(f.get("params", ""), f"{where} parameters")
+    for k, v in ps.items():
+      if isinstance(v, dict) or (isinstance(v, list) and (not v or any(isinstance(x, (list, dict)) for x in v))):
+        raise ValueError(f"{where} parameters: {k}: a value or a list of values (its default)")
+    if ps:
+      out["params"] = ps
+  if "run_env" in f:
+    r = run_from_form(f, where)
+    if r:
+      out["run"] = r
   by = {}
   for var, t in (f.get("by") or {}).items():
     if not re.fullmatch(r"[A-Za-z_]\w*", var or ""):

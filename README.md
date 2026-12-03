@@ -67,19 +67,21 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `ON`/`OFF`. `{name|pattern}` repeats the pattern per element (`*`), and gives nothing for an empty
   or unset var: `{kokkos_arch|-DKokkos_ARCH_*=ON}`. `{build_type}`, `{cmake_build_type}`
   (`-DCMAKE_BUILD_TYPE=…` or nothing): with `build_type` set, a configure command must use one.
-- **Parameter builds:** `[codes.C.params]` declares compile-time parameters with their defaults
-  (`L = [8, 8, 8, 8]`, `NPROC = [1, 1, 1, 1]`, `GDR = 0`), usable as placeholders `{L}` (elements
-  separated by spaces) and `{L0}`, `{L1}`, …; `[codes.C.files]` renders templates (relative to the
-  configuration) into the checkout before configuring, e.g. `"include/global.h" = "templates/global.h"`.
+- **Parameter builds:** a code's *Build parameters* declare compile-time parameters with their
+  defaults (`L = [8, 8, 8, 8]`, `NPROC = [1, 1, 1, 1]`, `GDR = 0`), usable as placeholders `{L}`
+  (elements separated by spaces) and `{L0}`, `{L1}`, …; its *Generated files* (e.g. `include/global.h`
+  with `#define L0 {L0}`) are written into the checkout before configuring (`[codes.C.params]`,
+  `[codes.C.files]`, templates under `templates/C/`).
   Studies ask for builds with other values: *instances* `default[L=8x8x8x8,NPROC=2x1x1x1]#COMMIT`,
   in `<root>/params/{src,build,install}/C/V/p-HASH`, built like any other build and listed in their
   variant's cell (`+3 parameter builds`), not as rows of the matrix.
-- **Run tables** (for studies): `[machines.M.run]`, `[machines.M.envs.E.run]`, `[codes.C.run]` with
-  `env` (lines before the run), `srun` (default `srun`), `rank_wrapper`, `sbatch` (options, e.g.
-  `["--account=s1234", "--partition=normal"]`), `requires_run_env`, `launcher` (`slurm` or `shell`:
-  one run after the other, without a scheduler). Machine, environment, the codes it needs, the code,
-  then the study: `env` and `sbatch` add up, the others are replaced.
-- **`studies = ["~/studies/*/study.toml"]`:** where the studies are (globs, relative to the file).
+- **Running studies** (of machines, environments and codes; `[… .run]`): env lines before a run, the
+  launch command a job script gets as `{srun}` (default `srun`, plus a rank wrapper), sbatch options
+  that come before the job script's own (`--account=s1234`), variables the run must have, and the
+  launcher (Slurm, or one run after the other without a scheduler). Machine, environment, the codes it
+  needs, then the code: env lines and sbatch options add up, the others are replaced.
+- **`studies = ["~/studies/*/study.toml"]`:** where the studies are (set from the page the first
+  time; relative to the configuration).
 - **Names** of variants and environments may contain `/` and `:` (`[codes.C.variants."feature/x"]`);
   on the machines they become `+` and `=`. `code:variant@machine%env` is the unambiguous spelling.
 
@@ -161,53 +163,56 @@ A cell opens its live log, scripts, fingerprint, warnings and history.
 
 ## Studies
 
-A study is a directory with a `study.toml` (and maybe templates and a `hooks.py`): a code, where it
-runs, the points, and how to run one. Its runs are `points × targets × repeats`.
+A study runs a program many times, once per *point*, and collects what the runs print: a strong or
+weak scaling, a parameter scan, a comparison of variants or machines. It is made and changed on the
+page (*Runs* → *+ New*, then *Settings*); shipyard keeps it as a directory of its own (the files the
+form writes, later the outputs and results), under the directory chosen the first time
+(`studies = ["~/studies/*/study.toml"]` in the configuration). The form goes step by step, with
+examples:
 
-```toml
-description = "Strong scaling of the Dirac operator"
-code = "openqcd"                 # variant = "default" (or a list)
-targets = ["daint%gnu"]          # machines or M%E
-repeats = 3
-commit = "pin"                   # the commit at the first submit (default); "follow": the variant's
-command = "{prefix}/bin/dirac -i input.in"
-collect = ["*.log", "*.dat"]     # copied back besides stdout, stderr (globs in the run's directory)
-hooks = "hooks.py"               # point(p) -> p, None (as is) or False (skip); check(p) -> a problem;
-                                 # extract(run_dir, p) -> {metric: value}
+1. **What runs where:** the code, its variants, the machines (or `M%E`) where they are built, and the
+   commit: *pinned* (the one at the first submit) or *follow* the code.
+2. **What varies between runs:**
+   - *Strong scaling* (the same problem on more resources) or *weak scaling* (the problem grows with
+     them): the scaled resource (`nodes`, `ntasks`, `gpus`, `threads`, any name), how many
+     (`1, 2, 4, 8`, or grids `1x1x1, 2x1x1, 2x2x1` for a problem split per direction), and the
+     problem size: the whole problem (strong) or per one of the resource (weak), one or several
+     (a curve each). Shipyard works out the other: `{size}` and `{local_size}`
+     (= size / count, per direction for grids; it must divide), and the count under the resource's
+     name (`{nodes}`, with `{nodes_grid}` for grids).
+   - Other values: any name with its values (`SOLVER`: `cg, gmres`); every combination is a point,
+     *paired* values go through their values together. Repeats per point (`{repeat}`).
+   - A table shows the points with every value they have.
+3. **Build parameters** (if the code has compile-time parameters: Configuration → code → *Build
+   parameters*, *Generated files*): a point's value of the same name, a placeholder (`{local_size}`),
+   a value, or the default. Each set of values is a build of its own.
+4. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
+   partition) and the commands, e.g. `{srun} {prefix}/bin/app input.txt`. It runs in the run's own
+   directory, after the build's environment and the run settings of machine and code (Configuration
+   → *Running studies*, whose sbatch options come first: the script's win). Shipyard sets `--array`,
+   `--job-name` and `--output` itself; its exit code is the run's.
+5. **Files for each run:** input files the program reads, written into the run's directory, with
+   the placeholders filled in (or exactly as written).
+6. **Preview and test:** any run's job script and files with the values filled in, the job array
+   shipyard submits, the node-hours, and *Test with Slurm*: `sbatch --test-only` on the machine
+   (whether Slurm accepts it and when it would start; nothing runs).
+7. **Results:** values taken from each run's output (a name and a regular expression whose `( )` is the
+   value: `Elapsed: ([0-9.]+) s`), files to copy back, the results file. *Advanced:* the launcher, an
+   array limit, Python hooks (skip or check points, extract more).
 
-[axes]                           # the product of all axes...
-GDR = [0, 1]
-[zip]                            # ...times these, which go together row by row
-NPROC = ["1x1x1x1", "2x1x1x1", "2x2x1x1", "2x2x2x1"]
-nodes = [1, 1, 1, 2]
-
-[strong]                         # L = lattice / NPROC per direction (must divide); [weak]: lattice = local * grid
-lattice = "64x32x32x32"
-grid = "NPROC"
-local = "L"
-[params]                         # compile-time parameters: point values with a parameter's name are used as is
-GDR = "{GDR}"
-
-[resources]                      # #SBATCH lines, with the point's placeholders
-nodes = "{nodes}"
-ntasks_per_node = 4
-gpus_per_task = 1
-time = "00:20:00"
-[run]
-env = "export MPICH_GPU_SUPPORT_ENABLED=1"
-[inputs]                         # templates rendered into each run's directory
-"input.in" = "input.in.tmpl"
-[[extract]]                      # metrics from the output (file = "stdout"; type float; match = "last")
-name = "time"
-regex = 'Time per application: (\S+) s'
-```
+**Placeholders**, listed beside the form with the values of the previewed run (click one to insert
+it): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
+of yours has the name), `{srun}`, the run's `{study}`, `{target}`, `{repeat}`, `{point}`,
+`{run_dir}`, and the build's `{prefix}`, `{src}`, … and machine vars. `{NAME[0]}` is the first part of
+a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 
 - **Submitting** (`shipyard study submit`, *Submit* on the page) requests the parameter builds each
   point needs (with the codes they need), and, once a build is done, freezes it into a snapshot
   (`<root>/snapshots/b<id>`, with an `env.sh` pointing at its dependencies' snapshots) so that later
-  builds don't change what queued jobs run. Then one Slurm array per target, build and resources
-  (`array_limit` throttles it), each task in `<root>/studies/NAME/runs/TARGET/POINT/rN`
-  (`$SLURM_ARRAY_TASK_ID` picks the task's script). `--missing` only what was never submitted,
+  builds don't change what queued jobs run. Then one Slurm array per target, build and set of
+  `#SBATCH` options (an array limit throttles it), each task in
+  `<root>/studies/NAME/runs/TARGET/POINT/rN` with its `job.sh` and files (`$SLURM_ARRAY_TASK_ID`
+  picks the task). `--missing` only what was never submitted,
   `--failed` reruns what failed, timed out, was cancelled or lost; `--repin` takes the clone's commit
   as it is now.
 - **Following:** `squeue`/`sacct` per machine, every 20 s while something runs and 90 s while
@@ -215,12 +220,13 @@ regex = 'Time per application: (\S+) s'
   `serve` does it, else `shipyard study submit -d` keeps a process at it until all runs are final.
   `shipyard study cancel` (scancel), `study log [-f]` (stdout and stderr).
 - **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the
-  `collect` patterns), the metrics are extracted there, and `results.csv` (`results = …`) gets a row
+  files to copy back), the values are extracted there, and `results.csv` (or the file chosen) gets a row
   per finished run: target, point values, repeat, state, build, commit, parameters, environment
   fingerprint, job, nodes, elapsed, node-hours and metrics (rewritten only when it changes).
-- **The page** (*Run*): the studies, a study's plan (node-hours, builds, problems), its runs as
-  points × targets with their state and metrics, their output, the results table and the
-  `study.toml`; *Submit*, *Rerun failed*, *Cancel*, for all points or the chosen ones.
+- **The page** (*Runs*): the studies, a study's plan (node-hours, builds, problems), its runs as
+  points × targets with their state and metrics, their output, the results table and its settings;
+  *Submit*, *Rerun failed*, *Cancel*, for all points or the chosen ones; *Delete* removes a study with
+  its results (not while runs are under way). Every change is checked as a whole before it is saved.
 - **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the parameter builds and
   snapshots no study has used for that many days.
 

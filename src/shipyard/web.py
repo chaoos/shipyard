@@ -120,7 +120,39 @@ class Handler(BaseHandler):
 
   # studies
   def get_studies(self, arg):
-    self.send_json({"studies": self.hub.study_list()})
+    y = self.hub
+    out = {"studies": y.study_list(), "locations": [], "codes": {}}
+    try:
+      cfg = y.config()
+      out["locations"] = y.study_locations()
+      out["codes"] = {c: {"variants": {v: cfg.machines_of(c, v) for v in cfg.variants(c)},
+                          "params": {k: v for k, v in cfg.codes[c].get("params", {}).items()}} for c in cfg.codes}
+      out["machines"] = {m: cfg.target_names(m) for m in cfg.machines}
+      out["config_path"] = str(y.config_path)
+    except ValueError as e:
+      out["config_error"] = str(e)
+    self.send_json(out)
+
+  def post_study_create(self, arg):
+    self.send_json(self.hub.save_study(None, arg.get("form") or {}, arg.get("location")))
+
+  def post_study_preview(self, arg):
+    self.send_json(self.hub.study_preview(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
+
+  def post_study_test(self, arg):
+    self.send_json(self.hub.test_study_script(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
+
+  def post_studies_glob(self, arg):
+    self.send_json(self.hub.add_studies_glob(arg.get("glob", "")))
+
+  def get_study_form(self, arg, name):
+    self.send_json(self.hub.study_form(name))
+
+  def post_study_form(self, arg, name):
+    self.send_json(self.hub.save_study(name, arg.get("form") or {}))
+
+  def post_study_delete(self, arg, name):
+    self.send_json(self.hub.delete_study(name))
 
   def get_study(self, arg, name):
     try:
@@ -168,7 +200,14 @@ Handler.ROUTES = [
   ("POST", r"/api/machine/([^/]+)/orphans", Handler.post_orphans),
   ("POST", r"/api/machine/([^/]+)/prune", Handler.post_prune),
   ("GET", r"/api/studies", Handler.get_studies),
+  ("POST", r"/api/studies", Handler.post_study_create),
+  ("POST", r"/api/studies/glob", Handler.post_studies_glob),
+  ("POST", r"/api/studies/preview", Handler.post_study_preview),
+  ("POST", r"/api/studies/test", Handler.post_study_test),
   ("GET", r"/api/study/([\w.-]+)", Handler.get_study),
+  ("GET", r"/api/study/([\w.-]+)/form", Handler.get_study_form),
+  ("POST", r"/api/study/([\w.-]+)/form", Handler.post_study_form),
+  ("POST", r"/api/study/([\w.-]+)/delete", Handler.post_study_delete),
   ("POST", r"/api/study/([\w.-]+)/submit", Handler.post_study_submit),
   ("POST", r"/api/study/([\w.-]+)/cancel", Handler.post_study_cancel),
   ("POST", r"/api/study/([\w.-]+)/poll", Handler.post_study_poll),
