@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shipyard"
+version = "0.1.0"
+description = "Build HPC codes on several machines over ssh, with a web page and a CLI"
+readme = "README.md"
+license = {text = "GPL-3.0-or-later"}
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+shipyard = "shipyard.yard:main"
+
+[tool.setuptools.package-data]
+shipyard = ["shipyard.html", "shipyard_icon.svg", "shipyard_icon.png", "shipyard.example.toml"]

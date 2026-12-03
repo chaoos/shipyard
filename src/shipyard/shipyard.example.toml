@@ -1,6 +1,6 @@
 # Shipyard configuration: copy to ~/.config/shipyard/shipyard.toml (or point -c / $SHIPYARD_CONFIG
 # at it), ideally in a git repository of its own. It is read again whenever it changes. Or start
-# empty and add machines and codes on the page (shipyard.py serve, Configuration).
+# empty and add machines and codes on the page (shipyard serve, Configuration).
 #
 # Every file in machines/ and codes/ next to it is read too: the page keeps each machine and code
 # in a file of its own there (machines/daint.toml: [machines.daint]), and moves one out of this

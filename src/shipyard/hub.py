@@ -1,5 +1,5 @@
 """
-Shared parts of the hubs (plot_hub.py, shipyard.py): ssh to the machines over one shared
+Shared parts of the hubs (shipyard, and plot_hub.py in the scripts repository, which has its own copy): ssh to the machines over one shared
 connection, detached jobs that report through files, and the local web server with its access
 token. Standard library only.
 

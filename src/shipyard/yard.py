@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Shipyard: get code to the machines and build it there, against the machine's own environment
 (modules, uenv, spack, ...) and against your other codes. It does not run anything else.
@@ -16,11 +15,11 @@ was built against, and a fingerprint of the environment (loaded modules, compile
 paths). A build is stale when the code, its recipe or a code it needs changed since, and Check
 compares the fingerprint with the machine now (e.g. after maintenance changed default modules).
 
-  ./shipyard.py status                       the codes x machines matrix
-  ./shipyard.py update quda@daint            what is needed (the codes it needs first, if stale), follow the log
-  ./shipyard.py configure quda@daint         one stage alone: configure, build, install, test or clean
-  ./shipyard.py show openqcd@mi300:debug     the env.sh and build.sh it would run
-  ./shipyard.py serve                        the same as a web page, http://localhost:8766
+  shipyard status                       the codes x machines matrix
+  shipyard update quda@daint            what is needed (the codes it needs first, if stale), follow the log
+  shipyard configure quda@daint         one stage alone: configure, build, install, test or clean
+  shipyard show openqcd@mi300:debug     the env.sh and build.sh it would run
+  shipyard serve                        the same as a web page, http://localhost:8766
 
 Builds run detached on the machine (setsid) and report through files, like plot_hub's jobs: they
 survive this program and the ssh connection, and are followed again when it starts (also by
@@ -49,7 +48,7 @@ import tomllib
 from collections import defaultdict
 from pathlib import Path
 
-from hub_core import (EOF, MASTER_HINT, SSH, SSH_BASE, TIMESTAMPER, BaseHandler, NotFound, SshTarget,
+from .hub import (EOF, MASTER_HINT, SSH, SSH_BASE, TIMESTAMPER, BaseHandler, NotFound, SshTarget,
                       add_server_args, git, job_script, job_state_sh, serve)
 
 HUB_DIR = Path(__file__).resolve().parent
@@ -3206,7 +3205,7 @@ def fingerprint_diff(then: str, now: str) -> list[str]:
 
 class Handler(BaseHandler):
   server_version = "shipyard"
-  ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard.py"
+  ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
 
   def page(self, arg):
     self.send_path(HTML_FILE, "text/html; charset=utf-8")
@@ -3374,7 +3373,7 @@ def ago(t) -> str:
 def cmd_status(y: Yard, args):
   mx = y.matrix()
   if not mx["machines"] or not mx["rows"]:
-    print(f"Nothing configured yet ({y.config_path}): add machines and codes on the page (shipyard.py serve), "
+    print(f"Nothing configured yet ({y.config_path}): add machines and codes on the page (shipyard serve), "
           f"or start from {HUB_DIR / 'shipyard.example.toml'}")
   terms = [a for x in args.specs for t in re.split(r"[\s,]+", x) if t for a in spec_splits(t)]  # (any reading)
   states = [k for k in STATUS_FILTERS if getattr(args, k)]
@@ -3647,9 +3646,9 @@ def drive_in_background(y: Yard, args, ids):
   if not ids:
     return
   with open(y.dir / "drive.log", "ab") as out:
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "-c", str(y.config_path), "--state-dir", str(y.dir),
+    subprocess.Popen([sys.executable, "-m", "shipyard", "-c", str(y.config_path), "--state-dir", str(y.dir),
                       "drive", *map(str, ids)], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
-  print(f"The builds go on in the background (`shipyard.py log -f {ids[-1]}`, `shipyard.py status`, or the web page).")
+  print(f"The builds go on in the background (`shipyard log -f {ids[-1]}`, `shipyard status`, or the web page).")
 
 
 def cmd_drive(y: Yard, args):
@@ -3885,7 +3884,7 @@ def cmd_renamed(y: Yard, args):
     raise SystemExit(f"shipyard: {args.old} is still in the configuration")
   print(f"{args.old} → {args.new}: {y.rename_history(kind, old, new, code=code)} builds moved"
         + ("" if kind == "machines" and env_of(old) == env_of(new)
-           else " (stale until built again; shipyard.py prune MACHINE removes the old directories)"))
+           else " (stale until built again; shipyard prune MACHINE removes the old directories)"))
 
 
 def cmd_connect(y: Yard, args):
@@ -3911,14 +3910,14 @@ def cmd_serve(y: Yard, args):
 
 
 def main() -> int:
-  parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+  parser = argparse.ArgumentParser(prog="shipyard", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   parser.add_argument("-c", "--config", type=Path, default=Path(os.environ.get("SHIPYARD_CONFIG", DEFAULT_CONFIG)),
                       help=f"The configuration (default: $SHIPYARD_CONFIG or {DEFAULT_CONFIG}).")
   parser.add_argument("--state-dir", type=Path, default=Path("~/.shipyard").expanduser(),
                       help="Database, logs and access token (default: ~/.shipyard).")
   sub = parser.add_subparsers(dest="cmd", required=True)
-  p = sub.add_parser("status", help="What is built where, and what is stale (only some: code@machine%env:variant, "
-                     "parts left out, * and ?, e.g. quda @daint @*%gnu quda:debug).")
+  p = sub.add_parser("status", help="What is built where, and what is stale (only some: code@machine%%env:variant, "
+                     "parts left out, * and ?, e.g. quda @daint @*%%gnu quda:debug).")
   p.add_argument("specs", nargs="*")
   for k, h in (("stale", "stale"), ("failed", "failed (or lost, skipped)"), ("running", "with a job queued or running"),
                ("never", "never built")):
@@ -3996,7 +3995,7 @@ def main() -> int:
   p.set_defaults(fn=cmd_prune)
   p = sub.add_parser("renamed", help="After renaming a code, variant or machine in the configuration by hand: its builds "
                      "go to the new name (the page does this itself). quda:old quda:new, oldcode newcode, @oldmachine @newmachine, "
-                     "@daint @daint%gnu (a machine's builds into one of its environments).")
+                     "@daint @daint%%gnu (a machine's builds into one of its environments).")
   p.add_argument("old")
   p.add_argument("new")
   p.set_defaults(fn=cmd_renamed)
@@ -4025,6 +4024,3 @@ def main() -> int:
     print(f"shipyard: {e}", file=sys.stderr)
     return 2
 
-
-if __name__ == "__main__":
-  sys.exit(main())

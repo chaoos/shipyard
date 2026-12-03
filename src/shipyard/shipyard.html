@@ -776,7 +776,7 @@ function renderPop() {
     <span style="margin-left:auto"><button class="small" data-close>✕</button></span></div>
     ${c.error ? `<pre class="meta">${esc(c.error)}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(c.poll_error)}</pre>` : ''}
     <p class="meta">${c.ok_at ? `last call worked ${ago(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
-    <pre>./shipyard.py connect ${esc(popFor)}</pre>
+    <pre>shipyard connect ${esc(popFor)}</pre>
     <div class="row"><button data-act="connect">Connect</button><button data-act="reconnect">Reconnect</button><button data-act="disconnect">Disconnect</button></div></div>`;
 }
 
@@ -1041,7 +1041,7 @@ function diagView(b, part) {
       ${Object.entries(flags).sort((a, c) => c[1] - a[1]).map(([f, n]) => chip(f, f, n)).join('')}</div>
     <table>${items.slice(0, 500).map(x => `<tr class="${x.kind}"><td>${x.kind === 'error' ? '<span class="wn err">error</span>' : x.new ? '<span class="wn">new</span>' : ''}</td>
       <td><div class="loc">${esc(x.file)}${x.line ? ':' + x.line : ''}${x.col ? ':' + x.col : ''}${x.n > 1 ? ` · ×${x.n}` : ''}</div><div class="msg">${esc(x.msg)}</div></td></tr>`).join('')}</table>
-    ${items.length > 500 ? `<p class="meta">… and ${items.length - 500} more (shipyard.py warnings ${b.id} -p ${part})</p>` : ''}</div>`;
+    ${items.length > 500 ? `<p class="meta">… and ${items.length - 500} more (shipyard warnings ${b.id} -p ${part})</p>` : ''}</div>`;
 }
 document.addEventListener('click', ev => {
   const f = ev.target.closest('[data-dflag]');
@@ -1719,7 +1719,7 @@ async function refresh() {
   try {
     state = await api('/api/state');
   } catch (e) {
-    $('#banner').innerHTML = `<div class="banner err">${esc(e.message)} — is shipyard.py serve running?</div>`;
+    $('#banner').innerHTML = `<div class="banner err">${esc(e.message)} — is shipyard serve running?</div>`;
     return;
   }
   renderConns();
