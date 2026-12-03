@@ -102,6 +102,11 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .stages button { border: 0; border-radius: 0; border-left: 1px solid var(--line); }
 .stages button:first-child { border-left: 0; }
 .queue { font-size: 12.5px; color: var(--muted); }
+button .ic { width: 14px; height: 14px; vertical-align: -2px; margin-right: 5px; }
+button .sm { margin-left: 6px; font-size: 12px; font-weight: 700; }
+button .sm.ok { color: var(--ok); } button .sm.bad { color: var(--err); } button .sm.old { color: var(--warn); }
+button .sm.run { color: var(--run); animation: skel .8s ease-in-out infinite alternate; }
+button.primary .sm, button.primary .ic { color: inherit; }
 .segs a.old:not(.on) { color: var(--warn); }
 .oldmark { color: var(--warn); }
 .segs a.on .oldmark { color: inherit; }
@@ -290,15 +295,44 @@ function oldText(o) {
     : o.why.split(', ').map(q => ({configure: 'configured', build: 'built', install: 'installed'}[q])).join(' and ') + ' again';
   return `${kindOf(o.job)} ${o.job.id} ${what} after it`;
 }
-function outdated(p, src) {
+function outdated(p, src, upto = shownBuild) {
   if (!STAGE_ORDER[p] || src === null || !cellData) return null;
   for (const j of cellData.builds) {  // (newest first)
-    if (j.id > shownBuild || j.id <= src) continue;
+    if (j.id > upto || j.id <= src || (ACTIVE.includes(j.state) && j.id !== shownBuild)) continue;  // (the shown one: as far as it got)
     if (j.kind === 'clean' && j.state === 'done') return {job: j, why: 'cleaned'};
     const before = partsOf(j).filter(q => STAGE_ORDER[q] && STAGE_ORDER[q] < STAGE_ORDER[p]);
     if (before.length) return {job: j, why: before.join(', ')};
   }
   return null;
+}
+// The stage buttons: an icon, and how the stage stands now: ✓ its last run succeeded and nothing ran before
+// it since, ✗ it failed (tests: some failed), ⚠ outdated by a later earlier stage, ● running; none: never ran.
+const svg = d => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const STAGE_ICON = {
+  update: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
+  configure: svg('<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>'),
+  compile: svg('<path d="M13 7l4 4"/><path d="M4 20l9.5-9.5"/><path d="M11 5l3-3 8 8-3 3z"/>'),
+  install: svg('<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>'),
+  test: svg('<path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/><path d="M7.5 15h9"/>'),
+  clean: svg('<path d="M4 7h16"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/><path d="M9 7V4h6v3"/>'),
+};
+function stageStatus(p) {
+  const bs = cellData ? cellData.builds : [];
+  const run = bs.find(x => x.state === 'running' && x.progress && x.progress.phase === p);
+  if (run) return {mark: 'run', sign: '●', tip: `${kindOf(run)} ${run.id}: running`};
+  const src = bs.find(x => !ACTIVE.includes(x.state) && x.sections && x.sections.includes(p));
+  if (!src) return null;
+  const when = `${kindOf(src)} ${src.id}, ${ago(src.finished)}`;
+  if (src.state !== 'done' && src.phase === p) return {mark: 'bad', sign: '✗', tip: `${p} ${src.state === 'cancelled' ? 'cancelled' : 'failed'} (${when})`};
+  if (p === 'test' && src.tests && (src.tests.exit !== 0 || src.tests.failed))
+    return {mark: 'bad', sign: '✗', tip: `${src.tests.failed ? `${src.tests.failed} of ${src.tests.total} tests failed` : 'tests failed'} (${when})`};
+  const old = outdated(p, src.id, Infinity);
+  if (old) return {mark: 'old', sign: '⚠', tip: `ran (${when}), but is not up to date: ${oldText(old)}`};
+  return {mark: 'ok', sign: '✓', tip: `${p === 'test' && src.tests && src.tests.total != null ? src.tests.total + ' tests passed' : 'succeeded'} (${when})`};
+}
+function stageLabel(name, label, part) {
+  const st = part ? stageStatus(part) : null;
+  return `${STAGE_ICON[name]}${label}${st ? `<span class="sm ${st.mark}" title="${esc(st.tip)}">${st.sign}</span>` : ''}`;
 }
 const partVersions = p => (cellData ? cellData.builds : []).filter(x => (x.sections && x.sections.includes(p)) || (x.id === shownBuild && logHtml[p].trim()));
 async function loadOther(id, p) {
@@ -632,8 +666,8 @@ function renderDetail() {
     <div class="row"><h3>${esc(sel.code)}@${esc(sel.machine)}${sel.variant !== 'default' ? ':' + esc(sel.variant) : ''}</h3>${c ? badge(c.state) : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
-        ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), 'Update')}
-        <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', 'Configure', why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', 'Build', why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', 'Install', why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', 'Test', why('test'))}${bbtn('clean', '', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix stays", 'Clean', why('clean'))}</span>
+        ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), stageLabel('update', 'Update'))}
+        <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', stageLabel('configure', 'Configure', 'configure'), why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', stageLabel('compile', 'Build', 'build'), why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', stageLabel('install', 'Install', 'install'), why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', stageLabel('test', 'Test', 'test'), why('test'))}${bbtn('clean', '', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix stays", stageLabel('clean', 'Clean'), why('clean'))}</span>
         <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) ? 'disabled' : ''} title="Compare the environment on the machine now with the one of the last build">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
         <button data-do="close">✕</button></span></div>
