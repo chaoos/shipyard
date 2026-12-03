@@ -359,7 +359,7 @@ ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description"}
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
               "requires_env", "build_type"}
 CODE_KEYS = LAYER_KEYS | {"path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description"}
-VARIANT_KEYS = LAYER_KEYS | {"machines", "envs", "branch", "current"}
+VARIANT_KEYS = LAYER_KEYS | {"machines", "envs", "branch", "current", "description"}
 ON_KEYS = LAYER_KEYS | {"envs"}
 BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR has no table of its own
 SCALAR = (str, int, float, bool)
@@ -876,7 +876,7 @@ def to_form(kind: str, d: dict) -> dict:
              on={m: layer(l) for m, l in d.get("on", {}).items()},
              by={var: {val: layer(l) for val, l in t.items()} for var, t in d.get("by", {}).items()},
              variants={v: dict(layer(l), machines=list(l.get("machines", [])), envs=list(l["envs"]) if "envs" in l else None,
-                           branch=l.get("branch", ""),
+                           branch=l.get("branch", ""), description=l.get("description", ""),
                            current=bool(l.get("current")))
                        for v, l in d.get("variants", {}).items()})
   return out
@@ -991,6 +991,8 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       variants[v]["machines"] = list(l["machines"])
     if l.get("envs"):
       variants[v]["envs"] = list(l["envs"])
+    if text("description", l).strip():
+      variants[v]["description"] = text("description", l).strip()
     if l.get("current"):
       variants[v]["current"] = True
     elif text("branch", l).strip():
@@ -2327,6 +2329,7 @@ rm -rf "$d"
           remote = {"kind": "none", "why": str(e)}
         rows.append({"code": code, "variant": v, "path": cfg.codes[code]["path"], "remote": remote,
                      "description": cfg.codes[code].get("description", ""),
+                     "variant_description": cfg.codes[code].get("variants", {}).get(v, {}).get("description", ""),
                      "cells": {m: self.cell(code, m, v, memo) for m in ms}})
     by_vars = list(dict.fromkeys(v for c in cfg.codes.values() for v in c.get("by", {})))
     machines = [{"name": n, "machine": m["_machine"], "env": m["_env"], "host": m.get("host", ""),
@@ -3384,14 +3387,17 @@ def cmd_status(y: Yard, args):
     print("Nothing matches.")
   for m in mx.get("no_envs", []):
     print(f"{m}: no environment, nothing is built there (add [machines.{m}.envs.NAME] with its env lines)")
+  tdesc = {m["name"]: " · ".join(x for x in (m["description"], m["env_description"]) if x) for m in mx["machines"]}
+  cdesc = lambda r: " · ".join(x for x in (r["description"], r.get("variant_description")) if x)  # noqa: E731
+  grey = lambda d: "  " + paint(f"— {d}", "cancelled") if d else ""  # noqa: E731
   if args.by == "machine":  # (machines, environments; the codes built there)
     for t in [m["name"] for m in mx["machines"]]:
       cells = [(r, r["cells"][t]) for r in rows if t in r["cells"]]
       if cells:
-        print(t)
+        print(t + grey(tdesc.get(t)))
         for r, c in cells:
           name = r["code"] + ("" if r["variant"] == "default" else f":{r['variant']}")
-          print(f"  {name:<20} {paint(c['state'], c['state']):<22} {status_text(c)}")
+          print(f"  {name:<20} {paint(c['state'], c['state']):<22} {status_text(c)}" + grey(cdesc(r)))
     return
   for row in rows:
     name = row["code"] + ("" if row["variant"] == "default" else f":{row['variant']}")
@@ -3399,9 +3405,9 @@ def cmd_status(y: Yard, args):
     head = (f"{local['sha'][:10]}{on_branch(local)}" + (" +changes" if local.get("dirty") else "")) if local.get("sha") \
       else local.get("error", "")
     rt = remote_text(row.get("remote") or {})
-    print(f"{name}  ({row['path']}: {head})" + (f"  {rt}" if rt else ""))
+    print(f"{name}" + grey(cdesc(row)) + f"  ({row['path']}: {head})" + (f"  {rt}" if rt else ""))
     for m, c in row["cells"].items():
-      print(f"  {m:<12} {paint(c['state'], c['state']):<22} {status_text(c)}")
+      print(f"  {m:<12} {paint(c['state'], c['state']):<22} {status_text(c)}" + grey(tdesc.get(m)))
 
 
 def remote_text(r: dict, plain=False) -> str:

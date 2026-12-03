@@ -558,6 +558,8 @@ function matrixAxes(s) {
 const sub = g => g.kind === 'code' ? g.leaves.length > 1 || g.leaves[0].variant !== 'default' : g.leaves.some(l => l.env);
 const isCollapsed = g => !!mv.collapsed[g.kind + ':' + g.key] && g.leaves.length > 1;
 const facts = (name, m) => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(name)}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
+// a name's tooltip: its description (only ever shown there), and what a click on it does
+const tipOf = (desc, only) => esc((desc ? desc + '\n' : '') + `(click: only ${only})`);
 const tw = g => g.leaves.length > 1 ? `<span class="tw" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
 
 // the remote of a code's variant (as last checked) and what is only in the clone; full: with words for the detail
@@ -672,17 +674,17 @@ function renderMatrix() {
   // the header: groups, then (if any has them) environments or variants
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
   const gHead = g => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
-    : `<a class="focus" data-focus="${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote)}</div>` : ''}`;
+    ? `<a class="focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${esc(g.key)}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
+    : `<a class="focus" data-focus="${esc(g.key)}" title="${tipOf(g.leaves[0].row.description, g.key)}">${esc(g.key)}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote)}</div>` : ''}`;
   const lHead = (g, l) => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(l.key)}" title="only ${esc(l.key)}">%${esc(l.env)}</a>${facts(l.key, l.m)}`
-    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="only ${esc(g.key)}:${esc(l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote)}</div>`;
+    ? `<a class="focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">%${esc(l.env)}</a>${facts(l.key, l.m)}`
+    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote)}</div>`;
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
   let h = colgroup + `<tr><th ${twoRows ? 'rowspan="2"' : ''} ${twoCols ? 'colspan="2" class="c2"' : ''}>${corner}</th>${cols.map(g => {
     const n = colsOf(g).length, two = sub(g) && !folded(g);
-    return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}" ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''} title="${esc(g.m ? g.m.description || '' : '')}">${tw(g)}${gHead(g)}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
+    return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}" ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''}>${tw(g)}${gHead(g)}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
   }).join('')}</tr>`;
   if (twoRows) h += `<tr>${cols.filter(g => sub(g) && !folded(g)).flatMap(g => g.vis.map(l => `<th class="envh">${lHead(g, l)}</th>`)).join('')}</tr>`;
   // the rows: the group (machine or code) in the first column, spanning the rows of its environments or
@@ -692,11 +694,11 @@ function renderMatrix() {
     let body;
     if (g.kind === 'code') {
       const r = g.vis[0].row;
-      body = `<a class="name focus" data-focus="${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a>
-        <div class="meta" title="${esc(r.path)}">${esc(r.description || r.path)}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
+      body = `<a class="name focus" data-focus="${esc(g.key)}" title="${tipOf(r.description, g.key)}">${esc(g.key)}</a>
+        <div class="meta" title="${esc(r.path)}">${esc(r.path)}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     } else {
-      body = `<a class="name focus" data-focus="@${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a>
-        <div class="meta">${esc(g.m.host || 'this machine')}${g.m.description ? ' · ' + esc(g.m.description) : ''}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
+      body = `<a class="name focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${esc(g.key)}</a>
+        <div class="meta">${esc(g.m.host || 'this machine')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     }
     return `<td class="code grp" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
   };
@@ -710,8 +712,8 @@ function renderMatrix() {
     return `<div>${facts(l.key, l.m)}</div>`;
   }
   const lCell = (g, l) => `<td class="code leaf">${g.kind === 'code'
-    ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="only ${esc(g.key)}:${esc(l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
-    : `<a class="variant focus" data-focus="@${esc(l.key)}" title="only ${esc(l.key)}">%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
+    ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
+    : `<a class="variant focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
   for (const g of rows) {
     const split = sub(g) && !folded(g), leaves = folded(g) ? [null] : g.vis;
     for (const [i, l] of leaves.entries()) {
@@ -1413,7 +1415,7 @@ function syncSource(fields) {
 }
 const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key data-orig="${esc(v)}" value="${esc(v)}" style="width:180px" placeholder="debug" title="letters, digits, _, -, ., : and / (e.g. feature/x)">
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
-  <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
+  <div class="fields">${fld('description', 'description', l.description || '', {hint: 'shown as a tooltip on the variant'})}${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
 // over its builds so far (stale: they were built without it, in other directories).
 const envBlock = (n, l, adopt) => `<div class="sub" data-layer="envs"><div class="row"><b>environment</b><input type="text" data-key data-orig="${esc(n)}" value="${esc(n)}" style="width:160px" placeholder="gnu" title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)">
