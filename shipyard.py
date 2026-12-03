@@ -351,9 +351,10 @@ def missing_of(fingerprint: str | None) -> list[str]:
 
 # --- Configuration ----------------------------------------------------------------------------------
 
-MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description", "envs"}
+MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "description", "envs"}
 # [machines.M.envs.E]: an environment of the machine (compilers, modules ...): the target M%E builds in it, with
-# the machine's env lines and then its own, the vars of both (its own win), its own wrapper and jobs if it has them
+# its env lines (a machine has none: what is loaded is the environment's), the vars of both (its own win), its
+# own wrapper and jobs if it has them. A machine without environments builds nothing.
 ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description"}
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
               "requires_env", "build_type"}
@@ -410,19 +411,24 @@ class Config:
       for f in self.glob(self.dir / kind / "*.toml"):
         self.load(f)
     self.targets: dict[str, dict] = {}  # what is built on: a machine, or each environment of one (M%E), merged
+    self.no_envs: list[str] = []  # machines without environments: nothing is built there
     for name, m in self.machines.items():
+      if "env" in m:
+        raise ValueError(f"machines.{name}.env: env lines belong to an environment of the machine, "
+                         f"[machines.{name}.envs.NAME] env = ... (every machine needs one; the machine keeps host, "
+                         f"root, vars, wrapper, jobs, max_builds)")
       self.check_keys(m, MACHINE_KEYS, f"machines.{name}")
       if isinstance(m.get("envs"), list):
         raise ValueError(f"machines.{name}.envs: tables [machines.{name}.envs.ENV] (env, vars, wrapper, jobs)")
       envs = m.get("envs") or {}
       if not envs:
-        self.targets[name] = dict(m, _machine=name, _env=None)
+        self.no_envs.append(name)
       for e, ec in envs.items():
         if not VARIANT_RE.fullmatch(e):
           raise ValueError(f"machines.{name}.envs: name {e!r}: {VARIANT_RULE}")
         self.check_keys(ec, ENV_KEYS, f"machines.{name}.envs.{e}")
         t = {k: v for k, v in m.items() if k != "envs"}
-        t["env"] = as_lines(m.get("env")) + as_lines(ec.get("env"))
+        t["env"] = as_lines(ec.get("env"))
         t["vars"] = {**m.get("vars", {}), **ec.get("vars", {})}
         t.update({k: ec[k] for k in ("wrapper", "jobs") if k in ec})
         self.targets[f"{name}%{e}"] = dict(t, _machine=name, _env=e, _env_description=ec.get("description", ""))
@@ -858,7 +864,7 @@ def to_form(kind: str, d: dict) -> dict:
             "requires_env": ", ".join(l.get("requires_env", [])), "build_type": str(l.get("build_type", ""))}
   if kind == "machines":
     return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
-            "env": "\n".join(as_lines(d.get("env"))), "wrapper": d.get("wrapper", ""),
+            "wrapper": d.get("wrapper", ""),
             "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {})),
             "envs": {e: {"description": l.get("description", ""), "env": "\n".join(as_lines(l.get("env"))),
                          "wrapper": l.get("wrapper", ""), "jobs": str(l.get("jobs", "")), "vars": vars_text(l.get("vars", {}))}
@@ -918,8 +924,6 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     for k in ("description", "host", "root", "wrapper"):
       if text(k).strip():
         out[k] = text(k).strip()
-    if text("env").strip():
-      out["env"] = text("env").strip("\n")
     if text("jobs").strip():
       out["jobs"] = int(text("jobs")) if is_number(text("jobs")) else text("jobs").strip()
     if text("max_builds").strip():
@@ -1507,7 +1511,7 @@ class Yard:
           if old_v in was and old_v not in now and new_v in now and new_v not in was:
             moved.append(f"variant {old_v} → {new_v}: {self.rename_history('variants', old_v, new_v, code=new)} builds")
       if kind == "machines" and not create:
-        was = {env_of(t) or "" for t in cfg.target_names(name)}
+        was = {env_of(t) or "" for t in cfg.target_names(name)} | ({""} if name in cfg.no_envs else set())  # ("": its builds without one)
         now = {env_of(t) or "" for t in after.target_names(new)}
         for old_e, new_e in (renames or {}).items():
           if old_e in was and old_e not in now and new_e in now and new_e not in was:
@@ -1855,6 +1859,8 @@ rm -rf "$d"
         missing = [l.split()[1] for l in body.splitlines() if l.startswith("missing ")]
         lines.append(f"{what}: " + (f"NOT SET: {', '.join(missing)}" if missing else "required variables set"))
         lines += ["  " + l.split(" ", 1)[1] for l in body.splitlines() if l.startswith("required ")]
+    if not targets:
+      out += f"\n\n{m.name} has no environment yet: nothing is built there until it has one (with the env lines that load it)"
     return out + ("\n\nrequires_env of the codes built here:\n" + "\n".join(lines) if lines else "")
 
   def machine(self, name) -> Machine:
@@ -2329,7 +2335,8 @@ rm -rf "$d"
                  "facts": {v: text_of(m["vars"][v]) for v in by_vars if v in m.get("vars", {})}}  # (what codes choose by)
                 for n, m in cfg.targets.items()]
     checked = self.q("SELECT max(at) AS at FROM remote_checks")
-    return {"machines": machines, "rows": rows, "remotes_checked": checked[0]["at"] if checked else None}
+    return {"machines": machines, "rows": rows, "remotes_checked": checked[0]["at"] if checked else None,
+            "no_envs": cfg.no_envs}
 
   # requesting builds
   def request(self, specs: list[tuple], deps=True, reconfigure=False, clean=False, tests=False) -> list[int]:
@@ -2487,6 +2494,9 @@ rm -rf "$d"
       raise ValueError(f"{code} has no variant {variant!r} (variants: {', '.join(cfg.variants(code))})")
     out = [(c, m, variant or "default") for c in ([code] if code else cfg.codes) if (variant or "default") in cfg.variants(c)
            for m in cfg.machines_of(c, variant or "default") if not machine or machine in (m, base_of(m))]
+    if not out and machine in cfg.no_envs:
+      raise ValueError(f"{machine} has no environment, so nothing is built there: add one ([machines.{machine}.envs.NAME], "
+                       f"with the env lines that load it)")
     if not out:
       raise ValueError(f"{spec}: nothing to build there")
     return out
@@ -3372,6 +3382,8 @@ def cmd_status(y: Yard, args):
   rows = [r for r in rows if r["cells"]]
   if (terms or states) and not rows:
     print("Nothing matches.")
+  for m in mx.get("no_envs", []):
+    print(f"{m}: no environment, nothing is built there (add [machines.{m}.envs.NAME] with its env lines)")
   if args.by == "machine":  # (machines, environments; the codes built there)
     for t in [m["name"] for m in mx["machines"]]:
       cells = [(r, r["cells"][t]) for r in rows if t in r["cells"]]

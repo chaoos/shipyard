@@ -633,7 +633,8 @@ function summaryHtml(cs, expand) {
 function renderMatrix() {
   const s = state;
   $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
-  $('#banner').innerHTML = s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '';
+  $('#banner').innerHTML = (s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '')
+    + ((s.no_envs || []).length ? `<div class="banner">${s.no_envs.map(m => `<a href="#/config/machines/${esc(m)}">${esc(m)}</a>`).join(', ')}: no environment, so nothing is built there. A machine's env lines (modules, compilers …) belong to an environment: add one to it.</div>` : '');
   const {codes, machs} = matrixAxes(s);
   const all = s.rows.flatMap(r => Object.values(r.cells));
   const terms = mv.q.split(/[\s,]+/).filter(Boolean).flatMap(parseTerm);
@@ -1391,7 +1392,7 @@ const envBlock = (n, l, adopt) => `<div class="sub" data-layer="envs"><div class
   ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
-    ${fld('env', 'env', l.env || '', {area: true, ph: 'module load PrgEnv-gnu', hint: "shell lines, after the machine's"})}
+    ${fld('env', 'env', l.env || '', {area: true, ph: 'module load PrgEnv-gnu', hint: 'shell lines that enter this environment (before those of the codes)'})}
     ${fld('wrapper', 'wrapper', l.wrapper || '', {mono: true, ph: "empty: the machine's", hint: "instead of the machine's wrapper"})}
     ${fld('jobs', 'jobs', l.jobs || '', {mono: true, ph: "empty: the machine's"})}
     ${fld('vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: "name = value, one per line: with the machine's (these win); codes can choose by them (By machine property)"})}</div></div>`;
@@ -1457,7 +1458,7 @@ function renderCfgEditor() {
     : `<div class="meta">goes into <code>${esc(cfgData.dir)}/${kind}/NAME.toml</code></div>`;
   let body;
   if (cfgTab === 'toml') {
-    const raw = e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n'
+    const raw = e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.NAME.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n'
       : '[codes.NAME]\npath = "~/projects/NAME"\nbuild = \'\'\'\n\n\'\'\'\n');
     body = `<p class="help">The ${kind.slice(0, -1)} as TOML: comments stay. The tables must all be <code>[${kind}.NAME…]</code> of one ${kind.slice(0, -1)} (renaming it here renames it).</p>
       <textarea class="raw" id="cfg-raw" spellcheck="false">${esc(raw)}</textarea>`;
@@ -1467,15 +1468,14 @@ function renderCfgEditor() {
       ${fld('description', 'description', f.description)}
       ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this machine', hint: 'ssh host, as in ~/.ssh/config'})}
       ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there'})}
-      ${fld('env', 'env', f.env, {area: true, ph: 'module load gcc openmpi cuda', hint: 'shell lines that enter the environment (before those of the codes)'})}
       ${fld('wrapper', 'wrapper', f.wrapper, {mono: true, ph: 'uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix every build runs inside (e.g. a uenv, or srun … to build on a compute node)'})}
       ${fld('jobs', 'jobs', f.jobs, {mono: true, ph: '$(nproc)', hint: '{jobs}: parallel compile jobs'})}
       ${fld('max_builds', 'max_builds', f.max_builds, {mono: true, ph: '1', hint: 'builds at the same time on this machine'})}
       ${fld('vars', 'vars', f.vars, {area: true, ph: 'gpu_arch = sm_90', hint: 'name = value, one per line: {name} in env, build and wrapper (a code can override them)'})}
     </div>
-    <div class="subhead">Environments <span class="help">compilers, modules …: the codes are built in each (code@${esc(name || 'machine')}%gnu), against what they need built in the same one; the settings above are common to all</span>
+    <div class="subhead">Environments <span class="help">compilers, modules …: the codes are built in each (code@${esc(name || 'machine')}%gnu), against what they need built in the same one; the settings above are common to all. A machine needs at least one: without, nothing is built there</span>
       <button class="small" data-cfg-add="envs">+ Add</button></div>
-    <div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${Object.entries(f.envs || {}).map(([n, l]) => envBlock(n, l)).join('')}</div>`;
+    <div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${Object.entries(f.envs || {}).map(([n, l]) => envBlock(n, l)).join('') || (isNew ? envBlock('default', {}) : '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>')}</div>`;
   } else {
     body = `<div class="fields">
       ${fld('name', 'name', name || '', {mono: true, ph: 'quda'})}
@@ -1663,6 +1663,7 @@ document.addEventListener('click', ev => {
     } else if (add.dataset.cfgAdd === 'on') $('#cfg-on').insertAdjacentHTML('beforeend', onBlock($('#cfg-add-on').value, EMPTY_LAYER));
     else if (add.dataset.cfgAdd === 'envs') {
       const box = $('#cfg-envs'), adopt = box.dataset.had === '0' && !box.querySelector('[data-adopt]');
+      const none = box.querySelector('p.cellerr'); if (none) none.remove();
       box.insertAdjacentHTML('beforeend', envBlock('', {}, adopt));
     } else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
     validateCfg();

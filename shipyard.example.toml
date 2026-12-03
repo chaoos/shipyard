@@ -7,14 +7,16 @@
 # file the first time you save it there.
 #
 # Settings come in layers, least specific first:
-#   [machines.M]                  how to enter M's environment, where things go there
+#   [machines.M]                  where things go on M, facts about it (vars), its wrapper
+#   [machines.M.envs.E]           an environment of M (env lines: modules, compilers ...): codes are
+#                                 built in each (code@M%E); a machine without one builds nothing
 #   [codes.C]                     how to build C
 #   [codes.C.by.VAR.VALUE]        C on the machines whose var VAR is VALUE (e.g. gpu = nvidia; the
 #                                 value default: for the other machines)
 #   [codes.C.on.M]                C on machine M
 #   [codes.C.variants.V]          variant V of C (another build of the same code, e.g. debug; with
 #                                 slashes quoted: [codes.C.variants."feature/x"], src/C/feature+x/ there)
-# env lines add up (machine, the codes C needs, C, C on M, the variant), vars are merged (the
+# env lines add up (environment, the codes C needs, C, C on M, the variant), vars are merged (the
 # more specific wins), configure, build, wrapper and needs are replaced.
 #
 # Placeholders in env, configure, build, wrapper and vars: {src} (the checkout), {build} (the build directory,
@@ -42,14 +44,16 @@
 root = "~/shipyard"
 jobs = 16
 vars = { gpu = "none", kokkos_arch = ["ZEN3"] }   # facts about the machine: codes choose their settings by them (by)
+[machines.local.envs.system]     # (nothing to load: what is installed)
 
 [machines.gpu7]
 host = "gpu7"                    # ssh host (as in ~/.ssh/config); no host: this machine
 root = "/scratch/roman/shipyard"
+vars = { gpu = "nvidia", gpu_arch = "sm_80", kokkos_arch = ["ZEN2", "AMPERE80"] }   # (host and GPU)
+[machines.gpu7.envs.gcc12]
 env = '''
 module load gcc/12 openmpi/4.1 cuda/12.4
 '''
-vars = { gpu = "nvidia", gpu_arch = "sm_80", kokkos_arch = ["ZEN2", "AMPERE80"] }   # (host and GPU)
 
 [machines.daint]
 host = "daint"
@@ -62,10 +66,11 @@ jobs = 32
 vars = { gpu = "nvidia", gpu_arch = "sm_90", kokkos_arch = ["ARMV9_GRACE", "HOPPER90"] }
 max_builds = 2                   # builds at the same time on this machine (default 1)
 # Environments: each code is built in each of them (quda@daint%gnu, quda@daint%nvhpc), against what it needs
-# built in the same one. Their env lines come after the machine's, their vars over the machine's (codes can
-# choose by them: [codes.quda.by.compiler.nvhpc]), a wrapper of their own replaces the machine's.
-# [machines.daint.envs.gnu]
-# vars = { compiler = "gcc" }
+# built in the same one. Their env lines are what is loaded (a machine has none), their vars go over the
+# machine's (codes can choose by them: [codes.quda.by.compiler.nvhpc]), a wrapper of their own replaces the
+# machine's. Names may have / and : (quoted: [machines.daint.envs."prgenv-gnu/24.11:v1"]).
+[machines.daint.envs.gnu]
+vars = { compiler = "gcc" }
 # [machines.daint.envs.nvhpc]
 # wrapper = "uenv run --view=default prgenv-nvfortran/24.11:v1 --"
 # vars = { compiler = "nvhpc" }
@@ -73,8 +78,9 @@ max_builds = 2                   # builds at the same time on this machine (defa
 [machines.mi300]
 host = "mi300-test"
 root = "~/shipyard"
-env = ["module load rocm/6.2 openmpi", "export HIPCC_COMPILE_FLAGS_APPEND=-O3"]
 vars = { gpu = "amd", gpu_arch = "gfx942", kokkos_arch = ["AMD_GFX942_APU"] }
+[machines.mi300.envs.rocm]
+env = ["module load rocm/6.2 openmpi", "export HIPCC_COMPILE_FLAGS_APPEND=-O3"]
 
 
 [codes.quda]
@@ -119,7 +125,7 @@ description = "openQCD with QUDA (make)"
 needs = ["quda"]                 # built against quda of the same variant (or default); {quda.prefix}
 # (no configure step: make builds right away)
 # Its Makefiles read these from the environment: a build stops before anything is built if the
-# environment of the machine (or of the code there) does not set one (Test on a machine checks them).
+# environment there (or the code's env there) does not set one (Test on a machine checks them).
 requires_env = ["MPI_HOME", "MPI_INCLUDE", "GCC"]
 env = '''
 export LD_LIBRARY_PATH={quda.prefix}/lib:$LD_LIBRARY_PATH
