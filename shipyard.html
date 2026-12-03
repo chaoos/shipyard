@@ -209,6 +209,44 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .checks .envs { display: inline-flex; gap: 4px 10px; padding-left: 4px; border-left: 2px solid var(--line); margin-right: 6px; }
 .checks .envs label { color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 #matrix th.mgroup { text-align: center; border-bottom: 1px solid var(--line); }
+#matrix th.mgroup, #matrix th.collapsed { border-left: 1px solid var(--line); }
+#matrix .tw { display: inline-block; width: 14px; color: var(--muted); cursor: pointer; user-select: none; }
+#matrix .tw:hover { color: var(--fg); }
+#matrix a.focus { color: inherit; cursor: pointer; }
+#matrix a.focus:hover { text-decoration: underline; }
+#matrix td.subrow { padding-left: 24px; }
+#matrix td.cell.dim { opacity: .35; }
+#matrix td.sum .dots { letter-spacing: 1px; font-size: 12px; }
+#matrix td.sum .dots span { background: none; }
+#matrix td.sum .dots .s-up-to-date { color: var(--ok); } #matrix td.sum .dots .s-stale { color: var(--warn); }
+#matrix td.sum .dots .s-failed, #matrix td.sum .dots .s-lost, #matrix td.sum .dots .s-skipped { color: var(--err); }
+#matrix td.sum .dots .s-running, #matrix td.sum .dots .s-starting, #matrix td.sum .dots .s-queued { color: var(--run); }
+#matrix td.sum .dots .s-never-built, #matrix td.sum .dots .s-cleaned, #matrix td.sum .dots .s-configured, #matrix td.sum .dots .s-checking { color: var(--none); }
+#matrix.compact th, #matrix.compact td { padding: 3px 4px; }
+#matrix.compact th:first-child, #matrix.compact td.code { width: 200px; }
+#matrix.compact td.code .meta, #matrix.compact td.code .mono, #matrix.compact td.code .fact { display: none; }
+#matrix.compact th .host, #matrix.compact th .fact { display: none; }
+#matrix.compact th.envh { font-size: 11px; }
+#matrix.compact td.sqc { vertical-align: middle; }
+#matrix .sq { height: 18px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 600; }
+#matrix .sq.s-up-to-date { background: var(--ok); opacity: .55; } #matrix .sq.s-stale { background: var(--warn); opacity: .75; }
+#matrix .sq.s-running, #matrix .sq.s-starting { background: var(--run); } #matrix .sq.s-queued { background: var(--info); opacity: .7; }
+#matrix .sq.s-failed, #matrix .sq.s-lost, #matrix .sq.s-skipped { background: var(--err); }
+#matrix .sq span { color: var(--bg); }
+#matrix .sq.s-never-built, #matrix .sq.s-cleaned, #matrix .sq.s-configured, #matrix .sq.s-checking, #matrix .sq.s-cancelled { background: var(--none-bg); box-shadow: inset 0 0 0 1px var(--line); }
+#matrix .sq.s-never-built span, #matrix .sq.s-cleaned span, #matrix .sq.s-configured span { color: var(--muted); }
+.mbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.mbar input { width: 300px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+.mbar .chips { display: inline-flex; gap: 5px; flex-wrap: wrap; }
+.mbar .chip { font-size: 11.5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--muted); cursor: pointer; }
+.mbar .chip:hover { text-decoration: none; color: var(--fg); }
+.mbar .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.mbar .chip.zero:not(.on) { opacity: .5; }
+.mbar .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.mbar .seg a { padding: 2px 10px; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line); cursor: pointer; }
+.mbar .seg a:last-child { border-right: 0; }
+.mbar .seg a:hover { text-decoration: none; color: var(--fg); }
+.mbar .seg a.on { background: var(--code); color: var(--fg); font-weight: 600; }
 #matrix th.envh { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 600; font-size: 12.5px; }
 .sub { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
 .sub .row b { font-size: 13px; }
@@ -239,6 +277,8 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
   <div id="banner"></div>
   <h2>Builds <span class="sub">codes × machines; click a cell for its log, scripts and history</span>
     <span style="margin-left:auto" class="row"><button id="build-stale" title="Update every stale build (with the codes they need first)">Update all stale</button></span></h2>
+  <div class="mbar"><input type="text" id="mq" spellcheck="false" placeholder="filter: quda  @daint  @*%gnu  quda:debug@mi300" title="code@machine%env:variant, each part may be left out; * and ?; several: separated by spaces or commas">
+    <span id="mchips" class="chips"></span><span id="mopts" class="row" style="margin-left:auto"></span></div>
   <div class="wrap"><table id="matrix"></table></div>
   <div id="detail"></div>
   <h2>Recent builds</h2>
@@ -443,50 +483,178 @@ async function api(path, body) {
 const q = o => new URLSearchParams(o).toString();
 
 // --- matrix -----------------------------------------------------------------------------------------
+// The view (remembered in this browser): rows codes ▸ variants and columns machines ▸ environments, or swapped;
+// a filter (the CLI's code@machine%env:variant, with * and ?, several separated by spaces or commas) and a state;
+// collapsed groups (a code's variants, a machine's environments: one summary cell each); compact (squares).
+const MV_KEY = 'shipyard.matrix';
+let mv = {q: '', st: 'all', rows: 'code', compact: false, collapsed: {}};
+try { Object.assign(mv, JSON.parse(localStorage.getItem(MV_KEY) || '{}')); } catch { }
+function saveMv() { try { localStorage.setItem(MV_KEY, JSON.stringify(mv)); } catch { } }
+const ACTIVE_STATES = ['running', 'starting', 'queued'];
+const ST_CHIPS = [['stale', 'stale', c => c.state === 'stale'], ['failed', 'failed', c => ['failed', 'lost', 'skipped'].includes(c.state)],
+  ['running', 'running', c => ACTIVE_STATES.includes(c.state) || (c.active && c.active.length > 0)], ['never', 'never built', c => c.state === 'never built']];
+const RANK = {failed: 0, lost: 0, skipped: 0, stale: 1, running: 2, starting: 2, queued: 2, 'never built': 3, configured: 4, cleaned: 4, checking: 5, 'up to date': 6};
+const rank = c => RANK[c.state] ?? 5;
+const globRe = p => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+function parseTerm(t) {  // code@machine:variant or code:variant@machine, each part may be left out
+  const m = t.match(/^([^@:]*)(?:@([^:]*))?(?::(.*))?$/) || [];
+  const n = t.match(/^([^@:]*):([^@]*)@(.*)$/);
+  const [code, machine, variant] = n ? [n[1], n[3], n[2]] : [m[1], m[2], m[3]];
+  return {code: code ? globRe(code) : null, machine: machine ? globRe(machine) : null, variant: variant ? globRe(variant) : null};
+}
+function queryOk(c, terms) {
+  return !terms.length || terms.some(t => (!t.code || t.code.test(c.code)) && (!t.variant || t.variant.test(c.variant))
+    && (!t.machine || t.machine.test(c.machine) || t.machine.test(c.machine.split('%')[0])));
+}
+// the two axes: code groups (leaves: its variants) and machine groups (leaves: its environments, or itself)
+function matrixAxes(s) {
+  const codes = [], machs = [];
+  for (const r of s.rows) {
+    let g = codes.find(x => x.key === r.code);
+    if (!g) codes.push(g = {kind: 'code', key: r.code, leaves: []});
+    g.leaves.push({key: r.code + ':' + r.variant, row: r, variant: r.variant});
+  }
+  for (const m of s.machines) {
+    const name = m.machine || m.name;
+    let g = machs.find(x => x.key === name);
+    if (!g) machs.push(g = {kind: 'machine', key: name, m, leaves: []});
+    g.leaves.push({key: m.name, m, env: m.env});
+  }
+  return {codes, machs};
+}
+const sub = g => g.kind === 'code' ? g.leaves.length > 1 || g.leaves[0].variant !== 'default' : g.leaves.some(l => l.env);
+const isCollapsed = g => !!mv.collapsed[g.kind + ':' + g.key] && g.leaves.length > 1;
+const facts = (name, m) => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(name)}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
+const tw = g => g.leaves.length > 1 ? `<span class="tw" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
+
+function cellHtml(c, dim) {
+  const key = `${c.code}@${c.machine}:${c.variant}`;
+  const ok = c.ok, act = c.active.length ? c.active[c.active.length - 1] : null;
+  const issel = sel && key === `${sel.code}@${sel.machine}:${sel.variant}`;
+  const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
+  if (mv.compact) {
+    const tip = `${c.code}@${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${ago(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.join(', ') : ''}${c.error ? ' · ' + c.error : ''}`;
+    return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}" ${data} title="${esc(tip)}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
+  }
+  return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}" ${data}>
+    <div class="row">${badge(c.state)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
+      <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
+    ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
+    ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
+    ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
+    ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">build ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
+    ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
+    ${c.build_type && c.build_type.unused ? `<div class="cellerr" title="add {cmake_build_type} (or -DCMAKE_BUILD_TYPE={build_type}) to the configure command">build_type ${esc(c.build_type.set)} not used by any command</div>` : ''}
+    ${c.missing && c.missing.length ? `<div class="cellerr" title="requires_env: the environment there does not set them">not set: ${c.missing.map(esc).join(', ')}</div>` : ''}</td>`;
+}
+// a collapsed group's cell: a dot per cell (the shown ones), the worst state, and an Update of its stale ones
+function summaryHtml(cs, expand) {
+  if (!cs.length) return `<td class="na">—</td>`;
+  const worst = cs.reduce((a, c) => rank(c) < rank(a) ? c : a, cs[0]);
+  const n = cs.filter(c => c.state === worst.state).length, stale = cs.filter(c => c.state === 'stale');
+  const counts = {};
+  for (const c of cs) counts[c.state] = (counts[c.state] || 0) + 1;
+  const tip = cs.map(c => `${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} (${c.code}): ${c.state}`).join('\n');
+  const specs = esc(JSON.stringify(stale.map(c => ({code: c.code, machine: c.machine, variant: c.variant}))));
+  if (mv.compact) return `<td class="cell sqc sum" data-expand="${esc(expand)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : ''}</div></td>`;
+  return `<td class="cell sum" data-expand="${esc(expand)}" title="${esc(tip + '\n(click: expand)')}">
+    <div class="row"><span class="dots">${cs.map(c => `<span class="${cls(c.state)}">●</span>`).join('')}</span>
+      <span class="badge ${cls(worst.state)}">${n === cs.length && cs.length > 1 ? 'all ' : n + ' '}${esc(worst.state)}</span>
+      ${stale.length ? `<span style="margin-left:auto"><button class="small" data-build-many="${specs}" title="Update the stale ones">Update ${stale.length}</button></span>` : ''}</div>
+    <div class="meta">${Object.entries(counts).filter(([k]) => k !== worst.state).map(([k, v]) => `${v} ${esc(k)}`).join(' · ')}</div></td>`;
+}
+
 function renderMatrix() {
   const s = state;
   $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
   $('#banner').innerHTML = s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '';
-  const ms = s.machines;  // (targets: a machine, or each environment of one, M%E)
-  const facts = m => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(m.name)}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
-  const groups = [];
-  for (const m of ms) { const g = groups[groups.length - 1]; if (g && g.machine === m.machine) g.ts.push(m); else groups.push({machine: m.machine || m.name, ts: [m]}); }
-  const anyEnv = ms.some(m => m.env);
-  let h = `<tr><th ${anyEnv ? 'rowspan="2"' : ''}>code</th>${groups.map(g => { const m = g.ts[0], envs = !!m.env;
-    return `<th title="${esc(m.description)}" ${envs ? `colspan="${g.ts.length}" class="mgroup"` : anyEnv ? 'rowspan="2"' : ''}>${esc(g.machine)}<br><span class="host">${esc(m.host || 'this machine')}</span>${envs ? '' : facts(m)}</th>`; }).join('')}</tr>`
-    + (anyEnv ? `<tr>${ms.filter(m => m.env).map(m => `<th class="envh" title="${esc(m.env_description || 'environment ' + m.env + ' of ' + m.machine)}">%${esc(m.env)}${facts(m)}</th>`).join('')}</tr>` : '');
-  for (const row of s.rows) {
-    const any = Object.values(row.cells)[0];
-    const loc = any ? any.local : null;
-    const head = loc ? (loc.error ? `<div class="cellerr">${esc(loc.error)}</div>` : `<div class="meta mono">${shaText(loc)}</div>`) : '';
-    h += `<tr><td class="code"><span class="name">${esc(row.code)}</span>${row.variant !== 'default' ? `<span class="variant">:${esc(row.variant)}</span>` : ''}
-      <div class="meta" title="${esc(row.path)}">${esc(row.description || row.path)}</div>${head}</td>`;
-    for (const m of ms) {
-      const c = row.cells[m.name];
-      if (!c) { h += '<td class="na">—</td>'; continue; }
-      const key = `${c.code}@${c.machine}:${c.variant}`;
-      const ok = c.ok, act = c.active.length ? c.active[c.active.length - 1] : null;
-      const issel = sel && key === `${sel.code}@${sel.machine}:${sel.variant}`;
-      h += `<td class="cell${issel ? ' sel' : ''}" data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}">
-        <div class="row">${badge(c.state)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
-          <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
-        ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
-        ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
-        ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
-        ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">build ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
-        ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
-        ${c.build_type && c.build_type.unused ? `<div class="cellerr" title="add {cmake_build_type} (or -DCMAKE_BUILD_TYPE={build_type}) to the configure command">build_type ${esc(c.build_type.set)} not used by any command</div>` : ''}
-        ${c.missing && c.missing.length ? `<div class="cellerr" title="requires_env: the environment there does not set them">not set: ${c.missing.map(esc).join(', ')}</div>` : ''}</td>`;
+  const {codes, machs} = matrixAxes(s);
+  const all = s.rows.flatMap(r => Object.values(r.cells));
+  const terms = mv.q.split(/[\s,]+/).filter(Boolean).map(parseTerm);
+  const inQuery = all.filter(c => queryOk(c, terms));
+  const chip = ST_CHIPS.find(x => x[0] === mv.st);
+  const pass = c => queryOk(c, terms) && (!chip || chip[2](c));
+  const filtering = terms.length || chip;
+  // the bar: the state chips (counted within the query), the layout, compact
+  $('#mchips').innerHTML = `<a class="chip${!chip ? ' on' : ''}" data-mst="all">all ${inQuery.length}</a>`
+    + ST_CHIPS.map(([k, l, f]) => { const n = inQuery.filter(f).length; return `<a class="chip${mv.st === k ? ' on' : ''}${n ? '' : ' zero'}" data-mst="${k}">${l} ${n}</a>`; }).join('')
+    + (filtering ? '<a class="chip" data-mclear title="show everything">✕ clear</a>' : '');
+  $('#mopts').innerHTML = `<span class="seg"><a class="${mv.rows === 'code' ? 'on' : ''}" data-mrows="code" title="rows: codes and their variants; columns: machines and their environments">codes × machines</a><a class="${mv.rows === 'machine' ? 'on' : ''}" data-mrows="machine" title="rows: machines and their environments; columns: codes and their variants">machines × codes</a></span>
+    <span class="seg"><a class="${mv.compact ? '' : 'on'}" data-mcompact="0">detailed</a><a class="${mv.compact ? 'on' : ''}" data-mcompact="1" title="a square per build, the details in its tooltip">compact</a></span>`;
+  const [R, C] = mv.rows === 'machine' ? [machs, codes] : [codes, machs];
+  const get = (r, c) => { const [cl, ml] = mv.rows === 'machine' ? [c, r] : [r, c]; return cl.row.cells[ml.m.name] || null; };
+  // what is shown: the leaves with a cell that passes (everything without a filter)
+  const rowLeafOk = l => !filtering || C.some(g => g.leaves.some(o => { const c = get(l, o); return c && pass(c); }));
+  const colLeafOk = l => !filtering || R.some(g => g.leaves.some(o => { const c = get(o, l); return c && pass(c); }));
+  const rows = R.map(g => ({...g, vis: g.leaves.filter(rowLeafOk)})).filter(g => g.vis.length);
+  const cols = C.map(g => ({...g, vis: g.leaves.filter(colLeafOk)})).filter(g => g.vis.length);
+  const folded = g => isCollapsed(g) && g.vis.length > 1;  // (one left by the filter: shown as it is)
+  const colsOf = g => folded(g) ? [{group: g, leaves: g.vis}] : g.vis.map(l => ({group: g, leaves: [l]}));
+  const flatCols = cols.flatMap(colsOf);
+  const twoRows = cols.some(g => sub(g) && !folded(g));
+  const cellsIn = (rl, cl) => rl.flatMap(r => cl.map(c => get(r, c))).filter(c => c && (!filtering || pass(c)));
+  // the header: groups, then (if any has them) environments or variants
+  const corner = mv.rows === 'machine' ? 'machine' : 'code';
+  const gHead = g => g.kind === 'machine'
+    ? `<a class="focus" data-focus="@${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
+    : `<a class="focus" data-focus="${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a>`;
+  const lHead = (g, l) => g.kind === 'machine'
+    ? `<a class="focus" data-focus="@${esc(l.key)}" title="only ${esc(l.key)}">%${esc(l.env)}</a>${facts(l.key, l.m)}`
+    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="only ${esc(g.key)}:${esc(l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`;
+  let h = `<tr><th ${twoRows ? 'rowspan="2"' : ''}>${corner}</th>${cols.map(g => {
+    const n = colsOf(g).length, two = sub(g) && !folded(g);
+    return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}" ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''} title="${esc(g.m ? g.m.description || '' : '')}">${tw(g)}${gHead(g)}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
+  }).join('')}</tr>`;
+  if (twoRows) h += `<tr>${cols.filter(g => sub(g) && !folded(g)).flatMap(g => g.vis.map(l => `<th class="envh">${lHead(g, l)}</th>`)).join('')}</tr>`;
+  // the rows
+  for (const g of rows) {
+    const leaves = folded(g) ? [null] : g.vis;
+    for (const [i, l] of leaves.entries()) {
+      let head;
+      if (g.kind === 'code') {
+        const r = (l || g.vis[0]).row, any = Object.values(r.cells)[0], loc = any ? any.local : null;
+        const lhead = loc ? (loc.error ? `<div class="cellerr">${esc(loc.error)}</div>` : `<div class="meta mono">${shaText(loc)}</div>`) : '';
+        head = `${i === 0 ? tw(g) : '<span class="tw"></span>'}<a class="name focus" data-focus="${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a>${l ? (l.variant !== 'default' ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}">:${esc(l.variant)}</a>` : '') : `<span class="variant"> · ${g.vis.length} variants</span>`}
+          ${i === 0 ? `<div class="meta" title="${esc(r.path)}">${esc(r.description || r.path)}</div>` : ''}${lhead}`;
+      } else {
+        head = `${i === 0 ? tw(g) : '<span class="tw"></span>'}<a class="name focus" data-focus="@${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a>${l && l.env ? `<a class="variant focus" data-focus="@${esc(l.key)}">%${esc(l.env)}</a>` : !l ? `<span class="variant"> · ${g.vis.length} environments</span>` : ''}
+          <div class="meta">${esc(g.m.host || 'this machine')}${g.m.description ? ' · ' + esc(g.m.description) : ''}</div>${l ? `<div>${facts(l.key, l.m)}</div>` : ''}`;
+      }
+      h += `<tr><td class="code${i > 0 ? ' subrow' : ''}">${head}</td>`;
+      for (const col of flatCols) {
+        const rl = l ? [l] : g.vis, collapsedHere = !l || col.leaves.length > 1;
+        if (collapsedHere) { h += summaryHtml(cellsIn(rl, col.leaves), `${g.kind}:${g.key}|${col.group.kind}:${col.group.key}`); continue; }
+        const c = get(l, col.leaves[0]);
+        h += c ? cellHtml(c, filtering && !pass(c)) : '<td class="na">—</td>';
+      }
+      h += '</tr>';
     }
-    h += '</tr>';
   }
-  if (!s.rows.length || !ms.length) h += `<tr><td colspan="${ms.length + 1}" class="meta">No ${ms.length ? 'codes' : 'machines'} configured yet: add them under <a href="#/config">Configuration</a>.</td></tr>`;
-  $('#matrix').innerHTML = h;
-  $('#matrix').style.minWidth = `${260 + 190 * ms.length}px`;
-  const stale = s.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale');
+  if (!s.rows.length || !s.machines.length) h += `<tr><td colspan="${flatCols.length + 1}" class="meta">No ${s.machines.length ? 'codes' : 'machines'} configured yet: add them under <a href="#/config">Configuration</a>.</td></tr>`;
+  else if (!rows.length) h += `<tr><td colspan="${flatCols.length + 1}" class="meta">Nothing matches the filter.</td></tr>`;
+  const t = $('#matrix');
+  t.innerHTML = h;
+  t.classList.toggle('compact', mv.compact);
+  t.style.minWidth = mv.compact ? `${200 + 30 * flatCols.length}px` : `${260 + 190 * flatCols.length}px`;
+  const stale = all.filter(c => c.state === 'stale' && (!filtering || pass(c)));
   $('#build-stale').disabled = !stale.length;
-  $('#build-stale').textContent = stale.length ? `Update all stale (${stale.length})` : 'Update all stale';
+  $('#build-stale').textContent = (filtering ? 'Update stale shown' : 'Update all stale') + (stale.length ? ` (${stale.length})` : '');
 }
+// the view's controls
+document.addEventListener('click', ev => {
+  const t = ev.target;
+  const set = (k, v) => { mv[k] = v; saveMv(); renderMatrix(); };
+  const a = t.closest('[data-mst]'); if (a) return set('st', a.dataset.mst === mv.st ? 'all' : a.dataset.mst);
+  if (t.closest('[data-mclear]')) { mv.st = 'all'; $('#mq').value = ''; return set('q', ''); }
+  const r = t.closest('[data-mrows]'); if (r) return set('rows', r.dataset.mrows);
+  const cp = t.closest('[data-mcompact]'); if (cp) return set('compact', cp.dataset.mcompact === '1');
+  const tg = t.closest('[data-toggle]');
+  if (tg) { ev.stopPropagation(); mv.collapsed[tg.dataset.toggle] = !mv.collapsed[tg.dataset.toggle]; if (!mv.collapsed[tg.dataset.toggle]) delete mv.collapsed[tg.dataset.toggle]; saveMv(); return renderMatrix(); }
+  const f = t.closest('#matrix [data-focus]');
+  if (f) { ev.preventDefault(); ev.stopPropagation(); $('#mq').value = f.dataset.focus; return set('q', f.dataset.focus); }
+}, true);
+document.addEventListener('input', ev => { if (ev.target.id === 'mq') { mv.q = ev.target.value; saveMv(); renderMatrix(); } });
+$('#mq').value = mv.q;
 
 function renderRecent() {
   $('#recent').innerHTML = '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
@@ -896,6 +1064,10 @@ async function queueJobs(specs, btn, url, extra, label) {
 
 document.addEventListener('click', async ev => {
   const t = ev.target;
+  const many = t.closest('[data-build-many]');
+  if (many) { ev.stopPropagation(); return build(JSON.parse(many.dataset.buildMany), 'cell'); }
+  const ex = t.closest('td[data-expand]');
+  if (ex) { for (const k of ex.dataset.expand.split('|')) delete mv.collapsed[k]; saveMv(); return renderMatrix(); }
   if (t.closest('[data-build]')) {
     const td = t.closest('td.cell');
     ev.stopPropagation();
@@ -966,7 +1138,8 @@ $('#build-stale').onclick = async () => {
   if (b.classList.contains('busy')) return;
   pulse(b, true);
   try {
-    await build(state.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale')
+    const terms = mv.q.split(/[\s,]+/).filter(Boolean).map(parseTerm), chip = ST_CHIPS.find(x => x[0] === mv.st);
+    await build(state.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale' && queryOk(c, terms) && (!chip || chip[2](c)))
       .map(c => ({code: c.code, machine: c.machine, variant: c.variant})), 'stale');
   } finally { b.classList.remove('busy'); renderMatrix(); }
 };

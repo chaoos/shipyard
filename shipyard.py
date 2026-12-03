@@ -3055,46 +3055,88 @@ def cmd_status(y: Yard, args):
   if not mx["machines"] or not mx["rows"]:
     print(f"Nothing configured yet ({y.config_path}): add machines and codes on the page (shipyard.py serve), "
           f"or start from {HUB_DIR / 'shipyard.example.toml'}")
-  for row in mx["rows"]:
+  terms = [parse_glob_spec(t) for x in args.specs for t in re.split(r"[\s,]+", x) if t]
+  states = [k for k in STATUS_FILTERS if getattr(args, k)]
+
+  def shown(c):
+    return (not terms or any(t_ok(t, c) for t in terms)) and (not states or any(STATUS_FILTERS[k](c) for k in states))
+  rows = [dict(r, cells={m: c for m, c in r["cells"].items() if shown(c)}) for r in mx["rows"]]
+  rows = [r for r in rows if r["cells"]]
+  if (terms or states) and not rows:
+    print("Nothing matches.")
+  if args.by == "machine":  # (machines, environments; the codes built there)
+    for t in [m["name"] for m in mx["machines"]]:
+      cells = [(r, r["cells"][t]) for r in rows if t in r["cells"]]
+      if cells:
+        print(t)
+        for r, c in cells:
+          name = r["code"] + ("" if r["variant"] == "default" else f":{r['variant']}")
+          print(f"  {name:<20} {paint(c['state'], c['state']):<22} {status_text(c)}")
+    return
+  for row in rows:
     name = row["code"] + ("" if row["variant"] == "default" else f":{row['variant']}")
     local = next(iter(row["cells"].values()), {}).get("local", {}) if row["cells"] else {}
     head = (f"{local['sha'][:10]}{on_branch(local)}" + (" +changes" if local.get("dirty") else "")) if local.get("sha") \
       else local.get("error", "")
     print(f"{name}  ({row['path']}: {head})")
     for m, c in row["cells"].items():
-      ok = c["ok"]
-      what = f"{ok['sha'][:10]}{on_branch(ok)}{' +changes' if ok['dirty'] else ''}, build {ok['id']}, {ago(ok['finished'])}" if ok else ""
-      why = f" ({', '.join(c['reasons'])})" if c["reasons"] else ""
-      if c["state"] in BAD and c["last"]:
-        why += f" (build {c['last']['id']}: {c['last']['error']})"
-      if c["error"]:
-        why += f" [{c['error']}]"
-      if c.get("missing"):
-        why += f" [not set there: {', '.join(c['missing'])}]"
-      if c.get("tests"):
-        what += f", {tests_text(c['tests'])}"
-      if ok and ok.get("warnings"):
-        what += f", {ok['warnings']} warnings" + (f" ({ok['warnings_new']} new)" if ok.get("warnings_new") else "")
-      if c["state"] in BAD and c["last"] and c["last"].get("errors"):
-        why += f" [{c['last']['errors']} errors]"
-      bt = c.get("build_type") or {}
-      if bt.get("unused"):
-        why += f" [build_type {bt['set']} is set, but no command uses it]"
-      if bt.get("built") or bt.get("next"):
-        what += (f" [{bt['built'] or '-'}" + (f" -> {bt['next'] or '-'}" if bt.get("next") != bt.get("built") else "") + "]"
-                 if ok else f" [{bt['next']}]")
-      p = next((a["progress"] for a in c["active"] if a.get("progress")), None)
-      if p:
-        why += " [" + ("configuring" if p.get("phase") == "configure" else "building" if "pct" not in p else
-                       f"{int(p['pct'])}%" + (f" ({p['done']}/{p['total']})" if p.get("total") else "")
-                       + (f", ~{max(1, round(p['eta'] / 60))}m left" if p.get("eta") else ""))
-        if p.get("counts") and (p["counts"]["warnings"] or p["counts"]["errors"]):
-          why += f", {p['counts']['warnings']} warning lines" + (f", {p['counts']['errors']} errors" if p["counts"]["errors"] else "")
-        if p.get("mem"):
-          mm = p["mem"]
-          why += f", {gb(mm['rss'])} in {mm['procs']} processes, {gb(mm['avail'])} of {gb(mm['total'])} free"
-        why += "]"
-      print(f"  {m:<12} {paint(c['state'], c['state']):<22} {what}{why}")
+      print(f"  {m:<12} {paint(c['state'], c['state']):<22} {status_text(c)}")
+
+
+STATUS_FILTERS = {"stale": lambda c: c["state"] == "stale", "failed": lambda c: c["state"] in ("failed", "lost", "skipped"),
+                  "running": lambda c: bool(c["active"]), "never": lambda c: c["state"] == "never built"}
+
+
+def parse_glob_spec(t: str) -> tuple:
+  """code@machine:variant (or code:variant@machine) with * and ?, each part may be left out."""
+  m = re.fullmatch(r"([^@:]*):([^@]*)@(.*)", t)
+  if m:
+    return m[1], m[3], m[2]
+  m = re.fullmatch(r"([^@:]*)(?:@([^:]*))?(?::(.*))?", t)
+  return m[1], m[2], m[3]
+
+
+def t_ok(t, c) -> bool:
+  code, machine, variant = t
+  return ((not code or fnmatch.fnmatchcase(c["code"], code)) and (not variant or fnmatch.fnmatchcase(c["variant"], variant))
+          and (not machine or fnmatch.fnmatchcase(c["machine"], machine) or fnmatch.fnmatchcase(base_of(c["machine"]), machine)))
+
+
+def status_text(c) -> str:
+  """What status says of a cell after its state: the build there, why it is stale, what runs."""
+  ok = c["ok"]
+  what = f"{ok['sha'][:10]}{on_branch(ok)}{' +changes' if ok['dirty'] else ''}, build {ok['id']}, {ago(ok['finished'])}" if ok else ""
+  why = f" ({', '.join(c['reasons'])})" if c["reasons"] else ""
+  if c["state"] in BAD and c["last"]:
+    why += f" (build {c['last']['id']}: {c['last']['error']})"
+  if c["error"]:
+    why += f" [{c['error']}]"
+  if c.get("missing"):
+    why += f" [not set there: {', '.join(c['missing'])}]"
+  if c.get("tests"):
+    what += f", {tests_text(c['tests'])}"
+  if ok and ok.get("warnings"):
+    what += f", {ok['warnings']} warnings" + (f" ({ok['warnings_new']} new)" if ok.get("warnings_new") else "")
+  if c["state"] in BAD and c["last"] and c["last"].get("errors"):
+    why += f" [{c['last']['errors']} errors]"
+  bt = c.get("build_type") or {}
+  if bt.get("unused"):
+    why += f" [build_type {bt['set']} is set, but no command uses it]"
+  if bt.get("built") or bt.get("next"):
+    what += (f" [{bt['built'] or '-'}" + (f" -> {bt['next'] or '-'}" if bt.get("next") != bt.get("built") else "") + "]"
+             if ok else f" [{bt['next']}]")
+  p = next((a["progress"] for a in c["active"] if a.get("progress")), None)
+  if p:
+    why += " [" + ("configuring" if p.get("phase") == "configure" else "building" if "pct" not in p else
+                   f"{int(p['pct'])}%" + (f" ({p['done']}/{p['total']})" if p.get("total") else "")
+                   + (f", ~{max(1, round(p['eta'] / 60))}m left" if p.get("eta") else ""))
+    if p.get("counts") and (p["counts"]["warnings"] or p["counts"]["errors"]):
+      why += f", {p['counts']['warnings']} warning lines" + (f", {p['counts']['errors']} errors" if p["counts"]["errors"] else "")
+    if p.get("mem"):
+      mm = p["mem"]
+      why += f", {gb(mm['rss'])} in {mm['procs']} processes, {gb(mm['avail'])} of {gb(mm['total'])} free"
+    why += "]"
+  return what + why
 
 
 def cmd_show(y: Yard, args):
@@ -3492,7 +3534,13 @@ def main() -> int:
   parser.add_argument("--state-dir", type=Path, default=Path("~/.shipyard").expanduser(),
                       help="Database, logs and access token (default: ~/.shipyard).")
   sub = parser.add_subparsers(dest="cmd", required=True)
-  p = sub.add_parser("status", help="What is built where, and what is stale.")
+  p = sub.add_parser("status", help="What is built where, and what is stale (only some: code@machine%env:variant, "
+                     "parts left out, * and ?, e.g. quda @daint @*%gnu quda:debug).")
+  p.add_argument("specs", nargs="*")
+  for k, h in (("stale", "stale"), ("failed", "failed (or lost, skipped)"), ("running", "with a job queued or running"),
+               ("never", "never built")):
+    p.add_argument(f"--{k}", action="store_true", help=f"Only those {h} (several: any of them).")
+  p.add_argument("--by", choices=["code", "machine"], default="code", help="Grouped by code (default) or by machine.")
   p.set_defaults(fn=cmd_status)
   p = sub.add_parser("update", help="Make code@machine:variant (parts left out: all) up to date: the codes it needs first "
                      "if stale, configure if needed, build, install.")
