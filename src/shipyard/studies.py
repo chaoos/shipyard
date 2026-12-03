@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import fnmatch
 import glob
+import os
 import hashlib
 import importlib.util
 import io
@@ -38,7 +39,7 @@ def study_files(cfg: Config) -> list[Path]:
   for pattern in cfg.study_patterns:
     for f in sorted(glob.glob(str(pattern))):
       if Path(f).resolve() not in [p.resolve() for p in out]:
-        out.append(Path(f))
+        out.append(Path(os.path.normpath(f)))
   return out
 
 

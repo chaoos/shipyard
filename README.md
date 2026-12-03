@@ -2,8 +2,9 @@
 
 Gets code to the machines (this one, a GPU workstation, daint, a test system, ...) and builds it
 there, in the machine's environments (modules, uenv, spack: whatever their `env` lines or `wrapper`
-load) and against your other codes (e.g. openQCD against QUDA). A CLI and a web page share one
-database. It only builds: running is not its business.
+load) and against your other codes (e.g. openQCD against QUDA). It also runs *studies* (scaling
+runs and parameter scans) as Slurm job arrays on what it built, and collects their results. A CLI and
+a web page share one database.
 
 Standard library only, Python 3.11 or newer. Licensed under the GPL v3.
 
@@ -23,6 +24,9 @@ shipyard update quda:debug@gpu7 -d # in the background (log -f, status or the pa
 shipyard configure quda@daint      # one stage alone: configure, build, install, test or clean
 shipyard show openqcd@mi300        # the env.sh and build.sh it would run (--resolve: ask for the root)
 shipyard remote -v                 # new commits on the remotes? not pushed, uncommitted (--fetch)
+shipyard study plan strong-daint   # a study: its runs, the builds they need, node-hours, problems
+shipyard study submit strong-daint # builds what is missing, then submits the job arrays (--failed, --point)
+shipyard study status strong-daint # where each run is (pending, running, failed …); results: the table
 shipyard serve                     # the same as a page: http://localhost:8766/?token=…
 ```
 
@@ -63,6 +67,19 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `ON`/`OFF`. `{name|pattern}` repeats the pattern per element (`*`), and gives nothing for an empty
   or unset var: `{kokkos_arch|-DKokkos_ARCH_*=ON}`. `{build_type}`, `{cmake_build_type}`
   (`-DCMAKE_BUILD_TYPE=…` or nothing): with `build_type` set, a configure command must use one.
+- **Parameter builds:** `[codes.C.params]` declares compile-time parameters with their defaults
+  (`L = [8, 8, 8, 8]`, `NPROC = [1, 1, 1, 1]`, `GDR = 0`), usable as placeholders `{L}` (elements
+  separated by spaces) and `{L0}`, `{L1}`, …; `[codes.C.files]` renders templates (relative to the
+  configuration) into the checkout before configuring, e.g. `"include/global.h" = "templates/global.h"`.
+  Studies ask for builds with other values: *instances* `default[L=8x8x8x8,NPROC=2x1x1x1]#COMMIT`,
+  in `<root>/params/{src,build,install}/C/V/p-HASH`, built like any other build and listed in their
+  variant's cell (`+3 parameter builds`), not as rows of the matrix.
+- **Run tables** (for studies): `[machines.M.run]`, `[machines.M.envs.E.run]`, `[codes.C.run]` with
+  `env` (lines before the run), `srun` (default `srun`), `rank_wrapper`, `sbatch` (options, e.g.
+  `["--account=s1234", "--partition=normal"]`), `requires_run_env`, `launcher` (`slurm` or `shell`:
+  one run after the other, without a scheduler). Machine, environment, the codes it needs, the code,
+  then the study: `env` and `sbatch` add up, the others are replaced.
+- **`studies = ["~/studies/*/study.toml"]`:** where the studies are (globs, relative to the file).
 - **Names** of variants and environments may contain `/` and `:` (`[codes.C.variants."feature/x"]`);
   on the machines they become `+` and `=`. `code:variant@machine%env` is the unambiguous spelling.
 
@@ -141,6 +158,71 @@ A cell opens its live log, scripts, fingerprint, warnings and history.
   `[forges]`).
 - **Security:** listens on 127.0.0.1, checks the `Host` header, takes JSON posts only, and needs the
   access token (`~/.shipyard/token`).
+
+## Studies
+
+A study is a directory with a `study.toml` (and maybe templates and a `hooks.py`): a code, where it
+runs, the points, and how to run one. Its runs are `points × targets × repeats`.
+
+```toml
+description = "Strong scaling of the Dirac operator"
+code = "openqcd"                 # variant = "default" (or a list)
+targets = ["daint%gnu"]          # machines or M%E
+repeats = 3
+commit = "pin"                   # the commit at the first submit (default); "follow": the variant's
+command = "{prefix}/bin/dirac -i input.in"
+collect = ["*.log", "*.dat"]     # copied back besides stdout, stderr (globs in the run's directory)
+hooks = "hooks.py"               # point(p) -> p, None (as is) or False (skip); check(p) -> a problem;
+                                 # extract(run_dir, p) -> {metric: value}
+
+[axes]                           # the product of all axes...
+GDR = [0, 1]
+[zip]                            # ...times these, which go together row by row
+NPROC = ["1x1x1x1", "2x1x1x1", "2x2x1x1", "2x2x2x1"]
+nodes = [1, 1, 1, 2]
+
+[strong]                         # L = lattice / NPROC per direction (must divide); [weak]: lattice = local * grid
+lattice = "64x32x32x32"
+grid = "NPROC"
+local = "L"
+[params]                         # compile-time parameters: point values with a parameter's name are used as is
+GDR = "{GDR}"
+
+[resources]                      # #SBATCH lines, with the point's placeholders
+nodes = "{nodes}"
+ntasks_per_node = 4
+gpus_per_task = 1
+time = "00:20:00"
+[run]
+env = "export MPICH_GPU_SUPPORT_ENABLED=1"
+[inputs]                         # templates rendered into each run's directory
+"input.in" = "input.in.tmpl"
+[[extract]]                      # metrics from the output (file = "stdout"; type float; match = "last")
+name = "time"
+regex = 'Time per application: (\S+) s'
+```
+
+- **Submitting** (`shipyard study submit`, *Submit* on the page) requests the parameter builds each
+  point needs (with the codes they need), and, once a build is done, freezes it into a snapshot
+  (`<root>/snapshots/b<id>`, with an `env.sh` pointing at its dependencies' snapshots) so that later
+  builds don't change what queued jobs run. Then one Slurm array per target, build and resources
+  (`array_limit` throttles it), each task in `<root>/studies/NAME/runs/TARGET/POINT/rN`
+  (`$SLURM_ARRAY_TASK_ID` picks the task's script). `--missing` only what was never submitted,
+  `--failed` reruns what failed, timed out, was cancelled or lost; `--repin` takes the clone's commit
+  as it is now.
+- **Following:** `squeue`/`sacct` per machine, every 20 s while something runs and 90 s while
+  pending (pending reason and expected start shown); node-hours from the elapsed time and nodes.
+  `serve` does it, else `shipyard study submit -d` keeps a process at it until all runs are final.
+  `shipyard study cancel` (scancel), `study log [-f]` (stdout and stderr).
+- **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the
+  `collect` patterns), the metrics are extracted there, and `results.csv` (`results = …`) gets a row
+  per finished run: target, point values, repeat, state, build, commit, parameters, environment
+  fingerprint, job, nodes, elapsed, node-hours and metrics (rewritten only when it changes).
+- **The page** (*Run*): the studies, a study's plan (node-hours, builds, problems), its runs as
+  points × targets with their state and metrics, their output, the results table and the
+  `study.toml`; *Submit*, *Rerun failed*, *Cancel*, for all points or the chosen ones.
+- **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the parameter builds and
+  snapshots no study has used for that many days.
 
 ## ssh
 

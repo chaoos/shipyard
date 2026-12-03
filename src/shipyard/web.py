@@ -118,6 +118,32 @@ class Handler(BaseHandler):
   def post_prune(self, arg, name):
     self.send_json({"removed": self.hub.prune(name, arg.get("items") or [], int(arg.get("days", 30)))})
 
+  # studies
+  def get_studies(self, arg):
+    self.send_json({"studies": self.hub.study_list()})
+
+  def get_study(self, arg, name):
+    try:
+      self.send_json(self.hub.study_plan(name))
+    except ValueError as e:
+      self.send_json({"name": name, "error": str(e)})
+
+  def post_study_submit(self, arg, name):
+    self.send_json(self.hub.submit_study(name, arg.get("mode", "both"), bool(arg.get("repin")), arg.get("points") or None))
+
+  def post_study_cancel(self, arg, name):
+    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None)})
+
+  def post_study_poll(self, arg, name):
+    self.hub.poll_runs(name)
+    self.send_json({})
+
+  def get_run_log(self, arg, rid):
+    self.send_json(self.hub.run_log(int(rid), int(arg.get("bytes", 20000))))
+
+  def get_instances(self, arg):
+    self.send_json({"instances": self.hub.instances(arg["code"], arg["machine"], arg.get("variant", "default"))})
+
   def post_connection(self, arg, name, action):
     self.send_json({"output": self.hub.connection(name, action)})
 
@@ -141,6 +167,13 @@ Handler.ROUTES = [
   ("POST", r"/api/machine/([^/]+)/test", Handler.post_machine_test),
   ("POST", r"/api/machine/([^/]+)/orphans", Handler.post_orphans),
   ("POST", r"/api/machine/([^/]+)/prune", Handler.post_prune),
+  ("GET", r"/api/studies", Handler.get_studies),
+  ("GET", r"/api/study/([\w.-]+)", Handler.get_study),
+  ("POST", r"/api/study/([\w.-]+)/submit", Handler.post_study_submit),
+  ("POST", r"/api/study/([\w.-]+)/cancel", Handler.post_study_cancel),
+  ("POST", r"/api/study/([\w.-]+)/poll", Handler.post_study_poll),
+  ("GET", r"/api/run/(\d+)/log", Handler.get_run_log),
+  ("GET", r"/api/instances", Handler.get_instances),
   ("GET", r"/api/config", Handler.get_config),
   ("POST", r"/api/config/commit", Handler.post_config_commit),
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),

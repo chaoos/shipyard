@@ -703,6 +703,8 @@ fi
     for r in rows:
       _, ps, commit = split_instance(r["variant"])
       b = self.one("SELECT * FROM builds WHERE id=?", (r["last"],))
+      if b["state"] == "pruned":  # (its directories are gone)
+        continue
       used = self.q("SELECT study, MAX(COALESCE(submitted, queued)) AS at FROM runs WHERE variant=? AND target=? GROUP BY study",
                     (r["variant"], machine))
       out.append({"variant": r["variant"], "params": ps, "commit": commit, "build": b["id"], "state": b["state"],

@@ -172,8 +172,9 @@ class Status:
         out["stages"][k] = why
     out["plan"] = self.plan_text(code, machine, variant, r, cfg_state, memo) if r else None
     if not is_instance(variant):  # (its parameter builds: listed in its detail, not in the matrix)
-      out["instances"] = self.one("SELECT COUNT(DISTINCT variant) AS n FROM builds WHERE code=? AND machine=? AND "
-                                  "substr(variant, 1, ?)=? AND state != 'pruned'", (code, machine, len(variant) + 1, variant + "["))["n"]
+      out["instances"] = self.one("SELECT COUNT(*) AS n FROM builds b WHERE code=? AND machine=? AND substr(variant, 1, ?)=? "
+                                  "AND state != 'pruned' AND id = (SELECT MAX(id) FROM builds WHERE code=b.code AND "
+                                  "machine=b.machine AND variant=b.variant)", (code, machine, len(variant) + 1, variant + "["))["n"]
     memo[key] = out
     return out
 

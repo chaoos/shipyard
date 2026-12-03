@@ -105,7 +105,7 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .s-running, .s-starting { background: var(--run-bg); color: var(--run); }
 .s-queued { background: var(--info-bg); color: var(--info); }
 .s-failed, .s-lost, .s-skipped { background: var(--err-bg); color: var(--err); }
-.s-never-built, .s-cancelled, .s-checking, .s-cleaned { background: var(--none-bg); color: var(--none); }
+.s-never-built, .s-cancelled, .s-checking, .s-cleaned, .s-pruned { background: var(--none-bg); color: var(--none); }
 .s-configured { background: var(--info-bg); color: var(--info); }
 /* the remote of a code's clone, and what is only local: ↓ on the remote (blue), ↑ not pushed (violet), ✎ changed (amber) */
 .rbs { margin-top: 3px; display: flex; gap: 4px; flex-wrap: wrap; }
@@ -288,13 +288,29 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .lfadd { grid-column: 1 / -1; display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 12.5px; }
 .lfadd a[hidden] { display: none; }
 .fields .verr { color: var(--err); font-size: 12px; margin-top: 3px; }
+.s-completed { background: var(--ok-bg); color: var(--ok); }
+.s-pending { background: var(--info-bg); color: var(--info); }
+.s-waiting, .s-submitting, .s-new { background: var(--none-bg); color: var(--none); }
+.s-timeout, .s-oom, .s-node_fail, .s-preempted, .s-problem { background: var(--err-bg); color: var(--err); }
+.runs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.runs th, .runs td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.runs th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+.runs td.rc { cursor: pointer; white-space: nowrap; }
+.runs td.rc:hover, .runs td.rc.sel { background: var(--code); }
+.runs .num { text-align: right; font-variant-numeric: tabular-nums; }
+.runs .vals { white-space: nowrap; }
+.runs .why { color: var(--muted); font-size: 11.5px; display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.runs .bad { color: var(--err); font-size: 11.5px; display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.chips.counts { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.instlist { font-size: 12.5px; margin-top: 6px; }
+.instlist div { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 2px 0; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; max-width: calc(100vw - 32px); white-space: pre-wrap; z-index: 20; }
 </style>
 </head>
 <body>
 <header>
   <span class="brand"><img src="/icon.svg" alt="">Shipyard</span>
-  <nav><a href="#" id="nav-builds">Builds</a><a href="#/config" id="nav-config">Configuration</a></nav>
+  <nav><a href="#" id="nav-builds">Builds</a><a href="#/run" id="nav-run">Run</a><a href="#/config" id="nav-config">Configuration</a></nav>
   <span class="cfg" id="cfg"></span>
   <span id="conns"></span>
 </header>
@@ -308,6 +324,10 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
   <div id="detail"></div>
   <h2>Recent builds</h2>
   <div class="wrap"><table class="recent" id="recent"></table></div>
+</main>
+<main id="v-run" hidden>
+  <div id="run-banner"></div>
+  <div class="cfg-grid"><div class="list" id="run-list"></div><div id="run-view"></div></div>
 </main>
 <main id="v-config" hidden>
   <div id="cfg-banner"></div>
@@ -618,6 +638,7 @@ function cellHtml(c, dim) {
       <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
     ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
     ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
+    ${c.instances ? `<div class="meta" title="builds of this variant with parameters of studies: in its detail">+${c.instances} parameter build${c.instances > 1 ? 's' : ''}</div>` : ''}
     ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
     ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">build ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
     ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
@@ -785,6 +806,9 @@ async function loadCell() {
   if (!sel) return;
   let next;
   try { next = await api('/api/cell?' + q(sel)); } catch (e) { next = {error: e.message, builds: [], cell: null}; }
+  if (next.cell && next.cell.instances) {
+    try { next.instances = (await api('/api/instances?' + q(sel))).instances; } catch (e) { next.instances = []; }
+  }
   const same = cellData && $('#detail .detail') && JSON.stringify(next) === JSON.stringify({...cellData, full: undefined});
   if (cellData && cellData.full) next.full = cellData.full;
   cellData = next;
@@ -952,6 +976,7 @@ function renderDetail() {
     ${active.length ? `<div class="queue">jobs: ${active.slice().sort((x, y) => x.id - y.id).map(x => `<span class="kind">${kindOf(x)}</span> ${x.id} (${esc(x.state)})`).join(' → ')}</div>` : ''}
     ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})` : `${kindOf(b)} ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean first' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
+    ${instancesHtml(d.instances)}
     ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
     ${btRow(c)}
     ${b && b.state === 'running' && b.progress ? `<div class="prog">${progBar(b.progress)}<div class="row"><b style="color:var(--run);font-size:13px">${esc(progText(b.progress))}</b>
@@ -1278,8 +1303,11 @@ function setHash() {
 function fromHash() {
   let h = location.hash.slice(1);
   try { h = decodeURIComponent(h); } catch (e) { /* (a bare % of M%E typed in) */ }
-  const c = h.match(/^\/config(?:\/(machines|codes)(?:\/([\w-]+))?)?$/);
-  if (c) {
+  const c = h.match(/^\/config(?:\/(machines|codes)(?:\/([\w-]+))?)?$/), rm = h.match(/^\/run(?:\/([\w.-]+))?$/);
+  if (rm) {
+    view = 'run';
+    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runPick = null; runPoints.clear(); }
+  } else if (c) {
     view = 'config';
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
   } else {
@@ -1292,6 +1320,8 @@ function fromHash() {
   }
   $('#v-builds').hidden = view !== 'builds';
   $('#v-config').hidden = view !== 'config';
+  $('#v-run').hidden = view !== 'run';
+  $('#nav-run').classList.toggle('active', view === 'run');
   $('#nav-builds').classList.toggle('active', view === 'builds');
   $('#nav-config').classList.toggle('active', view === 'config');
 }
@@ -1704,15 +1734,174 @@ document.addEventListener('click', ev => {
 });
 window.addEventListener('beforeunload', ev => { if (view === 'config' && cfgDirty) { ev.preventDefault(); ev.returnValue = ''; } });
 
+// --- run: studies ---------------------------------------------------------------------------------------
+// A study (its study.toml): its points × targets × repeats, the parameter builds they need, their jobs and results.
+let runSel = null, runData = null, runList = null, runTab = 'runs', runPick = null, runLog = null, runAt = 0, runRepin = false;
+const runPoints = new Set();  // (the points the actions are limited to; none: all)
+const runBusy = new Set();
+const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
+const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
+function instancesHtml(list) {
+  if (!list || !list.length) return '';
+  return `<details class="meta"><summary>${list.length} parameter build${list.length > 1 ? 's' : ''} (of studies)</summary><div class="instlist">${list.map(i =>
+    `<div>${badge(i.state)}<span class="mono">${esc(Object.entries(i.params || {}).map(([k, v]) => `${k}=${v}`).join(', '))}${i.commit ? ' @ ' + esc(i.commit) : ''}</span>
+      <span>build ${i.build}${i.finished ? ' · ' + ago(i.finished) : ''}</span>${i.studies.length ? `<span>studies: ${i.studies.map(n => `<a href="#/run/${esc(n)}">${esc(n)}</a>`).join(', ')}</span>` : ''}
+      <span>last used ${ago(i.last_used)}</span></div>`).join('')}</div></details>`;
+}
+function countChips(counts) {
+  const order = ['running', 'pending', 'submitting', 'waiting', 'completed', ...RUN_FAILED, 'problem', 'new'];
+  return `<span class="chips counts">${Object.entries(counts || {}).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
+    .map(([k, n]) => `<span class="badge ${cls(k)}">${n} ${esc(k)}</span>`).join('')}</span>`;
+}
+const fmtH = h => h == null ? '' : h < 10 ? h.toFixed(2) : h.toFixed(1);
+const fmtSecs = s => s == null ? '' : s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.floor(s / 3600)}h ${Math.round(s / 60 % 60)}m`;
+const valText = v => Array.isArray(v) ? v.join('x') : String(v);
+async function loadRun(now) {
+  if (view !== 'run') return;
+  if (!now && Date.now() - runAt < 5000) return;  // (the plan is worked out each time: not every 2.5 s)
+  runAt = Date.now();
+  try {
+    runList = (await api('/api/studies')).studies;
+    if (runSel) runData = await api('/api/study/' + encodeURIComponent(runSel));
+    $('#run-banner').innerHTML = '';
+  } catch (e) {
+    $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
+  }
+  if (runPick) await loadRunLog();
+  renderRun();
+}
+async function loadRunLog() {
+  try { runLog = await api(`/api/run/${runPick}/log`); } catch (e) { runLog = {error: e.message}; }
+}
+function renderRun() {
+  $('#run-list').innerHTML = `<h4>Studies</h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}" href="#/run/${esc(st.name)}">${esc(st.name)}
+    <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc(st.code)} · ${esc(st.targets.join(', '))}`}</span>
+    ${st.counts && Object.keys(st.counts).length ? `<span class="meta">${Object.entries(st.counts).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}</a>`).join('')
+    || '<p class="meta">No studies. Add <code>studies = ["~/studies/*/study.toml"]</code> to the configuration.</p>'}`;
+  const v = $('#run-view');
+  if (!runSel) { v.innerHTML = `<div class="detail"><p class="meta">Choose a study. A study is a <code>study.toml</code> in a directory the configuration's <code>studies</code> globs match; <code>shipyard study</code> on the command line does the same.</p></div>`; return; }
+  const d = runData;
+  if (!d) { v.innerHTML = '<div class="detail"><p class="meta pulse">loading…</p></div>'; return; }
+  if (d.error) { v.innerHTML = `<div class="detail"><h3>${esc(d.name)}</h3><div class="banner err">${esc(d.error)}</div></div>`; return; }
+  const sel = runPoints.size ? ` (${runPoints.size} point${runPoints.size > 1 ? 's' : ''})` : '';
+  const underWay = d.runs.some(r => r.run && UNDER_WAY.includes(r.run.state) && (!runPoints.size || runPoints.has(r.slug)));
+  const nNew = d.runs.filter(r => !r.run && !r.problem && (!runPoints.size || runPoints.has(r.slug))).length;
+  const nFailed = d.runs.filter(r => r.run && RUN_FAILED.includes(r.run.state) && (!runPoints.size || runPoints.has(r.slug))).length;
+  const btn = (act, label, title, dis, primary) => `<button data-run="${act}" class="${primary ? 'primary' : ''}${runBusy.has(act) ? ' busy' : ''}" ${dis || runBusy.has(act) ? 'disabled' : ''} title="${esc(title)}">${label}</button>`;
+  const pins = Object.entries(d.pins).map(([k, p]) => `${esc(d.code)}:${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on submit)' : ' (follows the clone)'}`}`).join(', ');
+  let body = '';
+  if (runTab === 'runs') body = runsTable(d);
+  else if (runTab === 'builds') body = `<table class="runs"><tr><th>target</th><th>parameters</th><th>state</th><th class="num">runs</th></tr>${d.builds.map(b =>
+    `<tr><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)}</td><td class="num">${b.runs}</td></tr>`).join('') || '<tr><td colspan="4" class="meta">none</td></tr>'}</table>`;
+  else if (runTab === 'results') body = resultsTable(d);
+  else body = `<pre>${esc(d.definition)}</pre>`;
+  v.innerHTML = `<div class="detail">
+    <div class="row"><h3>${esc(d.name)}</h3>${countChips(d.counts)}
+      <span style="margin-left:auto" class="row">
+        ${btn('missing', 'Submit' + (nNew ? ` ${nNew}` : ''), 'Submit the runs never submitted' + sel + ' (their builds first)', !nNew, true)}
+        ${btn('failed', 'Rerun failed' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
+        ${d.commit === 'pin' ? `<label class="meta" title="Pin the commit of the clone as it is now (new parameter builds)"><input type="checkbox" id="run-repin" ${runRepin ? 'checked' : ''}> re-pin</label>` : ''}
+        ${btn('cancel', 'Cancel', 'Cancel the runs under way' + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
+        ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
+    ${d.description ? `<div class="meta">${esc(d.description)}</div>` : ''}
+    <div class="meta">${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))} · ${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''} · launcher ${esc(d.launcher)}</div>
+    <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
+    <div class="meta mono">${esc(d.path)} → results ${esc(d.results)}</div>
+    ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(esc).join('\n')}</div>` : ''}
+    <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['results', 'Results'], ['def', 'study.toml']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
+      ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}</div>
+    <div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>
+    ${runPick ? runLogHtml(d) : ''}</div>`;
+}
+// the runs: a row per point and repeat, a column per target
+function runsTable(d) {
+  const targets = [...new Set(d.runs.map(r => r.target))], axes = Object.keys(d.axes);
+  const rows = new Map();
+  for (const r of d.runs) {
+    const k = r.slug + '\u0000' + r.rep;
+    if (!rows.has(k)) rows.set(k, {slug: r.slug, rep: r.rep, values: r.values, by: {}});
+    rows.get(k).by[r.target] = r;
+  }
+  const names = axes.length ? axes : Object.keys((d.runs[0] || {}).values || {});
+  return `<table class="runs"><tr><th></th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${d.repeats > 1 ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(t)}</th>`).join('')}</tr>
+    ${[...rows.values()].map(row => `<tr><td><input type="checkbox" data-pt="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="act on this point only"></td>
+      ${names.map(n => `<td class="vals mono">${esc(row.values[n] === undefined ? '' : valText(row.values[n]))}</td>`).join('')}${d.repeats > 1 ? `<td>${row.rep}</td>` : ''}
+      ${targets.map(t => runCell(row.by[t])).join('')}</tr>`).join('')}</table>`;
+}
+function runCell(r) {
+  if (!r) return '<td></td>';
+  const x = r.run;
+  if (!x) return `<td>${r.problem ? `${badge('problem')}<span class="bad" title="${esc(r.problem)}">${esc(r.problem)}</span>` : `${badge('new')}${r.node_hours ? ` <span class="meta">${fmtH(r.node_hours)} nh</span>` : ''}`}</td>`;
+  const info = x.state === 'running' ? (x.started ? fmtSecs(Date.now() / 1000 - x.started) : '') + (x.nodelist ? ' · ' + x.nodelist : '')
+    : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
+    : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours ? ` · ${fmtH(x.node_hours)} nh` : '')
+    : x.state === 'waiting' ? (x.build ? `build ${x.build}` : 'its build') : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
+  const metrics = Object.entries(x.metrics || {}).map(([k, v]) => `${k}=${typeof v === 'number' ? +v.toPrecision(5) : v}`).join(' ');
+  return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}
+    <span class="${RUN_FAILED.includes(x.state) ? 'bad' : 'why'}">${esc(info)}</span>${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
+}
+// the results: the completed runs with their metrics (what the results table holds)
+function resultsTable(d) {
+  const done = d.runs.filter(r => r.run && r.run.state === 'completed');
+  if (!done.length) return '<p class="meta" style="padding:8px">No completed runs yet.</p>';
+  const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
+  const metrics = [...new Set([...d.metrics, ...done.flatMap(r => Object.keys(r.run.metrics || {}))])];
+  return `<table class="runs"><tr><th>target</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}</th>`).join('')}</tr>
+    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td>${r.rep}</td>
+      <td class="num">${fmtSecs(r.run.elapsed)}</td><td class="num">${fmtH(r.run.node_hours)}</td>${metrics.map(m => `<td class="num mono">${esc(r.run.metrics[m] ?? '')}</td>`).join('')}</tr>`).join('')}</table>
+    <p class="meta" style="padding:6px 8px">The results table is ${esc(d.results)} (rewritten as runs finish).</p>`;
+}
+function runLogHtml(d) {
+  const r = d.runs.find(x => x.run && x.run.id === runPick);
+  if (!r) return '';
+  const x = r.run, L = runLog || {};
+  return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${d.repeats > 1 ? ' · rep ' + r.rep : ''}</b>${badge(x.state)}
+      <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error ? ' · ' + esc(x.error) : ''}</span>
+      <span style="margin-left:auto"><button class="small" data-run="closelog">✕</button></span></div>
+    <div class="meta mono">${esc(x.run_dir || '')} · ${esc(r.instance || '')}</div>
+    ${L.error ? `<div class="banner err">${esc(L.error)}</div>` : runLog ? `<div class="tabs"><a class="on">stdout</a></div><pre class="log" style="max-height:40vh">${esc(L.stdout || '(empty)')}</pre>
+      ${L.stderr ? `<div class="tabs"><a class="on">stderr</a></div><pre class="log" style="max-height:30vh">${esc(L.stderr)}</pre>` : ''}` : '<p class="meta pulse">loading…</p>'}</div>`;
+}
+$('#run-view').addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.dataset.pt !== undefined) { t.checked ? runPoints.add(t.dataset.pt) : runPoints.delete(t.dataset.pt); renderRun(); }
+  else if (t.id === 'run-repin') runRepin = t.checked;
+});
+$('#run-view').addEventListener('click', async ev => {
+  const t = ev.target;
+  const tb = t.closest('[data-rtab]');
+  if (tb) { runTab = tb.dataset.rtab; return renderRun(); }
+  const rc = t.closest('[data-rid]');
+  if (rc) { runPick = +rc.dataset.rid; runLog = null; renderRun(); await loadRunLog(); return renderRun(); }
+  const b = t.closest('[data-run]');
+  if (!b) return;
+  const act = b.dataset.run, points = [...runPoints];
+  if (act === 'closelog') { runPick = null; runLog = null; return renderRun(); }
+  if (act === 'clearpts') { runPoints.clear(); return renderRun(); }
+  if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''} of ${runSel}?`)) return;
+  runBusy.add(act); renderRun();
+  try {
+    if (act === 'missing' || act === 'failed') {
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: act, repin: runRepin, points});
+      toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+      runRepin = false;
+    } else if (act === 'cancel') {
+      toast(`${(await api(`/api/study/${encodeURIComponent(runSel)}/cancel`, {points})).cancelled} run(s) cancelled`);
+    } else if (act === 'poll') await api(`/api/study/${encodeURIComponent(runSel)}/poll`, {});
+  } catch (e) { toast(e.message, 6000); }
+  finally { runBusy.delete(act); await loadRun(true); }
+});
+
 fromHash();
 let lastHash = location.hash;
 window.addEventListener('hashchange', () => {
   if (view === 'config' && cfgDirty && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
   lastHash = location.hash;
   fromHash();
-  if (view === 'config') { cfgShown = null; loadConfig(); } else refresh();
+  if (view === 'config') { cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
 });
 if (view === 'config') loadConfig();
+if (view === 'run') loadRun(true);
 
 let lastVersion = null;
 async function refresh() {
@@ -1725,6 +1914,7 @@ async function refresh() {
   renderConns();
   if (hashOpen) { fromHash(); setHash(); }
   const settled = settle();
+  if (view === 'run') return loadRun();
   if (view !== 'builds') return;
   renderMatrix(); renderRecent();
   if (settled && sel && cellData) renderDetail();
