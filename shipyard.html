@@ -81,6 +81,15 @@ th .host { font-weight: 400; }
 #matrix { table-layout: fixed; }
 #matrix th:first-child, td.code { width: 260px; }
 #matrix td.cell, #matrix th { overflow-wrap: anywhere; }
+#matrix th { white-space: normal; }
+/* two header columns (like the two header rows): a code or machine spanning its variants or environments */
+#matrix col.cg { width: 150px; } #matrix col.cl { width: 190px; }
+#matrix.compact col.cg { width: 110px; } #matrix.compact col.cl { width: 140px; }
+#matrix td.code.grp { border-right: 1px solid var(--line); }
+#matrix td.code.leaf .variant { color: var(--fg); }
+#matrix td.code.leaf .meta { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+#matrix th.c2 { width: auto; }
+#matrix tr.gin > td:not(.grp) { border-bottom-style: dashed; }
 td.code .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.code .name { font-weight: 600; }
 td.code .variant { color: var(--muted); font-weight: 400; }
@@ -230,7 +239,6 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 #matrix .tw:hover { color: var(--fg); }
 #matrix a.focus { color: inherit; cursor: pointer; }
 #matrix a.focus:hover { text-decoration: underline; }
-#matrix td.subrow { padding-left: 24px; }
 #matrix td.cell.dim { opacity: .35; }
 #matrix td.sum .dots { letter-spacing: 1px; font-size: 12px; }
 #matrix td.sum .dots span { background: none; }
@@ -240,6 +248,7 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 #matrix td.sum .dots .s-never-built, #matrix td.sum .dots .s-cleaned, #matrix td.sum .dots .s-configured, #matrix td.sum .dots .s-checking { color: var(--none); }
 #matrix.compact th, #matrix.compact td { padding: 3px 4px; }
 #matrix.compact th:first-child, #matrix.compact td.code { width: 200px; }
+#matrix.compact td.code.grp, #matrix.compact td.code.leaf { width: auto; }
 #matrix.compact td.code .meta, #matrix.compact td.code .mono, #matrix.compact td.code .fact { display: none; }
 #matrix.compact th .host, #matrix.compact th .fact { display: none; }
 #matrix.compact th.envh { font-size: 11px; }
@@ -668,26 +677,45 @@ function renderMatrix() {
   const lHead = (g, l) => g.kind === 'machine'
     ? `<a class="focus" data-focus="@${esc(l.key)}" title="only ${esc(l.key)}">%${esc(l.env)}</a>${facts(l.key, l.m)}`
     : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="only ${esc(g.key)}:${esc(l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote)}</div>`;
-  let h = `<tr><th ${twoRows ? 'rowspan="2"' : ''}>${corner}</th>${cols.map(g => {
+  // two header columns if a row group has variants or environments (the group spans them, like the columns)
+  const twoCols = rows.some(g => sub(g) && !folded(g));
+  const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
+  let h = colgroup + `<tr><th ${twoRows ? 'rowspan="2"' : ''} ${twoCols ? 'colspan="2" class="c2"' : ''}>${corner}</th>${cols.map(g => {
     const n = colsOf(g).length, two = sub(g) && !folded(g);
     return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}" ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''} title="${esc(g.m ? g.m.description || '' : '')}">${tw(g)}${gHead(g)}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
   }).join('')}</tr>`;
   if (twoRows) h += `<tr>${cols.filter(g => sub(g) && !folded(g)).flatMap(g => g.vis.map(l => `<th class="envh">${lHead(g, l)}</th>`)).join('')}</tr>`;
-  // the rows
+  // the rows: the group (machine or code) in the first column, spanning the rows of its environments or
+  // variants, each of them alike in the second; a group without them, or folded: one row over both columns
+  const gCell = (g, span, both) => {
+    const n = folded(g) ? `<div class="meta">${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</div>` : '';
+    let body;
+    if (g.kind === 'code') {
+      const r = g.vis[0].row;
+      body = `<a class="name focus" data-focus="${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a>
+        <div class="meta" title="${esc(r.path)}">${esc(r.description || r.path)}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
+    } else {
+      body = `<a class="name focus" data-focus="@${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a>
+        <div class="meta">${esc(g.m.host || 'this machine')}${g.m.description ? ' · ' + esc(g.m.description) : ''}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
+    }
+    return `<td class="code grp" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
+  };
+  // what a variant or environment shows: the clone (commit, remote) or the environment's facts
+  function leafInfo(g, l) {
+    if (g.kind === 'code') {
+      const r = l.row, any = Object.values(r.cells)[0], loc = any ? any.local : null;
+      return (loc ? (loc.error ? `<div class="cellerr">${esc(loc.error)}</div>` : `<div class="meta mono">${shaText(loc)}</div>`) : '')
+        + `<div class="rbs">${remoteBadges(r.remote)}</div>`;
+    }
+    return `<div>${facts(l.key, l.m)}</div>`;
+  }
+  const lCell = (g, l) => `<td class="code leaf">${g.kind === 'code'
+    ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="only ${esc(g.key)}:${esc(l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
+    : `<a class="variant focus" data-focus="@${esc(l.key)}" title="only ${esc(l.key)}">%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
   for (const g of rows) {
-    const leaves = folded(g) ? [null] : g.vis;
+    const split = sub(g) && !folded(g), leaves = folded(g) ? [null] : g.vis;
     for (const [i, l] of leaves.entries()) {
-      let head;
-      if (g.kind === 'code') {
-        const r = (l || g.vis[0]).row, any = Object.values(r.cells)[0], loc = any ? any.local : null;
-        const lhead = loc ? (loc.error ? `<div class="cellerr">${esc(loc.error)}</div>` : `<div class="meta mono">${shaText(loc)}</div>`) : '';
-        head = `${i === 0 ? tw(g) : '<span class="tw"></span>'}<a class="name focus" data-focus="${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a>${l ? (l.variant !== 'default' ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}">:${esc(l.variant)}</a>` : '') : `<span class="variant"> · ${g.vis.length} variants</span>`}
-          ${i === 0 ? `<div class="meta" title="${esc(r.path)}">${esc(r.description || r.path)}</div>` : ''}${lhead}<div class="rbs">${remoteBadges(r.remote)}</div>`;
-      } else {
-        head = `${i === 0 ? tw(g) : '<span class="tw"></span>'}<a class="name focus" data-focus="@${esc(g.key)}" title="only ${esc(g.key)}">${esc(g.key)}</a>${l && l.env ? `<a class="variant focus" data-focus="@${esc(l.key)}">%${esc(l.env)}</a>` : !l ? `<span class="variant"> · ${g.vis.length} environments</span>` : ''}
-          <div class="meta">${esc(g.m.host || 'this machine')}${g.m.description ? ' · ' + esc(g.m.description) : ''}</div>${l ? `<div>${facts(l.key, l.m)}</div>` : ''}`;
-      }
-      h += `<tr><td class="code${i > 0 ? ' subrow' : ''}">${head}</td>`;
+      h += `<tr class="${i === leaves.length - 1 ? 'glast' : 'gin'}">` + (i === 0 ? gCell(g, split ? leaves.length : 1, !split) : '') + (split ? lCell(g, l) : '');
       for (const col of flatCols) {
         const rl = l ? [l] : g.vis, collapsedHere = !l || col.leaves.length > 1;
         if (collapsedHere) { h += summaryHtml(cellsIn(rl, col.leaves), `${g.kind}:${g.key}|${col.group.kind}:${col.group.key}`); continue; }
@@ -697,12 +725,12 @@ function renderMatrix() {
       h += '</tr>';
     }
   }
-  if (!s.rows.length || !s.machines.length) h += `<tr><td colspan="${flatCols.length + 1}" class="meta">No ${s.machines.length ? 'codes' : 'machines'} configured yet: add them under <a href="#/config">Configuration</a>.</td></tr>`;
-  else if (!rows.length) h += `<tr><td colspan="${flatCols.length + 1}" class="meta">Nothing matches the filter.</td></tr>`;
+  if (!s.rows.length || !s.machines.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">No ${s.machines.length ? 'codes' : 'machines'} configured yet: add them under <a href="#/config">Configuration</a>.</td></tr>`;
+  else if (!rows.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">Nothing matches the filter.</td></tr>`;
   const t = $('#matrix');
   t.innerHTML = h;
   t.classList.toggle('compact', mv.compact);
-  t.style.minWidth = mv.compact ? `${200 + 30 * flatCols.length}px` : `${260 + 190 * flatCols.length}px`;
+  t.style.minWidth = mv.compact ? `${(twoCols ? 250 : 200) + 30 * flatCols.length}px` : `${(twoCols ? 340 : 260) + 190 * flatCols.length}px`;
   const stale = all.filter(c => c.state === 'stale' && (!filtering || pass(c)));
   $('#rchecked').textContent = s.remotes_checked ? `remotes checked ${ago(s.remotes_checked)}` : '';
   $('#build-stale').disabled = !stale.length;
