@@ -1,0 +1,127 @@
+"""Rendering a build: the env.sh and build.sh it runs."""
+
+from __future__ import annotations
+import shlex
+
+from .config import PLACEHOLDER, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
+from .logs import detect_build_type
+from .names import base_of, env_of, variant_dir
+
+
+class Render:
+  """Yard: rendering a build."""
+
+  # rendering a build
+  def render(self, code, machine, variant, root=None, build_id=None) -> dict:
+    """env.sh, build.sh, wrapper, paths and needs of a build, resolved (root: on the machine)."""
+    cfg = self.config()
+    cfg.check_cell(code, machine, variant)
+    mc = cfg.targets[machine]
+    root = root or self.root(self.machine(machine), resolve=False) or self.machine(machine).root_expr
+    top = f"{root}/envs/{variant_dir(env_of(machine))}" if env_of(machine) else root  # (each environment: directories of its own)
+
+    def paths(c, v):
+      d = variant_dir(v)
+      return {"src": f"{top}/src/{c}/{d}", "build": f"{top}/build/{c}/{d}", "prefix": f"{top}/install/{c}/{d}"}
+    values = {"machine": base_of(machine), "env": env_of(machine) or "", "code": code, "variant": variant, "root": root,
+              "jobs": text_of(mc.get("jobs", "$(nproc)")), **paths(code, variant)}
+    needs = cfg.needs(code, machine, variant)
+    order, seen = [], set()
+
+    def walk(c, v, stack):  # the codes it needs, all levels, the ones needed first
+      for d, dv in cfg.needs(c, machine, v).items():
+        if (d, dv) in stack:
+          raise ValueError(f"{code}: circular needs ({' -> '.join(x for x, _ in stack)} -> {d})")
+        if (d, dv) not in seen:
+          seen.add((d, dv))
+          walk(d, dv, stack + [(d, dv)])
+          order.append((d, dv))
+    walk(code, variant, [(code, variant)])
+    for d, dv in reversed(order):  # every code below it (their env lines may name the codes they need)
+      for k, val in {**paths(d, dv), "variant": dv}.items():
+        values[f"{d}.{k}"] = val
+    layers = [mc] + cfg.layers(code, machine, variant)
+    raw = {}
+    for layer in layers:
+      raw.update({k: text_of(v) for k, v in layer.get("vars", {}).items()})
+    # build_type (the most specific layer that sets it; formerly a var of that name): {build_type},
+    # and {cmake_build_type}, -DCMAKE_BUILD_TYPE=... or nothing
+    build_type = None
+    for layer in layers:  # (the most specific layer wins, whichever way it sets it)
+      lv = layer.get("vars", {})
+      if "build_type" in layer and "build_type" in lv:
+        raise ValueError(f"{code}: build_type is set, and also as vars.build_type in the same table: keep build_type")
+      if "build_type" in lv:
+        build_type = text_of(lv["build_type"])
+      if "build_type" in layer and layer is not mc:
+        build_type = layer["build_type"]
+    raw.pop("build_type", None)
+    lists = {}  # (for {name|pattern}: the elements of each var, the most specific layer's)
+    for layer in layers:
+      lists.update({k: elements_of(v) for k, v in layer.get("vars", {}).items()})
+    values["build_type"] = build_type or ""
+    values["cmake_build_type"] = f"-DCMAKE_BUILD_TYPE={shlex.quote(build_type)}" if build_type else ""
+    for k in raw:
+      if k in values:
+        raise ValueError(f"{code}: vars.{k} would hide the built-in {{{k}}}")
+    for _ in range(5):  # vars may use other placeholders (also other vars)
+      raw = {k: PLACEHOLDER.sub(lambda m: {**values, **raw}.get(m[1], m[0]), expand_patterns(v, lists, f"{code} vars.{k}"))
+             for k, v in raw.items()}
+    values.update(raw)
+    where = f"{code}@{machine}:{variant}"
+    requires = list(dict.fromkeys(v for layer in layers[1:] for v in layer.get("requires_env", [])))  # (they add up)
+    build, configure, wrapper = None, None, ""
+    install = test = test_wrapper = None
+    test_on_build = False
+    for layer in layers:
+      build = layer.get("build", build) if layer is not mc else None
+      configure = layer.get("configure", configure) if layer is not mc else None
+      wrapper = text_of(layer.get("wrapper", wrapper))
+      if layer is not mc:
+        install, test = layer.get("install", install), layer.get("test", test)
+        test_wrapper = layer.get("test_wrapper", test_wrapper)
+        test_on_build = layer.get("test_on_build", test_on_build)
+    if not build:
+      raise ValueError(f"{where}: no build command (codes.{code}.build)")
+    env_lines = as_lines(mc.get("env"))
+    for d, dv in order:  # the environment of the codes it is built against, too
+      for layer in cfg.layers(d, machine, dv):
+        env_lines += as_lines(layer.get("env"))
+    for layer in layers[1:]:
+      env_lines += as_lines(layer.get("env"))
+    env_lines = list(dict.fromkeys(env_lines))  # the same line once
+    env_body = substitute("\n".join(env_lines), values, f"{where} env", lists)
+    templates = str(build) + str(configure or "") + str(install or "") + str(test or "") + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
+    uses_build_type = "{build_type}" in templates or "{cmake_build_type}" in templates
+    build_body = substitute(str(build).strip("\n"), values, f"{where} build", lists)
+    configure_body = substitute(str(configure or "").strip("\n"), values, f"{where} configure", lists)
+    install_body = substitute(str(install or "").strip("\n"), values, f"{where} install", lists)
+    test_body = substitute(str(test or "").strip("\n"), values, f"{where} test", lists)
+    test_wrapper = substitute(str(test_wrapper or ""), values, f"{where} test_wrapper", lists).strip()
+    wrapper = substitute(wrapper, values, f"{where} wrapper", lists).strip()
+    label = f"{where}" + (f" (build {build_id})" if build_id else "")
+    env_sh = (f"# shipyard: environment of {label}\n# source it to use or rebuild the build by hand"
+              + (f"; run inside: {wrapper}" if wrapper else "") + f"\n{env_body}\n"
+              f"export SHIPYARD_SRC={shlex.quote(values['src'])} SHIPYARD_BUILD={shlex.quote(values['build'])} "
+              f"SHIPYARD_PREFIX={shlex.quote(values['prefix'])}\n")
+    def script(what, body):
+      return (f"#!/bin/bash\n# shipyard: {what} of {label}" + (f"; run inside: {wrapper}" if wrapper else "") +
+              f"\nsource {shlex.quote(values['build'] + '/env.sh')}\nset -eo pipefail\n"
+              f"cd {shlex.quote(values['src'])}\n{body}\n")
+    build_sh = script("build", build_body)
+    configure_sh = script("configure step", configure_body) if configure_body.strip() else None
+    install_sh = script("install step", install_body) if install_body.strip() else None
+    test_sh = script("tests", test_body) if test_body.strip() else None
+    return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
+            "values": values, "requires_env": requires, "build_type": build_type or None,
+            "layers": cfg.layer_names(code, machine, variant),
+            "build_type_detected": detect_build_type(configure_body, build_body),
+            # build_type is set but no command uses it ({build_type}, {cmake_build_type}, or the same value literally)
+            "build_type_unused": bool(build_type) and not uses_build_type
+                                 and detect_build_type(configure_body, build_body) != build_type,
+            # (without a configure step as before, so that existing builds stay up to date)
+            "install_sh": install_sh, "test_sh": test_sh, "test_wrapper": test_wrapper, "test_on_build": bool(test_on_build),
+            # (without a configure or install step as before, so that existing builds stay up to date; tests change nothing)
+            "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body
+                                  + ("\0install\0" + install_body if install_sh else ""), wrapper),
+            "configure_key": recipe_hash(env_body, configure_body, wrapper) if configure_sh else None}

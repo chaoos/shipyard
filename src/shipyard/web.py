@@ -1,0 +1,149 @@
+"""The web server."""
+
+from __future__ import annotations
+import json
+
+from .hub import BaseHandler
+from .common import HTML_FILE, ICONS
+from .status import brief
+
+
+# --- Web server ---------------------------------------------------------------------------------------
+
+class Handler(BaseHandler):
+  server_version = "shipyard"
+  ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
+
+  def page(self, arg):
+    self.send_path(HTML_FILE, "text/html; charset=utf-8")
+
+  def get_state(self, arg):
+    y = self.hub
+    out = {"version": y.version, "config_path": str(y.config_path), "connections": y.connections()}
+    try:
+      out.update(y.matrix())
+      out["config_error"] = None
+    except ValueError as e:
+      out.update(machines=[], rows=[], config_error=str(e))
+    out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=y.progress_of(b))
+                     for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (int(arg.get("limit", 50)),))]
+    self.send_json(out)
+
+  def get_build(self, arg, bid):
+    b = self.hub.one("SELECT * FROM builds WHERE id=?", (int(bid),))
+    b["after"], b["deps"] = json.loads(b["after"] or "[]"), json.loads(b["deps"] or "{}")
+    self.send_json(b)
+
+  def get_diagnostics(self, arg, bid):
+    self.send_json(self.hub.diagnostics(int(bid)) or {"items": [], "running": True})
+
+  def get_log(self, arg, bid):
+    text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)), arg.get("part"))
+    self.send_json({"text": text, "offset": offset, "state": state, "size": size})
+
+  def get_cell(self, arg):
+    key = (arg["code"], arg["machine"], arg.get("variant", "default"))
+    builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
+    try:
+      r = self.hub.render(*key)
+      preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "install_sh", "test_sh", "test_wrapper",
+                                          "wrapper", "needs", "recipe", "requires_env")}, None
+    except ValueError as e:
+      preview, error = None, str(e)
+    try:
+      remote = self.hub.remote_info(key[0], key[2], detail=True)
+    except Exception as e:
+      remote = {"kind": "none", "why": str(e)}
+    self.send_json({"cell": self.hub.cell(*key), "remote": remote,
+                    "builds": [dict(brief(b), progress=self.hub.progress_of(b), sections=list(self.hub.sections_of(b) or {}))
+                               for b in builds],
+                    "preview": preview, "error": error})
+
+  def get_preview(self, arg):
+    r = self.hub.render(arg["code"], arg["machine"], arg.get("variant", "default"))
+    self.send_json({k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "wrapper", "needs", "recipe")})
+
+  def post_build(self, arg):
+    specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
+    self.send_json({"ids": self.hub.request(specs, bool(arg.get("deps", True)), bool(arg.get("reconfigure")),
+                                            bool(arg.get("clean")), bool(arg.get("tests")))})
+
+  def post_stage(self, arg):
+    specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
+    self.send_json({"ids": self.hub.request_stage(specs, arg.get("stage"))})
+
+  def post_test(self, arg):
+    specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
+    self.send_json({"ids": self.hub.request_tests(specs)})
+
+  def post_cancel(self, arg, bid):
+    self.hub.cancel(int(bid))
+    self.send_json({})
+
+  def post_check(self, arg):
+    self.send_json(self.hub.check(arg["code"], arg["machine"], arg.get("variant", "default")))
+
+  def post_remotes_check(self, arg):
+    self.send_json({"results": self.hub.check_remotes(arg.get("codes") or None)})
+
+  def post_remote_fetch(self, arg):
+    self.send_json({"remote": self.hub.fetch_remote(arg["code"], arg.get("variant", "default"))})
+
+  def get_config(self, arg):
+    self.send_json(self.hub.config_view())
+
+  def post_config_create(self, arg, kind):
+    r = self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"), create=True)
+    self.send_json(dict(r, note=self.hub.commit_note))
+
+  def post_config_save(self, arg, kind, name):
+    r = self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"),
+                             renames=(arg.get("form") or {}).get("renames"))
+    self.send_json(dict(r, note=self.hub.commit_note))
+
+  def post_config_delete(self, arg, kind, name):
+    r = self.hub.delete_entity(kind, name)
+    self.send_json(dict(r, note=self.hub.commit_note))
+
+  def post_config_commit(self, arg):
+    self.hub.set_commit(bool(arg.get("on")))
+    self.send_json({})
+
+  def post_machine_test(self, arg, name):
+    self.send_json({"output": self.hub.test_machine(name)})
+
+  def post_orphans(self, arg, name):
+    self.send_json({"items": self.hub.orphans(name)})
+
+  def post_prune(self, arg, name):
+    self.send_json({"removed": self.hub.prune(name, arg.get("items") or [])})
+
+  def post_connection(self, arg, name, action):
+    self.send_json({"output": self.hub.connection(name, action)})
+
+
+Handler.ROUTES = [
+  ("GET", r"/", Handler.page),
+  ("GET", r"/api/state", Handler.get_state),
+  ("GET", r"/api/build/(\d+)", Handler.get_build),
+  ("GET", r"/api/build/(\d+)/log", Handler.get_log),
+  ("GET", r"/api/build/(\d+)/diagnostics", Handler.get_diagnostics),
+  ("GET", r"/api/preview", Handler.get_preview),
+  ("GET", r"/api/cell", Handler.get_cell),
+  ("POST", r"/api/build", Handler.post_build),
+  ("POST", r"/api/test", Handler.post_test),
+  ("POST", r"/api/stage", Handler.post_stage),
+  ("POST", r"/api/build/(\d+)/cancel", Handler.post_cancel),
+  ("POST", r"/api/check", Handler.post_check),
+  ("POST", r"/api/remotes/check", Handler.post_remotes_check),
+  ("POST", r"/api/remote/fetch", Handler.post_remote_fetch),
+  ("POST", r"/api/machine/([^/]+)/(connect|disconnect|reconnect)", Handler.post_connection),
+  ("POST", r"/api/machine/([^/]+)/test", Handler.post_machine_test),
+  ("POST", r"/api/machine/([^/]+)/orphans", Handler.post_orphans),
+  ("POST", r"/api/machine/([^/]+)/prune", Handler.post_prune),
+  ("GET", r"/api/config", Handler.get_config),
+  ("POST", r"/api/config/commit", Handler.post_config_commit),
+  ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
+  ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),
+  ("POST", r"/api/config/(machines|codes)/([\w-]+)/delete", Handler.post_config_delete),
+]

@@ -1,0 +1,274 @@
+"""Logs of builds: fingerprints, progress, phases, build types, compiler diagnostics, tests."""
+
+from __future__ import annotations
+import re
+from pathlib import Path
+
+from .hub import git
+
+
+FINGERPRINT = r"""
+echo "host $(hostname)"
+if type module > /dev/null 2>&1; then echo "modules $(module -t list 2>&1 | grep -v ':$' | sort | tr '\n' ' ')"; fi
+for t in cc c++ CC ftn gcc g++ gfortran clang icx nvc nvc++ mpicc mpicxx mpif90 nvcc hipcc amdclang cmake ninja make python3; do
+  p=$(command -v "$t" 2> /dev/null) || continue
+  echo "tool $t $p $("$t" --version 2>&1 < /dev/null | grep -m1 -E '[0-9]+\.[0-9]+')"
+done
+for v in PATH LD_LIBRARY_PATH CPATH LIBRARY_PATH PKG_CONFIG_PATH CMAKE_PREFIX_PATH CUDA_HOME CUDA_PATH ROCM_PATH \
+         MPI_HOME MPICH_DIR CRAY_MPICH_DIR CRAY_CUDATOOLKIT_DIR UENV_MOUNT_LIST UENV_VIEW SPACK_ENV; do
+  [ -n "${!v}" ] && echo "env $v=${!v}"
+done
+true
+"""
+
+
+
+def fingerprint_sh(requires=()) -> str:
+  """Prints the fingerprint of the environment that env.sh ($1) loads, and of each required variable
+  whether it is set (required NAME=value, or missing NAME)."""
+  req = "".join(f'if [ -n "${{{v}}}" ]; then echo "required {v}=${{{v}}}"; else echo "missing {v}"; fi\n' for v in requires)
+  return f'source "$1" > /dev/null 2>&1 || echo "env: loading failed (exit code $?)"\n{FINGERPRINT}{req}'
+
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;:?]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[()][A-Za-z0-9]")
+# on the machine: the last line of a log that says where the build is (a phase or a progress line)
+PROGRESS_GREP = r"grep -aE '\[shipyard\] (configure \(|build$|install$|test$)|\[ *[0-9]{1,3}%\]|\[[0-9]+/[0-9]+\]| [0-9]+/[0-9]+ Test +#'"
+CTEST_RE = re.compile(r"^\s*(\d+)/(\d+) Test\s+#\d+:\s*(\S+)")  # ctest: "12/42 Test #12: name ....   Passed"
+PROGRESS_RE = re.compile(r"\[\s*(\d{1,3})%\]|\[(\d+)/(\d+)\]")  # cmake (makefiles): [ 48%]; ninja: [123/456]
+STAMP_RE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
+
+
+# shipyard's lines that start a part of a log (as the page splits it): the others belong to the part before
+SECTION_RE = re.compile(rb"^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d )?\[shipyard\] (configure \(|build$|install$|test$)", re.M)
+
+
+LOG_PARTS = ("prep", "configure", "build", "install", "test")
+
+
+def log_sections(data: bytes) -> dict:
+  """{part: [start, end]} of a log: prep from the start, then configure, build, install, test from their marker
+  to the next one (a part that did not run is not there)."""
+  marks = [(m.start(), m.group(1).decode().split(" ")[0]) for m in SECTION_RE.finditer(data)]
+  out, starts = {}, [(0, "prep"), *marks]
+  for i, (start, part) in enumerate(starts):
+    end = starts[i + 1][0] if i + 1 < len(starts) else len(data)
+    out[part] = [out[part][0], end] if part in out else [start, end]
+  return out
+
+
+def parse_progress(tail: str) -> dict | None:
+  """Where a running build is, from the end of its log: {phase, pct, done, total, step}, or None."""
+  text = ANSI_RE.sub("", tail)
+  lines = [STAMP_RE.sub("", l) for l in text.replace("\r", "\n").splitlines()]
+  for k in range(len(lines) - 1, -1, -1):
+    l = lines[k]
+    if l.startswith("[shipyard] configure ("):
+      return {"phase": "configure"}
+    if l in ("[shipyard] build", "[shipyard] install", "[shipyard] test"):
+      return {"phase": l.split()[1]}  # (no progress line since)
+    t = CTEST_RE.match(l)
+    if t:
+      done, total = int(t[1]), int(t[2])
+      return {"phase": "test", "pct": 100 * done / max(total, 1), "done": done, "total": total, "step": t[3][:200]}
+    m = PROGRESS_RE.search(l)
+    if m and not l.startswith("[shipyard]"):
+      if m[1] is not None:
+        pct, done, total = min(100, int(m[1])), None, None
+      else:
+        done, total = int(m[2]), int(m[3])
+        if not total or done > total:
+          continue
+        pct = 100 * done / total
+      return {"phase": "build", "pct": pct, "done": done, "total": total, "step": l[m.end():].strip()[:200]}
+  return None
+
+
+STANDARD_BUILD_TYPES = ["Debug", "Release", "RelWithDebInfo", "MinSizeRel"]
+BUILD_TYPE_RE = re.compile(r"""-DCMAKE_BUILD_TYPE(?::[A-Z]+)?=(?:"([^"]*)"|'([^']*)'|([^\s;|&)]+))""")
+
+
+def detect_build_type(*texts) -> str | None:
+  """The CMAKE_BUILD_TYPE the commands configure with (the last one given), or None."""
+  found = None
+  for t in texts:
+    for m in BUILD_TYPE_RE.finditer(t or ""):
+      found = next(g for g in m.groups() if g is not None)
+  return found
+
+
+def project_build_types(path, rev=None) -> list[str]:
+  """The build types a cmake project offers (set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS ...)
+  in its top CMakeLists.txt or cmake/*.cmake), from the local clone (its working tree, or commit rev)."""
+  root = Path(path).expanduser()
+  out = []
+  if rev:
+    try:
+      names = git("ls-tree", "--name-only", f"{rev}:cmake", cwd=root).splitlines()
+    except Exception:
+      names = []
+    files = ["CMakeLists.txt", *[f"cmake/{n}" for n in sorted(names) if n.endswith(".cmake")][:200]]
+  else:
+    files = [root / "CMakeLists.txt", *sorted((root / "cmake").glob("*.cmake"))[:200]]
+  for f in files:
+    try:
+      text = git("show", f"{rev}:{f}", cwd=root) if rev else f.read_text(errors="replace")
+    except Exception:
+      continue
+    sets = {m[1]: m[2] for m in re.finditer(r"\bset\s*\(\s*(\w+)\s+([^)]*)\)", text, re.I) if "CACHE" not in m[2]}
+    for m in re.finditer(r"CMAKE_BUILD_TYPE\s+PROPERTY\s+STRINGS\s+([^)]*)\)", text, re.I):
+      items = m[1]
+      for _ in range(3):  # (${VALID_BUILD_TYPES} -> set(VALID_BUILD_TYPES DEVEL RELEASE ...))
+        items = re.sub(r"\$\{(\w+)\}", lambda v: sets.get(v[1], ""), items)
+      for tok in re.split(r"[\s;]+", items):
+        tok = tok.strip("\"'")
+        if tok and re.fullmatch(r"[\w-]+", tok):
+          out.append(tok)
+  return list(dict.fromkeys(out))
+
+
+# Compiler diagnostics (after timestamps and colors are taken off): gcc, clang, gfortran, icx, nvc (file:line[:col]:),
+# nvcc and other EDG front ends (file(line):), and the linker or the driver (ld: warning:, warning:).
+DIAG_RES = [
+  re.compile(r"^(?P<file>[^\s:][^:]*?):(?P<line>\d+)(?::(?P<col>\d+))?:\s+(?P<kind>warning|error|fatal error)(?:\s*#\S+)?:\s*(?P<msg>.*)$", re.I),
+  re.compile(r"^(?P<file>\S[^(]*?)\((?P<line>\d+)\):\s+(?P<kind>warning|error)(?:\s*#(?P<code>[\w-]+))?:?\s*(?P<msg>.*)$", re.I),
+  re.compile(r"^(?:(?P<file>[^\s:]+):\s+)?(?P<kind>warning|error):\s+(?P<msg>.*)$"),
+]
+CMAKE_WARNING_RE = re.compile(r"^CMake (?:Deprecation |Dev )?Warning\b")
+FLAG_RE = re.compile(r"\[(-W[\w=+-]+|#[\w-]+-D)\]\s*$")
+# on the machine, while a build runs: how many warning and error lines its log has so far
+COUNT_SH = (r"""awk '{gsub(/\033\[[0-9;]*[A-Za-z]/, ""); if ($0 ~ /[^ ]: [Ww]arning[: #]/) w++; """
+            r"""else if ($0 ~ /[^ ]: (fatal )?error[: #]/) e++} END {print w+0, e+0}' {log} 2>/dev/null""")
+MAX_DIAGNOSTICS = 2000  # distinct ones kept per build
+
+
+def scan_diagnostics(data: bytes) -> dict:
+  """Warnings and errors in a build log: {warnings (distinct), warnings_total, errors (distinct),
+  cmake_warnings, items: [{kind, file, line, col, msg, flag, n, phase}]} (distinct: file, line, message, part of the log;
+  phase: the part, prep, configure, build, install or test)."""
+  items, phase, total, cmake = {}, "prep", 0, 0
+  for raw in data.decode("utf-8", "replace").splitlines():
+    line = STAMP_RE.sub("", ANSI_RE.sub("", raw)).strip()
+    if line.startswith("[shipyard]"):
+      if line.startswith("[shipyard] configure ("):
+        phase = "configure"
+      elif line in ("[shipyard] build", "[shipyard] install", "[shipyard] test"):
+        phase = line.split()[1]
+      continue
+    if CMAKE_WARNING_RE.match(line):
+      cmake += 1
+      continue
+    for rx in DIAG_RES:
+      m = rx.match(line)
+      if m:
+        kind = "error" if "error" in m["kind"].lower() else "warning"
+        msg = m["msg"].strip()
+        flag = FLAG_RE.search(msg)
+        code = m.groupdict().get("code")
+        key = (kind, m["file"] or "", m.groupdict().get("line") or "", msg, phase)
+        if kind == "warning":
+          total += 1
+        if key in items:
+          items[key]["n"] += 1
+        elif len(items) < MAX_DIAGNOSTICS:
+          items[key] = {"kind": kind, "file": m["file"] or "", "line": int(m.groupdict().get("line") or 0) or None,
+                        "col": int(m.groupdict().get("col") or 0) or None, "msg": msg[:500],
+                        "flag": flag[1] if flag else (f"#{code}" if code else None), "n": 1, "phase": phase}
+        break
+  vals = list(items.values())
+  parts = {}
+  for d in vals:
+    parts.setdefault(d["phase"], [0, 0])[d["kind"] == "error"] += 1
+  return {"warnings": sum(1 for d in vals if d["kind"] == "warning"), "warnings_total": total, "parts": parts,
+          "errors": sum(1 for d in vals if d["kind"] == "error"), "cmake_warnings": cmake, "items": vals}
+
+
+def diag_key(d) -> tuple:
+  return (d["kind"], d["file"], d["line"], d["msg"])
+
+
+CTEST_SUMMARY_RE = re.compile(r"(\d+)% tests passed, (\d+) tests? failed out of (\d+)")
+CTEST_FAILED_RE = re.compile(r"^\s*(\d+) - (\S+) \(([^)]*)\)")
+
+
+def parse_tests(log: bytes, exit_code) -> dict:
+  """The result of a test step from its part of the log: {exit, total, passed, failed, failed_tests: [{name, why}],
+  ctest} (without ctest's summary only the exit code counts)."""
+  only = PhaseFilter("test")
+  lines = [STAMP_RE.sub("", ANSI_RE.sub("", l)) for l in only(log.decode("utf-8", "replace"), final=True).splitlines()]
+  out = {"exit": exit_code, "total": None, "passed": None, "failed": None, "failed_tests": [], "ctest": False}
+  failing = False
+  for l in lines:
+    m = CTEST_SUMMARY_RE.search(l)
+    if m:
+      total, failed = int(m[3]), int(m[2])
+      out.update(total=total, failed=failed, passed=total - failed, ctest=True)
+    elif "No tests were found" in l:
+      out.update(total=0, failed=0, passed=0, ctest=True)
+    if l.strip().startswith("The following tests FAILED"):
+      failing = True
+      continue
+    if failing:
+      m = CTEST_FAILED_RE.match(l)
+      if m:
+        out["failed_tests"].append({"name": m[2], "why": m[3]})
+      elif l.strip():
+        failing = False
+  return out
+
+
+def tests_ok(t) -> bool:
+  return bool(t) and t.get("exit") == 0 and not t.get("failed")
+
+
+def tests_text(t) -> str:
+  if not t:
+    return ""
+  if t.get("total") is not None:
+    return (f"{t['total']} tests passed" if not t["failed"] and t["exit"] == 0
+            else f"{t['failed']} of {t['total']} tests failed" + (f" (exit code {t['exit']})" if not t["failed"] else ""))
+  return "tests passed" if t["exit"] == 0 else f"tests failed (exit code {t['exit']})"
+
+
+def missing_of(fingerprint: str | None) -> list[str]:
+  return [l.split()[1] for l in (fingerprint or "").splitlines() if l.startswith("missing ")]
+
+
+def fingerprint_diff(then: str, now: str) -> list[str]:
+  """Lines that differ (without the host: login nodes differ), - then, + now."""
+  def norm(text):  # (a path list with an entry twice is the same path list)
+    out = []
+    for l in text.splitlines():
+      if l.strip() and not l.startswith("host "):
+        if l.startswith("env ") and "=" in l:
+          k, v = l.split("=", 1)
+          l = k + "=" + ":".join(dict.fromkeys(v.split(":")))
+        out.append(l)
+    return out
+  a, b = norm(then), norm(now)
+  return [f"- {l}" for l in a if l not in b] + [f"+ {l}" for l in b if l not in a]
+
+
+class PhaseFilter:
+  """Lines of a log (in chunks) that belong to one phase: prep (checkout, clean, environment),
+  configure (from [shipyard] configure (…)), build, install or test (from [shipyard] build, ...); None: all."""
+
+  def __init__(self, phase=None):
+    self.want, self.phase, self.pending = phase, "prep", ""
+
+  def __call__(self, text: str, final=False) -> str:
+    if not self.want:
+      return text
+    lines = (self.pending + text).split("\n")
+    self.pending = "" if final else lines.pop()
+    if final and lines and lines[-1] == "":
+      lines.pop()  # (the end of the last line, not a line)
+    out = []
+    for line in lines:
+      plain = STAMP_RE.sub("", ANSI_RE.sub("", line))
+      if plain.startswith("[shipyard] configure ("):
+        self.phase = "configure"
+      elif plain in ("[shipyard] build", "[shipyard] install", "[shipyard] test"):
+        self.phase = plain.split()[1]
+      if self.phase == self.want or (self.want == "configure" and re.match(r"\[shipyard\] configure: (skipped|none)", plain)):
+        out.append(line + "\n")
+    return "".join(out)

@@ -1,0 +1,79 @@
+"""Constants, the database schema and the logger."""
+
+from __future__ import annotations
+import logging
+import os
+from pathlib import Path
+
+
+
+HUB_DIR = Path(__file__).resolve().parent
+HTML_FILE = HUB_DIR / "shipyard.html"
+ICONS = {k: (p, t) for k, (p, t) in {"svg": (HUB_DIR / "shipyard_icon.svg", "image/svg+xml"),
+                                     "png": (HUB_DIR / "shipyard_icon.png", "image/png")}.items() if p.exists()}
+DEFAULT_CONFIG = "~/.config/shipyard/shipyard.toml"
+MARK = "@@shipyard@@"
+POLL_SECONDS = 3
+SNAPSHOT_TTL = 5  # s a snapshot of a local clone counts as current
+KEEP_JOBS = 30  # job directories kept per machine
+LOG_CHUNK = int(os.environ.get("SHIPYARD_LOG_CHUNK", 4_000_000))  # bytes of a log per read
+ACTIVE = ("queued", "starting", "running")
+BAD = ("failed", "cancelled", "lost", "skipped")
+# Kinds of jobs: build (also NULL; the page's Update: what is needed, with the codes it needs first), the jobs of
+# one stage (compile: the page's Build), and test (a test run of what is built).
+STAGES = ("configure", "compile", "install", "clean")
+BUILT = ("build", "compile")  # the jobs that compile: their build is in the build directory (until a clean)
+JOB_KINDS = ("build", *STAGES)  # (all but test runs)
+KIND_LABEL = {"build": "update", "compile": "build", "configure": "configure", "install": "install", "clean": "clean",
+              "test": "test run"}
+
+log = logging.getLogger("shipyard")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS builds (
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL, machine TEXT NOT NULL, variant TEXT NOT NULL,
+  state TEXT NOT NULL,     -- queued, starting, running, done, failed, cancelled, lost, skipped
+  after TEXT,              -- JSON [build ids] that must be done first (the codes it needs)
+  sha TEXT, base TEXT, branch TEXT, dirty INTEGER, subject TEXT,  -- what was built (sha: with uncommitted changes)
+  recipe TEXT,             -- hash of env.sh, build.sh and wrapper as resolved
+  env_sh TEXT, build_sh TEXT, wrapper TEXT, deps TEXT,  -- deps: JSON {code: build id} built against
+  fingerprint TEXT, queued REAL, started REAL, finished REAL, exit_code INTEGER, pid INTEGER, node TEXT,
+  jobdir TEXT, error TEXT);
+-- (newer columns: COLUMNS)
+CREATE INDEX IF NOT EXISTS builds_cell ON builds (code, machine, variant, state);
+CREATE TABLE IF NOT EXISTS remote_checks (  -- the last look at a branch or tag on the remote of a local clone
+  path TEXT, remote TEXT, ref TEXT, at REAL, data TEXT, PRIMARY KEY (path, remote, ref));
+CREATE TABLE IF NOT EXISTS checks (
+  code TEXT, machine TEXT, variant TEXT, build INTEGER, at REAL, fingerprint TEXT, diff TEXT,
+  PRIMARY KEY (code, machine, variant));
+"""
+
+# Printed on the machine after its environment is loaded: what a build was made with.
+COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none: the code has no configure step)
+           ("builds", "reconfigure", "INTEGER"),  # configure even if nothing changed
+           ("builds", "clean", "INTEGER"),  # remove the build directory (and what the build left in the checkout) first
+           ("builds", "configured", "TEXT"),  # ran, skipped (unchanged), or none
+           ("builds", "phase", "TEXT"),  # configure or build: where it was when it ended
+           ("builds", "progress", "TEXT"),  # JSON, while it runs: where it is (parse_progress), the time it needs still
+           ("builds", "memory", "TEXT"),  # JSON, while it runs: memory of its processes and of the machine (memory_sh)
+           ("builds", "peak_mem", "INTEGER"),  # the most memory (kB) its processes used at once (as seen every few s)
+           ("builds", "build_type", "TEXT"),  # CMAKE_BUILD_TYPE it was configured with (as its commands say)
+           # diagnostics in its log (scan_diagnostics), once it ended: counts, and the distinct ones (JSON)
+           ("builds", "warnings", "INTEGER"), ("builds", "warnings_total", "INTEGER"), ("builds", "warnings_new", "INTEGER"),
+           ("builds", "errors", "INTEGER"), ("builds", "cmake_warnings", "INTEGER"), ("builds", "diagnostics", "TEXT"),
+           # JSON {part: [warnings, errors]} (distinct, per part of the log: prep, configure, build, install, test)
+           ("builds", "diag_parts", "TEXT"),
+           ("builds", "live_counts", "TEXT"),  # JSON, while it runs: warning and error lines so far
+           # code:variant it was built as, when that code or variant was renamed since: its directories on
+           # the machine have the old name (stale until built again; prune removes them)
+           ("builds", "renamed_from", "TEXT"),
+           ("builds", "kind", "TEXT"),  # build (also NULL: an update), a stage (STAGES), or test: a test run of the build tests_of
+           # the configure marker of the build directory when the job ended ("": not configured, e.g. cleaned)
+           ("builds", "config_state", "TEXT"),
+           # JSON {stage: [start, end]}: the byte ranges of the log's parts (prep, configure, build, install, test)
+           ("builds", "sections", "TEXT"),
+           ("builds", "tests_of", "INTEGER"), ("builds", "run_tests", "INTEGER"),  # (run_tests: a build that tests too)
+           ("builds", "tests", "TEXT"),  # JSON: the result of its test step (parse_tests)
+           ("builds", "install_sh", "TEXT"), ("builds", "test_sh", "TEXT")]
+CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last

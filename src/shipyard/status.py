@@ -1,0 +1,216 @@
+"""What is built where: cells and the matrix."""
+
+from __future__ import annotations
+import json
+
+from .common import ACTIVE, BAD, BUILT, JOB_KINDS
+from .config import text_of
+from .logs import detect_build_type, log_sections, missing_of
+
+
+def brief(b) -> dict | None:
+  if not b:
+    return None
+  return {k: b[k] for k in ("id", "state", "sha", "base", "branch", "dirty", "subject", "queued", "started", "finished",
+                            "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean", "peak_mem", "build_type",
+                            "warnings", "warnings_total", "warnings_new", "errors", "cmake_warnings", "kind", "tests_of",
+                            "run_tests")} | {"tests": json.loads(b["tests"]) if b.get("tests") else None,
+                                             "diag_parts": json.loads(b["diag_parts"]) if b.get("diag_parts") else None}
+
+
+class Status:
+  """Yard: what is built where."""
+
+  def last(self, code, machine, variant, states=None, kind="build") -> dict | None:
+    """The latest job of code@machine:variant of kind (a kind, several, or None: any but test runs), in one of states."""
+    kinds = JOB_KINDS if kind is None else (kind,) if isinstance(kind, str) else tuple(kind)
+    sql = f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND COALESCE(kind, 'build') IN ({','.join('?' * len(kinds))})"
+    args = [code, machine, variant, *kinds]
+    if states:
+      sql += f" AND state IN ({','.join('?' * len(states))})"
+      args += list(states)
+    rows = self.q(sql + " ORDER BY id DESC LIMIT 1", args)
+    return rows[0] if rows else None
+
+  def built(self, code, machine, variant) -> dict | None:
+    """The job whose build is in the build directory: the latest successful one that compiled (an update or a
+    Build), unless a Clean came after it."""
+    b = self.last(code, machine, variant, ("done",), BUILT)
+    c = self.last(code, machine, variant, ("done",), "clean")
+    return None if not b or (c and c["id"] > b["id"]) else b
+
+  def installed(self, code, machine, variant) -> dict | None:
+    """The latest job that installed into the prefix (an update with an install step, or an Install)."""
+    rows = self.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state='done' AND "
+                  "(kind='install' OR (COALESCE(kind, 'build')='build' AND install_sh IS NOT NULL)) ORDER BY id DESC LIMIT 1",
+                  (code, machine, variant))
+    return rows[0] if rows else None
+
+  def output(self, code, machine, variant) -> dict | None:
+    """What the codes built against this one use: what is installed (a Clean leaves the prefix), or for a code
+    without an install step, what is built."""
+    try:
+      install = bool(self.render(code, machine, variant)["install_sh"])
+    except Exception:
+      install = False
+    return self.installed(code, machine, variant) if install else self.built(code, machine, variant)
+
+  def configured_as(self, code, machine, variant) -> str | None:
+    """The configure key the build directory was configured with, as the last job saw it ("": not configured,
+    unfinished: the configure step did not finish), None if no job told."""
+    rows = self.q("SELECT config_state FROM builds WHERE code=? AND machine=? AND variant=? AND config_state IS NOT NULL "
+                  "ORDER BY id DESC LIMIT 1", (code, machine, variant))
+    return rows[0]["config_state"] if rows else None
+
+  def sections_of(self, b) -> dict | None:
+    """The parts of a finished job's log (log_sections), worked out once; None while it runs or without a log."""
+    if b["sections"]:
+      return json.loads(b["sections"])
+    f = self.logs / f"{b['id']}.log"
+    if b["state"] in ACTIVE or not f.exists():
+      return None
+    sec = log_sections(f.read_bytes())
+    self.x("UPDATE builds SET sections=? WHERE id=?", (json.dumps(sec), b["id"]))
+    return sec
+
+  def tests_of(self, build_id) -> dict | None:
+    """The latest test result of a build (its own test step, or a test run of it), with the id of the run."""
+    rows = self.q("SELECT id, tests, kind FROM builds WHERE (id=? OR tests_of=?) AND tests IS NOT NULL ORDER BY id DESC LIMIT 1",
+                  (build_id, build_id))
+    return dict(json.loads(rows[0]["tests"]), run=rows[0]["id"], kind=rows[0]["kind"] or "build") if rows else None
+
+  def cell(self, code, machine, variant, memo=None) -> dict:
+    """What is built of code:variant on machine, and why it is stale (reasons)."""
+    memo = {} if memo is None else memo
+    key = (code, machine, variant)
+    if key in memo:
+      return memo[key]
+    memo[key] = {"state": "checking", "reasons": []}  # (a cycle: render reports it)
+    ok, last = self.built(*key), self.last(*key, kind=None)
+    for b in (ok, last):  # (builds from before warnings were counted: scanned once now)
+      if b and b["warnings"] is None and b["state"] not in ACTIVE and self.diagnostics(b["id"]):
+        b.update(self.one("SELECT * FROM builds WHERE id=?", (b["id"],)))
+    active = self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state IN ({','.join('?' * len(ACTIVE))}) "
+                    "ORDER BY id", (*key, *ACTIVE))
+    out = {"code": code, "machine": machine, "variant": variant, "ok": brief(ok), "last": brief(last),
+           "tests": self.tests_of(ok["id"]) if ok else None,
+           "active": [dict(brief(b), progress=self.progress_of(b)) for b in active], "reasons": [], "error": None}
+    try:
+      r = self.render(*key)
+    except Exception as e:
+      r, out["error"] = None, str(e)
+    snap = self.snapshot(code, variant)
+    out["local"] = snap
+    try:
+      out["remote_behind"] = self.remote_behind(code, variant, ok)
+    except Exception:
+      out["remote_behind"] = None
+    cfg_state = self.configured_as(*key)
+    configured = (cfg_state not in ("", "unfinished")) if cfg_state is not None else bool(ok)
+    if ok:
+      if ok["renamed_from"]:  # (its paths differ: the recipe too)
+        out["reasons"].append(f"renamed: built as {ok['renamed_from']}")
+      if snap.get("sha") and snap["sha"] != ok["sha"]:
+        out["reasons"].append("code changed")
+      recipe_changed = bool(r and self.root(self.machine(machine), resolve=False) and r["recipe"] != ok["recipe"])
+      if recipe_changed and not ok["renamed_from"]:
+        out["reasons"].append("recipe changed")
+      elif r and r["configure_sh"] and cfg_state and cfg_state != r["configure_key"] and not ok["renamed_from"]:
+        out["reasons"].append("configure changed")  # (built without configuring again: Build)
+      if r and r["install_sh"]:
+        inst = self.installed(*key)
+        if not inst or inst["id"] < ok["id"]:
+          out["reasons"].append("not installed")
+      built_against = json.loads(ok["deps"] or "{}")
+      for d, dv in (r["needs"] if r else {}).items():
+        dok = self.output(d, machine, dv)
+        if not dok:
+          out["reasons"].append(f"{d} not built")
+        elif dok["id"] != built_against.get(d):
+          out["reasons"].append(f"{d} rebuilt")
+        elif self.cell(d, machine, dv, memo)["reasons"]:
+          out["reasons"].append(f"{d} stale")
+      chk = self.q("SELECT * FROM checks WHERE code=? AND machine=? AND variant=?", key)
+      if chk and chk[0]["build"] == ok["id"] and chk[0]["diff"]:
+        out["reasons"].append("environment changed")
+      out["check"] = chk[0] if chk and chk[0]["build"] == ok["id"] else None
+    chk = self.q("SELECT * FROM checks WHERE code=? AND machine=? AND variant=?", key)
+    last_end = (last or {}).get("finished") or 0
+    # variables it requires that the environment does not set: as the last check found them (if newer
+    # than the last build), else as the last build found them
+    if chk and chk[0]["at"] > last_end:
+      out["missing"] = missing_of(chk[0]["fingerprint"]) if r is None or r["requires_env"] else []
+    else:
+      out["missing"] = missing_of((last or {}).get("fingerprint")) if last and last.get("fingerprint") else []
+    if r:
+      out["missing"] = [v for v in out["missing"] if v in r["requires_env"]]
+      out["requires_env"] = r["requires_env"]
+      out["layers"] = r["layers"]
+      out["build_type"] = {"next": r["build_type_detected"], "set": r["build_type"], "built": ok and (ok.get("build_type") or detect_build_type(ok.get("configure_sh"), ok.get("build_sh"))),
+                           "unused": r["build_type_unused"]}
+    if active:
+      out["state"] = "running" if any(b["state"] == "running" for b in active) else active[-1]["state"]
+    elif last and last["state"] in BAD and (not ok or last["id"] > ok["id"]):
+      out["state"] = last["state"]
+    elif not ok:
+      out["state"] = ("configured" if r and r["configure_sh"] and cfg_state and cfg_state != "unfinished"
+                      else "cleaned" if self.last(*key, ("done",), "clean") else "never built")
+    else:
+      out["state"] = "stale" if out["reasons"] else "up to date"
+    # the stages one can run on their own now (None), or why not; with jobs queued or running, those decide
+    busy = bool(active)
+    under = {k: self.stage_under_way(key, k) for k in ("update", "configure", "compile", "install", "test", "clean")} if busy else {}
+    out["stages"] = {
+      "configure": None if r and r["configure_sh"] else "no configure step",
+      "compile": None if r and (busy or not r["configure_sh"] or configured) else "not configured: Configure first (or Update)",
+      "install": "no install step" if not (r and r["install_sh"]) else None if ok or busy else "nothing built",
+      "test": "no test step" if not (r and r["test_sh"]) else None if ok or busy else "nothing built",
+      "clean": None if busy or last or cfg_state else "nothing to remove", "update": None}
+    for k, why in under.items():
+      if why and not out["stages"][k]:
+        out["stages"][k] = why
+    out["plan"] = self.plan_text(code, machine, variant, r, cfg_state, memo) if r else None
+    memo[key] = out
+    return out
+
+  def plan_text(self, code, machine, variant, r, cfg_state, memo) -> str:
+    """What an update would do now: the codes it needs first, configure (and why), build, install, test."""
+    steps = []
+    for d, dv in r["needs"].items():
+      dc = self.cell(d, machine, dv, memo)
+      if dc["state"] not in ("up to date", "running", "starting", "queued", "checking"):
+        steps.append(f"{d} first ({dc['state']})")
+    if r["configure_sh"]:
+      why = ("first time" if not cfg_state and cfg_state is not None else "the last one did not finish" if cfg_state == "unfinished"
+             else "changed" if cfg_state and cfg_state != r["configure_key"] else None)
+      steps.append(f"configure ({why})" if why else "configure only if needed")
+    steps.append("build")
+    if r["install_sh"]:
+      steps.append("install")
+    if r["test_on_build"]:
+      steps.append("test")
+    return " → ".join(steps)
+
+  def matrix(self) -> dict:
+    cfg = self.config()
+    memo, rows = {}, []
+    for code in cfg.codes:
+      for v in cfg.variants(code):
+        ms = cfg.machines_of(code, v)
+        try:
+          remote = self.remote_info(code, v)
+        except Exception as e:
+          remote = {"kind": "none", "why": str(e)}
+        rows.append({"code": code, "variant": v, "path": cfg.codes[code]["path"], "remote": remote,
+                     "description": cfg.codes[code].get("description", ""),
+                     "variant_description": cfg.codes[code].get("variants", {}).get(v, {}).get("description", ""),
+                     "cells": {m: self.cell(code, m, v, memo) for m in ms}})
+    by_vars = list(dict.fromkeys(v for c in cfg.codes.values() for v in c.get("by", {})))
+    machines = [{"name": n, "machine": m["_machine"], "env": m["_env"], "host": m.get("host", ""),
+                 "root": m.get("root", "~/shipyard"), "description": m.get("description", ""),
+                 "env_description": m.get("_env_description", ""),
+                 "facts": {v: text_of(m["vars"][v]) for v in by_vars if v in m.get("vars", {})}}  # (what codes choose by)
+                for n, m in cfg.targets.items()]
+    checked = self.q("SELECT max(at) AS at FROM remote_checks")
+    return {"machines": machines, "rows": rows, "remotes_checked": checked[0]["at"] if checked else None,
+            "no_envs": cfg.no_envs}

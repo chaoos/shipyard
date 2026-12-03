@@ -1,0 +1,367 @@
+"""Writing the configuration: TOML text, and the forms of the page."""
+
+from __future__ import annotations
+import json
+import re
+import tomllib
+
+from .config import BY_DEFAULT, as_lines
+from .names import VARIANT_RE, VARIANT_RULE
+
+
+# --- Writing the configuration -------------------------------------------------------------------------
+
+def toml_key(k: str) -> str:
+  return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k)
+
+
+def toml_value(v, multiline=False) -> str:
+  if isinstance(v, bool):
+    return "true" if v else "false"
+  if isinstance(v, (int, float)):
+    return repr(v)
+  if isinstance(v, str):
+    if multiline and "\n" in v.strip("\n") and "'''" not in v and "\r" not in v:
+      return "'''\n" + v.strip("\n") + "\n'''"  # (literal: backslashes stay, a shell's line continuations too)
+    return json.dumps(v, ensure_ascii=False)  # (a JSON string is a TOML basic string)
+  if isinstance(v, list):
+    one = "[" + ", ".join(toml_value(x) for x in v) + "]"
+    if multiline and len(one) > 80:  # (one element per line; not inside an inline table, which TOML keeps on one line)
+      return "[\n" + "".join(f"  {toml_value(x)},\n" for x in v) + "]"
+    return one
+  if isinstance(v, dict):
+    return "{ " + ", ".join(f"{toml_key(k)} = {toml_value(x)}" for k, x in v.items()) + " }" if v else "{}"
+  raise ValueError(f"Cannot write {v!r} as TOML")
+
+
+ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
+         "requires_env", "env", "configure", "build", "install", "test", "test_wrapper", "test_on_build"]
+
+
+def toml_table(path: list[str], data: dict) -> str:
+  """[path] with its keys, then its tables ([path.vars], [path.on.M], [path.variants.V], ...)."""
+  head = "[" + ".".join(toml_key(p) for p in path) + "]"
+  short = lambda k, v: k not in ("on", "variants", "by", "envs") and len(toml_value(v)) <= 90  # noqa: E731
+  plain = {k: v for k, v in data.items() if not isinstance(v, dict) or k == "needs" or short(k, v)}
+  tables = {k: v for k, v in data.items() if k not in plain}
+  lines = [f"{toml_key(k)} = {toml_value(plain[k], multiline=True)}"
+           for k in sorted(plain, key=lambda k: (ORDER.index(k) if k in ORDER else len(ORDER), k))]
+  # ([a.b.c] makes [a.b] too; a by table is written even if empty: it matches)
+  out = ("\n".join([head] + lines) + "\n" if lines or len(path) == 2 or (len(path) == 5 and path[2] == "by")
+         or (len(path) == 4 and path[2] == "envs") else "")  # (an environment is there even if it adds nothing)
+  for k, v in tables.items():
+    if k == "by":
+      for var, t in v.items():
+        for val, layer in t.items():
+          out += ("\n" if out else "") + toml_table(path + ["by", var, val], layer)
+    elif k in ("on", "variants", "envs"):
+      for sub, layer in v.items():
+        out += ("\n" if out else "") + toml_table(path + [k, sub], layer)
+    elif v:
+      out += ("\n" if out else "") + toml_table(path + [k], v)
+  return out
+
+
+def entity_toml(kind: str, name: str, data: dict) -> str:
+  return toml_table([kind, name], data)
+
+
+def toml_blocks(text: str) -> list[tuple]:
+  """The tables of a TOML text: [(key path or None for the part before the first table, first line,
+  line after the last)], skipping lines inside multi-line strings."""
+  lines, blocks, start, path, quote = text.splitlines(keepends=True), [], 0, None, None
+  for i, line in enumerate(lines):
+    if quote is None:
+      m = re.match(r"\s*\[\[?\s*(.+?)\s*\]\]?\s*(#.*)?$", line)
+      if m:
+        blocks.append((path, start, i))
+        start, path = i, split_key(m[1])
+    # (multi-line strings: count the delimiters outside of other strings, roughly)
+    for d in re.findall(r"\"\"\"|'''", line):
+      if quote is None:
+        quote = d
+      elif quote == d:
+        quote = None
+  blocks.append((path, start, len(lines)))
+  return blocks
+
+
+def split_key(key: str) -> list[str]:
+  parts, cur, q = [], "", None
+  for ch in key:
+    if q:
+      if ch == q:
+        q = None
+      else:
+        cur += ch
+    elif ch in "\"'":
+      q = ch
+    elif ch == ".":
+      parts.append(cur.strip())
+      cur = ""
+    else:
+      cur += ch
+  return parts + [cur.strip()]
+
+
+def entity_text(text: str, kind: str, name: str) -> tuple[str, str]:
+  """(the tables of the machine or code in text, the text without them)."""
+  lines = text.splitlines(keepends=True)
+  mine, rest = [], []
+  for path, a, b in toml_blocks(text):
+    (mine if path and path[:2] == [kind, name] else rest).extend(lines[a:b])
+  return "".join(mine).strip("\n") + "\n", re.sub(r"\n{3,}", "\n\n", "".join(rest))
+
+
+def set_toml_key(text: str, path: list[str], key: str, value: str | None) -> str:
+    """text with key = "value" in table [path] (the line replaced, or added under the table's header;
+    the table added at the end if missing); without the line if value is empty. Single-line values only."""
+    lines = text.splitlines(keepends=True)
+    line = f"{toml_key(key)} = {toml_value(value)}\n" if value else ""
+    for p, a, b in toml_blocks(text):
+      if p == path:
+        for i in range(a + 1, b):
+          if re.match(rf"\s*{re.escape(key)}\s*=", lines[i]):
+            indent = re.match(r"\s*", lines[i])[0]
+            lines[i] = indent + line if line else ""
+            if not line and len(path) > 2 and not "".join(lines[a + 1:b]).strip():
+              lines[a:b] = []  # (a table of a machine or variant with nothing left)
+            return re.sub(r"\n{3,}", "\n\n", "".join(lines))
+        if line:
+          lines.insert(a + 1, line)
+        return "".join(lines)
+    if not line:
+      return text
+    head = "[" + ".".join(toml_key(x) for x in path) + "]"
+    return text.rstrip("\n") + f"\n\n{head}\n{line}"
+
+
+def is_number(text: str) -> bool:
+  return bool(re.fullmatch(r"-?\d+", text.strip()))
+
+
+def vars_text(d: dict) -> str:
+  """vars as lines key = value: plain strings without quotes (unless they would read as something else)."""
+  out = []
+  for k, v in d.items():
+    if isinstance(v, str) and v == v.strip() and v and "\n" not in v:
+      try:
+        plain = not isinstance(tomllib.loads(f"x = {v}")["x"], (str, bool, int, float, list, dict))
+      except tomllib.TOMLDecodeError:
+        plain = True
+      out.append(f"{k} = {v}" if plain else f"{k} = {toml_value(v)}")
+    else:
+      out.append(f"{k} = {toml_value(v, multiline=isinstance(v, list))}")  # (a long list: one element per line)
+  return "\n".join(out)
+
+
+def bracket_depth(text: str) -> int:
+  """How many [ ] and { } are open at the end of text (outside of strings)."""
+  depth, q, comment = 0, None, False
+  for ch in text:
+    if comment:
+      comment = ch != "\n"
+    elif q:
+      if ch == q:
+        q = None
+    elif ch in "\"'":
+      q = ch
+    elif ch in "[{":
+      depth += 1
+    elif ch in "]}":
+      depth -= 1
+    elif ch == "#":
+      comment = True  # (to the end of the line)
+  return depth
+
+
+def parse_vars(text: str, where: str) -> dict:
+  """name = value lines; a value is TOML ("text", 42, true, a list over several lines) or else plain text."""
+  out, entries, cur = {}, [], None
+  for n, line in enumerate((text or "").splitlines(), 1):
+    if cur and bracket_depth(cur[1]) > 0:  # (a list or table that goes on)
+      cur[1] += "\n" + line
+      continue
+    if cur:
+      entries.append(cur)
+      cur = None
+    if not line.strip() or line.strip().startswith("#"):
+      continue
+    cur = [n, line]
+  if cur:
+    entries.append(cur)
+  for n, line in entries:
+    if "=" not in line:
+      raise ValueError(f"{where}, line {n}: expected name = value")
+    k, v = (x.strip() for x in line.split("=", 1))
+    if not re.fullmatch(r"[A-Za-z_]\w*", k):
+      raise ValueError(f"{where}, line {n}: {k!r} is no name (letters, digits, _)")
+    try:
+      out[k] = tomllib.loads(f"x = {v}")["x"]  # a TOML value: "text", 42, true, ["a", "b"]
+    except tomllib.TOMLDecodeError as e:
+      if v.startswith(("[", "{")) or "\n" in v:
+        raise ValueError(f"{where}, line {n} ({k}): {e}") from None
+      out[k] = v  # else the text as it is
+  return out
+
+
+def needs_text(n) -> str:
+  if isinstance(n, dict):
+    return ", ".join(f"{d}:{v}" if v else d for d, v in n.items())
+  return ", ".join(n or [])
+
+
+def parse_needs(text: str):
+  items = [x.strip() for x in re.split(r"[,\s]+", text or "") if x.strip()]
+  pairs = [tuple(x.split(":", 1)) if ":" in x else (x, "") for x in items]
+  return {d: v for d, v in pairs} if any(v for _, v in pairs) else [d for d, _ in pairs]
+
+
+def to_form(kind: str, d: dict) -> dict:
+  """A machine or code as the page's form shows it (texts)."""
+  def layer(l):
+    return {"env": "\n".join(as_lines(l.get("env"))), "configure": str(l.get("configure", "")).strip("\n"),
+            "build": str(l.get("build", "")).strip("\n"), "install": str(l.get("install", "")).strip("\n"),
+            "test": str(l.get("test", "")).strip("\n"), "test_wrapper": str(l.get("test_wrapper", "")),
+            "test_on_build": bool(l.get("test_on_build")),
+            "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
+            "needs": needs_text(l.get("needs")) if "needs" in l else "",
+            "requires_env": ", ".join(l.get("requires_env", [])), "build_type": str(l.get("build_type", ""))}
+  if kind == "machines":
+    return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
+            "wrapper": d.get("wrapper", ""),
+            "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {})),
+            "envs": {e: {"description": l.get("description", ""), "env": "\n".join(as_lines(l.get("env"))),
+                         "wrapper": l.get("wrapper", ""), "jobs": str(l.get("jobs", "")), "vars": vars_text(l.get("vars", {}))}
+                     for e, l in (d.get("envs") or {}).items()}}
+  out = layer(d)
+  out.update(path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
+             current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
+             envs=list(d["envs"]) if "envs" in d else None,
+             on={m: layer(l) for m, l in d.get("on", {}).items()},
+             by={var: {val: layer(l) for val, l in t.items()} for var, t in d.get("by", {}).items()},
+             variants={v: dict(layer(l), machines=list(l.get("machines", [])), envs=list(l["envs"]) if "envs" in l else None,
+                           branch=l.get("branch", ""), description=l.get("description", ""),
+                           current=bool(l.get("current")))
+                       for v, l in d.get("variants", {}).items()})
+  return out
+
+
+def from_form(kind: str, f: dict, name: str) -> dict:
+  """The table of a machine or code from the page's form (empty fields left out)."""
+  def text(k, src=None):
+    return str((src or f).get(k) or "").strip("\n").rstrip()
+
+  def layer(l, where):
+    out = {}
+    if text("env", l).strip():
+      out["env"] = text("env", l).strip("\n")
+    if text("configure", l).strip():
+      out["configure"] = text("configure", l)
+    if text("build", l).strip():
+      out["build"] = text("build", l)
+    for k in ("install", "test"):
+      if text(k, l).strip():
+        out[k] = text(k, l)
+    if text("test_wrapper", l).strip():
+      out["test_wrapper"] = text("test_wrapper", l).strip()
+    if l.get("test_on_build"):
+      out["test_on_build"] = True
+    if text("wrapper", l).strip():
+      out["wrapper"] = text("wrapper", l).strip()
+    if text("needs", l).strip():
+      out["needs"] = parse_needs(l["needs"])
+    if text("build_type", l).strip():
+      out["build_type"] = text("build_type", l).strip()
+    req = [x for x in re.split(r"[,\s]+", text("requires_env", l)) if x]
+    if req:
+      bad = [x for x in req if not re.fullmatch(r"[A-Za-z_]\w*", x)]
+      if bad:
+        raise ValueError(f"{where} requires_env: {', '.join(bad)} is no name of an environment variable")
+      out["requires_env"] = list(dict.fromkeys(req))
+    v = parse_vars(l.get("vars", ""), f"{where} vars")
+    if v:
+      out["vars"] = v
+    return out
+  where = f"{kind}.{name}"
+  if kind == "machines":
+    out = {}
+    for k in ("description", "host", "root", "wrapper"):
+      if text(k).strip():
+        out[k] = text(k).strip()
+    if text("jobs").strip():
+      out["jobs"] = int(text("jobs")) if is_number(text("jobs")) else text("jobs").strip()
+    if text("max_builds").strip():
+      if not is_number(text("max_builds")) or int(text("max_builds")) < 1:
+        raise ValueError(f"{where}: max_builds must be a number of builds (1 or more)")
+      out["max_builds"] = int(text("max_builds"))
+    v = parse_vars(f.get("vars", ""), f"{where} vars")
+    if v:
+      out["vars"] = v
+    envs = {}
+    for e, l in (f.get("envs") or {}).items():
+      e = str(e).strip()
+      if not VARIANT_RE.fullmatch(e):
+        raise ValueError(f"{where}: environment name {e!r}: {VARIANT_RULE}")
+      if e in envs:
+        raise ValueError(f"{where}: environment {e} twice")
+      el = {}
+      for k in ("description", "wrapper"):
+        if text(k, l).strip():
+          el[k] = text(k, l).strip()
+      if text("env", l).strip():
+        el["env"] = text("env", l).strip("\n")
+      if text("jobs", l).strip():
+        el["jobs"] = int(text("jobs", l)) if is_number(text("jobs", l)) else text("jobs", l).strip()
+      ev = parse_vars(l.get("vars", ""), f"{where}.envs.{e} vars")
+      if ev:
+        el["vars"] = ev
+      envs[e] = el
+    if envs:
+      out["envs"] = envs
+    return out
+  out = {}
+  for k in ("description", "path"):
+    if text(k).strip():
+      out[k] = text(k).strip()
+  if f.get("current"):  # (also what untracked = true was)
+    out["current"] = True
+  elif text("branch").strip():
+    out["branch"] = text("branch").strip()
+  if f.get("machines"):
+    out["machines"] = list(f["machines"])
+  if f.get("envs"):  # (none: all of them)
+    out["envs"] = list(f["envs"])
+  out.update(layer(f, where))
+  by = {}
+  for var, t in (f.get("by") or {}).items():
+    if not re.fullmatch(r"[A-Za-z_]\w*", var or ""):
+      raise ValueError(f"{where}: by {var!r}: the name of a machine var (letters, digits, _)")
+    for val, l in t.items():
+      if not str(val).strip():
+        raise ValueError(f"{where}: by {var}: a value (or {BY_DEFAULT}) for each table")
+      by.setdefault(var, {})[str(val).strip()] = layer(l, f"{where}.by.{var}.{val}")  # (an empty one counts: it matches)
+  if by:
+    out["by"] = by
+  on = {m: layer(l, f"{where}.on.{m}") for m, l in (f.get("on") or {}).items()}
+  on = {m: l for m, l in on.items() if l}
+  if on:
+    out["on"] = on
+  variants = {}
+  for v, l in (f.get("variants") or {}).items():
+    if not VARIANT_RE.fullmatch(v or ""):
+      raise ValueError(f"{where}: variant name {v!r}: use {VARIANT_RULE}")
+    variants[v] = layer(l, f"{where}.variants.{v}")
+    if l.get("machines"):
+      variants[v]["machines"] = list(l["machines"])
+    if l.get("envs"):
+      variants[v]["envs"] = list(l["envs"])
+    if text("description", l).strip():
+      variants[v]["description"] = text("description", l).strip()
+    if l.get("current"):
+      variants[v]["current"] = True
+    elif text("branch", l).strip():
+      variants[v]["branch"] = text("branch", l).strip()
+  if variants:
+    out["variants"] = variants
+  return out
