@@ -112,6 +112,8 @@ COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none
            ("builds", "kind", "TEXT"),  # build (also NULL: an update), a stage (STAGES), or test: a test run of the build tests_of
            # the configure marker of the build directory when the job ended ("": not configured, e.g. cleaned)
            ("builds", "config_state", "TEXT"),
+           # JSON {stage: [start, end]}: the byte ranges of the log's parts (prep, configure, build, install, test)
+           ("builds", "sections", "TEXT"),
            ("builds", "tests_of", "INTEGER"), ("builds", "run_tests", "INTEGER"),  # (run_tests: a build that tests too)
            ("builds", "tests", "TEXT"),  # JSON: the result of its test step (parse_tests)
            ("builds", "install_sh", "TEXT"), ("builds", "test_sh", "TEXT")]
@@ -146,6 +148,21 @@ PROGRESS_GREP = r"grep -aE '\[shipyard\] (configure \(|build$|install$|test$)|\[
 CTEST_RE = re.compile(r"^\s*(\d+)/(\d+) Test\s+#\d+:\s*(\S+)")  # ctest: "12/42 Test #12: name ....   Passed"
 PROGRESS_RE = re.compile(r"\[\s*(\d{1,3})%\]|\[(\d+)/(\d+)\]")  # cmake (makefiles): [ 48%]; ninja: [123/456]
 STAMP_RE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
+
+
+# shipyard's lines that start a part of a log (as the page splits it): the others belong to the part before
+SECTION_RE = re.compile(rb"^(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d )?\[shipyard\] (configure \(|build$|install$|test$)", re.M)
+
+
+def log_sections(data: bytes) -> dict:
+  """{part: [start, end]} of a log: prep from the start, then configure, build, install, test from their marker
+  to the next one (a part that did not run is not there)."""
+  marks = [(m.start(), m.group(1).decode().split(" ")[0]) for m in SECTION_RE.finditer(data)]
+  out, starts = {}, [(0, "prep"), *marks]
+  for i, (start, part) in enumerate(starts):
+    end = starts[i + 1][0] if i + 1 < len(starts) else len(data)
+    out[part] = [out[part][0], end] if part in out else [start, end]
+  return out
 
 
 def parse_progress(tail: str) -> dict | None:
@@ -1711,6 +1728,17 @@ rm -rf "$d"
                   "ORDER BY id DESC LIMIT 1", (code, machine, variant))
     return rows[0]["config_state"] if rows else None
 
+  def sections_of(self, b) -> dict | None:
+    """The parts of a finished job's log (log_sections), worked out once; None while it runs or without a log."""
+    if b["sections"]:
+      return json.loads(b["sections"])
+    f = self.logs / f"{b['id']}.log"
+    if b["state"] in ACTIVE or not f.exists():
+      return None
+    sec = log_sections(f.read_bytes())
+    self.x("UPDATE builds SET sections=? WHERE id=?", (json.dumps(sec), b["id"]))
+    return sec
+
   def tests_of(self, build_id) -> dict | None:
     """The latest test result of a build (its own test step, or a test run of it), with the id of the run."""
     rows = self.q("SELECT id, tests, kind FROM builds WHERE (id=? OR tests_of=?) AND tests IS NOT NULL ORDER BY id DESC LIMIT 1",
@@ -2457,6 +2485,7 @@ fi
       head, missing, fp, text = out.split(MARK.encode() + b"\n", 3)
       missing = missing.decode().split()
       (self.logs / f"{build_id}.log").write_bytes(text)  # (as it is: offsets stay those of the log on the machine)
+      self.x("UPDATE builds SET sections=? WHERE id=?", (json.dumps(log_sections(text)), build_id))
       fp = fp.decode("utf-8", "replace")
       words = head.decode().split()
       phase = next((w for w in words if w in ("env", "configure", "unconfigured", "build", "install", "test")), None)
@@ -2530,11 +2559,26 @@ fi
       raise ValueError(f"Build {build_id} is {b['state']}")
     self.wake.set()
 
-  def read_log(self, build_id, offset=0) -> tuple[str, int, str, int]:
+  def read_log(self, build_id, offset=0, part=None) -> tuple[str, int, str, int]:
     """(log text from byte offset, at most LOG_CHUNK bytes, the new offset, state, the size of the whole log).
-    A running build is read on its machine."""
+    A running build is read on its machine. part: only that part of a finished job's log (offsets within it)."""
     b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
     f = self.logs / f"{build_id}.log"
+    if part:
+      rng = (self.sections_of(b) or {}).get(part)
+      if not rng or not f.exists():
+        return "", 0, b["state"], 0
+      start, end = rng
+      with open(f, "rb") as fh:
+        fh.seek(start + int(offset))
+        data = fh.read(max(0, min(LOG_CHUNK, end - start - int(offset))))
+      cut = len(data)
+      while cut and (data[cut - 1] & 0xC0) == 0x80:
+        cut -= 1
+      if cut and data[cut - 1] >= 0xC0:
+        cut -= 1
+      cut = cut if cut else len(data)
+      return data[:cut].decode("utf-8", "replace"), int(offset) + cut, b["state"], end - start
     if b["state"] == "running" and b["jobdir"]:
       log_ = shlex.quote(b["jobdir"]) + "/log"
       out = self.machine(b["machine"]).sh(f'echo "$(wc -c < {log_} 2>/dev/null || echo 0)"; '
@@ -2667,7 +2711,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.diagnostics(int(bid)) or {"items": [], "running": True})
 
   def get_log(self, arg, bid):
-    text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)))
+    text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)), arg.get("part"))
     self.send_json({"text": text, "offset": offset, "state": state, "size": size})
 
   def get_cell(self, arg):
@@ -2679,7 +2723,9 @@ class Handler(BaseHandler):
                                           "wrapper", "needs", "recipe", "requires_env")}, None
     except ValueError as e:
       preview, error = None, str(e)
-    self.send_json({"cell": self.hub.cell(*key), "builds": [dict(brief(b), progress=self.hub.progress_of(b)) for b in builds],
+    self.send_json({"cell": self.hub.cell(*key),
+                    "builds": [dict(brief(b), progress=self.hub.progress_of(b), sections=list(self.hub.sections_of(b) or {}))
+                               for b in builds],
                     "preview": preview, "error": error})
 
   def get_preview(self, arg):
@@ -2996,7 +3042,7 @@ def resolve_build(y: Yard, what) -> int:
   if str(what).isdigit():
     return int(what)
   code, machine, variant = parse_spec(what)
-  b = y.last(code, machine, variant or "default") if code and machine else None
+  b = y.last(code, machine, variant or "default", kind=(*JOB_KINDS, "test")) if code and machine else None
   if not b:
     raise ValueError(f"No build of {what}")
   return b["id"]
@@ -3004,6 +3050,17 @@ def resolve_build(y: Yard, what) -> int:
 
 def cmd_log(y: Yard, args):
   bid = resolve_build(y, args.build)
+  if args.phase and args.phase != "prep" and args.build and not str(args.build).isdigit():
+    # (code@machine:variant: the part of the last job that ran it, e.g. the configure step before a Build alone)
+    b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
+    if b["state"] not in ACTIVE and args.phase not in (y.sections_of(b) or {}):
+      for o in y.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND id<? ORDER BY id DESC LIMIT 200",
+                   (b["code"], b["machine"], b["variant"], bid)):
+        if args.phase in (y.sections_of(o) or {}):
+          print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid} did not run {args.phase}: "
+                      f"that of {KIND_LABEL[o['kind'] or 'build']} {o['id']}", "queued"))
+          bid = o["id"]
+          break
   if args.follow:
     start_engine(y)
     return 0 if follow(y, [bid], args.phase) else 1
@@ -3015,7 +3072,7 @@ def cmd_log(y: Yard, args):
       break
   sys.stdout.write(PhaseFilter(args.phase)(text, final=True))
   b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
-  print(paint(f"--- build {bid}: {b['code']}@{b['machine']}:{b['variant']} {state}", state))
+  print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid}: {b['code']}@{b['machine']}:{b['variant']} {state}", state))
 
 
 def cmd_builds(y: Yard, args):

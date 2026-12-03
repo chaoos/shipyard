@@ -102,6 +102,8 @@ td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .stages button { border: 0; border-radius: 0; border-left: 1px solid var(--line); }
 .stages button:first-child { border-left: 0; }
 .queue { font-size: 12.5px; color: var(--muted); }
+.partver { display: flex; gap: 8px; align-items: center; margin: 4px 0 6px; flex-wrap: wrap; }
+.partver select { width: auto; padding: 2px 6px; font-size: 12.5px; }
 .queue .kind { color: var(--fg); font-weight: 600; }
 .reasons { color: var(--warn); font-size: 12px; }
 .pbar { height: 6px; border-radius: 3px; background: var(--run-bg); overflow: hidden; margin: 5px 0 2px; }
@@ -245,6 +247,8 @@ const ACTIVE = ['queued', 'starting', 'running'];
 let autoScroll = true;
 try { autoScroll = localStorage.getItem('shipyard.autoscroll') !== '0'; } catch { }
 document.addEventListener('change', ev => {
+  const pv = ev.target.closest && ev.target.closest('[data-partver]');
+  if (pv) { partVer[pv.dataset.partver] = +pv.value; renderDetail(); return; }
   if (ev.target.id !== 'autoscroll') return;
   autoScroll = ev.target.checked;
   try { localStorage.setItem('shipyard.autoscroll', autoScroll ? '1' : '0'); } catch { }
@@ -260,8 +264,40 @@ let logHtml = emptyLog(), logPhase = 'prep', logPending = '', logPane = null, lo
 // While a log is loading (the first read, from the machine for a running build, and a long log in chunks),
 // the log area says so, and the parts show once it caught up: logLoading = {size} or null.
 let logLoading = {size: null};
+// Each part of the log has versions of its own: a part the shown job did not run (Build alone: no configure)
+// shows the last job before it that ran it, and older versions can be chosen (partVer). otherLogs: those parts,
+// loaded from the server ({html, offset, size, busy, ansi}, by "id:part").
+let partVer = {}, otherLogs = {};
+function partSource(p) {
+  const d = cellData || {builds: []}, b = d.builds.find(x => x.id === shownBuild);
+  if (!b) return null;
+  if (partVer[p] && partVer[p] !== shownBuild && d.builds.some(x => x.id === partVer[p])) return partVer[p];
+  if (p === 'prep' || logHtml[p].trim() || (b.sections && b.sections.includes(p))) return b.id;
+  const before = d.builds.find(x => x.id < b.id && x.sections && x.sections.includes(p));
+  return before ? before.id : null;
+}
+const partVersions = p => (cellData ? cellData.builds : []).filter(x => (x.sections && x.sections.includes(p)) || (x.id === shownBuild && logHtml[p].trim()));
+async function loadOther(id, p) {
+  const k = id + ':' + p, o = otherLogs[k] = otherLogs[k] || {html: '', offset: 0, size: null, busy: false, ansi: {}};
+  if (o.busy || (o.size !== null && o.offset >= o.size)) return;
+  o.busy = true;
+  try {
+    while (o.size === null || o.offset < o.size) {
+      const r = await api(`/api/build/${id}/log?offset=${o.offset}&part=${p}`);
+      const keep = ansiState; ansiState = o.ansi;  // (its colors carry over its own lines only)
+      if (r.text) o.html += fmtLog(r.text.replace(/\n$/, '')) + '\n';
+      o.ansi = ansiState; ansiState = keep;
+      o.offset = r.offset; o.size = r.size;
+      if (!r.text) break;
+    }
+  } catch (e) { o.error = e.message; }
+  o.busy = false;
+  renderDetail();
+}
+
 function resetLog() {
   logOffset = 0; logLoading = {size: null}; logHtml = emptyLog(); logPhase = 'prep'; logPending = ''; logPane = null; logNote = ''; ansiState = {};
+  partVer = {};
   const pre = $('#logpre'); if (pre) pre.innerHTML = '';
 }
 const paneNow = () => logPane || logPhase;
@@ -512,13 +548,26 @@ function renderDetail() {
   } else if (tab === 'log') {
     const label = (p, l) => {
       const note = p === 'configure' && !logHtml.configure.trim() ? (logNote || (b && b.configured === 'skipped' ? 'skipped' : '')) : '';
-      const empty = !logHtml[p].trim() && !note;
-      return `<a class="${pane === p ? 'on' : ''}${empty ? ' empty' : ''}" data-pane="${p}" title="${p === logPhase && b && ACTIVE.includes(b.state) ? 'running now' : ''}">${l}${note ? ` <span class="meta">(${note})</span>` : ''}${p === logPhase && b && ACTIVE.includes(b.state) ? ' <span class="live">●</span>' : ''}</a>`;
+      const src = partSource(p), other = src !== null && src !== b.id;
+      const empty = !logHtml[p].trim() && !note && !other;
+      return `<a class="${pane === p ? 'on' : ''}${empty ? ' empty' : ''}" data-pane="${p}" title="${p === logPhase && b && ACTIVE.includes(b.state) ? 'running now' : other ? `from ${kindOf(d.builds.find(x => x.id === src))} ${src}` : ''}">${l}${other ? ` <span class="meta">· ${src}</span>` : note ? ` <span class="meta">(${note})</span>` : ''}${p === logPhase && b && ACTIVE.includes(b.state) ? ' <span class="live">●</span>' : ''}</a>`;
     };
+    // the part shown: this job's, or the version of another job (the last one that ran it, or the one chosen)
+    const src = partSource(pane), srcJob = d.builds.find(x => x.id === src), vers = partVersions(pane);
+    let text = logHtml[pane], from = '';
+    if (src !== null && src !== b.id) {
+      const o = otherLogs[src + ':' + pane];
+      if (!o || o.size === null || o.busy) { loadOther(src, pane); text = `<span class="pulse">Loading the ${pane} part of ${kindOf(srcJob)} ${src}…</span>`; }
+      else text = o.error ? `<span class="cellerr">${esc(o.error)}</span>` : o.html;
+      from = `${kindOf(srcJob)} ${src}, ${ago(srcJob.finished || srcJob.started)}` + (partVer[pane] ? '' : ` — ${kindOf(b)} ${b.id} did not run this part${pane === 'configure' && b.configured === 'skipped' ? ' (nothing had changed)' : ''}`);
+    }
+    const verSel = vers.length > 1 || (src !== null && src !== b.id)
+      ? `<div class="partver meta">${from ? `<span>${esc(from)}</span>` : `<span>this ${kindOf(b)}'s</span>`}
+          <select data-partver="${pane}" title="the ${pane} part of other jobs">${vers.map(x => `<option value="${x.id}" ${x.id === src ? 'selected' : ''}>${kindOf(x)} ${x.id} · ${ago(x.finished || x.started || x.queued)}${x.id === b.id ? ' (this one)' : ''}</option>`).join('')}</select></div>` : '';
     const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
       ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
-    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${failed}
-      <pre class="log" id="logpre">${logHtml[pane] || (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre>`
+    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${failed}${verSel}
+      <pre class="log" id="logpre">${text || (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre>`
       : '<p class="meta">Never built.</p>';
   }
   else if (['env', 'configure', 'build', 'install', 'test'].includes(tab)) {
@@ -635,7 +684,7 @@ async function pollLog() {
   try {
     const r = await api(`/api/build/${id}/log?offset=${logOffset}`);
     if (id === shownBuild && (r.text || (logPending && !ACTIVE.includes(r.state)))) {
-      const paneBefore = paneNow(), phaseBefore = logPhase, noteBefore = logNote;
+      const paneBefore = paneNow(), phaseBefore = logPhase, noteBefore = logNote, srcBefore = partSource(paneBefore);
       // complete lines go to the part of the phase they are in (a running log's last line waits for its end)
       const lines = (logPending + r.text).split('\n');
       logPending = ACTIVE.includes(r.state) ? lines.pop() : '';
@@ -650,7 +699,8 @@ async function pollLog() {
       }
       for (const p in added) logHtml[p] += added[p];
       if (logLoading) { /* (shown when caught up) */ }
-      else if (paneNow() !== paneBefore || logPhase !== phaseBefore || logNote !== noteBefore) renderDetail();  // (other part, labels)
+      else if (paneNow() !== paneBefore || logPhase !== phaseBefore || logNote !== noteBefore || partSource(paneNow()) !== srcBefore
+               || srcBefore !== id) renderDetail();  // (other part, labels, or a part that showed another job's version)
       else {
         const pre = $('#logpre');
         if (pre && added[paneNow()]) {  // (only new text moves it: a finished log stays where it is scrolled to)
