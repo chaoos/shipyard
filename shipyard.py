@@ -418,8 +418,8 @@ class Config:
       if not envs:
         self.targets[name] = dict(m, _machine=name, _env=None)
       for e, ec in envs.items():
-        if not re.fullmatch(r"[\w-]+", e):
-          raise ValueError(f"machines.{name}.envs: name {e!r}: use letters, digits, _ and -")
+        if not VARIANT_RE.fullmatch(e):
+          raise ValueError(f"machines.{name}.envs: name {e!r}: {VARIANT_RULE}")
         self.check_keys(ec, ENV_KEYS, f"machines.{name}.envs.{e}")
         t = {k: v for k, v in m.items() if k != "envs"}
         t["env"] = as_lines(m.get("env")) + as_lines(ec.get("env"))
@@ -932,8 +932,8 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     envs = {}
     for e, l in (f.get("envs") or {}).items():
       e = str(e).strip()
-      if not re.fullmatch(r"[\w-]+", e):
-        raise ValueError(f"{where}: environment name {e!r}: use letters, digits, _ and -")
+      if not VARIANT_RE.fullmatch(e):
+        raise ValueError(f"{where}: environment name {e!r}: {VARIANT_RULE}")
       if e in envs:
         raise ValueError(f"{where}: environment {e} twice")
       el = {}
@@ -1047,7 +1047,7 @@ VARIANT_RULE = "letters, digits, _, - and . (not first), parts separated by /"
 
 
 def ref_name(target: str, variant: str) -> str:
-  return variant_dir(variant) + (f"%{env_of(target)}" if env_of(target) else "")
+  return variant_dir(variant) + (f"%{variant_dir(env_of(target))}" if env_of(target) else "")
 
 
 def base_of(target: str) -> str:
@@ -1062,14 +1062,14 @@ def env_of(target: str) -> str | None:
 
 def variant_dir(v: str) -> str:
   """The variant in names of directories and refs on the machines: / becomes + (feature/x: feature+x,
-  so that variants a and a/b do not nest, nor their refs)."""
+  so that variants a and a/b do not nest, nor their refs). The same for environments (gnu/12: envs/gnu+12)."""
   return v.replace("/", "+")
 
 
 def parse_spec(spec: str) -> tuple:
   """code@machine:variant (or code:variant@machine), each part may be left out (any); machine: also machine%env."""
-  m = re.fullmatch(r"([\w.-]*)(?:@([\w.%-]*))?(?::([\w./-]*))?", spec.strip()) or \
-      re.fullmatch(r"([\w.-]*)(?::(?P<v>[\w./-]*))?(?:@(?P<m>[\w.%-]*))?", spec.strip())
+  m = re.fullmatch(r"([\w.-]*)(?:@([\w.%/-]*))?(?::([\w./-]*))?", spec.strip()) or \
+      re.fullmatch(r"([\w.-]*)(?::(?P<v>[\w./-]*))?(?:@(?P<m>[\w.%/-]*))?", spec.strip())
   if not m:
     raise ValueError(f"Not code@machine:variant: {spec!r}")
   if "v" in m.re.groupindex:
@@ -1550,7 +1550,7 @@ class Yard:
     code is not built there at all (its repository goes too, and its directories in every environment)."""
     cfg, m = self.config(), self.machine(name)
     root = self.root(m)
-    keep = {(env_of(t) or "", c, variant_dir(v)) for c in cfg.codes for v in cfg.variants(c)
+    keep = {(variant_dir(env_of(t) or ""), c, variant_dir(v)) for c in cfg.codes for v in cfg.variants(c)
             for t in cfg.machines_of(c, v) if base_of(t) == name}
     codes = {c for _, c, _ in keep}
     out = m.sh(f"""cd {shlex.quote(root)} 2>/dev/null || exit 0
@@ -1564,7 +1564,7 @@ true""", timeout=60).decode("utf-8", "replace")
       if what == "dir":
         parts = rest.split("/")
         e, (_, c, d) = (parts[1], parts[2:5]) if parts[0] == "envs" and len(parts) == 5 else ("", (parts + ["", ""])[:3])
-        if name_ok(c) and dir_ok(d) and (e == "" or name_ok(e)) and (e, c, d) not in keep:
+        if name_ok(c) and dir_ok(d) and (e == "" or dir_ok(e)) and (e, c, d) not in keep:
           found.setdefault(("", c, None) if c not in codes else (e, c, d), []).append(rest)
       elif what == "repo":
         c = rest[len("repos/"):-len(".git")]
@@ -1575,7 +1575,7 @@ true""", timeout=60).decode("utf-8", "replace")
         c, (d, _, e) = repo[len("repos/"):-len(".git")], ref[len("refs/shipyard/"):].partition("%")
         if name_ok(c) and dir_ok(d) and c in codes and (e, c, d) not in keep:
           found.setdefault((e, c, d), [])
-    items = [{"code": c, "dir": d, "env": e or None, "variant": d.replace("+", "/") if d else None, "whole": d is None,
+    items = [{"code": c, "dir": d, "env": e.replace("+", "/") or None, "variant": d.replace("+", "/") if d else None, "whole": d is None,
               "paths": sorted(ps)}
              for (e, c, d), ps in sorted(found.items(), key=lambda kv: (kv[0][1], kv[0][0], kv[0][2] or ""))]
     paths = [p for i in items for p in i["paths"]]
@@ -1621,7 +1621,7 @@ true""", timeout=60).decode("utf-8", "replace")
         lines.append(f"rm -rf src/{c} build/{c} install/{c} repos/{c}.git envs/*/src/{c} envs/*/build/{c} envs/*/install/{c}")
       else:
         d, e = shlex.quote(i["dir"]), i["env"]
-        p, ref = (f"envs/{shlex.quote(e)}/", f"{d}%{shlex.quote(e)}") if e else ("", d)
+        p, ref = (f"envs/{shlex.quote(variant_dir(e))}/", f"{d}%{shlex.quote(variant_dir(e))}") if e else ("", d)
         lines += [f"[ -d repos/{c}.git ] && git --git-dir=repos/{c}.git worktree remove --force {p}src/{c}/{d} 2>/dev/null",
                   f"rm -rf {p}src/{c}/{d} {p}build/{c}/{d} {p}install/{c}/{d}",
                   f"[ -d repos/{c}.git ] && {{ git --git-dir=repos/{c}.git update-ref -d refs/shipyard/{ref} 2>/dev/null; "
@@ -1868,7 +1868,7 @@ rm -rf "$d"
     cfg.check_cell(code, machine, variant)
     mc = cfg.targets[machine]
     root = root or self.root(self.machine(machine), resolve=False) or self.machine(machine).root_expr
-    top = f"{root}/envs/{env_of(machine)}" if env_of(machine) else root  # (each environment: directories of its own)
+    top = f"{root}/envs/{variant_dir(env_of(machine))}" if env_of(machine) else root  # (each environment: directories of its own)
 
     def paths(c, v):
       d = variant_dir(v)
@@ -2694,7 +2694,7 @@ echo $? > "$d/test_exit"
     q = shlex.quote
     src, build_dir, prefix = q(v["src"]), q(v["build"]), q(v["prefix"])
     install = bool(r["install_sh"]) if install is None else install
-    what = f"{v['code']}@{v['machine']}:{v['variant']}"
+    what = f"{v['code']}@{v['machine']}{'%' + v['env'] if v.get('env') else ''}:{v['variant']}"
     desc = (f", {snap['sha'][:10]}{on_branch(snap)}" + (" (with uncommitted changes)" if snap["dirty"] else "")) if snap else ""
     marker = f"{build_dir}/{CONFIGURED}"
     cmd = [f"""d=$(pwd)

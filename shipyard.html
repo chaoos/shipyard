@@ -1246,7 +1246,7 @@ function fromHash() {
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
   } else {
     view = 'builds';
-    const m = h.match(/^([\w.-]+)@([\w.%-]+)(?::([\w.\/-]+))?$/);
+    const m = h.match(/^([\w.-]+)@([\w.%\/-]+)(?::([\w.\/-]+))?$/);
     if (m) { sel = {code: m[1], machine: m[2], variant: m[3] || 'default'}; shownBuild = null; resetLog(); cellData = null; }
   }
   $('#v-builds').hidden = view !== 'builds';
@@ -1377,7 +1377,7 @@ const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div clas
   <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
 // over its builds so far (stale: they were built without it, in other directories).
-const envBlock = (n, l, adopt) => `<div class="sub" data-layer="envs"><div class="row"><b>environment</b><input type="text" data-key data-orig="${esc(n)}" value="${esc(n)}" style="width:160px" placeholder="gnu" title="letters, digits, _ and -">
+const envBlock = (n, l, adopt) => `<div class="sub" data-layer="envs"><div class="row"><b>environment</b><input type="text" data-key data-orig="${esc(n)}" value="${esc(n)}" style="width:160px" placeholder="gnu" title="letters, digits, _, -, . and / (e.g. gnu/12)">
   ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
