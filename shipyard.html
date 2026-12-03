@@ -206,6 +206,10 @@ textarea.raw { min-height: 420px; }
 input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
 .checks { display: flex; gap: 4px 14px; flex-wrap: wrap; padding-top: 5px; }
 .checks label { padding: 0; display: inline-flex; gap: 5px; align-items: center; }
+.checks .envs { display: inline-flex; gap: 4px 10px; padding-left: 4px; border-left: 2px solid var(--line); margin-right: 6px; }
+.checks .envs label { color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+#matrix th.mgroup { text-align: center; border-bottom: 1px solid var(--line); }
+#matrix th.envh { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 600; font-size: 12.5px; }
 .sub { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
 .sub .row b { font-size: 13px; }
 .sub > .row select, .sub > .row input { width: auto; flex: 0 1 220px; }
@@ -443,9 +447,14 @@ function renderMatrix() {
   const s = state;
   $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
   $('#banner').innerHTML = s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '';
-  const ms = s.machines;
-  let h = `<tr><th>code</th>${ms.map(m => `<th title="${esc(m.description)}">${esc(m.name)}<br><span class="host">${esc(m.host || 'this machine')}</span>
-    ${Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="machines.${esc(m.name)}.vars.${esc(k)}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('')}</th>`).join('')}</tr>`;
+  const ms = s.machines;  // (targets: a machine, or each environment of one, M%E)
+  const facts = m => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(m.name)}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
+  const groups = [];
+  for (const m of ms) { const g = groups[groups.length - 1]; if (g && g.machine === m.machine) g.ts.push(m); else groups.push({machine: m.machine || m.name, ts: [m]}); }
+  const anyEnv = ms.some(m => m.env);
+  let h = `<tr><th ${anyEnv ? 'rowspan="2"' : ''}>code</th>${groups.map(g => { const m = g.ts[0], envs = !!m.env;
+    return `<th title="${esc(m.description)}" ${envs ? `colspan="${g.ts.length}" class="mgroup"` : anyEnv ? 'rowspan="2"' : ''}>${esc(g.machine)}<br><span class="host">${esc(m.host || 'this machine')}</span>${envs ? '' : facts(m)}</th>`; }).join('')}</tr>`
+    + (anyEnv ? `<tr>${ms.filter(m => m.env).map(m => `<th class="envh" title="${esc(m.env_description || 'environment ' + m.env + ' of ' + m.machine)}">%${esc(m.env)}${facts(m)}</th>`).join('')}</tr>` : '');
   for (const row of s.rows) {
     const any = Object.values(row.cells)[0];
     const loc = any ? any.local : null;
@@ -964,18 +973,19 @@ $('#build-stale').onclick = async () => {
 
 function setHash() {
   if (view !== 'builds') return;
-  const h = sel ? `#${sel.code}@${sel.machine}${sel.variant !== 'default' ? ':' + sel.variant : ''}` : ' ';
+  const h = sel ? `#${sel.code}@${sel.machine.replace('%', '%25')}${sel.variant !== 'default' ? ':' + sel.variant : ''}` : ' ';
   history.replaceState(null, '', h === ' ' ? location.pathname : h);
 }
 function fromHash() {
-  const h = decodeURIComponent(location.hash.slice(1));
+  let h = location.hash.slice(1);
+  try { h = decodeURIComponent(h); } catch (e) { /* (a bare % of M%E typed in) */ }
   const c = h.match(/^\/config(?:\/(machines|codes)(?:\/([\w-]+))?)?$/);
   if (c) {
     view = 'config';
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
   } else {
     view = 'builds';
-    const m = h.match(/^([\w.-]+)@([\w.-]+)(?::([\w.\/-]+))?$/);
+    const m = h.match(/^([\w.-]+)@([\w.%-]+)(?::([\w.\/-]+))?$/);
     if (m) { sel = {code: m[1], machine: m[2], variant: m[3] || 'default'}; shownBuild = null; resetLog(); cellData = null; }
   }
   $('#v-builds').hidden = view !== 'builds';
@@ -1014,8 +1024,18 @@ function renderCfgList() {
             : `<div class="help">Make <code>${esc(d.dir)}</code> a git repository (<code>git init</code>) to commit every change.</div>`}`;
 }
 
+// The environments of a machine (its form's), and what is built on: a machine, or each of its environments (M%E).
+const envsOf = m => Object.keys(((cfgData.machines[m] || {}).form || {}).envs || {});
+const targetsOf = m => envsOf(m).length ? envsOf(m).map(e => `${m}%${e}`) : [m];
+const allEnvs = () => [...new Set(Object.keys(cfgData.machines).flatMap(envsOf))];
+// machines (all its environments) and single environments of them (M%E)
 const machineChecks = (key, chosen) => `<div class="checks" data-f="${key}" data-multi>${Object.keys(cfgData.machines).map(m =>
-  `<label><input type="checkbox" value="${esc(m)}" ${(chosen || []).includes(m) ? 'checked' : ''}>${esc(m)}</label>`).join('')}</div>`;
+  `<label><input type="checkbox" value="${esc(m)}" ${(chosen || []).includes(m) ? 'checked' : ''}>${esc(m)}</label>`
+  + (envsOf(m).length ? `<span class="envs" title="only this environment of ${esc(m)}">${envsOf(m).map(e => `<label><input type="checkbox" value="${esc(m + '%' + e)}" ${(chosen || []).includes(m + '%' + e) ? 'checked' : ''}>%${esc(e)}</label>`).join('')}</span>` : '')).join('')}</div>`;
+// the environments a code (variant) is built in, on the machines that have them; none checked: all
+const envChecks = (chosen, inherit) => allEnvs().length ? fld('environments', 'envs', '', {html: `<div class="checks" data-f="envs" data-multi>${allEnvs().map(e =>
+  `<label><input type="checkbox" value="${esc(e)}" ${(chosen || []).includes(e) ? 'checked' : ''}>${esc(e)}</label>`).join('')}</div>`,
+  hint: `on machines with environments, built in these; none checked: ${inherit ? 'as for the code' : 'in all of them'}`}) : '';
 
 function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
@@ -1073,7 +1093,8 @@ function layerFieldsAll(l, inherit) {
           hint: 'environment variables the environment must set: a build stops before configuring if one is not set' + (inherit ? '; added to those of the code' : '')});
 }
 
-const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>on</b><select data-key>${Object.keys(cfgData.machines).map(x =>
+const onChoices = () => Object.keys(cfgData.machines).flatMap(m => envsOf(m).length ? [m, ...targetsOf(m)] : [m]);
+const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>on</b><select data-key>${[...new Set([...onChoices(), m])].map(x =>
   `<option ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${layerFields(l, true)}</div></div>`;
 // What is built: a branch, tag or commit of the local clone, or (checkbox, instead) its current state.
@@ -1092,19 +1113,33 @@ function syncSource(fields) {
 }
 const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key data-orig="${esc(v)}" value="${esc(v)}" style="width:180px" placeholder="debug" title="letters, digits, _, -, . and / (e.g. feature/x)">
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
-  <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
+  <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
+// An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
+// over its builds so far (stale: they were built without it, in other directories).
+const envBlock = (n, l, adopt) => `<div class="sub" data-layer="envs"><div class="row"><b>environment</b><input type="text" data-key data-orig="${esc(n)}" value="${esc(n)}" style="width:160px" placeholder="gnu" title="letters, digits, _ and -">
+  ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
+  <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
+  <div class="fields">${fld('description', 'description', l.description || '')}
+    ${fld('env', 'env', l.env || '', {area: true, ph: 'module load PrgEnv-gnu', hint: "shell lines, after the machine's"})}
+    ${fld('wrapper', 'wrapper', l.wrapper || '', {mono: true, ph: "empty: the machine's", hint: "instead of the machine's wrapper"})}
+    ${fld('jobs', 'jobs', l.jobs || '', {mono: true, ph: "empty: the machine's"})}
+    ${fld('vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: "name = value, one per line: with the machine's (these win); codes can choose by them (By machine property)"})}</div></div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
 // default: for the others). The machines' vars from their forms (name = value lines), for suggestions.
-function machineVars(m) {
+function machineVars(t) {  // (a target M%E: the machine's vars, and the environment's)
+  const [m, e] = t.split('%'), f = (cfgData.machines[m] || {}).form || {};
+  return {...varsOf(f.vars), ...(e ? varsOf(((f.envs || {})[e] || {}).vars) : {})};
+}
+function varsOf(text) {
   const out = {};
-  for (const line of ((cfgData.machines[m] || {}).form || {}).vars?.split('\n') || []) {
+  for (const line of (text || '').split('\n')) {
     const mm = line.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.*?)\s*$/);
     if (mm) out[mm[1]] = mm[2].replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
   }
   return out;
 }
-function byMatches(v, val) {  // the machines a by table is for
-  const ms = Object.keys(cfgData.machines);
+function byMatches(v, val) {  // the machines (environments) a by table is for
+  const ms = Object.keys(cfgData.machines).flatMap(targetsOf);
   if (val === 'default') {
     const own = new Set([...document.querySelectorAll('#cfg-by .sub')].filter(b => b.querySelector('[data-key]').value.trim() === v)
       .map(b => b.querySelector('[data-key2]').value.trim()));
@@ -1118,7 +1153,7 @@ function byMatchText(v, val) {
   return ms.length ? `for ${ms.map(esc).join(', ')}` : `<span class="cellerr">no machine has ${esc(v)} = ${esc(val)}</span>`;
 }
 function byDatalists() {
-  const vars = {}, ms = Object.keys(cfgData.machines);
+  const vars = {}, ms = Object.keys(cfgData.machines).flatMap(targetsOf);
   for (const m of ms) for (const [k, v] of Object.entries(machineVars(m))) (vars[k] = vars[k] || new Set()).add(v);
   return `<datalist id="dl-mvars">${Object.keys(vars).map(k => `<option value="${esc(k)}">`).join('')}</datalist>
     <datalist id="dl-mvals">${[...new Set(Object.values(vars).flatMap(x => [...x]))].map(v => `<option value="${esc(v)}">`).join('')}<option value="default"></datalist>`;
@@ -1144,7 +1179,7 @@ function renderCfgEditor() {
   const key = `${kind}/${name}/${cfgTab}`;
   if (cfgShown === key) return;  // (keeps what is being typed)
   cfgShown = key; cfgDirty = false; cfgOut = '';
-  const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: ''}
+  const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
     : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
   const file = e ? (e.alone ? `<div class="meta">file <code>${esc(e.file)}</code></div>`
     : `<div class="meta">defined in <code>${esc(e.file)}</code> with others: saving moves it into <code>${esc(cfgData.dir)}/${kind}/${esc(name)}.toml</code> (the rest of that file stays as it is)</div>`)
@@ -1166,24 +1201,28 @@ function renderCfgEditor() {
       ${fld('jobs', 'jobs', f.jobs, {mono: true, ph: '$(nproc)', hint: '{jobs}: parallel compile jobs'})}
       ${fld('max_builds', 'max_builds', f.max_builds, {mono: true, ph: '1', hint: 'builds at the same time on this machine'})}
       ${fld('vars', 'vars', f.vars, {area: true, ph: 'gpu_arch = sm_90', hint: 'name = value, one per line: {name} in env, build and wrapper (a code can override them)'})}
-    </div>`;
+    </div>
+    <div class="subhead">Environments <span class="help">compilers, modules …: the codes are built in each (code@${esc(name || 'machine')}%gnu), against what they need built in the same one; the settings above are common to all</span>
+      <button class="small" data-cfg-add="envs">+ Add</button></div>
+    <div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${Object.entries(f.envs || {}).map(([n, l]) => envBlock(n, l)).join('')}</div>`;
   } else {
     body = `<div class="fields">
       ${fld('name', 'name', name || '', {mono: true, ph: 'quda'})}
       ${fld('description', 'description', f.description)}
       ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone the code comes from'})}
       ${sourceFields(f, false)}
-      ${fld('machines', 'machines', '', {html: machineChecks('machines', f.machines), hint: 'where it is built; none checked: everywhere'})}
+      ${fld('machines', 'machines', '', {html: machineChecks('machines', f.machines), hint: 'where it is built (a machine: in each of its environments; M%E: in that one only); none checked: everywhere'})}
+      ${envChecks(f.envs, false)}
       ${layerFields(f, false)}
     </div>
-    <p class="help">Placeholders: <code>{src}</code> <code>{build}</code> <code>{prefix}</code> <code>{jobs}</code> <code>{root}</code> <code>{machine}</code> <code>{code}</code> <code>{variant}</code>,
+    <p class="help">Placeholders: <code>{src}</code> <code>{build}</code> <code>{prefix}</code> <code>{jobs}</code> <code>{root}</code> <code>{machine}</code> <code>{env}</code> (its environment, if the machine has them) <code>{code}</code> <code>{variant}</code>,
       every var (of the machine and the code), and <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of the codes it needs. <code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set, e.g. <code>{kokkos_arch|-DKokkos_ARCH_*=ON}</code>). <code>\${VAR}</code> stays a shell variable.</p>
     <div class="subhead">By machine property <span class="help">settings for the machines whose var has a value, e.g. gpu = nvidia (set the vars on the machines; default: the other machines)</span>
       <button class="small" data-cfg-add="by">+ Add</button></div>
     ${byDatalists()}
     <div id="cfg-by">${Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => byBlock(v, val, l))).join('')}</div>
     <div class="subhead">On a machine <span class="help">settings for one machine only (after those by property)</span>
-      <select id="cfg-add-on">${Object.keys(cfgData.machines).map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button></div>
+      <select id="cfg-add-on">${onChoices().map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button></div>
     <div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>
     <div class="subhead">Variants <span class="help">other builds of the same code (e.g. debug), as rows of their own</span><button class="small" data-cfg-add="variants">+ Add</button></div>
     <div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>`;
@@ -1246,6 +1285,18 @@ function gatherLayer(root) {
 function gatherForm() {
   const ed = $('#cfg-editor .editor');
   const f = gatherLayer(ed);
+  if (cfgSel.kind === 'machines') {
+    f.envs = {};
+    for (const b of ed.querySelectorAll('.sub[data-layer=envs]')) {
+      const k = b.querySelector('[data-key]').value.trim(), orig = b.querySelector('[data-key]').dataset.orig;
+      if (!k) throw new Error('Every environment needs a name');
+      if (f.envs[k]) throw new Error(`environment ${k} twice`);
+      f.envs[k] = gatherLayer(b);
+      if (orig && orig !== k) (f.renames = f.renames || {})[orig] = k;  // (renamed: its builds go along)
+      const ad = b.querySelector('[data-adopt]');
+      if (ad && ad.checked) (f.renames = f.renames || {})[''] = k;  // (the builds so far: into this one)
+    }
+  }
   if (cfgSel.kind === 'codes') {
     f.on = {}; f.variants = {}; f.by = {};
     for (const b of ed.querySelectorAll('.sub[data-layer=by]')) {
@@ -1294,7 +1345,7 @@ async function cfgAction(what) {
       const total = r.items.reduce((a, i) => a + i.kb, 0);
       cfgShowOut(`<p class="help">On ${esc(name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
         <table class="orphans">${r.items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
-          <td><b>${esc(i.code)}</b>${i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant)}
+          <td><b>${esc(i.code)}</b>${i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
             <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
           <td class="num">${fmtMem(i.kb)}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${ago(i.last.finished)}` : ''}</td></tr>`).join('')}
           <tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td></td></tr></table>
@@ -1303,15 +1354,15 @@ async function cfgAction(what) {
     } else if (what === 'prune') {
       const items = [...document.querySelectorAll('[data-orphan]')].filter(c => c.checked).map(c => cfgOrphans[+c.dataset.orphan]);
       if (!items.length) return;
-      if (!confirm(`Remove on ${name}: ${items.map(i => i.whole ? i.code + ' (the whole code)' : i.code + ':' + i.variant).join(', ')}?`)) return;
+      if (!confirm(`Remove on ${name}: ${items.map(i => i.whole ? i.code + ' (the whole code)' : i.code + ':' + i.variant + (i.env ? ' in ' + i.env : '')).join(', ')}?`)) return;
       const b = document.querySelector('[data-cfg=prune]'); pulse(b, true);
-      const r = await api(`/api/machine/${encodeURIComponent(name)}/prune`, {items: items.map(i => ({code: i.code, dir: i.dir}))});
+      const r = await api(`/api/machine/${encodeURIComponent(name)}/prune`, {items: items.map(i => ({code: i.code, dir: i.dir, env: i.env}))});
       toast(`Removed ${r.removed.length} on ${name}`);
       return cfgAction('orphans');
     } else if (what === 'test') {
       cfgShowOut('<p class="meta">Testing…</p>');
       const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
-      cfgShowOut(`<p class="help">ssh, the root, git and the environment (with the machine's env and wrapper):</p><pre>${esc(r.output)}</pre>`);
+      cfgShowOut(`<p class="help">ssh, the root, git and the environment (with the machine's env and wrapper; each of its environments):</p><pre>${esc(r.output)}</pre>`);
     }
   } catch (e) { cfgShowOut(`<div class="err-inline">${esc(e.message)}</div>`); }
 }
@@ -1339,7 +1390,10 @@ document.addEventListener('click', ev => {
       const last = [...document.querySelectorAll('#cfg-by .sub [data-key]')].pop();
       $('#cfg-by').insertAdjacentHTML('beforeend', byBlock(last ? last.value : '', '', EMPTY_LAYER));
     } else if (add.dataset.cfgAdd === 'on') $('#cfg-on').insertAdjacentHTML('beforeend', onBlock($('#cfg-add-on').value, EMPTY_LAYER));
-    else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
+    else if (add.dataset.cfgAdd === 'envs') {
+      const box = $('#cfg-envs'), adopt = box.dataset.had === '0' && !box.querySelector('[data-adopt]');
+      box.insertAdjacentHTML('beforeend', envBlock('', {}, adopt));
+    } else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
     validateCfg();
     return;
   }

@@ -349,11 +349,15 @@ def missing_of(fingerprint: str | None) -> list[str]:
 
 # --- Configuration ----------------------------------------------------------------------------------
 
-MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description"}
+MACHINE_KEYS = {"host", "root", "env", "vars", "wrapper", "max_builds", "jobs", "description", "envs"}
+# [machines.M.envs.E]: an environment of the machine (compilers, modules ...): the target M%E builds in it, with
+# the machine's env lines and then its own, the vars of both (its own win), its own wrapper and jobs if it has them
+ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description"}
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
               "requires_env", "build_type"}
-CODE_KEYS = LAYER_KEYS | {"path", "branch", "current", "untracked", "machines", "variants", "on", "by", "description"}
-VARIANT_KEYS = LAYER_KEYS | {"machines", "branch", "current"}
+CODE_KEYS = LAYER_KEYS | {"path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description"}
+VARIANT_KEYS = LAYER_KEYS | {"machines", "envs", "branch", "current"}
+ON_KEYS = LAYER_KEYS | {"envs"}
 BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR has no table of its own
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
@@ -366,6 +370,9 @@ TYPES = {  # key: (check, what it should be)
   "jobs": (lambda v: isinstance(v, (int, str)) and not isinstance(v, bool), "a number or a shell expression"),
   "max_builds": (lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1, "a number (1 or more)"),
   "machines": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of machine names"),
+  "envs": (lambda v: isinstance(v, dict) and all(isinstance(x, dict) for x in v.values())
+           or isinstance(v, list) and all(isinstance(x, str) for x in v),
+           "tables [machines.M.envs.ENV] (in a machine), or a list of environment names (in a code)"),
   "untracked": (lambda v: isinstance(v, bool), "true or false"),
   "current": (lambda v: isinstance(v, bool), "true or false"),
   "requires_env": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z_]\w*", x) for x in v),
@@ -399,8 +406,25 @@ class Config:
     for kind in ("machines", "codes"):
       for f in self.glob(self.dir / kind / "*.toml"):
         self.load(f)
+    self.targets: dict[str, dict] = {}  # what is built on: a machine, or each environment of one (M%E), merged
     for name, m in self.machines.items():
       self.check_keys(m, MACHINE_KEYS, f"machines.{name}")
+      if isinstance(m.get("envs"), list):
+        raise ValueError(f"machines.{name}.envs: tables [machines.{name}.envs.ENV] (env, vars, wrapper, jobs)")
+      envs = m.get("envs") or {}
+      if not envs:
+        self.targets[name] = dict(m, _machine=name, _env=None)
+      for e, ec in envs.items():
+        if not re.fullmatch(r"[\w-]+", e):
+          raise ValueError(f"machines.{name}.envs: name {e!r}: use letters, digits, _ and -")
+        self.check_keys(ec, ENV_KEYS, f"machines.{name}.envs.{e}")
+        t = {k: v for k, v in m.items() if k != "envs"}
+        t["env"] = as_lines(m.get("env")) + as_lines(ec.get("env"))
+        t["vars"] = {**m.get("vars", {}), **ec.get("vars", {})}
+        t.update({k: ec[k] for k in ("wrapper", "jobs") if k in ec})
+        self.targets[f"{name}%{e}"] = dict(t, _machine=name, _env=e, _env_description=ec.get("description", ""))
+    env_names = {t["_env"] for t in self.targets.values() if t["_env"]}
+    known = lambda m: m in self.machines or m in self.targets  # noqa: E731
     for name, c in self.codes.items():
       self.check_keys(c, CODE_KEYS, f"codes.{name}")
       if not c.get("path"):
@@ -409,9 +433,16 @@ class Config:
         if layer.get("branch") and layer.get("current"):
           raise ValueError(f"{where}: branch or current = true (the current state of the clone), not both")
       for m, layer in c.get("on", {}).items():
-        if m not in self.machines:
-          raise ValueError(f"codes.{name}.on.{m}: no machine {m!r}")
-        self.check_keys(layer, LAYER_KEYS, f"codes.{name}.on.{m}")
+        if not known(m):
+          raise ValueError(f"codes.{name}.on.{m}: no machine {m!r} (nor environment of one: MACHINE%ENV)")
+        self.check_keys(layer, ON_KEYS, f"codes.{name}.on.{m}")
+      for where, layer in [(f"codes.{name}", c), *[(f"codes.{name}.on.{m}", l) for m, l in c.get("on", {}).items()],
+                           *[(f"codes.{name}.variants.{v}", l) for v, l in c.get("variants", {}).items()]]:
+        if isinstance(layer.get("envs"), dict):
+          raise ValueError(f"{where}.envs: a list of names of environments of the machines")
+        for e in layer.get("envs", []):
+          if e not in env_names:
+            raise ValueError(f"{where}.envs: no machine has an environment {e!r} (there are: {', '.join(sorted(env_names)) or 'none'})")
       for var, tables in c.get("by", {}).items():
         if not re.fullmatch(r"[A-Za-z_]\w*", var):
           raise ValueError(f"codes.{name}.by.{var}: chooses by a var of the machines, a name (letters, digits, _)")
@@ -422,10 +453,10 @@ class Config:
           raise ValueError(f"codes.{name}.variants: name {v!r}: use {VARIANT_RULE}")
         self.check_keys(layer, VARIANT_KEYS, f"codes.{name}.variants.{v}")
         for m in layer.get("machines", []):
-          if m not in self.machines:
+          if not known(m):
             raise ValueError(f"codes.{name}.variants.{v}.machines: no machine {m!r}")
       for m in c.get("machines", []):
-        if m not in self.machines:
+        if not known(m):
           raise ValueError(f"codes.{name}.machines: no machine {m!r}")
     for name, c in self.codes.items():
       for layer in [c, *c.get("on", {}).values(), *c.get("variants", {}).values(),
@@ -509,15 +540,39 @@ class Config:
     return ["default", *[v for v in self.codes[code].get("variants", {}) if v != "default"]]
 
   def machines_of(self, code, variant="default") -> list[str]:
+    """The targets it is built on: machines, or environments of machines (M%E). A machine in machines = [...]: each
+    of its environments, as far as envs = [...] (of the variant, the code on M%E or M, or the code) allows; M%E: that one."""
     c = self.codes[code]
     ms = c.get("variants", {}).get(variant, {}).get("machines") or c.get("machines") or list(self.machines)
-    return [m for m in self.machines if m in ms]
+    out = []
+    for t, tc in self.targets.items():
+      if t in ms:
+        out.append(t)
+      elif tc["_machine"] in ms:
+        if tc["_env"] is not None:
+          on = c.get("on", {})
+          for layer in (c.get("variants", {}).get(variant, {}), on.get(t, {}), on.get(tc["_machine"], {}), c):
+            if "envs" in layer:
+              if tc["_env"] in layer["envs"]:
+                out.append(t)
+              break
+          else:
+            out.append(t)
+        else:
+          out.append(t)
+    return out
+
+  def target_names(self, machine) -> list[str]:
+    """The targets of a machine: itself, or its environments."""
+    return [t for t, tc in self.targets.items() if tc["_machine"] == machine]
 
   def check_cell(self, code, machine, variant):
     if code not in self.codes:
       raise ValueError(f"No code {code!r} (codes: {', '.join(self.codes) or 'none'})")
-    if machine not in self.machines:
-      raise ValueError(f"No machine {machine!r} (machines: {', '.join(self.machines) or 'none'})")
+    if machine not in self.targets:
+      if machine in self.machines:
+        raise ValueError(f"{machine} builds in its environments: {', '.join(self.target_names(machine))}")
+      raise ValueError(f"No machine {machine!r} (machines: {', '.join(self.targets) or 'none'})")
     if variant not in self.variants(code):
       raise ValueError(f"{code} has no variant {variant!r} (variants: {', '.join(self.variants(code))})")
     if machine not in self.machines_of(code, variant):
@@ -527,7 +582,7 @@ class Config:
     """[(var, the machine's value, table key, layer)] of codes.C.by: for each var it chooses by, the
     table of the machine's value of that var (or the default table)."""
     c, out = self.codes[code], []
-    mvars = self.machines[machine].get("vars", {})
+    mvars = self.targets[machine].get("vars", {})
     for var, tables in c.get("by", {}).items():
       if var not in mvars:
         if BY_DEFAULT in tables:
@@ -551,17 +606,20 @@ class Config:
     c = self.codes[code]
     names = ["code"] + [f"by {var}={val if val is not None else '(none)'}" + (" (default)" if key == BY_DEFAULT else "")
                         for var, val, key, _ in self.by_layers(code, machine)]
-    if machine in c.get("on", {}):
-      names.append(f"on {machine}")
+    for m in dict.fromkeys((base_of(machine), machine)):
+      if m in c.get("on", {}):
+        names.append(f"on {m}")
     if variant != "default":
       names.append(f"variant {variant}")
     return names
 
   def layers(self, code, machine, variant) -> list[dict]:
     """The settings of a build, least specific first: code, the tables of codes.C.by its machine's vars
-    choose, code on the machine, variant."""
+    choose, code on the machine, code in the environment (M%E), variant."""
     c = self.codes[code]
-    return [c, *[layer for *_, layer in self.by_layers(code, machine)], c.get("on", {}).get(machine, {}),
+    on = c.get("on", {})
+    return [c, *[layer for *_, layer in self.by_layers(code, machine)], on.get(base_of(machine), {}),
+            on.get(machine, {}) if machine != base_of(machine) else {},
             c.get("variants", {}).get(variant, {}) if variant != "default" else {}]
 
   def needs(self, code, machine, variant) -> dict:
@@ -605,19 +663,20 @@ ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", 
 def toml_table(path: list[str], data: dict) -> str:
   """[path] with its keys, then its tables ([path.vars], [path.on.M], [path.variants.V], ...)."""
   head = "[" + ".".join(toml_key(p) for p in path) + "]"
-  short = lambda k, v: k not in ("on", "variants", "by") and len(toml_value(v)) <= 90  # noqa: E731
+  short = lambda k, v: k not in ("on", "variants", "by", "envs") and len(toml_value(v)) <= 90  # noqa: E731
   plain = {k: v for k, v in data.items() if not isinstance(v, dict) or k == "needs" or short(k, v)}
   tables = {k: v for k, v in data.items() if k not in plain}
   lines = [f"{toml_key(k)} = {toml_value(plain[k], multiline=True)}"
            for k in sorted(plain, key=lambda k: (ORDER.index(k) if k in ORDER else len(ORDER), k))]
   # ([a.b.c] makes [a.b] too; a by table is written even if empty: it matches)
-  out = "\n".join([head] + lines) + "\n" if lines or len(path) == 2 or (len(path) == 5 and path[2] == "by") else ""
+  out = ("\n".join([head] + lines) + "\n" if lines or len(path) == 2 or (len(path) == 5 and path[2] == "by")
+         or (len(path) == 4 and path[2] == "envs") else "")  # (an environment is there even if it adds nothing)
   for k, v in tables.items():
     if k == "by":
       for var, t in v.items():
         for val, layer in t.items():
           out += ("\n" if out else "") + toml_table(path + ["by", var, val], layer)
-    elif k in ("on", "variants"):
+    elif k in ("on", "variants", "envs"):
       for sub, layer in v.items():
         out += ("\n" if out else "") + toml_table(path + [k, sub], layer)
     elif v:
@@ -793,13 +852,18 @@ def to_form(kind: str, d: dict) -> dict:
   if kind == "machines":
     return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
             "env": "\n".join(as_lines(d.get("env"))), "wrapper": d.get("wrapper", ""),
-            "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {}))}
+            "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {})),
+            "envs": {e: {"description": l.get("description", ""), "env": "\n".join(as_lines(l.get("env"))),
+                         "wrapper": l.get("wrapper", ""), "jobs": str(l.get("jobs", "")), "vars": vars_text(l.get("vars", {}))}
+                     for e, l in (d.get("envs") or {}).items()}}
   out = layer(d)
   out.update(path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
              current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
+             envs=list(d["envs"]) if "envs" in d else None,
              on={m: layer(l) for m, l in d.get("on", {}).items()},
              by={var: {val: layer(l) for val, l in t.items()} for var, t in d.get("by", {}).items()},
-             variants={v: dict(layer(l), machines=list(l.get("machines", [])), branch=l.get("branch", ""),
+             variants={v: dict(layer(l), machines=list(l.get("machines", [])), envs=list(l["envs"]) if "envs" in l else None,
+                           branch=l.get("branch", ""),
                            current=bool(l.get("current")))
                        for v, l in d.get("variants", {}).items()})
   return out
@@ -858,6 +922,27 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     v = parse_vars(f.get("vars", ""), f"{where} vars")
     if v:
       out["vars"] = v
+    envs = {}
+    for e, l in (f.get("envs") or {}).items():
+      e = str(e).strip()
+      if not re.fullmatch(r"[\w-]+", e):
+        raise ValueError(f"{where}: environment name {e!r}: use letters, digits, _ and -")
+      if e in envs:
+        raise ValueError(f"{where}: environment {e} twice")
+      el = {}
+      for k in ("description", "wrapper"):
+        if text(k, l).strip():
+          el[k] = text(k, l).strip()
+      if text("env", l).strip():
+        el["env"] = text("env", l).strip("\n")
+      if text("jobs", l).strip():
+        el["jobs"] = int(text("jobs", l)) if is_number(text("jobs", l)) else text("jobs", l).strip()
+      ev = parse_vars(l.get("vars", ""), f"{where}.envs.{e} vars")
+      if ev:
+        el["vars"] = ev
+      envs[e] = el
+    if envs:
+      out["envs"] = envs
     return out
   out = {}
   for k in ("description", "path"):
@@ -869,6 +954,8 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     out["branch"] = text("branch").strip()
   if f.get("machines"):
     out["machines"] = list(f["machines"])
+  if f.get("envs"):  # (none: all of them)
+    out["envs"] = list(f["envs"])
   out.update(layer(f, where))
   by = {}
   for var, t in (f.get("by") or {}).items():
@@ -891,6 +978,8 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     variants[v] = layer(l, f"{where}.variants.{v}")
     if l.get("machines"):
       variants[v]["machines"] = list(l["machines"])
+    if l.get("envs"):
+      variants[v]["envs"] = list(l["envs"])
     if l.get("current"):
       variants[v]["current"] = True
     elif text("branch", l).strip():
@@ -950,6 +1039,20 @@ VARIANT_RE = re.compile(r"[\w-][\w.-]*(?:/[\w-][\w.-]*)*")  # (e.g. feature/new-
 VARIANT_RULE = "letters, digits, _, - and . (not first), parts separated by /"
 
 
+def ref_name(target: str, variant: str) -> str:
+  return variant_dir(variant) + (f"%{env_of(target)}" if env_of(target) else "")
+
+
+def base_of(target: str) -> str:
+  """The machine of a target: daint of daint%gnu (and of daint)."""
+  return target.partition("%")[0]
+
+
+def env_of(target: str) -> str | None:
+  """The environment of a target: gnu of daint%gnu, None for a machine without environments."""
+  return target.partition("%")[2] or None
+
+
 def variant_dir(v: str) -> str:
   """The variant in names of directories and refs on the machines: / becomes + (feature/x: feature+x,
   so that variants a and a/b do not nest, nor their refs)."""
@@ -957,9 +1060,9 @@ def variant_dir(v: str) -> str:
 
 
 def parse_spec(spec: str) -> tuple:
-  """code@machine:variant (or code:variant@machine), each part may be left out (any)."""
-  m = re.fullmatch(r"([\w.-]*)(?:@([\w.-]*))?(?::([\w./-]*))?", spec.strip()) or \
-      re.fullmatch(r"([\w.-]*)(?::(?P<v>[\w./-]*))?(?:@(?P<m>[\w.-]*))?", spec.strip())
+  """code@machine:variant (or code:variant@machine), each part may be left out (any); machine: also machine%env."""
+  m = re.fullmatch(r"([\w.-]*)(?:@([\w.%-]*))?(?::([\w./-]*))?", spec.strip()) or \
+      re.fullmatch(r"([\w.-]*)(?::(?P<v>[\w./-]*))?(?:@(?P<m>[\w.%-]*))?", spec.strip())
   if not m:
     raise ValueError(f"Not code@machine:variant: {spec!r}")
   if "v" in m.re.groupindex:
@@ -1148,10 +1251,10 @@ class Yard:
       for where, l in layers:
         if kind == "codes" and name in cfg.needs_of(l) and c != name:
           out.append(f"codes.{c}{where}.needs")
-        if kind == "machines" and name in l.get("machines", []):
+        if kind == "machines" and any(base_of(m) == name for m in l.get("machines", [])):
           out.append(f"codes.{c}{where}.machines")
-      if kind == "machines" and name in d.get("on", {}):
-        out.append(f"codes.{c}.on.{name}")
+      if kind == "machines":
+        out += [f"codes.{c}.on.{m}" for m in d.get("on", {}) if base_of(m) == name]
     return out
 
   def without(self, cfg: Config, kind, name) -> tuple[Path, str | None]:
@@ -1174,7 +1277,8 @@ class Yard:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<name>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written. Renaming it (or
-    variants of a code: renames {old: new}) moves its builds to the new name (rename_history)."""
+    variants of a code, environments of a machine: renames {old: new}; "": the machine without environments)
+    moves its builds to the new name (rename_history)."""
     if kind not in ("machines", "codes"):
       raise NotFound(kind)
     with self.lock:
@@ -1227,6 +1331,15 @@ class Yard:
         for old_v, new_v in (renames or {}).items():
           if old_v in was and old_v not in now and new_v in now and new_v not in was:
             moved.append(f"variant {old_v} → {new_v}: {self.rename_history('variants', old_v, new_v, code=new)} builds")
+      if kind == "machines" and not create:
+        was = {env_of(t) or "" for t in cfg.target_names(name)}
+        now = {env_of(t) or "" for t in after.target_names(new)}
+        for old_e, new_e in (renames or {}).items():
+          if old_e in was and old_e not in now and new_e in now and new_e not in was:
+            a, b = new + (f"%{old_e}" if old_e else ""), new + (f"%{new_e}" if new_e else "")
+            n = self.rename_history("machines", a, b)
+            if n:
+              moved.append(f"{'environment ' + old_e if old_e else 'builds without environment'} → {new_e or '(none)'}: {n} builds")
       return {"name": new, "file": str(target), "moved": moved}
 
   def rename_history(self, kind, old, new, code=None) -> int:
@@ -1238,6 +1351,8 @@ class Yard:
     where, args = f"{col}=?", [old]
     if kind == "variants":
       where, args = "code=? AND variant=?", [code, old]
+    if kind == "machines":
+      return self.rename_machine(old, new)
     with self.lock:
       n = self.one(f"SELECT COUNT(*) AS n FROM builds WHERE {where}", args)["n"]
       mark = "" if kind == "machines" else ", renamed_from=COALESCE(renamed_from, code || ':' || variant)"
@@ -1254,38 +1369,66 @@ class Yard:
     log.info(f"{kind[:-1]} {old} renamed to {new}" + (f" (of {code})" if code else "") + f": {n} builds moved")
     return n
 
+  def rename_machine(self, old, new) -> int:
+    """A machine renamed (its environments go along: old%E is new%E), or a target moved: M to M%E (a machine
+    that now has environments), M%E to M%F, ... A target that changes its environment builds in other
+    directories: its builds are stale until built again (renamed_from says where they were built)."""
+    moves = {}
+    for t in {r["machine"] for r in self.q("SELECT DISTINCT machine FROM builds")} | \
+             {r["machine"] for r in self.q("SELECT DISTINCT machine FROM checks")}:
+      if "%" in old or "%" in new:
+        if t == old:
+          moves[t] = new
+      elif base_of(t) == old:  # (the machine: and its environments)
+        moves[t] = new + t[len(old):]
+    n = 0
+    with self.lock:
+      for a, b in moves.items():
+        n += self.one("SELECT COUNT(*) AS n FROM builds WHERE machine=?", (a,))["n"]
+        mark = (", renamed_from=COALESCE(renamed_from, code || ':' || variant || '@' || machine)"
+                if env_of(a) != env_of(b) else "")
+        self.x(f"UPDATE builds SET machine=?{mark} WHERE machine=?", (b, a))
+        self.x("UPDATE builds SET renamed_from=NULL WHERE renamed_from = code || ':' || variant || '@' || machine")  # (back)
+        self.x("DELETE FROM checks WHERE machine=?", (b,))
+        self.x("UPDATE checks SET machine=? WHERE machine=?", (b, a))
+    log.info(f"machine {old} renamed to {new}: {n} builds moved")
+    return n
+
   # directories on a machine of codes and variants it no longer builds
   def orphans(self, name) -> list[dict]:
-    """What is left on machine name of codes and variants no longer built there (renamed, removed, or
-    no longer on it): [{code, dir, variant, whole, paths, kb}]; whole: the code is not built there at all
-    (its repository goes too)."""
+    """What is left on machine name of codes and variants no longer built there (renamed, removed, no longer
+    on it, or in an environment it no longer has): [{code, dir, variant, env, whole, paths, kb}]; whole: the
+    code is not built there at all (its repository goes too, and its directories in every environment)."""
     cfg, m = self.config(), self.machine(name)
     root = self.root(m)
-    keep = {(c, variant_dir(v)) for c in cfg.codes for v in cfg.variants(c) if name in cfg.machines_of(c, v)}
-    codes = {c for c, _ in keep}
+    keep = {(env_of(t) or "", c, variant_dir(v)) for c in cfg.codes for v in cfg.variants(c)
+            for t in cfg.machines_of(c, v) if base_of(t) == name}
+    codes = {c for _, c, _ in keep}
     out = m.sh(f"""cd {shlex.quote(root)} 2>/dev/null || exit 0
-for d in src/*/* build/*/* install/*/*; do [ -d "$d" ] && echo "dir $d"; done
+for d in src/*/* build/*/* install/*/* envs/*/src/*/* envs/*/build/*/* envs/*/install/*/*; do [ -d "$d" ] && echo "dir $d"; done
 for r in repos/*.git; do [ -d "$r" ] && echo "repo $r" && git --git-dir="$r" for-each-ref --format="ref $r %(refname)" refs/shipyard/; done
 true""", timeout=60).decode("utf-8", "replace")
-    found: dict = {}  # (code, dir; None: the whole code) -> paths
+    found: dict = {}  # (env or "", code, dir; None: the whole code) -> paths
     name_ok, dir_ok = re.compile(r"[\w-]+").fullmatch, re.compile(r"[\w.+-]+").fullmatch
     for line in out.splitlines():
       what, _, rest = line.partition(" ")
       if what == "dir":
-        _, c, d = (rest.split("/") + ["", ""])[:3]
-        if name_ok(c) and dir_ok(d) and (c, d) not in keep:
-          found.setdefault((c, None) if c not in codes else (c, d), []).append(rest)
+        parts = rest.split("/")
+        e, (_, c, d) = (parts[1], parts[2:5]) if parts[0] == "envs" and len(parts) == 5 else ("", (parts + ["", ""])[:3])
+        if name_ok(c) and dir_ok(d) and (e == "" or name_ok(e)) and (e, c, d) not in keep:
+          found.setdefault(("", c, None) if c not in codes else (e, c, d), []).append(rest)
       elif what == "repo":
         c = rest[len("repos/"):-len(".git")]
         if name_ok(c) and c not in codes:
-          found.setdefault((c, None), []).append(rest)
+          found.setdefault(("", c, None), []).append(rest)
       elif what == "ref":  # (a variant only pushed so far)
         repo, ref = rest.split(" ", 1)
-        c, d = repo[len("repos/"):-len(".git")], ref[len("refs/shipyard/"):]
-        if name_ok(c) and dir_ok(d) and c in codes and (c, d) not in keep:
-          found.setdefault((c, d), [])
-    items = [{"code": c, "dir": d, "variant": d.replace("+", "/") if d else None, "whole": d is None, "paths": sorted(ps)}
-             for (c, d), ps in sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1] or ""))]
+        c, (d, _, e) = repo[len("repos/"):-len(".git")], ref[len("refs/shipyard/"):].partition("%")
+        if name_ok(c) and dir_ok(d) and c in codes and (e, c, d) not in keep:
+          found.setdefault((e, c, d), [])
+    items = [{"code": c, "dir": d, "env": e or None, "variant": d.replace("+", "/") if d else None, "whole": d is None,
+              "paths": sorted(ps)}
+             for (e, c, d), ps in sorted(found.items(), key=lambda kv: (kv[0][1], kv[0][0], kv[0][2] or ""))]
     paths = [p for i in items for p in i["paths"]]
     sizes = {}
     if paths:
@@ -1297,11 +1440,14 @@ true""", timeout=60).decode("utf-8", "replace")
           sizes[p] = int(kb)
     for i in items:
       i["kb"] = sum(sizes.get(p, 0) for p in i["paths"])
+      target = name + (f"%{i['env']}" if i["env"] else "")
       if i["whole"]:  # (its builds: under its name, or renamed since)
-        sql, args = "(code=? OR renamed_from LIKE ?)", (i["code"], i["code"] + ":%")
+        sql, args = ("(machine=? OR substr(machine, 1, ?)=?) AND (code=? OR renamed_from LIKE ?)",
+                     (name, len(name) + 1, name + "%", i["code"], i["code"] + ":%"))
       else:
-        sql, args = "((code=? AND variant=?) OR renamed_from=?)", (i["code"], i["variant"], f"{i['code']}:{i['variant']}")
-      last = self.q(f"SELECT id, finished, state FROM builds WHERE machine=? AND {sql} ORDER BY id DESC LIMIT 1", (name, *args))
+        sql, args = ("((machine=? AND ((code=? AND variant=?) OR renamed_from=?)) OR renamed_from=?)",
+                     (target, i["code"], i["variant"], f"{i['code']}:{i['variant']}", f"{i['code']}:{i['variant']}@{target}"))
+      last = self.q(f"SELECT id, finished, state FROM builds WHERE {sql} ORDER BY id DESC LIMIT 1", args)
       i["last"] = dict(last[0]) if last else None
     return items
 
@@ -1309,12 +1455,13 @@ true""", timeout=60).decode("utf-8", "replace")
     """Removes on machine name what orphans finds (chosen: [{code, dir}] of those; None: all), not while a
     build runs there. Returns what was removed."""
     with self.lock:
-      if self.q(f"SELECT id FROM builds WHERE machine=? AND state IN ({','.join('?' * len(ACTIVE))})", (name, *ACTIVE)):
+      if any(base_of(r["machine"]) == name for r in
+             self.q(f"SELECT machine FROM builds WHERE state IN ({','.join('?' * len(ACTIVE))})", ACTIVE)):
         raise ValueError(f"Builds are queued or running on {name}: clean up when they are done")
     items = self.orphans(name)
     if chosen is not None:
-      want = {(c.get("code"), c.get("dir")) for c in chosen}
-      items = [i for i in items if (i["code"], i["dir"]) in want]
+      want = {(c.get("code"), c.get("dir"), c.get("env")) for c in chosen}
+      items = [i for i in items if (i["code"], i["dir"], i["env"]) in want]
     if not items:
       return []
     m, root = self.machine(name), self.root(self.machine(name))
@@ -1322,16 +1469,19 @@ true""", timeout=60).decode("utf-8", "replace")
     for i in items:
       c = shlex.quote(i["code"])
       if i["whole"]:
-        lines.append(f"rm -rf src/{c} build/{c} install/{c} repos/{c}.git")
+        lines.append(f"rm -rf src/{c} build/{c} install/{c} repos/{c}.git envs/*/src/{c} envs/*/build/{c} envs/*/install/{c}")
       else:
-        d = shlex.quote(i["dir"])
-        lines += [f"[ -d repos/{c}.git ] && git --git-dir=repos/{c}.git worktree remove --force src/{c}/{d} 2>/dev/null",
-                  f"rm -rf src/{c}/{d} build/{c}/{d} install/{c}/{d}",
-                  f"[ -d repos/{c}.git ] && {{ git --git-dir=repos/{c}.git update-ref -d refs/shipyard/{d} 2>/dev/null; "
+        d, e = shlex.quote(i["dir"]), i["env"]
+        p, ref = (f"envs/{shlex.quote(e)}/", f"{d}%{shlex.quote(e)}") if e else ("", d)
+        lines += [f"[ -d repos/{c}.git ] && git --git-dir=repos/{c}.git worktree remove --force {p}src/{c}/{d} 2>/dev/null",
+                  f"rm -rf {p}src/{c}/{d} {p}build/{c}/{d} {p}install/{c}/{d}",
+                  f"[ -d repos/{c}.git ] && {{ git --git-dir=repos/{c}.git update-ref -d refs/shipyard/{ref} 2>/dev/null; "
                   f"git --git-dir=repos/{c}.git worktree prune; }}",
-                  f"rmdir src/{c} build/{c} install/{c} 2>/dev/null"]
+                  f"rmdir {p}src/{c} {p}build/{c} {p}install/{c} 2>/dev/null"]
+    lines.append("rmdir envs/*/src envs/*/build envs/*/install envs/* envs 2>/dev/null")  # (an environment left empty)
     m.sh("\n".join(lines) + "\ntrue\n", timeout=600)
-    log.info(f"pruned on {name}: " + ", ".join(f"{i['code']}" + (f":{i['variant']}" if i["dir"] else "") for i in items))
+    log.info(f"pruned on {name}: " + ", ".join(f"{i['code']}" + (f":{i['variant']}" if i["dir"] else "")
+                                               + (f" ({i['env']})" if i["env"] else "") for i in items))
     return items
 
   def render_errors(self, cfg: Config) -> dict:
@@ -1482,14 +1632,15 @@ true""", timeout=60).decode("utf-8", "replace")
     m = self.machine(name)
     root = m.resolve_root()
     self.set_setting(f"root:{m.name}:{m.root_expr}", root)
-    mc = cfg.machines[name]
-    values = {**{k: text_of(v) for k, v in mc.get("vars", {}).items()}, "root": root, "machine": name}
-    lists = {k: elements_of(v) for k, v in mc.get("vars", {}).items()}
-    env = PLACEHOLDER.sub(lambda x: values.get(x[1], x[0]), expand_patterns("\n".join(as_lines(mc.get("env"))), lists, name))
-    wrapper = text_of(mc.get("wrapper", ""))
-    out = m.sh(f'''echo "root: {root}"
-echo "git: $(git --version 2>&1)"
-d=$(mktemp -d)
+    targets = cfg.target_names(m.name)  # (each environment of it: loaded, and what it has)
+    blocks = []
+    for t in targets:
+      mc = cfg.targets[t]
+      values = {**{k: text_of(v) for k, v in mc.get("vars", {}).items()}, "root": root, "machine": m.name, "env": env_of(t) or ""}
+      lists = {k: elements_of(v) for k, v in mc.get("vars", {}).items()}
+      env = PLACEHOLDER.sub(lambda x: values.get(x[1], x[0]), expand_patterns("\n".join(as_lines(mc.get("env"))), lists, t))
+      wrapper = text_of(mc.get("wrapper", ""))
+      blocks.append(("" if not env_of(t) else f'echo; echo "--- environment {env_of(t)}"\n') + f'''d=$(mktemp -d)
 cat > "$d/env.sh" <<'{EOF}'
 {env}
 {EOF}
@@ -1498,25 +1649,27 @@ source "$1" > /dev/null 2>&1 || echo "env: loading failed (exit code $?)"
 {FINGERPRINT}{EOF}
 {wrapper} bash -l "$d/fp.sh" "$d/env.sh" 2>&1 < /dev/null | grep -v '^env '
 rm -rf "$d"
-''', timeout=180).decode("utf-8", "replace").strip()
+''')
+    out = m.sh(f'''echo "root: {root}"
+echo "git: $(git --version 2>&1)"
+''' + "".join(blocks), timeout=180 * len(blocks)).decode("utf-8", "replace").strip()
     # the environment variables the codes built here require (with the environment of each)
     parts, lines = [], []
     for code in cfg.codes:
-      for v in cfg.variants(code):
-        if name not in cfg.machines_of(code, v):
-          continue
+      for v, t in [(v, t) for v in cfg.variants(code) for t in cfg.machines_of(code, v) if t in targets]:
+        at = f"@{t}" if env_of(t) else ""
         try:
-          r = self.render(code, name, v, root)
+          r = self.render(code, t, v, root)
         except ValueError as e:
-          lines.append(f"{code}:{v}: {e}")
+          lines.append(f"{code}{at}:{v}: {e}")
           continue
         if r["requires_env"]:
-          parts.append((f"{code}:{v}", f'''d=$(mktemp -d)
+          parts.append((f"{code}{at}:{v}", f'''d=$(mktemp -d)
 cat > "$d/env.sh" <<'{EOF}'
 {r["env_sh"]}{EOF}
 cat > "$d/fp.sh" <<'{EOF}'
 {fingerprint_sh(r["requires_env"])}{EOF}
-echo "{MARK} {code}:{v}"
+echo "{MARK} {code}{at}:{v}"
 {r["wrapper"]} bash -l "$d/fp.sh" "$d/env.sh" 2> /dev/null < /dev/null | grep -E '^(required|missing) '
 rm -rf "$d"
 '''))
@@ -1530,10 +1683,12 @@ rm -rf "$d"
     return out + ("\n\nrequires_env of the codes built here:\n" + "\n".join(lines) if lines else "")
 
   def machine(self, name) -> Machine:
+    """The machine (ssh, root, max_builds) of a machine or target (M%E: M)."""
     cfg = self.config()
-    if name not in cfg.machines:
+    base = base_of(name)
+    if base not in cfg.machines or (name != base and name not in cfg.targets):
       raise ValueError(f"No machine {name!r}")
-    return Machine(self, name, cfg.machines[name], self.setting(f"disconnected:{name}") == "1")
+    return Machine(self, base, cfg.machines[base], self.setting(f"disconnected:{base}") == "1")
 
   def contact_ok(self, name):
     c = self.contact.setdefault(name, {})
@@ -1562,13 +1717,14 @@ rm -rf "$d"
     """env.sh, build.sh, wrapper, paths and needs of a build, resolved (root: on the machine)."""
     cfg = self.config()
     cfg.check_cell(code, machine, variant)
-    mc = cfg.machines[machine]
-    root = root or self.root(self.machine(machine), resolve=False) or Machine(self, machine, mc).root_expr
+    mc = cfg.targets[machine]
+    root = root or self.root(self.machine(machine), resolve=False) or self.machine(machine).root_expr
+    top = f"{root}/envs/{env_of(machine)}" if env_of(machine) else root  # (each environment: directories of its own)
 
     def paths(c, v):
       d = variant_dir(v)
-      return {"src": f"{root}/src/{c}/{d}", "build": f"{root}/build/{c}/{d}", "prefix": f"{root}/install/{c}/{d}"}
-    values = {"machine": machine, "code": code, "variant": variant, "root": root,
+      return {"src": f"{top}/src/{c}/{d}", "build": f"{top}/build/{c}/{d}", "prefix": f"{top}/install/{c}/{d}"}
+    values = {"machine": base_of(machine), "env": env_of(machine) or "", "code": code, "variant": variant, "root": root,
               "jobs": text_of(mc.get("jobs", "$(nproc)")), **paths(code, variant)}
     needs = cfg.needs(code, machine, variant)
     order, seen = [], set()
@@ -1872,10 +2028,11 @@ rm -rf "$d"
                      "description": cfg.codes[code].get("description", ""),
                      "cells": {m: self.cell(code, m, v, memo) for m in ms}})
     by_vars = list(dict.fromkeys(v for c in cfg.codes.values() for v in c.get("by", {})))
-    machines = [{"name": n, "host": m.get("host", ""), "root": m.get("root", "~/shipyard"),
-                 "description": m.get("description", ""),
+    machines = [{"name": n, "machine": m["_machine"], "env": m["_env"], "host": m.get("host", ""),
+                 "root": m.get("root", "~/shipyard"), "description": m.get("description", ""),
+                 "env_description": m.get("_env_description", ""),
                  "facts": {v: text_of(m["vars"][v]) for v in by_vars if v in m.get("vars", {})}}  # (what codes choose by)
-                for n, m in cfg.machines.items()]
+                for n, m in cfg.targets.items()]
     return {"machines": machines, "rows": rows}
 
   # requesting builds
@@ -2027,13 +2184,13 @@ rm -rf "$d"
     """code@machine:variant with parts left out: all of them (variant: default)."""
     cfg = self.config()
     code, machine, variant = parse_spec(spec)
-    for part, known, what in ((code, cfg.codes, "code"), (machine, cfg.machines, "machine")):
+    for part, known, what in ((code, cfg.codes, "code"), (machine, [*cfg.machines, *cfg.targets], "machine")):
       if part and part not in known:
-        raise ValueError(f"No {what} {part!r} (known: {', '.join(known)})")
+        raise ValueError(f"No {what} {part!r} (known: {', '.join(dict.fromkeys(known))})")
     if code and variant and variant not in cfg.variants(code):
       raise ValueError(f"{code} has no variant {variant!r} (variants: {', '.join(cfg.variants(code))})")
     out = [(c, m, variant or "default") for c in ([code] if code else cfg.codes) if (variant or "default") in cfg.variants(c)
-           for m in cfg.machines_of(c, variant or "default") if not machine or m == machine]
+           for m in cfg.machines_of(c, variant or "default") if not machine or machine in (m, base_of(m))]
     if not out:
       raise ValueError(f"{spec}: nothing to build there")
     return out
@@ -2054,7 +2211,7 @@ rm -rf "$d"
     cells = set()  # cells with a job running, or one queued before that waits: the jobs of a cell run in order
     for b in builds:
       if b["state"] != "queued":
-        busy[b["machine"]] += 1
+        busy[base_of(b["machine"])] += 1  # (max_builds: of the machine, all its environments together)
         cells.add((b["code"], b["machine"], b["variant"]))
     for b in builds:
       if b["state"] != "queued":
@@ -2100,9 +2257,9 @@ rm -rf "$d"
       run_tests = bool(r["test_sh"]) and (bool(b["run_tests"]) or r["test_on_build"])
       deps = {}
       for d, dv in r["needs"].items():
-        dok = self.output(d, m.name, dv)
+        dok = self.output(d, b["machine"], dv)
         if not dok:
-          raise RuntimeError(f"needs {d}:{dv}, which is not built (installed) on {m.name}")
+          raise RuntimeError(f"needs {d}:{dv}, which is not built (installed) on {b['machine']}")
         deps[d] = dok["id"]
       snap = self.snapshot(b["code"], b["variant"], fresh=True)
       if "error" in snap:
@@ -2113,7 +2270,7 @@ rm -rf "$d"
               r["build_sh"], r["wrapper"], json.dumps(deps), r["configure_sh"], r["build_type_detected"],
               r["install_sh"], r["test_sh"] if run_tests else None, int(run_tests), build_id))
       repo = f"{root}/repos/{b['code']}.git"
-      self.push(m, cfg.codes[b["code"]]["path"], repo, snap["sha"], b["variant"])
+      self.push(m, cfg.codes[b["code"]]["path"], repo, snap["sha"], b["machine"], b["variant"])
       if self.one("SELECT state FROM builds WHERE id=?", (build_id,))["state"] != "starting":
         return  # cancelled meanwhile
       jobdir = f"{root}/jobs/{build_id}"
@@ -2142,11 +2299,11 @@ rm -rf "$d"
       if kind in ("configure", "compile"):
         deps = {}
         for d, dv in r["needs"].items():
-          dok = self.output(d, m.name, dv)
+          dok = self.output(d, b["machine"], dv)
           if dok:
             deps[d] = dok["id"]
           elif kind == "compile":
-            raise RuntimeError(f"needs {d}:{dv}, which is not built (installed) on {m.name}")
+            raise RuntimeError(f"needs {d}:{dv}, which is not built (installed) on {b['machine']}")
         snap = self.snapshot(b["code"], b["variant"], fresh=True)
         if "error" in snap:
           raise RuntimeError(snap["error"])
@@ -2155,7 +2312,7 @@ rm -rf "$d"
                (snap["sha"], snap["base"], snap["branch"], int(snap["dirty"]), snap["subject"], r["recipe"], r["env_sh"],
                 r["build_sh"] if kind == "compile" else None, r["wrapper"], json.dumps(deps), r["configure_sh"],
                 r["build_type_detected"], build_id))
-        self.push(m, cfg.codes[b["code"]]["path"], repo, snap["sha"], b["variant"])
+        self.push(m, cfg.codes[b["code"]]["path"], repo, snap["sha"], b["machine"], b["variant"])
         if self.one("SELECT state FROM builds WHERE id=?", (build_id,))["state"] != "starting":
           return  # cancelled meanwhile
         pid, node = self.launch(m, build_id, jobdir, repo, snap, r, configure="force" if kind == "configure" else "require",
@@ -2250,11 +2407,12 @@ echo "[shipyard] test"
 echo $? > "$d/test_exit"
 """
 
-  def push(self, m: Machine, path, repo, sha, variant):
-    """The commit into the bare repository on the machine (created if needed), over the shared ssh connection."""
+  def push(self, m: Machine, path, repo, sha, target, variant):
+    """The commit into the bare repository on the machine (created if needed), over the shared ssh connection;
+    the ref keeps it: refs/shipyard/VARIANT (VARIANT%ENV in an environment: the repository is the machine's)."""
     m.sh(f"[ -d {shlex.quote(repo)} ] || git init -q --bare {shlex.quote(repo)}", timeout=60)
     url = repo if m.local else f"{m.host}:{repo}"
-    git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{variant_dir(variant)}", cwd=Path(path).expanduser(),
+    git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{ref_name(target, variant)}", cwd=Path(path).expanduser(),
         env={"GIT_SSH_COMMAND": shlex.join(SSH)}, timeout=3600)
 
   def launch(self, m: Machine, build_id, jobdir, repo, snap, r, *, checkout=True, clean=False, configure="auto",
@@ -2418,7 +2576,7 @@ fi
     running = self.q("SELECT * FROM builds WHERE state='running'")
     by_machine = defaultdict(list)
     for b in running:
-      by_machine[b["machine"]].append(b)
+      by_machine[base_of(b["machine"])].append(b)  # (one call per machine)
     for name, builds in by_machine.items():
       try:
         m = self.machine(name)
@@ -2693,6 +2851,7 @@ fi
 
   def connection(self, name, action) -> str:
     m = self.machine(name)
+    name = m.name
     if m.local:
       raise ValueError("This machine needs no connection")
     try:
@@ -3266,7 +3425,7 @@ def cmd_prune(y: Yard, args):
     return
   print(f"On {args.machine}, of codes and variants it no longer builds (renamed, removed, or not on it any more):")
   for i in items:
-    what = f"{i['code']} (the whole code)" if i["whole"] else f"{i['code']}:{i['variant']}"
+    what = f"{i['code']} (the whole code)" if i["whole"] else f"{i['code']}:{i['variant']}" + (f" in {i['env']}" if i["env"] else "")
     last = f", last build {i['last']['id']}, {ago(i['last']['finished'])}" if i["last"] else ""
     print(f"  {what:32} {gb(i['kb']):>9}{last}")
     for p in i["paths"]:
@@ -3276,7 +3435,7 @@ def cmd_prune(y: Yard, args):
     if not sys.stdin.isatty() or input("Remove these? [y/N] ").strip().lower() not in ("y", "yes"):
       print("Nothing removed.")
       return
-  removed = y.prune(args.machine, [{"code": i["code"], "dir": i["dir"]} for i in items])
+  removed = y.prune(args.machine, [{"code": i["code"], "dir": i["dir"], "env": i["env"]} for i in items])
   print(f"Removed {len(removed)}.")
 
 
@@ -3285,7 +3444,7 @@ def cmd_renamed(y: Yard, args):
   cfg = y.config()
   if args.old.startswith("@") and args.new.startswith("@"):
     kind, old, new, code = "machines", args.old[1:], args.new[1:], None
-    known = cfg.machines
+    known = [*cfg.targets, *(m for m in cfg.machines if "%" not in old + new)]
   elif ":" in args.old or ":" in args.new:
     (code, old), (code2, new) = args.old.split(":", 1), args.new.split(":", 1)
     if code != code2:
@@ -3300,7 +3459,8 @@ def cmd_renamed(y: Yard, args):
   if old in known:
     raise SystemExit(f"shipyard: {args.old} is still in the configuration")
   print(f"{args.old} → {args.new}: {y.rename_history(kind, old, new, code=code)} builds moved"
-        + ("" if kind == "machines" else " (stale until built again; shipyard.py prune MACHINE removes the old directories)"))
+        + ("" if kind == "machines" and env_of(old) == env_of(new)
+           else " (stale until built again; shipyard.py prune MACHINE removes the old directories)"))
 
 
 def cmd_connect(y: Yard, args):
@@ -3398,7 +3558,8 @@ def main() -> int:
   p.add_argument("-y", "--yes", action="store_true", help="Without asking.")
   p.set_defaults(fn=cmd_prune)
   p = sub.add_parser("renamed", help="After renaming a code, variant or machine in the configuration by hand: its builds "
-                     "go to the new name (the page does this itself). quda:old quda:new, oldcode newcode, @oldmachine @newmachine.")
+                     "go to the new name (the page does this itself). quda:old quda:new, oldcode newcode, @oldmachine @newmachine, "
+                     "@daint @daint%gnu (a machine's builds into one of its environments).")
   p.add_argument("old")
   p.add_argument("new")
   p.set_defaults(fn=cmd_renamed)

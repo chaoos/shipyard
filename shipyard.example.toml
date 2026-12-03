@@ -57,6 +57,14 @@ wrapper = "uenv run --view=default prgenv-gnu/24.11:v1 --"
 jobs = 32
 vars = { gpu = "nvidia", gpu_arch = "sm_90", kokkos_arch = ["ARMV9_GRACE", "HOPPER90"] }
 max_builds = 2                   # builds at the same time on this machine (default 1)
+# Environments: each code is built in each of them (quda@daint%gnu, quda@daint%nvhpc), against what it needs
+# built in the same one. Their env lines come after the machine's, their vars over the machine's (codes can
+# choose by them: [codes.quda.by.compiler.nvhpc]), a wrapper of their own replaces the machine's.
+# [machines.daint.envs.gnu]
+# vars = { compiler = "gcc" }
+# [machines.daint.envs.nvhpc]
+# wrapper = "uenv run --view=default prgenv-nvfortran/24.11:v1 --"
+# vars = { compiler = "nvhpc" }
 
 [machines.mi300]
 host = "mi300-test"
