@@ -177,6 +177,7 @@ nav a:hover { text-decoration: none; background: var(--code); }
 .fields label { padding-top: 5px; font-size: 13px; }
 .fields .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
 input[type=text], textarea, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); width: 100%; }
+input[type=text]:disabled { opacity: .45; cursor: not-allowed; }
 textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; min-height: 60px; resize: vertical; }
 textarea.big { min-height: 150px; }
 textarea.raw { min-height: 420px; }
