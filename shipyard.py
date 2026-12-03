@@ -87,6 +87,8 @@ CREATE TABLE IF NOT EXISTS builds (
   jobdir TEXT, error TEXT);
 -- (newer columns: COLUMNS)
 CREATE INDEX IF NOT EXISTS builds_cell ON builds (code, machine, variant, state);
+CREATE TABLE IF NOT EXISTS remote_checks (  -- the last look at a branch or tag on the remote of a local clone
+  path TEXT, remote TEXT, ref TEXT, at REAL, data TEXT, PRIMARY KEY (path, remote, ref));
 CREATE TABLE IF NOT EXISTS checks (
   code TEXT, machine TEXT, variant TEXT, build INTEGER, at REAL, fingerprint TEXT, diff TEXT,
   PRIMARY KEY (code, machine, variant));
@@ -399,6 +401,7 @@ class Config:
     self.path, self.dir = path, path.parent
     self.overrides = {Path(k): v for k, v in (overrides or {}).items()}
     self.machines, self.codes, self.files, self.patterns = {}, {}, [], []
+    self.forges: dict[str, str] = {}  # [forges] host = "gh" or "glab": the CLI that logs in to a git host
     self.origin: dict[tuple, Path] = {}  # (kind, name) -> the file it is defined in
     self.contents: dict[Path, dict] = {}  # file -> what it defines: {"machines": [..], "codes": [..], "include": bool}
     if path in self.overrides or path.exists():
@@ -488,8 +491,12 @@ class Config:
     except tomllib.TOMLDecodeError as e:
       raise ValueError(f"{path}: {e}") from None
     for k in data:
-      if k not in ("machines", "codes", "include"):
-        raise ValueError(f"{path.name}: unknown section {k!r} (machines, codes, include)")
+      if k not in ("machines", "codes", "include", "forges"):
+        raise ValueError(f"{path.name}: unknown section {k!r} (machines, codes, include, forges)")
+    for host, tool in data.get("forges", {}).items():
+      if tool not in ("gh", "glab"):
+        raise ValueError(f"{path.name}: forges.{host}: \"gh\" or \"glab\", not {tool!r}")
+      self.forges[host] = tool
     self.contents[path] = {"machines": list(data.get("machines", {})), "codes": list(data.get("codes", {})),
                            "include": bool(data.get("include"))}
     for kind, into in (("machines", self.machines), ("codes", self.codes)):
@@ -1119,6 +1126,146 @@ def snapshot(path: str, untracked=False, branch=None) -> dict:
   return {"sha": sha, "base": head, "branch": branch, "dirty": True, "checked_out": True, "current": untracked, "subject": subject}
 
 
+# --- Remotes of the local clones ----------------------------------------------------------------------
+# What a code's variant builds from, compared with its remote (git ls-remote: read-only) and with what is only
+# local (commits not pushed, changes not committed). A remote that asks for a login over https: gh (GitHub)
+# or glab (GitLab) as the credential helper of that one call, if installed and logged in.
+
+FORGES = {"github.com": "gh", "gitlab.com": "glab"}  # host -> its CLI ([forges] in the configuration adds more)
+FORGE_URL = {"gh": "https://cli.github.com", "glab": "https://gitlab.com/gitlab-org/cli"}
+LOCAL_TTL = 15  # s the local state of a clone (ahead, changes) counts as current
+AUTH_RE = re.compile(r"Authentication failed|could not read (Username|Password)|terminal prompts disabled|"
+                     r"HTTP Basic: Access denied|returned error: 40[13]|Invalid username or password|"
+                     r"Repository not found|The requested URL returned error: 404", re.I)
+
+
+def git_run(root, *args, timeout=60, helper=None) -> tuple[int, str, str]:
+  """git without prompts (ssh: BatchMode); helper: a credential helper for this call only."""
+  env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+  ssh = subprocess.run(["git", "config", "core.sshCommand"], cwd=root, capture_output=True, text=True).stdout.strip()
+  env["GIT_SSH_COMMAND"] = (ssh or os.environ.get("GIT_SSH_COMMAND") or "ssh") + " -o BatchMode=yes -o ConnectTimeout=15"
+  pre = ["-c", "credential.helper=", "-c", f"credential.helper={helper}"] if helper else []
+  try:
+    r = subprocess.run(["git", *pre, *args], cwd=root, capture_output=True, text=True, timeout=timeout, env=env)
+  except subprocess.TimeoutExpired:
+    return 124, "", f"no answer within {timeout} s"
+  return r.returncode, r.stdout, r.stderr.strip()
+
+
+def git_ok(root, *args) -> str | None:
+  rc, out, _ = git_run(root, *args, timeout=30)
+  return out.strip() if rc == 0 else None
+
+
+def remote_source(root: Path, branch, current) -> dict:
+  """What to compare with a remote: {kind: branch | tag | pinned | detached | none, branch, local (the branch
+  in the clone, if there), remote, ref (on the remote), tracking (its remote-tracking ref)}."""
+  if branch:
+    if git_ok(root, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}") is not None:
+      local = branch
+    elif git_ok(root, "show-ref", "--verify", "--quiet", f"refs/tags/{branch}") is not None:
+      remote = git_ok(root, "config", f"branch.{branch}.remote") or ("origin" if git_ok(root, "remote", "get-url", "origin") else None)
+      return {"kind": "tag", "branch": branch, "remote": remote, "ref": branch}
+    elif git_ok(root, "show-ref", "--verify", "--quiet", f"refs/remotes/origin/{branch}") is not None:
+      local = None  # (built from origin/BRANCH)
+    elif re.fullmatch(r"[0-9a-f]{4,40}", branch):
+      return {"kind": "pinned", "branch": branch}
+    else:
+      return {"kind": "none", "branch": branch, "why": f"no branch {branch}"}
+    name = branch
+  else:
+    name = git_ok(root, "symbolic-ref", "--short", "-q", "HEAD")
+    if not name:
+      return {"kind": "detached", "branch": None}
+    local = name
+  remote = git_ok(root, "config", f"branch.{name}.remote")
+  merge = git_ok(root, "config", f"branch.{name}.merge")
+  if not remote or remote == ".":
+    remotes = (git_ok(root, "remote") or "").split()
+    remote = "origin" if "origin" in remotes else remotes[0] if remotes else None
+  if not remote:
+    return {"kind": "none", "branch": name, "local": local, "why": "the clone has no remote"}
+  ref = merge[len("refs/heads/"):] if merge and merge.startswith("refs/heads/") else name
+  return {"kind": "branch", "branch": name, "local": local, "remote": remote, "ref": ref,
+          "tracking": f"refs/remotes/{remote}/{ref}", "current": current}
+
+
+def local_state(root: Path, src: dict) -> dict:
+  """The clone's side: tip (what the variant builds), tracking (as of the last fetch), ahead (commits not pushed,
+  as far as the clone knows), changed and untracked files (of the working tree)."""
+  out = dict(src)
+  if src["kind"] == "branch":
+    out["tracking_sha"] = git_ok(root, "rev-parse", "--verify", "-q", src["tracking"] + "^{commit}")
+    out["tip"] = git_ok(root, "rev-parse", "--verify", "-q", (src["local"] or src["tracking"]) + "^{commit}")
+    if src["local"] and out["tip"]:
+      if out["tracking_sha"]:
+        out["ahead"] = int(git_ok(root, "rev-list", "--count", f"{out['tracking_sha']}..{out['tip']}") or 0)
+      else:  # (a branch only here)
+        out["ahead"] = int(git_ok(root, "rev-list", "--count", out["tip"], "--not", "--remotes") or 0)
+        out["no_remote_branch"] = True
+  elif src["kind"] == "tag":
+    out["tip"] = git_ok(root, "rev-parse", "--verify", "-q", f"refs/tags/{src['branch']}^{{commit}}")
+  rc, status, _ = git_run(root, "status", "--porcelain", "--untracked-files=normal", timeout=30)  # (not stripped: " M x")
+  status = status if rc == 0 else ""
+  lines = [l for l in status.splitlines() if l.strip()]
+  out["changed"] = [l[3:] for l in lines if not l.startswith("??")]
+  out["untracked"] = [l[3:] for l in lines if l.startswith("??")]
+  return out
+
+
+def forge_of(host: str, forges: dict) -> str | None:
+  return forges.get(host) or FORGES.get(host) or ("glab" if "gitlab" in host else "gh" if "github" in host else None)
+
+
+def remote_call(root: Path, remote: str, args: list, forges: dict, timeout=60) -> tuple[str, dict]:
+  """git ARGS (ls-remote, fetch) against a remote: git's own credentials first; an https remote that asks for a
+  login: again with gh or glab. (stdout, {error, need, missing, login, via})."""
+  rc, out, err = git_run(root, *args, timeout=timeout)
+  if rc == 0:
+    return out, {}
+  url = git_ok(root, "remote", "get-url", remote) or ""
+  if not url.startswith(("https://", "http://")) or not AUTH_RE.search(err):
+    short = err.splitlines()[-1] if err else f"exit code {rc}"
+    return "", {"error": f"{url or remote}: {short}" + (" (an ssh remote: your ssh agent and keys; gh or glab do not help here)"
+                                                         if "Permission denied" in err or "publickey" in err else "")}
+  from urllib.parse import urlparse
+  host = urlparse(url).hostname or ""
+  tool = forge_of(host, forges)
+  if not tool:
+    return "", {"error": f"{host} asks for a login, and shipyard knows no CLI for it: add {host} = \"gh\" or \"glab\" to [forges]",
+                "host": host}
+  if not shutil.which(tool):
+    return "", {"error": f"{host} asks for a login: shipyard uses {tool} for it, which is not installed ({FORGE_URL[tool]}); "
+                         f"then {tool} auth login", "need": tool, "missing": True, "host": host}
+  st = subprocess.run([tool, "auth", "status", "--hostname", host], capture_output=True, text=True, timeout=30)
+  if st.returncode:
+    return "", {"error": f"{host} asks for a login: {tool} is installed, but not logged in to {host}: run {tool} auth login"
+                         + (f" --hostname {host}" if host not in ("github.com", "gitlab.com") else "") + " in a terminal",
+                "need": tool, "login": True, "host": host}
+  rc, out, err = git_run(root, *args, timeout=timeout, helper=f"!{tool} auth git-credential")
+  if rc == 0:
+    return out, {"via": tool}
+  return "", {"error": f"{host}: even with {tool}: {err.splitlines()[-1] if err else rc}"
+                       + (" (glab's credential helper needs a recent glab)" if tool == "glab" else ""), "need": tool, "host": host}
+
+
+def ls_remote(root: Path, src: dict, forges: dict) -> dict:
+  """The remote's commit of the ref: {sha (None: no such ref there), via} or {error, ...}."""
+  ref = f"refs/tags/{src['ref']}" if src["kind"] == "tag" else f"refs/heads/{src['ref']}"
+  out, info = remote_call(root, src["remote"], ["ls-remote", src["remote"], ref, ref + "^{}"], forges)
+  if info.get("error"):
+    return info
+  shas = dict(reversed(l.split("\t", 1)) for l in out.splitlines() if "\t" in l)
+  return {"sha": shas.get(ref + "^{}") or shas.get(ref), **info}
+
+
+def commits_between(root: Path, a: str | None, b: str, n=30) -> list[dict]:
+  """The commits of b not in a (newest first): [{sha, subject, author, time}]."""
+  out = git_ok(root, "log", "--format=%h%x1f%s%x1f%an%x1f%ct", f"-n{n}", *([f"{a}..{b}"] if a else [b])) or ""
+  return [{"sha": h, "subject": sub, "author": au, "time": int(t)}
+          for h, sub, au, t in (l.split("\x1f") for l in out.splitlines() if l.count("\x1f") == 3)]
+
+
 # --- Machines -----------------------------------------------------------------------------------------
 
 class Machine(SshTarget):
@@ -1155,6 +1302,8 @@ class Yard:
     self.contact: dict[str, dict] = {}
     self.conn_cache = (0.0, {})
     self.snapshots: dict = {}  # (code, source) -> (time, snapshot or error)
+    self.locals: dict = {}  # (clone, branch, current) -> (time, local_state)
+    self.compared: dict = {}  # (clone, a, b) -> what git said (counts, ancestry): commits do not change
     self.tails: dict[int, str] = {}  # running build -> its log as read last
     self.progress: dict[int, dict] = {}  # running build -> parse_progress of its log, with t0, p0, eta
     self.memory: dict[int, dict] = {}  # running build -> memory of its processes and of the machine (track_memory)
@@ -1852,6 +2001,118 @@ rm -rf "$d"
       self.snapshots[(code, source)] = (time.time(), snap)
     return snap
 
+  # the remote of a code's variant, and what is only local
+  def remote_info(self, code, variant="default", detail=False) -> dict:
+    """The clone's side (local_state, cached a few seconds) with the last look at the remote: remote_sha,
+    checked, error (and need, missing, login: gh or glab); behind (commits on the remote not in what is built
+    from, if the clone has them; else moved), ahead (not on the remote). detail: the commits and files too."""
+    cfg = self.config()
+    branch, current = self.source_of(code, variant, cfg)
+    root = Path(cfg.codes[code]["path"]).expanduser()
+    key = (str(root), branch, current)
+    t, st = self.locals.get(key, (0, None))
+    if st is None or time.time() - t > LOCAL_TTL:
+      try:
+        st = local_state(root, remote_source(root, branch, current)) if (root / ".git").exists() else {"kind": "none", "why": "not a git clone"}
+      except Exception as e:
+        st = {"kind": "none", "why": str(e)}
+      self.locals[key] = (time.time(), st)
+    out = {k: v for k, v in st.items() if k not in ("changed", "untracked")}
+    out.update(changed=len(st.get("changed", [])), untracked=len(st.get("untracked", [])),
+               builds_changes="all" if current else "tracked" if not branch else "none")
+    if st.get("remote") and st.get("ref"):
+      rows = self.q("SELECT * FROM remote_checks WHERE path=? AND remote=? AND ref=?", (str(root), st["remote"], st["ref"]))
+      if rows:
+        r = json.loads(rows[0]["data"])
+        out.update(checked=rows[0]["at"], remote_sha=r.get("sha"), absent=bool(not r.get("error") and not r.get("sha")),
+                   **{k: r[k] for k in ("error", "need", "missing", "login", "via", "host") if k in r})
+    tip, rs = st.get("tip"), out.get("remote_sha")
+    if tip and rs:
+      ck = (str(root), tip, rs)
+      if ck not in self.compared:
+        have = git_ok(root, "cat-file", "-e", rs + "^{commit}") is not None
+        self.compared[ck] = {"in_clone": have, "behind": int(git_ok(root, "rev-list", "--count", f"{tip}..{rs}") or 0) if have else None,
+                             "ahead": int(git_ok(root, "rev-list", "--count", f"{rs}..{tip}") or 0) if have else None}
+      cmp_ = self.compared[ck]
+      out["in_clone"] = cmp_["in_clone"]
+      if cmp_["in_clone"]:
+        out["behind"] = cmp_["behind"]
+        if st.get("local"):
+          out["ahead"] = cmp_["ahead"]  # (against the remote as it is now)
+      else:
+        out["moved"] = rs != tip
+    if detail:
+      if tip and rs and out.get("in_clone") and out.get("behind"):
+        out["on_remote"] = commits_between(root, tip, rs)
+      base = rs if out.get("in_clone") else st.get("tracking_sha")
+      if st.get("local") and tip and out.get("ahead"):
+        out["not_pushed"] = commits_between(root, base, tip) if base else commits_between(root, None, tip, n=out["ahead"])
+      out["changed_files"], out["untracked_files"] = st.get("changed", [])[:40], st.get("untracked", [])[:40]
+    return out
+
+  def remote_behind(self, code, variant, built) -> bool | None:
+    """Whether the remote's branch has commits a build does not (None: not known)."""
+    if not built or not (built.get("base") or built.get("sha")):
+      return None
+    info = self.remote_info(code, variant)
+    rs = info.get("remote_sha")
+    if not rs or info.get("kind") != "branch":
+      return None
+    base = built.get("base") or built["sha"]
+    if rs == base:
+      return False
+    root = Path(self.config().codes[code]["path"]).expanduser()
+    ck = (str(root), "ancestor", rs, base)
+    if ck not in self.compared:
+      have = git_ok(root, "cat-file", "-e", rs + "^{commit}") is not None
+      self.compared[ck] = not have or git_run(root, "merge-base", "--is-ancestor", rs, base)[0] != 0
+    return self.compared[ck]
+
+  def check_remotes(self, codes=None) -> list[dict]:
+    """Ask the remotes (git ls-remote: changes nothing) for the branches and tags the codes' variants build
+    from, each once; kept in remote_checks. [{code, variant, ref, ...result}]."""
+    from concurrent.futures import ThreadPoolExecutor
+    cfg = self.config()
+    jobs, names = {}, defaultdict(list)
+    for code in codes or cfg.codes:
+      if code not in cfg.codes:
+        raise ValueError(f"No code {code!r}")
+      root = Path(cfg.codes[code]["path"]).expanduser()
+      for v in cfg.variants(code):
+        branch, current = self.source_of(code, v, cfg)
+        try:
+          src = remote_source(root, branch, current)
+        except Exception:
+          continue
+        if src["kind"] in ("branch", "tag") and src.get("remote"):
+          k = (str(root), src["remote"], src["ref"])
+          jobs[k] = (root, src)
+          names[k].append(code + ("" if v == "default" else f":{v}"))
+    with ThreadPoolExecutor(8) as ex:
+      results = list(ex.map(lambda kv: (kv[0], ls_remote(kv[1][0], kv[1][1], cfg.forges)), jobs.items()))
+    now = time.time()
+    for k, r in results:
+      self.x("INSERT OR REPLACE INTO remote_checks (path, remote, ref, at, data) VALUES (?, ?, ?, ?, ?)", (*k, now, json.dumps(r)))
+    self.locals.clear()
+    self.changed()
+    return [{"codes": names[k], "remote": k[1], "ref": k[2], **r} for k, r in results]
+
+  def fetch_remote(self, code, variant="default") -> dict:
+    """git fetch of the branch a variant builds from, into the clone's remote-tracking ref (nothing else:
+    no pull, no merge), then a look at the remote."""
+    cfg = self.config()
+    root = Path(cfg.codes[code]["path"]).expanduser()
+    src = remote_source(root, *self.source_of(code, variant, cfg))
+    if src["kind"] != "branch":
+      raise ValueError(f"{code}:{variant} builds {'a tag' if src['kind'] == 'tag' else 'a fixed commit' if src['kind'] == 'pinned' else 'nothing on a remote'}: nothing to fetch")
+    _, info = remote_call(root, src["remote"], ["fetch", "--no-tags", src["remote"],
+                                                f"+refs/heads/{src['ref']}:refs/remotes/{src['remote']}/{src['ref']}"], cfg.forges, timeout=600)
+    if info.get("error"):
+      raise ValueError(info["error"])
+    self.snapshots.clear()  # (a variant built from origin/BRANCH: that moved)
+    self.check_remotes([code])
+    return self.remote_info(code, variant, detail=True)
+
   def last(self, code, machine, variant, states=None, kind="build") -> dict | None:
     """The latest job of code@machine:variant of kind (a kind, several, or None: any but test runs), in one of states."""
     kinds = JOB_KINDS if kind is None else (kind,) if isinstance(kind, str) else tuple(kind)
@@ -1932,6 +2193,10 @@ rm -rf "$d"
       r, out["error"] = None, str(e)
     snap = self.snapshot(code, variant)
     out["local"] = snap
+    try:
+      out["remote_behind"] = self.remote_behind(code, variant, ok)
+    except Exception:
+      out["remote_behind"] = None
     cfg_state = self.configured_as(*key)
     configured = (cfg_state not in ("", "unfinished")) if cfg_state is not None else bool(ok)
     if ok:
@@ -2024,7 +2289,11 @@ rm -rf "$d"
     for code in cfg.codes:
       for v in cfg.variants(code):
         ms = cfg.machines_of(code, v)
-        rows.append({"code": code, "variant": v, "path": cfg.codes[code]["path"],
+        try:
+          remote = self.remote_info(code, v)
+        except Exception as e:
+          remote = {"kind": "none", "why": str(e)}
+        rows.append({"code": code, "variant": v, "path": cfg.codes[code]["path"], "remote": remote,
                      "description": cfg.codes[code].get("description", ""),
                      "cells": {m: self.cell(code, m, v, memo) for m in ms}})
     by_vars = list(dict.fromkeys(v for c in cfg.codes.values() for v in c.get("by", {})))
@@ -2033,7 +2302,8 @@ rm -rf "$d"
                  "env_description": m.get("_env_description", ""),
                  "facts": {v: text_of(m["vars"][v]) for v in by_vars if v in m.get("vars", {})}}  # (what codes choose by)
                 for n, m in cfg.targets.items()]
-    return {"machines": machines, "rows": rows}
+    checked = self.q("SELECT max(at) AS at FROM remote_checks")
+    return {"machines": machines, "rows": rows, "remotes_checked": checked[0]["at"] if checked else None}
 
   # requesting builds
   def request(self, specs: list[tuple], deps=True, reconfigure=False, clean=False, tests=False) -> list[int]:
@@ -2935,7 +3205,11 @@ class Handler(BaseHandler):
                                           "wrapper", "needs", "recipe", "requires_env")}, None
     except ValueError as e:
       preview, error = None, str(e)
-    self.send_json({"cell": self.hub.cell(*key),
+    try:
+      remote = self.hub.remote_info(key[0], key[2], detail=True)
+    except Exception as e:
+      remote = {"kind": "none", "why": str(e)}
+    self.send_json({"cell": self.hub.cell(*key), "remote": remote,
                     "builds": [dict(brief(b), progress=self.hub.progress_of(b), sections=list(self.hub.sections_of(b) or {}))
                                for b in builds],
                     "preview": preview, "error": error})
@@ -2963,6 +3237,12 @@ class Handler(BaseHandler):
 
   def post_check(self, arg):
     self.send_json(self.hub.check(arg["code"], arg["machine"], arg.get("variant", "default")))
+
+  def post_remotes_check(self, arg):
+    self.send_json({"results": self.hub.check_remotes(arg.get("codes") or None)})
+
+  def post_remote_fetch(self, arg):
+    self.send_json({"remote": self.hub.fetch_remote(arg["code"], arg.get("variant", "default"))})
 
   def get_config(self, arg):
     self.send_json(self.hub.config_view())
@@ -3010,6 +3290,8 @@ Handler.ROUTES = [
   ("POST", r"/api/stage", Handler.post_stage),
   ("POST", r"/api/build/(\d+)/cancel", Handler.post_cancel),
   ("POST", r"/api/check", Handler.post_check),
+  ("POST", r"/api/remotes/check", Handler.post_remotes_check),
+  ("POST", r"/api/remote/fetch", Handler.post_remote_fetch),
   ("POST", r"/api/machine/([^/]+)/(connect|disconnect|reconnect)", Handler.post_connection),
   ("POST", r"/api/machine/([^/]+)/test", Handler.post_machine_test),
   ("POST", r"/api/machine/([^/]+)/orphans", Handler.post_orphans),
@@ -3078,9 +3360,75 @@ def cmd_status(y: Yard, args):
     local = next(iter(row["cells"].values()), {}).get("local", {}) if row["cells"] else {}
     head = (f"{local['sha'][:10]}{on_branch(local)}" + (" +changes" if local.get("dirty") else "")) if local.get("sha") \
       else local.get("error", "")
-    print(f"{name}  ({row['path']}: {head})")
+    rt = remote_text(row.get("remote") or {})
+    print(f"{name}  ({row['path']}: {head})" + (f"  {rt}" if rt else ""))
     for m, c in row["cells"].items():
       print(f"  {m:<12} {paint(c['state'], c['state']):<22} {status_text(c)}")
+
+
+def remote_text(r: dict, plain=False) -> str:
+  """The remote and local changes of a code's clone, short: ↓ 3 on origin, ↑ 1 not pushed, ✎ 2 changed."""
+  if not r or r.get("kind") == "none":
+    return ""
+  out = []
+  origin = r.get("remote") or "origin"
+  if r.get("error"):
+    out.append(paint(f"remote: {r['error']}", "failed"))
+  elif r.get("kind") == "pinned":
+    out.append("pinned")
+  elif r.get("kind") == "detached":
+    out.append("detached")
+  elif r.get("absent"):
+    out.append(paint(f"{r.get('ref')} is not on {origin}", "failed"))
+  elif r.get("behind"):
+    out.append(paint(f"↓ {r['behind']} on {origin}", "running"))
+  elif r.get("moved"):
+    out.append(paint(f"↓ {origin} moved (fetch)", "running"))
+  elif r.get("remote_sha"):
+    out.append(f"in sync with {origin}" if not r.get("ahead") else "")
+  if r.get("ahead"):
+    out.append(f"↑ {r['ahead']} not pushed" + (f" (no {origin}/{r.get('ref')})" if r.get("no_remote_branch") else ""))
+  if r.get("behind") and r.get("ahead"):
+    out.append("diverged: pull --rebase or merge")
+  if r.get("changed") or r.get("untracked"):
+    ch = ", ".join(x for x in (f"{r['changed']} changed" if r.get("changed") else "",
+                               f"{r['untracked']} untracked" if r.get("untracked") else "") if x)
+    out.append(f"✎ {ch}" + (" (not built)" if r.get("builds_changes") == "none" else ""))
+  if not r.get("checked") and r.get("kind") in ("branch", "tag"):
+    out.append("remote not checked")
+  elif r.get("checked") and not plain:
+    out.append(f"(checked {ago(r['checked'])})")
+  return ", ".join(x for x in out if x)
+
+
+def cmd_remote(y: Yard, args):
+  cfg = y.config()
+  codes = sorted({c for spec in args.specs for c in fnmatch.filter(cfg.codes, parse_glob_spec(spec)[0] or "*")}) \
+    if args.specs else list(cfg.codes)
+  if args.specs and not codes:
+    raise ValueError("No code matches")
+  if args.fetch:
+    for code in codes:
+      for v in cfg.variants(code):
+        try:
+          y.fetch_remote(code, v)
+          print(f"fetched {code}" + ("" if v == "default" else f":{v}"))
+        except ValueError as e:
+          print(f"{code}" + ("" if v == "default" else f":{v}") + f": {e}")
+  else:
+    y.check_remotes(codes)  # (errors: in the lines below)
+  for code in codes:
+    for v in cfg.variants(code):
+      r = y.remote_info(code, v, detail=args.verbose)
+      name = code + ("" if v == "default" else f":{v}")
+      src = f"{r.get('remote')}/{r.get('ref')}" if r.get("ref") else r.get("why", r.get("kind", ""))
+      print(f"{name:<20} {src:<24} {remote_text(r, plain=True)}")
+      for c in r.get("on_remote", []):
+        print(f"    ↓ {c['sha'][:10]} {c['subject']} ({c['author']}, {ago(c['time'])})")
+      for c in r.get("not_pushed", []):
+        print(f"    ↑ {c['sha'][:10]} {c['subject']}")
+      for f in r.get("changed_files", []) + r.get("untracked_files", []):
+        print(f"    ✎ {f}")
 
 
 STATUS_FILTERS = {"stale": lambda c: c["state"] == "stale", "failed": lambda c: c["state"] in ("failed", "lost", "skipped"),
@@ -3542,6 +3890,12 @@ def main() -> int:
     p.add_argument(f"--{k}", action="store_true", help=f"Only those {h} (several: any of them).")
   p.add_argument("--by", choices=["code", "machine"], default="code", help="Grouped by code (default) or by machine.")
   p.set_defaults(fn=cmd_status)
+  p = sub.add_parser("remote", help="Look whether the remotes of the codes have commits the clones do not (git ls-remote; "
+                     "uses gh or glab for github and gitlab if git cannot log in), and what is only local.")
+  p.add_argument("specs", nargs="*", help="Codes (* and ?; default: all).")
+  p.add_argument("--fetch", action="store_true", help="git fetch the branches the variants build from (no pull, no merge).")
+  p.add_argument("-v", "--verbose", action="store_true", help="The commits and changed files too.")
+  p.set_defaults(fn=cmd_remote)
   p = sub.add_parser("update", help="Make code@machine:variant (parts left out: all) up to date: the codes it needs first "
                      "if stale, configure if needed, build, install.")
   p.add_argument("spec", nargs="+")

@@ -34,6 +34,10 @@
 
 # include = ["more/*.toml"]      # more files, relative to this one
 
+# [forges]                       # https remotes that need a login: the CLI that logs in to the host
+# "gitlab.cscs.ch" = "glab"      # (github.com: gh, gitlab.com: glab already; must be installed and
+#                                #  logged in: gh auth login, glab auth login --hostname HOST)
+
 [machines.local]
 root = "~/shipyard"
 jobs = 16
