@@ -120,6 +120,9 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 .diag .loc { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; color: var(--muted); word-break: break-all; }
 .diag .msg { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .diag tr.error .msg { color: var(--err); }
+.orphans { border-collapse: collapse; margin: 8px 0; font-size: 13px; width: auto; }
+.orphans td { padding: 4px 8px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.orphans td.num { text-align: right; white-space: nowrap; }
 .btrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
 .mem.low { color: var(--err); font-weight: 600; }
 .prog .pbar { height: 9px; }
@@ -919,7 +922,7 @@ function syncSource(fields) {
   const br = [...fields.querySelectorAll('input[data-f=branch]')].find(e => e.closest('.fields') === fields);
   if (cb && br) { br.disabled = cb.checked; if (cb.checked) br.value = ''; }
 }
-const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key value="${esc(v)}" style="width:180px" placeholder="debug" title="letters, digits, _, -, . and / (e.g. feature/x)">
+const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key data-orig="${esc(v)}" value="${esc(v)}" style="width:180px" placeholder="debug" title="letters, digits, _, -, . and / (e.g. feature/x)">
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
@@ -1022,6 +1025,7 @@ function renderCfgEditor() {
     <div class="row"><h3>${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(name)}</h3>
       <span style="margin-left:auto" class="row">
         ${kind === 'machines' && !isNew ? '<button data-cfg="test" title="ssh, the root, git and the environment there">Test</button>' : ''}
+        ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
         ${!isNew ? '<button data-cfg="delete">Delete</button>' : ''}
         <button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button></span></div>
     ${file}
@@ -1088,11 +1092,14 @@ function gatherForm() {
       if (!k) throw new Error(b.dataset.layer === 'on' ? 'Choose the machine of each "on" block' : 'Every variant needs a name');
       if (f[b.dataset.layer][k]) throw new Error(`${k} twice in ${b.dataset.layer === 'on' ? '"on a machine"' : 'variants'}`);
       f[b.dataset.layer][k] = l;
+      const orig = b.querySelector('[data-key]').dataset.orig;  // (a renamed variant: its builds go along)
+      if (b.dataset.layer === 'variants' && orig && orig !== k) (f.renames = f.renames || {})[orig] = k;
     }
   }
   return f;
 }
 
+let cfgOrphans = [];
 function cfgShowOut(html) { cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
 
 async function cfgAction(what) {
@@ -1104,13 +1111,35 @@ async function cfgAction(what) {
       else { const f = gatherForm(); body = {form: f, name: f.name}; }
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
       cfgDirty = false; cfgShown = null;
-      toast(r.note || `Saved ${r.file}`, r.note ? 8000 : 3000);
+      const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
+      toast((r.note || `Saved ${r.file}.`) + moved, r.note || moved ? 8000 : 3000);
       await loadConfig();
       if (r.name !== name) cfgHash(kind, r.name);
     } else if (what === 'delete') {
       if (!confirm(`Delete ${kind.slice(0, -1)} ${name}? (Its builds stay on the machines and in the history.)`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
       toast(r.note || `Removed from ${r.file}`); cfgDirty = false; cfgShown = null; cfgHash(); await loadConfig();
+    } else if (what === 'orphans') {
+      cfgShowOut(`<p class="meta">Looking at ${esc(name)}…</p>`);
+      const r = await api(`/api/machine/${encodeURIComponent(name)}/orphans`, {});
+      if (!r.items.length) return cfgShowOut(`<p class="help">Nothing to clean up on ${esc(name)}: every directory there belongs to a code and variant built there.</p>`);
+      const total = r.items.reduce((a, i) => a + i.kb, 0);
+      cfgShowOut(`<p class="help">On ${esc(name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
+        <table class="orphans">${r.items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
+          <td><b>${esc(i.code)}</b>${i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant)}
+            <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
+          <td class="num">${fmtMem(i.kb)}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${ago(i.last.finished)}` : ''}</td></tr>`).join('')}
+          <tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td></td></tr></table>
+        <button class="primary" data-cfg="prune">Remove selected</button>`);
+      cfgOrphans = r.items;
+    } else if (what === 'prune') {
+      const items = [...document.querySelectorAll('[data-orphan]')].filter(c => c.checked).map(c => cfgOrphans[+c.dataset.orphan]);
+      if (!items.length) return;
+      if (!confirm(`Remove on ${name}: ${items.map(i => i.whole ? i.code + ' (the whole code)' : i.code + ':' + i.variant).join(', ')}?`)) return;
+      const b = document.querySelector('[data-cfg=prune]'); pulse(b, true);
+      const r = await api(`/api/machine/${encodeURIComponent(name)}/prune`, {items: items.map(i => ({code: i.code, dir: i.dir}))});
+      toast(`Removed ${r.removed.length} on ${name}`);
+      return cfgAction('orphans');
     } else if (what === 'test') {
       cfgShowOut('<p class="meta">Testing…</p>');
       const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});

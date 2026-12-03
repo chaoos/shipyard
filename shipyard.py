@@ -99,6 +99,9 @@ COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none
            ("builds", "warnings", "INTEGER"), ("builds", "warnings_total", "INTEGER"), ("builds", "warnings_new", "INTEGER"),
            ("builds", "errors", "INTEGER"), ("builds", "cmake_warnings", "INTEGER"), ("builds", "diagnostics", "TEXT"),
            ("builds", "live_counts", "TEXT"),  # JSON, while it runs: warning and error lines so far
+           # code:variant it was built as, when that code or variant was renamed since: its directories on
+           # the machine have the old name (stale until built again; prune removes them)
+           ("builds", "renamed_from", "TEXT"),
            ("builds", "kind", "TEXT"),  # build (also NULL), or test: a test run of the build tests_of (nothing rebuilt)
            ("builds", "tests_of", "INTEGER"), ("builds", "run_tests", "INTEGER"),  # (run_tests: a build that tests too)
            ("builds", "tests", "TEXT"),  # JSON: the result of its test step (parse_tests)
@@ -1132,10 +1135,11 @@ class Yard:
                        "inline table?): move it into a file of its own by hand")
     return f, rest
 
-  def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False, data=None) -> dict:
+  def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False, data=None, renames=None) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<name>.toml (taken out of a file it shares
-    with others); the whole configuration is checked before anything is written."""
+    with others); the whole configuration is checked before anything is written. Renaming it (or
+    variants of a code: renames {old: new}) moves its builds to the new name (rename_history)."""
     if kind not in ("machines", "codes"):
       raise NotFound(kind)
     with self.lock:
@@ -1176,10 +1180,124 @@ class Yard:
       if target.exists() and target not in overrides and not (not create and target == cfg.origin[(kind, name)]):
         raise ValueError(f"{target} exists already (and is not this {kind[:-1]}'s)")
       overrides[target] = text
-      self.check_renders(cfg, Config(cfg.path, overrides))  # (raises if the configuration would not be valid)
+      after = Config(cfg.path, overrides)
+      self.check_renders(cfg, after)  # (raises if the configuration would not be valid)
       self.write_config(overrides, f"shipyard: {'add' if create else 'edit'} {kind[:-1]} {new}"
                         + (f" (was {name})" if not create and new != name else ""))
-      return {"name": new, "file": str(target)}
+      moved = []
+      if not create and new != name:
+        moved.append(f"{name} → {new}: {self.rename_history(kind, name, new)} builds")
+      if kind == "codes" and not create:
+        was, now = cfg.variants(name), after.variants(new)
+        for old_v, new_v in (renames or {}).items():
+          if old_v in was and old_v not in now and new_v in now and new_v not in was:
+            moved.append(f"variant {old_v} → {new_v}: {self.rename_history('variants', old_v, new_v, code=new)} builds")
+      return {"name": new, "file": str(target), "moved": moved}
+
+  def rename_history(self, kind, old, new, code=None) -> int:
+    """The builds (and environment checks) of a renamed machine, code or variant (of code) go to the
+    new name. A machine's builds stay as they were (the same directories there); those of a code or
+    variant are in directories of the old name: renamed_from says so (stale until built again).
+    Returns the number of builds moved."""
+    col = {"machines": "machine", "codes": "code", "variants": "variant"}[kind]
+    where, args = f"{col}=?", [old]
+    if kind == "variants":
+      where, args = "code=? AND variant=?", [code, old]
+    with self.lock:
+      n = self.one(f"SELECT COUNT(*) AS n FROM builds WHERE {where}", args)["n"]
+      mark = "" if kind == "machines" else ", renamed_from=COALESCE(renamed_from, code || ':' || variant)"
+      self.x(f"UPDATE builds SET {col}=?{mark} WHERE {where}", [new, *args])
+      self.x("UPDATE builds SET renamed_from=NULL WHERE renamed_from = code || ':' || variant")  # (renamed back)
+      self.x(f"DELETE FROM checks WHERE {where}", [*args[:-1], new])  # (an older check of the new name)
+      self.x(f"UPDATE checks SET {col}=? WHERE {where}", [new, *args])
+      if kind == "codes":  # what other builds were built against
+        for b in self.q("SELECT id, deps FROM builds WHERE deps LIKE ?", (f'%"{old}"%',)):
+          deps = json.loads(b["deps"] or "{}")
+          if old in deps:
+            deps[new] = deps.pop(old)
+            self.x("UPDATE builds SET deps=? WHERE id=?", (json.dumps(deps), b["id"]))
+    log.info(f"{kind[:-1]} {old} renamed to {new}" + (f" (of {code})" if code else "") + f": {n} builds moved")
+    return n
+
+  # directories on a machine of codes and variants it no longer builds
+  def orphans(self, name) -> list[dict]:
+    """What is left on machine name of codes and variants no longer built there (renamed, removed, or
+    no longer on it): [{code, dir, variant, whole, paths, kb}]; whole: the code is not built there at all
+    (its repository goes too)."""
+    cfg, m = self.config(), self.machine(name)
+    root = self.root(m)
+    keep = {(c, variant_dir(v)) for c in cfg.codes for v in cfg.variants(c) if name in cfg.machines_of(c, v)}
+    codes = {c for c, _ in keep}
+    out = m.sh(f"""cd {shlex.quote(root)} 2>/dev/null || exit 0
+for d in src/*/* build/*/* install/*/*; do [ -d "$d" ] && echo "dir $d"; done
+for r in repos/*.git; do [ -d "$r" ] && echo "repo $r" && git --git-dir="$r" for-each-ref --format="ref $r %(refname)" refs/shipyard/; done
+true""", timeout=60).decode("utf-8", "replace")
+    found: dict = {}  # (code, dir; None: the whole code) -> paths
+    name_ok, dir_ok = re.compile(r"[\w-]+").fullmatch, re.compile(r"[\w.+-]+").fullmatch
+    for line in out.splitlines():
+      what, _, rest = line.partition(" ")
+      if what == "dir":
+        _, c, d = (rest.split("/") + ["", ""])[:3]
+        if name_ok(c) and dir_ok(d) and (c, d) not in keep:
+          found.setdefault((c, None) if c not in codes else (c, d), []).append(rest)
+      elif what == "repo":
+        c = rest[len("repos/"):-len(".git")]
+        if name_ok(c) and c not in codes:
+          found.setdefault((c, None), []).append(rest)
+      elif what == "ref":  # (a variant only pushed so far)
+        repo, ref = rest.split(" ", 1)
+        c, d = repo[len("repos/"):-len(".git")], ref[len("refs/shipyard/"):]
+        if name_ok(c) and dir_ok(d) and c in codes and (c, d) not in keep:
+          found.setdefault((c, d), [])
+    items = [{"code": c, "dir": d, "variant": d.replace("+", "/") if d else None, "whole": d is None, "paths": sorted(ps)}
+             for (c, d), ps in sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1] or ""))]
+    paths = [p for i in items for p in i["paths"]]
+    sizes = {}
+    if paths:
+      du = m.sh(f"cd {shlex.quote(root)} && du -sk -- {' '.join(shlex.quote(p) for p in paths)} 2>/dev/null; true",
+                timeout=300).decode("utf-8", "replace")
+      for line in du.splitlines():
+        kb, _, p = line.partition("\t")
+        if kb.isdigit():
+          sizes[p] = int(kb)
+    for i in items:
+      i["kb"] = sum(sizes.get(p, 0) for p in i["paths"])
+      if i["whole"]:  # (its builds: under its name, or renamed since)
+        sql, args = "(code=? OR renamed_from LIKE ?)", (i["code"], i["code"] + ":%")
+      else:
+        sql, args = "((code=? AND variant=?) OR renamed_from=?)", (i["code"], i["variant"], f"{i['code']}:{i['variant']}")
+      last = self.q(f"SELECT id, finished, state FROM builds WHERE machine=? AND {sql} ORDER BY id DESC LIMIT 1", (name, *args))
+      i["last"] = dict(last[0]) if last else None
+    return items
+
+  def prune(self, name, chosen: list[dict] | None = None) -> list[dict]:
+    """Removes on machine name what orphans finds (chosen: [{code, dir}] of those; None: all), not while a
+    build runs there. Returns what was removed."""
+    with self.lock:
+      if self.q(f"SELECT id FROM builds WHERE machine=? AND state IN ({','.join('?' * len(ACTIVE))})", (name, *ACTIVE)):
+        raise ValueError(f"Builds are queued or running on {name}: clean up when they are done")
+    items = self.orphans(name)
+    if chosen is not None:
+      want = {(c.get("code"), c.get("dir")) for c in chosen}
+      items = [i for i in items if (i["code"], i["dir"]) in want]
+    if not items:
+      return []
+    m, root = self.machine(name), self.root(self.machine(name))
+    lines = [f"cd {shlex.quote(root)} || exit 1"]
+    for i in items:
+      c = shlex.quote(i["code"])
+      if i["whole"]:
+        lines.append(f"rm -rf src/{c} build/{c} install/{c} repos/{c}.git")
+      else:
+        d = shlex.quote(i["dir"])
+        lines += [f"[ -d repos/{c}.git ] && git --git-dir=repos/{c}.git worktree remove --force src/{c}/{d} 2>/dev/null",
+                  f"rm -rf src/{c}/{d} build/{c}/{d} install/{c}/{d}",
+                  f"[ -d repos/{c}.git ] && {{ git --git-dir=repos/{c}.git update-ref -d refs/shipyard/{d} 2>/dev/null; "
+                  f"git --git-dir=repos/{c}.git worktree prune; }}",
+                  f"rmdir src/{c} build/{c} install/{c} 2>/dev/null"]
+    m.sh("\n".join(lines) + "\ntrue\n", timeout=600)
+    log.info(f"pruned on {name}: " + ", ".join(f"{i['code']}" + (f":{i['variant']}" if i["dir"] else "") for i in items))
+    return items
 
   def render_errors(self, cfg: Config) -> dict:
     """{(code, machine, variant): error} of the builds of a configuration that do not resolve."""
@@ -1582,9 +1700,11 @@ rm -rf "$d"
     snap = self.snapshot(code, variant)
     out["local"] = snap
     if ok:
+      if ok["renamed_from"]:  # (its paths differ: the recipe too)
+        out["reasons"].append(f"renamed: built as {ok['renamed_from']}")
       if snap.get("sha") and snap["sha"] != ok["sha"]:
         out["reasons"].append("code changed")
-      if r and self.root(self.machine(machine), resolve=False) and r["recipe"] != ok["recipe"]:
+      if r and self.root(self.machine(machine), resolve=False) and r["recipe"] != ok["recipe"] and not ok["renamed_from"]:
         out["reasons"].append("recipe changed")
       built_against = json.loads(ok["deps"] or "{}")
       for d, dv in (r["needs"] if r else {}).items():
@@ -1703,9 +1823,11 @@ rm -rf "$d"
         if queued:
           out.append(queued["id"])
           continue
-        before = self.last(*key, ACTIVE)
-        if not before and not self.last(*key, ("done",)):
+        before, done = self.last(*key, ACTIVE), self.last(*key, ("done",))
+        if not before and not done:
           raise ValueError(f"{'@'.join(key[:2])}:{key[2]} was never built: build it first (or build and test)")
+        if not before and done["renamed_from"]:
+          raise ValueError(f"{'@'.join(key[:2])}:{key[2]} was built as {done['renamed_from']} (in its directories): build it first (or build and test)")
         out.append(self.x("INSERT INTO builds (code, machine, variant, state, after, queued, kind) VALUES (?, ?, ?, 'queued', ?, ?, 'test')",
                           (*key, json.dumps([before["id"]] if before else []), time.time()))[0])
     self.wake.set()
@@ -2387,7 +2509,8 @@ class Handler(BaseHandler):
     self.send_json(dict(r, note=self.hub.commit_note))
 
   def post_config_save(self, arg, kind, name):
-    r = self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"))
+    r = self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"),
+                             renames=(arg.get("form") or {}).get("renames"))
     self.send_json(dict(r, note=self.hub.commit_note))
 
   def post_config_delete(self, arg, kind, name):
@@ -2400,6 +2523,12 @@ class Handler(BaseHandler):
 
   def post_machine_test(self, arg, name):
     self.send_json({"output": self.hub.test_machine(name)})
+
+  def post_orphans(self, arg, name):
+    self.send_json({"items": self.hub.orphans(name)})
+
+  def post_prune(self, arg, name):
+    self.send_json({"removed": self.hub.prune(name, arg.get("items") or [])})
 
   def post_connection(self, arg, name, action):
     self.send_json({"output": self.hub.connection(name, action)})
@@ -2419,6 +2548,8 @@ Handler.ROUTES = [
   ("POST", r"/api/check", Handler.post_check),
   ("POST", r"/api/machine/([^/]+)/(connect|disconnect|reconnect)", Handler.post_connection),
   ("POST", r"/api/machine/([^/]+)/test", Handler.post_machine_test),
+  ("POST", r"/api/machine/([^/]+)/orphans", Handler.post_orphans),
+  ("POST", r"/api/machine/([^/]+)/prune", Handler.post_prune),
   ("GET", r"/api/config", Handler.get_config),
   ("POST", r"/api/config/commit", Handler.post_config_commit),
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
@@ -2775,6 +2906,50 @@ def cmd_build_type(y: Yard, args):
       print(y.commit_note)
 
 
+def cmd_prune(y: Yard, args):
+  items = y.orphans(args.machine)
+  if not items:
+    print(f"Nothing to clean up on {args.machine}: every directory there belongs to a code and variant built there.")
+    return
+  print(f"On {args.machine}, of codes and variants it no longer builds (renamed, removed, or not on it any more):")
+  for i in items:
+    what = f"{i['code']} (the whole code)" if i["whole"] else f"{i['code']}:{i['variant']}"
+    last = f", last build {i['last']['id']}, {ago(i['last']['finished'])}" if i["last"] else ""
+    print(f"  {what:32} {gb(i['kb']):>9}{last}")
+    for p in i["paths"]:
+      print(f"      {p}")
+  print(f"  {'total':32} {gb(sum(i['kb'] for i in items)):>9}")
+  if not args.yes:
+    if not sys.stdin.isatty() or input("Remove these? [y/N] ").strip().lower() not in ("y", "yes"):
+      print("Nothing removed.")
+      return
+  removed = y.prune(args.machine, [{"code": i["code"], "dir": i["dir"]} for i in items])
+  print(f"Removed {len(removed)}.")
+
+
+def cmd_renamed(y: Yard, args):
+  """After renaming in the configuration by hand: the builds of the old name go to the new one."""
+  cfg = y.config()
+  if args.old.startswith("@") and args.new.startswith("@"):
+    kind, old, new, code = "machines", args.old[1:], args.new[1:], None
+    known = cfg.machines
+  elif ":" in args.old or ":" in args.new:
+    (code, old), (code2, new) = args.old.split(":", 1), args.new.split(":", 1)
+    if code != code2:
+      raise SystemExit("shipyard: a variant is renamed within its code: quda:old quda:new")
+    if code not in cfg.codes:
+      raise SystemExit(f"shipyard: no code {code}")
+    kind, known = "variants", cfg.variants(code)
+  else:
+    kind, old, new, code, known = "codes", args.old, args.new, None, cfg.codes
+  if new not in known:
+    raise SystemExit(f"shipyard: {args.new} is not in the configuration (rename it there first)")
+  if old in known:
+    raise SystemExit(f"shipyard: {args.old} is still in the configuration")
+  print(f"{args.old} → {args.new}: {y.rename_history(kind, old, new, code=code)} builds moved"
+        + ("" if kind == "machines" else " (stale until built again; shipyard.py prune MACHINE removes the old directories)"))
+
+
 def cmd_connect(y: Yard, args):
   """In this terminal: password and MFA prompts work (no BatchMode)."""
   m = y.machine(args.machine)
@@ -2855,6 +3030,16 @@ def main() -> int:
   g.add_argument("--only-here", dest="scope", action="store_const", const="machine", help="Only on this machine.")
   g.add_argument("--variant", dest="scope", action="store_const", const="variant", help="For the variant.")
   p.set_defaults(fn=cmd_build_type)
+  p = sub.add_parser("prune", help="Remove the directories on a machine of codes and variants no longer built there "
+                     "(renamed, removed, or not on it any more), after showing them.")
+  p.add_argument("machine")
+  p.add_argument("-y", "--yes", action="store_true", help="Without asking.")
+  p.set_defaults(fn=cmd_prune)
+  p = sub.add_parser("renamed", help="After renaming a code, variant or machine in the configuration by hand: its builds "
+                     "go to the new name (the page does this itself). quda:old quda:new, oldcode newcode, @oldmachine @newmachine.")
+  p.add_argument("old")
+  p.add_argument("new")
+  p.set_defaults(fn=cmd_renamed)
   p = sub.add_parser("connect", help="Open the shared ssh connection to a machine here (password, MFA).")
   p.add_argument("machine")
   p.set_defaults(fn=cmd_connect)
