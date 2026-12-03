@@ -74,7 +74,7 @@ description = "QUDA (cmake)"
 build_type = "RELEASE"
 vars = { target = "CUDA", extra = "" }
 # configure runs before build, but only when needed: the first time in the build directory, when
-# it, the environment or the wrapper changed, or when asked for (Reconfigure, build -r)
+# it, the environment or the wrapper changed, or when asked for (Configure: the stage alone)
 configure = '''
 cmake -S {src} -B {build} -G Ninja -DCMAKE_INSTALL_PREFIX={prefix} \
   -DQUDA_TARGET_TYPE={target} -DQUDA_GPU_ARCH={gpu_arch} {cmake_build_type} \
@@ -82,7 +82,7 @@ cmake -S {src} -B {build} -G Ninja -DCMAKE_INSTALL_PREFIX={prefix} \
 '''
 build = "cmake --build {build} -j {jobs}"
 install = "cmake --install {build}"   # after a successful build, into {prefix}
-# tests: with Build & test, Test (nothing rebuilt), build --test, or every time with test_on_build = true;
+# tests: with Test (nothing rebuilt), update --test, or on every update with test_on_build = true;
 # failing tests do not fail the build, ctest's summary gives the counts
 test = "ctest --test-dir {build} -j 4 --output-on-failure"
 machines = ["local", "gpu7", "daint", "mi300"]   # where it is built (default: everywhere)
