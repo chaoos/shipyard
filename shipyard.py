@@ -1821,13 +1821,13 @@ rm -rf "$d"
       out["state"] = "stale" if out["reasons"] else "up to date"
     # the stages one can run on their own now (None), or why not; with jobs queued or running, those decide
     busy = bool(active)
-    under = {k: self.stage_under_way(key, k) for k in ("configure", "compile", "install", "test", "clean")} if busy else {}
+    under = {k: self.stage_under_way(key, k) for k in ("update", "configure", "compile", "install", "test", "clean")} if busy else {}
     out["stages"] = {
       "configure": None if r and r["configure_sh"] else "no configure step",
       "compile": None if r and (busy or not r["configure_sh"] or configured) else "not configured: Configure first (or Update)",
       "install": "no install step" if not (r and r["install_sh"]) else None if ok or busy else "nothing built",
       "test": "no test step" if not (r and r["test_sh"]) else None if ok or busy else "nothing built",
-      "clean": None if busy or last or cfg_state else "nothing to remove"}
+      "clean": None if busy or last or cfg_state else "nothing to remove", "update": None}
     for k, why in under.items():
       if why and not out["stages"][k]:
         out["stages"][k] = why
@@ -1952,11 +1952,23 @@ rm -rf "$d"
     """Why a stage of a cell cannot be asked for again now: a job of it is queued or running, or a running job
     (an update) is in that phase; None if it can."""
     part = {"compile": "build"}.get(stage, stage)
+    tests_too = None
     for b in self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state IN ({','.join('?' * len(ACTIVE))}) "
                     "ORDER BY id", (*key, *ACTIVE)):
       kind = b["kind"] or "build"
       if kind == stage:
         return f"{KIND_LABEL[kind]} {b['id']} is {b['state']} already"
+      if kind == "build" and stage in ("update", "configure", "compile", "install", "test"):  # (an update does those)
+        if stage == "test":
+          if tests_too is None:
+            try:
+              tests_too = bool(self.render(*key)["test_on_build"])
+            except Exception:
+              tests_too = False
+          if not (b["run_tests"] or tests_too):
+            continue
+        does = "configures (if needed), builds and installs" + (" and tests" if stage == "test" else "")
+        return f"update {b['id']} is {b['state']}: it {does}"
       if b["state"] == "running" and (self.progress_of(b) or {}).get("phase") == part:
         return f"{KIND_LABEL[kind]} {b['id']} is running its {part} step"
     return None
