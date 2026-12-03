@@ -198,6 +198,8 @@ def status_text(c) -> str:
     why += f" [not set there: {', '.join(c['missing'])}]"
   if c.get("tests"):
     what += f", {tests_text(c['tests'])}"
+  if c.get("instances"):
+    what += f", +{c['instances']} parameter build{'s' if c['instances'] > 1 else ''}"
   if ok and ok.get("warnings"):
     what += f", {ok['warnings']} warnings" + (f" ({ok['warnings_new']} new)" if ok.get("warnings_new") else "")
   if c["state"] in BAD and c["last"] and c["last"].get("errors"):
@@ -518,13 +520,19 @@ def cmd_build_type(y: Yard, args):
 
 
 def cmd_prune(y: Yard, args):
-  items = y.orphans(args.machine)
+  items = y.orphans(args.machine, args.days)
   if not items:
-    print(f"Nothing to clean up on {args.machine}: every directory there belongs to a code and variant built there.")
+    print(f"Nothing to clean up on {args.machine}: every directory there belongs to a code and variant built there "
+          f"(and parameter builds and snapshots were used in the last {args.days} days).")
     return
-  print(f"On {args.machine}, of codes and variants it no longer builds (renamed, removed, or not on it any more):")
+  print(f"On {args.machine}, of codes and variants it no longer builds (renamed, removed, or not on it any more), and "
+        f"parameter builds and snapshots no study used for {args.days} days:")
   for i in items:
-    what = f"{i['code']} (the whole code)" if i["whole"] else f"{i['code']}:{i['variant']}" + (f" in {i['env']}" if i["env"] else "")
+    kind = i.get("kind")
+    what = (f"snapshot of build {i['build']}" if kind == "snapshot"
+            else f"{i['code']}:{i['variant'] or i['dir'] + ' (unknown parameter build)'}" + (f" in {i['env']}" if i["env"] else "")
+            if kind == "params" else f"{i['code']} (the whole code)" if i["whole"]
+            else f"{i['code']}:{i['variant']}" + (f" in {i['env']}" if i["env"] else ""))
     last = f", last build {i['last']['id']}, {ago(i['last']['finished'])}" if i["last"] else ""
     print(f"  {what:32} {gb(i['kb']):>9}{last}")
     for p in i["paths"]:
@@ -534,7 +542,7 @@ def cmd_prune(y: Yard, args):
     if not sys.stdin.isatty() or input("Remove these? [y/N] ").strip().lower() not in ("y", "yes"):
       print("Nothing removed.")
       return
-  removed = y.prune(args.machine, [{"code": i["code"], "dir": i["dir"], "env": i["env"]} for i in items])
+  removed = y.prune(args.machine, [{"code": i["code"], "dir": i["dir"], "env": i["env"]} for i in items], args.days)
   print(f"Removed {len(removed)}.")
 
 
@@ -577,6 +585,245 @@ def cmd_connect(y: Yard, args):
     print(f"{m.name}: connected")
   y.set_setting(f"disconnected:{m.name}", "0")
   return 0
+
+
+# --- Studies ----------------------------------------------------------------------------------------------
+
+RUN_COLORS = {"completed": "32", "waiting": "36", "submitting": "36", "pending": "36", "running": "35", "new": "90",
+              "problem": "31", "failed": "31", "timeout": "31", "oom": "31", "node_fail": "31", "lost": "31",
+              "cancelled": "90", "preempted": "33"}
+
+
+def rpaint(text, state):
+  return f"\033[{RUN_COLORS.get(state, '0')}m{text}\033[0m" if sys.stdout.isatty() else text
+
+
+def run_text(r) -> str:
+  """A run's state in a few words: pending (Priority, ~10:00), running 3m on nid001, failed (exit 7), 0.128 s."""
+  if not r:
+    return "new"
+  st, out = r["state"], r["state"]
+  if st == "pending" and r.get("reason"):
+    out += f" ({r['reason']}" + (f", ~{r['est_start'][11:16]}" if r.get("est_start") and "T" in r["est_start"] else "") + ")"
+  elif st == "running" and r.get("started"):
+    out += f" {fmt_s(time.time() - r['started'])}" + (f" on {r['nodelist']}" if r.get("nodelist") else "")
+  elif st == "cancelled" and r.get("error"):
+    out += f" ({r['error']})"
+  elif st in ("failed", "timeout", "oom", "node_fail", "lost") and (r.get("error") or r.get("exit_code")):
+    out += f" ({r.get('error') or 'exit ' + str(r['exit_code']).split(':')[0]})"
+  return out
+
+
+def fmt_s(s) -> str:
+  s = int(s or 0)
+  return f"{s}s" if s < 90 else f"{s // 60}m" if s < 5400 else f"{s // 3600}h{s % 3600 // 60:02d}"
+
+
+def cmd_study_list(y: Yard, args):
+  rows = y.study_list()
+  if not rows:
+    print("No studies: register them in the configuration, studies = [\"~/studies/*/study.toml\"]")
+  for s in rows:
+    if s["error"]:
+      print(paint(f"{s['name']}: {s['error']}", "failed"))
+      continue
+    counts = ", ".join(rpaint(f"{n} {k}", k) for k, n in sorted(s["counts"].items())) or "not submitted"
+    print(f"{s['name']:<20} {s['code']} on {', '.join(s['targets'])}: {counts}"
+          + (f", {s['node_hours']:.1f} node-hours" if s["node_hours"] else "") + (f"  — {s['description']}" if s["description"] else ""))
+
+
+def cmd_study_plan(y: Yard, args):
+  p = y.study_plan(args.study)
+  print(f"{p['name']}: {p['code']}:{', '.join(p['variants'])} on {', '.join(t for ts in p['targets'].values() for t in ts)}"
+        f", {len(p['runs'])} runs ({' × '.join(f'{k} {len(v)}' for k, v in p['axes'].items())}"
+        + (f" × {p['repeats']} repeats" if p["repeats"] > 1 else "") + ")")
+  for v, pin in p["pins"].items():
+    if p["commit"] == "follow":
+      print(f"  commit: follows {p['code']}:{v}")
+    elif "error" in pin:
+      print(paint(f"  commit: {pin['error']}", "failed"))
+    else:
+      print(f"  commit: {pin['sha'][:12]} " + ("(pinned)" if pin["pinned"] else "(pinned when submitted)"))
+  print(f"builds ({len(p['builds'])}):")
+  for b in p["builds"]:
+    print(f"  {paint(b['state'], b['state']):<22} {b['code']}@{b['target']}  {b['params'] or b['variant']}  ({b['runs']} runs)")
+  print(f"arrays: {p['arrays']}; node-hours: " + (", ".join(f"{m} {h:.1f}" for m, h in p["node_hours"].items()) or "(no time limits)"))
+  print_runs(p["runs"], args)
+  for x in p["problems"]:
+    print(paint(f"problem: {x}", "failed"))
+  return 1 if p["problems"] and not p["runs"] else 0
+
+
+def print_runs(runs, args, metrics=()):
+  by_target = defaultdict(lambda: defaultdict(list))
+  for r in runs:
+    by_target[r["target"]][r["slug"]].append(r)
+  for t, points in by_target.items():
+    print(t)
+    for slug, rs in points.items():
+      cells = []
+      for r in rs:
+        run = r.get("run") if "run" in r else r
+        st = "problem" if r.get("problem") else (run or {}).get("state", "new")
+        text = run_text(run) if run else ("problem" if r.get("problem") else "new")
+        m = (run or {}).get("metrics") or {}
+        if m:
+          text += " " + " ".join(f"{k}={v}" for k, v in m.items() if not isinstance(v, list))
+        cells.append(rpaint(text, st))
+      print(f"  {slug:<30} " + "  |  ".join(cells))
+
+
+def cmd_study_submit(y: Yard, args):
+  mode = "missing" if args.missing else "failed" if args.failed else "both"
+  r = y.submit_study(args.study, mode, repin=args.repin, only=args.point or None)
+  print(f"{r['runs']} runs to submit" + (f", {r['skipped']} with problems left out" if r["skipped"] else "")
+        + (f"; builds: {', '.join(map(str, r['builds']))}" if r["builds"] else ""))
+  for x in r["problems"]:
+    print(paint(f"problem: {x}", "failed"))
+  if not r["runs"]:
+    return 0
+  if args.detach:
+    study_in_background(y, args.study)
+    return 0
+  start_engine(y)
+  try:
+    ids = sorted({i for i in r["builds"] if i} | {a for i in r["builds"] if i for a in waits_for(y, i)})
+    if ids:
+      follow(y, ids)
+    while y.q("SELECT 1 FROM runs WHERE study=? AND state IN ('waiting', 'submitting')", (args.study,)):
+      time.sleep(POLL_SECONDS)
+    for t in y.starting:
+      t.join()
+  except KeyboardInterrupt:
+    for t in y.starting:
+      t.join()
+    study_in_background(y, args.study)
+    return 130
+  counts = defaultdict(int)
+  for x in y.q("SELECT state FROM runs WHERE study=?", (args.study,)):
+    counts[x["state"]] += 1
+  print("submitted: " + ", ".join(rpaint(f"{n} {k}", k) for k, n in counts.items())
+        + f" (shipyard study status {args.study}; shipyard serve follows them)")
+  return 0
+
+
+def study_in_background(y: Yard, name):
+  with open(y.dir / "drive.log", "ab") as out:
+    subprocess.Popen([sys.executable, "-m", "shipyard", "-c", str(y.config_path), "--state-dir", str(y.dir),
+                      "study", "drive", name], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+  print(f"The builds and the submission go on in the background (shipyard study status {name}).")
+
+
+def cmd_study_drive(y: Yard, args):
+  logging.getLogger().setLevel(logging.INFO)
+  start_engine(y)
+  while y.q("SELECT 1 FROM runs WHERE study=? AND state IN ('waiting', 'submitting')", (args.study,)):
+    time.sleep(POLL_SECONDS)
+  for t in y.starting:
+    t.join()
+
+
+def cmd_study_status(y: Yard, args):
+  y.study(args.study)
+  y.poll_runs(force_study=args.study)
+  for t in y.starting:
+    t.join()
+  runs = y.study_runs(args.study)
+  if not runs:
+    print(f"{args.study}: nothing submitted yet (shipyard study plan {args.study})")
+    return 0
+  counts = defaultdict(int)
+  for r in runs:
+    counts[r["state"]] += 1
+  hours = sum(r["node_hours"] or 0 for r in runs)
+  print(f"{args.study}: " + ", ".join(rpaint(f"{n} {k}", k) for k, n in counts.items()) + (f"; {hours:.2f} node-hours" if hours else ""))
+  print_runs(runs, args)
+  return 0
+
+
+def cmd_study_results(y: Yard, args):
+  s = y.study(args.study)
+  changed = y.write_results(s)
+  print(f"{s.results} ({'written' if changed else 'unchanged'})")
+  if s.results.exists():
+    sys.stdout.write(s.results.read_text())
+
+
+def cmd_study_cancel(y: Yard, args):
+  n = y.cancel_study(args.study, args.points or None)
+  print(f"{n} runs cancelled" + (" (submitted ones: once their jobs are gone; shipyard study status shows it)" if n else ""))
+
+
+def find_run(y: Yard, study, point, target=None, rep=None) -> dict:
+  rows = [r for r in y.study_runs(study) if (point.isdigit() and r["id"] == int(point)) or r["slug"] == point]
+  rows = [r for r in rows if (not target or target in (r["target"], base_of(r["target"]))) and (not rep or r["rep"] == rep)]
+  if not rows:
+    raise ValueError(f"{study}: no run {point}" + (f" on {target}" if target else "") + (f", repeat {rep}" if rep else "")
+                     + " (points: shipyard study status)")
+  if len(rows) > 1:
+    raise ValueError(f"{study} {point}: {len(rows)} runs (" + ", ".join(f"{r['target']} r{r['rep']}" for r in rows)
+                     + "): --target and --rep choose")
+  return rows[0]
+
+
+def cmd_study_log(y: Yard, args):
+  r = find_run(y, args.study, args.point, args.target, args.rep)
+  shown = {"stdout": "", "stderr": ""}
+  while True:
+    out = y.run_log(r["id"], args.bytes)
+    for k in ("stdout", "stderr"):
+      text = out[k]
+      if text != shown[k]:
+        new = text[len(shown[k]):] if text.startswith(shown[k]) else text
+        if new:
+          print((f"--- {k}\n" if not shown[k] else "") + new.rstrip("\n"), file=sys.stderr if k == "stderr" else sys.stdout, flush=True)
+        shown[k] = text
+    if not args.follow or out["state"] not in ("waiting", "submitting", "pending", "running"):
+      break
+    y.poll_runs(force_study=args.study)
+    time.sleep(3)
+  print(paint(f"--- {r['target']} {r['slug']} r{r['rep']}: {run_text(y.run_brief(y.one('SELECT * FROM runs WHERE id=?', (r['id'],))))}", "done"))
+
+
+def add_study_parser(sub):
+  p = sub.add_parser("study", help="Studies: runs of a code over parameters (shipyard study -h).")
+  ss = p.add_subparsers(dest="scmd", required=True)
+  q = ss.add_parser("list", help="The studies the configuration registers (studies = [globs]), with their runs.")
+  q.set_defaults(fn=cmd_study_list)
+  q = ss.add_parser("plan", help="Its runs, the builds they need, node-hours, problems (submits nothing).")
+  q.add_argument("study")
+  q.set_defaults(fn=cmd_study_plan)
+  q = ss.add_parser("submit", help="Build what its runs need and submit them as their builds finish (again: only the "
+                    "missing and failed ones).")
+  q.add_argument("study")
+  g = q.add_mutually_exclusive_group()
+  g.add_argument("--missing", action="store_true", help="Only runs never submitted.")
+  g.add_argument("--failed", action="store_true", help="Only runs that failed (or timed out, were cancelled, lost).")
+  q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
+  q.add_argument("--point", action="append", help="Only this point (its name in status; several: repeat).")
+  q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
+  q.set_defaults(fn=cmd_study_submit)
+  q = ss.add_parser("status", help="Its runs (asks the machines now), with their state and metrics.")
+  q.add_argument("study")
+  q.set_defaults(fn=cmd_study_status)
+  q = ss.add_parser("results", help="Write its results table (if it changed) and print it.")
+  q.add_argument("study")
+  q.set_defaults(fn=cmd_study_results)
+  q = ss.add_parser("cancel", help="Cancel its runs under way (only of these points).")
+  q.add_argument("study")
+  q.add_argument("points", nargs="*")
+  q.set_defaults(fn=cmd_study_cancel)
+  q = ss.add_parser("log", help="The end of a run's stdout and stderr.")
+  q.add_argument("study")
+  q.add_argument("point", help="Its point as status names it (or the run's id).")
+  q.add_argument("--target", help="The machine or MACHINE%%ENV (if it runs on several).")
+  q.add_argument("--rep", type=int, help="The repeat (if there are several).")
+  q.add_argument("-f", "--follow", action="store_true", help="Until it ends.")
+  q.add_argument("--bytes", type=int, default=20000, help="How much of the end (default 20000).")
+  q.set_defaults(fn=cmd_study_log)
+  q = ss.add_parser("drive")  # (internal: submit -d)
+  q.add_argument("study")
+  q.set_defaults(fn=cmd_study_drive)
 
 
 def cmd_serve(y: Yard, args):
@@ -667,6 +914,8 @@ def main() -> int:
                      "(renamed, removed, or not on it any more), after showing them.")
   p.add_argument("machine")
   p.add_argument("-y", "--yes", action="store_true", help="Without asking.")
+  p.add_argument("--days", type=int, default=30, help="Parameter builds and snapshots no study used for this long "
+                 "(default 30) go too.")
   p.set_defaults(fn=cmd_prune)
   p = sub.add_parser("renamed", help="After renaming a code, variant or machine in the configuration by hand: its builds "
                      "go to the new name (the page does this itself). quda:old quda:new, oldcode newcode, @oldmachine @newmachine, "
@@ -680,6 +929,7 @@ def main() -> int:
   p = sub.add_parser("drive")  # (internal: --detach)
   p.add_argument("ids", nargs="+", type=int)
   p.set_defaults(fn=cmd_drive)
+  add_study_parser(sub)
   p = sub.add_parser("serve", help="The web page.")
   add_server_args(p, 8766, None)
   p.set_defaults(fn=cmd_serve)

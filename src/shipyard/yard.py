@@ -8,19 +8,21 @@ import tomllib
 from pathlib import Path
 
 from .hub import MASTER_HINT, NotFound
-from .clones import snapshot
+from .clones import pinned_snapshot, snapshot
 from .common import COLUMNS, SCHEMA, SNAPSHOT_TTL
 from .config import Config
 from .editing import Editing
 from .jobs import Jobs
 from .machines import Machine
 from .names import base_of
+from .params import base_variant, split_instance
 from .remotes import Remotes
+from .runs import Runs
 from .render import Render
 from .status import Status
 
 
-class Yard(Editing, Render, Remotes, Status, Jobs):
+class Yard(Editing, Render, Remotes, Status, Jobs, Runs):
   def __init__(self, state_dir: Path, config_path: Path):
     self.dir, self.config_path = state_dir, config_path
     self.logs = state_dir / "logs"
@@ -131,7 +133,7 @@ class Yard(Editing, Render, Remotes, Status, Jobs):
     """What a variant of a code is built from: (branch, tag or commit, None) and whether the current state of
     the clone with untracked files (current = true); the variant's setting, else the code's. Neither: what
     is checked out, with the uncommitted changes of tracked files."""
-    c = (cfg or self.config()).codes[code]
+    c, variant = (cfg or self.config()).codes[code], base_variant(variant)
     for layer in (c.get("variants", {}).get(variant, {}), c):
       if layer.get("current") or (layer is c and layer.get("untracked")):
         return None, True
@@ -140,12 +142,16 @@ class Yard(Editing, Render, Remotes, Status, Jobs):
     return None, False
 
   def snapshot(self, code, variant="default", fresh=False) -> dict:
-    """{sha, base, branch, dirty, subject} of what is built of the code's variant now (from its local clone), or {error}."""
+    """{sha, base, branch, dirty, subject} of what is built of the code's variant now (from its local clone), or {error}.
+    A parameter build with a pinned commit: that commit, always."""
     c, source = self.config().codes[code], self.source_of(code, variant)
+    pin = split_instance(variant)[2]
+    if pin:
+      source = ("pin", pin)
     t, snap = self.snapshots.get((code, source), (0, None))
     if fresh or time.time() - t > SNAPSHOT_TTL:
       try:
-        snap = snapshot(c["path"], source[1], source[0])
+        snap = pinned_snapshot(c["path"], pin) if pin else snapshot(c["path"], source[1], source[0])
       except Exception as e:
         snap = {"error": str(e)}
       self.snapshots[(code, source)] = (time.time(), snap)

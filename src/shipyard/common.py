@@ -47,6 +47,23 @@ CREATE TABLE IF NOT EXISTS remote_checks (  -- the last look at a branch or tag 
 CREATE TABLE IF NOT EXISTS checks (
   code TEXT, machine TEXT, variant TEXT, build INTEGER, at REAL, fingerprint TEXT, diff TEXT,
   PRIMARY KEY (code, machine, variant));
+-- studies: the commits they pinned ({code:variant: sha})
+CREATE TABLE IF NOT EXISTS studies (name TEXT PRIMARY KEY, path TEXT, pins TEXT, created REAL);
+-- a study's runs: one per (target, point, repeat), its latest attempt
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY, study TEXT NOT NULL, target TEXT NOT NULL, pkey TEXT NOT NULL, rep INTEGER NOT NULL,
+  slug TEXT, point TEXT,   -- point: JSON of its values
+  variant TEXT,            -- the build it runs: a parameter build (VARIANT[...]) or the variant
+  build INTEGER, state TEXT,  -- waiting (for its build), submitting, pending, running, completed, failed, timeout, oom, ...
+  reason TEXT, est_start TEXT, array INTEGER, task INTEGER, job TEXT, run_dir TEXT, run_env TEXT, attempt INTEGER,
+  queued REAL, submitted REAL, started REAL, finished REAL, exit_code TEXT, nodelist TEXT, nnodes INTEGER,
+  elapsed REAL, node_hours REAL, metrics TEXT, problems TEXT, error TEXT,
+  UNIQUE (study, target, pkey, rep));
+CREATE INDEX IF NOT EXISTS runs_state ON runs (state);
+-- a job array (Slurm) or a sequence of runs (the shell launcher)
+CREATE TABLE IF NOT EXISTS arrays (
+  id INTEGER PRIMARY KEY, study TEXT, target TEXT, variant TEXT, build INTEGER, launcher TEXT, job TEXT, jobdir TEXT,
+  script TEXT, submitted REAL);
 """
 
 # Printed on the machine after its environment is loaded: what a build was made with.

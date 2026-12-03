@@ -113,10 +113,10 @@ class Handler(BaseHandler):
     self.send_json({"output": self.hub.test_machine(name)})
 
   def post_orphans(self, arg, name):
-    self.send_json({"items": self.hub.orphans(name)})
+    self.send_json({"items": self.hub.orphans(name, int(arg.get("days", 30)))})
 
   def post_prune(self, arg, name):
-    self.send_json({"removed": self.hub.prune(name, arg.get("items") or [])})
+    self.send_json({"removed": self.hub.prune(name, arg.get("items") or [], int(arg.get("days", 30)))})
 
   def post_connection(self, arg, name, action):
     self.send_json({"output": self.hub.connection(name, action)})

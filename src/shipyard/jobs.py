@@ -16,6 +16,11 @@ from .logs import (COUNT_SH, PROGRESS_GREP, fingerprint_diff, fingerprint_sh, lo
                    parse_tests, scan_diagnostics, tests_text)
 from .machines import Machine
 from .names import base_of, on_branch, parse_spec, ref_name
+from .params import value_text
+
+
+def params_text(r) -> str:
+  return ", ".join(f"{k}={value_text(v)}" for k, v in (r.get("params") or {}).items())
 
 
 class Jobs:
@@ -189,6 +194,7 @@ class Jobs:
     while True:
       try:
         self.schedule()
+        self.advance_studies()
       except Exception:
         log.exception("scheduler")
       self.wake.wait(POLL_SECONDS)
@@ -413,7 +419,7 @@ echo $? > "$d/test_exit"
     q = shlex.quote
     src, build_dir, prefix = q(v["src"]), q(v["build"]), q(v["prefix"])
     install = bool(r["install_sh"]) if install is None else install
-    what = f"{v['code']}@{v['machine']}{'%' + v['env'] if v.get('env') else ''}:{v['variant']}"
+    what = f"{v['code']}@{v['machine']}{'%' + v['env'] if v.get('env') else ''}:{r.get('variant') or v['variant']}"
     desc = (f", {snap['sha'][:10]}{on_branch(snap)}" + (" (with uncommitted changes)" if snap["dirty"] else "")) if snap else ""
     marker = f"{build_dir}/{CONFIGURED}"
     cmd = [f"""d=$(pwd)
@@ -434,6 +440,9 @@ fi
 if [ -f {src}/.gitmodules ]; then git -C {src} submodule update -q --init --recursive; fi
 echo "[shipyard] source: {v['src']}"
 """)
+      for i, dest in enumerate(r.get("files") or {}):  # (a parameter build: its files, rendered with its parameters)
+        cmd.append(f'mkdir -p "$(dirname {src}/{q(dest)})"; cp "$d/file{i}" {src}/{q(dest)}; '
+                   f'echo "[shipyard] rendered {dest} (parameters: {params_text(r)})"\n')
     if clean:
       cmd.append(self.clean_step(src, build_dir))
     if env:
@@ -463,7 +472,8 @@ export CLICOLOR_FORCE=1 CMAKE_COLOR_DIAGNOSTICS=ON FORCE_COLOR=1
     if test:
       cmd.append(self.test_step(r))
     cmd.append("exit 0\n")
-    files = {"env.sh": r["env_sh"], "build.sh": r["build_sh"], "configure.sh": r["configure_sh"] or "",
+    files = {**{f"file{i}": text for i, text in enumerate((r.get("files") or {}).values()) if checkout},
+             "env.sh": r["env_sh"], "build.sh": r["build_sh"], "configure.sh": r["configure_sh"] or "",
              "install.sh": r["install_sh"] or "", "test.sh": r["test_sh"] or "",
              "fingerprint.sh": fingerprint_sh(r["requires_env"]), "cmd.sh": "".join(cmd)}
     return self.start_job(m, build_id, jobdir, files, r["wrapper"] if env else "")
@@ -548,6 +558,7 @@ fi
     while True:
       try:
         self.poll()
+        self.poll_runs()
       except Exception:
         log.exception("poller")
       time.sleep(POLL_SECONDS)

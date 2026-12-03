@@ -6,6 +6,7 @@ import json
 from .common import ACTIVE, BAD, BUILT, JOB_KINDS
 from .config import text_of
 from .logs import detect_build_type, log_sections, missing_of
+from .params import is_instance
 
 
 def brief(b) -> dict | None:
@@ -170,6 +171,9 @@ class Status:
       if why and not out["stages"][k]:
         out["stages"][k] = why
     out["plan"] = self.plan_text(code, machine, variant, r, cfg_state, memo) if r else None
+    if not is_instance(variant):  # (its parameter builds: listed in its detail, not in the matrix)
+      out["instances"] = self.one("SELECT COUNT(DISTINCT variant) AS n FROM builds WHERE code=? AND machine=? AND "
+                                  "substr(variant, 1, ?)=? AND state != 'pruned'", (code, machine, len(variant) + 1, variant + "["))["n"]
     memo[key] = out
     return out
 

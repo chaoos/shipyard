@@ -10,7 +10,12 @@ VARIANT_RULE = "letters, digits, _, -, . and : (not first), parts separated by /
 
 
 def ref_name(target: str, variant: str) -> str:
-  return variant_dir(variant) + (f"%{variant_dir(env_of(target))}" if env_of(target) else "")
+  """The ref on the machine that keeps what a build checked out: VARIANT (VARIANT%ENV); a parameter build
+  (git refuses its brackets): params/VARIANT/p-HASH (%ENV)."""
+  from .params import instance_dir, split_instance  # (params needs nothing of this module)
+  base, params, _ = split_instance(variant)
+  name = f"params/{variant_dir(base)}/{instance_dir(variant)}" if params is not None else variant_dir(variant)
+  return name + (f"%{variant_dir(env_of(target))}" if env_of(target) else "")
 
 
 def base_of(target: str) -> str:

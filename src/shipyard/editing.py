@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import time
 import tomllib
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from .config import BY_DEFAULT, Config, PLACEHOLDER, as_lines, elements_of, expa
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
 from .names import base_of, dir_name, env_of, variant_dir
+from .params import base_variant, instance_dir
 
 
 class Editing:
@@ -96,7 +98,20 @@ class Editing:
         new = (new_name or name or "").strip()
         if not re.fullmatch(r"[\w-]+", new):
           raise ValueError(f"Name {new!r}: use letters, digits, _ and -")
-        text = entity_toml(kind, new, data if data is not None else from_form(kind, form or {}, new))
+        if data is None:
+          data = from_form(kind, form or {}, new)
+          if not create and (kind, name) in cfg.origin:  # (what the form does not show stays: edit it as TOML)
+            old = getattr(cfg, kind)[name]
+            for k in (("params", "files", "run") if kind == "codes" else ("run",)):
+              if k in old:
+                data[k] = old[k]
+            if kind == "machines":
+              back = {n: o for o, n in (renames or {}).items()}
+              for e, el in data.get("envs", {}).items():
+                was = (old.get("envs") or {}).get(back.get(e, e), {})
+                if "run" in was:
+                  el["run"] = was["run"]
+        text = entity_toml(kind, new, data)
       if not re.fullmatch(r"[\w-]+", new):
         raise ValueError(f"Name {new!r}: use letters, digits, _ and -")
       if create and (kind, new) in cfg.origin:
@@ -157,6 +172,10 @@ class Editing:
       n = self.one(f"SELECT COUNT(*) AS n FROM builds WHERE {where}", args)["n"]
       mark = "" if kind == "machines" else ", renamed_from=COALESCE(renamed_from, code || ':' || variant)"
       self.x(f"UPDATE builds SET {col}=?{mark} WHERE {where}", [new, *args])
+      if kind == "variants":  # (its parameter builds: VARIANT[...]: in directories of the old name too)
+        n += self.one("SELECT COUNT(*) AS n FROM builds WHERE code=? AND substr(variant, 1, ?)=?", (code, len(old) + 1, old + "["))["n"]
+        self.x(f"UPDATE builds SET variant=? || substr(variant, ?){mark} WHERE code=? AND substr(variant, 1, ?)=?",
+               (new, len(old) + 1, code, len(old) + 1, old + "["))
       self.x("UPDATE builds SET renamed_from=NULL WHERE renamed_from = code || ':' || variant")  # (renamed back)
       self.x(f"DELETE FROM checks WHERE {where}", [*args[:-1], new])  # (an older check of the new name)
       self.x(f"UPDATE checks SET {col}=? WHERE {where}", [new, *args])
@@ -195,10 +214,11 @@ class Editing:
     return n
 
   # directories on a machine of codes and variants it no longer builds
-  def orphans(self, name) -> list[dict]:
+  def orphans(self, name, days=30) -> list[dict]:
     """What is left on machine name of codes and variants no longer built there (renamed, removed, no longer
     on it, or in an environment it no longer has): [{code, dir, variant, env, whole, paths, kb}]; whole: the
-    code is not built there at all (its repository goes too, and its directories in every environment)."""
+    code is not built there at all (its repository goes too, and its directories in every environment).
+    Also parameter builds (kind params) and snapshots (kind snapshot) no study has used for days."""
     cfg, m = self.config(), self.machine(name)
     root = self.root(m)
     keep = {(variant_dir(env_of(t) or ""), c, variant_dir(v)) for c in cfg.codes for v in cfg.variants(c)
@@ -207,8 +227,17 @@ class Editing:
     out = m.sh(f"""cd {shlex.quote(root)} 2>/dev/null || exit 0
 for d in src/*/* build/*/* install/*/* envs/*/src/*/* envs/*/build/*/* envs/*/install/*/*; do [ -d "$d" ] && echo "dir $d"; done
 for r in repos/*.git; do [ -d "$r" ] && echo "repo $r" && git --git-dir="$r" for-each-ref --format="ref $r %(refname)" refs/shipyard/; done
+for d in params/src/*/*/* params/build/*/*/* params/install/*/*/* envs/*/params/src/*/*/* envs/*/params/build/*/*/* envs/*/params/install/*/*/*; do [ -d "$d" ] && echo "pdir $d"; done
+for d in snapshots/b*; do [ -d "$d" ] && echo "snap $d"; done
 true""", timeout=60).decode("utf-8", "replace")
     found: dict = {}  # (env or "", code, dir; None: the whole code) -> paths
+    stale = self.stale_instances(name, days)
+    known = {}  # (env dir, code, variant dir/p-HASH) -> instance, of the parameter builds the database knows
+    for r in self.q("SELECT DISTINCT code, machine, variant FROM builds WHERE variant LIKE '%[%'"):
+      if base_of(r["machine"]) == name:
+        known[(variant_dir(env_of(r["machine"]) or ""), r["code"], f"{variant_dir(base_variant(r['variant']))}/{instance_dir(r['variant'])}")] = r
+    pfound: dict = {}  # (env dir, code, variant dir/p-HASH) -> paths, of parameter builds that may go
+    snaps = []
     name_ok, dir_ok = re.compile(r"[\w-]+").fullmatch, re.compile(r"[\w.+=-]+").fullmatch
     for line in out.splitlines():
       what, _, rest = line.partition(" ")
@@ -221,6 +250,19 @@ true""", timeout=60).decode("utf-8", "replace")
         c = rest[len("repos/"):-len(".git")]
         if name_ok(c) and c not in codes:
           found.setdefault(("", c, None), []).append(rest)
+      elif what == "pdir":
+        parts = rest.split("/")
+        e, parts = (parts[1], parts[2:]) if parts[0] == "envs" else ("", parts)
+        if len(parts) == 5:
+          k = (e, parts[2], f"{parts[3]}/{parts[4]}")
+          r = known.get(k)
+          if r is None or (r["code"], r["machine"], r["variant"]) in stale or (base_variant(r["variant"]) not in cfg.variants(r["code"])
+                                                                               if r["code"] in cfg.codes else True):
+            pfound.setdefault(k, []).append(rest)
+      elif what == "snap":
+        bid = rest[len("snapshots/b"):]
+        if bid.isdigit():
+          snaps.append((int(bid), rest))
       elif what == "ref":  # (a variant only pushed so far)
         repo, ref = rest.split(" ", 1)
         c, (d, _, e) = repo[len("repos/"):-len(".git")], ref[len("refs/shipyard/"):].partition("%")
@@ -229,6 +271,21 @@ true""", timeout=60).decode("utf-8", "replace")
     items = [{"code": c, "dir": d, "env": dir_name(e) or None, "variant": dir_name(d) if d else None, "whole": d is None,
               "paths": sorted(ps)}
              for (e, c, d), ps in sorted(found.items(), key=lambda kv: (kv[0][1], kv[0][0], kv[0][2] or ""))]
+    for (e, c, d), ps in sorted(pfound.items()):
+      r = known.get((e, c, d))
+      items.append({"code": c, "dir": d, "env": dir_name(e) or None, "variant": r["variant"] if r else None, "whole": False,
+                    "kind": "params", "paths": sorted(ps)})
+    cutoff = time.time() - days * 86400
+    for bid, path in snaps:  # (snapshots: of builds no run under way uses, not used for days)
+      used = self.q("SELECT MAX(COALESCE(finished, submitted, queued)) AS t, SUM(state IN ('waiting', 'submitting', 'pending', "
+                    "'running')) AS busy FROM runs WHERE build=?", (bid,))[0]
+      deps_of = [r["id"] for r in self.q("SELECT id, deps FROM builds WHERE deps LIKE ?", (f"%{bid}%",))
+                 if bid in json.loads(r["deps"] or "{}").values()]
+      busy_dep = any(self.q("SELECT 1 FROM runs WHERE build=? AND state IN ('waiting', 'submitting', 'pending', 'running')", (d,))
+                     for d in deps_of)
+      if not used["busy"] and not busy_dep and (used["t"] or 0) < cutoff:
+        items.append({"code": None, "dir": path, "env": None, "variant": None, "whole": False, "kind": "snapshot",
+                      "build": bid, "paths": [path]})
     paths = [p for i in items for p in i["paths"]]
     sizes = {}
     if paths:
@@ -240,7 +297,17 @@ true""", timeout=60).decode("utf-8", "replace")
           sizes[p] = int(kb)
     for i in items:
       i["kb"] = sum(sizes.get(p, 0) for p in i["paths"])
+      i.setdefault("kind", "code" if i["whole"] else "variant")
+      if i["kind"] == "snapshot":
+        i["last"] = dict(self.one("SELECT id, finished, state FROM builds WHERE id=?", (i["build"],))) if \
+          self.q("SELECT 1 FROM builds WHERE id=?", (i["build"],)) else None
+        continue
       target = name + (f"%{i['env']}" if i["env"] else "")
+      if i["kind"] == "params":
+        last = self.q("SELECT id, finished, state FROM builds WHERE machine=? AND variant=? ORDER BY id DESC LIMIT 1",
+                      (target, i["variant"])) if i["variant"] else []
+        i["last"] = dict(last[0]) if last else None
+        continue
       if i["whole"]:  # (its builds: under its name, or renamed since)
         sql, args = ("(machine=? OR substr(machine, 1, ?)=?) AND (code=? OR renamed_from LIKE ?)",
                      (name, len(name) + 1, name + "%", i["code"], i["code"] + ":%"))
@@ -251,14 +318,14 @@ true""", timeout=60).decode("utf-8", "replace")
       i["last"] = dict(last[0]) if last else None
     return items
 
-  def prune(self, name, chosen: list[dict] | None = None) -> list[dict]:
+  def prune(self, name, chosen: list[dict] | None = None, days=30) -> list[dict]:
     """Removes on machine name what orphans finds (chosen: [{code, dir}] of those; None: all), not while a
     build runs there. Returns what was removed."""
     with self.lock:
       if any(base_of(r["machine"]) == name for r in
              self.q(f"SELECT machine FROM builds WHERE state IN ({','.join('?' * len(ACTIVE))})", ACTIVE)):
         raise ValueError(f"Builds are queued or running on {name}: clean up when they are done")
-    items = self.orphans(name)
+    items = self.orphans(name, days)
     if chosen is not None:
       want = {(c.get("code"), c.get("dir"), c.get("env")) for c in chosen}
       items = [i for i in items if (i["code"], i["dir"], i["env"]) in want]
@@ -267,9 +334,24 @@ true""", timeout=60).decode("utf-8", "replace")
     m, root = self.machine(name), self.root(self.machine(name))
     lines = [f"cd {shlex.quote(root)} || exit 1"]
     for i in items:
+      if i.get("kind") == "snapshot":
+        lines.append(f"rm -rf {shlex.quote(i['dir'])}")
+        continue
       c = shlex.quote(i["code"])
+      if i.get("kind") == "params":
+        e = i["env"]
+        p = f"envs/{shlex.quote(variant_dir(e))}/" if e else ""
+        vd, pd = i["dir"].split("/")
+        ref = f"params/{shlex.quote(vd)}/{shlex.quote(pd)}" + (f"%{shlex.quote(variant_dir(e))}" if e else "")
+        lines += [f"[ -d repos/{c}.git ] && git --git-dir=repos/{c}.git worktree remove --force {p}params/src/{c}/{shlex.quote(i['dir'])} 2>/dev/null",
+                  f"rm -rf {p}params/src/{c}/{shlex.quote(i['dir'])} {p}params/build/{c}/{shlex.quote(i['dir'])} "
+                  f"{p}params/install/{c}/{shlex.quote(i['dir'])}",
+                  f"[ -d repos/{c}.git ] && {{ git --git-dir=repos/{c}.git update-ref -d refs/shipyard/{ref} 2>/dev/null; "
+                  f"git --git-dir=repos/{c}.git worktree prune; }}"]
+        continue
       if i["whole"]:
-        lines.append(f"rm -rf src/{c} build/{c} install/{c} repos/{c}.git envs/*/src/{c} envs/*/build/{c} envs/*/install/{c}")
+        lines.append(f"rm -rf src/{c} build/{c} install/{c} repos/{c}.git envs/*/src/{c} envs/*/build/{c} envs/*/install/{c} "
+                     f"params/*/{c} envs/*/params/*/{c}")
       else:
         d, e = shlex.quote(i["dir"]), i["env"]
         p, ref = (f"envs/{shlex.quote(variant_dir(e))}/", f"{d}%{shlex.quote(variant_dir(e))}") if e else ("", d)
@@ -280,7 +362,11 @@ true""", timeout=60).decode("utf-8", "replace")
                   f"rmdir {p}src/{c} {p}build/{c} {p}install/{c} 2>/dev/null"]
     lines.append("rmdir envs/*/src envs/*/build envs/*/install envs/* envs 2>/dev/null")  # (an environment left empty)
     m.sh("\n".join(lines) + "\ntrue\n", timeout=600)
-    log.info(f"pruned on {name}: " + ", ".join(f"{i['code']}" + (f":{i['variant']}" if i["dir"] else "")
+    for i in items:  # (a parameter build that is gone: built again when a study needs it)
+      if i.get("kind") == "params" and i["variant"]:
+        self.x("UPDATE builds SET state='pruned' WHERE machine=? AND variant=? AND state='done'",
+               (name + (f"%{i['env']}" if i["env"] else ""), i["variant"]))
+    log.info(f"pruned on {name}: " + ", ".join(i["dir"] if i.get("kind") == "snapshot" else f"{i['code']}" + (f":{i['variant']}" if i["dir"] else "")
                                                + (f" ({i['env']})" if i["env"] else "") for i in items))
     return items
 

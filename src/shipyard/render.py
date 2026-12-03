@@ -1,11 +1,27 @@
 """Rendering a build: the env.sh and build.sh it runs."""
 
 from __future__ import annotations
+import hashlib
 import shlex
+from pathlib import Path
 
 from .config import PLACEHOLDER, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
 from .logs import detect_build_type
 from .names import base_of, env_of, variant_dir
+from .params import instance_dir, param_values, resolve_params, split_instance
+
+
+def build_paths(root: str, target: str, code: str, variant: str) -> dict:
+  """{src, build, prefix} of a build on the machine: <root>[/envs/ENV]/{src,build,install}/CODE/VARIANT, a
+  parameter build under params/ (CODE/VARIANT/p-HASH)."""
+  top = f"{root}/envs/{variant_dir(env_of(target))}" if env_of(target) else root  # (each environment: directories of its own)
+  b, ps, _ = split_instance(variant)
+  if ps is not None:
+    d = f"{variant_dir(b)}/{instance_dir(variant)}"
+    return {"src": f"{top}/params/src/{code}/{d}", "build": f"{top}/params/build/{code}/{d}",
+            "prefix": f"{top}/params/install/{code}/{d}"}
+  d = variant_dir(variant)
+  return {"src": f"{top}/src/{code}/{d}", "build": f"{top}/build/{code}/{d}", "prefix": f"{top}/install/{code}/{d}"}
 
 
 class Render:
@@ -18,13 +34,18 @@ class Render:
     cfg.check_cell(code, machine, variant)
     mc = cfg.targets[machine]
     root = root or self.root(self.machine(machine), resolve=False) or self.machine(machine).root_expr
-    top = f"{root}/envs/{variant_dir(env_of(machine))}" if env_of(machine) else root  # (each environment: directories of its own)
+
+    base, given, _ = split_instance(variant)  # (a parameter build: an instance of its base variant)
 
     def paths(c, v):
-      d = variant_dir(v)
-      return {"src": f"{top}/src/{c}/{d}", "build": f"{top}/build/{c}/{d}", "prefix": f"{top}/install/{c}/{d}"}
-    values = {"machine": base_of(machine), "env": env_of(machine) or "", "code": code, "variant": variant, "root": root,
+      return build_paths(root, machine, c, v)
+    values = {"machine": base_of(machine), "env": env_of(machine) or "", "code": code, "variant": base, "root": root,
               "jobs": text_of(mc.get("jobs", "$(nproc)")), **paths(code, variant)}
+    params = resolve_params(cfg.codes[code].get("params", {}), given, f"{code}:{variant}") if given is not None else {}
+    pvals = param_values(params)
+    for k in pvals:
+      if k in values:
+        raise ValueError(f"codes.{code}.params: {k} would hide the built-in {{{k}}}")
     needs = cfg.needs(code, machine, variant)
     order, seen = [], set()
 
@@ -62,12 +83,14 @@ class Render:
     values["build_type"] = build_type or ""
     values["cmake_build_type"] = f"-DCMAKE_BUILD_TYPE={shlex.quote(build_type)}" if build_type else ""
     for k in raw:
-      if k in values:
-        raise ValueError(f"{code}: vars.{k} would hide the built-in {{{k}}}")
+      if k in values or k in pvals:
+        raise ValueError(f"{code}: vars.{k} would hide the built-in {{{k}}}" if k in values
+                         else f"{code}: vars.{k} has the name of a parameter (codes.{code}.params)")
     for _ in range(5):  # vars may use other placeholders (also other vars)
       raw = {k: PLACEHOLDER.sub(lambda m: {**values, **raw}.get(m[1], m[0]), expand_patterns(v, lists, f"{code} vars.{k}"))
              for k, v in raw.items()}
     values.update(raw)
+    values.update(pvals)
     where = f"{code}@{machine}:{variant}"
     requires = list(dict.fromkeys(v for layer in layers[1:] for v in layer.get("requires_env", [])))  # (they add up)
     build, configure, wrapper = None, None, ""
@@ -99,6 +122,18 @@ class Render:
     test_body = substitute(str(test or "").strip("\n"), values, f"{where} test", lists)
     test_wrapper = substitute(str(test_wrapper or ""), values, f"{where} test_wrapper", lists).strip()
     wrapper = substitute(wrapper, values, f"{where} wrapper", lists).strip()
+    files = {}  # (a parameter build: files rendered into its checkout; placeholders it does not know stay as they are)
+    if given is not None:
+      here = cfg.dir  # (not the code's own file: the page moves codes into codes/)
+      for dest, tmpl in cfg.codes[code].get("files", {}).items():
+        f = (here / Path(tmpl).expanduser())
+        if Path(dest).is_absolute() or ".." in Path(dest).parts:
+          raise ValueError(f"codes.{code}.files: {dest!r}: a path inside the checkout")
+        try:
+          text = f.read_text()
+        except OSError as e:
+          raise ValueError(f"codes.{code}.files.{dest}: {e}") from None
+        files[dest] = PLACEHOLDER.sub(lambda m: values.get(m[1], m[0]), text)
     label = f"{where}" + (f" (build {build_id})" if build_id else "")
     env_sh = (f"# shipyard: environment of {label}\n# source it to use or rebuild the build by hand"
               + (f"; run inside: {wrapper}" if wrapper else "") + f"\n{env_body}\n"
@@ -122,6 +157,10 @@ class Render:
             # (without a configure step as before, so that existing builds stay up to date)
             "install_sh": install_sh, "test_sh": test_sh, "test_wrapper": test_wrapper, "test_on_build": bool(test_on_build),
             # (without a configure or install step as before, so that existing builds stay up to date; tests change nothing)
+            "files": files, "params": params, "order": order, "variant": variant,
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body
-                                  + ("\0install\0" + install_body if install_sh else ""), wrapper),
-            "configure_key": recipe_hash(env_body, configure_body, wrapper) if configure_sh else None}
+                                  + ("\0install\0" + install_body if install_sh else "")
+                                  + "".join(f"\0file\0{k}\0{hashlib.sha1(v.encode()).hexdigest()}" for k, v in sorted(files.items())),
+                                  wrapper),
+            "configure_key": recipe_hash(env_body, configure_body + "".join(f"\0{k}\0{v}" for k, v in sorted(files.items())),
+                                         wrapper) if configure_sh else None}

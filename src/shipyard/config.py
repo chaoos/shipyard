@@ -10,20 +10,27 @@ import tomllib
 from pathlib import Path
 
 from .names import VARIANT_RE, VARIANT_RULE, base_of
+from .params import PARAM_NAME, base_variant, resolve_params, split_instance
 
 
 # --- Configuration ----------------------------------------------------------------------------------
 
-MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "description", "envs"}
+MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "description", "envs", "run"}
 # [machines.M.envs.E]: an environment of the machine (compilers, modules ...): the target M%E builds in it, with
 # its env lines (a machine has none: what is loaded is the environment's), the vars of both (its own win), its
 # own wrapper and jobs if it has them. A machine without environments builds nothing.
-ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description"}
+ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description", "run"}
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
               "requires_env", "build_type"}
-CODE_KEYS = LAYER_KEYS | {"path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description"}
+CODE_KEYS = LAYER_KEYS | {"path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
+                         "params", "files", "run"}
 VARIANT_KEYS = LAYER_KEYS | {"machines", "envs", "branch", "current", "description"}
 ON_KEYS = LAYER_KEYS | {"envs"}
+# [machines.M.run], [machines.M.envs.E.run], [codes.C.run]: how its binaries run (studies), layered like env lines:
+# machine, environment, the codes it needs, the code, the study. env lines add up, sbatch options add up, srun,
+# rank_wrapper and launcher are replaced. launcher: slurm (default) or shell (a workstation: runs one after another).
+RUN_KEYS = {"env", "srun", "sbatch", "rank_wrapper", "requires_run_env", "launcher"}
+LAUNCHERS = ("slurm", "shell")
 BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR has no table of its own
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
@@ -49,6 +56,21 @@ TYPES = {  # key: (check, what it should be)
   "by": (lambda v: isinstance(v, dict) and all(isinstance(x, dict) and all(isinstance(y, dict) for y in x.values())
                                                for x in v.values()), "tables [codes.C.by.VAR.VALUE]"),
   "variants": (lambda v: isinstance(v, dict), "tables [codes.C.variants.VARIANT]"),
+  # compile-time parameters of a code (parameter builds, for studies): name = default value (a value or a list)
+  "params": (lambda v: isinstance(v, dict) and all(PARAM_NAME.fullmatch(k) and (isinstance(x, SCALAR) or isinstance(x, list) and x
+                                                    and all(isinstance(y, SCALAR) for y in x)) for k, x in v.items()),
+             "a table of parameters with their default values (NAME = value or [values])"),
+  # files rendered into a parameter build's checkout before it is configured: path in the checkout = template file
+  # (relative to the configuration's directory), with the placeholders of the build and {NAME}, {NAME0}, ... of its parameters
+  "files": (lambda v: isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
+            "a table \"path in the checkout\" = \"template file\""),
+  "run": (lambda v: isinstance(v, dict), "a table [... .run] (env, srun, sbatch, rank_wrapper, requires_run_env, launcher)"),
+  "srun": (lambda v: isinstance(v, str), "a string (the launch command, e.g. srun --cpu-bind=socket)"),
+  "rank_wrapper": (lambda v: isinstance(v, str), "a string (a command between srun and the program, per rank)"),
+  "sbatch": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of sbatch options"),
+  "requires_run_env": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z_]\w*", x) for x in v),
+                       "a list of names of environment variables"),
+  "launcher": (lambda v: v in LAUNCHERS, " or ".join(LAUNCHERS)),
 }
 PLACEHOLDER = re.compile(r"(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}")  # {name}, {code.name}; not ${VAR}
 # {name|pattern}: the pattern once per element of the var (* the element), separated by spaces; a plain value is
@@ -65,6 +87,7 @@ class Config:
     self.path, self.dir = path, path.parent
     self.overrides = {Path(k): v for k, v in (overrides or {}).items()}
     self.machines, self.codes, self.files, self.patterns = {}, {}, [], []
+    self.study_patterns: list[Path] = []  # studies = [globs]: the study files (relative to the file that names them)
     self.forges: dict[str, str] = {}  # [forges] host = "gh" or "glab": the CLI that logs in to a git host
     self.origin: dict[tuple, Path] = {}  # (kind, name) -> the file it is defined in
     self.contents: dict[Path, dict] = {}  # file -> what it defines: {"machines": [..], "codes": [..], "include": bool}
@@ -94,13 +117,19 @@ class Config:
         t["env"] = as_lines(ec.get("env"))
         t["vars"] = {**m.get("vars", {}), **ec.get("vars", {})}
         t.update({k: ec[k] for k in ("wrapper", "jobs") if k in ec})
-        self.targets[f"{name}%{e}"] = dict(t, _machine=name, _env=e, _env_description=ec.get("description", ""))
+        self.targets[f"{name}%{e}"] = dict(t, _machine=name, _env=e, _env_description=ec.get("description", ""),
+                                           _env_run=ec.get("run", {}))
+        self.check_keys(ec.get("run", {}), RUN_KEYS, f"machines.{name}.envs.{e}.run")
+      self.check_keys(m.get("run", {}), RUN_KEYS, f"machines.{name}.run")
     env_names = {t["_env"] for t in self.targets.values() if t["_env"]}
     known = lambda m: m in self.machines or m in self.targets  # noqa: E731
     for name, c in self.codes.items():
       self.check_keys(c, CODE_KEYS, f"codes.{name}")
       if not c.get("path"):
         raise ValueError(f"codes.{name}: path (the local clone) is missing")
+      self.check_keys(c.get("run", {}), RUN_KEYS, f"codes.{name}.run")
+      if c.get("files") and not c.get("params"):
+        raise ValueError(f"codes.{name}.files: only parameter builds render files: declare [codes.{name}.params]")
       for where, layer in [(f"codes.{name}", c), *[(f"codes.{name}.variants.{v}", l) for v, l in c.get("variants", {}).items()]]:
         if layer.get("branch") and layer.get("current"):
           raise ValueError(f"{where}: branch or current = true (the current state of the clone), not both")
@@ -160,8 +189,12 @@ class Config:
     except tomllib.TOMLDecodeError as e:
       raise ValueError(f"{path}: {e}") from None
     for k in data:
-      if k not in ("machines", "codes", "include", "forges"):
-        raise ValueError(f"{path.name}: unknown section {k!r} (machines, codes, include, forges)")
+      if k not in ("machines", "codes", "include", "forges", "studies"):
+        raise ValueError(f"{path.name}: unknown section {k!r} (machines, codes, include, forges, studies)")
+    studies = data.get("studies", [])
+    if not isinstance(studies, list) or not all(isinstance(x, str) for x in studies):
+      raise ValueError(f"{path.name}: studies = [globs of study files], e.g. [\"~/studies/*/study.toml\"]")
+    self.study_patterns += [path.parent / os.path.expanduser(x) for x in studies]
     for host, tool in data.get("forges", {}).items():
       if tool not in ("gh", "glab"):
         raise ValueError(f"{path.name}: forges.{host}: \"gh\" or \"glab\", not {tool!r}")
@@ -218,7 +251,7 @@ class Config:
   def machines_of(self, code, variant="default") -> list[str]:
     """The targets it is built on: machines, or environments of machines (M%E). A machine in machines = [...]: each
     of its environments, as far as envs = [...] (of the variant, the code on M%E or M, or the code) allows; M%E: that one."""
-    c = self.codes[code]
+    c, variant = self.codes[code], base_variant(variant)
     ms = c.get("variants", {}).get(variant, {}).get("machines") or c.get("machines") or list(self.machines)
     out = []
     for t, tc in self.targets.items():
@@ -249,8 +282,13 @@ class Config:
       if machine in self.machines:
         raise ValueError(f"{machine} builds in its environments: {', '.join(self.target_names(machine))}")
       raise ValueError(f"No machine {machine!r} (machines: {', '.join(self.targets) or 'none'})")
-    if variant not in self.variants(code):
-      raise ValueError(f"{code} has no variant {variant!r} (variants: {', '.join(self.variants(code))})")
+    base, params, _ = split_instance(variant)
+    if base not in self.variants(code):
+      raise ValueError(f"{code} has no variant {base!r} (variants: {', '.join(self.variants(code))})")
+    if params is not None:
+      if not self.codes[code].get("params"):
+        raise ValueError(f"{code} has no compile-time parameters ([codes.{code}.params]): no parameter builds")
+      resolve_params(self.codes[code]["params"], params, f"{code}:{variant}")
     if machine not in self.machines_of(code, variant):
       raise ValueError(f"{code}:{variant} is not built on {machine}")
 
@@ -285,14 +323,14 @@ class Config:
     for m in dict.fromkeys((base_of(machine), machine)):
       if m in c.get("on", {}):
         names.append(f"on {m}")
-    if variant != "default":
-      names.append(f"variant {variant}")
+    if base_variant(variant) != "default":
+      names.append(f"variant {base_variant(variant)}")
     return names
 
   def layers(self, code, machine, variant) -> list[dict]:
     """The settings of a build, least specific first: code, the tables of codes.C.by its machine's vars
     choose, code on the machine, code in the environment (M%E), variant."""
-    c = self.codes[code]
+    c, variant = self.codes[code], base_variant(variant)
     on = c.get("on", {})
     return [c, *[layer for *_, layer in self.by_layers(code, machine)], on.get(base_of(machine), {}),
             on.get(machine, {}) if machine != base_of(machine) else {},
@@ -300,7 +338,7 @@ class Config:
 
   def needs(self, code, machine, variant) -> dict:
     """{code: variant} it is built against: the same variant if that code has it, else default."""
-    out = {}
+    out, variant = {}, base_variant(variant)  # (a parameter build: against the builds of its variant's needs)
     for layer in self.layers(code, machine, variant):
       if "needs" in layer:
         out = self.needs_of(layer)

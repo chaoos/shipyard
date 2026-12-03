@@ -60,6 +60,21 @@ def snapshot(path: str, untracked=False, branch=None) -> dict:
   return {"sha": sha, "base": head, "branch": branch, "dirty": True, "checked_out": True, "current": untracked, "subject": subject}
 
 
+def pinned_snapshot(path: str, commit: str) -> dict:
+  """A commit as it is (a parameter build pinned to it): also one of shipyard's own commits of uncommitted
+  changes (kept under refs/shipyard/snapshots/)."""
+  root = Path(path).expanduser()
+  try:
+    sha = git("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}", cwd=root)
+  except Exception:
+    raise RuntimeError(f"no commit {commit} in {root} (the commit the study pinned)") from None
+  subject = git("log", "-1", "--format=%s", sha, cwd=root)
+  dirty = subject.startswith("shipyard: uncommitted changes")
+  base = git("rev-parse", f"{sha}^", cwd=root) if dirty else sha
+  return {"sha": sha, "base": base, "branch": sha[:10], "dirty": dirty, "checked_out": False, "pinned": True,
+          "subject": git("log", "-1", "--format=%s", base, cwd=root) if dirty else subject}
+
+
 # --- Remotes of the local clones ----------------------------------------------------------------------
 # What a code's variant builds from, compared with its remote (git ls-remote: read-only) and with what is only
 # local (commits not pushed, changes not committed). A remote that asks for a login over https: gh (GitHub)
