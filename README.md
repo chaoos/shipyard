@@ -223,7 +223,11 @@ examples:
    the placeholders filled in (or exactly as written).
 6. **Preview and test:** any run's job script and files with the values filled in, the job array
    shipyard submits, the node-hours, and *Test with Slurm*: `sbatch --test-only` on the machine
-   (whether Slurm accepts it and when it would start; nothing runs).
+   (whether Slurm accepts it and when it would start; nothing runs). *Changes to the source* (a
+   marker or a script on the source; also *Preview the change* beside one) tries them for the run
+   picked on a throwaway copy of the code at the commit its build uses (a shared clone, in a
+   temporary directory: the code's clone is not changed), here, not on the machine, and without the
+   build's environment: a marker's file before and after, a script's output and its `git diff`.
 7. **Data from each run:** where the data is and how to read it; each value is a column of the
    results table. Where: `stdout` (the default), `stderr`, or a file of the run (a pattern,
    `out/*.json`). How: a *text pattern* (a regular expression whose `( )` is the value:

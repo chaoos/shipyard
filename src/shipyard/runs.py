@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import threading
@@ -22,7 +23,7 @@ from .common import ACTIVE, BAD, MARK, log
 from .config import Config, text_of
 from .names import base_of
 from .params import param_values, recipe_id, split_instance, value_text
-from .render import build_paths, recipe_text
+from .render import build_paths, prepare_body, recipe_text, template_dest
 from .studies import (ALWAYS_COLLECT, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, extract_from_form, extract_metrics, job_script, merge_options,
                       merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
@@ -243,7 +244,8 @@ class Runs:
       rd = rr["render"]
       if rd.get("study_recipe"):  # (the study changes the build: how)
         out["build"] = {"instance": run["instance"], "changes": recipe_text(rd["study_recipe"]),
-                        "scripts": {k: rd[k + "_sh"] for k in ("prepare", "configure", "build", "install") if rd.get(k + "_sh")}}
+                        "scripts": {k: rd[k + "_sh"] for k in ("prepare", "configure", "build", "install") if rd.get(k + "_sh")},
+                        "edits": sum(1 for x in rd["study_recipe"] if x["as"] in ("template", "script"))}
       out["array_script"] = job_script(s, a)
       out["node_hours"] = s.node_hours(rr["res"])
       shown = set()
@@ -261,6 +263,66 @@ class Runs:
       add("run", rr["groups"]["run"])
       add("build", sorted(rr["groups"]["build"]))
       out["placeholders"] = ph
+      return out
+
+  def source_preview(self, name, form, location=None, pick=None) -> dict:
+    """The study's changes to the source (its templates and scripts) for one run's point, tried on a throwaway copy
+    of the code at the commit its build uses (a shared clone of the local clone, in a temporary directory: the
+    clone is not touched), here, not on the machine. {sha, variant, slug, values, steps: [{as, label, ok, output,
+    diff, file?, dest?, before?, after?}]}: each step's diff from the state before it."""
+    dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
+    with self.draft_study(dr) as s:
+      run, *_ = self.preview_run(s, pick)
+      _, rec = s.recipe(run["point"]["values"])
+      edits = [x for x in rec if x["as"] in ("template", "script")]
+      if not edits:
+        raise ValueError("the study changes no files of the source (no marker in a file, no script on the source)")
+      commit, _ = self.pin_of(s, run["variant"])
+      if not commit:
+        snap = self.snapshot(s.code, run["variant"])
+        if "error" in snap:
+          raise ValueError(f"{s.code}:{run['variant']}: {snap['error']}")
+        commit = snap["sha"]
+      path = Path(self.config().codes[s.code]["path"]).expanduser()
+      out = {"sha": commit[:12], "variant": run["variant"], "slug": run["point"]["slug"],
+             "values": {k: value_text(v) for k, v in run["point"]["values"].items()}, "steps": []}
+      with tempfile.TemporaryDirectory(prefix="shipyard-source-") as tmp:
+        git("clone", "-q", "--shared", "--no-checkout", str(path), tmp, timeout=300)
+        git("checkout", "-q", "--detach", commit, cwd=tmp, timeout=300)
+        who = {"GIT_AUTHOR_NAME": "shipyard", "GIT_AUTHOR_EMAIL": "shipyard@localhost",
+               "GIT_COMMITTER_NAME": "shipyard", "GIT_COMMITTER_EMAIL": "shipyard@localhost"}
+
+        def read(rel):
+          f = Path(tmp, rel)
+          try:
+            return f.read_text(errors="replace")[:200000] if f.is_file() else None
+          except OSError:
+            return None
+        for x in edits:
+          if x["as"] == "template":
+            step = {"as": "template", "file": x["file"], "dest": template_dest(x["file"]),
+                    "label": f"{x['marker']} in {x['file']} → {x['value']}", "before": read(x["file"])}
+          elif x.get("file"):
+            step = {"as": "script", "file": x["file"], "label": f"{x['file']} {x['args']}".strip() + f" ({x['name']}={x['value']})"}
+          else:
+            step = {"as": "script", "label": f"{x['lang']} script of the study ({x['name']}={x['value']})"}
+          git("add", "-A", cwd=tmp, timeout=300)
+          try:
+            r = subprocess.run(["bash", "-c", "set -eo pipefail\n" + prepare_body([x])], cwd=tmp, capture_output=True,
+                               text=True, timeout=120, stdin=subprocess.DEVNULL)
+            step["ok"], step["output"] = r.returncode == 0, (r.stdout + r.stderr)[-20000:]
+            if r.returncode:
+              step["output"] += f"(it ended with exit status {r.returncode})\n"
+          except subprocess.TimeoutExpired:
+            step["ok"], step["output"] = False, "stopped: it ran longer than 2 minutes"
+          git("add", "-A", "-N", cwd=tmp, timeout=300)
+          step["diff"] = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff"], cwd=tmp, capture_output=True,
+                                        text=True, timeout=300).stdout[:200000]
+          if x["as"] == "template":
+            step["after"] = read(step["dest"])
+          git("add", "-A", cwd=tmp, timeout=300)
+          git("-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "--no-verify", "-m", "step", cwd=tmp, env=who, timeout=300)
+          out["steps"].append(step)
       return out
 
   def try_extract(self, name, form, run_id=None, sample=None) -> dict:

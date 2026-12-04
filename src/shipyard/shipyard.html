@@ -357,7 +357,13 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .kv th a { cursor: pointer; }
 .kv td code { white-space: pre-wrap; }
 .sdiff { max-height: 40vh; margin: 4px 0; }
-.da { color: var(--ok); } .dr { color: var(--err); } .dc { color: var(--warn); } .dl { color: var(--muted); }
+.da { color: var(--ok); } .dr { color: var(--err); } .dc { color: var(--warn); } .dl { color: var(--muted); } .dh { font-weight: 600; }
+.srcstep { border-top: 1px solid var(--line); padding: 8px 0; margin-top: 6px; }
+.srcstep .num { display: inline-block; min-width: 1.4em; text-align: center; border-radius: 9px; background: var(--line); font-size: 12px; }
+.srcba { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+.srcba > div { min-width: 0; }
+#sf-srcprev .good { color: var(--ok); } #sf-srcprev .bad { color: var(--err); } #sf-srcprev .warn { color: var(--warn); }
+@media (max-width: 800px) { .srcba { grid-template-columns: 1fr; } }
 @media (max-width: 1100px) { .sgrid { grid-template-columns: minmax(0, 1fr); } }
 .step { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
 .step h4 { margin: 0 0 4px; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -1973,7 +1979,7 @@ async function loadRun(now) {
 async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
   runPrev = null; runPrevPick = null; runTest = null;
-  runProf = {busy: false, out: null};
+  runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null};
   try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
@@ -2035,7 +2041,8 @@ function renderRunInner(v) {
 let runPrev = null, runPrevPick = null, runPrevTab = 'script', runPrevBusy = false, runPrevTimer = null, runTest = null, runTestBusy = false;
 let runLastField = null;  // (where a click on a placeholder writes it)
 let runFormTab = 'where', runFormOrig = null;
-let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
+let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
+let runSrc = {busy: false, out: null, sent: null};  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', launcher: '', collect: '', results: '', array_limit: '',
@@ -2045,7 +2052,7 @@ const STUDY_DEFAULTS = () => {
 };
 function startNewStudy() {
   runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
-  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null};
+  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 function scriptTemplate(f) {
@@ -2195,6 +2202,7 @@ function studyEditorHtml(isNew) {
           <select data-r="lang" title="what runs it">${[['shell', u.src === 'repo' ? 'bash' : 'shell (bash)'], ['python', u.src === 'repo' ? 'python3' : 'Python']].map(([x, l]) => `<option value="${x}" ${x === (u.lang || (/\.py$/.test(u.file || '') ? 'python' : 'shell')) ? 'selected' : ''}>${l}</option>`).join('')}</select>`
         : `<input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="${esc(useDefault(u))}" spellcheck="false" class="mono" style="flex:1;min-width:140px" title="empty: ${esc(useDefault(u))}">`}
       <span class="pill ${k[1] === 'build' ? 'build' : ''}">${k[1] === 'build' ? 'a build per value' : 'run time'}</span>
+      ${k[0] === 'template' || k[0] === 'script' ? '<button class="small" data-ssrcprev title="Try it on a copy of the source (here, not on the machine) and show what it changes">Preview the change</button>' : ''}
       <button class="small" data-srm="uses" data-i="${i}">Remove</button></div>
       ${k[0] === 'script' && u.src === 'repo' ? `<div class="srcchk" data-srcfile="${esc(u.file || '')}">${srcCheckHtml(u.file)}</div>` : ''}
       ${k[0] === 'script' && u.src !== 'repo' ? `<textarea data-r="text" data-lang="${u.lang === 'python' ? 'py' : 'sh'}" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
@@ -2578,7 +2586,7 @@ function previewHtml() {
   if (p.error && !p.script) return `<div class="banner err">${esc(p.error)}</div>`;
   const opts = (p.runs || []).filter(r => r.target);
   const key = r => `${r.target}\u0000${r.slug}\u0000${r.rep}`, cur = key(p.pick);
-  const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ...(p.build ? [['build', 'the build (compile-time values)']] : []), ['array', 'job array (what is submitted)']];
+  const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ...(p.build ? [['build', 'the build (compile-time values)']] : []), ...((p.build && p.build.edits) || runSrc.out || runSrc.busy ? [['source', 'changes to the source']] : []), ['array', 'job array (what is submitted)']];
   if (!tabs.some(t => t[0] === runPrevTab)) runPrevTab = 'script';
   const text = runPrevTab === 'script' ? p.script : runPrevTab === 'array' ? p.array_script : runPrevTab === 'build' ? buildText(p.build) : (p.files || {})[runPrevTab.slice(5)];
   const t = runTest;
@@ -2589,7 +2597,47 @@ function previewHtml() {
     ${p.dropped && p.dropped.length ? `<div class="meta" style="color:var(--warn)">left out (shipyard sets them): ${p.dropped.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}
     ${(p.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${p.problems.slice(0, 5).map(esc).join('\n')}</div>` : ''}
     <div class="tabs">${tabs.map(([k, l]) => `<a class="${runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
-    <pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`;
+    ${runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
+}
+// the study's changes to the source (markers filled in, scripts run) for the run picked, tried on a throwaway copy of the code
+const srcPrevKey = () => JSON.stringify({form: readStudyForm(), pick: runPrevPick || (runPrev && runPrev.pick), loc: runLoc});
+function gitDiffHtml(d) {
+  return d.split('\n').map(l => `<span class="${/^(\+\+\+|---|diff |index |new file|deleted file|similarity|rename )/.test(l) ? 'dh' : l[0] === '+' ? 'da' : l[0] === '-' ? 'dr' : l.startsWith('@@') ? 'dc' : 'dl'}">${esc(l)}</span>`).join('\n');
+}
+function showFormTab(k) {  // (only shows another part of the form: the fields stay as they are)
+  runFormTab = k;
+  document.querySelectorAll('#study-form [data-sfpanel]').forEach(x => { x.hidden = x.dataset.sfpanel !== runFormTab; });
+  document.querySelectorAll('#study-form .stabs [data-sftab]').forEach(x => x.classList.toggle('on', x.dataset.sftab === runFormTab));
+  if (runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
+  $('#study-form .stabs').scrollIntoView({block: 'nearest'});
+}
+function srcPrevHtml() {
+  const o = runSrc.out, stale = o && runSrc.sent !== srcPrevKey();
+  const head = `<div class="row" style="margin-top:6px"><button data-ssrctry class="${runSrc.busy ? 'busy' : ''}" ${runSrc.busy ? 'disabled' : ''}>${o ? 'Try again' : 'Try them on a copy of the source'}</button>
+    <span class="meta">The markers filled in and the scripts run, one after another, for the run picked above, on a throwaway copy of the code at the commit its build uses: here, not on the machine (scripts: without the build's environment). The code's clone is not changed.</span></div>`;
+  if (!o) return head + (runSrc.busy ? '<p class="meta pulse">trying…</p>' : '');
+  if (o.error) return head + `<div class="banner err">${esc(o.error)}</div>`;
+  const steps = o.steps.map((x, i) => {
+    const out = x.output && x.output.trim() ? `<pre class="log" style="max-height:20vh">${esc(x.output.trim())}</pre>` : '';
+    const changed = x.diff && x.diff.trim();
+    let body;
+    if (x.as === 'template') {
+      const lang = langOf(x.dest || x.file);
+      body = `<div class="srcba"><div><div class="meta">before: <code>${esc(x.file)}</code></div>${x.before == null ? '<div class="bad">not in the source</div>' : `<pre class="log" data-lang="${lang}" style="max-height:40vh">${esc(x.before)}</pre>`}</div>
+        <div><div class="meta">after: <code>${esc(x.dest)}</code></div>${x.after == null ? '<div class="bad">not written</div>' : `<pre class="log" data-lang="${lang}" style="max-height:40vh">${esc(x.after)}</pre>`}</div></div>`;
+    } else {
+      body = changed ? `<div class="meta">what it changed (git diff)</div><pre class="log sdiff" style="max-height:50vh">${gitDiffHtml(x.diff.replace(/\n$/, ''))}</pre>` : '';
+    }
+    const verdict = !x.ok ? '<span class="bad">✗ failed</span>' : changed ? '<span class="good">✓ changed the source</span>' : '<span class="warn">✓ ran, but changed nothing</span>';
+    return `<div class="srcstep"><div><span class="num">${i + 1}</span> <b>${x.as === 'template' ? 'marker' : 'script'}</b> <code>${esc(x.label)}</code> ${verdict}</div>${body}${out}</div>`;
+  }).join('');
+  return head + `<div class="meta" style="margin-top:6px">${esc(o.variant)} at ${esc(o.sha)} · ${esc(o.slug)}${stale ? ' · <span style="color:var(--warn)">the form or the run picked changed since: try again</span>' : ''}</div>` + steps;
+}
+async function sourcePreview() {
+  runSrc.busy = true; runSrc.sent = srcPrevKey(); updatePreviewParts();
+  try { runSrc.out = await api('/api/studies/source-preview', {name: runNew ? null : runSel, location: runLoc, form: readStudyForm(), pick: runPrevPick || (runPrev && runPrev.pick)}); }
+  catch (e) { runSrc.out = {error: e.message}; }
+  runSrc.busy = false; updatePreviewParts();
 }
 function buildText(b) {
   if (!b) return '';
@@ -2767,14 +2815,12 @@ $('#run-view').addEventListener('click', async ev => {
     return loadRun(true);
   }
   const sft = t.closest('[data-sftab]');
-  if (sft && $('#study-form')) {  // (only shows another part: the fields stay as they are)
-    runFormTab = sft.dataset.sftab;
-    document.querySelectorAll('#study-form [data-sfpanel]').forEach(x => { x.hidden = x.dataset.sfpanel !== runFormTab; });
-    document.querySelectorAll('#study-form .stabs [data-sftab]').forEach(x => x.classList.toggle('on', x.dataset.sftab === runFormTab));
-    if (runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
-    $('#study-form .stabs').scrollIntoView({block: 'nearest'});
-    return;
+  if (sft && $('#study-form')) return showFormTab(sft.dataset.sftab);
+  if (t.closest('[data-ssrcprev]') && $('#study-form')) {
+    runPrevTab = 'source'; showFormTab('preview');
+    return sourcePreview();
   }
+  if (t.closest('[data-ssrctry]')) return sourcePreview();
   const ph = t.closest('[data-ph]');
   if (ph) return insertPlaceholder(ph.dataset.ph);
   const ptab = t.closest('[data-sptab]');
