@@ -23,9 +23,18 @@ from .names import variant_dir
 from .params import instance_name, parse_value, value_text
 
 STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "hooks", "collect",
-              "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract",
+              "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use",
               "command", "resources", "run", "inputs"}  # (the last four: studies written before the job script)
-EXTRACT_KEYS = {"name", "file", "regex", "type", "match"}
+EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match"}
+EXTRACT_HOW = ("regex", "csv", "json")
+# How a value gets into the runs ([[use]]): at run time (the same build for every value), or at compile time (a build
+# per value: the study's recipe, see params.py). {} in a text is the value.
+RUNTIME_USES = ("flag", "file", "env")
+COMPILE_USES = ("cmake", "make", "template", "script")
+USE_KEYS = {"value", "as", "text", "file", "lang"}
+USE_DEFAULT_TEXT = {"flag": "--{name} {}", "file": "{name} = {}", "env": "{name}", "cmake": "-D{name}={}", "make": "{name}={}",
+                    "template": "@{name}@"}
+ENV_NAME = re.compile(r"[A-Za-z_]\w*")
 NAME_RE = re.compile(r"[\w][\w.-]*")
 # {name}, {code.name}, {name[0]} (a part of 4x4x2), and {{name}}: {name} as it is; never ${VAR} (the shell's)
 STUDY_PH = re.compile(r"(?<!\$)\{\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?)\}\}"
@@ -311,23 +320,102 @@ class Study:
       if n in [x["name"] for x in self.files]:
         raise ValueError(f"{self.name}: file {n} twice")
       self.files.append({"name": n, "source": str(f["source"]), "fill": f.get("fill", True) is not False})
-    self.extract = d.get("extract", [])
-    if not isinstance(self.extract, list):
-      raise ValueError(f"{self.name}: [[extract]] tables (name, regex, file, type)")
-    for e in self.extract:
-      bad = set(e) - EXTRACT_KEYS
-      if bad or not e.get("name") or not e.get("regex"):
-        raise ValueError(f"{self.name}: each result needs a name and a pattern (and maybe file, type, match): {e}")
-      try:
-        re.compile(e["regex"], re.M)
-      except re.error as x:
-        raise ValueError(f"{self.name}: result {e['name']}: the pattern: {x}") from None
-      if e.get("type", "float") not in ("float", "int", "str"):
-        raise ValueError(f"{self.name}: result {e['name']}: type = float, int or str")
-      if e.get("match", "last") not in ("first", "last", "all"):
-        raise ValueError(f"{self.name}: result {e['name']}: match = first, last (default) or all")
+    self.uses = self.check_uses(d.get("use", []))
+    self.extract = check_extract(d.get("extract", []), self.name)
     self.declared = cfg.codes[self.code].get("params", {})
     self.hooks = self.load_hooks(d.get("hooks"))
+    self.recipes = {}  # (the recipes of the instances worked out: runs.py keeps them)
+
+  def value_names(self) -> list[str]:
+    """Every value a point has by name: the scaling's (with what it works out) and the study's own."""
+    sc = self.scaling
+    lead = [sc["over"], f"{sc['over']}_grid", "size", "local_size"] if sc else []
+    return lead + list(self.axes) + list(self.zip)
+
+  def check_uses(self, rows) -> list[dict]:
+    """[[use]]: how values get into the runs. Each: value (its name), as (flag, file, env: at run time; cmake, make,
+    template, script: at compile time), text (what is written, {} the value), file (file, template), lang (script)."""
+    if not isinstance(rows, list):
+      raise ValueError(f"{self.name}: [[use]] tables (value, as, text, file, lang)")
+    names, out = self.value_names(), []
+    if "args" in names:
+      raise ValueError(f"{self.name}: args: {{args}} is the flags of the values used as flags (rename the value)")
+    for u in rows:
+      if not isinstance(u, dict) or set(u) - USE_KEYS:
+        raise ValueError(f"{self.name}: [[use]]: value, as, text, file, lang: {u}")
+      n, kind = str(u.get("value", "")), u.get("as")
+      where = f"{self.name}: {n} used as {kind}"
+      if n not in names:
+        raise ValueError(f"{self.name}: [[use]] value = {n!r}: not a value of the study ({', '.join(names) or 'none yet'})")
+      if kind not in RUNTIME_USES + COMPILE_USES:
+        raise ValueError(f"{self.name}: {n}: as = {', '.join(RUNTIME_USES + COMPILE_USES)}")
+      text = str(u.get("text") if u.get("text") is not None else "")
+      if not text.strip():
+        if kind == "script":
+          raise ValueError(f"{where}: the script")
+        text = USE_DEFAULT_TEXT[kind].replace("{name}", n)
+      item = {"value": n, "as": kind, "text": text}
+      if kind in ("file", "template"):
+        f = str(u.get("file", "")).strip()
+        if not f or f.startswith(("/", "~")) or ".." in Path(f).parts:
+          raise ValueError(f"{where}: the file (a path in the {'run' if kind == 'file' else 'source'}'s directory)")
+        if kind == "file" and f in RESERVED_FILES:
+          raise ValueError(f"{where}: {f} is shipyard's ({', '.join(sorted(RESERVED_FILES))})")
+        item["file"] = f
+      if kind == "env" and not ENV_NAME.fullmatch(text.strip()):
+        raise ValueError(f"{where}: {text!r} is not the name of an environment variable")
+      if kind == "script":
+        item["lang"] = u.get("lang") or "shell"
+        if item["lang"] not in ("shell", "python"):
+          raise ValueError(f"{where}: lang = shell or python")
+      if kind in ("cmake", "make"):  # (a compile-time use knows only its own value: else every point is a build)
+        try:
+          self.fill(text.replace("{}", "1"), {n: "1x1x1x1x1x1x1x1"}, where, lenient=False)
+        except ValueError:
+          raise ValueError(f"{where}: {text!r}: it takes only its own value ({{}}, {{{n}}}, {{{n}[0]}} …): "
+                           f"another value would make a build of every point") from None
+      out.append(item)
+    if any(u["as"] == "flag" for u in out) and "{args}" not in self.script_text:
+      raise ValueError(f"{self.name}: values are used as flags, but the job script has no {{args}} (where they go: "
+                       f"e.g. {{srun}} {{prefix}}/bin/program {{args}})")
+    return out
+
+  def recipe(self, p: dict) -> tuple[str | None, list]:
+    """(hash, recipe) of a point's compile-time uses: what a build of it changes (none: (None, []))."""
+    rec = []
+    for u in self.uses:
+      if u["as"] not in COMPILE_USES:
+        continue
+      n, v = u["value"], p.get(u["value"])
+      vt = value_text(v)
+      if u["as"] in ("cmake", "make"):
+        rec.append({"as": u["as"], "arg": self.fill(u["text"].replace("{}", vt), {n: v}, f"{n} used as {u['as']}")})
+      elif u["as"] == "template":
+        rec.append({"as": "template", "file": u["file"], "marker": u["text"], "value": vt})
+      else:
+        rec.append({"as": "script", "lang": u["lang"], "text": u["text"], "name": n, "value": vt})
+    if not rec:
+      return None, []
+    return hashlib.sha1(json.dumps(rec, sort_keys=True).encode()).hexdigest()[:12], rec
+
+  def runtime_of(self, values: dict, lenient=False) -> dict:
+    """What a run's values give at run time: {args (the flags, for {args}), env [export lines], lines {file: [(start,
+    line)]}}: a line replaces the file's lines that begin with its start (its text up to the value), else is added."""
+    args, env, lines = [], [], {}
+    for u in self.uses:
+      if u["as"] not in RUNTIME_USES or u["value"] not in values:
+        continue
+      vt = value_text(values[u["value"]])
+      if u["as"] == "env":
+        env.append(f"export {u['text'].strip()}={shlex.quote(vt)}")
+        continue
+      t = self.fill(u["text"].replace("{}", vt), values, f"{u['value']} used as {u['as']}", lenient)
+      if u["as"] == "flag":
+        args.append(t)
+      else:
+        start = self.fill(u["text"].split("{}")[0], values, f"{u['value']} used as a line", lenient).strip() if "{}" in u["text"] else ""
+        lines.setdefault(u["file"], []).append((start, t))
+    return {"args": " ".join(args), "env": env, "lines": lines}
 
   def load_hooks(self, name):
     """The study's Python hooks (optional): point(p) -> p or None, check(p) -> problem or None,
@@ -452,10 +540,14 @@ class Study:
     return {k: parse_value(v, self.declared[k], f"build parameter {k}") for k, v in out.items()}
 
   def instance(self, variant: str, p: dict, commit: str | None) -> str:
-    """The build a point runs: a parameter build of the variant (the code has parameters), else the variant."""
-    if not self.declared:
+    """The build a point runs: a parameter build of the variant (the code has parameters, or the study changes the
+    build: +RECIPE), else the variant."""
+    rid, rec = self.recipe(p)
+    if not self.declared and not rid:
       return variant
-    return instance_name(variant, self.params_of(p), self.declared, commit if self.commit == "pin" else None)
+    if rid:
+      self.recipes[rid] = rec
+    return instance_name(variant, self.params_of(p), self.declared, commit if self.commit == "pin" else None, rid)
 
   @staticmethod
   def fill(text, values: dict, where: str, lenient=False) -> str:
@@ -483,16 +575,19 @@ class Study:
 
   def script_of(self, values: dict, lenient=False) -> dict:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
-    res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them)}."""
+    res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them,
+    and {args}, the values used as flags), runtime (runtime_of)}."""
     lines = self.script_text.splitlines(keepends=True)
     i = script_header_end(lines)
     head = self.fill("".join(lines[:i]), values, "job script (#SBATCH lines)", lenient)
     opts, dropped = sbatch_options(head)
     res = resources_of(opts)
     vals = {"nodes": res["nodes"], "ntasks": res["ntasks"], **values}
+    rt = self.runtime_of(vals, lenient)
+    vals["args"] = rt["args"]
     text = head + self.fill("".join(lines[i:]), vals, "job script", lenient)
     return {"text": text if text.endswith("\n") else text + "\n", "sbatch": opts, "dropped": dropped, "res": res,
-            "values": vals}
+            "values": vals, "runtime": rt}
 
   @staticmethod
   def node_hours(res: dict) -> float | None:
@@ -587,21 +682,79 @@ def shell_runner(jobdir: str, n: int) -> str:
   return f"for i in $(seq 0 {n - 1}); do SHIPYARD_TASK=$i bash {shlex.quote(jobdir)}/job.sh; done\nexit 0\n"
 
 
+def set_lines(text: str, lines: list[tuple[str, str]]) -> str:
+  """A file with the values used as its lines: each replaces the lines that begin with its start (steps = …), or
+  is added at the end."""
+  out = text.split("\n") if text else []
+  if out and out[-1] == "":
+    out.pop()
+  for start, line in lines:
+    hit = False
+    if start:
+      for i, old in enumerate(out):
+        rest = old.lstrip()
+        if rest.startswith(start) and (len(rest) == len(start) or not (start[-1].isalnum() or start[-1] == "_")
+                                       or not (rest[len(start)].isalnum() or rest[len(start)] == "_")):
+          out[i] = old[:len(old) - len(rest)] + line
+          hit = True
+    if not hit:
+      out.append(line)
+  return "\n".join(out) + "\n"
+
+
+def check_extract(rows, where: str) -> list[dict]:
+  """[[extract]]: the values taken from each run's files: name, file (a pattern; stdout), how (regex: its ( ) is the
+  value; csv: a column; json: a key), type, match (first, last, all)."""
+  if not isinstance(rows, list):
+    raise ValueError(f"{where}: [[extract]] tables (name, file, how, regex/column/key, type)")
+  for e in rows:
+    bad = set(e) - EXTRACT_KEYS
+    how = e.get("how", "regex")
+    if bad or not e.get("name"):
+      raise ValueError(f"{where}: each value taken needs a name (and file, how, regex/column/key, type, match): {e}")
+    if how not in EXTRACT_HOW:
+      raise ValueError(f"{where}: {e['name']}: how = regex, csv (a column) or json (a key)")
+    if how == "regex":
+      if not e.get("regex"):
+        raise ValueError(f"{where}: {e['name']}: the pattern (a regular expression; its ( ) is the value)")
+      try:
+        re.compile(e["regex"], re.M)
+      except re.error as x:
+        raise ValueError(f"{where}: {e['name']}: the pattern: {x}") from None
+    elif not str(e.get("column" if how == "csv" else "key", "")).strip():
+      raise ValueError(f"{where}: {e['name']}: " + ("the column (its name in the header, or its number from 0)"
+                                                         if how == "csv" else "the key (e.g. timings.solve; list items by number)"))
+    if e.get("type", "float") not in ("float", "int", "str"):
+      raise ValueError(f"{where}: {e['name']}: type = float, int or str")
+    if e.get("match", "last") not in ("first", "last", "all"):
+      raise ValueError(f"{where}: {e['name']}: match = first, last (default) or all")
+  return rows
+
+
 def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, list[str]]:
-  """({metric: value}, problems) from the collected files of a run: the [[extract]] regexes (the first group of the
-  last match, or first, or all), then hooks.extract(run_dir, point)."""
+  """({metric: value}, problems) from the collected files of a run: each [[extract]] (a regex's first group, a CSV
+  column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point)."""
   out, problems = {}, []
   for e in study.extract:
-    files = sorted(f for f in run_dir.rglob("*") if f.is_file() and fnmatch.fnmatch(str(f.relative_to(run_dir)), e.get("file", "stdout")))
-    found = []
+    pat, how = e.get("file") or "stdout", e.get("how", "regex")
+    files = sorted(f for f in run_dir.rglob("*") if f.is_file() and fnmatch.fnmatch(str(f.relative_to(run_dir)), pat))
+    if not files:
+      problems.append(f"{e['name']}: no file {pat}")
+      continue
+    found, why = [], None
     for f in files:
       try:
         text = f.read_text(errors="replace")
-      except OSError:
+      except OSError as x:
+        why = str(x)
         continue
-      found += [m.group(1) if m.groups() else m.group(0) for m in re.finditer(e["regex"], text, re.M)]
+      try:
+        found += extract_from(e, how, text)
+      except ValueError as x:
+        why = f"{f.relative_to(run_dir)}: {x}"
     if not found:
-      problems.append(f"{e['name']}: no match in {e.get('file', 'stdout')}")
+      problems.append(f"{e['name']}: " + (why or {"regex": f"no match in {pat}", "csv": f"no rows in {pat}",
+                                                  "json": f"no {e.get('key')} in {pat}"}[how]))
       continue
     conv = {"float": float, "int": int, "str": str}[e.get("type", "float")]
     try:
@@ -617,6 +770,46 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
   except ValueError as e:
     problems.append(str(e))
   return out, problems
+
+
+def extract_from(e: dict, how: str, text: str) -> list:
+  """The values one file has for a value taken (as text, or what JSON has): a regex's group (each match), a CSV
+  column (each row), a JSON key (dotted: a.b.0.c)."""
+  if how == "regex":
+    return [m.group(1) if m.groups() else m.group(0) for m in re.finditer(e["regex"], text, re.M)]
+  if how == "csv":
+    lines = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    if not lines:
+      return []
+    try:
+      dialect = csv.Sniffer().sniff(lines[0], delimiters=",;\t |")
+    except csv.Error:
+      dialect = csv.excel
+    rows = list(csv.reader(lines, dialect))
+    col, head = str(e.get("column")).strip(), [c.strip() for c in rows[0]]
+    if col in head:
+      i, rows = head.index(col), rows[1:]
+    elif col.isdigit():
+      i = int(col)
+      try:  # (a header row: left out if its cell is not a number)
+        float(rows[0][i])
+      except (ValueError, IndexError):
+        rows = rows[1:]
+    else:
+      raise ValueError(f"no column {col!r} (the header: {', '.join(head)})")
+    return [r[i].strip() for r in rows if i < len(r) and r[i].strip()]
+  try:
+    data = json.loads(text)
+  except json.JSONDecodeError as x:
+    raise ValueError(f"not JSON ({x})") from None
+  for part in str(e.get("key")).split("."):
+    if isinstance(data, list) and part.lstrip("-").isdigit() and -len(data) <= int(part) < len(data):
+      data = data[int(part)]
+    elif isinstance(data, dict) and part in data:
+      data = data[part]
+    else:
+      return []
+  return data if isinstance(data, list) else [data]
 
 
 def results_csv(study: Study, runs: list[dict]) -> str:
@@ -708,10 +901,40 @@ def study_to_form(data: dict, d: Path) -> dict:
     "params": {k: value_text(v) for k, v in data.get("params", {}).items()},
     "script": read(data["script"]) if data.get("script") else legacy_script(data) if data.get("command") else "",
     "files": files,
-    "extract": [{"name": e.get("name", ""), "regex": e.get("regex", ""), "file": e.get("file", ""),
+    "uses": [{"value": str(u.get("value", "")), "as": u.get("as", "flag"), "text": str(u.get("text", "")),
+              "file": str(u.get("file", "")), "lang": u.get("lang", "shell")} for u in data.get("use", [])],
+    "extract": [{"name": e.get("name", ""), "file": e.get("file", ""), "how": e.get("how", "regex"),
+                 "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last")} for e in data.get("extract", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
   }
+
+
+def extract_from_form(rows: list) -> list[dict]:
+  """The [[extract]] tables of the form's values taken."""
+  t = lambda k, src: str(src.get(k) or "").strip()  # noqa: E731
+  ex = []
+  for e in rows:
+    if not isinstance(e, dict):
+      continue
+    how = t("how", e) or "regex"
+    what = {"regex": "regex", "csv": "column", "json": "key"}.get(how, "regex")
+    if not t("name", e) and not t(what, e):
+      continue
+    if not t("name", e) or not t(what, e):
+      raise ValueError("each value taken needs a name and " + {"regex": "a pattern", "column": "a column", "key": "a key"}[what])
+    item = {"name": t("name", e)}
+    if t("file", e) and t("file", e) != "stdout":
+      item["file"] = t("file", e)
+    if how != "regex":
+      item["how"] = how
+    item[what] = str(e.get("regex")) if what == "regex" else t(what, e)
+    if t("type", e) and t("type", e) != "float":
+      item["type"] = t("type", e)
+    if t("match", e) and t("match", e) != "last":
+      item["match"] = t("match", e)
+    ex.append(item)
+  return ex
 
 
 def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
@@ -807,20 +1030,24 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     files[src] = str(row.get("text") or "")
   if rows:
     data["files"] = rows
-  ex = []
-  for e in f.get("extract") or []:
-    if not t("name", e) and not t("regex", e):
+  uses = []
+  for u in f.get("uses") or []:
+    if not t("value", u):
+      if t("text", u):
+        raise ValueError("a use without the value it uses")
       continue
-    if not t("name", e) or not t("regex", e):
-      raise ValueError("each result needs a name and a pattern")
-    item = {"name": t("name", e), "regex": str(e.get("regex"))}
-    if t("file", e) and t("file", e) != "stdout":
-      item["file"] = t("file", e)
-    if t("type", e) and t("type", e) != "float":
-      item["type"] = t("type", e)
-    if t("match", e) and t("match", e) != "last":
-      item["match"] = t("match", e)
-    ex.append(item)
+    item = {"value": t("value", u), "as": t("as", u) or "flag"}
+    text = str(u.get("text") or "").replace("\r\n", "\n")
+    if text.strip():
+      item["text"] = text if item["as"] == "script" else text.strip()
+    if item["as"] in ("file", "template"):
+      item["file"] = t("file", u)
+    if item["as"] == "script" and t("lang", u) and t("lang", u) != "shell":
+      item["lang"] = t("lang", u)
+    uses.append(item)
+  if uses:
+    data["use"] = uses
+  ex = extract_from_form(f.get("extract") or [])
   if ex:
     data["extract"] = ex
   if str(f.get("hooks") or "").strip():
@@ -842,7 +1069,7 @@ def study_toml(data: dict) -> str:
   for t in ("scaling", "axes", "zip", "params"):
     if data.get(t):
       lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in data[t].items()]
-  for t in ("files", "extract"):
+  for t in ("use", "files", "extract"):
     for e in data.get(t, []):
       lines += ["", f"[[{t}]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in e.items()]
   return "\n".join(lines) + "\n"

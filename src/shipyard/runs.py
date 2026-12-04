@@ -21,10 +21,10 @@ from .hub import EOF, NotFound, TIMESTAMPER, job_script as detached_script, job_
 from .common import ACTIVE, BAD, MARK, log
 from .config import Config, text_of
 from .names import base_of
-from .params import param_values, split_instance, value_text
-from .render import build_paths
-from .studies import (ALWAYS_COLLECT, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, extract_metrics, job_script, merge_options,
-                      merge_run, results_csv, run_dir_name, run_layers, shell_runner, study_files, study_from_form,
+from .params import param_values, recipe_id, split_instance, value_text
+from .render import build_paths, recipe_text
+from .studies import (ALWAYS_COLLECT, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, extract_from_form, extract_metrics, job_script, merge_options,
+                      merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
 
 UNDER_WAY = ("waiting", "submitting", "pending", "running")
@@ -200,7 +200,7 @@ class Runs:
     (for the page: before it is saved). Where on the machine: its root as configured (not asked for)."""
     runs, problems = self.runs_of(s)
     brief = [{"target": r["target"], "slug": r["point"]["slug"], "rep": r["rep"], "values": r["point"]["values"],
-              "problem": r["problem"], "node_hours": r["node_hours"]} for r in runs]
+              "problem": r["problem"], "node_hours": r["node_hours"], "instance": r["instance"]} for r in runs]
     pick = pick or {}
     run = next((r for r in runs if r["target"] == pick.get("target") and r["point"]["slug"] == pick.get("slug")
                 and r["rep"] == int(pick.get("rep") or 1)), None)
@@ -238,6 +238,10 @@ class Runs:
       out["pick"] = {"target": run["target"], "slug": run["point"]["slug"], "rep": run["rep"]}
       out.update({k: rr[k] for k in ("script", "files", "sbatch", "dropped", "launcher", "run_dir", "run_env", "res")})
       out["files"] = {k: v for k, v in rr["files"].items() if k != RUN_SCRIPT}
+      rd = rr["render"]
+      if rd.get("study_recipe"):  # (the study changes the build: how)
+        out["build"] = {"instance": run["instance"], "changes": recipe_text(rd["study_recipe"]),
+                        "scripts": {k: rd[k + "_sh"] for k in ("prepare", "configure", "build", "install") if rd.get(k + "_sh")}}
       out["array_script"] = job_script(s, a)
       out["node_hours"] = s.node_hours(rr["res"])
       shown = set()
@@ -256,6 +260,34 @@ class Runs:
       add("build", sorted(rr["groups"]["build"]))
       out["placeholders"] = ph
       return out
+
+  def try_extract(self, name, form, run_id=None, sample=None) -> dict:
+    """The values taken (the form's, without hooks) from a finished run's copied-back files (run_id: of the study
+    name), or from a sample (text) as one of its files: {values, problems, files}."""
+    rows = check_extract(extract_from_form(form.get("extract") or []), "values taken")
+    if not rows:
+      raise ValueError("no values to take yet: add one")
+    stub = type("Stub", (), {"extract": rows, "hook": staticmethod(lambda *a: None)})()
+    with tempfile.TemporaryDirectory() as tmp:
+      if run_id:
+        s = self.study(name)
+        r = self.one("SELECT * FROM runs WHERE id=? AND study=?", (int(run_id), name))
+        d = self.local_run_dir(s, r)
+        if not d.exists():
+          raise ValueError(f"run {run_id}: its files are not copied back (it has not ended)")
+        values = json.loads(r["point"] or "{}")
+      else:
+        sample = sample or {}
+        rel = str(sample.get("file") or "stdout").strip()
+        if rel.startswith(("/", "~")) or ".." in Path(rel).parts or any(c in rel for c in "*?["):
+          raise ValueError(f"{rel!r}: the name of the file the sample is (e.g. stdout, out/timings.json)")
+        d = Path(tmp)
+        (d / rel).parent.mkdir(parents=True, exist_ok=True)
+        (d / rel).write_text(str(sample.get("text") or ""))
+        values = {}
+      metrics, problems = extract_metrics(stub, d, values)
+      files = sorted(str(f.relative_to(d)) for f in d.rglob("*") if f.is_file())
+    return {"values": metrics, "problems": problems, "files": files[:200]}
 
   def test_study_script(self, name, form, location=None, pick=None) -> dict:
     """sbatch --test-only of a run's job array on its machine: whether Slurm accepts the options (and when it would
@@ -338,7 +370,15 @@ rm -rf "$d"
           for rep in range(1, s.repeats + 1):
             out.append({"variant": v, "target": t, "point": p, "rep": rep, "instance": inst, "problem": problem,
                         "res": res, "node_hours": s.node_hours(res) if res else None})
+    self.keep_recipes(s)
     return out, problems
+
+  def keep_recipes(self, s: Study):
+    """The recipes of the study's instances into the database (by their hash: a build finds its own there)."""
+    known = {r["hash"] for r in self.q("SELECT hash FROM recipes")} if s.recipes else set()
+    for rid, rec in s.recipes.items():
+      if rid not in known:
+        self.x("INSERT OR IGNORE INTO recipes (hash, data, created) VALUES (?, ?, ?)", (rid, json.dumps(rec), time.time()))
 
   @staticmethod
   def run_resources(s: Study, target, values, tvars) -> dict:
@@ -374,7 +414,7 @@ rm -rf "$d"
     sc = s.script_of(values)
     values = sc["values"]
     fill = lambda text, where: s.fill(text, values, where)  # noqa: E731
-    run_env = [fill(line, "run env") for line in merged["env"]]
+    run_env = [fill(line, "run env") for line in merged["env"]] + sc["runtime"]["env"]
     sbatch = merge_options([fill(o, "sbatch") for o in merged["sbatch"]] + sc["sbatch"])
     files = {}
     for x in s.files:
@@ -383,14 +423,16 @@ rm -rf "$d"
       except OSError as e:
         raise ValueError(f"file {x['name']}: {e}") from None
       files[x["name"]] = fill(text, f"file {x['name']}") if x["fill"] else text
+    for name, lines in sc["runtime"]["lines"].items():  # (values used as lines of a file: replaced, or added at its end)
+      files[name] = set_lines(files.get(name, ""), lines)
     files[RUN_SCRIPT] = sc["text"]
     req = merged["requires_run_env"] + [v for v in s.data.get("run", {}).get("requires_run_env", [])
                                         if v not in merged["requires_run_env"]]
-    groups = {"run": list(run_vals), "launch": ["srun", "nodes", "ntasks"], "point": list(p["values"]),
+    groups = {"run": list(run_vals), "launch": ["srun", "nodes", "ntasks", "args"], "point": list(p["values"]),
               "build": [k for k in r["values"] if k != "jobs"]}
     return {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
             "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
-            "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"]}
+            "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
 
   def study_plan(self, name) -> dict:
     """What the study is, and what submitting it would do: its runs (with their state so far), the builds they need,
@@ -459,7 +501,9 @@ rm -rf "$d"
 
   def render_params(self, s: Study, inst) -> str:
     _, ps, commit = split_instance(inst or "")
-    return ", ".join(f"{k}={v}" for k, v in (ps or {}).items()) + (f" @ {commit}" if commit else "")
+    rid = recipe_id(inst or "")
+    parts = [f"{k}={v}" for k, v in (ps or {}).items()] + ([recipe_text(self.recipe_data(rid))] if rid else [])
+    return ", ".join(parts) + (f" @ {commit}" if commit else "")
 
   @staticmethod
   def run_brief(r) -> dict:
