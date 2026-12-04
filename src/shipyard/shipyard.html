@@ -330,6 +330,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .srow.use select { width: auto; }
 .srow.use .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
 #sf-profcheck .good { color: var(--ok); } #sf-profcheck .bad { color: var(--err); }
+.callprev { margin-top: 4px; font-size: 12.5px; } .callprev pre { margin: 2px 0 0; padding: 4px 8px; }
 .srcchk { margin-top: 4px; font-size: 12.5px; } .srcchk .good { color: var(--ok); } .srcchk .bad { color: var(--err); }
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .pill.build { background: var(--warn-bg); color: var(--warn); }
@@ -2101,7 +2102,7 @@ const USE_KINDS = [
   ['make', 'build', 'make variable', '{name}={}', 'given to make as on its command line (by MAKEFLAGS, or where the build command has <code>{study_make_args}</code>)'],
   ['template', 'build', 'marker in a file of the code', '@{name}@', 'the marker, replaced by the value in that file of the source (path in the repository); <code>config.h.in</code> is written to <code>config.h</code>, other files are changed in place'],
   ['branch', 'build', 'branch, tag or commit of the code', '{}', 'each value is a branch, tag or commit of the code (in its local clone, else <code>origin/</code>…): a build of each, to compare them (e.g. a performance regression). With <i>commit: pin</i> each is pinned to its commit when the study is first submitted; <i>follow</i> builds what it is at each submit. The text is the name, <code>{}</code> the value (e.g. <code>release/{}</code>). One value only'],
-  ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>). Written here, or a script of the code itself: its path in the repository (checked at the commit the study builds) and its arguments, <code>{}</code> the value'],
+  ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>). Written here, or a script of the code itself: its path in the repository (checked at the commit the study builds) and its <i>arguments</i>, written as on a command line, where <code>{}</code> (or <code>{NAME}</code>) is the value: <code>--size {} --verbose</code> calls it with <code>--size 16 --verbose</code> for the value 16. <i>How it is called</i> shows the call for each value'],
 ];
 const USE_KIND = Object.fromEntries(USE_KINDS.map(k => [k[0], k]));
 const useDefault = (u) => (USE_KIND[u.as] || USE_KIND.flag)[3].replaceAll('{name}', u.value || 'NAME');
@@ -2111,6 +2112,16 @@ const useText = u => {
   if (u.as === 'script') return `${u.value} → ${u.src === 'repo' ? `script of the code: ${u.file} ${(u.text || '').trim() || '{}'}` : `script on the source (${u.lang || 'shell'})`}`;
   return `${u.value} → ${k[2]}: ${(u.text || '').trim() || useDefault(u)}${u.file ? ` in ${u.file}` : ''}`;
 };
+function callPreviewHtml(u, f) {  // (how a script on the source is called, for the first values of its value)
+  const n = u.value || 'NAME', ax = ((f && f.axes) || []).find(a => a.name.trim() === n);
+  const all = ax ? axisValues(ax).map(x => x.trim()) : [], vals = all.slice(0, 4);
+  const fill = (t, v) => t.replaceAll('{}', v).replaceAll(`{${n}}`, v).replace(/\{(\w+)\[(\d+)\]\}/g, (m, k, i) => k === n ? (String(v).split('x')[+i] ?? '') : m);
+  const exe = u.lang === 'python' ? 'python3' : 'bash';
+  const call = v => u.src === 'repo' ? `VALUE=${v} ${n}=${v} ${exe} ${(u.file || '').trim() || 'PATH'} ${fill((u.text || '').trim() || '{}', v)}`
+    : `VALUE=${v} ${n}=${v} ${u.lang === 'python' ? 'python3 - <<EOF   # the script above' : 'bash -c "the script above"'}`;
+  const lines = (vals.length ? vals : ['VALUE']).map(v => call(v));
+  return `<span class="meta">How it is called, in the source directory after the checkout (before configuring)${vals.length ? `, for ${vals.length < all.length ? 'the first values' : 'each value'} of <code>${esc(n)}</code>` : ''}:</span><pre class="log" data-lang="sh">${esc(lines.join('\n'))}</pre>`;
+}
 function srcCheckHtml(file) {  // (whether a script of the code is in its repository: from the preview)
   const hits = ((runPrev && runPrev.source_files) || []).filter(x => x.file === String(file || '').trim().replace(/^\.\//, ''));
   if (!file || !hits.length) return `<span class="meta">${file ? 'looked for with the preview…' : ''}</span>`;
@@ -2205,14 +2216,15 @@ function studyEditorHtml(isNew) {
       ${k[0] === 'file' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="input.txt" spellcheck="false" class="mono" list="sf-runfiles" style="width:150px" title="the run's file">` : ''}
       ${k[0] === 'template' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="include/config.h.in" spellcheck="false" class="mono" style="width:200px" title="the file, a path in the code's repository">` : ''}
       ${k[0] === 'script' ? `<select data-r="src" title="where the script is">${[['here', 'written here'], ['repo', 'a script of the code (its repository)']].map(([x, l]) => `<option value="${x}" ${x === (u.src || 'here') ? 'selected' : ''}>${l}</option>`).join('')}</select>
-          ${u.src === 'repo' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="tools/set_size.py" spellcheck="false" class="mono" style="width:190px" title="its path in the code's repository">
-            <input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="{}" spellcheck="false" class="mono" style="width:120px" title="its arguments: {} is the value (empty: the value)">` : ''}
+          ${u.src === 'repo' ? `<span class="meta">path</span><input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="tools/set_size.py" spellcheck="false" class="mono" style="width:190px" title="its path in the code's repository">
+            <span class="meta">arguments</span><input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="--size {}" spellcheck="false" class="mono" style="width:170px" title="what the script is called with, as on a command line: {} (or {${esc(u.value || 'NAME')}}) is the value. Empty: just the value">` : ''}
           <select data-r="lang" title="what runs it">${[['shell', u.src === 'repo' ? 'bash' : 'shell (bash)'], ['python', u.src === 'repo' ? 'python3' : 'Python']].map(([x, l]) => `<option value="${x}" ${x === (u.lang || (/\.py$/.test(u.file || '') ? 'python' : 'shell')) ? 'selected' : ''}>${l}</option>`).join('')}</select>`
         : `<input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="${esc(useDefault(u))}" spellcheck="false" class="mono" style="flex:1;min-width:140px" title="empty: ${esc(useDefault(u))}">`}
       <span class="pill ${k[1] === 'build' ? 'build' : ''}">${k[1] === 'build' ? 'a build per value' : 'run time'}</span>
       ${k[0] === 'template' || k[0] === 'script' ? '<button class="small" data-ssrcprev title="Try it on a copy of the source (here, not on the machine) and show what it changes">Preview the change</button>' : ''}
       <button class="small" data-srm="uses" data-i="${i}">Remove</button></div>
       ${k[0] === 'branch' ? refChipsHtml(u.value) : ''}
+      ${k[0] === 'script' ? `<div class="callprev" data-callprev>${callPreviewHtml(u, f)}</div>` : ''}
       ${k[0] === 'script' && u.src === 'repo' ? `<div class="srcchk" data-srcfile="${esc(u.file || '')}">${srcCheckHtml(u.file)}</div>` : ''}
       ${k[0] === 'script' && u.src !== 'repo' ? `<textarea data-r="text" data-lang="${u.lang === 'python' ? 'py' : 'sh'}" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
       <div class="hint">${k[4]}</div></div>`;
@@ -2805,6 +2817,8 @@ $('#run-view').addEventListener('input', ev => {
   if (!ev.target.closest('#study-form')) return;
   if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
   const c = $('#sf-count'); if (c) c.innerHTML = pointCount(readStudyForm());
+  const cps = document.querySelectorAll('[data-callprev]');
+  if (cps.length) { const ff = readStudyForm(), us = ff.uses.filter(u => u.as === 'script'); cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); }); }
   updateFormTabs();
   schedulePreview();
 });

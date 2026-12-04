@@ -196,7 +196,9 @@ examples:
        written to `include/config.h`; other files are changed in place), a *script on the source*
        (shell or Python, run in the checkout before configuring, in the build's environment, the
        value in `$VALUE`): written in the form, or a script of the code itself, its path in the
-       repository (`tools/set_size.py`, with arguments, `{}` the value), which shipyard looks for at
+       repository (`tools/set_size.py`) and its arguments, as on a command line, `{}` or `{NAME}` the
+       value (`--size {} --verbose`: `--size 16 --verbose`; empty: the value alone). *How it is
+       called* under it shows the call for each value. Shipyard looks for the script at
        the commit the study builds (a missing one keeps the runs from being submitted);
        a *branch, tag or commit of the code* (`BRANCH` = `main, feature-a, v1.2`, e.g. for a
        performance regression; *+ Compare branches* adds it, and the form lists the clone's branches
