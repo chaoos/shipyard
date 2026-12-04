@@ -358,6 +358,8 @@ mark.pm { background: color-mix(in srgb, var(--run) 18%, transparent); color: in
 mark.pm.grp { background: color-mix(in srgb, var(--run) 38%, transparent); }
 mark.pm.used { outline: 1px solid var(--run); }
 mark.pm.used.grp { background: color-mix(in srgb, var(--good, #2a7) 45%, transparent); }
+mark.pm.other { background: color-mix(in srgb, var(--run) 7%, transparent); outline: none; }
+.pptext.stale { opacity: .55; }
 .pmkey mark { padding: 0 3px; margin-left: 4px; }
 tr.sel td { background: color-mix(in srgb, var(--run) 10%, transparent); }
 .srow.outfile { display: grid; grid-template-columns: 160px minmax(0, 1.2fr) minmax(0, 1fr) 100px 80px; gap: 8px; align-items: center; }
@@ -2185,7 +2187,13 @@ function postHtml() {
   <div class="subhead">Live <span class="help">what the values above give, on the finished runs' copied-back files (the first 200), as you type</span><button class="small" data-pprefresh title="Again (e.g. after more runs finished)">Refresh</button></div>
   <div id="pp-live">${ppLiveHtml()}</div>`;
 }
-function ppHighlight(text, spans) {  // (the matches marked: the part in ( ) and the match used in their own colours)
+// The names the values go by in the preview: their own, else valueN (one not named yet is tried too), each once.
+function ppNames(f) {
+  const seen = new Set();
+  return ((f && f.extract) || []).map((e, i) => { let n = String(e.name || '').trim() || `value${i + 1}`; while (seen.has(n)) n += `_${i + 1}`; seen.add(n); return n; });
+}
+const ppFocusName = () => runPost && runPost.form && Number.isInteger(runPost.focus) ? ppNames(runPost.form)[runPost.focus] : null;
+function ppHighlight(text, spans, focus) {  // (the matches marked: the part in ( ) and the match used in their own colours)
   const pts = new Set([0, text.length]);
   for (const s of spans) { pts.add(s.s); pts.add(s.e); if (s.g) { pts.add(s.g[0]); pts.add(s.g[1]); } }
   const xs = [...pts].sort((a, b) => a - b);
@@ -2195,7 +2203,8 @@ function ppHighlight(text, spans) {  // (the matches marked: the part in ( ) and
     const inM = spans.filter(s => s.s <= a && b <= s.e && s.s < s.e);
     if (!inM.length) { html += seg; continue; }
     const g = inM.some(s => s.g && s.g[0] <= a && b <= s.g[1]), used = inM.some(s => s.used);
-    html += `<mark class="pm${used ? ' used' : ''}${g ? ' grp' : ''}" data-pn="${esc(inM.map(s => s.name).join(' '))}" title="${esc([...new Set(inM.map(s => s.name + (s.used ? ' (used)' : '')))].join(', '))}">${seg}</mark>`;
+    const other = focus && !inM.some(s => s.name === focus);  // (another value's match: faint)
+    html += `<mark class="pm${used ? ' used' : ''}${g ? ' grp' : ''}${other ? ' other' : ''}" data-pn="${esc(inM.map(s => s.name).join(' '))}" title="${esc([...new Set(inM.map(s => s.name + (s.used ? ' (used)' : '')))].join(', '))}">${seg}</mark>`;
   }
   return html;
 }
@@ -2203,6 +2212,7 @@ function ppLiveHtml() {
   const o = runPost && runPost.out;
   if (!o) return `<p class="meta${runPost && runPost.busy ? ' pulse' : ''}">${runPost && runPost.busy ? 'trying…' : ''}</p>`;
   if (o.error) return `<div class="banner err">${esc(o.error)}</div>`;
+  const errNow = runPost.err ? `<div class="banner err" style="margin:6px 0">${esc(runPost.err)}</div>` : '';
   const f = runPost.form, names = (f.extract || []).map(e => e.name).filter(Boolean), dnames = (f.derive || []).map(x => x.name).filter(Boolean);
   const runs = o.runs || [], pasted = runPost.sample !== '' || !runs.length || (runs.length === 1 && runs[0].id === 0);
   const fs = o.file;
@@ -2220,7 +2230,7 @@ function ppLiveHtml() {
   }).join(' · ') : '';
   const fileView = !fs ? '' : fs.text === undefined ? `<p class="meta">This run has no file <code>${esc(fs.pattern)}</code>${fs.files && fs.files.length ? '' : ' (not written, or not copied back)'}.</p>`
     : `<div class="meta" style="margin:4px 0">${legend}${fs.size > fs.text.length ? ` · the first ${fs.text.length} of ${fs.size} characters shown` : ''} <span class="pmkey"><mark class="pm">match</mark> <mark class="pm grp">( )</mark> <mark class="pm used grp">used</mark></span></div>
-      <pre class="log pptext" id="pp-text" style="max-height:40vh">${ppHighlight(fs.text, fs.spans || [])}</pre>`;
+      <pre class="log pptext${runPost.pending || runPost.err ? ' stale' : ''}" id="pp-text" style="max-height:40vh" title="${runPost.pending ? 'trying what you wrote…' : ''}">${ppHighlight(fs.text, fs.spans || [], ppFocusName())}</pre>`;
   const cell = (r, n, v, kind) => v === undefined ? `<td class="num bad" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
   const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
   const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([n, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${esc(n)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
@@ -2228,7 +2238,7 @@ function ppLiveHtml() {
     ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td>${r.rep}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n])).join('')}</tr>`; }).join('')}</table></div>` : '';
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
-  return pick + sample + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
+  return errNow + pick + sample + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
 }
 function readPost() {
   const ed = $('#pp-editor');
@@ -2242,17 +2252,20 @@ function readPost() {
   const sel = ed.querySelector('[data-ppsel]');
   return {extract, derive, combine: c ? c.value : runPost.form.combine, only: sel ? sel.value : runPost.form.only || '', leave_out: runPost.form.leave_out || []};
 }
-function schedulePostPreview(ms = 350) { clearTimeout(runPost.timer); runPost.timer = setTimeout(loadPostPreview, ms); }
+function schedulePostPreview(ms = 350) { clearTimeout(runPost.timer); runPost.pending = true; runPost.timer = setTimeout(loadPostPreview, ms); }
 async function loadPostPreview() {
   if (!runPost || !runPost.form || runPost.name !== runSel) return;
   const seq = ++runPost.seq, sampleMode = runPost.sample !== '' || runPost.run === 'sample';
   runPost.busy = true;
-  const post = {extract: runPost.form.extract.filter(e => e.name && (e.regex || e.column || e.key)), derive: runPost.form.derive.filter(x => x.name && x.expr), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
+  const nm = ppNames(runPost.form);
+  const post = {extract: runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: runPost.form.derive.filter(x => x.name && x.expr), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
   let out;
   try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, sample: sampleMode ? runPost.sample : null}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== runPost.seq) return;  // (a newer one is under way)
-  runPost.busy = false; runPost.out = out;
+  runPost.busy = false; runPost.pending = false;
+  if (out.error && runPost.out && !runPost.out.error) runPost.err = out.error;  // (the last good result stays, faint)
+  else { runPost.err = null; runPost.out = out; }
   if (!sampleMode && out.runs) runPost.realRuns = out.runs.map(r => ({id: r.id, target: r.target, slug: r.slug, rep: r.rep, state: r.state}));
   if (!sampleMode && out.runs && !out.runs.length && runPost.run !== 'sample') { runPost.run = 'sample'; }
   updatePostLive();
@@ -2275,7 +2288,7 @@ function updatePostLive() {
   if (pre) {
     runPost.shown = shown;
     if (keep) [pre.scrollTop, pre.scrollLeft] = keep;
-    const n = runPost.focus, sel = n ? `mark[data-pn~="${CSS.escape(n)}"]` : 'mark';
+    const n = ppFocusName(), sel = n ? `mark[data-pn~="${CSS.escape(n)}"]` : 'mark';
     const m = n || !keep ? pre.querySelector(sel + '.used') || pre.querySelector(sel) : null;
     if (m) ppReveal(pre, m);
   }
@@ -2292,17 +2305,24 @@ $('#run-view').addEventListener('input', ev => {
   if (t.closest('#pp-editor')) {
     const gsel = t.matches('[data-r=detail]') && t.closest('[data-pprow]').querySelector('[data-r=group]');
     if (gsel) { const i = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(t.closest('[data-pprow]')), was = (runPost.form.extract[i] || {}).group; gsel.innerHTML = ppGroupOpts(t.value, was); }
-    ppFocus(t); runPost.form = readPost(); updatePostLive(); schedulePostPreview();
+    ppFocus(t); runPost.form = readPost(); runPost.pending = true; updatePostLive(); schedulePostPreview();
   }
 });
-function ppFocus(t) {  // (the value whose row is being written: the file view follows its match)
-  const row = t.closest('[data-pprow="extract"]'), nm = row && row.querySelector('[data-r="name"]');
-  if (nm && nm.value.trim()) runPost.focus = nm.value.trim();
+function ppFocus(t) {  // (the value whose row is being written: the file view shows its file and follows its match)
+  const row = t.closest('[data-pprow="extract"]');
+  if (!row) return;
+  runPost.focus = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(row);
+  const fsel = row.querySelector('[data-r="file"]'), file = fsel ? fsel.value || 'stdout' : null;
+  if (file && file !== (runPost.file || 'stdout') && runPost.run !== 'sample' && runPost.sample === '') {  // (pasted: the file is what the text is)
+    runPost.file = file; const ps = $('#pp-file'); if (ps) ps.value = file;
+    schedulePostPreview(50);
+  }
 }
 $('#run-view').addEventListener('focusin', ev => {
   if (!runPost || !ev.target.closest('#pp-editor')) return;
   ppFocus(ev.target);
-  const pre = $('#pp-text'), n = runPost.focus, m = pre && n && (pre.querySelector(`mark.used[data-pn~="${CSS.escape(n)}"]`) || pre.querySelector(`mark[data-pn~="${CSS.escape(n)}"]`));
+  updatePostLive();  // (its matches stand out)
+  const pre = $('#pp-text'), n = ppFocusName(), m = pre && n && (pre.querySelector(`mark.used[data-pn~="${CSS.escape(n)}"]`) || pre.querySelector(`mark[data-pn~="${CSS.escape(n)}"]`));
   if (m) ppReveal(pre, m);
 });
 $('#run-view').addEventListener('change', ev => {
@@ -2316,7 +2336,7 @@ $('#run-view').addEventListener('change', ev => {
     names.forEach(n => t.checked ? left.delete(n) : left.add(n));
     f.leave_out = [...left]; updatePostLive(); return schedulePostPreview(100);
   }
-  if (t.closest('#pp-editor')) { runPost.form = readPost(); if (t.matches('[data-r=how]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
+  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); runPost.pending = true; if (t.matches('[data-r=how]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
 });
 $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;
