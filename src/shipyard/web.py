@@ -133,6 +133,23 @@ class Handler(BaseHandler):
   def post_prune(self, arg, name):
     self.send_json({"removed": self.hub.prune(name, arg.get("items") or [], int(arg.get("days", 30)))})
 
+  @staticmethod
+  def refs_of(path) -> dict:  # (refs: the names, ref_kinds: [name, branch | origin | tag])
+    rk = clone_refs(path, kinds=True)
+    return {"refs": [n for n, _ in rk], "ref_kinds": rk}
+
+  def targets_found(self, code, c) -> dict:
+    """The targets of a code beyond its build_targets: what list_targets printed in its build directories (any
+    machine, newest first), and what its Makefiles and CMake files declare."""
+    listed = []
+    for row in self.hub.q("SELECT targets FROM listings WHERE code=? AND targets IS NOT NULL ORDER BY at DESC", (code,)):
+      listed += [t for t in json.loads(row["targets"]) if t not in listed]
+    try:
+      src = project_targets(c["path"], [str(c.get("build_target") or c.get("build") or "")])
+    except Exception:
+      src = {}
+    return {"listed": listed[:3000], "make": src.get("make", []), "cmake": src.get("cmake", [])}
+
   # studies
   def get_studies(self, arg):
     y = self.hub
@@ -145,7 +162,8 @@ class Handler(BaseHandler):
                           "build_targets": list(cfg.codes[c].get("build_targets", [])),
                           "build_target": any(l.get("build_target") for l in [cfg.codes[c], *cfg.codes[c].get("variants", {}).values(),
                                                                              *cfg.codes[c].get("on", {}).values()]),
-                          "refs": clone_refs(cfg.codes[c]["path"])} for c in cfg.codes}
+                          **self.refs_of(cfg.codes[c]["path"]),
+                          "targets_found": self.targets_found(c, cfg.codes[c])} for c in cfg.codes}
       out["machines"] = {m: cfg.target_names(m) for m in cfg.machines}
       out["config_path"] = str(y.config_path)
     except ValueError as e:

@@ -8,6 +8,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from .clones import clone_refs
 from .hub import EOF, NotFound, git
 from .common import ACTIVE, HUB_DIR, MARK, log
 from .config import BY_DEFAULT, Config, PLACEHOLDER, as_lines, elements_of, expand_patterns, text_of
@@ -45,6 +46,12 @@ class Editing:
               t = f"(cannot read {src}: {e})"
             rows.append({"path": dest, "source": src, "text": t})
           out[kind][name]["form"]["files"] = rows
+          out[kind][name]["refs"] = clone_refs(d.get("path", ""), kinds=True)  # (for its branch field)
+          try:
+            out[kind][name]["build_types"] = project_build_types(d.get("path", ""))
+          except Exception:
+            out[kind][name]["build_types"] = []
+    out["standard_build_types"], out["ssh_hosts"] = STANDARD_BUILD_TYPES, ssh_hosts()
     return out
 
   def config_git(self) -> Path | None:
@@ -605,3 +612,30 @@ rm -rf "$d"
     if not targets:
       out += f"\n\n{m.name} has no environment yet: nothing is built there until it has one (with the env lines that load it)"
     return out + ("\n\nrequires_env of the codes built here:\n" + "\n".join(lines) if lines else "")
+
+
+def ssh_hosts() -> list[str]:
+  """The hosts named in ~/.ssh/config (and the files it includes), without patterns: what a machine's host can be."""
+  import glob
+  out, seen, todo = [], set(), [Path.home() / ".ssh" / "config"]
+  while todo and len(seen) < 50:
+    f = todo.pop(0)
+    if f in seen or not f.is_file():
+      continue
+    seen.add(f)
+    try:
+      lines = f.read_text(errors="replace").splitlines()
+    except OSError:
+      continue
+    for line in lines:
+      w = line.strip().split()
+      if len(w) < 2 or w[0].startswith("#"):
+        continue
+      if w[0].lower() == "include":
+        for pat in w[1:]:
+          pat = str(Path(pat).expanduser()) if pat.startswith(("/", "~")) else str(Path.home() / ".ssh" / pat)
+          todo += [Path(x) for x in sorted(glob.glob(pat))]
+      elif w[0].lower() == "host":
+        out += [h for h in w[1:] if not any(c in h for c in "*?!") and h not in out]
+  return out
+

@@ -177,8 +177,10 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 .matchsel select { flex: 1; min-width: 0; }
 .matchsel input[data-r="nth"] { width: 54px; flex: none; }
 .combo { position: relative; display: inline-flex; align-items: stretch; }
+.combo.full { display: flex; width: 100%; }
+.combo.full input { flex: 1; min-width: 0; }
 .combo input { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.combo .combo-btn { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; padding: 0 7px; font-size: 11px; }
+.combo .combo-btn { align-self: stretch; height: auto; border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; padding: 0 7px; font-size: 11px; }
 .combo-pop { position: absolute; top: calc(100% + 2px); left: 0; z-index: 30; min-width: 100%; max-width: min(520px, 90vw); max-height: 340px;
   overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.18); padding: 4px 0; }
 .combo-pop .cg { padding: 6px 10px 2px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; position: sticky; top: -4px; background: var(--panel); }
@@ -1282,9 +1284,11 @@ function listHtml(p, kind) {
 // a click, or ↑ ↓ and Enter; Esc closes it. The page re-renders often: its state (combo) survives that.
 const comboOpts = {};
 let combo = null;  // {id, hi}: the open list
-function comboHtml(id, val, opts, ph, multi = false) {
-  comboOpts[id] = {opts, multi};
-  return `<span class="combo"><input id="${id}" value="${esc(val)}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false">`
+// o: attrs (more attributes of the field, e.g. data-s="build_target"), cls (its class), full (as wide as its place),
+// width (of the field), title, pick (value, field) => …: what a pick does instead of filling the field (e.g. add a value).
+function comboHtml(id, val, opts, ph, multi = false, o = {}) {
+  comboOpts[id] = {opts, multi, pick: o.pick};
+  return `<span class="combo${o.full ? ' full' : ''}"><input type="text" id="${id}" ${o.attrs || ''} class="${o.cls || 'mono'}" value="${esc(val)}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false"${o.title ? ` title="${esc(o.title)}"` : ''}${o.width ? ` style="width:${o.width}"` : ''}>`
     + `<button class="combo-btn" data-combo-btn="${id}" tabindex="-1" title="${opts.length} suggestions" ${opts.length ? '' : 'disabled'}>▾</button>`
     + `<div class="combo-pop" data-combo-pop="${id}" hidden></div></span>`;
 }
@@ -1294,7 +1298,7 @@ function comboWord(id) {  // the text the list filters by
   return o.multi ? inp.value.slice(0, inp.selectionStart ?? inp.value.length).split(/\s+/).pop() : inp.value.trim();
 }
 function comboMatches(id) {
-  const o = comboOpts[id], q = comboWord(id).toLowerCase();
+  const o = comboOpts[id], q = combo && combo.id === id && combo.all ? '' : comboWord(id).toLowerCase();
   if (!o) return [];
   const hits = o.opts.filter(([x]) => !q || x.toLowerCase().includes(q));
   if (q) hits.sort((a, b) => (a[0].toLowerCase().startsWith(q) ? 0 : 1) - (b[0].toLowerCase().startsWith(q) ? 0 : 1));
@@ -1305,7 +1309,7 @@ function comboRender() {
   if (!combo) return;
   const pop = $(`[data-combo-pop="${combo.id}"]`), inp = $('#' + combo.id);
   if (!pop || !inp) { combo = null; return; }
-  const all = comboMatches(combo.id), hits = all.slice(0, COMBO_MAX), q = comboWord(combo.id).toLowerCase();
+  const all = comboMatches(combo.id), hits = all.slice(0, COMBO_MAX), q = combo.all ? '' : comboWord(combo.id).toLowerCase();
   combo.hi = Math.min(combo.hi, hits.length - 1);
   const mark = x => { const i = q ? x.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(x) : esc(x.slice(0, i)) + '<b>' + esc(x.slice(i, i + q.length)) + '</b>' + esc(x.slice(i + q.length)); };
   let html = '', group = null;
@@ -1315,11 +1319,15 @@ function comboRender() {
   });
   if (all.length > hits.length) html += `<div class="cmore">${all.length - hits.length} more: type to narrow</div>`;
   if (!hits.length) html += `<div class="cnone">no suggestion matches${q ? ` <code>${esc(q)}</code>` : ''}: Enter takes the text as it is</div>`;
-  pop.innerHTML = html; pop.hidden = false; inp.setAttribute('aria-expanded', 'true');
+  pop.innerHTML = html; pop.hidden = false; inp.setAttribute('aria-expanded', 'true'); combo.pop = pop;
   const h = pop.querySelector('.co.hi');
   if (h) h.scrollIntoView({block: 'nearest'});
 }
-function comboOpen(id, hi = -1) { combo = {id, hi}; comboRender(); }
+// all: the whole list (opened with ▾ or ↓), the current value marked; typing filters again
+function comboOpen(id, hi = -1, all = false) {
+  if (all) { const w = comboWord(id), i = comboOpts[id] ? comboOpts[id].opts.findIndex(([x]) => x === w) : -1; if (i >= 0 && i < COMBO_MAX) hi = i; }
+  combo = {id, hi, all}; comboRender();
+}
 function comboClose() {
   if (!combo) return;
   const pop = $(`[data-combo-pop="${combo.id}"]`), inp = $('#' + combo.id);
@@ -1330,6 +1338,7 @@ function comboClose() {
 function comboPick(id, i) {
   const inp = $('#' + id), hit = comboMatches(id)[i], o = comboOpts[id];
   if (!inp || !hit) return;
+  if (o.pick) { comboClose(); return o.pick(hit[0], inp); }
   if (o.multi) {  // (replaces the word at the cursor; then a space for the next one)
     const at = inp.selectionStart ?? inp.value.length, before = inp.value.slice(0, at).replace(/\S*$/, ''), after = inp.value.slice(at).replace(/^\S*/, '');
     inp.value = before + hit[0] + (after.trim() ? after : ' ');
@@ -1343,7 +1352,7 @@ function comboPick(id, i) {
 }
 document.addEventListener('mousedown', ev => {  // (mousedown: before the field loses focus)
   const btn = ev.target.closest('[data-combo-btn]'), opt = ev.target.closest('[data-combo-i]');
-  if (btn) { ev.preventDefault(); const id = btn.dataset.comboBtn; combo && combo.id === id ? comboClose() : ($('#' + id).focus(), comboOpen(id)); return; }
+  if (btn) { ev.preventDefault(); const id = btn.dataset.comboBtn; combo && combo.id === id ? comboClose() : ($('#' + id).focus(), comboOpen(id, -1, true)); return; }
   if (opt) { ev.preventDefault(); return comboPick(opt.closest('[data-combo-pop]').dataset.comboPop, +opt.dataset.comboI); }
   if (combo && !ev.target.closest('.combo')) comboClose();
 });
@@ -1355,7 +1364,7 @@ document.addEventListener('keydown', ev => {
   const n = Math.min(comboMatches(id).length, COMBO_MAX);
   if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
     ev.preventDefault();
-    if (!combo || combo.id !== id) return comboOpen(id, ev.key === 'ArrowDown' ? 0 : n - 1);
+    if (!combo || combo.id !== id) return comboOpen(id, -1, true);
     if (!n) return;
     combo.hi = ev.key === 'ArrowDown' ? (combo.hi + 1) % n : combo.hi <= 0 ? n - 1 : combo.hi - 1;
     return comboRender();
@@ -1364,8 +1373,13 @@ document.addEventListener('keydown', ev => {
   if ((ev.key === 'Enter' || ev.key === 'Tab') && combo && combo.id === id && combo.hi >= 0) {
     ev.preventDefault(); ev.stopImmediatePropagation(); return comboPick(id, combo.hi);
   }
+  if (ev.key === 'Enter' && comboOpts[id].pick && ev.target.value.trim()) {  // (a combo that adds: the text typed)
+    ev.preventDefault(); ev.stopImmediatePropagation(); comboClose(); return comboOpts[id].pick(ev.target.value.trim(), ev.target);
+  }
   if (ev.key === 'Enter') comboClose();
 }, true);
+// (the page re-renders its parts often: an open list follows its field into the new part)
+new MutationObserver(() => { if (combo && !(combo.pop && combo.pop.isConnected)) comboRender(); }).observe(document.body, {childList: true, subtree: true});
 const TARGET_FIELDS = {'bt-target': [targetText, 'compile-target', 'compile'], 'ts-target': [testText, 'test-target', 'test']};
 document.addEventListener('input', ev => {
   const f = TARGET_FIELDS[ev.target.id];
@@ -1788,7 +1802,9 @@ function fld(label, key, value, o = {}) {
   const rows = Math.min(24, String(value || '').split('\n').length + 1);  // (as high as its content, a list over lines too)
   const lang = o.lang || ({vars: 'toml', params: 'toml', run_sbatch: 'text'}[key] || 'sh');
   const input = o.area ? `<textarea data-f="${key}" data-lang="${lang}" class="${o.area === 'big' ? 'big' : ''}" rows="${rows}" spellcheck="false"${ph}>${esc(value)}</textarea>`
-    : o.html ? o.html : `<input type="text" data-f="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}>`;
+    : o.html ? o.html
+    : o.combo ? comboHtml(`cfg-${key}-${++comboSeq}`, value ?? '', o.combo, o.ph || '', !!o.multi, {attrs: `data-f="${key}"`, full: true, cls: o.mono ? 'mono' : ''})
+    : `<input type="text" data-f="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}>`;
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
 }
 
@@ -1842,8 +1858,11 @@ function layerFieldsAll(l, inherit) {
     + fld('test on build', 'test_on_build', '', {html: `<div class="checks"><label><input type="checkbox" data-f="test_on_build" ${l.test_on_build ? 'checked' : ''}>run the tests after every build</label></div>`})
     + fld('wrapper', 'wrapper', l.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix the build runs inside' + over})
     + fld('vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: 'name = value, one per line: {name} in env, build and wrapper; a list ["-DA=ON", "-DB=ON"] (also over several lines) becomes the elements separated by spaces' + (inherit ? '; added to those of the code' : '')})
-    + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', hint: 'codes it is built against: {quda.prefix}, …' + over})
+    + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', multi: true, combo: Object.entries((cfgData || {}).codes || {}).filter(([c]) => !(cfgSel && cfgSel.kind === 'codes' && cfgSel.name === c))
+        .flatMap(([c, x]) => [[c, 'codes'], ...Object.keys((x.form || {}).variants || {}).map(v => [`${c}:${v}`, 'variants of codes'])]), hint: 'codes it is built against: {quda.prefix}, …' + over})
     + fld('build type', 'build_type', l.build_type, {mono: true, ph: inherit ? '' : 'Release',
+        combo: [...((cfgSel && cfgSel.kind === 'codes' && ((cfgData || {}).codes || {})[cfgSel.name] || {}).build_types || []).map(x => [x, 'the project\'s own']),
+                ...((cfgData || {}).standard_build_types || []).map(x => [x, 'CMake'])].filter((x, i, a) => a.findIndex(y => y[0] === x[0]) === i),
           hint: 'CMAKE_BUILD_TYPE: {build_type}, and {cmake_build_type} = -DCMAKE_BUILD_TYPE=…' + (inherit ? ' (empty: as for the code)' : ' (empty: none)')
             + '; e.g. Debug, Release, RelWithDebInfo, MinSizeRel, or the project\'s own'})
     + fld('requires env', 'requires_env', l.requires_env, {mono: true, ph: 'MPI_HOME, MPI_INCLUDE, GCC',
@@ -1855,7 +1874,13 @@ const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>
   `<option ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${layerFields(l, true)}</div></div>`;
 // What is built: a branch, tag or commit of the local clone, or (checkbox, instead) its current state.
+let comboSeq = 0;  // (combo boxes added more than once, e.g. a variant's: an id each)
+const REF_LABEL = {branch: 'branches', origin: 'branches on origin', tag: 'tags'};
+const codeRefOpts = () => ((cfgSel && cfgSel.kind === 'codes' && cfgData && (cfgData.codes[cfgSel.name] || {}).refs) || []).map(([r, k]) => [r, REF_LABEL[k] || k]);
 const sourceFields = (l, inherit) => fld('branch', 'branch', l.current ? '' : (l.branch || ''), {mono: true,
+    html: (opts => comboHtml('cfg-branch-' + (++comboSeq), l.current ? '' : (l.branch || ''), opts,
+      inherit ? 'empty: as for the code' : 'empty: what is checked out (with uncommitted changes to tracked files)', false,
+      {attrs: 'data-f="branch"', full: true, title: opts.length ? `${opts.length} branches and tags of the local clone (▾, or type to search); also a commit hash` : ''}))(codeRefOpts()),
     ph: inherit ? 'empty: as for the code' : 'empty: what is checked out (with uncommitted changes to tracked files)',
     hint: 'a branch, tag or commit hash of the local clone: exactly that commit (a branch not there locally: origin/branch, as of the last git fetch)'})
   + fld('current state', 'current', '', {html: `<div class="checks"><label><input type="checkbox" data-f="current" ${l.current ? 'checked' : ''}>the current state of the code (whatever is checked out, with uncommitted changes and untracked files; not those .gitignore leaves out)</label></div>`,
@@ -1910,18 +1935,18 @@ function byMatchText(v, val) {
   const ms = byMatches(v, val);
   return ms.length ? `for ${ms.map(esc).join(', ')}` : `<span class="cellerr">no machine has ${esc(v)} = ${esc(val)}</span>`;
 }
-function byDatalists() {
-  const vars = {}, ms = Object.keys(cfgData.machines).flatMap(targetsOf);
-  for (const m of ms) for (const [k, v] of Object.entries(machineVars(m))) (vars[k] = vars[k] || new Set()).add(v);
-  return `<datalist id="dl-mvars">${Object.keys(vars).map(k => `<option value="${esc(k)}">`).join('')}</datalist>
-    <datalist id="dl-mvals">${[...new Set(Object.values(vars).flatMap(x => [...x]))].map(v => `<option value="${esc(v)}">`).join('')}<option value="default"></datalist>`;
+function machineVarMap() {  // {var: Set of its values} of all machines (and their environments)
+  const vars = {}, ms = Object.keys((cfgData || {}).machines || {}).flatMap(targetsOf);
+  for (const m of ms) for (const [k, v] of Object.entries(machineVars(m))) (vars[k] = vars[k] || new Set()).add(String(v));
+  return vars;
 }
-const byBlock = (v, val, l) => `<div class="sub" data-layer="by"><div class="row"><b>by</b>
-  <input type="text" data-key value="${esc(v)}" placeholder="gpu" list="dl-mvars" style="width:140px" title="a var of the machines">
-  <b>=</b><input type="text" data-key2 value="${esc(val)}" placeholder="nvidia" list="dl-mvals" style="width:160px" title="its value (default: for the machines without a table of their own)">
+const byBlock = (v, val, l) => (vars => `<div class="sub" data-layer="by"><div class="row"><b>by</b>
+  ${comboHtml('cfg-byvar-' + (++comboSeq), v, Object.keys(vars).map(k => [k, 'vars of the machines']), 'gpu', false, {attrs: 'data-key', width: '140px', title: 'a var of the machines'})}
+  <b>=</b>${comboHtml('cfg-byval-' + (++comboSeq), val, [...Object.entries(vars).flatMap(([k, s]) => [...s].map(x => [x, k])), ['default', 'the others']], 'nvidia', false,
+    {attrs: 'data-key2', width: '160px', title: 'its value (default: for the machines without a table of their own)'})}
   <span class="meta bymatch">${byMatchText(v, val)}</span>
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
-  <div class="fields">${layerFields(l, true)}</div></div>`;
+  <div class="fields">${layerFields(l, true)}</div></div>`)(machineVarMap());
 document.addEventListener('input', ev => {
   if (ev.target.closest('#cfg-by') && (ev.target.matches('[data-key]') || ev.target.matches('[data-key2]')))
     for (const b of document.querySelectorAll('#cfg-by .sub'))
@@ -1965,7 +1990,7 @@ function renderCfgEditor() {
     body = `<div class="fields">
       ${fld('name', 'name', name || '', {mono: true, ph: 'daint', hint: 'letters, digits, _ and -; used in code@machine'})}
       ${fld('description', 'description', f.description)}
-      ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this machine', hint: 'ssh host, as in ~/.ssh/config'})}
+      ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this machine', hint: 'ssh host, as in ~/.ssh/config', combo: ((cfgData || {}).ssh_hosts || []).map(h => [h, '~/.ssh/config'])})}
       ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there'})}
       ${fld('wrapper', 'wrapper', f.wrapper, {mono: true, ph: 'uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix every build runs inside (e.g. a uenv, or srun … to build on a compute node)'})}
       ${fld('jobs', 'jobs', f.jobs, {mono: true, ph: '$(nproc)', hint: '{jobs}: parallel compile jobs'})}
@@ -1990,7 +2015,6 @@ function renderCfgEditor() {
       every var (of the machine and the code), and <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of the codes it needs. <code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set, e.g. <code>{kokkos_arch|-DKokkos_ARCH_*=ON}</code>). <code>\${VAR}</code> stays a shell variable.</p>
     <div class="subhead">By machine property <span class="help">settings for the machines whose var has a value, e.g. gpu = nvidia (set the vars on the machines; default: the other machines)</span>
       <button class="small" data-cfg-add="by">+ Add</button></div>
-    ${byDatalists()}
     <div id="cfg-by">${Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => byBlock(v, val, l))).join('')}</div>
     <div class="subhead">On a machine <span class="help">settings for one machine only (after those by property)</span>
       <select id="cfg-add-on">${onChoices().map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button></div>
@@ -3334,7 +3358,7 @@ function studyEditorHtml(isNew) {
       ${valueField || `<select data-r="value" title="the value">${opts.map(n => `<option value="${esc(n)}" ${n === u.value ? 'selected' : ''}>${esc(n)}${valueNames.includes(n) ? '' : ' (no such value)'}</option>`).join('') || '<option value="">(add a value first)</option>'}</select>`}
       <span class="meta">used as</span>
       <select data-r="as" title="how it gets into the runs">${grp('run', 'at run time: the same build for every value')}${grp('build', 'at compile time: a build per value')}</select>
-      ${k[0] === 'file' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="input.txt" spellcheck="false" class="mono" list="sf-runfiles" style="width:150px" title="the run's file">` : ''}
+      ${k[0] === 'file' ? comboHtml('sf-usefile-' + i, u.file || '', (f.files || []).filter(x => x.name).map(x => [x.name, 'files of the run (step Input)']), 'input.txt', false, {attrs: 'data-r="file"', width: '150px', title: 'the run\'s file'}) : ''}
       ${k[0] === 'patch' ? (ps => `<details class="mval" data-upatches><summary class="mono" title="the edits of the code it is filled into (tab Patch)">${esc((u.patches || []).join(', ') || 'choose…')}</summary><div class="mval-list"><div class="meta">the edits it is filled into</div>${ps.length ? ps.map(p => `<label><input type="checkbox" data-upatch value="${esc(p.file)}" ${(u.patches || []).includes(p.file) ? 'checked' : ''}> <code>${esc(p.file)}</code></label>`).join('') : '<div class="meta">no edits yet: tab <a data-sftab="patch">Patch</a></div>'}${(u.patches || []).filter(x => !ps.some(p => p.file === x)).map(x => `<label><input type="checkbox" data-upatch value="${esc(x)}" checked> <code>${esc(x)}</code> (no such edit)</label>`).join('')}</div></details>`)(f.patches || []) : ''}
       ${k[0] === 'template' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="include/config.h.in" spellcheck="false" class="mono" style="width:200px" title="the file, a path in the code's repository">` : ''}
       ${k[0] === 'script' ? `<select data-r="src" title="where the script is">${[['here', 'written here'], ['repo', 'a script of the code (its repository)']].map(([x, l]) => `<option value="${x}" ${x === (u.src || 'here') ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -3354,10 +3378,13 @@ function studyEditorHtml(isNew) {
       ${k[0] === 'script' && u.src !== 'repo' ? `<textarea data-r="text" data-lang="${u.lang === 'python' ? 'py' : 'sh'}" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
       <div class="hint">${k[4]}</div></div>`;
   };
-  const refChipsHtml = n => {  // (the code's branches and tags: a click adds one to the value's values)
-    const refs = c.refs || [], ax = (f.axes || []).find(a => a.name.trim() === n), have = new Set(ax ? axisValues(ax).map(x => x.trim()) : []);
-    if (!refs.length) return '<div class="srcchk meta">no branches found in the code\'s local clone</div>';
-    return `<div class="srcchk refs"><span class="meta">${esc(f.code)}'s branches and tags (add one to ${esc(n)}):</span> ${refs.slice(0, 40).map(r => `<a class="phchip${have.has(r) ? ' on' : ''}" data-sref="${esc(r)}" data-sval="${esc(n)}" title="${have.has(r) ? 'already a value' : 'add it to the values of ' + esc(n)}">${esc(r)}</a>`).join(' ')}${refs.length > 40 ? ` <span class="meta">… (${refs.length - 40} more: type them)</span>` : ''}</div>`;
+  const refChipsHtml = n => {  // (the code's branches and tags: a pick adds one to the value's values)
+    const rk = c.ref_kinds || (c.refs || []).map(r => [r, 'branch']), ax = (f.axes || []).find(a => a.name.trim() === n), have = new Set(ax ? axisValues(ax).map(x => x.trim()) : []);
+    if (!rk.length) return '<div class="srcchk meta">no branches found in the code\'s local clone</div>';
+    const label = {branch: 'branches', origin: 'branches on origin', tag: 'tags'};
+    const opts = rk.filter(([r]) => !have.has(r)).map(([r, k]) => [r, label[k] || k]);
+    return `<div class="srcchk refs row" style="gap:6px"><span class="meta">add a branch or tag of ${esc(f.code)} to ${esc(n)}:</span>${comboHtml('sf-ref-' + n.replace(/\W/g, '_'), '', opts,
+      `${opts.length} branches and tags: pick, or type one (Enter)`, false, {width: '340px', pick: r => addRefValue(n, r)})}</div>`;
   };
   const usedBy = n => [...(f.uses || []).filter(u => useNames(u).includes(n)).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]),
     ...(f.patches || []).filter(p => ptNamesFor(f, p.file).includes(n) && !(f.uses || []).some(u => u.as === 'patch' && u.value === n)
@@ -3392,7 +3419,7 @@ function studyEditorHtml(isNew) {
   const scaling = `<div class="choices">${radio('', 'No scaling', 'only the values below')}${radio('strong', 'Strong scaling', 'the same problem on more and more resources: the time should drop')}${radio('weak', 'Weak scaling', 'the problem grows with the resources: the time should stay the same')}</div>
     ${sc.kind ? `<div class="vtab">
       ${vhead}
-      ${vrow('scaled resource', '<span class="meta">its name: the placeholder below</span>', `<input type="text" data-s="scaling.over" value="${esc(sc.over || 'nodes')}" placeholder="nodes" spellcheck="false" class="mono" list="sf-overs">`,
+      ${vrow('scaled resource', '<span class="meta">its name: the placeholder below</span>', comboHtml('sf-over', sc.over || 'nodes', [...['nodes', 'ntasks', 'gpus', 'threads'].map(x => [x, 'usual']), ...(f.axes || []).map(a => a.name.trim()).filter(n => n && !['nodes', 'ntasks', 'gpus', 'threads'].includes(n)).map(n => [n, 'values of the study'])], 'nodes', false, {attrs: 'data-s="scaling.over"', width: '160px'}),
         `what grows from run to run: <code>nodes</code>, <code>ntasks</code>, <code>gpus</code>, <code>threads</code> …; use its placeholder in the job script, e.g. <code>#SBATCH --nodes={nodes}</code>`)}
       ${vrow(`how many ${esc(over)}`, `${phChip(over)} ${phChip(over + '_grid')}`, `<input type="text" data-s="scaling.counts" value="${esc(sc.counts || '')}" placeholder="1, 2, 4, 8, 16" spellcheck="false" class="mono">`,
         `one run each (times the other values). A problem split per direction: grids like <code>1x1x1, 2x1x1, 2x2x1</code>; then <code>{${esc(over)}}</code> is the product and <code>{${esc(over)}_grid}</code> the grid (a count alone: the count)`)}
@@ -3401,7 +3428,7 @@ function studyEditorHtml(isNew) {
           `the same in every run (several: a curve each): <code>{size}</code>. Shipyard works out the part of each one of ${esc(over)}: <code>{local_size}</code> = size / ${esc(over)} (per direction for grids; it must divide)`)
         : vrow(`size per one of ${esc(over)}`, `${phChip('local_size')} ${phChip('size')}`, `<input type="text" data-s="scaling.size" value="${esc(sc.size || '')}" placeholder="100000  or  64x64x64" spellcheck="false" class="mono">`,
           `the same in every run (several: a curve each): <code>{local_size}</code>. Shipyard works out the whole problem: <code>{size}</code> = local size × ${esc(over)} (per direction for grids)`)}
-    </div><datalist id="sf-overs"><option value="nodes"><option value="ntasks"><option value="gpus"><option value="threads"></datalist>` : ''}`;
+    </div>` : ''}`;
   const sections = [
     ['where', 'Where', 'What runs where', 'A study runs a program that shipyard builds, on the machines you choose, once for every combination of the values in <i>What varies</i>.', `<div class="fields">
       ${isNew ? sfld('in', '', '', {html: `<select id="sf-location">${L.map(l => `<option value="${esc(l.pattern)}" ${l.pattern === runLoc ? 'selected' : ''}>${esc(l.dir)}/</option>`).join('')}</select>`, hint: 'where shipyard keeps it (its own directory, named after it): results and copied-back outputs go there too'}) : ''}
@@ -3427,7 +3454,7 @@ function studyEditorHtml(isNew) {
       <div class="subhead">How each value gets into the runs <span class="help">a value can be used several ways (e.g. a CMake flag and a flag of the program). Values used at compile time make a build for each of their values; the rest share one build. A value used no way is a placeholder: <code>{NAME}</code> wherever you write it (job script, files, build parameters)</span><button class="small" data-sadd="uses" ${valueNames.length ? '' : 'disabled title="add a value first"'}>+ Use</button></div>
       ${(f.uses || []).map(useRow).join('')}
       ${valueNames.length ? `<div class="meta" style="margin:4px 0">${usesSummary}</div>` : ''}
-      <datalist id="sf-runfiles">${(f.files || []).filter(x => x.name).map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
+
       <div class="meta" id="sf-count" style="margin:8px 0 4px">${pointCount(f)}</div>
       <div id="sf-points">${pointsHtml()}</div>`],
     ['repeats', 'Repeats', 'Repeats of each point', `How many times each point runs (for the noise of the measurements), and whether the first of them only warm up. <code>{repeat}</code> is the repeat of a run: 1, 2, …`,
@@ -3834,14 +3861,27 @@ ${forced.some(m => m.launcher === 'slurm') ? 'Without Slurm there, the runs cann
 Runs whose values differ only in the other parts would be the same. Use the other parts too (parts count from 0), or the whole value.</div>` : '';
   return `${status}${warn3}${warn}${warn2}${warn4}${warn5}${warn6}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f)}${inputFilePlaces(f).length ? `<div class="subhead">Where each input file is named</div><table class="kv vplaces">${inputFilePlaces(f).map(x => `<tr><th><code>${esc(x.name)}</code></th><td>${x.places.length ? x.places.map(y => `<div><a data-sftab="${y.tab}" title="Go to it">${esc(y.label)}</a>${y.line ? `: <code>${esc(y.line.length > 140 ? y.line.slice(0, 140) + '…' : y.line)}</code>` : ''}</div>`).join('') : '<span class="warnt">never named</span>'}</td></tr>`).join('')}</table>` : ''}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
 }
+// a branch or tag added to the values of a value (a use "branch of the code")
+function addRefValue(name, r) {
+  runForm = readStudyForm(); runFormDirty = true;
+  const ax = (runForm.axes || []).find(a => a.name.trim() === name);
+  if (!ax) runForm.axes = [...(runForm.axes || []), {name, values: r, zip: false}];
+  else if (!axisValues(ax).map(x => x.trim()).includes(r)) ax.values = ax.values.trim() ? ax.values.replace(/[,\s]*$/, '') + ', ' + r : r;
+  renderRunInnerKeep();
+  setTimeout(() => { const i = $('#sf-ref-' + name.replace(/\W/g, '_')); if (i) i.focus(); }, 0);
+  return schedulePreview(100);
+}
 // --- only some targets of the code built (build_target): its build target command, {build_target} the targets
 function buildTargetHtml(f) {
   const c = (runMeta.codes || {})[f.code] || {}, have = String(f.build_target || '').split(/[,\s]+/).filter(Boolean);
-  const offer = [...new Set([...(c.build_targets || []), ...have])];
-  const chips = offer.map(x => `<a class="phchip${have.includes(x) ? ' on' : ''}" data-sbt="${esc(x)}" title="${have.includes(x) ? 'built: click to leave it out' : 'build only this (and the others chosen)'}"><code>${esc(x)}</code></a>`).join(' ');
+  const tf = c.targets_found || {}, seen = new Set(), opts = [];
+  for (const [list, label] of [[c.build_targets, 'targets (configuration)'], [tf.listed, 'build directory'], [tf.make, 'Makefile'], [tf.cmake, 'CMake files']])
+    for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
   const warn = have.length && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(f.code)} has no <i>build target</i> command (Configuration → ${esc(f.code)} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): the builds would fail. Add it there, or build everything (empty).</div>` : '';
-  return `<div class="fields">${sfld('build only', 'build_target', f.build_target || '', {mono: true, ph: c.build_target ? 'everything (empty)' : 'everything (the code has no build target command)',
-      hint: `the targets of the code the runs need, e.g. the one program they run: much faster than building everything. Empty: everything (the code's build). ${offer.length ? `Targets of ${esc(f.code)}: ${chips}` : c.build_target ? `Configuration → ${esc(f.code)} → targets lists them here.` : ''} A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).`})}</div>${warn}`;
+  return `<div class="fields">${sfld('build only', 'build_target', f.build_target || '', {
+      html: comboHtml('sf-build-target', f.build_target || '', opts, c.build_target ? 'everything (empty), or pick or type targets' : 'everything (the code has no build target command)', true,
+                      {attrs: 'data-s="build_target"', full: true}),
+      hint: `the targets of the code the runs need, e.g. the one program they run: much faster than building everything. Empty: everything (the code's build). ${opts.length ? `${opts.length} targets of ${esc(f.code)} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(f.code)} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''} A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).`})}</div>${warn}`;
 }
 // --- the study's run settings on one machine ([on."M"], [on."M%E"]): over the configuration's and the job script's
 const ON_SCRIPT_WIDE = ['--account', '-A', '--partition', '-p', '--qos', '-q', '--constraint', '-C', '--reservation', '--clusters', '-M'];
@@ -4578,13 +4618,6 @@ $('#run-view').addEventListener('click', async ev => {
   if (ph) return insertPlaceholder(ph.dataset.ph);
   const ptab = t.closest('[data-sptab]');
   if (ptab) { runPrevTab = ptab.dataset.sptab; return updatePreviewParts(); }
-  const sbt = t.closest('[data-sbt]'), bti = $('#study-form [data-s="build_target"]');
-  if (sbt && bti) {  // (a target in or out of build only)
-    const have = bti.value.split(/[,\s]+/).filter(Boolean), x = sbt.dataset.sbt;
-    bti.value = (have.includes(x) ? have.filter(y => y !== x) : [...have, x]).join(' ');
-    sbt.classList.toggle('on', !have.includes(x));
-    return bti.dispatchEvent(new Event('input', {bubbles: true}));
-  }
   const pm = t.closest('[data-spickm]');
   if (pm) { const [target, slug, rep] = pm.dataset.spickm.split('\u0000'); runPrevPick = {target, slug, rep: +rep}; runTest = null; return loadPreview(); }
   if (t.closest('[data-stest]')) return testScript();
@@ -4625,14 +4658,7 @@ $('#run-view').addEventListener('click', async ev => {
     return schedulePreview(100);
   }
   const sref = t.closest('[data-sref]');
-  if (sref) {
-    runForm = readStudyForm(); runFormDirty = true;
-    const ax = (runForm.axes || []).find(a => a.name.trim() === sref.dataset.sval), r = sref.dataset.sref;
-    if (!ax) runForm.axes = [...(runForm.axes || []), {name: sref.dataset.sval, values: r, zip: false}];
-    else if (!axisValues(ax).map(x => x.trim()).includes(r)) ax.values = ax.values.trim() ? ax.values.replace(/[,\s]*$/, '') + ', ' + r : r;
-    renderRunInnerKeep();
-    return schedulePreview(100);
-  }
+  if (sref) return addRefValue(sref.dataset.sval, sref.dataset.sref);
   const add = t.closest('[data-sadd]');
   if (add) {
     runForm = readStudyForm(); runFormDirty = true;

@@ -60,9 +60,9 @@ def snapshot(path: str, untracked=False, branch=None) -> dict:
   return {"sha": sha, "base": head, "branch": branch, "dirty": True, "checked_out": True, "current": untracked, "subject": subject}
 
 
-def clone_refs(path: str, limit=300) -> list[str]:
+def clone_refs(path: str, limit=300, kinds=False) -> list:
   """The branches (local, then those only on origin) and tags of a local clone, newest first: what a study can
-  compare. [] if it is no clone."""
+  compare. [] if it is no clone. kinds: [name, "branch" | "origin" | "tag"] each."""
   root = Path(path).expanduser()
   if not (root / ".git").exists():
     return []
@@ -73,8 +73,10 @@ def clone_refs(path: str, limit=300) -> list[str]:
                   pattern, cwd=root, timeout=30).split("\n")
     except Exception:
       continue
-    out += [n for n in names if n and n != "HEAD" and n not in out]
-  return out[:limit]
+    kind = {"refs/heads/": "branch", "refs/remotes/origin/": "origin", "refs/tags/": "tag"}[pattern]
+    out += [(n, kind) for n in names if n and n != "HEAD" and n not in [x for x, _ in out]]
+  out = out[:limit]
+  return [list(x) for x in out] if kinds else [n for n, _ in out]
 
 
 def pinned_snapshot(path: str, commit: str) -> dict:
