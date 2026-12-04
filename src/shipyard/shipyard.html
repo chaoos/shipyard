@@ -2518,13 +2518,11 @@ function unusedValues(f) {
   const used = n => (f.uses || []).some(u => useNames(u).includes(n)) || declared.includes(n)
     || new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(texts)
     || new RegExp(`["']${n.replace(/\W/g, '')}["']`).test(String(f.hooks || ''));  // (hooks: p["NAME"])
-  const out = [];  // [[names (any of them used: fine)], what]
-  if (sc.kind) {
-    out.push([[over, over + '_grid'], `how many ${over} (the scaling)`]);
-    out.push([['size', 'local_size'], 'the problem size (the scaling)']);
-  }
-  for (const a of f.axes || []) if (a.name.trim()) out.push([[a.name.trim()], 'a value of yours']);
-  return out.filter(([ns]) => !ns.some(used)).map(([ns, what]) => ({names: ns, what}));
+  const out = [];  // [name, what, its partner (the same thing another way)]
+  if (sc.kind) out.push([over, `how many ${over} (the scaling)`, over + '_grid'], [over + '_grid', `how the ${over} are split per direction (the scaling)`, over],
+    ['size', 'the whole problem (the scaling)', 'local_size'], ['local_size', `the problem per one of the ${over} (the scaling)`, 'size']);
+  for (const a of f.axes || []) if (a.name.trim()) out.push([a.name.trim(), 'a value of yours', null]);
+  return out.filter(([n]) => !used(n)).map(([n, what, partner]) => ({names: [n], what, partner: partner && used(partner) ? partner : null}));
 }
 // values like 1x2x3x4 of which only some parts are used ({NAME[1]}) and never the whole: [{name, parts, used}]
 function partlyUsedValues(f) {
@@ -2601,7 +2599,7 @@ function summaryHtml(f = readStudyForm()) {
     : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
     : '<p class="meta">None: the form is as it was saved.</p>';
   const unused = unusedValues(f);
-  const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>`).join(', ')}.
+  const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>${x.partner ? ` <span class="meta">(fine if the program needs only {${esc(x.partner)}}, which is used)</span>` : ''}`).join(', ')}.
 Each value should change something in the runs, else they differ only in their names. Use it in <a data-sftab="varies">What varies</a> (how it gets into the runs), or write it in the <a data-sftab="script">job script</a>, an <a data-sftab="files">input file</a> or a build parameter.</div>` : '';
   const partly = partlyUsedValues(f);
   const warn2 = partly.length ? `<div class="banner warn">Only partly used: ${partly.map(x => `<a data-sftab="varies"><code>{${esc(x.name)}}</code></a> has ${x.parts} parts, only ${x.used.map(i => `<code>{${esc(x.name)}[${i}]}</code>`).join(', ')} ${x.used.length > 1 ? 'are' : 'is'} used (not ${[...Array(x.parts).keys()].filter(i => !x.used.includes(i)).map(i => `[${i}]`).join(', ')})`).join('; ')}.

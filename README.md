@@ -259,8 +259,9 @@ examples:
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning
    lists the study's placeholders that nothing uses (its values, the scaling's: no use in *What
    varies*, and not in the job script, an input file, a use's text, an output path, a build
-   parameter, profiling or the hooks): runs that would differ only in their names. Of `{nodes}`
-   and `{nodes_grid}`, and of `{size}` and `{local_size}`, one is enough. Another warning lists values like
+   parameter, profiling or the hooks): runs that would differ only in their names. Each is listed;
+   for `{nodes_grid}` or `{size}` (or `{nodes}`, `{local_size}`) a note says when the other of the
+   pair is used (enough if the program needs only that). Another warning lists values like
    `1x2x3x4` of which only some parts are used (`{NAME[1]}`), never the whole value nor all parts.
 
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
