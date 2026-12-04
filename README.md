@@ -364,7 +364,11 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   (strong: `t₀·x₀/(x·t)`, weak: `t₀/t`; `t₀`, `x₀` are the smallest x of each line; the relative
   errors of `t₀` and `t` are combined) or the value per x, with an ideal line (dashed). Templates:
   *strong scaling* (time, log–log, and the efficiency), *weak scaling*, *throughput*, *free*.
-  Title, axis labels, legend, colours, lines and markers can be set. Hover over a point for its value,
+  Title, axis labels, legend, colours, lines and markers can be set, and the label of each line in
+  the legend: one for all (*line label*, e.g. `{SOLVER} solver`) or a line's own (beside its colour).
+  In these texts `{NAME}` (or a part, `{GRID[1]}`) of a value is filled in: one with a single value in
+  the plot (fixed, or the same in all its runs; e.g. a title `N = {N}`), and in a line's label also its
+  series value and `{y}`; other braces stay as they are (the value buttons insert one at the cursor). Hover over a point for its value,
   error and repeats; click it for its runs, where one can be left out (as unticking it in
   Post-process). *Download* gives the plot as SVG or PNG, its points as CSV, or a matplotlib script
   with the data in it (`python3 STUDY-NAME.py` writes a PDF and a PNG). *Save* writes `[[plot]]`
