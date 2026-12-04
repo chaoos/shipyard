@@ -390,6 +390,10 @@ tr.sel td { background: color-mix(in srgb, var(--run) 10%, transparent); }
 .sdiff { max-height: 40vh; margin: 4px 0; }
 .da { color: var(--ok); } .dr { color: var(--err); } .dc { color: var(--warn); } .dl { color: var(--muted); } .dh { font-weight: 600; }
 .srcstep { border-top: 1px solid var(--line); padding: 8px 0; margin-top: 6px; }
+.ptlist { max-height: 30vh; overflow: auto; margin: 4px 0; border: 1px solid var(--line); border-radius: 6px; }
+.ptlist a { display: block; padding: 2px 8px; font-family: var(--mono, monospace); font-size: 13px; cursor: pointer; }
+.ptlist a:hover, .ptlist a.on { background: var(--line); }
+#pt-text { width: 100%; box-sizing: border-box; tab-size: 4; font-size: 13px; line-height: 1.4; white-space: pre; overflow: auto; }
 .srcstep .num { display: inline-block; min-width: 1.4em; text-align: center; border-radius: 9px; background: var(--line); font-size: 12px; }
 .srcba { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
 .srcba > div { min-width: 0; }
@@ -2012,7 +2016,7 @@ async function loadRun(now) {
 async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
   runPrev = null; runPrevPick = null; runTest = null;
-  runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
+  runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
   try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
@@ -2342,6 +2346,7 @@ let runFormTab = 'where', runFormOrig = null;
 let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 let runSrc = {busy: false, out: null, sent: null};
 let runProgs = {busy: false, out: null};  // (the programs of the build, on its machine: for the job script)
+let runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null};  // (tab Patch: the source's files, the file being edited)
 let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
 let runBuildLog = null;  // (the study view, tab Builds: the log shown, {id, text})  // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
@@ -2353,7 +2358,7 @@ const STUDY_DEFAULTS = () => {
 };
 function startNewStudy() {
   runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
-  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
+  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 // the names of the form's values, by where they are defined (to follow a renamed one)
@@ -2632,6 +2637,8 @@ function studyEditorHtml(isNew) {
       <div class="fields">${sfld('repeats', 'repeats', f.repeats, {mono: true, ph: '1', hint: 'runs of each point (for the noise); <code>{repeat}</code> is 1, 2, …'})}${sfld('warm-up repeats', 'warmup', f.warmup, {mono: true, ph: '0', hint: 'the first repeats of each point only warm up (e.g. tune, writing what the others use): they run first, the others of the point start once they completed (Slurm: an array per repeat), and they are left out of <code>summary.csv</code>'})}</div>
       <div class="meta" id="sf-count" style="margin:8px 0 4px">${pointCount(f)}</div>
       <div id="sf-points">${pointsHtml()}</div>`],
+    ['patch', 'Patch', 'Patch: edits of the code', `Edits of the files of ${f.code ? `<code>${esc(f.code)}</code>` : 'the code'}, made here on the source the study builds (the commit of its builds) and applied to the checkout (<code>git apply</code>) before it is built, before the values used as markers or scripts change it: every build of the study has them. Choose a file, edit it, <i>Save edit</i>: each edit is listed with its diff, to edit again or remove. The study's <i>Save</i> keeps them (in its <code>patches/</code>).`,
+      `<div id="sf-patch">${patchHtml()}</div>`],
     ...(params.length ? [['params', 'Build parameters', 'Build parameters', `${esc(f.code)} is compiled with parameters: a run needs a build with its values (shipyard makes one per combination). Empty: a value of the point with the same name, else the default. A placeholder takes a value of the point, e.g. <code>{local_size}</code>.`,
       `<div class="fields">${params.map(([k, d]) => sfld(esc(k), 'params.' + k, (f.params || {})[k] || '', {mono: true,
         ph: names.has(k) ? `the point's ${k}` : `${valText(d)} (default)`, hint: names.has(k) ? `empty: the point's value of ${esc(k)}` : ''})).join('')}</div>`]] : []),
@@ -2687,7 +2694,7 @@ function studyEditorHtml(isNew) {
 // The placeholders a study's form has, and the tab that defines each (from): the panel beside the form and the
 // "defines / can use" of each tab come from this (with the values of the previewed run, once there is one).
 const TAB_NUM = {};  // (tab: its number, as shown)
-const TAB_NAME = {where: 'What runs where', varies: 'What varies', params: 'Build parameters', build: 'Build', script: 'Job script', files: 'Input files', preview: 'Preview and test', outputs: 'Output files', summary: 'Summary', config: 'the configuration'};
+const TAB_NAME = {where: 'What runs where', varies: 'What varies', patch: 'Patch', params: 'Build parameters', build: 'Build', script: 'Job script', files: 'Input files', preview: 'Preview and test', outputs: 'Output files', summary: 'Summary', config: 'the configuration'};
 function phCatalog(f) {
   const sc = (f && f.scaling) || {}, over = (sc.over || 'nodes').trim() || 'nodes', out = [];
   const add = (group, from, names) => names.forEach(n => { if (n && !out.some(x => x.name === n)) out.push({name: n, group, from}); });
@@ -2744,10 +2751,11 @@ function normForm(f) {
       type: e.how === 'file' ? 'float' : t(e.type) || 'float', match: e.how === 'file' ? 'last' : t(e.match) || 'last'})),
     outputs: (f.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), about: t(o.about).trim(), keep: o.keep !== false})), results: t(f.results),
     keep_std: {stdout: (f.keep_std || {}).stdout !== false, stderr: (f.keep_std || {}).stderr !== false},
+    patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff)})),
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
 const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where',
-  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'varies', warmup: 'varies', params: 'params', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
+  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'varies', warmup: 'varies', patches: 'patch', params: 'params', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!runFormOrig || runNew) return [];
@@ -2790,7 +2798,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
 const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks',
-  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
+  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
 const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match || 'last') !== 'last' && e.how !== 'file' ? ` (${e.match})` : ''}`;
@@ -2966,6 +2974,7 @@ function summaryHtml(f = readStudyForm()) {
     ${n.profile.tool ? row('profiling', 'script', `<code>${esc(profText(n.profile))}</code>${runProf.out && runProf.out.results ? ' · ' + runProf.out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(r.target)}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
     ${row('input files', 'files', n.files.length ? n.files.map(x => `<code>${esc(x.name)}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
     ${row('output files', 'outputs', `<code>stdout</code> <code>stderr</code> ${n.outputs.map(o => `<code>${esc(o.name === o.path ? o.path : o.name + ': ' + o.path)}</code>`).join(' ')} <span class="meta">(copied back)</span>`)}
+    ${row('patch', 'patch', (n.patches || []).length ? `${n.patches.length} file${n.patches.length > 1 ? 's' : ''} of the code edited: ${n.patches.map(p => `<code>${esc(p.file)}</code>`).join(', ')}` : '<span class="meta">none: the code as it is</span>')}
     ${row('results', 'outputs', `in <code>${esc(n.results || 'results')}/</code>: <code>results.csv</code>${(kept => kept.length ? ` and <code>files/</code>: ${kept.map(x => `<code>${esc(x)}</code>`).join(', ')}` : '')([...['stdout', 'stderr'].filter(k => n.keep_std[k]), ...n.outputs.filter(o => o.keep).map(o => o.name)])}<br><span class="meta">${n.extract.length ? `values taken: ${n.extract.map(e => esc(e.name)).join(', ')}` : 'no values taken yet'} (the study's Post-process tab)</span>`)}
     ${n.launcher || n.array_limit || n.hooks ? row('advanced', 'where', [n.launcher && `launcher ${esc(n.launcher)}`, n.array_limit && `at most ${esc(n.array_limit)} at a time`, n.hooks && 'hooks'].filter(Boolean).join(' · ')) : ''}
   </table>`;
@@ -3094,6 +3103,119 @@ function previewHtml() {
     <div class="tabs">${tabs.map(([k, l]) => `<a class="${runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
     ${runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
 }
+// --- tab Patch: the study's edits of the code's files (git diffs of the source at the commit its builds use) -----
+const ptCount = d => [(d.match(/^\+(?!\+\+ )/gm) || []).length, (d.match(/^-(?!-- )/gm) || []).length];
+function patchEditsHtml() {
+  const ps = (runForm && runForm.patches) || [];
+  if (!ps.length) return '<p class="meta">No edits: the code is built as it is.</p>';
+  return ps.map((p, i) => { const [a, r] = ptCount(p.diff);
+    return `<div class="srcstep"><div class="row"><span class="num">${i + 1}</span><code>${esc(p.file)}</code><span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
+      <span style="margin-left:auto"></span><button class="small" data-ptopen="${esc(p.file)}">Edit</button><button class="small" data-ptrm="${i}" title="Remove this edit: the file as it is in the code">Remove</button></div>
+      <pre class="log sdiff" style="max-height:40vh">${gitDiffHtml(p.diff.replace(/\n$/, ''))}</pre></div>`; }).join('');
+}
+function ptListHtml() {
+  const P = runPatch, q = P.find.trim().toLowerCase(), edited = new Set(((runForm && runForm.patches) || []).map(p => p.file));
+  if (!P.files) return '';
+  const hits = q ? P.files.filter(f => f.toLowerCase().includes(q)) : P.files.length <= 40 ? P.files : [];
+  if (!hits.length) return `<p class="meta">${q ? 'No file of the source has that in its path.' : `${P.files.length} files: type a part of the path.`}</p>`;
+  return `<div class="ptlist">${hits.slice(0, 60).map(f => `<a data-ptopen="${esc(f)}" class="${P.open && P.open.file === f ? 'on' : ''}">${esc(f)}${edited.has(f) ? ' <span class="good">✎ edited</span>' : ''}</a>`).join('')}${hits.length > 60 ? `<p class="meta">… and ${hits.length - 60} more: type more of the path</p>` : ''}</div>`;
+}
+function ptEditorHtml() {
+  const o = runPatch.open;
+  if (!o) return '';
+  if (o.busy) return '<p class="meta pulse">opening…</p>';
+  if (o.loadErr) return `<div class="banner err">${esc(o.loadErr)}</div>`;
+  return `<div class="pteditor"><div class="row" style="margin:6px 0"><b><code>${esc(o.file)}</code></b><span class="meta">at ${esc(o.sha)}</span>
+      <span style="margin-left:auto"></span><button class="primary${o.saving ? ' busy' : ''}" data-ptsave ${o.saving ? 'disabled' : ''}>Save edit</button><button data-ptclose>Close</button></div>
+    ${o.error ? `<div class="banner warn">${esc(o.error)}</div>` : ''}
+    <textarea id="pt-text" class="mono" rows="28" spellcheck="false" wrap="off">${esc(o.text)}</textarea>
+    <div class="meta" id="pt-msg">${esc(o.msg || '')}</div></div>`;
+}
+function patchHtml() {
+  const P = runPatch, f = runForm || {};
+  if (runFormTab === 'patch' && !P.busy && (!P.files && !P.err || P.key !== ptKey())) setTimeout(loadPatchFiles, 0);  // (shown: its files)
+  const finder = P.err ? `<div class="banner err">${esc(P.err)}</div>` : !P.files ? `<p class="meta${P.busy ? ' pulse' : ''}">${P.busy ? 'the files of the source…' : ''}</p>`
+    : `<div class="row"><input type="text" id="pt-find" value="${esc(P.find)}" placeholder="a file of the source: part of its path (e.g. main.c)" spellcheck="false" class="mono" style="flex:1">
+        <span class="meta">${esc(P.code)}:${esc(P.variant)} at ${esc(P.sha)} · ${P.files.length} files</span></div><div id="pt-list">${ptListHtml()}</div>`;
+  return `<div class="subhead">Edits <span class="help">applied in this order, each the change of one file (git diff); a build of the code without them, or with others, is a build of its own</span></div>
+    <div id="pt-edits">${patchEditsHtml()}</div>
+    <div class="notform"><div class="subhead">Edit a file <span class="help">of the source the study builds: its first variant${(f.variants || []).length > 1 ? ' (the others get the same edits: they must apply there too)' : ''}, at the commit its builds use (pinned, or the variant's now)</span></div>
+    ${finder}<div id="pt-editor">${ptEditorHtml()}</div></div>`;
+}
+const ptKey = () => { const f = readStudyForm() || {}; return JSON.stringify([f.code, (f.variants || [])[0], f.commit]); };
+async function loadPatchFiles(force) {
+  const P = runPatch;
+  if (P.busy || (!force && P.files && P.key === ptKey())) return;
+  P.busy = true; P.err = null; P.key = ptKey(); const was = P.key;
+  const e = $('#sf-patch'); if (e) e.innerHTML = patchHtml();
+  try { const r = await api('/api/studies/source-files', {name: runNew ? null : runSel, form: readStudyForm()}); Object.assign(P, {files: r.files, sha: r.sha, code: r.code, variant: r.variant}); }
+  catch (err) { P.err = err.message; P.files = null; }
+  P.busy = false;
+  if (runPatch === P && P.key === was) { const e2 = $('#sf-patch'); if (e2) e2.innerHTML = patchHtml(); }
+}
+const ptDirty = () => { const o = runPatch.open, t = $('#pt-text'); return !!(o && t && !o.busy && t.value !== o.saved); };
+async function ptOpen(file) {
+  if (ptDirty() && !confirm(`Discard what you changed in ${runPatch.open.file} (not saved as an edit)?`)) return;
+  const p = ((runForm && runForm.patches) || []).find(x => x.file === file);
+  const o = runPatch.open = {file, busy: true};
+  const ed = $('#pt-editor'), list = $('#pt-list');
+  if (ed) ed.innerHTML = ptEditorHtml(); if (list) list.innerHTML = ptListHtml();
+  try { const r = await api('/api/studies/source-file', {name: runNew ? null : runSel, form: readStudyForm(), file, diff: p ? p.diff : null}); Object.assign(o, {sha: r.sha, text: r.text, saved: r.text, error: r.error}); }
+  catch (err) { o.loadErr = err.message; }
+  o.busy = false;
+  if (runPatch.open === o) { const e = $('#pt-editor'); if (e) { e.innerHTML = ptEditorHtml(); const t = $('#pt-text'); if (t) t.focus(); } }
+}
+function ptChanged() {  // (the edits changed: the form is changed)
+  if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !(h.nextElementSibling && h.nextElementSibling.matches('.meta'))) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
+  const e = $('#pt-edits'); if (e) e.innerHTML = patchEditsHtml();
+  const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml();
+  updateFormTabs(); runSrc.out = null;
+}
+async function ptSave() {
+  const o = runPatch.open, t = $('#pt-text');
+  if (!o || !t) return;
+  o.saving = true; const text = t.value, b = $('[data-ptsave]'); if (b) { b.disabled = true; b.classList.add('busy'); }
+  try {
+    const r = await api('/api/studies/patch-diff', {name: runNew ? null : runSel, form: readStudyForm(), file: o.file, text});
+    const ps = [...(runForm.patches || [])], i = ps.findIndex(x => x.file === o.file);
+    if (!r.diff.trim()) { if (i >= 0) ps.splice(i, 1); o.msg = i >= 0 ? 'the same as in the code: its edit is removed' : 'nothing changed'; }
+    else { if (i >= 0) ps[i] = {file: o.file, diff: r.diff}; else ps.push({file: o.file, diff: r.diff}); const [a, rm] = ptCount(r.diff); o.msg = `saved as an edit (+${a} −${rm}): listed above; the study's Save keeps it`; }
+    runForm.patches = ps; o.saved = text; o.error = null; ptChanged();
+  } catch (err) { o.msg = err.message; }
+  o.saving = false; if (b) { b.disabled = false; b.classList.remove('busy'); }
+  const m = $('#pt-msg'); if (m) m.textContent = o.msg;
+}
+$('#run-view').addEventListener('input', ev => {
+  if (ev.target.id === 'pt-find') { runPatch.find = ev.target.value; const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml(); }
+});
+$('#run-view').addEventListener('keydown', ev => {
+  if (ev.target.id !== 'pt-text') return;
+  if (ev.key === 's' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); return ptSave(); }
+  if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey) {  // (indents, as the file does: a tab or spaces)
+    ev.preventDefault();
+    const t = ev.target, unit = /\n\t/.test(t.value) ? '\t' : '  ';
+    t.setRangeText(unit, t.selectionStart, t.selectionEnd, 'end');
+  }
+});
+$('#run-view').addEventListener('click', ev => {
+  const t = ev.target;
+  if (!t.closest('#sf-patch')) return;
+  const op = t.closest('[data-ptopen]'), rm = t.closest('[data-ptrm]');
+  if (op) return ptOpen(op.dataset.ptopen);
+  if (rm) {
+    const ps = [...(runForm.patches || [])], [x] = ps.splice(+rm.dataset.ptrm, 1);
+    if (!confirm(`Remove the edit of ${x.file}? (The study's Save makes it so; Revert brings it back.)`)) return;
+    runForm.patches = ps;
+    if (runPatch.open && runPatch.open.file === x.file) runPatch.open = null;
+    const e = $('#pt-editor'); if (e) e.innerHTML = ptEditorHtml();
+    return ptChanged();
+  }
+  if (t.closest('[data-ptsave]')) return ptSave();
+  if (t.closest('[data-ptclose]')) {
+    if (ptDirty() && !confirm(`Discard what you changed in ${runPatch.open.file} (not saved as an edit)?`)) return;
+    runPatch.open = null; const e = $('#pt-editor'); if (e) e.innerHTML = ''; const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml();
+  }
+});
 // the study's changes to the source (markers filled in, scripts run) for the run picked, tried on a throwaway copy of the code
 const srcPrevKey = () => JSON.stringify({form: readStudyForm(), pick: runPrevPick || (runPrev && runPrev.pick), loc: runLoc});
 function gitDiffHtml(d) {
@@ -3104,6 +3226,7 @@ function showFormTab(k) {  // (only shows another part of the form: the fields s
   document.querySelectorAll('#study-form [data-sfpanel]').forEach(x => { x.hidden = x.dataset.sfpanel !== runFormTab; });
   document.querySelectorAll('#study-form .stabs [data-sftab]').forEach(x => x.classList.toggle('on', x.dataset.sftab === runFormTab));
   if (runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
+  if (runFormTab === 'patch') loadPatchFiles();
   if (['build', 'script', 'summary'].includes(runFormTab) && !runBuilds.busy && (!runBuilds.out || runBuilds.sent !== JSON.stringify(readStudyForm()) || runFormTab === 'build')) loadBuilds();
   else if (runFormTab === 'script') autoPrograms();
   $('#study-form .stabs').scrollIntoView({block: 'nearest'});
@@ -3126,7 +3249,7 @@ function srcPrevHtml() {
       body = changed ? `<div class="meta">what it changed (git diff)</div><pre class="log sdiff" style="max-height:50vh">${gitDiffHtml(x.diff.replace(/\n$/, ''))}</pre>` : '';
     }
     const verdict = !x.ok ? '<span class="bad">✗ failed</span>' : changed ? '<span class="good">✓ changed the source</span>' : '<span class="warn">✓ ran, but changed nothing</span>';
-    return `<div class="srcstep"><div><span class="num">${i + 1}</span> <b>${x.as === 'template' ? 'marker' : 'script'}</b> <code>${esc(x.label)}</code> ${verdict}</div>${body}${out}</div>`;
+    return `<div class="srcstep"><div><span class="num">${i + 1}</span> <b>${x.as === 'template' ? 'marker' : x.as === 'patch' ? 'patch' : 'script'}</b> <code>${esc(x.label)}</code> ${verdict}</div>${body}${out}</div>`;
   }).join('');
   return head + `<div class="meta" style="margin-top:6px">${esc(o.variant)} at ${esc(o.sha)} · ${esc(o.slug)}${stale ? ' · <span style="color:var(--warn)">the form or the run picked changed since: try again</span>' : ''}</div>` + steps;
 }

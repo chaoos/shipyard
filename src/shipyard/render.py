@@ -87,6 +87,8 @@ def recipe_text(rec: list) -> str:
       out.append(f"make {x['arg']}")
     elif x["as"] == "template":
       out.append(f"{x['file']}: {x['marker']}={x['value']}")
+    elif x["as"] == "patch":
+      out.append(f"patch of {x['file']}")
     elif x.get("file"):
       out.append(f"{x['file']} {x['args']}".strip())
     else:
@@ -108,6 +110,11 @@ def prepare_body(rec: list) -> str:
   values as VALUE (the first) and by their names."""
   q, out, written = shlex.quote, [], set()
   for x in rec:
+    if x["as"] == "patch":  # (the study's edit of a file: its git diff, on the checkout as it is)
+      out.append(f'echo "[shipyard] patch of {x["file"]}"\n'
+                 f"git apply --whitespace=nowarn - <<'SHIPYARD_EOF' || {{ echo \"[shipyard] the study's patch of {x['file']} "
+                 f"does not apply to this commit: edit the file again (study: Patch)\"; exit 1; }}\n{x['diff']}SHIPYARD_EOF")
+      continue
     if x["as"] == "template":
       dest = template_dest(x["file"])
       src = dest if dest in written else x["file"]  # (more markers in a file already written: in what it has)

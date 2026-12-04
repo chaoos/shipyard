@@ -27,7 +27,7 @@ from .params import instance_name, parse_value, value_text
 
 STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
-              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out"}  # (command, resources, run, inputs: studies written before the job script)
+              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match", "group"}
@@ -350,6 +350,7 @@ class Study:
         raise ValueError(f"{self.name}: file {n} twice")
       self.files.append({"name": n, "source": str(f["source"]), "fill": f.get("fill", True) is not False})
     self.uses = self.check_uses(d.get("use", []))
+    self.patches = self.check_patches(d.get("patch", []))
     self.profile = self.check_profile(d.get("profile"))
     for pat in (self.profile or {}).get("collect", []):
       if pat not in self.collect:
@@ -503,9 +504,29 @@ class Study:
     pr = self.profile
     return bool(pr) and (pr["runs"] == "all" or str(rep) == "1")
 
+  def check_patches(self, rows) -> list[dict]:
+    """[[patch]]: the study's edits of the code's files: file (in the source), diff (a file of the study: its git
+    diff), applied to the checkout before anything else changes it. [{file, diff (the text)}]."""
+    if not isinstance(rows, list):
+      raise ValueError(f"{self.name}: [[patch]] tables (file, diff)")
+    out = []
+    for x in rows:
+      if not isinstance(x, dict) or set(x) - {"file", "diff"} or not x.get("file") or not x.get("diff"):
+        raise ValueError(f"{self.name}: [[patch]] file (in the source) and diff (its git diff: a file of the study)")
+      f = source_path(x["file"], f"{self.name}: patch")
+      if f in [p["file"] for p in out]:
+        raise ValueError(f"{self.name}: patch of {f} twice")
+      try:
+        text = (self.dir / x["diff"]).read_text()
+      except OSError as e:
+        raise ValueError(f"{self.name}: patch of {f}: {x['diff']}: {e.strerror}") from None
+      out.append({"file": f, "diff": text if text.endswith("\n") else text + "\n", "path": str(x["diff"])})
+    return out
+
   def recipe(self, p: dict) -> tuple[str | None, list]:
-    """(hash, recipe) of a point's compile-time uses: what a build of it changes (none: (None, []))."""
-    rec = []
+    """(hash, recipe) of a point's compile-time uses: what a build of it changes (none: (None, [])). The study's
+    patches first (every point: they were made on the source as it is)."""
+    rec = [{"as": "patch", "file": x["file"], "diff": x["diff"]} for x in self.patches]
     for u in self.uses:
       if u["as"] not in COMPILE_USES or u["as"] == "branch":
         continue
@@ -1318,6 +1339,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", ""))} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
     "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],
+    "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else ""} for x in data.get("patch", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
   }
 
@@ -1541,6 +1563,17 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   ex = extract_from_form(f.get("extract") or [])
   if ex:
     data["extract"] = ex
+  patches = []
+  for x in f.get("patches") or []:
+    if not isinstance(x, dict) or not str(x.get("diff") or "").strip():
+      continue
+    src = source_path(x.get("file"), "patch")
+    if src in [p["file"] for p in patches]:
+      raise ValueError(f"patch: {src} twice")
+    patches.append({"file": src, "diff": patch_file(src)})
+    files[patch_file(src)] = str(x["diff"]) if str(x["diff"]).endswith("\n") else str(x["diff"]) + "\n"
+  if patches:
+    data["patch"] = patches
   if str(f.get("hooks") or "").strip():
     src = t("hooks_file") or old.get("hooks") or "hooks.py"
     data["hooks"] = src
@@ -1548,9 +1581,23 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   return data, files
 
 
+def source_path(path, where: str) -> str:
+  """A file of the code's source (relative to its top), not outside it."""
+  p = str(path or "").strip().removeprefix("./")
+  if not p or p.startswith(("/", "~")) or ".." in Path(p).parts:
+    raise ValueError(f"{where}: {path!r}: a file of the source, relative to its top (e.g. src/main.c)")
+  return p
+
+
+def patch_file(path: str) -> str:
+  """Where the study keeps its patch of a file of the source."""
+  return f"patches/{path}.diff"
+
+
 def study_sources(data: dict) -> set[str]:
-  """The files of a study's directory that its study.toml names (job script, files, hooks)."""
+  """The files of a study's directory that its study.toml names (job script, files, hooks, patches)."""
   out = set(data.get("inputs", {}).values()) | {x.get("source") for x in data.get("files", []) if x.get("source")}
+  out |= {x.get("diff") for x in data.get("patch", []) if x.get("diff")}
   return out | {data[k] for k in ("script", "hooks") if data.get(k)}
 
 
@@ -1560,7 +1607,7 @@ def study_toml(data: dict) -> str:
   for t in ("scaling", "axes", "zip", "about", "params", "profile"):
     if data.get(t):
       lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in data[t].items()]
-  for t in ("use", "files", "output", "extract", "derive"):
+  for t in ("use", "patch", "files", "output", "extract", "derive"):
     for e in data.get(t, []):
       lines += ["", f"[[{t}]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in e.items()]
   return "\n".join(lines) + "\n"

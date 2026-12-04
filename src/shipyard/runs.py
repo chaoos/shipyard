@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import param_values, recipe_id, split_instance, value_text
 from .render import build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
 
@@ -332,7 +332,7 @@ class Runs:
       if rd.get("study_recipe"):  # (the study changes the build: how)
         out["build"] = {"instance": run["instance"], "changes": recipe_text(rd["study_recipe"]),
                         "scripts": {k: rd[k + "_sh"] for k in ("prepare", "configure", "build", "install") if rd.get(k + "_sh")},
-                        "edits": sum(1 for x in rd["study_recipe"] if x["as"] in ("template", "script"))}
+                        "edits": sum(1 for x in rd["study_recipe"] if x["as"] in ("patch", "template", "script"))}
       out["array_script"] = job_script(s, a)
       out["node_hours"] = s.node_hours(rr["res"])
       shown = set()
@@ -361,9 +361,9 @@ class Runs:
     with self.draft_study(dr) as s:
       run, *_ = self.preview_run(s, pick)
       _, rec = s.recipe(run["point"]["values"])
-      edits = [x for x in rec if x["as"] in ("template", "script")]
+      edits = [x for x in rec if x["as"] in ("patch", "template", "script")]
       if not edits:
-        raise ValueError("the study changes no files of the source (no marker in a file, no script on the source)")
+        raise ValueError("the study changes no files of the source (no patch, no marker in a file, no script on the source)")
       commit = split_instance(run["instance"])[2] or self.pin_of(s, run["variant"])[0]
       if not commit:
         snap = self.snapshot(s.code, run["variant"])
@@ -386,7 +386,9 @@ class Runs:
           except OSError:
             return None
         for x in edits:
-          if x["as"] == "template":
+          if x["as"] == "patch":
+            step = {"as": "patch", "file": x["file"], "label": f"patch of {x['file']}"}
+          elif x["as"] == "template":
             step = {"as": "template", "file": x["file"], "dest": template_dest(x["file"]),
                     "label": f"{x['marker']} in {x['file']} → {x['value']}", "before": read(x["file"])}
           elif x.get("file"):
@@ -411,6 +413,81 @@ class Runs:
           git("-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "--no-verify", "-m", "step", cwd=tmp, env=who, timeout=300)
           out["steps"].append(step)
       return out
+
+  # the study's patches (tab Patch): edits of the code's files, as git diffs of the source the study builds
+  def patch_base(self, name, form) -> dict:
+    """The source the form's patches are made on: {code, variant, sha, path (the local clone)}: the commit the
+    study's builds of its first variant use (pinned; else the variant's, as it is now)."""
+    code, cfg = str(form.get("code") or ""), self.config()
+    if code not in cfg.codes:
+      raise ValueError("choose the code first (Where)")
+    v = str((form.get("variants") or ["default"])[0] or "default")
+    sha = self.pins(name).get(f"{code}:{v}") if name and str(form.get("commit") or "pin") == "pin" else None
+    if not sha:
+      snap = self.snapshot(code, v)
+      if "error" in snap:
+        raise ValueError(f"{code}:{v}: {snap['error']}")
+      sha = snap["sha"]
+    return {"code": code, "variant": v, "sha": sha, "path": Path(cfg.codes[code]["path"]).expanduser()}
+
+  def source_files(self, name, form) -> dict:
+    """The files of the source the patches are made on: {code, variant, sha, files}."""
+    b = self.patch_base(name, form)
+    out = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", b["sha"]], cwd=b["path"], capture_output=True,
+                         timeout=120)
+    if out.returncode:
+      raise ValueError(f"{b['code']}: {out.stderr.decode(errors='replace').strip()}")
+    return {"code": b["code"], "variant": b["variant"], "sha": b["sha"][:12],
+            "files": [f for f in out.stdout.decode(errors="replace").split("\0") if f]}
+
+  def source_text(self, b: dict, file) -> str:
+    f = source_path(file, "the file")
+    r = subprocess.run(["git", "show", f"{b['sha']}:{f}"], cwd=b["path"], capture_output=True, timeout=120)
+    if r.returncode:
+      raise ValueError(f"{f}: not in {b['code']} at {b['sha'][:12]}")
+    if b"\0" in r.stdout[:65536] or len(r.stdout) > 2_000_000:
+      raise ValueError(f"{f}: not a text file (or larger than 2 MB): it cannot be edited here")
+    return r.stdout.decode(errors="replace")
+
+  def source_file(self, name, form, file, diff=None) -> dict:
+    """A file of the source to edit: {file, sha, original, text (with the study's patch of it, if any), error?}."""
+    b = self.patch_base(name, form)
+    original = self.source_text(b, file)
+    out = {"file": source_path(file, "the file"), "sha": b["sha"][:12], "original": original, "text": original}
+    if diff:
+      with tempfile.TemporaryDirectory(prefix="shipyard-patch-") as tmp:
+        p = Path(tmp, out["file"])
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(original.encode())
+        r = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=tmp, input=diff.encode(), capture_output=True,
+                           timeout=120, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(Path(tmp).parent)))
+        if r.returncode:
+          out["error"] = (f"the edit does not apply to {out['file']} at {out['sha']} (the code changed): the file is shown "
+                          f"as it is there; edit it again. {r.stderr.decode(errors='replace').strip()}")
+        else:
+          out["text"] = p.read_bytes().decode(errors="replace")
+    return out
+
+  def patch_diff(self, name, form, file, text) -> dict:
+    """The git diff of an edited file of the source (text) from the source the patches are made on: {file, diff}
+    (empty: no change)."""
+    b = self.patch_base(name, form)
+    f = source_path(file, "the file")
+    original = self.source_text(b, f)
+    text = str(text)
+    if "\r\n" in original and "\r\n" not in text:  # (the page has only \n)
+      text = text.replace("\n", "\r\n")
+    with tempfile.TemporaryDirectory(prefix="shipyard-patch-") as tmp:
+      for side, t in (("a", original), ("b", text)):
+        p = Path(tmp, side, f)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(t.encode())
+      r = subprocess.run(["git", "diff", "--no-index", "--no-color", "--no-ext-diff", "--src-prefix=", "--dst-prefix=",
+                          "--", f"a/{f}", f"b/{f}"], cwd=tmp, capture_output=True, timeout=120,
+                         env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(Path(tmp).parent)))
+      if r.returncode not in (0, 1):
+        raise ValueError(f"git diff: {r.stderr.decode(errors='replace').strip()}")
+    return {"file": f, "sha": b["sha"][:12], "diff": r.stdout.decode(errors="replace")}
 
   def study_builds(self, name, form, location=None, fresh=False) -> dict:
     """The builds the form's runs need (the study as on the page, saved or not), with their state: {code, compile

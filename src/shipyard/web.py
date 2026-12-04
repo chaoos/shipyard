@@ -159,6 +159,15 @@ class Handler(BaseHandler):
   def post_study_source_preview(self, arg):
     self.send_json(self.hub.source_preview(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
 
+  def post_source_files(self, arg):  # (tab Patch: the files of the source it is made on)
+    self.send_json(self.hub.source_files(arg.get("name") or None, arg.get("form") or {}))
+
+  def post_source_file(self, arg):  # (a file of it to edit, with the study's patch of it)
+    self.send_json(self.hub.source_file(arg.get("name") or None, arg.get("form") or {}, arg.get("file"), arg.get("diff")))
+
+  def post_patch_diff(self, arg):  # (an edited file: its diff)
+    self.send_json(self.hub.patch_diff(arg.get("name") or None, arg.get("form") or {}, arg.get("file"), arg.get("text") or ""))
+
   def post_study_test(self, arg):
     self.send_json(self.hub.test_study_script(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
 
@@ -243,6 +252,9 @@ Handler.ROUTES = [
   ("POST", r"/api/studies/extract", Handler.post_study_extract),
   ("POST", r"/api/studies/profile-check", Handler.post_study_profile_check),
   ("POST", r"/api/studies/source-preview", Handler.post_study_source_preview),
+  ("POST", r"/api/studies/source-files", Handler.post_source_files),
+  ("POST", r"/api/studies/source-file", Handler.post_source_file),
+  ("POST", r"/api/studies/patch-diff", Handler.post_patch_diff),
   ("POST", r"/api/studies/programs", Handler.post_study_programs),
   ("POST", r"/api/studies/builds", Handler.post_study_builds),
   ("POST", r"/api/studies/build", Handler.post_study_build),
