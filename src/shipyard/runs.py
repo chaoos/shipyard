@@ -1054,7 +1054,9 @@ rm -rf "$d"
 
   def advance_studies(self):
     """(scheduler) Runs waiting for their build: once it is done, snapshot it and submit their arrays; if it
-    failed, they fail."""
+    failed, they fail. Runs left submitting by a submission that is no more (shipyard stopped in between, or it
+    died): waiting again, so they go in."""
+    self.recover_submitting()
     waiting = self.q("SELECT * FROM runs WHERE state='waiting' ORDER BY id")
     groups = defaultdict(list)
     for r in waiting:
@@ -1079,11 +1081,33 @@ rm -rf "$d"
         self.request([key])  # (e.g. it was never requested: shipyard restarted in between)
         continue
       ids = [r["id"] for r in rs]
-      if self.x(f"UPDATE runs SET state='submitting', build=? WHERE state='waiting' AND id IN ({','.join('?' * len(ids))})",
-                (out["id"], *ids))[1]:
+      self.submitting_ids.update(ids)
+      if self.x(f"UPDATE runs SET state='submitting', build=?, submitted=? WHERE state='waiting' AND id IN ({','.join('?' * len(ids))})",
+                (out["id"], time.time(), *ids))[1]:
         t = threading.Thread(target=self.submit_group, args=(s, target, inst, out["id"], ids), daemon=True)
         self.starting = [x for x in self.starting if x.is_alive()] + [t]
         t.start()
+
+  SUBMIT_STUCK = 900  # s a submission may take (its steps all have time limits) before its runs count as cut off
+
+  @property
+  def submitting_ids(self) -> set:
+    """The runs a submission of this process is under way for."""
+    if not hasattr(self, "_submitting_ids"):
+      self._submitting_ids, self._started_at = set(), time.time()
+    return self._submitting_ids
+
+  def recover_submitting(self):
+    """Runs submitting with no submission of this process under way: one of an earlier process (stopped in
+    between: at once) or one that died (after SUBMIT_STUCK) is cut off; they wait again, to be submitted anew."""
+    live, now = self.submitting_ids, time.time()
+    for r in self.q("SELECT id, study, submitted FROM runs WHERE state='submitting'"):
+      began = r["submitted"] or 0
+      if r["id"] in live or not (began < self._started_at - 5 and now - began > 60 or now - began > self.SUBMIT_STUCK):
+        continue
+      if self.x("UPDATE runs SET state='waiting', submitted=NULL, reason=? WHERE id=? AND state='submitting'",
+                ("submitted anew: its submission was cut off (shipyard stopped while it went in)", r["id"]))[1]:
+        log.warning(f"study {r['study']}: run {r['id']} was left submitting: submitted anew")
 
   def fail_runs(self, rs, error):
     for r in rs:
@@ -1127,6 +1151,7 @@ rm -rf "$d"
       log.warning(f"study {s.name}: submitting {target} {inst}: {e}")
       self.fail_runs(rows, f"submit: {e}")
     finally:
+      self.submitting_ids.difference_update(ids)
       self.wake.set()
 
   def missing_programs(self, m, s: Study, build_id, resolved) -> dict:
