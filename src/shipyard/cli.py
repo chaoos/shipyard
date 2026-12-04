@@ -638,12 +638,13 @@ def cmd_study_plan(y: Yard, args):
         f", {len(p['runs'])} runs ({' × '.join(f'{k} {len(v)}' for k, v in p['axes'].items())}"
         + (f" × {p['repeats']} repeats" if p["repeats"] > 1 else "") + ")")
   for v, pin in p["pins"].items():
-    if p["commit"] == "follow":
-      print(f"  commit: follows {p['code']}:{v}")
-    elif "error" in pin:
-      print(paint(f"  commit: {pin['error']}", "failed"))
+    ref = f" ({v.partition('@')[2]})" if "@" in v else ""
+    if "error" in pin:
+      print(paint(f"  commit{ref}: {pin['error']}", "failed"))
+    elif p["commit"] == "follow":
+      print(f"  commit{ref}: follows {p['code']}:{v}" + (f", now {pin['sha'][:12]}" if pin.get("sha") else ""))
     else:
-      print(f"  commit: {pin['sha'][:12]} " + ("(pinned)" if pin["pinned"] else "(pinned when submitted)"))
+      print(f"  commit{ref}: {pin['sha'][:12]} " + ("(pinned)" if pin["pinned"] else "(pinned when submitted)"))
   print(f"builds ({len(p['builds'])}):")
   for b in p["builds"]:
     print(f"  {paint(b['state'], b['state']):<22} {b['code']}@{b['target']}  {b['params'] or b['variant']}  ({b['runs']} runs)")

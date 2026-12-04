@@ -157,6 +157,17 @@ class Yard(Editing, Render, Remotes, Status, Jobs, Runs):
       self.snapshots[(code, source)] = (time.time(), snap)
     return snap
 
+  def ref_snapshot(self, code, ref, fresh=False) -> dict:
+    """{sha, branch, subject} of a branch, tag or commit of the code (in its local clone, else origin/REF), or {error}."""
+    t, snap = self.snapshots.get((code, ("ref", ref)), (0, None))
+    if fresh or time.time() - t > SNAPSHOT_TTL:
+      try:
+        snap = snapshot(self.config().codes[code]["path"], False, ref)
+      except Exception as e:
+        snap = {"error": str(e)}
+      self.snapshots[(code, ("ref", ref))] = (time.time(), snap)
+    return snap
+
   # connections
   def connections(self) -> dict:
     when, res = self.conn_cache

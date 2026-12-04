@@ -60,6 +60,23 @@ def snapshot(path: str, untracked=False, branch=None) -> dict:
   return {"sha": sha, "base": head, "branch": branch, "dirty": True, "checked_out": True, "current": untracked, "subject": subject}
 
 
+def clone_refs(path: str, limit=300) -> list[str]:
+  """The branches (local, then those only on origin) and tags of a local clone, newest first: what a study can
+  compare. [] if it is no clone."""
+  root = Path(path).expanduser()
+  if not (root / ".git").exists():
+    return []
+  out = []
+  for pattern in ("refs/heads/", "refs/remotes/origin/", "refs/tags/"):
+    try:
+      names = git("for-each-ref", "--sort=-committerdate", "--format=%(refname:lstrip=" + str(pattern.count("/")) + ")",
+                  pattern, cwd=root, timeout=30).split("\n")
+    except Exception:
+      continue
+    out += [n for n in names if n and n != "HEAD" and n not in out]
+  return out[:limit]
+
+
 def pinned_snapshot(path: str, commit: str) -> dict:
   """A commit as it is (a parameter build pinned to it): also one of shipyard's own commits of uncommitted
   changes (kept under refs/shipyard/snapshots/)."""

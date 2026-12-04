@@ -198,6 +198,11 @@ examples:
        value in `$VALUE`): written in the form, or a script of the code itself, its path in the
        repository (`tools/set_size.py`, with arguments, `{}` the value), which shipyard looks for at
        the commit the study builds (a missing one keeps the runs from being submitted);
+       a *branch, tag or commit of the code* (`BRANCH` = `main, feature-a, v1.2`, e.g. for a
+       performance regression; *+ Compare branches* adds it, and the form lists the clone's branches
+       and tags): each is a build of its own commit (the local branch, else `origin/…`), pinned
+       when the study is first submitted (`commit = pin`) or as it is at each submit (`follow`); the
+       results table has the commit of each run;
      - neither: a placeholder `{NAME}`, wherever you write it.
      The study's changes to a build are kept by their hash: its parameter build is
      `VARIANT[+HASH]` (with the code's own build parameters, if it has any), shared by every study

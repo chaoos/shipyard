@@ -277,7 +277,7 @@ class Runs:
       edits = [x for x in rec if x["as"] in ("template", "script")]
       if not edits:
         raise ValueError("the study changes no files of the source (no marker in a file, no script on the source)")
-      commit, _ = self.pin_of(s, run["variant"])
+      commit = split_instance(run["instance"])[2] or self.pin_of(s, run["variant"])[0]
       if not commit:
         snap = self.snapshot(s.code, run["variant"])
         if "error" in snap:
@@ -435,8 +435,17 @@ rm -rf "$d"
     rows = self.q("SELECT pins FROM studies WHERE name=?", (name,))
     return json.loads(rows[0]["pins"] or "{}") if rows else {}
 
-  def pin_of(self, s: Study, variant, fresh=False) -> tuple[str | None, bool]:
-    """(the commit the study's builds of variant use, whether pinned already); None: follows the variant."""
+  def pin_of(self, s: Study, variant, fresh=False, ref=None) -> tuple[str | None, bool]:
+    """(the commit the study's builds of variant use, whether pinned already); None: follows the variant. ref: of
+    that branch, tag or commit (a value used as the branch): its commit always (pinned, else as it is now)."""
+    if ref is not None:
+      pinned = self.pins(s.name).get(f"{s.code}:{variant}@{ref}") if s.commit == "pin" else None
+      if pinned:
+        return pinned, True
+      snap = self.ref_snapshot(s.code, ref, fresh=fresh)
+      if "error" in snap:
+        raise ValueError(snap["error"])
+      return snap["sha"], False
     if s.commit != "pin":
       return None, False
     pinned = self.pins(s.name).get(f"{s.code}:{variant}")
@@ -453,17 +462,33 @@ rm -rf "$d"
     points, problems = s.points()
     out = []
     cfg = self.config()
+    branch = any(u["as"] == "branch" for u in s.uses)
     for v in s.variants:
-      try:
-        commit, _ = self.pin_of(s, v)
-      except ValueError as e:
-        problems.append(str(e))
-        commit = None
-      missing = self.source_missing(s, v, commit)
+      commits, missing = {}, {}  # (by the branch of a point: its commit, or the problem; what is not in the source)
+
+      def commit_of(p):
+        ref = s.ref_of(p["values"]) if branch else None
+        if ref not in commits:
+          try:
+            commits[ref] = (self.pin_of(s, v, ref=ref)[0], None)
+          except ValueError as e:
+            commits[ref] = (None, str(e))
+            if ref is None:
+              problems.append(str(e))
+          c = commits[ref][0]
+          if c not in missing:
+            missing[c] = self.source_missing(s, v, c)
+        c, err = commits[ref]
+        return c, (err if ref is not None else None) or missing[c]
       for t in s.targets[v]:
         tvars = {k: text_of(x) for k, x in cfg.targets[t].get("vars", {}).items()}
         for p in points:
-          problem, inst, res = p["problem"] or missing, None, {}
+          problem, inst, res, commit = p["problem"], None, {}, None
+          if not problem:
+            try:
+              commit, problem = commit_of(p)
+            except ValueError as e:
+              problem = str(e)
           if not problem:
             try:
               inst = s.instance(v, p["values"], commit)
@@ -476,6 +501,21 @@ rm -rf "$d"
                         "res": res, "node_hours": s.node_hours(res) if res else None})
     self.keep_recipes(s)
     return out, problems
+
+  @staticmethod
+  def study_refs(s: Study) -> list[str]:
+    """The branches, tags or commits of the code the study's points are of (a value used as the branch)."""
+    if not any(u["as"] == "branch" for u in s.uses):
+      return []
+    out = []
+    for p in s.points()[0]:
+      try:
+        ref = s.ref_of(p["values"])
+      except ValueError:
+        continue
+      if ref and ref not in out:
+        out.append(ref)
+    return out
 
   def source_missing(self, s: Study, variant, commit) -> str | None:
     """Whether the scripts of the code the study runs (a value used as a script of the code: its path) are in the
@@ -603,12 +643,14 @@ rm -rf "$d"
       if r["problem"] and f"{r['slug']}: {r['problem']}" not in problems:
         problems.append(f"{r['target']} {r['slug']}: {r['problem']}")
     pins = {}
+    refs = self.study_refs(s)
     for v in s.variants:
-      try:
-        sha, pinned = self.pin_of(s, v)
-        pins[v] = {"sha": sha, "pinned": pinned}
-      except ValueError as e:
-        pins[v] = {"error": str(e)}
+      for ref in refs or [None]:
+        try:
+          sha, pinned = self.pin_of(s, v, ref=ref)
+          pins[v if ref is None else f"{v}@{ref}"] = {"sha": sha, "pinned": pinned}
+        except ValueError as e:
+          pins[v if ref is None else f"{v}@{ref}"] = {"error": str(e)}
     groups = {(r["target"], r["instance"], json.dumps(r["res"], sort_keys=True)) for r in out_runs if r["instance"] and not r["problem"]}
     return {"name": s.name, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
@@ -659,13 +701,15 @@ rm -rf "$d"
     s = self.study(name)
     with self.lock:
       if s.commit == "pin":
-        pins = self.pins(name)
+        pins, refs = self.pins(name), self.study_refs(s)
         for v in s.variants:
-          if repin or not pins.get(f"{s.code}:{v}"):
-            snap = self.snapshot(s.code, v, fresh=True)
-            if "error" in snap:
-              raise ValueError(f"{s.code}:{v}: {snap['error']}")
-            pins[f"{s.code}:{v}"] = snap["sha"]
+          for ref in refs or [None]:
+            key = f"{s.code}:{v}" + (f"@{ref}" if ref else "")
+            if repin or not pins.get(key):
+              snap = self.ref_snapshot(s.code, ref, fresh=True) if ref else self.snapshot(s.code, v, fresh=True)
+              if "error" in snap:
+                raise ValueError(f"{s.code}:{v}{'@' + ref if ref else ''}: {snap['error']}")
+              pins[key] = snap["sha"]
         self.x("INSERT INTO studies (name, path, pins, created) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET "
                "path=excluded.path, pins=excluded.pins", (name, str(s.path), json.dumps(pins), time.time()))
       else:

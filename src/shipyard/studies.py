@@ -30,10 +30,11 @@ EXTRACT_HOW = ("regex", "csv", "json")
 # How a value gets into the runs ([[use]]): at run time (the same build for every value), or at compile time (a build
 # per value: the study's recipe, see params.py). {} in a text is the value.
 RUNTIME_USES = ("flag", "file", "env")
-COMPILE_USES = ("cmake", "make", "template", "script")
+COMPILE_USES = ("cmake", "make", "template", "script", "branch")  # (branch: the code's branch, tag or commit)
+REF_RE = re.compile(r"[\w][\w./+@-]*")
 USE_KEYS = {"value", "as", "text", "file", "lang"}
 USE_DEFAULT_TEXT = {"flag": "--{name} {}", "file": "{name} = {}", "env": "{name}", "cmake": "-D{name}={}", "make": "{name}={}",
-                    "template": "@{name}@"}
+                    "template": "@{name}@", "branch": "{}"}
 # Profilers ([profile]): {profile} in the job script is the tool and its options in the runs profiled (else empty);
 # their reports are copied back. %q{VAR} is the tool's (an environment variable in the report's name).
 PROFILERS = {
@@ -349,7 +350,8 @@ class Study:
 
   def check_uses(self, rows) -> list[dict]:
     """[[use]]: how values get into the runs. Each: value (its name), as (flag, file, env: at run time; cmake, make,
-    template, script: at compile time), text (what is written, {} the value), file (file, template), lang (script)."""
+    template, script, branch: at compile time), text (what is written, {} the value), file (file, template), lang
+    (script). branch: the value (or text, e.g. release/{}) is the branch, tag or commit of the code a build is of."""
     if not isinstance(rows, list):
       raise ValueError(f"{self.name}: [[use]] tables (value, as, text, file, lang)")
     names, out = self.value_names(), []
@@ -389,13 +391,15 @@ class Study:
           if repo_file.startswith(("/", "~")) or ".." in Path(repo_file).parts:
             raise ValueError(f"{where}: file = {repo_file!r}: a path in the code's repository (e.g. tools/set_size.py)")
           item["file"] = repo_file
-      if kind in ("cmake", "make") or repo_file:  # (a compile-time use knows only its own value: else every point is a build)
+      if kind in ("cmake", "make", "branch") or repo_file:  # (a compile-time use knows only its own value: else every point is a build)
         try:
           self.fill(text.replace("{}", "1"), {n: "1x1x1x1x1x1x1x1"}, where, lenient=False)
         except ValueError:
           raise ValueError(f"{where}: {text!r}: it takes only its own value ({{}}, {{{n}}}, {{{n}[0]}} …): "
                            f"another value would make a build of every point") from None
       out.append(item)
+    if sum(u["as"] == "branch" for u in out) > 1:
+      raise ValueError(f"{self.name}: only one value can be the code's branch (a build is of one commit)")
     if any(u["as"] == "flag" for u in out) and "{args}" not in self.script_text:
       raise ValueError(f"{self.name}: values are used as flags, but the job script has no {{args}} (where they go: "
                        f"e.g. {{srun}} {{prefix}}/bin/program {{args}})")
@@ -437,7 +441,7 @@ class Study:
     """(hash, recipe) of a point's compile-time uses: what a build of it changes (none: (None, []))."""
     rec = []
     for u in self.uses:
-      if u["as"] not in COMPILE_USES:
+      if u["as"] not in COMPILE_USES or u["as"] == "branch":
         continue
       n, v = u["value"], p.get(u["value"])
       vt = value_text(v)
@@ -595,15 +599,27 @@ class Study:
       out[k] = self.fill(v, p, f"build parameter {k}") if isinstance(v, str) else v
     return {k: parse_value(v, self.declared[k], f"build parameter {k}") for k, v in out.items()}
 
+  def ref_of(self, values: dict) -> str | None:
+    """The branch, tag or commit of the code a point's build is of (a value used as the branch), or None: the
+    variant's."""
+    u = next((u for u in self.uses if u["as"] == "branch"), None)
+    if u is None or u["value"] not in values:
+      return None
+    ref = self.fill(u["text"].replace("{}", value_text(values[u["value"]])), values, f"{u['value']} used as the branch").strip()
+    if not REF_RE.fullmatch(ref) or ".." in ref:
+      raise ValueError(f"{u['value']} used as the branch: {ref!r} is not a branch, tag or commit")
+    return ref
+
   def instance(self, variant: str, p: dict, commit: str | None) -> str:
-    """The build a point runs: a parameter build of the variant (the code has parameters, or the study changes the
-    build: +RECIPE), else the variant."""
+    """The build a point runs: a parameter build of the variant (the code has parameters, the study changes the
+    build: +RECIPE, or a value is the branch: #COMMIT, always), else the variant."""
     rid, rec = self.recipe(p)
-    if not self.declared and not rid:
+    ref = self.ref_of(p)
+    if not self.declared and not rid and not ref:
       return variant
     if rid:
       self.recipes[rid] = rec
-    return instance_name(variant, self.params_of(p), self.declared, commit if self.commit == "pin" else None, rid)
+    return instance_name(variant, self.params_of(p), self.declared, commit if self.commit == "pin" or ref else None, rid)
 
   @staticmethod
   def fill(text, values: dict, where: str, lenient=False) -> str:

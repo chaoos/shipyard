@@ -282,10 +282,10 @@ class Config:
       if machine in self.machines:
         raise ValueError(f"{machine} builds in its environments: {', '.join(self.target_names(machine))}")
       raise ValueError(f"No machine {machine!r} (machines: {', '.join(self.targets) or 'none'})")
-    base, params, _ = split_instance(variant)
+    base, params, commit = split_instance(variant)
     if base not in self.variants(code):
       raise ValueError(f"{code} has no variant {base!r} (variants: {', '.join(self.variants(code))})")
-    if params is not None and (params or not recipe_id(variant)):
+    if params is not None and (params or not (recipe_id(variant) or commit)):  # (VARIANT[]#COMMIT: a branch of a study)
       if not self.codes[code].get("params"):
         raise ValueError(f"{code} has no compile-time parameters ([codes.{code}.params]): no parameter builds")
       resolve_params(self.codes[code]["params"], params, f"{code}:{variant}")

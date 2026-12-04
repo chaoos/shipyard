@@ -343,6 +343,8 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .phflow > b { color: var(--muted); font-weight: 600; }
 .phchip { cursor: pointer; white-space: nowrap; }
 .phchip:hover { text-decoration: underline; }
+.srcchk.refs .phchip { font-family: var(--mono, monospace); font-size: 12px; border: 1px solid var(--line); border-radius: 9px; padding: 0 6px; display: inline-block; margin: 2px 0; }
+.srcchk.refs .phchip.on { opacity: .5; }
 .phfrom { font-size: 10px; min-width: 15px; height: 15px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--line); color: var(--muted); cursor: pointer; flex: none; }
 .phfrom:hover { text-decoration: none; background: var(--accent); color: var(--accent-fg); }
 .phc code { flex: none; }
@@ -2012,7 +2014,7 @@ function renderRunInner(v) {
   const nNew = d.runs.filter(r => !r.run && !r.problem && (!runPoints.size || runPoints.has(r.slug))).length;
   const nFailed = d.runs.filter(r => r.run && RUN_FAILED.includes(r.run.state) && (!runPoints.size || runPoints.has(r.slug))).length;
   const btn = (act, label, title, dis, primary) => `<button data-run="${act}" class="${primary ? 'primary' : ''}${runBusy.has(act) ? ' busy' : ''}" ${dis || runBusy.has(act) ? 'disabled' : ''} title="${esc(title)}">${label}</button>`;
-  const pins = Object.entries(d.pins).map(([k, p]) => `${esc(d.code)}:${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on submit)' : ' (follows the clone)'}`}`).join(', ');
+  const pins = Object.entries(d.pins).map(([k, p]) => `${esc(d.code)}:${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on submit)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ');
   let body = '';
   if (runTab === 'runs') body = runsTable(d);
   else if (runTab === 'builds') body = `<table class="runs"><tr><th>target</th><th>parameters</th><th>state</th><th class="num">runs</th></tr>${d.builds.map(b =>
@@ -2095,12 +2097,14 @@ const USE_KINDS = [
   ['cmake', 'build', 'CMake flag', '-D{name}={}', 'added to the cmake call of the code\'s configure command (or where it has <code>{study_cmake_args}</code>); <code>{}</code> the value, <code>{NAME[0]}</code> the first part of 8x8x4'],
   ['make', 'build', 'make variable', '{name}={}', 'given to make as on its command line (by MAKEFLAGS, or where the build command has <code>{study_make_args}</code>)'],
   ['template', 'build', 'marker in a file of the code', '@{name}@', 'the marker, replaced by the value in that file of the source (path in the repository); <code>config.h.in</code> is written to <code>config.h</code>, other files are changed in place'],
+  ['branch', 'build', 'branch, tag or commit of the code', '{}', 'each value is a branch, tag or commit of the code (in its local clone, else <code>origin/</code>…): a build of each, to compare them (e.g. a performance regression). With <i>commit: pin</i> each is pinned to its commit when the study is first submitted; <i>follow</i> builds what it is at each submit. The text is the name, <code>{}</code> the value (e.g. <code>release/{}</code>). One value only'],
   ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>). Written here, or a script of the code itself: its path in the repository (checked at the commit the study builds) and its arguments, <code>{}</code> the value'],
 ];
 const USE_KIND = Object.fromEntries(USE_KINDS.map(k => [k[0], k]));
 const useDefault = (u) => (USE_KIND[u.as] || USE_KIND.flag)[3].replaceAll('{name}', u.value || 'NAME');
 const useText = u => {
   const k = USE_KIND[u.as] || USE_KIND.flag;
+  if (u.as === 'branch') return `${u.value} → branch of the code${(u.text || '').trim() && u.text.trim() !== '{}' ? `: ${u.text.trim()}` : ''}`;
   if (u.as === 'script') return `${u.value} → ${u.src === 'repo' ? `script of the code: ${u.file} ${(u.text || '').trim() || '{}'}` : `script on the source (${u.lang || 'shell'})`}`;
   return `${u.value} → ${k[2]}: ${(u.text || '').trim() || useDefault(u)}${u.file ? ` in ${u.file}` : ''}`;
 };
@@ -2204,9 +2208,15 @@ function studyEditorHtml(isNew) {
       <span class="pill ${k[1] === 'build' ? 'build' : ''}">${k[1] === 'build' ? 'a build per value' : 'run time'}</span>
       ${k[0] === 'template' || k[0] === 'script' ? '<button class="small" data-ssrcprev title="Try it on a copy of the source (here, not on the machine) and show what it changes">Preview the change</button>' : ''}
       <button class="small" data-srm="uses" data-i="${i}">Remove</button></div>
+      ${k[0] === 'branch' ? refChipsHtml(u.value) : ''}
       ${k[0] === 'script' && u.src === 'repo' ? `<div class="srcchk" data-srcfile="${esc(u.file || '')}">${srcCheckHtml(u.file)}</div>` : ''}
       ${k[0] === 'script' && u.src !== 'repo' ? `<textarea data-r="text" data-lang="${u.lang === 'python' ? 'py' : 'sh'}" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
       <div class="hint">${k[4]}</div></div>`;
+  };
+  const refChipsHtml = n => {  // (the code's branches and tags: a click adds one to the value's values)
+    const refs = c.refs || [], ax = (f.axes || []).find(a => a.name.trim() === n), have = new Set(ax ? axisValues(ax).map(x => x.trim()) : []);
+    if (!refs.length) return '<div class="srcchk meta">no branches found in the code\'s local clone</div>';
+    return `<div class="srcchk refs"><span class="meta">${esc(f.code)}'s branches and tags (add one to ${esc(n)}):</span> ${refs.slice(0, 40).map(r => `<a class="phchip${have.has(r) ? ' on' : ''}" data-sref="${esc(r)}" data-sval="${esc(n)}" title="${have.has(r) ? 'already a value' : 'add it to the values of ' + esc(n)}">${esc(r)}</a>`).join(' ')}${refs.length > 40 ? ` <span class="meta">… (${refs.length - 40} more: type them)</span>` : ''}</div>`;
   };
   const usedBy = n => (f.uses || []).filter(u => u.value === n).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]);
   const usesSummary = valueNames.filter(n => !n.endsWith('_grid')).map(n => `<code>${esc(n)}</code>: ${usedBy(n).join(' + ') || '<span class="meta">a placeholder only</span>'}`).join(' · ');
@@ -2250,7 +2260,7 @@ function studyEditorHtml(isNew) {
     </div></details>`],
     ['varies', 'What varies', 'What varies between runs', 'Each run is one <i>point</i>: one value of everything that varies. Choose a scaling study and/or add values of your own; every combination is run. Each name becomes a placeholder, <code>{NAME}</code>, for the job script and the files.', `
       ${scaling}
-      <div class="subhead">Other values <span class="help">anything else to compare: e.g. <code>SOLVER</code> = <code>cg, gmres</code>, <code>BLOCK</code> = <code>8, 16, 32</code>, an input deck. Paired values go through their values together instead of every combination</span><button class="small" data-sadd="axes">+ Value</button></div>
+      <div class="subhead">Other values <span class="help">anything else to compare: e.g. <code>SOLVER</code> = <code>cg, gmres</code>, <code>BLOCK</code> = <code>8, 16, 32</code>, an input deck. Paired values go through their values together instead of every combination</span><button class="small" data-sadd="axes">+ Value</button><button class="small" data-sbranches title="A value BRANCH whose values are branches of the code: a build of each">+ Compare branches</button></div>
       ${(f.axes || []).map(axisRow).join('')}
       <div class="subhead">How each value gets into the runs <span class="help">a value can be used several ways (e.g. a CMake flag and a flag of the program). Values used at compile time make a build for each of their values; the rest share one build. A value used no way is a placeholder: <code>{NAME}</code> wherever you write it (job script, files, build parameters)</span><button class="small" data-sadd="uses" ${valueNames.length ? '' : 'disabled title="add a value first"'}>+ Use</button></div>
       ${(f.uses || []).map(useRow).join('')}
@@ -2847,6 +2857,26 @@ $('#run-view').addEventListener('click', async ev => {
       while ((runForm.files || []).some(f => f.name === x.name)) x.name = x.name.replace(/(\d*)\.txt$/, (m, n) => `${(+n || 1) + 1}.txt`);
       runForm.files = [...(runForm.files || []), x];
     }
+    renderRunInnerKeep();
+    return schedulePreview(100);
+  }
+  if (t.closest('[data-sbranches]')) {
+    runForm = readStudyForm(); runFormDirty = true;
+    const names = new Set((runForm.axes || []).map(a => a.name.trim())), refs = ((runMeta.codes || {})[runForm.code] || {}).refs || [];
+    let n = 'BRANCH'; for (let i = 2; names.has(n); i++) n = 'BRANCH' + i;
+    runForm.uses = (runForm.uses || []).filter(u => u.as !== 'branch');
+    runForm.axes = [...(runForm.axes || []), {name: n, values: refs.slice(0, 2).join(', '), zip: false}];
+    runForm.uses.push({value: n, as: 'branch', text: '', file: '', lang: 'shell'});
+    renderRunInnerKeep();
+    const rows = document.querySelectorAll('[data-srow="axes"]'); if (rows.length) rows[rows.length - 1].querySelector('[data-r=values]').focus();
+    return schedulePreview(100);
+  }
+  const sref = t.closest('[data-sref]');
+  if (sref) {
+    runForm = readStudyForm(); runFormDirty = true;
+    const ax = (runForm.axes || []).find(a => a.name.trim() === sref.dataset.sval), r = sref.dataset.sref;
+    if (!ax) runForm.axes = [...(runForm.axes || []), {name: sref.dataset.sval, values: r, zip: false}];
+    else if (!axisValues(ax).map(x => x.trim()).includes(r)) ax.values = ax.values.trim() ? ax.values.replace(/[,\s]*$/, '') + ', ' + r : r;
     renderRunInnerKeep();
     return schedulePreview(100);
   }
