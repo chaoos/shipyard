@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import param_values, recipe_id, split_instance, value_text
 from .render import build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, regex_group, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
 
@@ -1432,11 +1432,13 @@ fi
           for e in extract:
             if (e.get("file") or "stdout") != name_of or e.get("how", "regex") != "regex":
               continue
-            ms = list(itertools.islice(re.finditer(e["regex"], shown["text"], re.M), 500))
+            rx = re.compile(e["regex"], re.M)
+            g = regex_group(e, rx)
+            ms = [m for m in itertools.islice(rx.finditer(shown["text"]), 500) if m.group(g) is not None]
             used = {"first": {0}, "last": {len(ms) - 1}}.get(e.get("match", "last"), set(range(len(ms))))
             for i, m in enumerate(ms):
               shown["spans"].append({"name": e["name"], "s": m.start(), "e": m.end(), "used": i in used,
-                                     "g": list(m.span(1)) if m.groups() and m.start(1) >= 0 else None})
+                                     "g": list(m.span(g)) if g else None})
       summary = None
       if combine and out:
         summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}) for x in out], combine))))

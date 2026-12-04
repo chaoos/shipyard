@@ -30,7 +30,7 @@ STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "re
               "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
-EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match"}
+EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match", "group"}
 EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
 COMBINE = ("mean", "median", "min", "max")  # (the repeats of a point combined: results/summary.csv)
 DERIVE_FUNCS = {"abs": abs, "min": min, "max": max, "round": round, "sqrt": math.sqrt, "log": math.log, "log2": math.log2,
@@ -859,9 +859,14 @@ def check_extract(rows, where: str) -> list[dict]:
       if not e.get("regex"):
         raise ValueError(f"{where}: {e['name']}: the pattern (a regular expression; its ( ) is the value)")
       try:
-        re.compile(e["regex"], re.M)
+        rx = re.compile(e["regex"], re.M)
       except re.error as x:
         raise ValueError(f"{where}: {e['name']}: the pattern: {x}") from None
+      g = e.get("group")
+      if g is not None and not (isinstance(g, int) and not isinstance(g, bool) and 0 <= g <= rx.groups
+                                or isinstance(g, str) and g in rx.groupindex):
+        raise ValueError(f"{where}: {e['name']}: group = which ( ) of the pattern is the value: 1 to {rx.groups} "
+                         f"(0: the whole match){', or its name: ' + ', '.join(rx.groupindex) if rx.groupindex else ''}")
     elif not str(e.get("column" if how == "csv" else "key", "")).strip():
       raise ValueError(f"{where}: {e['name']}: " + ("the column (its name in the header, or its number from 0)"
                                                          if how == "csv" else "the key (e.g. timings.solve; list items by number)"))
@@ -1124,11 +1129,19 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
   return out, problems
 
 
+def regex_group(e: dict, rx: re.Pattern):
+  """Which group of a value's pattern is the value: its group, else the first ( ), else the whole match."""
+  g = e.get("group")
+  return g if g is not None else 1 if rx.groups else 0
+
+
 def extract_from(e: dict, how: str, text: str) -> list:
   """The values one file has for a value taken (as text, or what JSON has): a regex's group (each match), a CSV
   column (each row), a JSON key (dotted: a.b.0.c)."""
   if how == "regex":
-    return [m.group(1) if m.groups() else m.group(0) for m in re.finditer(e["regex"], text, re.M)]
+    rx = re.compile(e["regex"], re.M)
+    g = regex_group(e, rx)
+    return [m.group(g) for m in rx.finditer(text) if m.group(g) is not None]
   if how == "csv":
     lines = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
     if not lines:
@@ -1279,7 +1292,8 @@ def study_to_form(data: dict, d: Path) -> dict:
               "src": "repo" if u.get("as") == "script" and u.get("file") else "here"} for u in data.get("use", [])],
     "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
-                 "type": e.get("type", "float"), "match": e.get("match", "last")} for e in data.get("extract", []) if e.get("how") != "file"],
+                 "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", ""))}
+                for e in data.get("extract", []) if e.get("how") != "file"],
     "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", ""))} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
@@ -1329,6 +1343,8 @@ def extract_from_form(rows: list) -> list[dict]:
       item["type"] = t("type", e)
     if what and t("match", e) and t("match", e) != "last":
       item["match"] = t("match", e)
+    if what == "regex" and t("group", e):
+      item["group"] = int(t("group", e)) if t("group", e).isdigit() else t("group", e)
     ex.append(item)
   names = [x["name"] for x in ex]
   if len(set(names)) < len(names):

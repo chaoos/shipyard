@@ -2086,9 +2086,33 @@ function renderRunInner(v) {
 // --- the study's Post-process tab: values taken from the runs' copied-back files, derived columns, repeats combined;
 // tried live on the finished runs (or pasted output) while it is edited, saved into study.toml (results.csv anew) --------
 let runPost = null;  // {name, form: {extract, derive, combine}, orig, outputs, out, busy, run, file, sample, timer, seq, error}
-const PP_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression (Python): the part in ( ) is the value'],
+const PP_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression (Python): the part in ( ) is the value (which ( ): the choice next to it)'],
   csv: ['CSV column', 'time', 'the column: its name in the first line, or its number from 0'],
   json: ['JSON key', 'timings.solve', 'the key, with dots for keys inside (a list item by its number: steps.0)']};
+// The ( ) of a (Python) pattern, in order: [{n, name, text}] (not (?:…), lookarounds; inside [ ] or escaped: none).
+function rxGroups(src) {
+  const out = [], stack = []; let cls = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '\\') { i++; continue; }
+    if (cls) { if (c === ']') cls = false; continue; }
+    if (c === '[') { cls = true; if (src[i + 1] === '^') i++; if (src[i + 1] === ']') i++; continue; }
+    if (c === '(') {
+      const m = /^\(\?P?<([A-Za-z_]\w*)>/.exec(src.slice(i));
+      if (src[i + 1] !== '?' || m) { out.push({n: out.length + 1, name: m ? m[1] : '', s: i + (m ? m[0].length : 1), e: -1}); stack.push(out.length - 1); }
+      else stack.push(-1);
+    } else if (c === ')' && stack.length) { const k = stack.pop(); if (k >= 0) out[k].e = i; }
+  }
+  return out.map(g => ({n: g.n, name: g.name, text: src.slice(g.s, g.e < 0 ? src.length : g.e)}));
+}
+// The group choice of a pattern: the whole match, or one of its ( ) (shown with what it is); cur: a number or a name.
+function ppGroupOpts(rx, cur) {
+  const gs = rxGroups(rx || ''), named = gs.find(g => g.name && g.name === String(cur || ''));
+  const c = named ? String(named.n) : String(cur || '') || (gs.length ? '1' : '0');
+  const opts = [['0', 'the whole match'], ...gs.map(g => [String(g.n), `( ) ${g.n}${g.name ? ' ' + g.name : ''}: ${g.text.length > 28 ? g.text.slice(0, 28) + '…' : g.text}`])];
+  if (!opts.some(o => o[0] === c)) opts.push([c, `( ) ${c}: not in the pattern`]);
+  return opts.map(([k, l]) => `<option value="${esc(k)}" ${k === c ? 'selected' : ''}>${esc(l)}</option>`).join('');
+}
 const ppKey = f => JSON.stringify({extract: f.extract, derive: f.derive, combine: f.combine || ''});
 const postDirty = () => !!(runPost && runPost.form && ppKey(runPost.form) !== runPost.orig);
 async function loadPost() {
@@ -2120,6 +2144,7 @@ function postHtml() {
       ${ppFileSelect(e.file, 'data-r="file"', 'the file of the run it is in')}
       <select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>
       <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">
+      ${how === 'regex' ? `<select data-r="group" style="width:auto;max-width:16em" title="which part of the match is the value: one of the pattern's ( ) (the first, if you choose none), or the whole match">${ppGroupOpts(detail, e.group)}</select>` : ''}
       <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([k, l]) => opt(k, e.type || 'float', l)).join('')}</select>
       <select data-r="match" title="which one, if it is found several times (lines, rows, files)">${[['last', 'last'], ['first', 'first'], ['all', 'all (a list)']].map(([k, l]) => opt(k, e.match || 'last', l)).join('')}</select>
       <button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>`;
@@ -2189,7 +2214,8 @@ function readPost() {
   if (!ed || !runPost || !runPost.form) return runPost && runPost.form;
   const rows = k => [...ed.querySelectorAll(`[data-pprow="${k}"]`)], val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? e.value : ''; };
   const extract = rows('extract').map(r => { const how = val(r, 'how') || 'regex', d = val(r, 'detail');
-    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: val(r, 'match') || 'last'}; });
+    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: val(r, 'match') || 'last',
+      group: how === 'regex' && val(r, 'group') !== (rxGroups(d).length ? '1' : '0') ? val(r, 'group') : ''}; });
   const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim()}));
   const c = ed.querySelector('[data-ppcombine]');
   return {extract, derive, combine: c ? c.value : runPost.form.combine};
@@ -2241,7 +2267,11 @@ $('#run-view').addEventListener('input', ev => {
   const t = ev.target;
   if (!runPost || !t.closest('#pp')) return;
   if (t.id === 'pp-sample') { runPost.sample = t.value; runPost.run = 'sample'; runPost.shown = null; return schedulePostPreview(); }  // (other text: to its match)
-  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); updatePostLive(); schedulePostPreview(); }
+  if (t.closest('#pp-editor')) {
+    const gsel = t.matches('[data-r=detail]') && t.closest('[data-pprow]').querySelector('[data-r=group]');
+    if (gsel) { const i = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(t.closest('[data-pprow]')), was = (runPost.form.extract[i] || {}).group; gsel.innerHTML = ppGroupOpts(t.value, was); }
+    ppFocus(t); runPost.form = readPost(); updatePostLive(); schedulePostPreview();
+  }
 });
 function ppFocus(t) {  // (the value whose row is being written: the file view follows its match)
   const row = t.closest('[data-pprow="extract"]'), nm = row && row.querySelector('[data-r="name"]');
@@ -2267,7 +2297,7 @@ $('#run-view').addEventListener('click', async ev => {
   if (add || rm) {
     runPost.form = readPost();
     const k = (add || rm).dataset[add ? 'ppadd' : 'pprm'];
-    if (add) runPost.form[k] = [...runPost.form[k], k === 'extract' ? {name: '', file: runPost.file || 'stdout', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'} : {name: '', expr: ''}];
+    if (add) runPost.form[k] = [...runPost.form[k], k === 'extract' ? {name: '', file: runPost.file || 'stdout', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last', group: ''} : {name: '', expr: ''}];
     else runPost.form[k] = runPost.form[k].filter((_, i) => i !== +rm.dataset.i);
     rerenderPost(); return schedulePostPreview(100);
   }
