@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 import contextlib
+import csv
 import hashlib
 import io
+import itertools
 import json
+import multiprocessing
 import os
 import re
 import shlex
@@ -24,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import param_values, recipe_id, split_instance, value_text
 from .render import build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, file_pattern, run_files, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
 
@@ -34,6 +37,39 @@ SLURM_STATES = {"COMPLETED": "completed", "FAILED": "failed", "TIMEOUT": "timeou
                 "DEADLINE": "timeout", "REVOKED": "cancelled"}
 POLL_RUNNING, POLL_PENDING = 20, 90  # s between looks at a machine's jobs: some running, only pending ones
 LOST_AFTER = 600  # s a submitted job may be in neither squeue nor sacct before it counts as lost
+
+
+def run_limited(fn, timeout: float):
+  """fn() in a process of its own (forked: no pickling of fn), stopped after timeout seconds (a regular expression
+  that backtracks for ever has no timeout of its own). Its result, or ValueError."""
+  ctx = multiprocessing.get_context("fork")
+  rd, wr = ctx.Pipe(duplex=False)
+
+  def child():
+    try:
+      res = ("ok", fn())
+    except Exception as e:  # noqa: BLE001 (any: reported)
+      res = ("error", str(e) or type(e).__name__)
+    wr.send(res)
+    wr.close()
+  p = ctx.Process(target=child, daemon=True)
+  p.start()
+  wr.close()
+  try:
+    if not rd.poll(timeout):
+      p.kill()
+      raise ValueError(f"it takes too long (over {timeout:g} s): a text pattern that backtracks a lot (e.g. (.*)* or "
+                       f"nested repeats)? Make it more precise")
+    try:
+      kind, res = rd.recv()
+    except EOFError:
+      raise ValueError("it ended without a result") from None
+  finally:
+    p.join(2)
+    rd.close()
+  if kind == "error":
+    raise ValueError(res)
+  return res
 # a program of a build the job script runs: {prefix}/bin/app, {build}/app, {CODE.prefix}/bin/tool (up to a space, ;, |, &, …)
 PROGRAM_RE = re.compile(r"\{(?:prefix|build|[A-Za-z_][\w-]*\.(?:prefix|build))\}/[^\s;|&<>()'\"`]+")
 
@@ -1274,6 +1310,8 @@ fi
           rels = [str(f.relative_to(local)) for f in run_files(local, file_pattern(s.output_paths.get(name, name), values))]
           if rels:
             metrics[name] = self.keep_files(s, local, under, rels[0] if len(rels) == 1 else rels, keep)
+      if s.derive_cols:  # (the derived columns: of the values taken and the run's)
+        metrics.update(derive_values(s.derive_cols, row_env(json.loads(r["point"] or "{}"), metrics, dict(r)))[0])
       b = builds.get(r["build"])
       if r["build"] and b is None:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
@@ -1291,7 +1329,83 @@ fi
           p.unlink()
         elif p.is_dir() and not any(p.iterdir()):
           p.rmdir()
+    summary = s.results_dir / "summary.csv"
+    if s.combine:
+      write_if_changed(summary, summary_csv(s, out, s.combine))
+    elif summary.exists():
+      summary.unlink()
     return write_if_changed(s.results, results_csv(s, out))
+
+  def process_preview(self, name, post, run_id=None, file=None, sample=None) -> dict:
+    """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
+    back files (the first 200), or on a sample (text: as the file): {runs: [{id, target, slug, rep, state, values,
+    metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary}. In a
+    process of its own, stopped after a while (a pattern that takes too long)."""
+    s = self.study(name)
+    extract = check_extract(extract_from_form(post.get("extract") or []), "values taken")
+    derive = check_derive(derive_from_form(post.get("derive") or []), "derived columns")
+    combine = str(post.get("combine") or "")
+    stub = type("Post", (), {"extract": extract, "derive_cols": derive, "output_paths": s.output_paths, "hook": s.hook,
+                             "axis_names": s.axis_names})()
+    name_of = str(file or "stdout")
+    tmp = None
+    if sample is not None:
+      tmp = tempfile.TemporaryDirectory(prefix="shipyard-sample-")
+      rel = re.sub(r"\{[^{}]*\}|[*?]|\[[^\]]*\]", "x", s.output_paths.get(name_of, name_of)).replace("**/", "")
+      check_path(rel, "the file the sample is")
+      (Path(tmp.name) / rel).parent.mkdir(parents=True, exist_ok=True)
+      (Path(tmp.name) / rel).write_text(str(sample))
+      rows = [{"id": 0, "target": "", "slug": "(pasted)", "rep": 1, "state": "completed", "point": "{}", "elapsed": None,
+               "node_hours": None, "nnodes": None, "local": tmp.name}]
+      total = 1
+    else:
+      rows = [dict(r, local=str(self.local_run_dir(s, r))) for r in self.q(
+        f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (name, *FINAL))]
+      total, rows = len(rows), rows[:200]
+    pick = next((r for r in rows if run_id is not None and r["id"] == int(run_id)), None) or next(
+      (r for r in rows if Path(r["local"]).is_dir()), None)
+
+    def work():
+      out = []
+      for r in rows:
+        values, local = json.loads(r["point"] or "{}"), Path(r["local"])
+        metrics, problems = extract_metrics(stub, local, values) if local.is_dir() else ({}, ["its files are not copied back"])
+        derived, more = derive_values(derive, row_env(values, metrics, r))
+        out.append({"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": r["rep"], "state": r["state"],
+                    "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,
+                    "elapsed": r["elapsed"], "node_hours": r["node_hours"]})
+      shown = None
+      if pick:
+        local, values = Path(pick["local"]), json.loads(pick["point"] or "{}")
+        pat = file_pattern(s.output_paths.get(name_of, name_of), values)
+        found = run_files(local, pat)
+        shown = {"run": pick["id"], "name": name_of, "pattern": pat, "files": [str(f.relative_to(local)) for f in found][:50]}
+        if found:
+          text = found[0].read_text(errors="replace")
+          shown.update(rel=str(found[0].relative_to(local)), size=len(text), text=text[:300000], spans=[])
+          for e in extract:
+            if (e.get("file") or "stdout") != name_of or e.get("how", "regex") != "regex":
+              continue
+            ms = list(itertools.islice(re.finditer(e["regex"], shown["text"], re.M), 500))
+            used = {"first": {0}, "last": {len(ms) - 1}}.get(e.get("match", "last"), set(range(len(ms))))
+            for i, m in enumerate(ms):
+              shown["spans"].append({"name": e["name"], "s": m.start(), "e": m.end(), "used": i in used,
+                                     "g": list(m.span(1)) if m.groups() and m.start(1) >= 0 else None})
+      summary = None
+      if combine and out:
+        summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}) for x in out], combine))))
+      return {"runs": out, "total": total, "file": shown, "summary": summary}
+    try:
+      return run_limited(work, 6)
+    finally:
+      if tmp:
+        tmp.cleanup()
+
+  def save_post(self, name, post) -> dict:
+    """The study's post-processing (values taken, derived columns, repeats combined) saved; the results anew."""
+    form = self.study_form(name)["form"]
+    form.update(extract=post.get("extract") or [], derive=post.get("derive") or [], combine=str(post.get("combine") or ""))
+    return self.save_study(name, form)
 
   def keep_files(self, s: Study, local: Path, under: str, rels, keep: set):
     """A run's files kept whole (rels: a path in its copied-back directory, or a list) into the results folder, under

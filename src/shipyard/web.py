@@ -186,6 +186,12 @@ class Handler(BaseHandler):
   def post_study_build_runs(self, arg, name):
     self.send_json(self.hub.build_runs(name, bool(arg.get("repin")), arg.get("points") or None))
 
+  def post_study_process(self, arg, name):
+    self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample")))
+
+  def post_study_post_save(self, arg, name):
+    self.send_json(self.hub.save_post(name, arg.get("post") or {}))
+
   def post_study_cancel(self, arg, name):
     self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None)})
 
@@ -240,6 +246,8 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/submit", Handler.post_study_submit),
   ("POST", r"/api/study/([\w.-]+)/cancel", Handler.post_study_cancel),
   ("POST", r"/api/study/([\w.-]+)/build", Handler.post_study_build_runs),
+  ("POST", r"/api/study/([\w.-]+)/process", Handler.post_study_process),
+  ("POST", r"/api/study/([\w.-]+)/post", Handler.post_study_post_save),
   ("POST", r"/api/study/([\w.-]+)/poll", Handler.post_study_poll),
   ("GET", r"/api/run/(\d+)/log", Handler.get_run_log),
   ("GET", r"/api/instances", Handler.get_instances),

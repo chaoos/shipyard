@@ -4,6 +4,7 @@ A study is a directory with a study.toml, registered in the configuration (studi
 database or the machines: runs.py does, with what this module works out."""
 
 from __future__ import annotations
+import ast
 import csv
 import fnmatch
 import glob
@@ -13,8 +14,10 @@ import importlib.util
 import io
 import itertools
 import json
+import math
 import re
 import shlex
+import statistics
 import tomllib
 from pathlib import Path
 
@@ -29,6 +32,10 @@ OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match"}
 EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
+COMBINE = ("mean", "median", "min", "max")  # (the repeats of a point combined: results/summary.csv)
+DERIVE_FUNCS = {"abs": abs, "min": min, "max": max, "round": round, "sqrt": math.sqrt, "log": math.log, "log2": math.log2,
+                "log10": math.log10, "exp": math.exp, "int": int, "float": float, "len": len, "sum": sum,
+                "mean": lambda x: sum(x) / len(x)}
 # How a value gets into the runs ([[use]]): at run time (the same build for every value), or at compile time (a build
 # per value: the study's recipe, see params.py). {} in a text is the value.
 RUNTIME_USES = ("flag", "file", "env")
@@ -351,6 +358,14 @@ class Study:
     if not isinstance(keep, list) or any(not isinstance(k, str) or k not in files for k in keep):
       raise ValueError(f"{self.name}: keep = [the files also kept in the results folder: {', '.join(files)}]")
     self.keep = list(dict.fromkeys(keep))
+    self.derive_cols = check_derive(d.get("derive", []), self.name)
+    self.combine = str(d.get("combine", "") or "")
+    if self.combine and self.combine not in COMBINE:
+      raise ValueError(f"{self.name}: combine = {', '.join(COMBINE)} (the repeats of a point: results/summary.csv)")
+    taken = [e["name"] for e in self.extract] + [x["name"] for x in self.derive_cols]
+    twice = sorted({n for n in taken if taken.count(n) > 1} | (set(taken) & set(self.keep)))
+    if twice:
+      raise ValueError(f"{self.name}: {', '.join(twice)}: a column twice (values taken, derived columns, files kept)")
     for o in self.outputs:
       try:
         self.fill(o["path"], {n: "x" for n in self.value_names()}, f"output file {o['name']}: {o['path']!r}")
@@ -893,6 +908,166 @@ def file_pattern(pat: str, values: dict) -> str:
   return re.sub(r"\{(\w+)\}", one, re.sub(r"\{\w+\[\d+\]\}", "*", pat))
 
 
+def parse_expr(expr, where: str) -> ast.Expression:
+  """A derived column's expression, checked: numbers, names, + - * / // % **, ( ), x[0] and the functions of
+  DERIVE_FUNCS (nothing else of Python)."""
+  try:
+    tree = ast.parse(str(expr).strip(), mode="eval")
+  except SyntaxError as e:
+    raise ValueError(f"{where}: {str(expr).strip()!r}: {e.msg}") from None
+  allowed = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Name, ast.Load, ast.Call, ast.Subscript, ast.Add,
+             ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow, ast.USub, ast.UAdd)
+  for n in ast.walk(tree):
+    bad = not isinstance(n, allowed)
+    bad = bad or (isinstance(n, ast.Constant) and (isinstance(n.value, bool) or not isinstance(n.value, (int, float))))
+    bad = bad or (isinstance(n, ast.Call) and (not isinstance(n.func, ast.Name) or n.func.id not in DERIVE_FUNCS or n.keywords))
+    if bad:
+      raise ValueError(f"{where}: {str(expr).strip()!r}: only numbers, names, + - * / // % **, ( ), x[0] and "
+                       f"{', '.join(DERIVE_FUNCS)}")
+  return tree
+
+
+def number_of(v, name):
+  if isinstance(v, bool):
+    raise ValueError(f"{name} is not a number")
+  if isinstance(v, (int, float)):
+    return v
+  if isinstance(v, list):
+    return [number_of(x, name) for x in v]
+  try:
+    return float(str(v))
+  except ValueError:
+    raise ValueError(f"{name} = {v!r} is not a number") from None
+
+
+def eval_expr(tree: ast.Expression, env: dict):
+  """The value of a checked expression (parse_expr) with the names of env."""
+  def ev(n):
+    if isinstance(n, ast.Expression):
+      return ev(n.body)
+    if isinstance(n, ast.Constant):
+      return n.value
+    if isinstance(n, ast.Name):
+      if n.id not in env:
+        raise ValueError(f"no {n.id} (in this run)")
+      return number_of(env[n.id], n.id)
+    if isinstance(n, ast.UnaryOp):
+      v = ev(n.operand)
+      return -v if isinstance(n.op, ast.USub) else v
+    if isinstance(n, ast.Subscript):
+      v, i = ev(n.value), ev(n.slice)
+      if not isinstance(v, list) or not isinstance(i, int) or not -len(v) <= i < len(v):
+        raise ValueError("[i]: of a list (a value taken with \"all\"), within it")
+      return v[i]
+    if isinstance(n, ast.Call):
+      args = [ev(a) for a in n.args]
+      try:
+        return DERIVE_FUNCS[n.func.id](*args)
+      except (TypeError, ValueError, ZeroDivisionError) as e:
+        raise ValueError(f"{n.func.id}(): {e}") from None
+    a, b = ev(n.left), ev(n.right)
+    if isinstance(a, list) or isinstance(b, list):
+      raise ValueError("arithmetic on a list (a value taken with \"all\"): mean(x), sum(x), x[0] …")
+    try:
+      op = type(n.op)
+      if op is ast.Pow:
+        return float(a) ** float(b)
+      return {ast.Add: lambda: a + b, ast.Sub: lambda: a - b, ast.Mult: lambda: a * b, ast.Div: lambda: a / b,
+              ast.FloorDiv: lambda: a // b, ast.Mod: lambda: a % b}[op]()
+    except ZeroDivisionError:
+      raise ValueError("division by zero") from None
+  return ev(tree)
+
+
+def check_derive(rows, where: str) -> list[dict]:
+  """[[derive]]: columns worked out of a run's values: name, expr (parse_expr)."""
+  if not isinstance(rows, list):
+    raise ValueError(f"{where}: [[derive]] tables (name, expr)")
+  out, names = [], set()
+  for x in rows:
+    if not isinstance(x, dict) or set(x) - {"name", "expr"} or not str(x.get("name") or "").strip() or not str(x.get("expr") or "").strip():
+      raise ValueError(f"{where}: each derived column needs a name and an expression: {x}")
+    n = str(x["name"]).strip()
+    if not re.fullmatch(r"[A-Za-z_]\w*", n):
+      raise ValueError(f"{where}: derived column {n!r}: a name (letters, digits, _)")
+    if n in names:
+      raise ValueError(f"{where}: derived column {n} twice")
+    names.add(n)
+    parse_expr(x["expr"], f"{where}: {n}")
+    out.append({"name": n, "expr": str(x["expr"]).strip()})
+  return out
+
+
+def derive_values(derive: list, env: dict) -> tuple[dict, list[str]]:
+  """({column: value}, problems): the derived columns of a run, one after another (a later one can use an earlier)."""
+  env, out, problems = dict(env), {}, []
+  for x in derive:
+    try:
+      v = eval_expr(parse_expr(x["expr"], x["name"]), env)
+    except (ValueError, OverflowError) as e:
+      problems.append(f"{x['name']}: {e}")
+      continue
+    if isinstance(v, float):
+      v = float(f"{v:.12g}")
+    env[x["name"]] = out[x["name"]] = v
+  return out, problems
+
+
+def row_env(values: dict, metrics: dict, run: dict) -> dict:
+  """The names a derived column can use: the run's values, the values taken, its repeat, elapsed_s, node_hours
+  and nodes (unless a value has the name)."""
+  env = {k: v for k, v in (("repeat", run.get("rep")), ("elapsed_s", run.get("elapsed")),
+                           ("node_hours", run.get("node_hours")), ("nodes", run.get("nnodes"))) if v is not None}
+  return {**env, **values, **metrics}
+
+
+def summary_csv(study, runs: list[dict], how: str) -> str:
+  """The repeats of each point combined (its completed runs, per machine): each number the mean, median, min or
+  max of its repeats (with mean: NAME_std too), and repeats: how many there were."""
+  axes = study.axis_names()
+  derived = sorted({k for r in runs for k in r["values"] if k not in axes})
+  groups = {}
+  for r in runs:
+    if r["state"] == "completed":
+      groups.setdefault((r["target"], json.dumps(r["values"], sort_keys=True)), []).append(r)
+  num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+  nums = lambda r: {**{k: v for k, v in r["metrics"].items() if num(v)},  # noqa: E731
+                    **{k: v for k, v in (("elapsed_s", r.get("elapsed")), ("node_hours", r.get("node_hours"))) if num(v)}}
+  cols = list(dict.fromkeys([e["name"] for e in study.extract] + [x["name"] for x in study.derive_cols]
+                            + [k for r in runs for k in nums(r)]))
+  cols = [c for c in cols if any(c in nums(r) for rs in groups.values() for r in rs)]
+  stat = {"mean": statistics.fmean, "median": statistics.median, "min": min, "max": max}[how]
+  fmt = lambda x: f"{x:.12g}" if isinstance(x, float) else str(x)  # noqa: E731
+  buf = io.StringIO()
+  w = csv.writer(buf, lineterminator="\n")
+  w.writerow(["target", *axes, *derived, "repeats", *[y for c in cols for y in ([c, f"{c}_std"] if how == "mean" else [c])]])
+  for (target, _), rs in groups.items():
+    v = rs[0]["values"]
+    row = [target, *[value_text(v.get(k, "")) for k in axes + derived], len(rs)]
+    for c in cols:
+      xs = [nums(r)[c] for r in rs if c in nums(r)]
+      row.append(fmt(stat(xs)) if xs else "")
+      if how == "mean":
+        row.append(fmt(statistics.stdev(xs)) if len(xs) > 1 else "")
+    w.writerow(row)
+  return buf.getvalue()
+
+
+def derive_from_form(rows: list) -> list[dict]:
+  """The [[derive]] tables of the form's derived columns (empty rows left out)."""
+  out = []
+  for x in rows or []:
+    if not isinstance(x, dict):
+      continue
+    n, e = str(x.get("name") or "").strip(), str(x.get("expr") or "").strip()
+    if not n and not e:
+      continue
+    if not n or not e:
+      raise ValueError(f"derived column {n or e!r}: " + ("an expression (e.g. flops / elapsed / 1e9)" if n else "a name"))
+    out.append({"name": n, "expr": e})
+  return out
+
+
 def run_files(run_dir: Path, pat: str) -> list[Path]:
   """The files of a run's directory a pattern (of an output file, filled in) matches, by name."""
   return sorted(f for f in run_dir.rglob("*") if f.is_file() and fnmatch.fnmatch(str(f.relative_to(run_dir)), pat))
@@ -989,7 +1164,8 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   """The results table: one row per finished run, with its point, provenance and metrics."""
   axes = study.axis_names()
   derived = sorted({k for r in runs for k in r["values"] if k not in axes})
-  metrics = list(dict.fromkeys([e["name"] for e in study.extract] + [k for r in runs for k in r["metrics"]]))
+  metrics = list(dict.fromkeys([e["name"] for e in study.extract] + [x["name"] for x in getattr(study, "derive_cols", [])]
+                               + [k for r in runs for k in r["metrics"]]))
   prof = ["profiled"] if study.profile else []
   head = ["target", *axes, *derived, "repeat", *prof, "state", "build", "commit", "params", "fingerprint", "job", "nodes",
           "elapsed_s", "node_hours", *metrics]
@@ -1301,6 +1477,13 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     uses.append(item)
   if uses:
     data["use"] = uses
+  dv = derive_from_form(f.get("derive") or [])
+  if dv:
+    data["derive"] = dv
+  if t("combine"):
+    if t("combine") not in COMBINE:
+      raise ValueError(f"repeats combined: {', '.join(COMBINE)}")
+    data["combine"] = t("combine")
   ex = extract_from_form(f.get("extract") or [])
   if ex:
     data["extract"] = ex

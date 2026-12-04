@@ -280,8 +280,7 @@ examples:
    varies*, and not in the job script, an input file, a use's text, an output path, a build
    parameter, profiling or the hooks): runs that would differ only in their names. Each is listed;
    for `{nodes_grid}` or `{size}` (or `{nodes}`, `{local_size}`) a note says when the other of the
-   pair is used (enough if the program needs only that). One warns when nothing is taken from
-   the runs (no value in *Data from each run*, no `extract` hook). Another warning lists values like
+   pair is used (enough if the program needs only that). Another warning lists values like
    `1x2x3x4` of which only some parts are used (`{NAME[1]}`), never the whole value nor all parts.
    And a value chosen in a use that its text does not use (no `{}`, `{NAME}`, `{NAME[i]}`; in a
    script written in the form no `$NAME`) is a warning there and beside the use; such a value
@@ -318,6 +317,17 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   study, `shipyard study results`), they are taken anew from the finished runs' copied-back files.
 - **The page** (*Runs*): the studies, a study's plan (node-hours, builds, problems), its runs as
   points × targets with their state and metrics, their output, the results table and its settings;
+  *Post-process* takes the values from the finished runs' copied-back files: text patterns (a
+  regular expression, its `( )` the value), CSV columns, JSON keys (in stdout, stderr or an output
+  file; the last, first or all if found several times), derived columns (`gflops = flops / elapsed
+  / 1e9`: numbers, the values, `elapsed_s`, `node_hours`, `repeat`, + - * / // % **, `x[0]`, `abs`,
+  `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`) and the
+  repeats of each point combined (mean with its standard deviation, median, min or max:
+  `results/summary.csv`). Live as you type, on the finished runs (or pasted output): a run's file
+  with each match marked (the `( )` and the match used in their own colours), a table of every run's
+  values (what is not found, and why), the summary. A pattern that takes too long is stopped (6 s).
+  *Save* writes `[[extract]]`, `[[derive]]` and `combine` into study.toml and takes the values anew
+  from every finished run; runs that finish later get them too;
   *Build* builds what the runs (or the points chosen) need without running them (tab *Builds*: their
   state, progress, errors, a log each), so you can check them first; *Run* submits (and builds what
   is still missing first), using those builds;

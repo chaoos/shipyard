@@ -353,6 +353,13 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
+.srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+mark.pm { background: color-mix(in srgb, var(--run) 18%, transparent); color: inherit; border-radius: 2px; }
+mark.pm.grp { background: color-mix(in srgb, var(--run) 38%, transparent); }
+mark.pm.used { outline: 1px solid var(--run); }
+mark.pm.used.grp { background: color-mix(in srgb, var(--good, #2a7) 45%, transparent); }
+.pmkey mark { padding: 0 3px; margin-left: 4px; }
+tr.sel td { background: color-mix(in srgb, var(--run) 10%, transparent); }
 .srow.outfile { display: grid; grid-template-columns: 160px minmax(0, 1.2fr) minmax(0, 1fr) 100px 80px; gap: 8px; align-items: center; }
 .srow.outfile.builtin { grid-template-columns: 160px minmax(0, 1fr) 100px 80px; padding-top: 4px; padding-bottom: 4px; }
 .srow.outfile.head { border: 0; padding: 0 8px; margin: 0; }
@@ -1997,7 +2004,7 @@ async function loadRun(now) {
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = runData && runData.runs && runData.runs.some(r => r.run && r.run.state === 'running');
   renderRunList();
-  const form = runNew || (runSel && (runTab === 'settings' || (runData && runData.error)));  // (the form: only when asked)
+  const form = runNew || (runSel && (runTab === 'settings' || runTab === 'process' || (runData && runData.error)));  // (the form, Post-process: only when asked)
   if (!now && (form || typing || (key === runShown && !running))) return;
   runShown = key;
   renderRunInnerKeep();
@@ -2055,6 +2062,7 @@ function renderRunInner(v) {
       <td>${id ? `<button class="small${open ? ' on' : ''}" data-rblog="${id}">Log</button>` : ''}</td></tr>${open ? `<tr><td colspan="5"><pre class="log" style="max-height:35vh" data-blog>${esc(runBuildLog.text || 'loading…')}</pre></td></tr>` : ''}`;
   }).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table>`;
   else if (runTab === 'results') body = resultsTable(d);
+  else if (runTab === 'process') body = postHtml();
   else body = null;
   v.innerHTML = `<div class="detail">
     <div class="row"><h3>${esc(d.name)}</h3>${countChips(d.counts)}
@@ -2070,11 +2078,187 @@ function renderRunInner(v) {
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
     <div class="meta mono">${esc(d.path)} → results ${esc(d.results)}</div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(esc).join('\n')}</div>` : ''}
-    <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
+    <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['process', 'Post-process'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
       ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}</div>
-    ${body === null ? studyEditorHtml(false) : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
+    ${body === null ? studyEditorHtml(false) : runTab === 'process' ? `<div id="pp">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
     ${runPick ? runLogHtml(d) : ''}</div>`;
 }
+// --- the study's Post-process tab: values taken from the runs' copied-back files, derived columns, repeats combined;
+// tried live on the finished runs (or pasted output) while it is edited, saved into study.toml (results.csv anew) --------
+let runPost = null;  // {name, form: {extract, derive, combine}, orig, outputs, out, busy, run, file, sample, timer, seq, error}
+const PP_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression (Python): the part in ( ) is the value'],
+  csv: ['CSV column', 'time', 'the column: its name in the first line, or its number from 0'],
+  json: ['JSON key', 'timings.solve', 'the key, with dots for keys inside (a list item by its number: steps.0)']};
+const ppKey = f => JSON.stringify({extract: f.extract, derive: f.derive, combine: f.combine || ''});
+const postDirty = () => !!(runPost && runPost.form && ppKey(runPost.form) !== runPost.orig);
+async function loadPost() {
+  const name = runSel;
+  runPost = {name, busy: true, file: 'stdout', run: null, sample: '', seq: 0};
+  try {
+    const r = await api(`/api/study/${encodeURIComponent(name)}/form`), f = r.form;
+    const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match || 'last'})),
+                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr})), combine: f.combine || ''};
+    Object.assign(runPost, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
+  } catch (e) { runPost.error = e.message; }
+  runPost.busy = false;
+  if (runSel === name && runTab === 'process') { renderRunInnerKeep(); loadPostPreview(); }
+}
+function ppFileSelect(cur, attr, title) {
+  const opts = ['stdout', 'stderr', ...(runPost.outputs || []).map(o => (o.name || '').trim() || o.path.trim())];
+  cur = cur || 'stdout'; if (!opts.includes(cur)) opts.push(cur);
+  return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+}
+function postHtml() {
+  if (runSel && !runNew && (!runPost || runPost.name !== runSel)) setTimeout(loadPost, 0);  // (another study: its own)
+  if (!runPost || runPost.name !== runSel || (runPost.busy && !runPost.form)) return '<p class="meta pulse" style="padding:8px">loading…</p>';
+  if (runPost.error && !runPost.form) return `<div class="banner err" style="margin-top:8px">${esc(runPost.error)}</div>`;
+  const f = runPost.form, dirty = postDirty();
+  const opt = (v, cur, l) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
+  const exRow = (e, i) => {
+    const how = PP_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
+    return `<div class="srow extract" data-pprow="extract"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
+      ${ppFileSelect(e.file, 'data-r="file"', 'the file of the run it is in')}
+      <select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>
+      <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">
+      <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([k, l]) => opt(k, e.type || 'float', l)).join('')}</select>
+      <select data-r="match" title="which one, if it is found several times (lines, rows, files)">${[['last', 'last'], ['first', 'first'], ['all', 'all (a list)']].map(([k, l]) => opt(k, e.match || 'last', l)).join('')}</select>
+      <button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>`;
+  };
+  const dvRow = (x, i) => `<div class="srow derive" data-pprow="derive"><input type="text" data-r="name" value="${esc(x.name)}" placeholder="gflops" spellcheck="false" class="mono" title="its name: a column of results.csv">
+    <span class="meta">=</span><input type="text" data-r="expr" value="${esc(x.expr)}" placeholder="flops / elapsed / 1e9" spellcheck="false" class="mono" title="numbers, names, + - * / // % **, ( ), x[0] and abs, min, max, round, sqrt, log, log2, log10, exp, int, float, len, sum, mean">
+    <button class="small" data-pprm="derive" data-i="${i}">Remove</button></div>`;
+  return `<div id="pp-editor">
+    <div class="row" style="margin:8px 0"><button class="primary${runPost.saving ? ' busy' : ''}" data-ppsave ${dirty && !runPost.saving ? '' : 'disabled'}>Save</button>
+      <button data-pprevert ${dirty ? '' : 'disabled'}>Revert</button>
+      <span class="meta" id="pp-state">${dirty ? 'not saved yet: saving writes study.toml and takes the values anew from every finished run (results.csv)' : 'as saved'}</span></div>
+    <div class="subhead">Values from each run's files <span class="help">each a column of results.csv: a text pattern, a CSV column or a JSON key, in stdout, stderr or an output file (Settings → Output files)</span><button class="small" data-ppadd="extract">+ Value</button></div>
+    ${(f.extract || []).length ? `<div class="srow extract head meta"><span>name</span><span>in the file</span><span>how</span><span>pattern, column or key</span><span>type</span><span>if several</span><span></span></div>` : ''}
+    ${(f.extract || []).map(exRow).join('') || '<p class="meta">None yet: <b>+ Value</b>.</p>'}
+    <div class="subhead">Derived columns <span class="help">worked out of a run's values, one after another: the values taken, the run's values (<code>N</code>, <code>nodes</code> …), <code>elapsed_s</code>, <code>node_hours</code>, <code>repeat</code>; e.g. <code>elapsed / N</code>, <code>mean(times)</code> of a value taken with “all”</span><button class="small" data-ppadd="derive">+ Column</button></div>
+    ${(f.derive || []).map(dvRow).join('') || '<p class="meta">None.</p>'}
+    <div class="subhead">Repeats <span class="help">the repeats of each point combined into <code>results/summary.csv</code>: a row per machine and point, each number combined (mean: with its standard deviation, <code>NAME_std</code>), and how many repeats there were</span></div>
+    <div class="row"><select data-ppcombine style="width:auto">${[['', 'not combined'], ['mean', 'mean'], ['median', 'median'], ['min', 'minimum'], ['max', 'maximum']].map(([k, l]) => opt(k, f.combine || '', l)).join('')}</select></div>
+  </div>
+  <div class="subhead">Live <span class="help">what the values above give, on the finished runs' copied-back files (the first 200), as you type</span><button class="small" data-pprefresh title="Again (e.g. after more runs finished)">Refresh</button></div>
+  <div id="pp-live">${ppLiveHtml()}</div>`;
+}
+function ppHighlight(text, spans) {  // (the matches marked: the part in ( ) and the match used in their own colours)
+  const pts = new Set([0, text.length]);
+  for (const s of spans) { pts.add(s.s); pts.add(s.e); if (s.g) { pts.add(s.g[0]); pts.add(s.g[1]); } }
+  const xs = [...pts].sort((a, b) => a - b);
+  let html = '';
+  for (let i = 0; i + 1 < xs.length; i++) {
+    const a = xs[i], b = xs[i + 1], seg = esc(text.slice(a, b));
+    const inM = spans.filter(s => s.s <= a && b <= s.e && s.s < s.e);
+    if (!inM.length) { html += seg; continue; }
+    const g = inM.some(s => s.g && s.g[0] <= a && b <= s.g[1]), used = inM.some(s => s.used);
+    html += `<mark class="pm${used ? ' used' : ''}${g ? ' grp' : ''}" title="${esc([...new Set(inM.map(s => s.name + (s.used ? ' (used)' : '')))].join(', '))}">${seg}</mark>`;
+  }
+  return html;
+}
+function ppLiveHtml() {
+  const o = runPost && runPost.out;
+  if (!o) return `<p class="meta${runPost && runPost.busy ? ' pulse' : ''}">${runPost && runPost.busy ? 'trying…' : ''}</p>`;
+  if (o.error) return `<div class="banner err">${esc(o.error)}</div>`;
+  const f = runPost.form, names = (f.extract || []).map(e => e.name).filter(Boolean), dnames = (f.derive || []).map(x => x.name).filter(Boolean);
+  const runs = o.runs || [], pasted = runPost.sample !== '' || !runs.length || (runs.length === 1 && runs[0].id === 0);
+  const fs = o.file;
+  const pick = `<div class="row" style="margin:6px 0">
+    <select id="pp-run" style="width:auto;max-width:70%"><option value="">pasted output</option>${(runPost.realRuns || []).map(r => `<option value="${r.id}" ${!pasted && fs && fs.run === r.id ? 'selected' : ''}>run ${r.id}: ${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · r' + r.rep : ''} (${esc(r.state)})</option>`).join('')}</select>
+    ${ppFileSelect(runPost.file, 'id="pp-file" style="width:auto"', 'the file shown (and, pasted: the file the text is)')}
+    ${fs && fs.files && fs.files.length > 1 ? `<span class="meta">${fs.files.length} files match ${esc(fs.pattern)}: the first is shown</span>` : ''}</div>`;
+  const sample = pasted ? `<textarea id="pp-sample" class="mono" rows="6" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runPost.sample)}</textarea>` : '';
+  const counts = names.map(n => [n, runs.filter(r => r.metrics[n] !== undefined).length]);
+  const legend = fs && fs.text !== undefined ? names.filter(n => (f.extract.find(e => e.name === n) || {}).file === (runPost.file || 'stdout') || (!(f.extract.find(e => e.name === n) || {}).file && (runPost.file || 'stdout') === 'stdout')).map(n => {
+    const sp = fs.spans.filter(s => s.name === n), e = f.extract.find(x => x.name === n);
+    return e.how && e.how !== 'regex' ? `<span class="meta"><code>${esc(n)}</code>: ${esc(PP_HOW[e.how][0])}</span>` : `<span class="${sp.length ? 'meta' : 'bad'}"><code>${esc(n)}</code>: ${sp.length ? `${sp.length}${sp.length >= 500 ? '+' : ''} match${sp.length > 1 ? 'es' : ''}` : 'no match'}</span>`;
+  }).join(' · ') : '';
+  const fileView = !fs ? '' : fs.text === undefined ? `<p class="meta">This run has no file <code>${esc(fs.pattern)}</code>${fs.files && fs.files.length ? '' : ' (not written, or not copied back)'}.</p>`
+    : `<div class="meta" style="margin:4px 0">${legend}${fs.size > fs.text.length ? ` · the first ${fs.text.length} of ${fs.size} characters shown` : ''} <span class="pmkey"><mark class="pm">match</mark> <mark class="pm grp">( )</mark> <mark class="pm used grp">used</mark></span></div>
+      <pre class="log pptext" id="pp-text" style="max-height:40vh">${ppHighlight(fs.text, fs.spans || [])}</pre>`;
+  const cell = (r, n, v, kind) => v === undefined ? `<td class="num bad" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
+  const table = names.length || dnames.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${counts.length ? ' · found: ' + counts.map(([n, k]) => `<span class="${k < runs.length ? 'bad' : ''}"><code>${esc(n)}</code> in ${k} of ${runs.length}</span>`).join(', ') : ''}</div>
+    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>run</th><th>machine</th><th>point</th><th>rep</th>${names.map(n => `<th class="num">${esc(n)}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}</th>`).join('')}</tr>
+    ${runs.map(r => `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer" title="${esc((r.problems || []).join('\n'))}"><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td>${r.rep}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n])).join('')}</tr>`).join('')}</table></div>` : '';
+  const probs = [...new Set(runs.flatMap(r => r.problems || []))];
+  const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
+  return pick + sample + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
+}
+function readPost() {
+  const ed = $('#pp-editor');
+  if (!ed || !runPost || !runPost.form) return runPost && runPost.form;
+  const rows = k => [...ed.querySelectorAll(`[data-pprow="${k}"]`)], val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? e.value : ''; };
+  const extract = rows('extract').map(r => { const how = val(r, 'how') || 'regex', d = val(r, 'detail');
+    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: val(r, 'match') || 'last'}; });
+  const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim()}));
+  const c = ed.querySelector('[data-ppcombine]');
+  return {extract, derive, combine: c ? c.value : runPost.form.combine};
+}
+function schedulePostPreview(ms = 350) { clearTimeout(runPost.timer); runPost.timer = setTimeout(loadPostPreview, ms); }
+async function loadPostPreview() {
+  if (!runPost || !runPost.form || runPost.name !== runSel) return;
+  const seq = ++runPost.seq, sampleMode = runPost.sample !== '' || runPost.run === 'sample';
+  runPost.busy = true;
+  const post = {extract: runPost.form.extract.filter(e => e.name && (e.regex || e.column || e.key)), derive: runPost.form.derive.filter(x => x.name && x.expr), combine: runPost.form.combine};
+  let out;
+  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, sample: sampleMode ? runPost.sample : null}); }
+  catch (e) { out = {error: e.message}; }
+  if (seq !== runPost.seq) return;  // (a newer one is under way)
+  runPost.busy = false; runPost.out = out;
+  if (!sampleMode && out.runs) runPost.realRuns = out.runs.map(r => ({id: r.id, target: r.target, slug: r.slug, rep: r.rep, state: r.state}));
+  if (!sampleMode && out.runs && !out.runs.length && runPost.run !== 'sample') { runPost.run = 'sample'; }
+  updatePostLive();
+}
+function updatePostLive() {
+  const l = $('#pp-live'); if (!l) return;
+  const ta = $('#pp-sample'), focus = ta && document.activeElement === ta, pos = focus ? [ta.selectionStart, ta.selectionEnd] : null;
+  l.innerHTML = ppLiveHtml();
+  const ta2 = $('#pp-sample'); if (focus && ta2) { ta2.focus(); ta2.setSelectionRange(...pos); }
+  const used = l.querySelector('mark.used'), pre = $('#pp-text');
+  if (used && pre) pre.scrollTop = Math.max(0, used.offsetTop - pre.offsetTop - 40);
+  const st = $('#pp-state'), dirty = postDirty();
+  if (st) st.textContent = dirty ? 'not saved yet: saving writes study.toml and takes the values anew from every finished run (results.csv)' : 'as saved';
+  const sv = $('[data-ppsave]'), rv = $('[data-pprevert]');
+  if (sv) sv.disabled = !dirty || runPost.saving; if (rv) rv.disabled = !dirty;
+}
+function rerenderPost() { const p = $('#pp'); if (p) p.innerHTML = postHtml(); }
+$('#run-view').addEventListener('input', ev => {
+  const t = ev.target;
+  if (!runPost || !t.closest('#pp')) return;
+  if (t.id === 'pp-sample') { runPost.sample = t.value; runPost.run = 'sample'; return schedulePostPreview(); }
+  if (t.closest('#pp-editor')) { runPost.form = readPost(); updatePostLive(); schedulePostPreview(); }
+});
+$('#run-view').addEventListener('change', ev => {
+  const t = ev.target;
+  if (!runPost || !t.closest('#pp')) return;
+  if (t.id === 'pp-run') { runPost.run = t.value || 'sample'; if (t.value) runPost.sample = ''; return loadPostPreview(); }
+  if (t.id === 'pp-file') { runPost.file = t.value; return loadPostPreview(); }
+  if (t.closest('#pp-editor')) { runPost.form = readPost(); if (t.matches('[data-r=how]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
+});
+$('#run-view').addEventListener('click', async ev => {
+  const t = ev.target;
+  if (!runPost || !t.closest('#pp')) return;
+  const add = t.closest('[data-ppadd]'), rm = t.closest('[data-pprm]'), row = t.closest('[data-pprun]');
+  if (add || rm) {
+    runPost.form = readPost();
+    const k = (add || rm).dataset[add ? 'ppadd' : 'pprm'];
+    if (add) runPost.form[k] = [...runPost.form[k], k === 'extract' ? {name: '', file: runPost.file || 'stdout', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'} : {name: '', expr: ''}];
+    else runPost.form[k] = runPost.form[k].filter((_, i) => i !== +rm.dataset.i);
+    rerenderPost(); return schedulePostPreview(100);
+  }
+  if (row && +row.dataset.pprun) { runPost.run = +row.dataset.pprun; runPost.sample = ''; return loadPostPreview(); }
+  if (t.closest('[data-pprefresh]')) return loadPostPreview();
+  if (t.closest('[data-pprevert]')) { runPost.form = JSON.parse(runPost.orig); rerenderPost(); return schedulePostPreview(100); }
+  if (t.closest('[data-ppsave]')) {
+    runPost.form = readPost(); runPost.saving = true; rerenderPost();
+    try {
+      await api(`/api/study/${encodeURIComponent(runSel)}/post`, {post: runPost.form});
+      runPost.orig = ppKey(runPost.form); toast('Saved: results.csv written anew'); runFormFor = undefined;
+    } catch (e) { toast(e.message, 8000); }
+    runPost.saving = false; rerenderPost(); loadPostPreview(); loadRun(true);
+  }
+});
+
 // --- the form of a study: everything it is (the page writes its study.toml, job script, files and hooks) ---------
 let runPrev = null, runPrevPick = null, runPrevTab = 'script', runPrevBusy = false, runPrevTimer = null, runTest = null, runTestBusy = false;
 let runLastField = null;  // (where a click on a placeholder writes it)
@@ -3194,8 +3378,10 @@ $('#run-view').addEventListener('click', async ev => {
   if (tb) {
     if (runTab === 'settings' && tb.dataset.rtab !== 'settings' && runFormDirty && !confirm('Discard the changes you have not saved?')) return;
     if (runTab === 'settings' && tb.dataset.rtab !== 'settings') { runFormFor = undefined; runFormDirty = false; }
+    if (runTab === 'process' && tb.dataset.rtab !== 'process' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
     runTab = tb.dataset.rtab;
     if (runTab === 'settings' && runFormFor !== runSel) { renderRun(); await loadStudyForm(); }
+    if (runTab === 'process' && (!runPost || runPost.name !== runSel)) { renderRun(); return loadPost(); }
     return renderRun();
   }
   if (t.closest('[data-rnew-cancel]')) {
@@ -3333,7 +3519,7 @@ fromHash();
 let lastHash = location.hash;
 window.addEventListener('hashchange', () => {
   if (view === 'config' && cfgDirty && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
-  if (view === 'run' && runFormDirty && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
+  if (view === 'run' && (runFormDirty || postDirty()) && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
   lastHash = location.hash;
   fromHash();
   if (view === 'config') { cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
