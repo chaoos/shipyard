@@ -2172,7 +2172,7 @@ function postHtml() {
       <span class="meta" id="pp-state">${dirty ? 'not saved yet: saving writes study.toml and takes the values anew from every finished run (results.csv)' : 'as saved'}</span></div>
     <div class="subhead">Runs <span class="help">the finished runs in the results (results.csv, summary.csv): those matching one of these (none: all), each a part of the run's name <code>MACHINE/POINT/rN</code> (e.g. <code>SOLVER=cg</code>) or a pattern of the whole name with <code>*</code> <code>?</code> (e.g. <code>*/N=32_*/r1</code>); and of those the ones ticked in the table below. The others stay in <code>runs/</code>, only not in the results</span></div>
     <div class="row"><input type="text" data-ppsel value="${esc(f.only || '')}" placeholder="all finished runs (e.g. SOLVER=cg  N=32_)" spellcheck="false" class="mono" style="flex:1"></div>
-    <div class="subhead">Values from each run's files <span class="help">each a column of results.csv: a text pattern, a CSV column or a JSON key, in stdout, stderr or an output file (Settings → Output files)</span><button class="small" data-ppadd="extract">+ Value</button></div>
+    <div class="subhead">Values from each run's files <span class="help">each a column of results.csv: a text pattern, a CSV column or a JSON key, in stdout, stderr or an output file (Settings → Output)</span><button class="small" data-ppadd="extract">+ Value</button></div>
     ${(f.extract || []).length ? `<div class="srow extract head meta"><span>name</span><span>in the file</span><span>how</span><span>pattern, column or key</span><span>type</span><span>if several</span><span></span></div>` : ''}
     ${(f.extract || []).map(exRow).join('') || '<p class="meta">None yet: <b>+ Value</b>.</p>'}
     <div class="subhead">Derived columns <span class="help">worked out of a run's values, one after another: the values taken, the run's values (<code>N</code>, <code>nodes</code> …), <code>elapsed_s</code>, <code>node_hours</code>, <code>repeat</code>; e.g. <code>elapsed / N</code>, <code>mean(times)</code> of a value taken with “all”</span><button class="small" data-ppadd="derive">+ Column</button></div>
@@ -2581,7 +2581,7 @@ function studyEditorHtml(isNew) {
   const exRow = (e, i) => {
     const how = EX_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key, whole = how === 'file';
     return `<div class="srow extract" data-srow="extract"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of the results table">
-    ${outFileSelect(e.file, 'data-r="file"', 'the file of the run it is in: stdout (what it prints), stderr, or an output file (step Output files)')}
+    ${outFileSelect(e.file, 'data-r="file"', 'the file of the run it is in: stdout (what it prints), stderr, or an output file (step Output)')}
     <select data-r="how" title="how to read it">${Object.entries(EX_HOW).map(([x, [l]]) => `<option value="${x}" ${x === how ? 'selected' : ''}>${l}</option>`).join('')}</select>
     ${whole ? `<span class="meta" title="${esc(EX_HOW.file[2])}">kept whole → <code>${esc(f.results || 'results')}/files/…</code></span><span></span>`
       : `<input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(EX_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(EX_HOW[how][2])}">
@@ -2636,9 +2636,11 @@ function studyEditorHtml(isNew) {
       ${(f.uses || []).map(useRow).join('')}
       ${valueNames.length ? `<div class="meta" style="margin:4px 0">${usesSummary}</div>` : ''}
       <datalist id="sf-runfiles">${(f.files || []).filter(x => x.name).map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
-      <div class="fields">${sfld('repeats', 'repeats', f.repeats, {mono: true, ph: '1', hint: 'runs of each point (for the noise); <code>{repeat}</code> is 1, 2, …'})}${sfld('warm-up repeats', 'warmup', f.warmup, {mono: true, ph: '0', hint: 'the first repeats of each point only warm up (e.g. tune, writing what the others use): they run first, the others of the point start once they completed (Slurm: an array per repeat), and they are left out of <code>summary.csv</code>'})}</div>
       <div class="meta" id="sf-count" style="margin:8px 0 4px">${pointCount(f)}</div>
       <div id="sf-points">${pointsHtml()}</div>`],
+    ['repeats', 'Repeats', 'Repeats of each point', `How many times each point runs (for the noise of the measurements), and whether the first of them only warm up. <code>{repeat}</code> is the repeat of a run: 1, 2, …`,
+      `<div class="fields">${sfld('repeats', 'repeats', f.repeats, {mono: true, ph: '1', hint: 'runs of each point; <code>summary.csv</code> combines them (Post-process)'})}${sfld('warm-up repeats', 'warmup', f.warmup, {mono: true, ph: '0', hint: 'the first repeats of each point only warm up (e.g. tune, writing what the others use): they run first, the other repeats of the point start once they completed (Slurm: an array per repeat), and they are left out of <code>summary.csv</code>'})}</div>
+      <div class="meta" id="sf-rcount" style="margin:8px 0 4px">${pointCount(f)}</div>${(f.profile || {}).tool && (f.profile.runs || 'first') === 'first' ? `<p class="meta">Profiling (Job script) profiles repeat 1 only${+f.warmup > 0 ? ': a warm-up repeat' : ''}.</p>` : ''}`],
     ['patch', 'Patch', 'Patch: edits of the code', `Edits of the files of ${f.code ? `<code>${esc(f.code)}</code>` : 'the code'}, made here on the source the study builds (the commit of its builds) and applied to the checkout (<code>git apply</code>) before it is built, before the values used as markers or scripts change it: every build of the study has them. Choose a file, edit it, <i>Save edit</i>: each edit is listed with its diff, to edit again or remove. The study's <i>Save</i> keeps them (in its <code>patches/</code>).`,
       `<div id="sf-patch">${patchHtml()}</div>`],
     ...(params.length ? [['params', 'Build parameters', 'Build parameters', `${esc(f.code)} is compiled with parameters: a run needs a build with its values (shipyard makes one per combination). Empty: a value of the point with the same name, else the default. A placeholder takes a value of the point, e.g. <code>{local_size}</code>.`,
@@ -2646,7 +2648,7 @@ function studyEditorHtml(isNew) {
         ph: names.has(k) ? `the point's ${k}` : `${valText(d)} (default)`, hint: names.has(k) ? `empty: the point's value of ${esc(k)}` : ''})).join('')}</div>`]] : []),
     ['build', 'Build', 'Build', `The builds the runs need, on each machine: ${runBuildsIntro(f)}. Build them now to see that they compile (and what they install) before you submit: building goes on while you edit the other tabs. A study submitted later uses these builds (a build is named by its compile-time values and its commit); one whose values you change is simply no longer used.`,
       `<div id="sf-builds">${buildsHtml()}</div>`],
-    ['files', 'Input files', 'Input files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
+    ['files', 'Input', 'Input files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
       (f.files || []).map(fileRow).join('') || '<p class="meta">None.</p>',
       `<button class="small" data-sadd="files">+ File</button><button class="small" data-sexample="file" title="A file with a line for each value">+ Example</button>`],
     ['script', 'Job script', 'Job script', `The script of one run: shipyard fills in the placeholders, writes it into the run's own directory and runs it there, as one task of a Slurm job array.
@@ -2660,7 +2662,7 @@ function studyEditorHtml(isNew) {
       `<button class="small" data-sexample="script" title="Replace it with an example that fits the scaling">Example</button>`],
     ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script and files with the values filled in, and the job array shipyard submits. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
       `<div id="sf-preview">${previewHtml()}</div>`],
-    ['outputs', 'Output files', 'Output files of each run', `The files each run writes that you want: copied back after each run, to keep and to take values from (in the study's <b>Post-process</b> tab, once runs have finished: text patterns, CSV columns, JSON keys, tried live on their output). They do not exist yet: give each a path, <b>relative to the run's own directory</b>, the directory its job script runs in, one per run (<span data-rundir>${runDirHtml()}</span>).
+    ['outputs', 'Output', 'Output files of each run', `The files each run writes that you want: copied back after each run, to keep and to take values from (in the study's <b>Post-process</b> tab, once runs have finished: text patterns, CSV columns, JSON keys, tried live on their output). They do not exist yet: give each a path, <b>relative to the run's own directory</b>, the directory its job script runs in, one per run (<span data-rundir>${runDirHtml()}</span>).
       <ul><li><b>path:</b> <code>timings.json</code>, <code>out/timings.json</code>; wildcards: <code>out/*.json</code>, <code>**/*.csv</code>; the run's values: <code>out_{N}.json</code></li>
       <li>not an absolute path: if the program writes elsewhere (<code>$SCRATCH</code>), copy the file into the run's directory at the end of the job script (<code>cp "$SCRATCH/out.json" .</code>)</li>
       <li>each is copied back after the run, into the study's <code>runs/MACHINE/POINT/rN/</code>; with <b>in results/</b> also into the results folder (<code>files/MACHINE/POINT/rN/</code>, its path a column of <code>results.csv</code>)</li>
@@ -2696,7 +2698,7 @@ function studyEditorHtml(isNew) {
 // The placeholders a study's form has, and the tab that defines each (from): the panel beside the form and the
 // "defines / can use" of each tab come from this (with the values of the previewed run, once there is one).
 const TAB_NUM = {};  // (tab: its number, as shown)
-const TAB_NAME = {where: 'What runs where', varies: 'What varies', patch: 'Patch', params: 'Build parameters', build: 'Build', script: 'Job script', files: 'Input files', preview: 'Preview and test', outputs: 'Output files', summary: 'Summary', config: 'the configuration'};
+const TAB_NAME = {where: 'What runs where', varies: 'What varies', repeats: 'Repeats', patch: 'Patch', params: 'Build parameters', build: 'Build', script: 'Job script', files: 'Input', preview: 'Preview and test', outputs: 'Output', summary: 'Summary', config: 'the configuration'};
 function phCatalog(f) {
   const sc = (f && f.scaling) || {}, over = (sc.over || 'nodes').trim() || 'nodes', out = [];
   const add = (group, from, names) => names.forEach(n => { if (n && !out.some(x => x.name === n)) out.push({name: n, group, from}); });
@@ -2705,7 +2707,8 @@ function phCatalog(f) {
   add('launch', 'varies', ['args']);
   add('launch', 'config', ['srun']);
   add('launch', 'script', ['nodes', 'ntasks', 'profile']);
-  add('run', 'varies', ['repeat', 'point']);
+  add('run', 'repeats', ['repeat']);
+  add('run', 'varies', ['point']);
   add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'instance']);
   add('build', 'where', ['prefix', 'src', 'build', 'root', 'code', 'variant', 'machine', 'env']);
   const p = runPrev;
@@ -2757,7 +2760,7 @@ function normForm(f) {
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
 const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where',
-  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'varies', warmup: 'varies', patches: 'patch', params: 'params', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
+  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', params: 'params', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!runFormOrig || runNew) return [];
@@ -3561,7 +3564,7 @@ $('#run-view').addEventListener('input', ev => {
   if (ev.target.closest('.notform')) return;
   if (!ev.target.closest('#study-form')) return;
   if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
-  const c = $('#sf-count'); if (c) c.innerHTML = pointCount(readStudyForm());
+  for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
   const mv = ev.target.closest('[data-mvals]');
   if (mv) mv.querySelector('summary').textContent = [...mv.querySelectorAll('[data-mv]:checked')].map(x => x.value).join(', ') || 'choose…';
   const cps = document.querySelectorAll('[data-callprev]'), uws = document.querySelectorAll('[data-usewarn]');
@@ -3610,7 +3613,7 @@ $('#run-view').addEventListener('change', ev => {
       renderRunInnerKeep();
       return schedulePreview(100);
     }
-    const c = $('#sf-count'); if (c) c.innerHTML = pointCount(readStudyForm());
+    for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
     updateFormTabs();
     return schedulePreview();
   }
