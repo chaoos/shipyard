@@ -204,7 +204,11 @@ class Handler(BaseHandler):
     self.send_json(self.hub.build_runs(name, bool(arg.get("repin")), arg.get("points") or None))
 
   def post_study_process(self, arg, name):
-    self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample")))
+    self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),
+                                            bool(arg.get("all"))))
+
+  def post_study_plots(self, arg, name):
+    self.send_json(self.hub.save_plots(name, arg.get("plots") or []))
 
   def post_study_post_save(self, arg, name):
     self.send_json(self.hub.save_post(name, arg.get("post") or {}))
@@ -268,6 +272,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/build", Handler.post_study_build_runs),
   ("POST", r"/api/study/([\w.-]+)/process", Handler.post_study_process),
   ("POST", r"/api/study/([\w.-]+)/post", Handler.post_study_post_save),
+  ("POST", r"/api/study/([\w.-]+)/plots", Handler.post_study_plots),
   ("GET", r"/api/study/([\w.-]+)/download/(results\.csv|summary\.csv)", Handler.get_study_download),
   ("POST", r"/api/study/([\w.-]+)/poll", Handler.post_study_poll),
   ("GET", r"/api/run/(\d+)/log", Handler.get_run_log),

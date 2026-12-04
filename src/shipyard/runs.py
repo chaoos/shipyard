@@ -257,7 +257,7 @@ class Runs:
     finally:
       shutil.rmtree(check, ignore_errors=True)
 
-  def save_study(self, name, form, location=None) -> dict:
+  def save_study(self, name, form, location=None, results=True) -> dict:
     """Create (name None: in location, a studies glob) or change a study from the page's form: its study.toml, job
     script, files and hooks. Checked as a whole first (in a scratch directory); nothing is written if it is wrong."""
     dr = self.study_draft(name, form, location)
@@ -276,7 +276,7 @@ class Runs:
       tmp.write_text(t)
       tmp.replace(p)
     self.changed()
-    if name:  # (the values taken may have changed: anew from the runs' files)
+    if name and results:  # (the values taken may have changed: anew from the runs' files)
       try:
         self.write_results(self.study(dr["new"]), again=True)
       except Exception as e:
@@ -1506,11 +1506,12 @@ fi
       summary.unlink()
     return write_if_changed(s.results, results_csv(s, out))
 
-  def process_preview(self, name, post, run_id=None, file=None, sample=None) -> dict:
+  def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
     back files (the first 200), or on a sample (text: as the file): {runs: [{id, target, slug, rep, state, values,
-    metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary}. In a
-    process of its own, stopped after a while (a pattern that takes too long)."""
+    metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes}. every:
+    all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
+    too long)."""
     s = self.study(name)
     extract = check_extract(extract_from_form(post.get("extract") or []), "values taken")
     derive = check_derive(derive_from_form(post.get("derive") or []), "derived columns")
@@ -1532,8 +1533,8 @@ fi
     else:
       rows = [dict(r, local=str(self.local_run_dir(s, r))) for r in self.q(
         f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (name, *FINAL))]
-      total, rows = len(rows), rows[:200]
-    pick = next((r for r in rows if run_id is not None and r["id"] == int(run_id)), None) or next(
+      total, rows = len(rows), rows[:5000 if every else 200]
+    pick = None if every else next((r for r in rows if run_id is not None and r["id"] == int(run_id)), None) or next(
       (r for r in rows if Path(r["local"]).is_dir()), None)
 
     def work():
@@ -1544,7 +1545,7 @@ fi
         derived, more = derive_values(derive, row_env(values, metrics, r))
         out.append({"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": r["rep"], "state": r["state"],
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,
-                    "elapsed": r["elapsed"], "node_hours": r["node_hours"], "name": run_name(r["target"], r["slug"], r["rep"]),
+                    "elapsed": r["elapsed"], "node_hours": r["node_hours"], "nnodes": r["nnodes"], "name": run_name(r["target"], r["slug"], r["rep"]),
                     "in": r["id"] == 0 or run_selected(only, leave_out, r["target"], r["slug"], r["rep"])})
       shown = None
       if pick:
@@ -1566,9 +1567,9 @@ fi
               shown["spans"].append({"name": e["name"], "s": m.start(), "e": m.end(), "used": i in used,
                                      "g": list(m.span(g)) if g else None})
       summary = None
-      if combine and out:
+      if combine and out and not every:
         summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}) for x in out if x["in"]], combine))))
-      return {"runs": out, "total": total, "file": shown, "summary": summary}
+      return {"runs": out, "total": total, "file": shown, "summary": summary, "axes": s.axis_names(), "warmup": s.warmup}
     try:
       return run_limited(work, 6)
     finally:
@@ -1581,6 +1582,12 @@ fi
     form.update(extract=post.get("extract") or [], derive=post.get("derive") or [], combine=str(post.get("combine") or ""),
                 only=str(post.get("only") or ""), leave_out=list(post.get("leave_out") or []))
     return self.save_study(name, form)
+
+  def save_plots(self, name, plots) -> dict:
+    """The study's plots (tab Plot) saved into its study.toml (the results stay as they are)."""
+    form = self.study_form(name)["form"]
+    form["plots"] = list(plots or [])
+    return self.save_study(name, form, results=False)
 
   def keep_files(self, s: Study, local: Path, under: str, rels, keep: set):
     """A run's files kept whole (rels: a path in its copied-back directory, or a list) into the results folder, under

@@ -27,12 +27,20 @@ from .params import instance_name, parse_value, value_text
 
 STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
-              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch"}  # (command, resources, run, inputs: studies written before the job script)
+              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match", "group"}
 EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
 COMBINE = ("mean", "median", "min", "max")  # (the repeats of a point combined: results/summary.csv)
+# [[plot]]: a plot of the study's results (tab Plot): drawn by the page, downloaded on request
+PLOT_CHOICES = {"as": ("value", "speedup", "efficiency", "per_x"), "scaling": ("strong", "weak"),
+                "stat": ("mean", "median", "min"), "error": ("std", "sem", "ci95", "minmax", "none"),
+                "legend": ("top right", "top left", "bottom right", "bottom left", "none"),
+                "template": ("strong", "weak", "throughput", "free")}
+PLOT_TEXT = ("name", "x", "series", "title", "xlabel", "ylabel")
+PLOT_FLAGS = ("x_log", "y_log", "ideal", "lines", "markers")
+PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | {"y", "fixed", "colors"}
 DERIVE_FUNCS = {"abs": abs, "min": min, "max": max, "round": round, "sqrt": math.sqrt, "log": math.log, "log2": math.log2,
                 "log10": math.log10, "exp": math.exp, "int": int, "float": float, "len": len, "sum": sum,
                 "mean": lambda x: sum(x) / len(x)}
@@ -364,6 +372,7 @@ class Study:
       raise ValueError(f"{self.name}: keep = [the files also kept in the results folder: {', '.join(files)}]")
     self.keep = list(dict.fromkeys(keep))
     self.derive_cols = check_derive(d.get("derive", []), self.name)
+    self.plots = check_plots(d.get("plot", []), self.name)
     self.combine = str(d.get("combine", "") or "")
     self.only, self.leave_out = d.get("only", []), d.get("leave_out", [])
     for k in ("only", "leave_out"):
@@ -1043,6 +1052,73 @@ def check_derive(rows, where: str) -> list[dict]:
   return out
 
 
+def check_plots(rows, where: str) -> list[dict]:
+  """[[plot]]: the study's plots (tab Plot): a name, x, y (one or more), and how they look (PLOT_KEYS); a plot written
+  by the page, kept as it is (only what would not draw is wrong)."""
+  if not isinstance(rows, list):
+    raise ValueError(f"{where}: [[plot]] tables (name, x, y, …)")
+  out, names = [], set()
+  for p in rows:
+    if not isinstance(p, dict):
+      raise ValueError(f"{where}: [[plot]]: a table, not {p!r}")
+    n = str(p.get("name") or "").strip()
+    w = f"{where}: plot {n!r}"
+    if not n:
+      raise ValueError(f"{where}: each plot needs a name")
+    if n in names:
+      raise ValueError(f"{where}: plot {n} twice")
+    names.add(n)
+    unknown = set(p) - PLOT_KEYS
+    if unknown:
+      raise ValueError(f"{w}: unknown key(s) {', '.join(sorted(unknown))} (allowed: {', '.join(sorted(PLOT_KEYS))})")
+    for k in PLOT_TEXT:
+      if k in p and not isinstance(p[k], str):
+        raise ValueError(f"{w}: {k} = a text")
+    for k in PLOT_FLAGS:
+      if k in p and not isinstance(p[k], bool):
+        raise ValueError(f"{w}: {k} = true or false")
+    for k, ok in PLOT_CHOICES.items():
+      if k in p and p[k] not in ok:
+        raise ValueError(f"{w}: {k} = one of {', '.join(ok)}")
+    if not str(p.get("x") or "").strip():
+      raise ValueError(f"{w}: x = the value along the x-axis")
+    y = p.get("y")
+    if not isinstance(y, list) or not y or not all(isinstance(v, str) and v.strip() for v in y):
+      raise ValueError(f"{w}: y = [the numbers plotted, one or more]")
+    for k in ("fixed", "colors"):
+      if k in p and (not isinstance(p[k], dict) or not all(isinstance(v, (str, int, float)) and not isinstance(v, bool) for v in p[k].values())):
+        raise ValueError(f"{w}: {k} = {{ NAME = value, … }}")
+    if any(not re.fullmatch(r"#[0-9a-fA-F]{6}", str(c)) for c in p.get("colors", {}).values()):
+      raise ValueError(f"{w}: colors: each #rrggbb")
+    out.append(dict(p, name=n))
+  return out
+
+
+def plots_from_form(rows) -> list[dict]:
+  """The [[plot]] tables of the page's plots (empty texts left out: their defaults)."""
+  out = []
+  for p in rows or []:
+    if not isinstance(p, dict):
+      continue
+    d = {k: p[k] for k in sorted(PLOT_KEYS, key=lambda k: (k not in ("name", "template", "x", "y"), k)) if k in p}
+    for k in PLOT_TEXT:
+      if k in d:
+        d[k] = str(d[k] or "").strip()
+        if not d[k] and k != "name":
+          del d[k]
+    for k in PLOT_FLAGS:
+      if k in d:
+        d[k] = bool(d[k])
+    d["y"] = [str(v).strip() for v in d.get("y") or [] if str(v).strip()]
+    for k in ("fixed", "colors"):
+      if k in d:
+        d[k] = {str(a): v for a, v in (d[k] or {}).items() if v not in (None, "")}
+        if not d[k]:
+          del d[k]
+    out.append(d)
+  return check_plots(out, "plots")
+
+
 def derive_values(derive: list, env: dict) -> tuple[dict, list[str]]:
   """({column: value}, problems): the derived columns of a run, one after another (a later one can use an earlier)."""
   env, out, problems = dict(env), {}, []
@@ -1345,6 +1421,7 @@ def study_to_form(data: dict, d: Path) -> dict:
                 for e in data.get("extract", []) if e.get("how") != "file"],
     "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", ""))} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
+    "plots": [dict(p) for p in data.get("plot", [])],
     "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],
     "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else ""} for x in data.get("patch", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
@@ -1570,6 +1647,9 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   ex = extract_from_form(f.get("extract") or [])
   if ex:
     data["extract"] = ex
+  plots = plots_from_form(f.get("plots") or [])
+  if plots:
+    data["plot"] = plots
   patches = []
   for x in f.get("patches") or []:
     if not isinstance(x, dict) or not str(x.get("diff") or "").strip():
@@ -1614,7 +1694,7 @@ def study_toml(data: dict) -> str:
   for t in ("scaling", "axes", "zip", "about", "params", "profile"):
     if data.get(t):
       lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in data[t].items()]
-  for t in ("use", "patch", "files", "output", "extract", "derive"):
+  for t in ("use", "patch", "files", "output", "extract", "derive", "plot"):
     for e in data.get(t, []):
       lines += ["", f"[[{t}]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in e.items()]
   return "\n".join(lines) + "\n"
