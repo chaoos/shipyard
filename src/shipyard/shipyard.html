@@ -938,10 +938,12 @@ function renderPop() {
 async function loadCell() {
   if (!sel) return;
   let next;
-  try { next = await api('/api/cell?' + q(sel)); } catch (e) { next = {error: e.message, builds: [], cell: null}; }
+  const asked = q(sel);  // (another cell chosen meanwhile, e.g. #/build/ID: this answer is not its)
+  try { next = await api('/api/cell?' + asked); } catch (e) { next = {error: e.message, builds: [], cell: null}; }
   if (next.cell && next.cell.instances) {
-    try { next.instances = (await api('/api/instances?' + q(sel))).instances; } catch (e) { next.instances = []; }
+    try { next.instances = (await api('/api/instances?' + asked)).instances; } catch (e) { next.instances = []; }
   }
+  if (!sel || q(sel) !== asked) return;
   const same = cellData && $('#detail .detail') && JSON.stringify(next) === JSON.stringify({...cellData, full: undefined});
   if (cellData && cellData.full) next.full = cellData.full;
   cellData = next;
@@ -1430,14 +1432,23 @@ $('#build-stale').onclick = async () => {
 
 function setHash() {
   if (view !== 'builds') return;
-  const h = sel ? `#${sel.code}${sel.variant !== 'default' ? ':' + sel.variant : ''}@${sel.machine.replace('%', '%25')}` : ' ';  // (code:variant@machine: one reading)
+  // (code:variant@machine: one reading; a parameter build, default[+…]#…: #/build/ID)
+  const h = sel && shownBuild !== null && !/^[\w.\/:-]+$/.test(sel.variant) ? `#/build/${shownBuild}`
+    : sel ? `#${sel.code}${sel.variant !== 'default' ? ':' + sel.variant : ''}@${sel.machine.replace('%', '%25')}` : ' ';
   history.replaceState(null, '', h === ' ' ? location.pathname : h);
 }
 function fromHash() {
   let h = location.hash.slice(1);
   try { h = decodeURIComponent(h); } catch (e) { /* (a bare % of M%E typed in) */ }
-  const c = h.match(/^\/config(?:\/(machines|codes)(?:\/([\w-]+))?)?$/), rm = h.match(/^\/runs?(?:\/([\w.-]+))?$/);
-  if (rm) {
+  const c = h.match(/^\/config(?:\/(machines|codes)(?:\/([\w-]+))?)?$/), rm = h.match(/^\/runs?(?:\/([\w.-]+))?$/), bm = h.match(/^\/build\/(\d+)$/);
+  if (bm) {  // (one build, e.g. from a study: its cell, that build shown)
+    view = 'builds';
+    const id = +bm[1];
+    api(`/api/build/${id}`).then(b => {
+      sel = {code: b.code, machine: b.machine, variant: b.variant}; shownBuild = id; resetLog(); cellData = null; tab = 'log';
+      $('#detail').innerHTML = ''; if (state) renderMatrix(); loadCell();
+    }).catch(e => toast(`build ${id}: ${e.message}`, 6000));
+  } else if (rm) {
     view = 'run';
     if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runPick = null; runPoints.clear(); runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
   } else if (c) {
@@ -2016,7 +2027,6 @@ async function loadRun(now) {
     $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
   }
   if (runPick) await loadRunLog();
-  if (runBuildLog && runTab === 'builds' && runData && (runData.builds || []).some(b => (b.active || []).some(a => a.id === runBuildLog.id))) await loadStudyBuildLog();
   // a refresh redraws the study only when something changed (or runs are running: their times), and never the
   // form of a new study or while one is in a text field, a list or the editor
   const ae = document.activeElement, key = JSON.stringify([runList, runData, runLog]);
@@ -2034,11 +2044,6 @@ async function loadStudyForm() {
   runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
   try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
-}
-async function loadStudyBuildLog() {  // (the study view: the build log shown, its last lines)
-  if (!runBuildLog) return;
-  try { const r = await api(`/api/build/${runBuildLog.id}/log`); runBuildLog.text = (r.text || '').split('\n').slice(-80).join('\n'); }
-  catch (e) { runBuildLog.text = e.message; }
 }
 async function loadRunLog() {
   try { runLog = await api(`/api/run/${runPick}/log`); } catch (e) { runLog = {error: e.message}; }
@@ -2080,9 +2085,9 @@ function renderRunInner(v) {
   let body = '';
   if (runTab === 'runs') body = runsTable(d);
   else if (runTab === 'builds') body = `<table class="runs"><tr><th>target</th><th>parameters</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.map(b => {
-    const id = ((b.active || [])[0] || b.last || {}).id, open = id && runBuildLog && runBuildLog.id === id;
+    const id = ((b.active || [])[0] || b.last || {}).id;  // (its log, scripts, diagnostics: in the Builds view)
     return `<tr><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
-      <td>${id ? `<button class="small${open ? ' on' : ''}" data-rblog="${id}">Log</button>` : ''}</td></tr>${open ? `<tr><td colspan="5"><pre class="log" style="max-height:35vh" data-blog data-keep="blog:${id}">${esc(runBuildLog.text || 'loading…')}</pre></td></tr>` : ''}`;
+      <td>${id ? `<a href="#/build/${id}" title="Build ${id} in the Builds view: its log, scripts and diagnostics">build ${id} →</a>` : ''}</td></tr>`;
   }).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table>`;
   else if (runTab === 'results') body = resultsTable(d);
   else if (runTab === 'process') body = postHtml();
@@ -2917,7 +2922,7 @@ let runSrc = {busy: false, out: null, sent: null};
 let runProgs = {busy: false, out: null};  // (the programs of the build, on its machine: for the job script)
 let runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null};  // (tab Patch: the source's files, the file being edited)
 let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
-let runBuildLog = null;  // (the study view, tab Builds: the log shown, {id, text})  // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
+// (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', warmup: '', launcher: '', outputs: [], results: '', array_limit: '', on: [],
@@ -4414,12 +4419,6 @@ $('#run-view').addEventListener('click', async ev => {
   }
   const rc = t.closest('[data-rid]');
   if (rc) { runPick = +rc.dataset.rid; runLog = null; renderRun(); await loadRunLog(); return renderRun(); }
-  const rbl = t.closest('[data-rblog]');
-  if (rbl) {
-    const id = +rbl.dataset.rblog;
-    if (runBuildLog && runBuildLog.id === id) { runBuildLog = null; return renderRun(); }
-    runBuildLog = {id, text: ''}; renderRun(); await loadStudyBuildLog(); return renderRun();
-  }
   const b = t.closest('[data-run]');
   if (!b) return;
   const act = b.dataset.run, points = [...runPoints];
