@@ -678,14 +678,14 @@ rm -rf "$d"
       if run["instance"] and (s.code, t, run["instance"]) not in builds:
         try:
           c = self.cell(s.code, t, run["instance"], memo)
-          state = c["state"]
+          state, reasons = c["state"], c.get("reasons") or []
           if c.get("error"):
             problems.append(f"{s.code}@{t}:{run['instance']}: {c['error']}")
         except Exception as e:
-          state = "error"
+          state, reasons = "error", []
           problems.append(f"{s.code}@{t}:{run['instance']}: {e}")
         builds[(s.code, t, run["instance"])] = {"code": s.code, "target": t, "variant": run["instance"], "state": state,
-                                                "runs": 0, "params": self.render_params(s, run["instance"])}
+                                                "reasons": reasons, "runs": 0, "params": self.render_params(s, run["instance"])}
       if run["instance"]:
         builds[(s.code, t, run["instance"])]["runs"] += 1
       if run["node_hours"] and not run["problem"]:

@@ -2041,7 +2041,7 @@ function renderRunInner(v) {
   let body = '';
   if (runTab === 'runs') body = runsTable(d);
   else if (runTab === 'builds') body = `<table class="runs"><tr><th>target</th><th>parameters</th><th>state</th><th class="num">runs</th></tr>${d.builds.map(b =>
-    `<tr><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)}</td><td class="num">${b.runs}</td></tr>`).join('') || '<tr><td colspan="4" class="meta">none</td></tr>'}</table>`;
+    `<tr><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.join(', '))}</span>` : ''}</td><td class="num">${b.runs}</td></tr>`).join('') || '<tr><td colspan="4" class="meta">none</td></tr>'}</table>`;
   else if (runTab === 'results') body = resultsTable(d);
   else body = null;
   v.innerHTML = `<div class="detail">

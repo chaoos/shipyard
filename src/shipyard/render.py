@@ -303,10 +303,10 @@ class Render:
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body
                                   + ("\0install\0" + install_body if install_sh else "")
                                   + "".join(f"\0file\0{k}\0{hashlib.sha1(v.encode()).hexdigest()}" for k, v in sorted(files.items()))
-                                  + (f"\0prepare\0{prepare_sh}" if prepare_sh else ""),
+                                  + (f"\0prepare\0{prep}" if prep else ""),  # (its body: the script's header names the build)
                                   wrapper),
             "configure_key": recipe_hash(env_body, configure_body + "".join(f"\0{k}\0{v}" for k, v in sorted(files.items()))
-                                         + (f"\0prepare\0{prepare_sh}" if prepare_sh else ""),
+                                         + (f"\0prepare\0{prep}" if prep else ""),
                                          wrapper) if configure_sh else None}
 
   def recipe_data(self, rid: str) -> list:
