@@ -256,7 +256,11 @@ examples:
    on pasted output; the results file.
 9. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
-   it was saved (the scripts and files as line diffs); a click on a line goes to its tab.
+   it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning
+   lists the study's placeholders that nothing uses (its values, the scaling's: no use in *What
+   varies*, and not in the job script, an input file, a use's text, an output path, a build
+   parameter, profiling or the hooks): runs that would differ only in their names. Of `{nodes}`
+   and `{nodes_grid}`, and of `{size}` and `{local_size}`, one is enough.
 
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
 previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value

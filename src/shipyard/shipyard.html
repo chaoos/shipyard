@@ -73,6 +73,7 @@ button.busy { animation: skel .6s ease-in-out infinite alternate; cursor: progre
 .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; white-space: pre-wrap; }
 .banner.err { background: var(--err-bg); color: var(--err); }
 .banner.info { background: var(--info-bg); color: var(--info); }
+.banner.warn { background: var(--warn-bg); color: var(--warn); }
 .wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 table { border-collapse: collapse; width: 100%; }
 th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
@@ -2506,6 +2507,23 @@ function changeHtml([k, a, b]) {
   return `<tr><th><a data-sftab="${FORM_TAB[k]}" title="Go to it">${LABELS[k]}</a></th><td>${body}</td></tr>`;
 }
 // the summary tab: the study as it is in the form (what runs, how many, with what), its problems, and what changed
+// the study's own placeholders (its values, the scaling's) that nothing uses: runs that differ only in name
+function unusedValues(f) {
+  const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
+  const texts = [f.script, ...(f.files || []).filter(x => x.fill !== false).map(x => x.text), ...(f.uses || []).flatMap(u => [u.text, u.file]),
+    ...(f.outputs || []).map(o => o.path), ...Object.values(f.params || {}), (f.profile || {}).options, (f.profile || {}).setup].map(t => String(t || '')).join('\n');
+  const declared = Object.keys(((runMeta.codes || {})[f.code] || {}).params || {});
+  const used = n => (f.uses || []).some(u => useNames(u).includes(n)) || declared.includes(n)
+    || new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(texts)
+    || new RegExp(`["']${n.replace(/\W/g, '')}["']`).test(String(f.hooks || ''));  // (hooks: p["NAME"])
+  const out = [];  // [[names (any of them used: fine)], what]
+  if (sc.kind) {
+    out.push([[over, over + '_grid'], `how many ${over} (the scaling)`]);
+    out.push([['size', 'local_size'], 'the problem size (the scaling)']);
+  }
+  for (const a of f.axes || []) if (a.name.trim()) out.push([[a.name.trim()], 'a value of yours']);
+  return out.filter(([ns]) => !ns.some(used)).map(([ns, what]) => ({names: ns, what}));
+}
 function summaryHtml(f = readStudyForm()) {
   if (!f) return '';
   const n = normForm(f), p = runPrev, codes = runMeta.codes || {}, c = codes[n.code] || {};
@@ -2551,7 +2569,10 @@ function summaryHtml(f = readStudyForm()) {
   const changes = runNew ? '<p class="meta">A new study: nothing is saved yet. <b>Create</b> writes it (its study.toml, job script and files); nothing is submitted.</p>'
     : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
     : '<p class="meta">None: the form is as it was saved.</p>';
-  return `${status}<div class="subhead">The study</div>${study}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
+  const unused = unusedValues(f);
+  const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>`).join(', ')}.
+Each value should change something in the runs, else they differ only in their names. Use it in <a data-sftab="varies">What varies</a> (how it gets into the runs), or write it in the <a data-sftab="script">job script</a>, an <a data-sftab="files">input file</a> or a build parameter.</div>` : '';
+  return `${status}${warn}<div class="subhead">The study</div>${study}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
 }
 // --- profiling of the runs ([profile]): a tool in {profile}, checked on the machines -----------------------------
 const PROFILERS = {
