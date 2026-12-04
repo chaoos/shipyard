@@ -35,7 +35,7 @@ def toml_value(v, multiline=False) -> str:
 
 
 ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
-         "requires_env", "env", "configure", "build", "install", "build_targets", "build_target", "install_target", "test", "test_wrapper",
+         "requires_env", "env", "configure", "build", "install", "build_targets", "build_target", "install_target", "test", "test_target", "test_targets", "test_wrapper",
          "test_on_build"]
 
 
@@ -266,7 +266,7 @@ def to_form(kind: str, d: dict) -> dict:
     return {"env": "\n".join(as_lines(l.get("env"))), "configure": str(l.get("configure", "")).strip("\n"),
             "build": str(l.get("build", "")).strip("\n"), "install": str(l.get("install", "")).strip("\n"),
             "build_target": str(l.get("build_target", "")).strip("\n"), "install_target": str(l.get("install_target", "")).strip("\n"),
-            "test": str(l.get("test", "")).strip("\n"), "test_wrapper": str(l.get("test_wrapper", "")),
+            "test": str(l.get("test", "")).strip("\n"), "test_target": str(l.get("test_target", "")).strip("\n"), "test_wrapper": str(l.get("test_wrapper", "")),
             "test_on_build": bool(l.get("test_on_build")),
             "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
             "needs": needs_text(l.get("needs")) if "needs" in l else "",
@@ -281,7 +281,8 @@ def to_form(kind: str, d: dict) -> dict:
                          **run_form(l.get("run"))}
                      for e, l in (d.get("envs") or {}).items()}}
   out = layer(d)
-  out.update(run_form(d.get("run")), params=vars_text(d.get("params", {})), build_targets=" ".join(d.get("build_targets", [])))
+  out.update(run_form(d.get("run")), params=vars_text(d.get("params", {})), build_targets=" ".join(d.get("build_targets", [])),
+             test_targets="\n".join(d.get("test_targets", [])))
   out.update(path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
              current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
              envs=list(d["envs"]) if "envs" in d else None,
@@ -307,11 +308,13 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["configure"] = text("configure", l)
     if text("build", l).strip():
       out["build"] = text("build", l)
-    for k in ("install", "build_target", "install_target", "test"):
+    for k in ("install", "build_target", "install_target", "test", "test_target"):
       if text(k, l).strip():
         out[k] = text(k, l)
     if "build_target" in out and "{build_target}" not in out["build_target"]:
       raise ValueError(f"{where}: build target: {{build_target}} where the targets go (e.g. make -j {{jobs}} {{build_target}})")
+    if "test_target" in out and "{test_target}" not in out["test_target"]:
+      raise ValueError(f"{where}: test target: {{test_target}} where the test goes (e.g. ctest --test-dir {{build}} -R {{test_target}})")
     if text("test_wrapper", l).strip():
       out["test_wrapper"] = text("test_wrapper", l).strip()
     if l.get("test_on_build"):
@@ -396,6 +399,9 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     if bad:
       raise ValueError(f"{where}: targets: {', '.join(bad)} is no target name")
     out["build_targets"] = list(dict.fromkeys(bt))
+  tt = [x.strip() for x in text("test_targets").splitlines() if x.strip()]
+  if tt:  # (the tests offered to run alone: names or regexes, one per line)
+    out["test_targets"] = list(dict.fromkeys(tt))
   if "params" in f:
     ps = parse_vars(f.get("params", ""), f"{where} parameters")
     for k, v in ps.items():

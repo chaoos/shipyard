@@ -79,20 +79,24 @@ class Jobs:
     self.wake.set()
     return out
 
-  def request_tests(self, specs: list[tuple]) -> list[int]:
+  def request_tests(self, specs: list[tuple], target=None) -> list[int]:
     """Queue test runs: the test step against what is built (after a build of it that is queued or
-    running), nothing rebuilt. Returns their ids."""
+    running), nothing rebuilt. Returns their ids. target: only this test (a name or regex; the code's
+    test_target command); its result is not the build's (tests_of)."""
+    target = (target or "").strip() or None
+    if target and (len(target) > 300 or not target.isprintable()):
+      raise ValueError("A test: a name or regex, in a line")
     out = []
     with self.lock:
       for key in specs:
         self.config().check_cell(*key)
-        if not self.render(*key)["test_sh"]:
+        if not self.render(*key, test=target)["test_sh"]:
           raise ValueError(f"{'@'.join(key[:2])}:{key[2]} has no test step (codes.{key[0]}.test)")
         doing = self.stage_under_way(key, "test")
         if doing:
           raise ValueError(f"{'@'.join(key[:2])}:{key[2]}: {doing}")
         queued = self.last(*key, ("queued",), kind=(*JOB_KINDS, "test"))
-        if queued and queued["kind"] == "test":
+        if queued and queued["kind"] == "test" and queued["target"] == target:
           out.append(queued["id"])
           continue
         before, done = self.last(*key, ACTIVE, kind=None), self.built(*key)
@@ -100,8 +104,9 @@ class Jobs:
           raise ValueError(f"{'@'.join(key[:2])}:{key[2]} was never built: build it first (or build and test)")
         if not before and done["renamed_from"]:
           raise ValueError(f"{'@'.join(key[:2])}:{key[2]} was built as {done['renamed_from']} (in its directories): build it first (or build and test)")
-        out.append(self.x("INSERT INTO builds (code, machine, variant, state, after, queued, kind) VALUES (?, ?, ?, 'queued', ?, ?, 'test')",
-                          (*key, json.dumps([before["id"]] if before else []), time.time()))[0])
+        out.append(self.x("INSERT INTO builds (code, machine, variant, state, after, queued, kind, target) "
+                          "VALUES (?, ?, ?, 'queued', ?, ?, 'test', ?)",
+                          (*key, json.dumps([before["id"]] if before else []), time.time(), target))[0])
     self.wake.set()
     return out
 
@@ -354,7 +359,7 @@ class Jobs:
       ok = self.built(b["code"], b["machine"], b["variant"])
       if not ok:
         raise RuntimeError("nothing built: nothing to test")
-      r = self.render(b["code"], b["machine"], b["variant"], root, b["id"])
+      r = self.render(b["code"], b["machine"], b["variant"], root, b["id"], test=b["target"])
       if not r["test_sh"]:
         raise RuntimeError(f"no test step (codes.{b['code']}.test)")
       self.x("UPDATE builds SET sha=?, base=?, branch=?, dirty=?, subject=?, tests_of=?, env_sh=?, test_sh=?, wrapper=?, "
@@ -363,7 +368,7 @@ class Jobs:
       v = r["values"]
       jobdir = f"{root}/jobs/{b['id']}"
       cmd = f"""d=$(pwd)
-echo "[shipyard] test {b['id']}: {v['code']}@{v['machine']}:{v['variant']}, of build {ok['id']} ({ok['sha'][:10]}{on_branch(ok)})"
+echo "[shipyard] test {b['id']}{' of ' + shlex.quote(b['target']) if b['target'] else ''}: {v['code']}@{v['machine']}:{v['variant']}, of build {ok['id']} ({ok['sha'][:10]}{on_branch(ok)})"
 set +e
 bash -l "$d/fingerprint.sh" {shlex.quote(v['build'])}/env.sh > "$d/fingerprint" 2> /dev/null < /dev/null
 echo "[shipyard] build directory: {v['build']}"
@@ -726,6 +731,8 @@ fi
              else "not configured: Configure first (or Update)" if phase == "unconfigured"
              else f"install step failed: exit code {rc}" if phase == "install"
              else tests_text(tests) if b["kind"] == "test" and tests else f"exit code {rc}")
+    if b["kind"] == "test" and b["target"] and tests and tests.get("total") == 0 and state == "done":
+      state, error = "failed", f"no test matches {b['target']}"
     if error and rc and re.search(rb"Does not match the generator used previously|CMakeCache\.txt directory .* is different", text or b""):
       error += "; the build directory was configured differently before: Clean, then Update starts it anew"
     self.x("UPDATE builds SET state=?, exit_code=?, finished=?, error=?, fingerprint=?, phase=?, configured=?, tests=?, "

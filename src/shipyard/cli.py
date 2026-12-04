@@ -434,7 +434,7 @@ def cmd_check(y: Yard, args):
 
 def cmd_test(y: Yard, args):
   """Test runs: the test step against what is built, nothing rebuilt."""
-  ids = y.request_tests([s for spec in args.spec for s in y.expand(spec)])
+  ids = y.request_tests([s for spec in args.spec for s in y.expand(spec)], args.test)
   for bid in ids:
     b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
     print(f"test run {bid}: {b['code']}@{b['machine']}:{b['variant']} ({b['state']})")
@@ -915,6 +915,7 @@ def main() -> int:
   p.add_argument("spec", nargs="+")
   p.add_argument("-d", "--detach", action="store_true", help="Start them and return.")
   p.add_argument("-p", "--phase", choices=["prep", "test"], help="Only this part of the log.")
+  p.add_argument("-t", "--test", help="Only this test (a name or regex): the code's test_target command.")
   p.set_defaults(fn=cmd_test)
   p = sub.add_parser("warnings", aliases=["errors"],
                      help="The compiler warnings and errors of a job, by part of its log (id or code@machine:variant; default: the last).")

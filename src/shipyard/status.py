@@ -78,7 +78,8 @@ class Status:
 
   def tests_of(self, build_id) -> dict | None:
     """The latest test result of a build (its own test step, or a test run of it), with the id of the run."""
-    rows = self.q("SELECT id, tests, kind FROM builds WHERE (id=? OR tests_of=?) AND tests IS NOT NULL ORDER BY id DESC LIMIT 1",
+    rows = self.q("SELECT id, tests, kind FROM builds WHERE (id=? OR tests_of=?) AND tests IS NOT NULL AND target IS NULL "
+                  "ORDER BY id DESC LIMIT 1",
                   (build_id, build_id))
     return dict(json.loads(rows[0]["tests"]), run=rows[0]["id"], kind=rows[0]["kind"] or "build") if rows else None
 

@@ -59,6 +59,9 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   separated by spaces, e.g. `make -j {jobs} {build_target}`), optionally `install_target` (else
   `install`), and `build_targets` (the targets offered first, e.g. `["check2"]`). Like `build`
   they can be set per layer. (`{target}` is the machine target `M%E`, hence `{build_target}`.)
+  To run single tests: `test_target` (a test command with `{test_target}`, the test name or regex,
+  shell-quoted: e.g. `ctest --test-dir {build} --output-on-failure -R {test_target}`) and
+  `test_targets` (tests or regexes offered first, e.g. `["invert_test.*"]`).
 - **Layers**, from general to specific: machine, environment, code, `[codes.C.by.VAR.VALUE]` (for the
   machines or environments whose var VAR has that value, e.g. the Kokkos backend by
   `vars = { gpu = "nvidia" }`; `default` for the rest), `[codes.C.on.M]` or `[codes.C.on."M%E"]`,
@@ -131,6 +134,10 @@ of the build. Without an install step, studies run the build directory (`{build}
   Makefiles the command runs, e.g. `make -C devel/quda`, and the CMake targets of the clone), in the
   same build directory, nothing else. The build stays as it was (up to date or not): only a *Build*
   of all, or an *Update*, counts.
+- **Test only** (or `shipyard test -t 'dslash_.*' C@M`): the code's `test_target` command with a test
+  name or regex, typed in or picked (the field offers `test_targets`, the tests that failed in the
+  last run, and the CTest tests of the clone, `add_test`). Its result is not the build's; a filter
+  that matches no test fails.
 - **Jobs** run detached on the machine (`<root>/jobs/<id>`: heartbeat, exit code, timestamped log;
   the 30 newest are kept), survive the ssh connection and shipyard itself, and are picked up by the
   next shipyard process. Up to `max_builds` per machine, one per code and variant; a build whose

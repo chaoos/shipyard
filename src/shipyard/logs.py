@@ -128,13 +128,14 @@ def project_build_types(path, rev=None) -> list[str]:
 
 MAKE_DIR = re.compile(r"\bmake\b[^\n]*?(?:-C\s*|--directory[= ])(\S+)")  # (make -C DIR in a build command)
 MAKE_FILE = re.compile(r"\bmake\b[^\n]*?(?:-f\s*|--file[= ]|--makefile[= ])(\S+)")
+CMAKE_TEST = re.compile(r"\badd_test\s*\(\s*(?:NAME\s+)?([\w.+-]+)(?=[\s)])", re.I)
 CMAKE_TARGET = re.compile(r"\badd_(executable|library|custom_target)\s*\(\s*([\w.+-]+)([^)]*)", re.I)
 TARGETS_SEEN: dict = {}  # (path, commands) -> (when, result): read again after a while
 
 
 def project_targets(path, commands: list[str], max_age=60) -> dict:
   """The targets a code's build can build, from its local clone (working tree): {"make": [...], "cmake": [...],
-  "files": [...]}. Make: the rules of the Makefiles its build commands run (make -C DIR, make -f FILE, else the
+  "files": [...], "tests": [...]} (tests: the CTest tests, add_test, whose names are not made of variables). Make: the rules of the Makefiles its build commands run (make -C DIR, make -f FILE, else the
   top Makefile), their $(VARS) expanded, without pattern rules, special targets and object files. CMake: the
   executables, libraries and custom targets its CMakeLists.txt and *.cmake files declare (not imported ones)."""
   import time
@@ -161,7 +162,7 @@ def project_targets(path, commands: list[str], max_age=60) -> dict:
         seen.append(str(f.parent / name))
         make += make_targets(p.read_text(errors="replace"))
         break
-  cmake = []
+  cmake, tests = [], []
   if (root / "CMakeLists.txt").is_file():
     try:
       names = git("ls-files", "--", "CMakeLists.txt", "*/CMakeLists.txt", "*.cmake", cwd=root).splitlines()
@@ -175,8 +176,10 @@ def project_targets(path, commands: list[str], max_age=60) -> dict:
       for m in CMAKE_TARGET.finditer(t):
         if not re.search(r"\b(IMPORTED|ALIAS|INTERFACE)\b", m[3]):
           cmake.append(m[2])
+      tests += [m[1] for m in CMAKE_TEST.finditer(t)]
     seen.append(f"{len(names)} CMake files" if len(names) > 1 else "CMakeLists.txt")
-  out = {"make": list(dict.fromkeys(make))[:1000], "cmake": sorted(set(cmake), key=str.lower)[:1000], "files": seen}
+  out = {"make": list(dict.fromkeys(make))[:1000], "cmake": sorted(set(cmake), key=str.lower)[:1000], "files": seen,
+         "tests": sorted(set(tests), key=str.lower)[:1000]}
   TARGETS_SEEN[key] = (time.time(), out)
   return out
 

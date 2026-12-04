@@ -21,11 +21,13 @@ MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "descri
 # own wrapper and jobs if it has them. A machine without environments builds nothing.
 ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description", "run"}
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
-              "requires_env", "build_type", "build_target", "install_target"}
+              "requires_env", "build_type", "build_target", "install_target", "test_target"}
 # build_target, install_target: what a study that builds only some targets runs instead of build and install,
 # {build_target} the targets (e.g. make -j {jobs} {build_target}); build_targets: the names a study offers
 CODE_KEYS = LAYER_KEYS | {"path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
-                         "params", "files", "run", "build_targets"}
+                         "params", "files", "run", "build_targets", "test_targets"}
+# test_target: a test run of some tests only, {test_target} the name or regex (shell-quoted; e.g.
+# ctest --test-dir {build} -R {test_target}); test_targets: the names (or regexes) offered
 VARIANT_KEYS = LAYER_KEYS | {"machines", "envs", "branch", "current", "description"}
 ON_KEYS = LAYER_KEYS | {"envs"}
 # [machines.M.run], [machines.M.envs.E.run], [codes.C.run]: how its binaries run (studies), layered like env lines:
@@ -92,6 +94,10 @@ TYPES = {  # key: (check, what it should be)
   "install_target": (lambda v: isinstance(v, str), "shell lines: the install step of a build of some targets ({build_target})"),
   "build_targets": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[\w.+/-]+", x) for x in v),
                     "a list of target names (e.g. [\"check2\", \"meson_new\"])"),
+  "test_target": (lambda v: isinstance(v, str) and "{test_target}" in v,
+                  "shell lines with {test_target}, the test (a name or regex) a test run runs (e.g. ctest --test-dir {build} -R {test_target})"),
+  "test_targets": (lambda v: isinstance(v, list) and all(isinstance(x, str) and x.strip() and "\n" not in x for x in v),
+                   "a list of test names or regexes (e.g. [\"invert_test\", \"dslash_.*\"])"),
   "scheduler": (lambda v: v in SCHEDULERS, " or ".join(SCHEDULERS)),
   "rank_wrapper": (lambda v: isinstance(v, str), "a string (a command between srun and the program, per rank)"),
   "sbatch": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of sbatch options"),

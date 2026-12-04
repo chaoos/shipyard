@@ -158,9 +158,10 @@ class Render:
   """Yard: rendering a build."""
 
   # rendering a build
-  def render(self, code, machine, variant, root=None, build_id=None, targets=None) -> dict:
+  def render(self, code, machine, variant, root=None, build_id=None, targets=None, test=None) -> dict:
     """env.sh, build.sh, wrapper, paths and needs of a build, resolved (root: on the machine). targets: a Build of
-    only these (the code's build_target command; a study's build_target in its recipe does the same)."""
+    only these (the code's build_target command; a study's build_target in its recipe does the same). test: a
+    test run of only this test, a name or regex (the code's test_target command, {test_target} it shell-quoted)."""
     cfg = self.config()
     cfg.check_cell(code, machine, variant)
     mc = cfg.targets[machine]
@@ -220,6 +221,8 @@ class Render:
     values["cmake_build_type"] = f"-DCMAKE_BUILD_TYPE={shlex.quote(build_type)}" if build_type else ""
     targets = next((x["targets"] for x in rec if x["as"] == "build_target"), None) or targets  # (a study builds only these)
     values["build_target"] = " ".join(targets or [])
+    test_only = test  # (test is the test command below)
+    values["test_target"] = shlex.quote(test_only) if test_only else ""
     for k in raw:
       if k in values or k in pvals:
         raise ValueError(f"{code}: vars.{k} would hide the built-in {{{k}}}" if k in values
@@ -233,11 +236,12 @@ class Render:
     requires = list(dict.fromkeys(v for layer in layers[1:] for v in layer.get("requires_env", [])))  # (they add up)
     build, configure, wrapper = None, None, ""
     install = test = test_wrapper = None
-    build_t = install_t = None
+    build_t = install_t = test_t = None
     test_on_build = False
     for layer in layers:
       if layer is not mc:
         build_t, install_t = layer.get("build_target", build_t), layer.get("install_target", install_t)
+        test_t = layer.get("test_target", test_t)
       build = layer.get("build", build) if layer is not mc else None
       configure = layer.get("configure", configure) if layer is not mc else None
       wrapper = text_of(layer.get("wrapper", wrapper))
@@ -247,6 +251,11 @@ class Render:
         test_on_build = layer.get("test_on_build", test_on_build)
     if not build:
       raise ValueError(f"{where}: no build command (codes.{code}.build)")
+    if test_only:  # (a test run of some tests)
+      if not test_t:
+        raise ValueError(f"{where}: to run only the test {test_only}, {code} needs a command for that "
+                         f"(codes.{code}.test_target, with {{test_target}}: e.g. ctest --test-dir {{build}} -R {{test_target}})")
+      test = test_t
     commands = [str(build_t or build)]  # (raw: where the targets are found, project_targets)
     if targets:  # (a study's build of some targets: build_target, and install_target if there is one)
       if not build_t:
@@ -314,7 +323,7 @@ class Render:
     return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
             "layers": cfg.layer_names(code, machine, variant),
-            "build_target": bool(build_t), "targets": targets or None, "commands": commands,
+            "build_target": bool(build_t), "targets": targets or None, "commands": commands, "test_target": bool(test_t),
             "build_type_detected": detect_build_type(configure_body, build_body),
             # build_type is set but no command uses it ({build_type}, {cmake_build_type}, or the same value literally)
             "build_type_unused": bool(build_type) and not uses_build_type

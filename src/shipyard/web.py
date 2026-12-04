@@ -49,13 +49,16 @@ class Handler(BaseHandler):
     try:
       r = self.hub.render(*key)
       preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "install_sh", "test_sh", "test_wrapper",
-                                          "wrapper", "needs", "recipe", "requires_env", "build_target")}, None
+                                          "wrapper", "needs", "recipe", "requires_env", "build_target", "test_target")}, None
       code = self.hub.config().codes[key[0]]
       try:
         found = project_targets(code["path"], r["commands"])
       except Exception as e:
         found = {"make": [], "cmake": [], "files": [], "error": str(e)}
       preview["targets"] = {"configured": code.get("build_targets", []), **found}
+      ok = self.hub.built(*key)
+      failed = [t["name"] for t in ((self.hub.tests_of(ok["id"]) or {}).get("failed_tests") or [])] if ok else []
+      preview["tests"] = {"configured": code.get("test_targets", []), "failed": failed, "ctest": found.get("tests", [])}
     except ValueError as e:
       preview, error = None, str(e)
     try:
@@ -82,7 +85,7 @@ class Handler(BaseHandler):
 
   def post_test(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
-    self.send_json({"ids": self.hub.request_tests(specs)})
+    self.send_json({"ids": self.hub.request_tests(specs, arg.get("target") or None)})
 
   def post_cancel(self, arg, bid):
     self.hub.cancel(int(bid))
