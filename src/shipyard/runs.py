@@ -23,7 +23,7 @@ from .common import ACTIVE, BAD, MARK, log
 from .config import Config, text_of
 from .names import base_of
 from .params import param_values, recipe_id, split_instance, value_text
-from .render import build_paths, prepare_body, recipe_text, template_dest
+from .render import build_paths, prepare_body, recipe_text, script_label, template_dest
 from .studies import (ALWAYS_COLLECT, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
@@ -303,9 +303,9 @@ class Runs:
             step = {"as": "template", "file": x["file"], "dest": template_dest(x["file"]),
                     "label": f"{x['marker']} in {x['file']} → {x['value']}", "before": read(x["file"])}
           elif x.get("file"):
-            step = {"as": "script", "file": x["file"], "label": f"{x['file']} {x['args']}".strip() + f" ({x['name']}={x['value']})"}
+            step = {"as": "script", "file": x["file"], "label": f"{x['file']} {x['args']}".strip() + f" ({script_label(x)})"}
           else:
-            step = {"as": "script", "label": f"{x['lang']} script of the study ({x['name']}={x['value']})"}
+            step = {"as": "script", "label": f"{x['lang']} script of the study ({script_label(x)})"}
           git("add", "-A", cwd=tmp, timeout=300)
           try:
             r = subprocess.run(["bash", "-c", "set -eo pipefail\n" + prepare_body([x])], cwd=tmp, capture_output=True,

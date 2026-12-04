@@ -382,10 +382,15 @@ class Study:
     for u in rows:
       if not isinstance(u, dict) or set(u) - USE_KEYS:
         raise ValueError(f"{self.name}: [[use]]: value, as, text, file, lang: {u}")
-      n, kind = str(u.get("value", "")), u.get("as")
-      where = f"{self.name}: {n} used as {kind}"
-      if n not in names:
-        raise ValueError(f"{self.name}: [[use]] value = {n!r}: not a value of the study ({', '.join(names) or 'none yet'})")
+      kind, raw = u.get("as"), u.get("value", "")
+      vals = list(dict.fromkeys(str(x) for x in raw)) if isinstance(raw, list) else [str(raw)]
+      n = vals[0] if vals else ""
+      where = f"{self.name}: {', '.join(vals)} used as {kind}"
+      for x in vals or [""]:
+        if x not in names:
+          raise ValueError(f"{self.name}: [[use]] value = {x!r}: not a value of the study ({', '.join(names) or 'none yet'})")
+      if len(vals) > 1 and kind != "script":
+        raise ValueError(f"{where}: only a script on the source takes several values (it sets them in one go)")
       if kind not in RUNTIME_USES + COMPILE_USES:
         raise ValueError(f"{self.name}: {n}: as = {', '.join(RUNTIME_USES + COMPILE_USES)}")
       text = str(u.get("text") if u.get("text") is not None else "")
@@ -414,10 +419,13 @@ class Study:
           item["file"] = repo_file
       if kind in ("cmake", "make", "branch") or repo_file:  # (a compile-time use knows only its own value: else every point is a build)
         try:
-          self.fill(text.replace("{}", "1"), {n: "1x1x1x1x1x1x1x1"}, where, lenient=False)
+          self.fill(text.replace("{}", "1"), {x: "1x1x1x1x1x1x1x1" for x in vals}, where, lenient=False)
         except ValueError:
-          raise ValueError(f"{where}: {text!r}: it takes only its own value ({{}}, {{{n}}}, {{{n}[0]}} …): "
-                           f"another value would make a build of every point") from None
+          own = ", ".join(f"{{{x}}}" for x in vals)
+          raise ValueError(f"{where}: {text!r}: it takes only its own value{'s' if len(vals) > 1 else ''} ({{}}, {own}, "
+                           f"{{{n}[0]}} …): another value would make a build of every point") from None
+      if len(vals) > 1:
+        item["values"] = vals
       out.append(item)
     if sum(u["as"] == "branch" for u in out) > 1:
       raise ValueError(f"{self.name}: only one value can be the code's branch (a build is of one commit)")
@@ -465,18 +473,21 @@ class Study:
       if u["as"] not in COMPILE_USES or u["as"] == "branch":
         continue
       n, v = u["value"], p.get(u["value"])
-      if v is None:
-        raise ValueError(f"{n} (used as {u['as']}): this point has no value {n}")
+      for m in u.get("values") or [n]:
+        if p.get(m) is None:
+          raise ValueError(f"{m} (used as {u['as']}): this point has no value {m}")
       vt = value_text(v)
+      own = {m: p[m] for m in u.get("values") or [n]}
+      more = {m: value_text(p[m]) for m in (u.get("values") or [])[1:]}  # (a script that sets several values)
       if u["as"] in ("cmake", "make"):
         rec.append({"as": u["as"], "arg": self.fill(u["text"].replace("{}", vt), {n: v}, f"{n} used as {u['as']}")})
       elif u["as"] == "template":
         rec.append({"as": "template", "file": u["file"], "marker": u["text"], "value": vt})
       elif u.get("file"):
         rec.append({"as": "script", "lang": u["lang"], "file": u["file"], "name": n, "value": vt,
-                    "args": self.fill(u["text"].replace("{}", vt), {n: v}, f"{n} used as a script")})
+                    "args": self.fill(u["text"].replace("{}", vt), own, f"{n} used as a script")} | ({"more": more} if more else {}))
       else:
-        rec.append({"as": "script", "lang": u["lang"], "text": u["text"], "name": n, "value": vt})
+        rec.append({"as": "script", "lang": u["lang"], "text": u["text"], "name": n, "value": vt} | ({"more": more} if more else {}))
     if not rec:
       return None, []
     return hashlib.sha1(json.dumps(rec, sort_keys=True).encode()).hexdigest()[:12], rec
@@ -1055,7 +1066,9 @@ def study_to_form(data: dict, d: Path) -> dict:
     "files": files,
     "profile": {"tool": (data.get("profile") or {}).get("tool", ""), "options": str((data.get("profile") or {}).get("options", "")),
                 "setup": "\n".join(as_lines((data.get("profile") or {}).get("setup"))), "runs": (data.get("profile") or {}).get("runs", "first")},
-    "uses": [{"value": str(u.get("value", "")), "as": u.get("as", "flag"), "text": str(u.get("text", "")),
+    "uses": [{"value": str(u["value"][0] if isinstance(u.get("value"), list) and u["value"] else u.get("value", "")),
+              "values": [str(x) for x in u["value"]] if isinstance(u.get("value"), list) else [str(u.get("value", ""))],
+              "as": u.get("as", "flag"), "text": str(u.get("text", "")),
               "file": str(u.get("file", "")), "lang": u.get("lang", "python" if str(u.get("file", "")).endswith(".py") else "shell"),
               "src": "repo" if u.get("as") == "script" and u.get("file") else "here"} for u in data.get("use", [])],
     "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "how": e.get("how", "regex"),
@@ -1227,6 +1240,9 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
         raise ValueError("a use without the value it uses")
       continue
     item = {"value": t("value", u), "as": t("as", u) or "flag"}
+    several = [str(x).strip() for x in (u.get("values") or []) if str(x).strip()]
+    if item["as"] == "script" and len(set(several)) > 1:  # (a script that sets several values)
+      item["value"] = list(dict.fromkeys(several))
     text = str(u.get("text") or "").replace("\r\n", "\n")
     if text.strip():
       item["text"] = text if item["as"] == "script" else text.strip()

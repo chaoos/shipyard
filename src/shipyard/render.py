@@ -90,25 +90,41 @@ def recipe_text(rec: list) -> str:
     elif x.get("file"):
       out.append(f"{x['file']} {x['args']}".strip())
     else:
-      out.append(f"{x['lang']} script ({x['name']}={x['value']})")
+      out.append(f"{x['lang']} script ({script_label(x)})")
   return "; ".join(out)
 
 
+def script_values(x: dict) -> dict:
+  """{name: value} a script of a recipe sets: its value, and the others it sets in one go (more)."""
+  return {x["name"]: x["value"], **x.get("more", {})}
+
+
+def script_label(x: dict) -> str:
+  return ", ".join(f"{k}={v}" for k, v in script_values(x).items())
+
+
 def prepare_body(rec: list) -> str:
-  """The shell of a recipe's changes to the source (in the checkout, after it is checked out)."""
-  q, out = shlex.quote, []
+  """The shell of a recipe's changes to the source (in the checkout, after it is checked out). A script gets its
+  values as VALUE (the first) and by their names."""
+  q, out, written = shlex.quote, [], set()
   for x in rec:
     if x["as"] == "template":
-      out.append(f"python3 - {q(x['file'])} {q(template_dest(x['file']))} {q(x['marker'])} {q(x['value'])} <<'SHIPYARD_EOF'\n"
+      dest = template_dest(x["file"])
+      src = dest if dest in written else x["file"]  # (more markers in a file already written: in what it has)
+      written.add(dest)
+      out.append(f"python3 - {q(src)} {q(dest)} {q(x['marker'])} {q(x['value'])} <<'SHIPYARD_EOF'\n"
                  f"{FILL_PY}SHIPYARD_EOF")
-    elif x["as"] == "script" and x.get("file"):  # (a script of the code: in the checkout)
+      continue
+    if x["as"] != "script":
+      continue
+    env = " ".join([f"VALUE={q(x['value'])}"] + [f"{k}={q(v)}" for k, v in script_values(x).items()])
+    if x.get("file"):  # (a script of the code: in the checkout)
       f = q(x["file"])
       out.append(f'[ -f {f} ] || {{ echo "[shipyard] {x["file"]}: not in the source (the study runs it)"; exit 1; }}\n'
-                 f'echo "[shipyard] {x["file"]} {x["args"]} ({x["name"]}={x["value"]})"\n'
-                 f"VALUE={q(x['value'])} {x['name']}={q(x['value'])} {'python3' if x['lang'] == 'python' else 'bash'} {f} {x['args']}")
-    elif x["as"] == "script":
-      env = f"VALUE={q(x['value'])} {x['name']}={q(x['value'])}"
-      out.append(f'echo "[shipyard] {x["lang"]} script of the study ({x["name"]}={x["value"]})"')
+                 f'echo "[shipyard] {x["file"]} {x["args"]} ({script_label(x)})"\n'
+                 f"{env} {'python3' if x['lang'] == 'python' else 'bash'} {f} {x['args']}")
+    else:
+      out.append(f'echo "[shipyard] {x["lang"]} script of the study ({script_label(x)})"')
       if x["lang"] == "python":
         out.append(f"{env} python3 - <<'SHIPYARD_EOF'\n{x['text'].rstrip()}\nSHIPYARD_EOF")
       else:

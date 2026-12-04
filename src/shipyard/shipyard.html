@@ -330,6 +330,12 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .srow.use select { width: auto; }
 .srow.use .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
 #sf-profcheck .good { color: var(--ok); } #sf-profcheck .bad { color: var(--err); }
+.mval { position: relative; display: inline-block; }
+.mval > summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 3px 24px 3px 8px; background: var(--panel); min-width: 120px; position: relative; }
+.mval > summary::after { content: '▾'; position: absolute; right: 8px; color: var(--muted); }
+.mval > summary::-webkit-details-marker { display: none; }
+.mval-list { position: absolute; z-index: 10; margin-top: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 220px; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+.mval-list label { display: block; padding: 2px 0; cursor: pointer; white-space: nowrap; }
 .callprev { margin-top: 4px; font-size: 12.5px; } .callprev pre { margin: 2px 0 0; padding: 4px 8px; }
 .srcchk { margin-top: 4px; font-size: 12.5px; } .srcchk .good { color: var(--ok); } .srcchk .bad { color: var(--err); }
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
@@ -2111,20 +2117,26 @@ const useDefault = (u) => (USE_KIND[u.as] || USE_KIND.flag)[3].replaceAll('{name
 const useText = u => {
   const k = USE_KIND[u.as] || USE_KIND.flag;
   if (u.as === 'branch') return `${u.value} → branch of the code${(u.text || '').trim() && u.text.trim() !== '{}' ? `: ${u.text.trim()}` : ''}`;
-  if (u.as === 'script') return `${u.value} → ${u.src === 'repo' ? `script of the code: ${u.file} ${(u.text || '').trim() || '{}'}` : `script on the source (${u.lang || 'shell'})`}`;
+  if (u.as === 'script') return `${useNames(u).join(', ')} → ${u.src === 'repo' ? `script of the code: ${u.file} ${(u.text || '').trim() || '{}'}` : `script on the source (${u.lang || 'shell'})`}`;
   return `${u.value} → ${k[2]}: ${(u.text || '').trim() || useDefault(u)}${u.file ? ` in ${u.file}` : ''}`;
 };
-function callPreviewHtml(u, f) {  // (how a script on the source is called, for the first values of its value)
-  const n = u.value || 'NAME', ax = ((f && f.axes) || []).find(a => a.name.trim() === n);
-  // (its values: as typed, else those the preview's runs have, e.g. what the scaling works out: nodes_grid)
-  const fromRuns = [...new Set(((runPrev && runPrev.runs) || []).filter(r => r.values && r.values[n] !== undefined && r.values[n] !== null).map(r => valText(r.values[n])))];
-  const all = ax ? axisValues(ax).map(x => x.trim()) : fromRuns, vals = all.slice(0, 4);
-  const fill = (t, v) => t.replaceAll('{}', v).replaceAll(`{${n}}`, v).replace(/\{(\w+)\[(\d+)\]\}/g, (m, k, i) => k === n ? (String(v).split('x')[+i] ?? '') : m);
+const useNames = u => u.as === 'script' && (u.values || []).filter(Boolean).length ? [...new Set(u.values.filter(Boolean))] : [u.value || ''];
+function callPreviewHtml(u, f) {  // (how a script on the source is called, for the first values of its value(s))
+  const names = useNames(u).map(n => n || 'NAME'), n = names[0];
+  const axisOf = m => ((f && f.axes) || []).find(a => a.name.trim() === m);
+  // (the combinations of its values the runs have: from the preview, e.g. what the scaling works out; else as typed)
+  const fromRuns = [...new Map(((runPrev && runPrev.runs) || []).filter(r => r.values && names.every(m => r.values[m] !== undefined && r.values[m] !== null))
+    .map(r => { const c = names.map(m => valText(r.values[m])); return [c.join('\u0000'), c]; })).values()];
+  const typed = names.length === 1 && axisOf(n) ? axisValues(axisOf(n)).map(x => [x.trim()]) : [];
+  const all = typed.length ? typed : fromRuns, combos = all.slice(0, 4);
+  const fill = (t, c) => names.reduce((t2, m, j) => t2.replaceAll(`{${m}}`, c[j]).replace(new RegExp(`\\{${m}\\[(\\d+)\\]\\}`, 'g'), (_, i) => String(c[j]).split('x')[+i] ?? ''), t.replaceAll('{}', c[0]));
   const exe = u.lang === 'python' ? 'python3' : 'bash';
-  const call = v => u.src === 'repo' ? `VALUE=${v} ${n}=${v} ${exe} ${(u.file || '').trim() || 'PATH'} ${fill((u.text || '').trim() || '{}', v)}`
-    : `VALUE=${v} ${n}=${v} ${u.lang === 'python' ? 'python3 - <<EOF   # the script above' : 'bash -c "the script above"'}`;
-  const lines = (vals.length ? vals : [`<${n}>`]).map(v => call(v));
-  return `<span class="meta">How it is called, in the source directory after the checkout (before configuring)${vals.length ? `, for ${vals.length < all.length ? `the first ${vals.length} of its ${all.length} values` : 'each value'} of <code>${esc(n)}</code>` : ` — <code>&lt;${esc(n)}&gt;</code> is its value: ${runPrevBusy ? 'working out its values…' : 'its values show once the form gives runs'}`}:</span><pre class="log" data-lang="sh">${esc(lines.join('\n'))}</pre>`;
+  const env = c => [`VALUE=${c[0]}`, ...names.map((m, j) => `${m}=${c[j]}`)].join(' ');
+  const call = c => u.src === 'repo' ? `${env(c)} ${exe} ${(u.file || '').trim() || 'PATH'} ${fill((u.text || '').trim() || '{}', c)}`
+    : `${env(c)} ${u.lang === 'python' ? 'python3 - <<EOF   # the script above' : 'bash -c "the script above"'}`;
+  const lines = (combos.length ? combos : [names.map(m => `<${m}>`)]).map(c => call(c));
+  const what = names.length > 1 ? `the values of <code>${names.map(esc).join('</code>, <code>')}</code> together` : `<code>${esc(n)}</code>`;
+  return `<span class="meta">How it is called, in the source directory after the checkout (before configuring)${combos.length ? `, for ${combos.length < all.length ? `the first ${combos.length} of ${all.length}` : 'each of'} ${what}` : ` — <code>&lt;NAME&gt;</code> is its value: ${runPrevBusy ? 'working out its values…' : 'its values show once the form gives runs'}`}:</span><pre class="log" data-lang="sh">${esc(lines.join('\n'))}</pre>`;
 }
 function srcCheckHtml(file) {  // (whether a script of the code is in its repository: from the preview)
   const hits = ((runPrev && runPrev.source_files) || []).filter(x => x.file === String(file || '').trim().replace(/^\.\//, ''));
@@ -2167,7 +2179,7 @@ function readStudyForm() {
   f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip')}));
   f.outputs = rows('outputs').map(r => ({name: val(r, 'name'), path: val(r, 'path'), about: val(r, 'about')}));
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || ''}));
-  f.uses = rows('uses').map(r => ({value: val(r, 'value'), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here'}));
+  f.uses = rows('uses').map(r => ({...(r.querySelector('[data-mv]') ? (vs => ({value: vs[0] || '', values: vs}))([...r.querySelectorAll('[data-mv]:checked')].map(x => x.value)) : {value: val(r, 'value'), values: [val(r, 'value')]}), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here'}));
   f.extract = rows('extract').map(r => {
     const how = val(r, 'how') || 'regex', d = val(r, 'detail');
     return {name: val(r, 'name'), file: val(r, 'file'), how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d : '', key: how === 'json' ? d : '', type: val(r, 'type'), match: val(r, 'match')};
@@ -2213,8 +2225,10 @@ function studyEditorHtml(isNew) {
   const useRow = (u, i) => {
     const k = USE_KIND[u.as] || USE_KIND.flag, opts = valueNames.includes(u.value) || !u.value ? valueNames : [u.value, ...valueNames];
     const grp = (when, label) => `<optgroup label="${label}">${USE_KINDS.filter(x => x[1] === when).map(x => `<option value="${x[0]}" ${x[0] === k[0] ? 'selected' : ''}>${x[2]}</option>`).join('')}</optgroup>`;
+    const sel = useNames(u).filter(Boolean);
+    const valueField = k[0] === 'script' ? `<details class="mval" data-mvals><summary class="mono" title="the values the script sets (one or several): the first is {} and $VALUE">${esc(sel.join(', ') || 'choose…')}</summary><div class="mval-list"><div class="meta">the values it sets in one go (the first: <code>{}</code>, <code>$VALUE</code>)</div>${valueNames.map(m => `<label><input type="checkbox" data-mv value="${esc(m)}" ${sel.includes(m) ? 'checked' : ''}> <code>${esc(m)}</code></label>`).join('')}</div></details>` : '';
     return `<div class="srow use" data-srow="uses"><div class="row">
-      <select data-r="value" title="the value">${opts.map(n => `<option value="${esc(n)}" ${n === u.value ? 'selected' : ''}>${esc(n)}${valueNames.includes(n) ? '' : ' (no such value)'}</option>`).join('') || '<option value="">(add a value first)</option>'}</select>
+      ${valueField || `<select data-r="value" title="the value">${opts.map(n => `<option value="${esc(n)}" ${n === u.value ? 'selected' : ''}>${esc(n)}${valueNames.includes(n) ? '' : ' (no such value)'}</option>`).join('') || '<option value="">(add a value first)</option>'}</select>`}
       <span class="meta">used as</span>
       <select data-r="as" title="how it gets into the runs">${grp('run', 'at run time: the same build for every value')}${grp('build', 'at compile time: a build per value')}</select>
       ${k[0] === 'file' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="input.txt" spellcheck="false" class="mono" list="sf-runfiles" style="width:150px" title="the run's file">` : ''}
@@ -2238,8 +2252,8 @@ function studyEditorHtml(isNew) {
     if (!refs.length) return '<div class="srcchk meta">no branches found in the code\'s local clone</div>';
     return `<div class="srcchk refs"><span class="meta">${esc(f.code)}'s branches and tags (add one to ${esc(n)}):</span> ${refs.slice(0, 40).map(r => `<a class="phchip${have.has(r) ? ' on' : ''}" data-sref="${esc(r)}" data-sval="${esc(n)}" title="${have.has(r) ? 'already a value' : 'add it to the values of ' + esc(n)}">${esc(r)}</a>`).join(' ')}${refs.length > 40 ? ` <span class="meta">… (${refs.length - 40} more: type them)</span>` : ''}</div>`;
   };
-  const usedBy = n => (f.uses || []).filter(u => u.value === n).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]);
-  const usesSummary = valueNames.filter(n => !n.endsWith('_grid')).map(n => `<code>${esc(n)}</code>: ${usedBy(n).join(' + ') || '<span class="meta">a placeholder only</span>'}`).join(' · ');
+  const usedBy = n => (f.uses || []).filter(u => useNames(u).includes(n)).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]);
+  const usesSummary = valueNames.filter(n => !n.endsWith('_grid') || usedBy(n).length).map(n => `<code>${esc(n)}</code>: ${usedBy(n).join(' + ') || '<span class="meta">a placeholder only</span>'}`).join(' · ');
   const EX_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression: the part in ( ) is the value'],
     csv: ['CSV column', 'time', 'the column: its name in the first line, or its number from 0 (comma, semicolon, tab or space separated)'],
     json: ['JSON key', 'timings.solve', 'the key, with dots for keys inside (a list item by its number: steps.0)']};
@@ -2385,7 +2399,7 @@ function phFlowHtml(key, f) {
   const flows = {
     where: [row('defines', chips(of('where')) + ' <span class="meta">(of the run and its build)</span>'), row('can use', '<span class="meta">no placeholders: it decides what the others have</span>')],
     varies: [row('defines', chips(of('varies')) + (values.length ? '' : ' <span class="meta">and a placeholder for each value you add</span>')),
-             row('can use', '<span class="meta">in the text of a use: <code>{}</code>, its value; a flag or a line of a file also any value of the run; a compile-time use only its own value</span>')],
+             row('can use', '<span class="meta">in the text of a use: <code>{}</code>, its value; a flag or a line of a file also any value of the run; a compile-time use only its own value (a script: the values it sets, chosen in its first field)</span>')],
     params: [row('defines', `<span class="meta">the code's build parameters, for its build commands and generated files (Configuration → code)</span>`), row('can use', chips(values) || '<span class="meta">the values of What varies</span>')],
     script: [row('defines', chips(of('script')) + ' <span class="meta">({nodes} and {ntasks} from its #SBATCH lines, unless a value has the name; {profile} from Profiling)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
     files: [row('defines', '<span class="meta">no placeholders: files in the run\'s directory</span>'), row('can use', '<span class="meta">every placeholder on the right (with <i>fill in placeholders</i>)</span>')],
@@ -2404,7 +2418,7 @@ function normForm(f) {
     launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
     scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
     axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: !!a.zip})), repeats: t(f.repeats || '1'),
-    uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), as: t(u.as) || 'flag',
+    uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), ...(u.as === 'script' && useNames(u).length > 1 ? {values: useNames(u)} : {}), as: t(u.as) || 'flag',
       text: u.as === 'script' && !repo ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(), file: ['file', 'template'].includes(u.as) || repo ? t(u.file).trim() : '',
       lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : ''}; }),
     params: Object.fromEntries(Object.entries(f.params || {}).filter(([, v]) => t(v) !== '').map(([k, v]) => [k, t(v)])),
@@ -2825,6 +2839,8 @@ $('#run-view').addEventListener('input', ev => {
   if (!ev.target.closest('#study-form')) return;
   if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
   const c = $('#sf-count'); if (c) c.innerHTML = pointCount(readStudyForm());
+  const mv = ev.target.closest('[data-mvals]');
+  if (mv) mv.querySelector('summary').textContent = [...mv.querySelectorAll('[data-mv]:checked')].map(x => x.value).join(', ') || 'choose…';
   const cps = document.querySelectorAll('[data-callprev]');
   if (cps.length) { const ff = readStudyForm(), us = ff.uses.filter(u => u.as === 'script'); cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); }); }
   updateFormTabs();
@@ -2865,6 +2881,9 @@ $('#run-view').addEventListener('change', ev => {
   }
   if (t.dataset.pt !== undefined) { t.checked ? runPoints.add(t.dataset.pt) : runPoints.delete(t.dataset.pt); renderRun(); }
   else if (t.id === 'run-repin') runRepin = t.checked;
+});
+document.addEventListener('click', ev => {  // (a dropdown of several values closes on a click outside it)
+  document.querySelectorAll('details[data-mvals][open]').forEach(d => { if (!d.contains(ev.target)) d.open = false; });
 });
 $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;

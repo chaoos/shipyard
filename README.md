@@ -201,7 +201,10 @@ examples:
        value in `$VALUE`): written in the form, or a script of the code itself, its path in the
        repository (`tools/set_size.py`) and its arguments, as on a command line, `{}` or `{NAME}` the
        value (`--size {} --verbose`: `--size 16 --verbose`; empty: the value alone). *How it is
-       called* under it shows the call for each value. Shipyard looks for the script at
+       called* under it shows the call for each value. A script can set several values in one go
+       (its first field is a multiple choice: `nodes_grid`, `size`, `local_size`): it gets each by
+       its name (`$size`), `$VALUE` and `{}` are the first, and its arguments can use all of them
+       (`--grid {} --size {size} --local {local_size}`). Shipyard looks for the script at
        the commit the study builds (a missing one keeps the runs from being submitted);
        a *branch, tag or commit of the code* (`BRANCH` = `main, feature-a, v1.2`, e.g. for a
        performance regression; *+ Compare branches* adds it, and the form lists the clone's branches
