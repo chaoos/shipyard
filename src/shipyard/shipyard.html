@@ -3738,7 +3738,19 @@ function previewHtml() {
     ${p.dropped && p.dropped.length ? `<div class="meta" style="color:var(--warn)">left out (shipyard sets them): ${p.dropped.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}
     ${(p.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${p.problems.slice(0, 5).map(esc).join('\n')}</div>` : ''}
     <div class="tabs">${tabs.map(([k, l]) => `<a class="${runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
-    ${runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
+    ${runPrevTab === 'script' && pvMachines(p).length > 1 ? pvMachinesHtml(p) : runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
+}
+// The job script on each machine of the study (several): the same point, each as it runs there.
+const pvMachines = p => (p.machines || []).filter(m => m.script || m.launch_error);
+function pvMachinesHtml(p) {
+  return pvMachines(p).map(m => {
+    const cur = m.target === p.pick.target, other = m.slug && (m.slug !== p.pick.slug || m.rep !== p.pick.rep);
+    const r = m.res || {};
+    return `<div class="pvm" style="margin:10px 0"><div class="row" style="gap:8px"><b class="mono">${esc(m.target)}</b>
+        <span class="meta">${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'}${m.script ? ` · {launcher} = <code>${esc(m.launch) || '(empty)'}</code> · ${r.nodes} node${r.nodes !== 1 ? 's' : ''}, ${r.ntasks} task${r.ntasks !== 1 ? 's' : ''}${other ? ` · ${esc(m.slug)}${m.rep > 1 ? ' repeat ' + m.rep : ''} (the point picked has no run here)` : ''}` : ''}</span>
+        <span style="margin-left:auto"></span>${cur ? '<span class="meta">picked: the other tabs show this one</span>' : m.script ? `<button class="small" data-spickm="${esc(`${m.target}\u0000${m.slug}\u0000${m.rep}`)}" title="Show its files, job array and test with Slurm in the other tabs">Pick</button>` : ''}</div>
+      ${m.script ? `${m.run_sbatch && m.run_sbatch.length ? `<div class="meta">sbatch: ${m.run_sbatch.map(o => `<code>${esc(o)}</code>`).join(' ')}</div>` : ''}<pre class="log" data-lang="sh" style="max-height:40vh">${esc(m.script)}</pre>` : `<div class="banner err">${esc(m.launch_error)}</div>`}</div>`;
+  }).join('');
 }
 // --- tab Patch: the study's edits of the code's files (git diffs of the source at the commit its builds use) -----
 // A patch's added lines, and the placeholders in them: {NAME}, {NAME[i]} of the study's values are filled in for each
@@ -4326,6 +4338,8 @@ $('#run-view').addEventListener('click', async ev => {
   if (ph) return insertPlaceholder(ph.dataset.ph);
   const ptab = t.closest('[data-sptab]');
   if (ptab) { runPrevTab = ptab.dataset.sptab; return updatePreviewParts(); }
+  const pm = t.closest('[data-spickm]');
+  if (pm) { const [target, slug, rep] = pm.dataset.spickm.split('\u0000'); runPrevPick = {target, slug, rep: +rep}; runTest = null; return loadPreview(); }
   if (t.closest('[data-stest]')) return testScript();
   if (t.closest('[data-stry]')) return tryExtract();
   if (t.closest('[data-sprof]')) return profCheck();

@@ -295,7 +295,9 @@ examples:
    reports (`*.nsys-rep`, `*.ncu-rep`) are copied back with the outputs.
 9. **Preview and test:** any run's job script and files with the values filled in, the job array
    shipyard submits, the node-hours, and *Test with Slurm*: `sbatch --test-only` on the machine
-   (whether Slurm accepts it and when it would start; nothing runs). *Changes to the source* (a
+   (whether Slurm accepts it and when it would start; nothing runs). With several machines, *job
+   script* shows it on each of them, for the same point: scheduler, `{launcher}`, sbatch options and
+   the script as it runs there (*Pick* one for its files, job array and test). *Changes to the source* (a
    patch, a marker or a script on the source; also *Preview the change* beside one) tries them for the run
    picked on a throwaway copy of the code at the commit its build uses (a shared clone, in a
    temporary directory: the code's clone is not changed), here, not on the machine, and without the

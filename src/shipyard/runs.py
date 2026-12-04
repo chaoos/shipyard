@@ -336,18 +336,24 @@ class Runs:
                         "edits": sum(1 for x in rd["study_recipe"] if x["as"] in ("patch", "template", "script"))}
       out["array_script"] = job_script(s, a)
       out["machines"] = self.machines_run(s)
-      for mr in out["machines"]:  # ({launcher} there: of the run picked, else the first there without a problem)
-        if mr["target"] == run["target"]:
-          mr["launch"] = rr["values"].get("launcher", "")
-          continue
+      for mr in out["machines"]:  # (the run there: {launcher}, its job script; the point picked, else the first there)
         there = [r for r in rr["all_runs"] if r["target"] == mr["target"] and not r["problem"] and r["instance"]]
-        o = next((r for r in there if r["point"]["slug"] == run["point"]["slug"] and r["rep"] == run["rep"]), there[0] if there else None)
-        if o:
-          try:
+        o = run if mr["target"] == run["target"] else next(
+          (r for r in there if r["point"]["slug"] == run["point"]["slug"] and r["rep"] == run["rep"]), there[0] if there else None)
+        if not o:
+          mr["launch_error"] = "no run there without a problem"
+          continue
+        try:
+          if o is run:
+            r2 = rr
+          else:
             m = self.machine(o["target"])
-            mr["launch"] = self.resolve_run(s, o, self.root(m, resolve=False) or m.root_expr, None)["values"].get("launcher", "")
-          except ValueError as e:
-            mr["launch_error"] = str(e)
+            r2 = self.resolve_run(s, o, self.root(m, resolve=False) or m.root_expr, None)
+        except ValueError as e:
+          mr["launch_error"] = str(e)
+          continue
+        mr.update({"launch": r2["values"].get("launcher", ""), "script": r2["script"], "run_sbatch": r2["sbatch"], "res": r2["res"],
+                   "slug": o["point"]["slug"], "rep": o["rep"]})
       out["node_hours"] = s.node_hours(rr["res"])
       shown = set()
       ph = []
