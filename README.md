@@ -383,7 +383,7 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   *Post-process* takes the values from the finished runs' copied-back files: text patterns (a
   regular expression, its first `( )` the value, or the one chosen: `group`, a number, a name or 0 for
   the whole match), CSV columns, JSON keys (in stdout, stderr or an output
-  file; the last, first or all if found several times), derived columns (`gflops = flops / elapsed
+  file; the last, first, the n-th (from 0: `match = 2`) or all if found several times), derived columns (`gflops = flops / elapsed
   / 1e9`: numbers, the values, `elapsed_s`, `node_hours`, `repeat`, + - * / // % **, `x[0]`, `abs`,
   `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`) and the
   repeats of each point combined (mean with its standard deviation, median, min or max:

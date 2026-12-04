@@ -1598,7 +1598,8 @@ fi
             rx = re.compile(e["regex"], re.M)
             g = regex_group(e, rx)
             ms = [m for m in itertools.islice(rx.finditer(shown["text"]), 500) if m.group(g) is not None]
-            used = {"first": {0}, "last": {len(ms) - 1}}.get(e.get("match", "last"), set(range(len(ms))))
+            mt = e.get("match", "last")
+            used = {mt} if isinstance(mt, int) else {"first": {0}, "last": {len(ms) - 1}}.get(mt, set(range(len(ms))))
             for i, m in enumerate(ms):
               shown["spans"].append({"name": e["name"], "s": m.start(), "e": m.end(), "used": i in used,
                                      "g": list(m.span(g)) if g else None})

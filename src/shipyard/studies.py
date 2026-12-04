@@ -1008,8 +1008,9 @@ def check_extract(rows, where: str) -> list[dict]:
       check_path(e["file"], f"{where}: {e['name']}: the file")
     if e.get("type", "float") not in ("float", "int", "str"):
       raise ValueError(f"{where}: {e['name']}: type = float, int or str")
-    if e.get("match", "last") not in ("first", "last", "all"):
-      raise ValueError(f"{where}: {e['name']}: match = first, last (default) or all")
+    m = e.get("match", "last")
+    if m not in ("first", "last", "all") and not (isinstance(m, int) and not isinstance(m, bool) and m >= 0):
+      raise ValueError(f"{where}: {e['name']}: match = first, last (default), all, or a number n (the n-th, from 0)")
   return rows
 
 
@@ -1335,7 +1336,14 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
     except ValueError:
       problems.append(f"{e['name']}: {found[-1]!r} is not a {e.get('type', 'float')}")
       continue
-    out[e["name"]] = {"first": vals[0], "last": vals[-1], "all": vals}[e.get("match", "last")]
+    m = e.get("match", "last")
+    if isinstance(m, int):  # (the n-th, from 0)
+      if m >= len(vals):
+        problems.append(f"{e['name']}: found {len(vals)} time{'s' if len(vals) != 1 else ''}, so there is no number {m} (from 0)")
+        continue
+      out[e["name"]] = vals[m]
+      continue
+    out[e["name"]] = {"first": vals[0], "last": vals[-1], "all": vals}[m]
   try:
     more = study.hook("extract", run_dir, dict(values))
     if more:
@@ -1566,7 +1574,10 @@ def extract_from_form(rows: list) -> list[dict]:
     if what and t("type", e) and t("type", e) != "float":
       item["type"] = t("type", e)
     if what and t("match", e) and t("match", e) != "last":
-      item["match"] = t("match", e)
+      m = t("match", e).strip()
+      if not (m in ("first", "all") or m.isdigit()):
+        raise ValueError(f"{item['name']}: which one: first, last, all, or a number (from 0), not {m!r}")
+      item["match"] = int(m) if m.isdigit() else m
     if what == "regex" and t("group", e):
       item["group"] = int(t("group", e)) if t("group", e).isdigit() else t("group", e)
     ex.append(item)
