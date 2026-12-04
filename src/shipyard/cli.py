@@ -675,7 +675,7 @@ def print_runs(runs, args, metrics=()):
 
 
 def cmd_study_submit(y: Yard, args):
-  mode = "missing" if args.missing else "failed" if args.failed else "both"
+  mode = "missing" if args.missing else "failed" if args.failed else "again" if args.again else "both"
   r = y.submit_study(args.study, mode, repin=args.repin, only=args.point or None)
   print(f"{r['runs']} runs to submit" + (f", {r['skipped']} with problems left out" if r["skipped"] else "")
         + (f"; builds: {', '.join(map(str, r['builds']))}" if r["builds"] else ""))
@@ -809,6 +809,8 @@ def add_study_parser(sub):
   g = q.add_mutually_exclusive_group()
   g.add_argument("--missing", action="store_true", help="Only runs never submitted.")
   g.add_argument("--failed", action="store_true", help="Only runs that failed (or timed out, were cancelled, lost).")
+  g.add_argument("--again", action="store_true", help="The finished runs again, completed ones too (with --point: of "
+                 "those points); what they copied back and their results are replaced.")
   q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
   q.add_argument("--point", action="append", help="Only this point (its name in status; several: repeat).")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")

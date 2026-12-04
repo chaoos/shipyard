@@ -197,7 +197,8 @@ class Handler(BaseHandler):
     self.send_path(p, "text/csv; charset=utf-8", name=f"{name}-{file}", attachment=True)
 
   def post_study_submit(self, arg, name):
-    self.send_json(self.hub.submit_study(name, arg.get("mode", "both"), bool(arg.get("repin")), arg.get("points") or None))
+    self.send_json(self.hub.submit_study(name, arg.get("mode", "both"), bool(arg.get("repin")), arg.get("points") or None,
+                                         arg.get("runs") or None))
 
   def post_study_build_runs(self, arg, name):
     self.send_json(self.hub.build_runs(name, bool(arg.get("repin")), arg.get("points") or None))

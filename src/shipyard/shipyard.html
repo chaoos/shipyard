@@ -2055,6 +2055,7 @@ function renderRunInner(v) {
   const underWay = d.runs.some(r => r.run && UNDER_WAY.includes(r.run.state) && (!runPoints.size || runPoints.has(r.slug)));
   const nNew = d.runs.filter(r => !r.run && !r.problem && (!runPoints.size || runPoints.has(r.slug))).length;
   const nFailed = d.runs.filter(r => r.run && RUN_FAILED.includes(r.run.state) && (!runPoints.size || runPoints.has(r.slug))).length;
+  const nDone = d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && (!runPoints.size || runPoints.has(r.slug))).length;
   const needed = new Set(d.runs.filter(r => r.instance && !r.problem && (!runPoints.size || runPoints.has(r.slug))).map(r => r.target + '\u0000' + r.instance));
   const toBuild = d.builds.filter(b => needed.has(b.target + '\u0000' + b.variant) && !['up to date', 'running', 'starting', 'queued'].includes(b.state) && b.state !== 'error').length;
   const building = d.builds.filter(b => (b.active || []).length).length;
@@ -2076,6 +2077,7 @@ function renderRunInner(v) {
         ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them` : building ? 'Builds are under way (tab Builds)' : 'Everything the runs need is built', !toBuild)}
         ${btn('missing', 'Run' + (nNew ? ` ${nNew}` : ''), 'Submit the runs never submitted' + sel + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !nNew, true)}
         ${btn('failed', 'Rerun failed' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
+        ${btn('again', 'Run again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished runs' + (sel || ' (all: tick points to choose)') + ', completed ones too: each new run replaces its data (the files copied back, its values in the results). One run: its details (click it)', !nDone)}
         ${d.commit === 'pin' ? `<label class="meta" title="Pin the commit of the clone as it is now (new parameter builds)"><input type="checkbox" id="run-repin" ${runRepin ? 'checked' : ''}> re-pin</label>` : ''}
         ${btn('cancel', 'Cancel', 'Cancel the runs under way' + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
         ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
@@ -3553,7 +3555,7 @@ function runLogHtml(d) {
   const x = r.run, L = runLog || {};
   return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${d.repeats > 1 ? ' · rep ' + r.rep : ''}</b>${badge(x.state)}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error ? ' · ' + esc(x.error) : ''}</span>
-      <span style="margin-left:auto"><button class="small" data-run="closelog">✕</button></span></div>
+      <span style="margin-left:auto" class="row">${x.state === 'completed' || RUN_FAILED.includes(x.state) ? `<button class="small" data-run="again1" title="Submit this run again: the new run replaces its data (the files copied back, its values in the results)">Run again</button>` : ''}<button class="small" data-run="closelog">✕</button></span></div>
     <div class="meta mono">${esc(x.run_dir || '')} · ${esc(r.instance || '')}</div>
     ${L.error ? `<div class="banner err">${esc(L.error)}</div>` : runLog ? `<div class="tabs"><a class="on">stdout</a></div><pre class="log" style="max-height:40vh">${esc(L.stdout || '(empty)')}</pre>
       ${L.stderr ? `<div class="tabs"><a class="on">stderr</a></div><pre class="log" style="max-height:30vh">${esc(L.stderr)}</pre>` : ''}` : '<p class="meta pulse">loading…</p>'}</div>`;
@@ -3749,14 +3751,17 @@ $('#run-view').addEventListener('click', async ev => {
   if (act === 'closelog') { runPick = null; runLog = null; return renderRun(); }
   if (act === 'clearpts') { runPoints.clear(); return renderRun(); }
   if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''} of ${runSel}?`)) return;
+  const one = act === 'again1' && runData && (runData.runs.find(x => x.run && x.run.id === runPick) || null);
+  if (act === 'again' && !confirm(`Run again the ${b.textContent.replace(/\D/g, '')} finished runs${points.length ? ' of the chosen points' : ` of ${runSel} (every point)`}? Each new run replaces the data of the old one: the files copied back and its values in the results (results.csv, summary.csv) are gone until it is done.`)) return;
+  if (act === 'again1' && (!one || !confirm(`Run ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`))) return;
   runBusy.add(act); renderRun();
   try {
     if (act === 'build') {
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/build`, {repin: runRepin, points});
       toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
       runRepin = false; runTab = 'builds';
-    } else if (act === 'missing' || act === 'failed') {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: act, repin: runRepin, points});
+    } else if (act === 'missing' || act === 'failed' || act === 'again' || act === 'again1') {
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, act === 'again1' ? {mode: 'again', runs: [{target: one.target, slug: one.slug, rep: one.rep}]} : {mode: act, repin: runRepin, points});
       toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
       runRepin = false;
     } else if (act === 'cancel') {

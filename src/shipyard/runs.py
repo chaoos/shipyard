@@ -995,10 +995,15 @@ rm -rf "$d"
     self.wake.set()
     return {"builds": ids, "total": len(want), "problems": problems}
 
-  def submit_study(self, name, mode="both", repin=False, only=None) -> dict:
-    """Submit the runs that were never submitted (missing), those that failed (failed), or both. Their builds are
-    requested (the parameter builds, with the codes they need) and each group goes in once its build is done.
-    only: [slugs] (default: all points)."""
+  def submit_study(self, name, mode="both", repin=False, only=None, runs_=None) -> dict:
+    """Submit the runs that were never submitted (missing), those that failed (failed), or both; again: the
+    finished ones (completed too), whose data the new run replaces (what was copied back, their row in the
+    results: gone until it is done). Their builds are requested (the parameter builds, with the codes they need)
+    and each group goes in once its build is done. only: [slugs] (default: all points); runs_: [{target, slug,
+    rep}] (only these)."""
+    if mode not in ("both", "missing", "failed", "again"):
+      raise ValueError(f"mode {mode!r}: both, missing, failed or again")
+    pick = {(str(x.get("target")), str(x.get("slug")), int(x.get("rep") or 1)) for x in runs_ or []}
     s = self.study(name)
     with self.lock:
       self.pin_study(s, repin)
@@ -1008,14 +1013,21 @@ rm -rf "$d"
       for run in runs:
         if only and run["point"]["slug"] not in only:
           continue
+        if pick and (run["target"], run["point"]["slug"], run["rep"]) not in pick:
+          continue
         row = rows.get((run["target"], run["point"]["key"], run["rep"]))
         state = row["state"] if row else None
         if run["problem"]:
           skipped += 1
           continue
-        if (mode in ("both", "missing") and state is None) or (mode in ("both", "failed") and state in FAILED):
+        if (mode in ("both", "missing") and state is None) or (mode in ("both", "failed") and state in FAILED) \
+           or (mode == "again" and state in FINAL):
           chosen.append(run)
       now = time.time()
+      for run in chosen:  # (what a run before it copied back: away, the new one replaces it)
+        old = s.dir / "runs" / run_dir_name(run["target"]) / run["point"]["slug"] / f"r{run['rep']}"
+        if old.is_dir():
+          shutil.rmtree(old, ignore_errors=True)
       for run in chosen:
         p = run["point"]
         self.x("INSERT INTO runs (study, target, pkey, rep, slug, point, variant, state, attempt, queued) "
@@ -1032,6 +1044,11 @@ rm -rf "$d"
         if c["state"] not in ("up to date", "running", "starting", "queued"):
           requested.append(key)
       ids = self.request(requested) if requested else []
+    if chosen and mode in ("again", "both", "failed"):  # (their old values: out of the results until they are done)
+      try:
+        self.write_results(s)
+      except Exception as e:
+        log.warning(f"study {name}: results not rewritten: {e}")
     self.wake.set()
     return {"runs": len(chosen), "skipped": skipped, "builds": ids, "problems": problems}
 
@@ -1169,7 +1186,7 @@ rm -rf "$d"
     for i, (row, rr) in enumerate(items):
       w.append(f"cat > \"$d/tasks/{i}.sh\" <<'{EOF}'\n{task_file(rr)}{EOF}")
       rd = q(rr["run_dir"])
-      w.append(f"mkdir -p {rd}; rm -f {rd}/shipyard.exit {rd}/shipyard.started {rd}/shipyard.cancel")
+      w.append(f"rm -rf {rd}; mkdir -p {rd}")  # (anew: nothing of a run before it is taken for this one's)
       for name, text in rr["files"].items():
         w.append(f"mkdir -p \"$(dirname {rd}/{q(name)})\"; cat > {rd}/{q(name)} <<'{EOF}'\n{text}{'' if text.endswith(chr(10)) else chr(10)}{EOF}")
     if launcher == "slurm":
