@@ -2271,14 +2271,16 @@ function studyEditorHtml(isNew) {
   const usesSummary = valueNames.filter(n => !n.endsWith('_grid') || usedBy(n).length).map(n => `<code>${esc(n)}</code>: ${usedBy(n).join(' + ') || '<span class="meta">a placeholder only</span>'}`).join(' · ');
   const EX_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression: the part in ( ) is the value'],
     csv: ['CSV column', 'time', 'the column: its name in the first line, or its number from 0 (comma, semicolon, tab or space separated)'],
-    json: ['JSON key', 'timings.solve', 'the key, with dots for keys inside (a list item by its number: steps.0)']};
+    json: ['JSON key', 'timings.solve', 'the key, with dots for keys inside (a list item by its number: steps.0)'],
+    file: ['the whole file', '', 'kept as it is, in the results folder; the column has its path there']};
   const exRow = (e, i) => {
-    const how = EX_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
+    const how = EX_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key, whole = how === 'file';
     return `<div class="srow extract" data-srow="extract"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of the results table">
     ${outFileSelect(e.file, 'data-r="file"', 'the file of the run it is in: stdout (what it prints), stderr, or an output file (step Output files)')}
     <select data-r="how" title="how to read it">${Object.entries(EX_HOW).map(([x, [l]]) => `<option value="${x}" ${x === how ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(EX_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(EX_HOW[how][2])}">
-    <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([x, l]) => `<option value="${x}" ${x === (e.type || 'float') ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    ${whole ? `<span class="meta" title="${esc(EX_HOW.file[2])}">kept whole → <code>${esc(f.results || 'results')}/files/…</code></span><span></span>`
+      : `<input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(EX_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(EX_HOW[how][2])}">
+    <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([x, l]) => `<option value="${x}" ${x === (e.type || 'float') ? 'selected' : ''}>${l}</option>`).join('')}</select>`}
     <select data-r="match" title="which one, if it is found several times (several lines, rows or files)">${[['last', 'last'], ['first', 'first'], ['all', 'all (a list)']].map(([x, l]) => `<option value="${x}" ${x === (e.match || 'last') ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <button class="small" data-srm="extract" data-i="${i}">Remove</button></div>`;
   };
@@ -2359,6 +2361,7 @@ function studyEditorHtml(isNew) {
     ['results', 'Data', 'Data from each run', `The runs produce data: tell shipyard where it is and how to read it. Each value you name here becomes a column of the results table, one row per run (with the run's values, its build, nodes and time).
       <ul><li><b>in the file:</b> <code>stdout</code> (what the run prints, the default), <code>stderr</code>, or one of the <a data-sftab="outputs">output files</a> (add the files the run writes there)</li>
       <li><b>how:</b> a <i>text pattern</i> (it prints <code>Elapsed: 12.3 s</code> → <code>Elapsed: ([0-9.]+) s</code>: the part in ( ) is the value), a <i>CSV column</i> (<code>time</code>, or its number), a <i>JSON key</i> (<code>timings.solve</code>)</li>
+      <li><b>the whole file</b> (e.g. <code>stdout</code>): kept as it is in the results folder, for values you only think of later; its column has its path there (<code>files/MACHINE/POINT/rN/stdout</code>)</li>
       <li>found several times (lines, rows, files): the last, the first, or all of them as a list</li></ul>
       Then <b>Try it</b> on what a run printed.`,
       `${(f.extract || []).length ? `<div class="srow extract head meta"><span>name</span><span>in the file</span><span>how</span><span>pattern, column or key</span><span>type</span><span>if several</span><span></span></div>` : ''}
@@ -2371,7 +2374,7 @@ function studyEditorHtml(isNew) {
         ${runTry.src ? '' : `<textarea id="sf-trytext" class="mono" rows="5" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runTry.text)}</textarea>`}
         <div id="sf-tryout">${tryHtml()}</div></div>
       <div class="fields">
-        ${sfld('results file', 'results', f.results, {mono: true, ph: 'results.csv', hint: "the table, in the study's directory"})}
+        ${sfld('results folder', 'results', f.results, {mono: true, ph: 'results', hint: "in the study's directory: <code>results.csv</code> (the table) and <code>files/</code> (the files kept whole). Changing the values taken takes them anew from the finished runs' files"})}
       </div>`, `<button class="small" data-sadd="extract">+ Value</button>`],
     ['summary', 'Summary', 'Summary', isNew ? 'The study as it will be created, and what is still missing.' : 'The study as it will be saved, and what you changed since it was last saved.',
       `<div id="sf-summary">${summaryHtml(f)}</div>`]];
@@ -2498,7 +2501,7 @@ const LABELS = {name: 'name', description: 'description', code: 'code', variants
   scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
-const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match || 'last') !== 'last' ? ` (${e.match})` : ''}`;
+const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match || 'last') !== 'last' ? ` (${e.match})` : ''}`;
 const axisText = a => `${a.name} = ${splitVals(a.values).join(', ')}${a.zip ? ' (paired)' : ''}`;
 function changeHtml([k, a, b]) {
   const qq = v => v === '' ? '<span class="meta">(empty)</span>' : `<code>${esc(v)}</code>`;
@@ -2670,7 +2673,7 @@ function summaryHtml(f = readStudyForm()) {
     ${n.profile.tool ? row('profiling', 'script', `<code>${esc(profText(n.profile))}</code>${runProf.out && runProf.out.results ? ' · ' + runProf.out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(r.target)}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
     ${row('input files', 'files', n.files.length ? n.files.map(x => `<code>${esc(x.name)}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
     ${row('output files', 'outputs', `<code>stdout</code> <code>stderr</code> ${n.outputs.map(o => `<code>${esc(o.name === o.path ? o.path : o.name + ': ' + o.path)}</code>`).join(' ')} <span class="meta">(copied back)</span>`)}
-    ${row('data', 'results', `${n.extract.length ? n.extract.map(e => `<code>${esc(exText(e))}</code>`).join('<br>') : '<span class="meta">no values taken</span>'}<br>→ <code>${esc(n.results || 'results.csv')}</code>`)}
+    ${row('data', 'results', `${n.extract.length ? n.extract.map(e => `<code>${esc(exText(e))}</code>`).join('<br>') : '<span class="meta">no values taken</span>'}<br>→ <code>${esc(n.results || 'results')}/results.csv</code>${n.extract.some(e => e.how === 'file') ? ` and <code>${esc(n.results || 'results')}/files/</code>` : ''}`)}
     ${n.launcher || n.array_limit || n.hooks ? row('advanced', 'where', [n.launcher && `launcher ${esc(n.launcher)}`, n.array_limit && `at most ${esc(n.array_limit)} at a time`, n.hooks && 'hooks'].filter(Boolean).join(' · ')) : ''}
   </table>`;
   const ch = formChanges(f);
@@ -2957,7 +2960,7 @@ function resultsTable(d) {
   return `<table class="runs"><tr><th>target</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}</th>`).join('')}</tr>
     ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td>${r.rep}</td>
       <td class="num">${fmtSecs(r.run.elapsed)}</td><td class="num">${fmtH(r.run.node_hours)}</td>${metrics.map(m => `<td class="num mono">${esc(r.run.metrics[m] ?? '')}</td>`).join('')}</tr>`).join('')}</table>
-    <p class="meta" style="padding:6px 8px">The results table is ${esc(d.results)} (rewritten as runs finish).</p>`;
+    <p class="meta" style="padding:6px 8px">The results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }
 function runLogHtml(d) {
   const r = d.runs.find(x => x.run && x.run.id === runPick);

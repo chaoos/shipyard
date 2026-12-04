@@ -210,6 +210,11 @@ class Runs:
       tmp.write_text(t)
       tmp.replace(p)
     self.changed()
+    if name:  # (the values taken may have changed: anew from the runs' files)
+      try:
+        self.write_results(self.study(dr["new"]), again=True)
+      except Exception as e:
+        log.warning(f"study {dr['new']}: results not rewritten: {e}")
     return {"name": dr["new"], "path": str(target)}
 
   def preview_run(self, s: Study, pick: dict | None) -> tuple:
@@ -671,7 +676,7 @@ rm -rf "$d"
     groups = {(r["target"], r["instance"], json.dumps(r["res"], sort_keys=True)) for r in out_runs if r["instance"] and not r["problem"]}
     return {"name": s.name, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
-            "axes": {**s.lead_axes(), **s.axes, **s.zip}, "results": str(s.results), "launcher": s.launcher,
+            "axes": {**s.lead_axes(), **s.axes, **s.zip}, "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "definition": s.path.read_text(),
             "metrics": [e["name"] for e in s.extract], "counts": self.counts(out_runs)}
@@ -1124,12 +1129,26 @@ fi
         tf.extractall(local, filter="data")
     return local
 
-  def write_results(self, s: Study) -> bool:
+  def write_results(self, s: Study, again=False) -> bool:
+    """The results folder: results.csv (a row per finished run) and files/TARGET/POINT/rN/… (the files kept whole;
+    their column has the path in the folder). again: the values are taken anew from the runs' copied-back files
+    (after the values taken changed)."""
     rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep",
                   (s.name, *FINAL))
+    whole = [e["name"] for e in s.extract if e.get("how") == "file"]
+    keep = set()
     builds = {}
     out = []
     for r in rows:
+      local = self.local_run_dir(s, r)
+      metrics = json.loads(r["metrics"] or "{}")
+      if again and local.is_dir():
+        metrics, problems = extract_metrics(s, local, json.loads(r["point"] or "{}"))
+        if json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]"):
+          self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))
+      for name in whole:
+        if name in metrics:
+          metrics[name] = self.keep_files(s, local, f"files/{run_dir_name(r['target'])}/{r['slug']}/r{r['rep']}", metrics[name], keep)
       b = builds.get(r["build"])
       if r["build"] and b is None:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
@@ -1139,8 +1158,38 @@ fi
                   "build": r["build"], "commit": b.get("sha"), "params": " ".join(f"{k}={v}" for k, v in (ps or {}).items()),
                   "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
                   "job": r["job"], "nnodes": r["nnodes"], "elapsed": r["elapsed"], "node_hours": r["node_hours"],
-                  "metrics": json.loads(r["metrics"] or "{}")})
+                  "metrics": metrics})
+    files = s.results_dir / "files"
+    if files.is_dir():  # (what is no longer kept: away)
+      for p in sorted(files.rglob("*"), key=lambda p: -len(p.parts)):
+        if p.is_file() and p not in keep:
+          p.unlink()
+        elif p.is_dir() and not any(p.iterdir()):
+          p.rmdir()
     return write_if_changed(s.results, results_csv(s, out))
+
+  def keep_files(self, s: Study, local: Path, under: str, rels, keep: set):
+    """A run's files kept whole (rels: a path in its copied-back directory, or a list) into the results folder, under
+    under/ (a hard link where it can, else a copy; one already there and the same: left): their paths there."""
+    def one(rel):
+      src, dest = local / rel, s.results_dir / under / rel
+      keep.add(dest)
+      try:
+        if dest.exists() and (os.path.samefile(src, dest) or (dest.stat().st_size, int(dest.stat().st_mtime))
+                                                               == (src.stat().st_size, int(src.stat().st_mtime))):
+          return f"{under}/{rel}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(f".{dest.name}.tmp")
+        tmp.unlink(missing_ok=True)
+        try:
+          os.link(src, tmp)
+        except OSError:
+          shutil.copy2(src, tmp)
+        tmp.replace(dest)
+      except OSError as e:
+        log.warning(f"study {s.name}: {src} not kept in the results: {e}")
+      return f"{under}/{rel}"
+    return [one(x) for x in rels] if isinstance(rels, list) else one(rels)
 
   # actions
   def cancel_study(self, name, slugs=None) -> int:

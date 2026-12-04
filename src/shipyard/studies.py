@@ -28,7 +28,7 @@ STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "re
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match"}
-EXTRACT_HOW = ("regex", "csv", "json")
+EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
 # How a value gets into the runs ([[use]]): at run time (the same build for every value), or at compile time (a build
 # per value: the study's recipe, see params.py). {} in a text is the value.
 RUNTIME_USES = ("flag", "file", "env")
@@ -265,7 +265,11 @@ class Study:
     self.collect = d.get("collect", [])
     if not isinstance(self.collect, list) or not all(isinstance(x, str) for x in self.collect):
       raise ValueError(f"{self.name}: collect = [patterns of files in a run's directory to copy back]")
-    self.results = self.dir / str(d.get("results", "results.csv"))
+    res = str(d.get("results") or "results").strip().rstrip("/").removesuffix(".csv") or "results"  # (x.csv: a study
+    if res.startswith(("/", "~")) or ".." in Path(res).parts or res in ("runs", "jobs"):  # of before: its folder x)
+      raise ValueError(f"{self.name}: results = a folder in the study's directory (default results), not {res!r}")
+    self.results_dir = self.dir / res  # the results: results.csv (the table) and files/ (the files kept whole)
+    self.results = self.results_dir / "results.csv"
     self.array_limit = int(d.get("array_limit", 0) or 0)
     for k in ("axes", "zip", "scaling", "params", "resources", "run", "inputs", "about"):
       if not isinstance(d.get(k, {}), dict):
@@ -824,8 +828,10 @@ def check_extract(rows, where: str) -> list[dict]:
     if bad or not e.get("name"):
       raise ValueError(f"{where}: each value taken needs a name (and file, how, regex/column/key, type, match): {e}")
     if how not in EXTRACT_HOW:
-      raise ValueError(f"{where}: {e['name']}: how = regex, csv (a column) or json (a key)")
-    if how == "regex":
+      raise ValueError(f"{where}: {e['name']}: how = regex, csv (a column), json (a key) or file (the whole file)")
+    if how == "file":
+      pass
+    elif how == "regex":
       if not e.get("regex"):
         raise ValueError(f"{where}: {e['name']}: the pattern (a regular expression; its ( ) is the value)")
       try:
@@ -893,6 +899,10 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
     files = sorted(f for f in run_dir.rglob("*") if f.is_file() and fnmatch.fnmatch(str(f.relative_to(run_dir)), pat))
     if not files:
       problems.append(f"{e['name']}: no file {pat}")
+      continue
+    if how == "file":  # (kept whole: its path in the run's directory; the results folder gets a copy)
+      rels = [str(x.relative_to(run_dir)) for x in files]
+      out[e["name"]] = {"first": rels[0], "last": rels[-1], "all": rels}[e.get("match", "last")]
       continue
     found, why = [], None
     for f in files:
@@ -1056,7 +1066,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "name": str(data.get("name", "")), "description": str(data.get("description", "")), "code": data.get("code", ""),
     "variants": variants if isinstance(variants, list) else [variants], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)), "launcher": data.get("launcher", ""),
-    "outputs": outputs, "results": str(data.get("results", "")),
+    "outputs": outputs, "results": str(data.get("results", "")).strip().removesuffix(".csv"),
     "array_limit": str(data.get("array_limit", "") or ""),
     "scaling": {"kind": sc.get("kind", ""), "over": sc.get("over", "nodes"), "counts": list_text(sc.get("counts", [])),
                 "size": list_text(sc.get("size", []))},
@@ -1106,18 +1116,19 @@ def extract_from_form(rows: list) -> list[dict]:
     if not isinstance(e, dict):
       continue
     how = t("how", e) or "regex"
-    what = {"regex": "regex", "csv": "column", "json": "key"}.get(how, "regex")
-    if not t("name", e) and not t(what, e):
+    what = {"regex": "regex", "csv": "column", "json": "key", "file": None}.get(how, "regex")
+    if not t("name", e) and (what is None or not t(what, e)):
       continue
-    if not t("name", e) or not t(what, e):
-      raise ValueError("each value taken needs a name and " + {"regex": "a pattern", "column": "a column", "key": "a key"}[what])
+    if not t("name", e) or (what and not t(what, e)):
+      raise ValueError("each value taken needs a name" + (" and " + {"regex": "a pattern", "column": "a column", "key": "a key"}[what] if what else ""))
     item = {"name": t("name", e)}
     if t("file", e) and t("file", e) != "stdout":
       item["file"] = t("file", e)
     if how != "regex":
       item["how"] = how
-    item[what] = str(e.get("regex")) if what == "regex" else t(what, e)
-    if t("type", e) and t("type", e) != "float":
+    if what:
+      item[what] = str(e.get("regex")) if what == "regex" else t(what, e)
+    if what and t("type", e) and t("type", e) != "float":
       item["type"] = t("type", e)
     if t("match", e) and t("match", e) != "last":
       item["match"] = t("match", e)

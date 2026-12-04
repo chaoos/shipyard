@@ -259,7 +259,9 @@ examples:
    results table. Where: `stdout` (the default), `stderr`, or one of the output files. How: a
    *text pattern* (a regular expression whose `( )` is the value: `Elapsed: ([0-9.]+) s`), a *CSV
    column* (its name in the header, or its number), a *JSON key* (`timings.solve`, list items by
-   number). Found several times: the last, the first, or all. *Try it* on a finished run's files or
+   number), or *the whole file* (kept as it is, for values you only think of later: its column has
+   its path in the results folder, `files/MACHINE/POINT/rN/stdout`). Found several times: the last,
+   the first, or all. *Try it* on a finished run's files or
    on pasted output; the results file.
 9. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
@@ -297,9 +299,12 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   `serve` does it, else `shipyard study submit -d` keeps a process at it until all runs are final.
   `shipyard study cancel` (scancel), `study log [-f]` (stdout and stderr).
 - **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the
-  output files), the values are extracted there, and `results.csv` (or the file chosen) gets a row
-  per finished run: target, point values, repeat, state, build, commit, parameters, environment
-  fingerprint, job, nodes, elapsed, node-hours and metrics (rewritten only when it changes).
+  output files), the values are extracted there, and the results folder (`<study>/results/`, or the
+  folder chosen) gets them: `results.csv` has a row per finished run: target, point values, repeat,
+  state, build, commit, parameters, environment fingerprint, job, nodes, elapsed, node-hours and
+  metrics (rewritten only when it changes); `files/MACHINE/POINT/rN/…` has the files kept whole
+  (hard links to the copied-back ones where it can). When the values taken change (saving the
+  study, `shipyard study results`), they are taken anew from the finished runs' copied-back files.
 - **The page** (*Runs*): the studies, a study's plan (node-hours, builds, problems), its runs as
   points × targets with their state and metrics, their output, the results table and its settings;
   *Submit*, *Rerun failed*, *Cancel*, for all points or the chosen ones; *Delete* removes a study with

@@ -744,7 +744,7 @@ def cmd_study_status(y: Yard, args):
 
 def cmd_study_results(y: Yard, args):
   s = y.study(args.study)
-  changed = y.write_results(s)
+  changed = y.write_results(s, again=True)
   print(f"{s.results} ({'written' if changed else 'unchanged'})")
   if s.results.exists():
     sys.stdout.write(s.results.read_text())
