@@ -158,8 +158,9 @@ class Render:
   """Yard: rendering a build."""
 
   # rendering a build
-  def render(self, code, machine, variant, root=None, build_id=None) -> dict:
-    """env.sh, build.sh, wrapper, paths and needs of a build, resolved (root: on the machine)."""
+  def render(self, code, machine, variant, root=None, build_id=None, targets=None) -> dict:
+    """env.sh, build.sh, wrapper, paths and needs of a build, resolved (root: on the machine). targets: a Build of
+    only these (the code's build_target command; a study's build_target in its recipe does the same)."""
     cfg = self.config()
     cfg.check_cell(code, machine, variant)
     mc = cfg.targets[machine]
@@ -217,7 +218,7 @@ class Render:
       lists.update({k: elements_of(v) for k, v in layer.get("vars", {}).items()})
     values["build_type"] = build_type or ""
     values["cmake_build_type"] = f"-DCMAKE_BUILD_TYPE={shlex.quote(build_type)}" if build_type else ""
-    targets = next((x["targets"] for x in rec if x["as"] == "build_target"), None)  # (a study builds only these)
+    targets = next((x["targets"] for x in rec if x["as"] == "build_target"), None) or targets  # (a study builds only these)
     values["build_target"] = " ".join(targets or [])
     for k in raw:
       if k in values or k in pvals:
@@ -246,9 +247,10 @@ class Render:
         test_on_build = layer.get("test_on_build", test_on_build)
     if not build:
       raise ValueError(f"{where}: no build command (codes.{code}.build)")
+    commands = [str(build_t or build)]  # (raw: where the targets are found, project_targets)
     if targets:  # (a study's build of some targets: build_target, and install_target if there is one)
       if not build_t:
-        raise ValueError(f"{where}: the study builds only {' '.join(targets)}, but {code} has no command for that "
+        raise ValueError(f"{where}: {'the study builds' if rid else 'to build'} only {' '.join(targets)}, {code} needs a command for that "
                          f"(codes.{code}.build_target, with {{build_target}}: e.g. make -j {{jobs}} {{build_target}})")
       build = build_t
       if install_t is not None:
@@ -312,6 +314,7 @@ class Render:
     return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
             "layers": cfg.layer_names(code, machine, variant),
+            "build_target": bool(build_t), "targets": targets or None, "commands": commands,
             "build_type_detected": detect_build_type(configure_body, build_body),
             # build_type is set but no command uses it ({build_type}, {cmake_build_type}, or the same value literally)
             "build_type_unused": bool(build_type) and not uses_build_type

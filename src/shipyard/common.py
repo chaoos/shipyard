@@ -94,5 +94,6 @@ COLUMNS = [("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none
            ("builds", "sections", "TEXT"),
            ("builds", "tests_of", "INTEGER"), ("builds", "run_tests", "INTEGER"),  # (run_tests: a build that tests too)
            ("builds", "tests", "TEXT"),  # JSON: the result of its test step (parse_tests)
-           ("builds", "install_sh", "TEXT"), ("builds", "test_sh", "TEXT")]
+           ("builds", "install_sh", "TEXT"), ("builds", "test_sh", "TEXT"),
+           ("builds", "target", "TEXT")]  # a Build of some targets only (build_target): them, separated by spaces
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last

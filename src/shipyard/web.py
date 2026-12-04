@@ -5,6 +5,7 @@ import json
 
 from .clones import clone_refs
 from .hub import BaseHandler, NotFound
+from .logs import project_targets
 from .common import HTML_FILE, ICONS
 from .status import brief
 
@@ -48,7 +49,13 @@ class Handler(BaseHandler):
     try:
       r = self.hub.render(*key)
       preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "install_sh", "test_sh", "test_wrapper",
-                                          "wrapper", "needs", "recipe", "requires_env")}, None
+                                          "wrapper", "needs", "recipe", "requires_env", "build_target")}, None
+      code = self.hub.config().codes[key[0]]
+      try:
+        found = project_targets(code["path"], r["commands"])
+      except Exception as e:
+        found = {"make": [], "cmake": [], "files": [], "error": str(e)}
+      preview["targets"] = {"configured": code.get("build_targets", []), **found}
     except ValueError as e:
       preview, error = None, str(e)
     try:
@@ -71,7 +78,7 @@ class Handler(BaseHandler):
 
   def post_stage(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
-    self.send_json({"ids": self.hub.request_stage(specs, arg.get("stage"))})
+    self.send_json({"ids": self.hub.request_stage(specs, arg.get("stage"), arg.get("target") or None)})
 
   def post_test(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]

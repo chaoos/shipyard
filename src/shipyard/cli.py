@@ -295,7 +295,7 @@ def cmd_stage(y: Yard, args):
              ).strip().lower() not in ("y", "yes"):
       print("Nothing removed.")
       return 0
-  return run_jobs(y, args, y.request_stage(specs, stage))
+  return run_jobs(y, args, y.request_stage(specs, stage, " ".join(getattr(args, "target", None) or []) or None))
 
 
 def run_jobs(y: Yard, args, ids):
@@ -886,6 +886,9 @@ def main() -> int:
     p = sub.add_parser(name, help=what)
     p.add_argument("spec", nargs="+")
     p.add_argument("-d", "--detach", action="store_true", help="Start the jobs and return (follow them with log -f).")
+    if name == "build":
+      p.add_argument("-t", "--target", action="append", help="Build only this target (repeatable): the code's build_target "
+                                                               "command, in the same build directory.")
     if name == "clean":
       p.add_argument("-y", "--yes", action="store_true", help="Without asking.")
     p.set_defaults(fn=cmd_stage, cmd=name)

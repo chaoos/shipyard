@@ -15,7 +15,7 @@ def brief(b) -> dict | None:
   return {k: b[k] for k in ("id", "state", "sha", "base", "branch", "dirty", "subject", "queued", "started", "finished",
                             "exit_code", "error", "node", "configured", "reconfigure", "phase", "clean", "peak_mem", "build_type",
                             "warnings", "warnings_total", "warnings_new", "errors", "cmake_warnings", "kind", "tests_of",
-                            "run_tests")} | {"tests": json.loads(b["tests"]) if b.get("tests") else None,
+                            "run_tests", "target")} | {"tests": json.loads(b["tests"]) if b.get("tests") else None,
                                              "diag_parts": json.loads(b["diag_parts"]) if b.get("diag_parts") else None}
 
 
@@ -35,8 +35,10 @@ class Status:
 
   def built(self, code, machine, variant) -> dict | None:
     """The job whose build is in the build directory: the latest successful one that compiled (an update or a
-    Build), unless a Clean came after it."""
-    b = self.last(code, machine, variant, ("done",), BUILT)
+    Build of all targets), unless a Clean came after it."""
+    rows = self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state='done' AND target IS NULL AND "
+                  f"COALESCE(kind, 'build') IN ({','.join('?' * len(BUILT))}) ORDER BY id DESC LIMIT 1", (code, machine, variant, *BUILT))
+    b = rows[0] if rows else None
     c = self.last(code, machine, variant, ("done",), "clean")
     return None if not b or (c and c["id"] > b["id"]) else b
 

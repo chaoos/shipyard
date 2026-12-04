@@ -171,6 +171,7 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 .orphans td { padding: 4px 8px; vertical-align: top; border-bottom: 1px solid var(--line); }
 .orphans td.num { text-align: right; white-space: nowrap; }
 .btrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+.btrow #bt-target { width: 220px; font-family: var(--mono, monospace); }
 .mem.low { color: var(--err); font-weight: 600; }
 .prog .pbar { height: 9px; }
 .prog .step { color: var(--muted); font-size: 12px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -474,7 +475,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const cls = s => 's-' + String(s).replace(/ /g, '-');
 // what a job did (kind): an update (what is needed), one stage, or a test run
 const KIND = {build: 'update', compile: 'build', configure: 'configure', install: 'install', clean: 'clean', test: 'test run'};
-const kindOf = b => KIND[(b && b.kind) || 'build'];
+const kindOf = b => KIND[(b && b.kind) || 'build'] + (b && b.target ? ` of ${b.target}` : '');  // (a target: [\w.+/:-] only)
 const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
 const ACTIVE = ['queued', 'starting', 'running'];
 let autoScroll = true;
@@ -1097,6 +1098,8 @@ function renderDetail() {
   }
   const deps = d.full && b && d.full.id === b.id && Object.keys(d.full.deps || {}).length
     ? `<div class="meta">built against ${Object.entries(d.full.deps).map(([k, v]) => `${esc(k)} (build ${v})`).join(', ')}</div>` : '';
+  const fo = document.activeElement && document.activeElement.id === 'bt-target' ? document.activeElement : null;  // (typing a target: kept)
+  const foSel = fo ? [fo.selectionStart, fo.selectionEnd] : null;
   $('#detail').innerHTML = `<div class="detail">
     <div class="row"><h3>${esc(sel.code)}@${esc(sel.machine)}${sel.variant !== 'default' ? ':' + esc(sel.variant) : ''}</h3>${c ? badge(c.state) : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
@@ -1114,6 +1117,7 @@ function renderDetail() {
     ${instancesHtml(d.instances)}
     ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
     ${btRow(c)}
+    ${targetRow(d, why('compile'), pb)}
     ${b && b.state === 'running' && b.progress ? `<div class="prog">${progBar(b.progress)}<div class="row"><b style="color:var(--run);font-size:13px">${esc(progText(b.progress))}</b>
       <span class="step" style="flex:1;min-width:0">${esc(b.progress.step || '')}</span></div>
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
@@ -1125,6 +1129,7 @@ function renderDetail() {
       <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
         <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
     </div></div>`;
+  if (foSel && $('#bt-target')) { $('#bt-target').focus(); $('#bt-target').setSelectionRange(...foSel); }
   const pre = $('#logpre');
   if (pre) pre.scrollTop = keepScroll !== null ? keepScroll : autoScroll ? pre.scrollHeight : 0;
   shownPane = tab === 'log' ? pane : null;
@@ -1209,6 +1214,35 @@ document.addEventListener('click', ev => {
 });
 
 // the build type (set in the configuration: build_type), and an error if no command uses it
+// Build of some targets only (the code's build_target command, in the same build directory): a field with the
+// targets found (configured build_targets, the rules of its Makefiles, its CMake targets) that also takes any name
+let targetText = {};  // per cell (cellKey): what is typed in
+function targetRow(d, whyNot, pb) {
+  const p = d.preview;
+  if (!sel || !p) return '';
+  const t = p.targets || {}, seen = new Set(), opts = [];
+  for (const [list, label] of [[t.configured, 'build_targets'], [t.make, 'make'], [t.cmake, 'CMake']])
+    for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
+  const edit = `<a href="#/config/codes/${esc(sel.code)}">edit</a>`;
+  if (!p.build_target)
+    return `<div class="btrow meta">To build single targets, give ${esc(sel.code)} a <code>build_target</code> command with <code>{build_target}</code> (e.g. <code>make -j {jobs} {build_target}</code>, <code>cmake --build {build} --target {build_target}</code>; ${edit})${opts.length ? ` — ${opts.length} targets found` : ''}</div>`;
+  const val = targetText[cellKey(sel)] || '';
+  return `<div class="btrow"><span title="Build only these targets (separated by spaces) with the code's build_target command, in the same build directory: no configure, no install, not the codes it needs; the build stays as it was">build only</span>
+    <input id="bt-target" list="bt-targets" value="${esc(val)}" placeholder="${opts.length ? 'pick or type a target' : 'type a target'}" spellcheck="false" autocomplete="off">
+    <datalist id="bt-targets">${opts.map(([x, l]) => `<option value="${esc(x)}" label="${esc(l)}"></option>`).join('')}</datalist>
+    <button data-do="compile-target" ${!val.trim() || pb || whyNot ? 'disabled' : ''} title="${esc(whyNot || 'Build these targets only')}">Build target</button>
+    <span class="meta">${opts.length ? `${opts.length} found` : 'none found'}${t.files && t.files.length ? ' in ' + t.files.map(esc).join(', ') : ''}</span></div>`;
+}
+document.addEventListener('input', ev => {
+  if (ev.target.id !== 'bt-target' || !sel) return;
+  targetText[cellKey(sel)] = ev.target.value;
+  const b = $('[data-do="compile-target"]'), c = cellData && cellData.cell;
+  if (b) b.disabled = !ev.target.value.trim() || pend.has('build:' + cellKey(sel)) || !!(c && c.stages && c.stages.compile);
+});
+document.addEventListener('keydown', ev => {
+  if (ev.target.id === 'bt-target' && ev.key === 'Enter' && sel && ev.target.value.trim()) { ev.preventDefault(); stage([sel], 'compile', ev.target.value.trim()); }
+});
+
 function btRow(c) {
   if (!sel || !c || !c.build_type) return '';
   const bt = c.build_type;
@@ -1307,7 +1341,10 @@ async function runTests(specs) {
 
 // queue jobs: an update (what is needed), or one stage (configure, compile, install, clean)
 async function build(specs, btn = 'update') { return queueJobs(specs, btn, '/api/build', {deps: true}, 'update'); }
-async function stage(specs, name) { return queueJobs(specs, name, '/api/stage', {stage: name}, KIND[name]); }
+async function stage(specs, name, target) {
+  return target ? queueJobs(specs, 'compile-target', '/api/stage', {stage: name, target}, `build of ${target}`)
+    : queueJobs(specs, name, '/api/stage', {stage: name}, KIND[name]);
+}
 async function queueJobs(specs, btn, url, extra, label) {
   const keys = specs.map(s => 'build:' + cellKey(s));
   for (const k of keys) pend.set(k, {kind: 'build', btn, ids: null});
@@ -1369,6 +1406,7 @@ document.addEventListener('click', async ev => {
     if (what === 'test') return runTests([sel]);
     if (what === 'clean' && !confirm(`Clean ${sel.code}@${sel.machine}${sel.variant !== 'default' ? ':' + sel.variant : ''}: remove its build directory (and untracked files in shipyard's checkout) on ${sel.machine}? The install prefix stays; the next Update configures and builds from scratch.`)) return;
     if (['configure', 'compile', 'install', 'clean'].includes(what)) return stage([sel], what);
+    if (what === 'compile-target') return stage([sel], 'compile', (targetText[cellKey(sel)] || '').trim());
     if (what === 'cancel') {
       const ids = cellData.builds.filter(x => ACTIVE.includes(x.state)).map(x => x.id), key = 'cancel:' + cellKey(sel);
       pend.set(key, {kind: 'cancel', ids}); renderDetail();

@@ -126,6 +126,84 @@ def project_build_types(path, rev=None) -> list[str]:
   return list(dict.fromkeys(out))
 
 
+MAKE_DIR = re.compile(r"\bmake\b[^\n]*?(?:-C\s*|--directory[= ])(\S+)")  # (make -C DIR in a build command)
+MAKE_FILE = re.compile(r"\bmake\b[^\n]*?(?:-f\s*|--file[= ]|--makefile[= ])(\S+)")
+CMAKE_TARGET = re.compile(r"\badd_(executable|library|custom_target)\s*\(\s*([\w.+-]+)([^)]*)", re.I)
+TARGETS_SEEN: dict = {}  # (path, commands) -> (when, result): read again after a while
+
+
+def project_targets(path, commands: list[str], max_age=60) -> dict:
+  """The targets a code's build can build, from its local clone (working tree): {"make": [...], "cmake": [...],
+  "files": [...]}. Make: the rules of the Makefiles its build commands run (make -C DIR, make -f FILE, else the
+  top Makefile), their $(VARS) expanded, without pattern rules, special targets and object files. CMake: the
+  executables, libraries and custom targets its CMakeLists.txt and *.cmake files declare (not imported ones)."""
+  import time
+  key = (str(path), tuple(commands))
+  hit = TARGETS_SEEN.get(key)
+  if hit and time.time() - hit[0] < max_age:
+    return hit[1]
+  root = Path(path).expanduser()
+  text = "\n".join(commands).replace("\\\n", " ")
+  files = []
+  for m in MAKE_DIR.finditer(text):
+    files.append(Path(re.sub(r"^\{src\}/?", "", m[1].strip("'\"")) or ".") / "Makefile")
+  for m in MAKE_FILE.finditer(text):
+    files.append(Path(re.sub(r"^\{src\}/?", "", m[1].strip("'\""))))
+  if re.search(r"\bmake\b", text) and not files:
+    files = [Path("Makefile")]
+  make, seen = [], []
+  for f in dict.fromkeys(files):
+    if "{" in str(f) or f.is_absolute():
+      continue
+    for name in ("GNUmakefile", "makefile", "Makefile") if f.name == "Makefile" else (f.name,):
+      p = root / f.parent / name
+      if p.is_file():
+        seen.append(str(f.parent / name))
+        make += make_targets(p.read_text(errors="replace"))
+        break
+  cmake = []
+  if (root / "CMakeLists.txt").is_file():
+    try:
+      names = git("ls-files", "--", "CMakeLists.txt", "*/CMakeLists.txt", "*.cmake", cwd=root).splitlines()
+    except Exception:
+      names = ["CMakeLists.txt"]
+    for n in names[:2000]:
+      try:
+        t = (root / n).read_text(errors="replace")
+      except OSError:
+        continue
+      for m in CMAKE_TARGET.finditer(t):
+        if not re.search(r"\b(IMPORTED|ALIAS|INTERFACE)\b", m[3]):
+          cmake.append(m[2])
+    seen.append(f"{len(names)} CMake files" if len(names) > 1 else "CMakeLists.txt")
+  out = {"make": list(dict.fromkeys(make))[:1000], "cmake": sorted(set(cmake), key=str.lower)[:1000], "files": seen}
+  TARGETS_SEEN[key] = (time.time(), out)
+  return out
+
+
+def make_targets(text: str) -> list[str]:
+  """The explicit targets of a Makefile's rules (variables expanded as far as the file sets them)."""
+  text = re.sub(r"\\\n", " ", text)
+  sets = {}
+  for m in re.finditer(r"^(\w+)\s*(\?|\+|:|::)?=\s*(.*)$", text, re.M):
+    sets[m[1]] = (sets.get(m[1], "") + " " + m[3]) if m[2] == "+" else sets.get(m[1], m[3]) if m[2] == "?" else m[3]
+
+  def expand(s, depth=0):
+    if depth > 5:
+      return s
+    return re.sub(r"\$[({](\w+)[)}]", lambda v: expand(sets.get(v[1], ""), depth + 1), s)
+  out = []
+  for m in re.finditer(r"^([^\t#\s=:][^#=:\n]*?)\s*::?(?![=])", text, re.M):
+    if re.search(r"\$[({]\w+[\s,]", m[1]):  # (a function: $(addsuffix .o,...), its own names are no targets)
+      continue
+    for t in expand(m[1]).split():
+      if t.startswith(".") or "%" in t or "$" in t or re.search(r"\.(o|d|a|so|mod)$", t):
+        continue
+      if re.fullmatch(r"[\w.+/-]+", t):
+        out.append(t)
+  return out
+
+
 # Compiler diagnostics (after timestamps and colors are taken off): gcc, clang, gfortran, icx, nvc (file:line[:col]:),
 # nvcc and other EDG front ends (file(line):), and the linker or the driver (ld: warning:, warning:).
 DIAG_RES = [

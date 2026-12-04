@@ -57,7 +57,7 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `env = "source {src}/01-work/env.sh"`, `build = "bash 01-work/build.sh"`.
   To build only some targets: `build_target` (a build command with `{build_target}`, the targets
   separated by spaces, e.g. `make -j {jobs} {build_target}`), optionally `install_target` (else
-  `install`), and `build_targets` (the targets the study offers, e.g. `["check2"]`). Like `build`
+  `install`), and `build_targets` (the targets offered first, e.g. `["check2"]`). Like `build`
   they can be set per layer. (`{target}` is the machine target `M%E`, hence `{build_target}`.)
 - **Layers**, from general to specific: machine, environment, code, `[codes.C.by.VAR.VALUE]` (for the
   machines or environments whose var VAR has that value, e.g. the Kokkos backend by
@@ -126,6 +126,11 @@ of the build. Without an install step, studies run the build directory (`{build}
   files of the checkout, never the install prefix. Buttons show each stage's state (✓ ✗ ⚠ ●) and are
   greyed out, with the reason, when the stage cannot run or is already under way. Jobs of a cell run
   in the order asked for (*Clean* then *Update*: a build from scratch).
+- **Build target** (*build only*, or `shipyard build -t check2 C@M`): the code's `build_target`
+  command with the targets typed in or picked (the field offers `build_targets`, the rules of the
+  Makefiles the command runs, e.g. `make -C devel/quda`, and the CMake targets of the clone), in the
+  same build directory, nothing else. The build stays as it was (up to date or not): only a *Build*
+  of all, or an *Update*, counts.
 - **Jobs** run detached on the machine (`<root>/jobs/<id>`: heartbeat, exit code, timestamped log;
   the 30 newest are kept), survive the ssh connection and shipyard itself, and are picked up by the
   next shipyard process. Up to `max_builds` per machine, one per code and variant; a build whose

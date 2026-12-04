@@ -130,16 +130,25 @@ class Jobs:
         return f"{KIND_LABEL[kind]} {b['id']} is running its {part} step"
     return None
 
-  def request_stage(self, specs: list[tuple], stage) -> list[int]:
+  def request_stage(self, specs: list[tuple], stage, target=None) -> list[int]:
     """Queue jobs of one stage (configure, compile, install, clean) of (code, machine, variant): only that, on
-    what is there (never the codes it needs), after the jobs queued for it already. Returns their ids."""
+    what is there (never the codes it needs), after the jobs queued for it already. Returns their ids.
+    target: compile only these targets (names separated by spaces; the code's build_target command), in the
+    same build directory; such a Build leaves the build as it was (built() is the last Build of all)."""
     if stage not in STAGES:
       raise ValueError(f"No stage {stage!r} ({', '.join(STAGES)})")
+    targets = (target or "").split() or None
+    if targets and stage != "compile":
+      raise ValueError("Only Build builds some targets")
+    for t in targets or []:
+      if not re.fullmatch(r"[\w.+/:-]+", t):
+        raise ValueError(f"Target {t!r}: letters, digits and . _ + / : - only")
+    target = " ".join(targets) if targets else None
     out = []
     with self.lock:
       for key in specs:
         self.config().check_cell(*key)
-        r, what = self.render(*key), f"{key[0]}@{key[1]}:{key[2]}"
+        r, what = self.render(*key, targets=targets), f"{key[0]}@{key[1]}:{key[2]}"
         busy = self.last(*key, ACTIVE, kind=None)  # (it decides what is there when this one runs)
         doing = self.stage_under_way(key, stage)
         if doing:
@@ -163,11 +172,11 @@ class Jobs:
             elif stage == "compile" and not self.output(d, key[1], dv):
               raise ValueError(f"{what} needs {d}:{dv}, which is not built there (Update builds it first)")
         queued = self.last(*key, ("queued",), kind=(*JOB_KINDS, "test"))
-        if queued and queued["kind"] == stage:
+        if queued and queued["kind"] == stage and queued["target"] == target:
           out.append(queued["id"])
           continue
-        out.append(self.x("INSERT INTO builds (code, machine, variant, state, after, queued, kind) VALUES (?, ?, ?, 'queued', ?, ?, ?)",
-                          (*key, json.dumps(after), time.time(), stage))[0])
+        out.append(self.x("INSERT INTO builds (code, machine, variant, state, after, queued, kind, target) "
+                          "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)", (*key, json.dumps(after), time.time(), stage, target))[0])
     self.wake.set()
     return out
 
@@ -289,7 +298,7 @@ class Jobs:
       cfg = self.config()
       m = self.machine(b["machine"])
       root = self.root(m)
-      r = self.render(b["code"], b["machine"], b["variant"], root, build_id)
+      r = self.render(b["code"], b["machine"], b["variant"], root, build_id, targets=(b["target"] or "").split() or None)
       repo, jobdir = f"{root}/repos/{b['code']}.git", f"{root}/jobs/{build_id}"
       if kind in ("configure", "compile"):
         deps = {}
@@ -311,7 +320,8 @@ class Jobs:
         if self.one("SELECT state FROM builds WHERE id=?", (build_id,))["state"] != "starting":
           return  # cancelled meanwhile
         pid, node = self.launch(m, build_id, jobdir, repo, snap, r, configure="force" if kind == "configure" else "require",
-                                build=kind == "compile", install=False, label=KIND_LABEL[kind])
+                                build=kind == "compile", install=False, keep_build_sh=bool(b["target"]),
+                                label=KIND_LABEL[kind] + (f" of {b['target']}" if b["target"] else ""))
       elif kind == "install":
         ok = self.built(b["code"], b["machine"], b["variant"])
         if not ok:
@@ -411,7 +421,7 @@ echo $? > "$d/test_exit"
         env={"GIT_SSH_COMMAND": shlex.join(SSH)}, timeout=3600)
 
   def launch(self, m: Machine, build_id, jobdir, repo, snap, r, *, checkout=True, clean=False, configure="auto",
-             build=True, install=None, test=False, env=True, label="update") -> tuple[int, str]:
+             build=True, install=None, test=False, env=True, label="update", keep_build_sh=False) -> tuple[int, str]:
     """Write a job into a fresh job directory on the machine and start it. The steps, in this order: checkout
     (of snap), clean, (the environment, if env), configure (auto: when needed, force, require: only that it was,
     none), build, install (None: if the code has an install step), test."""
@@ -448,10 +458,11 @@ echo "[shipyard] source: {v['src']}"
     if clean:
       cmd.append(self.clean_step(src, build_dir))
     if env:
-      copies = " ".join(f'cp "$d/{k}.sh" {build_dir}/;' if r[k + "_sh"] else f'rm -f {build_dir}/{k}.sh;'
-                        for k in ("configure", "install", "test"))
+      scripts = '"$d/env.sh"' if keep_build_sh else '"$d/env.sh" "$d/build.sh"'  # (a Build of some targets: the scripts stay)
+      copies = "" if keep_build_sh else " ".join(f'cp "$d/{k}.sh" {build_dir}/;' if r[k + "_sh"] else f'rm -f {build_dir}/{k}.sh;'
+                                                 for k in ("configure", "install", "test"))
       cmd.append(f"""mkdir -p {build_dir} {prefix}
-{f'cp "$d/env.sh" "$d/build.sh" {build_dir}/' + chr(10) + copies if checkout else ''}
+{f'cp {scripts} {build_dir}/' + chr(10) + copies if checkout else ''}
 set +e
 bash -l "$d/fingerprint.sh" "$d/env.sh" > "$d/fingerprint" 2> /dev/null < /dev/null
 echo "[shipyard] modules: $(grep -m1 '^modules' "$d/fingerprint" | cut -c9- | grep . || echo '(no module command)')"
