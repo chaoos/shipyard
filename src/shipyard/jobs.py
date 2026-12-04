@@ -471,6 +471,10 @@ export CLICOLOR_FORCE=1 CMAKE_COLOR_DIAGNOSTICS=ON FORCE_COLOR=1
       cmd.append('echo build > "$d/phase"\necho "[shipyard] build"\nbash -l "$d/build.sh" < /dev/null || exit $?\n')
     if install:
       cmd.append('echo install > "$d/phase"\necho "[shipyard] install"\nbash -l "$d/install.sh" < /dev/null || exit $?\n')
+      # (an install step that copies elsewhere: studies would run an empty {prefix}; a warning of the install part)
+      cmd.append(f'[ -n "$(ls -A {prefix} 2> /dev/null)" ] || echo "warning: the install step put nothing into {{prefix}} '
+                 f'({v["prefix"]}): studies run what is there. Copy the programs into it (mkdir -p {{prefix}}/bin; '
+                 f'cp app {{prefix}}/bin/), or leave the install step out (then they run {{build}}/...)"\n')
     if test:
       cmd.append(self.test_step(r))
     cmd.append("exit 0\n")

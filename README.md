@@ -100,8 +100,12 @@ It is pushed over ssh into `<root>/repos/C.git` and checked out per environment 
 ## Builds
 
 Per environment, `<root>/envs/E/{src,build,install}/C/V`; the build directory is kept, so rebuilds
-are incremental, and `{prefix}` is the install directory. The resolved `env.sh`, `configure.sh` and
-`build.sh` are also written there, to rerun a phase by hand.
+are incremental, and `{prefix}` is the install directory: shipyard chooses it (one per build, and per
+parameter build of a study), so the install step copies into it (`mkdir -p {prefix}/bin; cp app
+{prefix}/bin/`, `cmake --install {build} --prefix {prefix}`, `make install PREFIX={prefix}`; also
+`$SHIPYARD_PREFIX`). Studies run what is there; an install step that leaves it empty is a warning
+of the build. Without an install step, studies run the build directory (`{build}`). The resolved
+`env.sh`, `configure.sh` and `build.sh` are also written there, to rerun a phase by hand.
 
 - **Update** does what is needed: the codes it needs first if they are stale (`--no-deps`: as they
   are), configure only when needed (first time, after one that did not finish, or when it, the
@@ -225,7 +229,9 @@ examples:
    the placeholders filled in (or exactly as written). The Summary warns of an input file nothing names (the job
    script, a use's text, another input file).
 5. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
-   partition) and the commands, e.g. `{srun} {prefix}/bin/app input.txt`. It runs in the run's own
+   partition) and the commands, e.g. `{srun} {prefix}/bin/app input.txt`. *Programs in the build*
+   looks on the machine what the build of the run picked has in `{prefix}` (without an install
+   step: `{build}`); a click writes `{prefix}/bin/app` into the script. It runs in the run's own
    directory, after the build's environment and the run settings of machine and code (Configuration
    → *Running studies*, whose sbatch options come first: the script's win). Shipyard sets `--array`,
    `--job-name` and `--output` itself; its exit code is the run's.

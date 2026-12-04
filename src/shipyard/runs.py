@@ -346,6 +346,49 @@ class Runs:
           out["steps"].append(step)
       return out
 
+  def build_programs(self, name, form, location=None, pick=None) -> dict:
+    """What the build of a run of the study (the form's; pick: which run) has on its machine, for the job script:
+    the programs (executable files) in its {prefix}, or, without an install step, in its {build} (what a snapshot
+    takes). {target, variant, instance, install_step, places: [{ph, path, of, exists, files, programs}]}."""
+    dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
+    with self.draft_study(dr) as s:
+      run, *_ = self.preview_run(s, pick)
+      code = s.code
+    target, variant, inst = run["target"], run["variant"], run["instance"] or run["variant"]
+    try:
+      install = bool(self.render(code, target, variant)["install_sh"])
+    except Exception:
+      install = True
+    m = self.machine(target)
+    root = self.root(m)
+    _, ps, _ = split_instance(inst)
+    ph = "prefix" if install else "build"
+    places = []
+    if ps is not None:  # (the run's parameter build, then the variant's own: the parameter build may not be built yet)
+      places.append({"ph": ph, "path": build_paths(root, target, code, inst)[ph], "of": "this run's parameter build"})
+    places.append({"ph": ph, "path": build_paths(root, target, code, variant)[ph], "of": f"the build of {variant}"})
+    q = shlex.quote
+    script = "".join(f'echo "@@ {i}"; if [ -d {q(p["path"])} ]; then echo "DIR $(find {q(p["path"])} -type f 2> /dev/null | head -100000 | wc -l)"; '
+                     f'find {q(p["path"])} -maxdepth 4 \\( -name CMakeFiles -o -name .git -o -name "_deps" \\) -prune -o -type f -perm -u+x -print '
+                     f'2> /dev/null | head -400; fi\n' for i, p in enumerate(places))
+    out = m.sh(script, timeout=120).decode("utf-8", "replace").splitlines()
+    cur = None
+    for p in places:
+      p.update(exists=False, files=0, programs=[])
+    for line in out:
+      if line.startswith("@@ "):
+        cur = places[int(line[3:])]
+      elif cur is not None and line.startswith("DIR "):
+        cur["exists"], cur["files"] = True, int(line[4:] or 0)
+      elif cur is not None and line.startswith(cur["path"] + "/"):
+        rel = line[len(cur["path"]) + 1:]
+        if not re.search(r"\.(so(\.[\d.]+)?|a|o|dylib|cmake)$", rel):
+          cur["programs"].append(rel)
+    for p in places:  # (bin/ first, then by depth and name)
+      p["programs"].sort(key=lambda r: (not r.startswith("bin/"), r.count("/"), r))
+      p["programs"] = p["programs"][:120]
+    return {"target": target, "variant": variant, "instance": inst, "install_step": install, "places": places}
+
   def try_extract(self, name, form, run_id=None, sample=None) -> dict:
     """The values taken (the form's, without hooks) from a finished run's copied-back files (run_id: of the study
     name), or from a sample (text) as one of its files: {values, problems, files}."""

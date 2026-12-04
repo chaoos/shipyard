@@ -1605,7 +1605,7 @@ function layerFieldsAll(l, inherit) {
     + fld('build', 'build', l.build, {area: 'big', ph: inherit ? '' : 'cmake --build {build} -j {jobs}',
           hint: 'shell lines, run in {src} every time' + over})
     + fld('install', 'install', l.install, {area: true, ph: inherit ? '' : 'cmake --install {build}',
-          hint: 'shell lines, run after a successful build (into {prefix}); empty: no install step' + over})
+          hint: 'shell lines, run after a successful build: copy into {prefix}, shipyard\'s install directory of this build (cp app {prefix}/bin/, cmake --install {build} --prefix {prefix}, make install PREFIX={prefix}); studies run what is in it. Empty: no install step (studies run the build directory, {build})' + over})
     + fld('test', 'test', l.test, {area: true, ph: inherit ? '' : 'ctest --test-dir {build} -j 4 --output-on-failure',
           hint: 'shell lines, run with Test, or after every update (test on build); failing tests do not fail the build. ctest\'s summary gives the counts' + over})
     + fld('test wrapper', 'test_wrapper', l.test_wrapper, {mono: true, ph: 'e.g. srun -N1 -p gpu -t 30 --',
@@ -2004,7 +2004,7 @@ async function loadRun(now) {
 async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
   runPrev = null; runPrevPick = null; runTest = null;
-  runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null};
+  runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null};
   try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
@@ -2067,7 +2067,8 @@ let runPrev = null, runPrevPick = null, runPrevTab = 'script', runPrevBusy = fal
 let runLastField = null;  // (where a click on a placeholder writes it)
 let runFormTab = 'where', runFormOrig = null;
 let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
-let runSrc = {busy: false, out: null, sent: null};  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
+let runSrc = {busy: false, out: null, sent: null};
+let runProgs = {busy: false, out: null};  // (the programs of the build, on its machine: for the job script)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', launcher: '', outputs: [], results: '', array_limit: '',
@@ -2077,7 +2078,7 @@ const STUDY_DEFAULTS = () => {
 };
 function startNewStudy() {
   runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
-  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null};
+  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 function scriptTemplate(f) {
@@ -2345,6 +2346,7 @@ function studyEditorHtml(isNew) {
       <li><code>{srun}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm), <code>{prefix}</code> where the build is installed.</li>
       <li>What it prints goes to <code>stdout</code> and <code>stderr</code> of the run; its exit code says whether the run worked (0).</li></ul>`,
       `<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
+      <div id="sf-progs">${progsHtml()}</div>
       ${profileHtml(f)}`,
       `<button class="small" data-sexample="script" title="Replace it with an example that fits the scaling">Example</button>`],
     ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script and files with the values filled in, and the job array shipyard submits. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
@@ -2897,6 +2899,37 @@ async function testScript(btn) {
   catch (e) { runTest = {ok: false, text: e.message}; }
   runTestBusy = false; updatePreviewParts();
 }
+// the programs the build has (on its machine): chips that write {prefix}/bin/app into the job script
+function progsHtml() {
+  const o = runProgs.out;
+  const head = `<div class="row" style="margin-top:6px"><button class="small${runProgs.busy ? ' busy' : ''}" data-sprogs ${runProgs.busy ? 'disabled' : ''} title="Look on the machine what the build has installed (what a study's snapshot takes)">${o ? 'Look again' : 'Programs in the build'}</button>
+    <span class="meta">${o && !o.error ? `${esc(o.instance)} on ${esc(o.target)}` : 'what is in {prefix} of the build on the machine: a click writes it into the job script'}</span></div>`;
+  if (!o) return head;
+  if (o.error) return head + `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
+  const place = p => {
+    if (!p.exists) return `<div class="meta">${esc(p.of)}: <code>{${p.ph}}</code> is not there yet (<code>${esc(p.path)}</code>): not built yet</div>`;
+    if (!p.files) return `<div class="banner warn" style="margin:6px 0 0">${esc(p.of)}: <code>{${p.ph}}</code> is empty (<code>${esc(p.path)}</code>). ${p.ph === 'prefix'
+      ? 'The install step puts nothing there, so a study has nothing to run: let it copy into <code>{prefix}</code> (<code>mkdir -p {prefix}/bin; cp app {prefix}/bin/</code>), or leave it out (then studies run <code>{build}</code>): Configuration → the code → install.' : ''}</div>`;
+    return `<div style="margin-top:4px"><span class="meta">${esc(p.of)}, in <code>{${p.ph}}</code>${p.programs.length ? '' : `: ${p.files} files, none executable`}:</span> ${p.programs.map(r => `<code class="phchip" data-ins="{${p.ph}}/${esc(r)}" title="write {${p.ph}}/${esc(r)} into the job script">${esc(r)}</code>`).join(' ')}</div>`;
+  };
+  const built = o.places.filter(p => p.exists), shown = built.length ? [built[0]] : o.places;
+  return head + shown.map(place).join('') + (o.install_step ? '' : '<div class="meta">The code has no install step: a study runs its build directory, <code>{build}</code>.</div>');
+}
+async function lookPrograms() {
+  runForm = readStudyForm();
+  runProgs.busy = true; const box = $('#sf-progs'); if (box) box.innerHTML = progsHtml();
+  try { runProgs.out = await api('/api/studies/programs', {name: runNew ? null : runSel, location: runLoc, form: runForm, pick: runPrevPick || (runPrev && runPrev.pick)}); }
+  catch (e) { runProgs.out = {error: e.message}; }
+  runProgs.busy = false; const b2 = $('#sf-progs'); if (b2) b2.innerHTML = progsHtml();
+}
+function insertIntoScript(text) {  // (at the cursor of the job script, else at its end)
+  const el = $('[data-s=script]');
+  if (!el) return;
+  const s = document.activeElement === el || runLastField === el ? (el.selectionStart ?? el.value.length) : el.value.length, e = runLastField === el ? (el.selectionEnd ?? s) : s;
+  el.value = el.value.slice(0, s) + text + el.value.slice(e);
+  el.focus(); el.selectionStart = el.selectionEnd = s + text.length;
+  el.dispatchEvent(new Event('input', {bubbles: true}));
+}
 function insertPlaceholder(name) {
   const el = runLastField, text = `{${name}}`;
   if (!el || !document.body.contains(el)) {
@@ -3063,6 +3096,9 @@ $('#run-view').addEventListener('click', async ev => {
     return sourcePreview();
   }
   if (t.closest('[data-ssrctry]')) return sourcePreview();
+  if (t.closest('[data-sprogs]')) return lookPrograms();
+  const ins = t.closest('[data-ins]');
+  if (ins) return insertIntoScript(ins.dataset.ins);
   const ph = t.closest('[data-ph]');
   if (ph) return insertPlaceholder(ph.dataset.ph);
   const ptab = t.closest('[data-sptab]');
