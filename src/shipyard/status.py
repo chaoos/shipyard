@@ -100,6 +100,7 @@ class Status:
                     "ORDER BY id", (*key, *ACTIVE))
     out = {"code": code, "machine": machine, "variant": variant, "ok": brief(ok), "last": brief(last),
            "tests": self.tests_of(ok["id"]) if ok else None,
+           "partial": brief(part) if (part := self.built(*key, targets_too=True)) and part["target"] and (not ok or part["id"] > ok["id"]) else None,
            "active": [dict(brief(b), progress=self.progress_of(b)) for b in active], "reasons": [], "error": None}
     try:
       r = self.render(*key)
