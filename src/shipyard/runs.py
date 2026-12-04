@@ -289,6 +289,45 @@ class Runs:
       files = sorted(str(f.relative_to(d)) for f in d.rglob("*") if f.is_file())
     return {"values": metrics, "problems": problems, "files": files[:200]}
 
+  def profile_check(self, name, form, location=None) -> dict:
+    """Whether the study's profiler is on each of its machines: in the environment a run has (the build's env.sh,
+    the run settings, the profiler's setup lines), on a login node. {tool, results: [{target, ok, path, version,
+    text}]}."""
+    dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
+    with self.draft_study(dr) as s:
+      if not s.profile:
+        raise ValueError("choose a profiler first")
+      pr, cfg, out = s.profile, self.config(), []
+      for v in s.variants:
+        for t in s.targets[v]:
+          if any(x["target"] == t for x in out):
+            continue
+          try:
+            m = self.machine(t)
+            root = self.root(m, resolve=False) or m.root_expr
+            r = self.render(s.code, t, v, root)
+            vals = {k: x for k, x in r["values"].items()}
+            env = [s.fill(line, vals, "run env", lenient=True) for line in merge_run(run_layers(cfg, s.code, t, v, r["order"]))["env"]]
+            body = "\n".join([r["env_sh"], *env, *pr["setup"]])
+            exe = shlex.quote(pr["exe"])
+            text = m.sh(f"""d=$(mktemp -d) || exit 0
+cat > "$d/check.sh" <<'{EOF}'
+{body}
+p=$(command -v {exe}) || {{ echo "shipyard-missing"; exit 0; }}
+echo "shipyard-path=$p"
+{exe} --version 2>&1 | head -4
+{EOF}
+bash -l "$d/check.sh" 2>&1 | tail -8; rm -rf "$d"
+""", timeout=120).decode("utf-8", "replace")
+            lines = text.splitlines()
+            at = next((k for k, line in enumerate(lines) if line.startswith("shipyard-path=")), None)
+            out.append({"target": t, "ok": at is not None, "path": lines[at].split("=", 1)[1] if at is not None else None,
+                        "version": next((x.strip() for x in lines[at + 1:] if x.strip()), "") if at is not None else "",
+                        "text": "" if at is not None else text.replace("shipyard-missing", "").strip()[-400:]})
+          except Exception as e:
+            out.append({"target": t, "ok": False, "path": None, "version": "", "text": str(e)})
+    return {"tool": pr["exe"], "results": out}
+
   def test_study_script(self, name, form, location=None, pick=None) -> dict:
     """sbatch --test-only of a run's job array on its machine: whether Slurm accepts the options (and when it would
     start). Nothing runs: the script goes to a temporary directory there, which is removed again."""

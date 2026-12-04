@@ -23,7 +23,7 @@ from .names import variant_dir
 from .params import instance_name, parse_value, value_text
 
 STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "hooks", "collect",
-              "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use",
+              "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
               "command", "resources", "run", "inputs"}  # (the last four: studies written before the job script)
 EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match"}
 EXTRACT_HOW = ("regex", "csv", "json")
@@ -34,6 +34,16 @@ COMPILE_USES = ("cmake", "make", "template", "script")
 USE_KEYS = {"value", "as", "text", "file", "lang"}
 USE_DEFAULT_TEXT = {"flag": "--{name} {}", "file": "{name} = {}", "env": "{name}", "cmake": "-D{name}={}", "make": "{name}={}",
                     "template": "@{name}@"}
+# Profilers ([profile]): {profile} in the job script is the tool and its options in the runs profiled (else empty);
+# their reports are copied back. %q{VAR} is the tool's (an environment variable in the report's name).
+PROFILERS = {
+  "nsys": {"label": "NVIDIA Nsight Systems", "exe": "nsys",
+           "options": "profile --trace=cuda,nvtx,mpi,osrt --output=profile.%q{SLURM_PROCID} --force-overwrite=true",
+           "collect": ["*.nsys-rep", "*.qdrep"]},
+  "ncu": {"label": "NVIDIA Nsight Compute", "exe": "ncu",
+          "options": "--set full --export profile.%q{SLURM_PROCID} --force-overwrite", "collect": ["*.ncu-rep"]},
+  "custom": {"label": "another tool", "exe": None, "options": "", "collect": []}}
+PROFILE_KEYS = {"tool", "options", "setup", "runs", "collect"}
 ENV_NAME = re.compile(r"[A-Za-z_]\w*")
 NAME_RE = re.compile(r"[\w][\w.-]*")
 # {name}, {code.name}, {name[0]} (a part of 4x4x2), and {{name}}: {name} as it is; never ${VAR} (the shell's)
@@ -321,6 +331,10 @@ class Study:
         raise ValueError(f"{self.name}: file {n} twice")
       self.files.append({"name": n, "source": str(f["source"]), "fill": f.get("fill", True) is not False})
     self.uses = self.check_uses(d.get("use", []))
+    self.profile = self.check_profile(d.get("profile"))
+    for pat in (self.profile or {}).get("collect", []):
+      if pat not in self.collect:
+        self.collect.append(pat)
     self.extract = check_extract(d.get("extract", []), self.name)
     self.declared = cfg.codes[self.code].get("params", {})
     self.hooks = self.load_hooks(d.get("hooks"))
@@ -338,8 +352,9 @@ class Study:
     if not isinstance(rows, list):
       raise ValueError(f"{self.name}: [[use]] tables (value, as, text, file, lang)")
     names, out = self.value_names(), []
-    if "args" in names:
-      raise ValueError(f"{self.name}: args: {{args}} is the flags of the values used as flags (rename the value)")
+    for k, what in (("args", "the flags of the values used as flags"), ("profile", "the profiler")):
+      if k in names:
+        raise ValueError(f"{self.name}: {k}: {{{k}}} is {what} (rename the value)")
     for u in rows:
       if not isinstance(u, dict) or set(u) - USE_KEYS:
         raise ValueError(f"{self.name}: [[use]]: value, as, text, file, lang: {u}")
@@ -379,6 +394,38 @@ class Study:
       raise ValueError(f"{self.name}: values are used as flags, but the job script has no {{args}} (where they go: "
                        f"e.g. {{srun}} {{prefix}}/bin/program {{args}})")
     return out
+
+  def check_profile(self, d) -> dict | None:
+    """[profile]: tool (nsys, ncu, custom), options (the tool's; custom: the whole command), setup (shell lines before a
+    profiled run, e.g. module load nsight-systems), runs (first: only repeat 1; all), collect (more report patterns)."""
+    if not d:
+      return None
+    if not isinstance(d, dict) or set(d) - PROFILE_KEYS:
+      raise ValueError(f"{self.name}: [profile]: tool, options, setup, runs, collect")
+    tool = d.get("tool")
+    if tool not in PROFILERS:
+      raise ValueError(f"{self.name}: profile: tool = {', '.join(PROFILERS)}")
+    options = str(d.get("options") or "").strip() or PROFILERS[tool]["options"]
+    if tool == "custom" and not options:
+      raise ValueError(f"{self.name}: profile: the command of the tool (e.g. perf record -o perf.data --)")
+    runs = d.get("runs", "first")
+    if runs not in ("first", "all"):
+      raise ValueError(f"{self.name}: profile: runs = first (only repeat 1) or all")
+    collect = d.get("collect", [])
+    if not isinstance(collect, list) or not all(isinstance(x, str) for x in collect):
+      raise ValueError(f"{self.name}: profile: collect = [patterns of its reports]")
+    if "{profile}" not in self.script_text:
+      raise ValueError(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
+                       f"the launcher and the program, e.g. {{srun}} {{profile}} {{prefix}}/bin/program)")
+    return {"tool": tool, "options": options, "setup": as_lines(d.get("setup")), "runs": runs,
+            "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)),
+            "command": options if tool == "custom" else f"{PROFILERS[tool]['exe']} {options}",
+            "exe": PROFILERS[tool]["exe"] or shlex.split(options)[0]}
+
+  def profiled(self, rep) -> bool:
+    """Whether the run of this repeat (1, 2, …) is profiled."""
+    pr = self.profile
+    return bool(pr) and (pr["runs"] == "all" or str(rep) == "1")
 
   def recipe(self, p: dict) -> tuple[str | None, list]:
     """(hash, recipe) of a point's compile-time uses: what a build of it changes (none: (None, []))."""
@@ -585,6 +632,10 @@ class Study:
     vals = {"nodes": res["nodes"], "ntasks": res["ntasks"], **values}
     rt = self.runtime_of(vals, lenient)
     vals["args"] = rt["args"]
+    on = self.profiled(values.get("repeat", 1))
+    vals["profile"] = self.profile["command"] if on else ""
+    if on:
+      rt["env"] += self.profile["setup"]
     text = head + self.fill("".join(lines[i:]), vals, "job script", lenient)
     return {"text": text if text.endswith("\n") else text + "\n", "sbatch": opts, "dropped": dropped, "res": res,
             "values": vals, "runtime": rt}
@@ -817,14 +868,16 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   axes = study.axis_names()
   derived = sorted({k for r in runs for k in r["values"] if k not in axes})
   metrics = list(dict.fromkeys([e["name"] for e in study.extract] + [k for r in runs for k in r["metrics"]]))
-  head = ["target", *axes, *derived, "repeat", "state", "build", "commit", "params", "fingerprint", "job", "nodes",
+  prof = ["profiled"] if study.profile else []
+  head = ["target", *axes, *derived, "repeat", *prof, "state", "build", "commit", "params", "fingerprint", "job", "nodes",
           "elapsed_s", "node_hours", *metrics]
   buf = io.StringIO()
   w = csv.writer(buf, lineterminator="\n")
   w.writerow(head)
   for r in runs:
     v, m = r["values"], r["metrics"]
-    w.writerow([r["target"], *[value_text(v.get(k, "")) for k in axes + derived], r["rep"], r["state"], r["build"] or "",
+    w.writerow([r["target"], *[value_text(v.get(k, "")) for k in axes + derived], r["rep"],
+                *(["yes" if study.profiled(r["rep"]) else "no"] if prof else []), r["state"], r["build"] or "",
                 r["commit"] or "", r["params"] or "", r["fingerprint"] or "", r["job"] or "", r["nnodes"] or "",
                 "" if r["elapsed"] is None else round(r["elapsed"]),
                 "" if r["node_hours"] is None else f"{r['node_hours']:.4f}",
@@ -901,6 +954,8 @@ def study_to_form(data: dict, d: Path) -> dict:
     "params": {k: value_text(v) for k, v in data.get("params", {}).items()},
     "script": read(data["script"]) if data.get("script") else legacy_script(data) if data.get("command") else "",
     "files": files,
+    "profile": {"tool": (data.get("profile") or {}).get("tool", ""), "options": str((data.get("profile") or {}).get("options", "")),
+                "setup": "\n".join(as_lines((data.get("profile") or {}).get("setup"))), "runs": (data.get("profile") or {}).get("runs", "first")},
     "uses": [{"value": str(u.get("value", "")), "as": u.get("as", "flag"), "text": str(u.get("text", "")),
               "file": str(u.get("file", "")), "lang": u.get("lang", "shell")} for u in data.get("use", [])],
     "extract": [{"name": e.get("name", ""), "file": e.get("file", ""), "how": e.get("how", "regex"),
@@ -1030,6 +1085,17 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     files[src] = str(row.get("text") or "")
   if rows:
     data["files"] = rows
+  pr = f.get("profile") or {}
+  if t("tool", pr):
+    item = {"tool": t("tool", pr)}
+    if t("options", pr):
+      item["options"] = t("options", pr)
+    setup = [x for x in str(pr.get("setup") or "").replace("\r\n", "\n").split("\n") if x.strip()]
+    if setup:
+      item["setup"] = setup
+    if t("runs", pr) and t("runs", pr) != "first":
+      item["runs"] = t("runs", pr)
+    data["profile"] = item
   uses = []
   for u in f.get("uses") or []:
     if not t("value", u):
@@ -1066,7 +1132,7 @@ def study_sources(data: dict) -> set[str]:
 def study_toml(data: dict) -> str:
   from .forms import toml_key, toml_value
   lines = [f"{toml_key(k)} = {toml_value(data[k], multiline=True)}" for k in STUDY_ORDER if k in data]
-  for t in ("scaling", "axes", "zip", "params"):
+  for t in ("scaling", "axes", "zip", "params", "profile"):
     if data.get(t):
       lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in data[t].items()]
   for t in ("use", "files", "extract"):

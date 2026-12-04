@@ -210,6 +210,13 @@ examples:
    directory, after the build's environment and the run settings of machine and code (Configuration
    → *Running studies*, whose sbatch options come first: the script's win). Shipyard sets `--array`,
    `--job-name` and `--output` itself; its exit code is the run's.
+   *Profiling* (optional): NVIDIA Nsight Systems (`nsys`), Nsight Compute (`ncu`) or another tool
+   (its whole command: `perf record -o perf.data --`). `{profile}` is the tool and its options in a
+   profiled run, empty in the others: `{srun} {profile} {prefix}/bin/app {args}` (a report per MPI
+   rank with `%q{SLURM_PROCID}`). By default only repeat 1 is profiled; the results table says
+   which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
+   *Check on the machines* looks for it in a run's environment on each machine (login node). The
+   reports (`*.nsys-rep`, `*.ncu-rep`) are copied back with the outputs.
 5. **Files for each run:** input files the program reads, written into the run's directory, with
    the placeholders filled in (or exactly as written).
 6. **Preview and test:** any run's job script and files with the values filled in, the job array

@@ -329,6 +329,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .srow.use .row { gap: 8px; }
 .srow.use select { width: auto; }
 .srow.use .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
+#sf-profcheck .good { color: var(--ok); } #sf-profcheck .bad { color: var(--err); }
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
@@ -1971,6 +1972,7 @@ async function loadRun(now) {
 async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
   runPrev = null; runPrevPick = null; runTest = null;
+  runProf = {busy: false, out: null};
   try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
@@ -2036,13 +2038,13 @@ let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};  // (T
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', launcher: '', collect: '', results: '', array_limit: '',
-    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], params: {}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
+    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', options: '', setup: '', runs: 'first'}, params: {}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
 };
 function startNewStudy() {
   runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
-  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null;
+  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 function scriptTemplate(f) {
@@ -2057,7 +2059,7 @@ function scriptTemplate(f) {
   if (over === 'threads') L.push('export OMP_NUM_THREADS={threads}');
   else if (over && !['nodes', 'ntasks', 'gpus'].includes(over)) L.push(`# {${over}}: how many ${over} this run has`);
   const flags = (f.uses || []).some(u => u.value && u.as === 'flag');
-  L.push("# runs in the run's own directory: its files are there", '{srun} {prefix}/bin/PROGRAM' + (flags ? ' {args}' : '') + ((f.files || []).length ? ' ' + f.files[0].name : ''));
+  L.push("# runs in the run's own directory: its files are there", '{srun} ' + ((f.profile || {}).tool ? '{profile} ' : '') + '{prefix}/bin/PROGRAM' + (flags ? ' {args}' : '') + ((f.files || []).length ? ' ' + f.files[0].name : ''));
   return L.join('\n') + '\n';
 }
 function exampleFile(f) {
@@ -2069,6 +2071,7 @@ function exampleFile(f) {
 }
 const PH_HELP = {srun: 'the launch command of the machine and code (Configuration → Running studies); empty without Slurm',
   args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
+  profile: 'the profiler and its options in the runs profiled (Job script → Profiling), else empty: {srun} {profile} {prefix}/bin/app',
   nodes: 'nodes of the run (its #SBATCH lines, unless a value of yours is called nodes)', ntasks: 'tasks of the run (its #SBATCH lines: --ntasks, or nodes × --ntasks-per-node)',
   size: 'the whole problem', local_size: 'the problem per one of the scaled resource',
   study: 'the name of the study', study_dir: "the study's directory on the machine", target: 'the machine (and environment)',
@@ -2111,7 +2114,7 @@ function pointCount(f) {
 function readStudyForm() {
   const root = $('#study-form');
   if (!root || !runForm) return runForm;
-  const f = {...runForm, params: {}, scaling: {...(runForm.scaling || {})}};
+  const f = {...runForm, params: {}, scaling: {...(runForm.scaling || {})}, profile: {...(runForm.profile || {})}};
   for (const el of root.querySelectorAll('[data-s]')) {
     if (el.type === 'radio' && !el.checked) continue;
     const [a, b] = el.dataset.s.split('.'), v = el.type === 'checkbox' ? el.checked : el.value;
@@ -2240,7 +2243,8 @@ function studyEditorHtml(isNew) {
       <li>Before it runs, the build's environment is loaded (its modules, paths) and the run settings of the machine and code.</li>
       <li><code>{srun}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm), <code>{prefix}</code> where the build is installed.</li>
       <li>What it prints goes to <code>stdout</code> and <code>stderr</code> of the run; its exit code says whether the run worked (0).</li></ul>`,
-      `<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>`,
+      `<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
+      ${profileHtml(f)}`,
       `<button class="small" data-sexample="script" title="Replace it with an example that fits the scaling">Example</button>`],
     ['files', 'Files', 'Files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
       (f.files || []).map(fileRow).join('') || '<p class="meta">None.</p>',
@@ -2295,7 +2299,7 @@ function phCatalog(f) {
   add('point', 'varies', ((f && f.axes) || []).map(a => a.name.trim()));
   add('launch', 'varies', ['args']);
   add('launch', 'config', ['srun']);
-  add('launch', 'script', ['nodes', 'ntasks']);
+  add('launch', 'script', ['nodes', 'ntasks', 'profile']);
   add('run', 'varies', ['repeat', 'point']);
   add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'instance']);
   add('build', 'where', ['prefix', 'src', 'build', 'root', 'code', 'variant', 'machine', 'env']);
@@ -2317,7 +2321,7 @@ function phFlowHtml(key, f) {
     varies: [row('defines', chips(of('varies')) + (values.length ? '' : ' <span class="meta">and a placeholder for each value you add</span>')),
              row('can use', '<span class="meta">in the text of a use: <code>{}</code>, its value; a flag or a line of a file also any value of the run; a compile-time use only its own value</span>')],
     params: [row('defines', `<span class="meta">the code's build parameters, for its build commands and generated files (Configuration → code)</span>`), row('can use', chips(values) || '<span class="meta">the values of What varies</span>')],
-    script: [row('defines', chips(of('script')) + ' <span class="meta">(from its #SBATCH lines, unless a value has the name)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
+    script: [row('defines', chips(of('script')) + ' <span class="meta">({nodes} and {ntasks} from its #SBATCH lines, unless a value has the name; {profile} from Profiling)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
     files: [row('defines', '<span class="meta">no placeholders: files in the run\'s directory</span>'), row('can use', '<span class="meta">every placeholder on the right (with <i>fill in placeholders</i>)</span>')],
     preview: [row('shows', '<span class="meta">every placeholder with the value of the run chosen</span>')],
     results: [row('defines', '<span class="meta">no placeholders: the columns of the results table</span>'), row('can use', '<span class="meta">no placeholders: files are named as in the run\'s directory</span>')],
@@ -2339,10 +2343,11 @@ function normForm(f) {
     script: t(f.script).replace(/\s+$/, ''), files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false})),
     extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key)).map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
       regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '', type: t(e.type) || 'float', match: t(e.match) || 'last'})),
-    collect: t(f.collect).trim(), results: t(f.results)};
+    collect: t(f.collect).trim(), results: t(f.results),
+    profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
 const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where',
-  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'varies', params: 'params', script: 'script', files: 'files', extract: 'results', collect: 'results', results: 'results'};
+  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'varies', params: 'params', script: 'script', profile: 'script', files: 'files', extract: 'results', collect: 'results', results: 'results'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!runFormOrig || runNew) return [];
@@ -2385,8 +2390,9 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
 const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks',
-  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', params: 'build parameters', script: 'job script', files: 'files', extract: 'values taken', collect: 'copy back', results: 'results file'};
+  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'files', extract: 'values taken', collect: 'copy back', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
+const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
 const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match || 'last') !== 'last' ? ` (${e.match})` : ''}`;
 const axisText = a => `${a.name} = ${splitVals(a.values).join(', ')}${a.zip ? ' (paired)' : ''}`;
 function changeHtml([k, a, b]) {
@@ -2402,6 +2408,7 @@ function changeHtml([k, a, b]) {
   if (k === 'script' || k === 'hooks') body = diffHtml(a, b);
   else if (k === 'variants' || k === 'targets') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
   else if (k === 'scaling') body = `${esc(scalingText(a))} → <b>${esc(scalingText(b))}</b>`;
+  else if (k === 'profile') body = `${esc(profText(a))} → <b>${esc(profText(b))}</b>`;
   else if (k === 'axes') body = byName(a, b, x => `<code>${esc(axisText(x))}</code>`);
   else if (k === 'uses') {
     const A = a.map(u => JSON.stringify(u)), B = b.map(u => JSON.stringify(u));
@@ -2429,6 +2436,8 @@ function summaryHtml(f = readStudyForm()) {
   if (n.scaling.kind && !splitVals(n.scaling.size).length) missing.push(['varies', 'the problem size (the scaling)']);
   if (!n.script.trim()) missing.push(['script', 'a job script']);
   if (n.uses.some(u => u.as === 'flag') && !n.script.includes('{args}')) missing.push(['script', '{args} in the job script (where the flags go)']);
+  if (n.profile.tool && !n.script.includes('{profile}')) missing.push(['script', '{profile} in the job script (where the profiler goes)']);
+  if (runProf.out && runProf.out.results && runProf.out.results.some(r => !r.ok)) missing.push(['script', `${runProf.out.tool} on ${runProf.out.results.filter(r => !r.ok).map(r => r.target).join(', ')}`]);
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w]) => `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
     : probs.length ? `<div class="banner err">${probs.slice(0, 6).map(esc).join('\n')}${probs.length > 6 ? `\n… and ${probs.length - 6} more` : ''}</div>`
@@ -2448,6 +2457,7 @@ function summaryHtml(f = readStudyForm()) {
     ${row('runs', 'varies', pointCount(f) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
     ${Object.keys(c.params || {}).length ? row('build parameters', 'params', params.length ? params.map(([k, v]) => `<code>${esc(k)} = ${esc(v)}</code>`).join(' ') : '<span class="meta">the defaults (and the values of the same name)</span>') : ''}
     ${row('job script', 'script', `${sb.length ? sb.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>'}<div>${res}</div>`)}
+    ${n.profile.tool ? row('profiling', 'script', `<code>${esc(profText(n.profile))}</code>${runProf.out && runProf.out.results ? ' · ' + runProf.out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(r.target)}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
     ${row('files', 'files', n.files.length ? n.files.map(x => `<code>${esc(x.name)}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
     ${row('data', 'results', `${n.extract.length ? n.extract.map(e => `<code>${esc(exText(e))}</code>`).join('<br>') : '<span class="meta">no values taken</span>'}<br>→ <code>${esc(n.results || 'results.csv')}</code>${n.collect ? ` · copies back ${list(n.collect.split('\n').map(x => x.trim()).filter(Boolean))}` : ''}`)}
     ${n.launcher || n.array_limit || n.hooks ? row('advanced', 'where', [n.launcher && `launcher ${esc(n.launcher)}`, n.array_limit && `at most ${esc(n.array_limit)} at a time`, n.hooks && 'hooks'].filter(Boolean).join(' · ')) : ''}
@@ -2457,6 +2467,50 @@ function summaryHtml(f = readStudyForm()) {
     : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
     : '<p class="meta">None: the form is as it was saved.</p>';
   return `${status}<div class="subhead">The study</div>${study}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
+}
+// --- profiling of the runs ([profile]): a tool in {profile}, checked on the machines -----------------------------
+const PROFILERS = {
+  nsys: ['NVIDIA Nsight Systems (nsys): a timeline of CUDA, MPI, NVTX and the OS', 'profile --trace=cuda,nvtx,mpi,osrt --output=profile.%q{SLURM_PROCID} --force-overwrite=true', 'module load nsight-systems', '*.nsys-rep'],
+  ncu: ['NVIDIA Nsight Compute (ncu): each kernel in detail (much slower)', '--set full --export profile.%q{SLURM_PROCID} --force-overwrite', 'module load nsight-compute', '*.ncu-rep'],
+  custom: ['another tool (perf, VTune, rocprof, …): its whole command', 'perf record -o perf.data --', 'module load perf', '']};
+let runProf = {busy: false, out: null};
+function profileHtml(f) {
+  const pr = f.profile || {}, tool = PROFILERS[pr.tool] ? pr.tool : '', T = PROFILERS[tool];
+  const missing = tool && !(f.script || '').includes('{profile}');
+  const sel = `<select data-s="profile.tool"><option value="">none</option>${Object.entries(PROFILERS).map(([k, [l]]) => `<option value="${k}" ${k === tool ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  return `<div class="subhead">Profiling <span class="help">optional: runs with a profiler such as NVIDIA Nsight, its reports copied back with the outputs</span></div>
+    <div class="fields">${sfld('profiler', '', '', {html: sel})}
+    ${tool ? `${sfld(tool === 'custom' ? 'command' : 'options', 'profile.options', pr.options || '', {mono: true, ph: T[1], hint: tool === 'custom' ? 'the tool and its options, put before the program (ending in -- if the tool needs it)' : `of ${tool}, after it (empty: <code>${esc(T[1])}</code>); <code>%q{SLURM_PROCID}</code>: a report per MPI rank`})}
+      ${sfld('setup', 'profile.setup', pr.setup || '', {area: true, mono: true, rows: 2, lang: 'sh', ph: T[2], hint: 'shell lines before a profiled run, to make the tool available (a module), after the run settings'})}
+      ${sfld('which runs', '', '', {html: sselect('profile.runs', pr.runs || 'first', [['first', 'only repeat 1 (the other repeats give clean times: use 2 or more)'], ['all', 'every run']])})}
+      ${sfld('on the machines', '', '', {html: `<div class="notform"><button data-sprof class="${runProf.busy ? 'busy' : ''}" ${runProf.busy ? 'disabled' : ''}>Check on the machines</button><div id="sf-profcheck">${profCheckHtml()}</div></div>`,
+        hint: 'whether the tool is there: on a login node of each machine, in the environment a run has (the build\'s, the run settings, the setup above)'})}` : ''}
+    </div>
+    ${missing ? `<div class="banner err" style="margin-top:6px">The job script has no <code>{profile}</code>: put it between the launcher and the program. <button class="small" data-sprofput>Put it in</button></div>` : ''}
+    ${tool ? `<details style="margin-top:8px"><summary class="meta">How profiling works, and tips for ${esc(tool === 'custom' ? 'other tools' : tool)}</summary><div class="help"><ul>
+      <li><code>{profile}</code> is <code>${esc(tool === 'custom' ? (pr.options || T[1]) : tool + ' ' + (pr.options || T[1]))}</code> in a profiled run and empty in the others. Put it between the launcher and the program: <code>{srun} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
+      <li>Profiling slows a run down: by default only repeat 1 is profiled, and the results table has a column <code>profiled</code> to leave those runs out of the timings.</li>
+      ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/rN/</code>: open them with ${tool === 'nsys' ? 'Nsight Systems' : 'Nsight Compute'} on your computer.</li>` : '<li>Its reports: add their names to <i>copy back</i> (Data from each run) to have them in the study\'s directory.</li>'}
+      ${tool === 'nsys' ? '<li>Long runs: limit it, e.g. <code>--duration=60</code>, or <code>--capture-range=cudaProfilerApi</code> with cudaProfilerStart/Stop in the code; <code>--trace=cuda,nvtx</code> alone keeps reports small.</li>' : ''}
+      ${tool === 'ncu' ? '<li>Nsight Compute replays each kernel many times: choose a few, e.g. <code>--kernel-name regex:solve --launch-skip 10 --launch-count 3</code>, and profile a small run (one rank).</li>' : ''}
+      ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, <code>rocprofv3 --kernel-trace -d rocprof --</code>. A report per rank: a small wrapper script that names it by <code>$SLURM_PROCID</code>.</li>' : ''}
+      <li>The tool has to be on the compute nodes: load it in <i>setup</i> (e.g. <code>${esc(T[2])}</code>; on some machines it comes with <code>cudatoolkit</code> or the NVIDIA HPC SDK). <b>Check on the machines</b> looks for it on a login node.</li></ul></div></details>` : ''}`;
+}
+function profCheckHtml() {
+  const o = runProf.out;
+  if (!o) return '';
+  if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
+  return `<div style="margin-top:6px">${o.results.map(r => `<div>${r.ok ? '<span class="good">✓</span>' : '<span class="bad">✗</span>'} <b>${esc(r.target)}</b>: ${r.ok ? `<code>${esc(r.path)}</code> <span class="meta">${esc(r.version)}</span>`
+    : `<span class="bad">no ${esc(o.tool)} there</span> <span class="meta">— load it in setup (a module), or ask the machine's admins${r.text ? ': ' + esc(r.text) : ''}</span>`}</div>`).join('')}</div>`;
+}
+async function profCheck() {
+  runForm = readStudyForm();
+  runProf = {busy: true, out: null};
+  const b = $('[data-sprof]'); if (b) { b.disabled = true; b.classList.add('busy'); }
+  try { runProf.out = await api('/api/studies/profile-check', {name: runNew ? null : runSel, location: runLoc, form: runForm}); } catch (e) { runProf.out = {error: e.message}; }
+  runProf.busy = false;
+  const b2 = $('[data-sprof]'); if (b2) { b2.disabled = false; b2.classList.remove('busy'); }
+  const o = $('#sf-profcheck'); if (o) o.innerHTML = profCheckHtml();
 }
 function tryHtml() {
   const o = runTry.out;
@@ -2657,7 +2711,7 @@ $('#run-view').addEventListener('change', ev => {
   if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; runForm = readStudyForm(); return renderRunInnerKeep(); }
   if (t.closest('#study-form')) {
     runFormDirty = true;
-    if (t.matches('[data-s=code], [data-s="scaling.kind"], [data-s="scaling.over"], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how]')) {
+    if (t.matches('[data-s=code], [data-s="scaling.kind"], [data-s="scaling.over"], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"]')) {
       const untouched = runForm && runForm.script === runForm._tmpl;
       runForm = readStudyForm();
       if (untouched && runForm.script === runForm._tmpl) runForm.script = runForm._tmpl = scriptTemplate(runForm);
@@ -2705,6 +2759,14 @@ $('#run-view').addEventListener('click', async ev => {
   if (ptab) { runPrevTab = ptab.dataset.sptab; return updatePreviewParts(); }
   if (t.closest('[data-stest]')) return testScript();
   if (t.closest('[data-stry]')) return tryExtract();
+  if (t.closest('[data-sprof]')) return profCheck();
+  if (t.closest('[data-sprofput]')) {
+    runForm = readStudyForm(); runFormDirty = true;
+    const sc = runForm.script || '';
+    runForm.script = sc.includes('{srun} ') ? sc.replace('{srun} ', '{srun} {profile} ') : sc.includes('{prefix}/bin/') ? sc.replace('{prefix}/bin/', '{profile} {prefix}/bin/') : sc.replace(/\n?$/, '\n{profile} # (before the program)\n');
+    renderRunInnerKeep();
+    return schedulePreview(100);
+  }
   const exm = t.closest('[data-sexample]');
   if (exm) {
     runForm = readStudyForm(); runFormDirty = true;
