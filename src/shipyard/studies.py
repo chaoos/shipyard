@@ -24,7 +24,7 @@ from .params import instance_name, parse_value, value_text
 
 STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
-              "command", "resources", "run", "inputs", "output"}  # (command, resources, run, inputs: studies written before the job script)
+              "command", "resources", "run", "inputs", "output", "about"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match"}
@@ -267,9 +267,10 @@ class Study:
       raise ValueError(f"{self.name}: collect = [patterns of files in a run's directory to copy back]")
     self.results = self.dir / str(d.get("results", "results.csv"))
     self.array_limit = int(d.get("array_limit", 0) or 0)
-    for k in ("axes", "zip", "scaling", "params", "resources", "run", "inputs"):
+    for k in ("axes", "zip", "scaling", "params", "resources", "run", "inputs", "about"):
       if not isinstance(d.get(k, {}), dict):
         raise ValueError(f"{self.name}: [{k}] must be a table")
+    self.about = {str(k): str(v) for k, v in d.get("about", {}).items()}  # (what a value is: its description)
     self.axes, self.zip = d.get("axes", {}), d.get("zip", {})
     for k, vals in {**self.axes, **self.zip}.items():
       if not re.fullmatch(r"[A-Za-z_]\w*", k):
@@ -1059,8 +1060,8 @@ def study_to_form(data: dict, d: Path) -> dict:
     "array_limit": str(data.get("array_limit", "") or ""),
     "scaling": {"kind": sc.get("kind", ""), "over": sc.get("over", "nodes"), "counts": list_text(sc.get("counts", [])),
                 "size": list_text(sc.get("size", []))},
-    "axes": [{"name": k, "values": list_text(v), "zip": False} for k, v in data.get("axes", {}).items()]
-            + [{"name": k, "values": list_text(v), "zip": True} for k, v in data.get("zip", {}).items()],
+    "axes": [{"name": k, "values": list_text(v), "zip": False, "about": str(data.get("about", {}).get(k, ""))} for k, v in data.get("axes", {}).items()]
+            + [{"name": k, "values": list_text(v), "zip": True, "about": str(data.get("about", {}).get(k, ""))} for k, v in data.get("zip", {}).items()],
     "params": {k: value_text(v) for k, v in data.get("params", {}).items()},
     "script": read(data["script"]) if data.get("script") else legacy_script(data) if data.get("command") else "",
     "files": files,
@@ -1179,13 +1180,15 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if not size:
       raise ValueError("scaling: the problem size" + (" (of the whole problem)" if t("kind", sc) == "strong" else f" per one of {over}"))
     data["scaling"] = {"kind": t("kind", sc), "over": over, "counts": counts, "size": size}
-  axes, zipped = {}, {}
+  axes, zipped, about = {}, {}, {}
   for a in f.get("axes") or []:
     n = t("name", a)
     if not n:
-      if t("values", a):
+      if t("values", a) or t("about", a):
         raise ValueError("values without a name")
       continue
+    if t("about", a):
+      about[n] = t("about", a)
     if not re.fullmatch(r"[A-Za-z_]\w*", n):
       raise ValueError(f"{n!r}: a name (letters, digits, _; not first a digit)")
     if n in axes or n in zipped:
@@ -1194,6 +1197,8 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if not vals:
       raise ValueError(f"{n}: its values")
     (zipped if a.get("zip") else axes)[n] = vals
+  if about:
+    data["about"] = about
   if axes:
     data["axes"] = axes
   if zipped:
@@ -1279,7 +1284,7 @@ def study_sources(data: dict) -> set[str]:
 def study_toml(data: dict) -> str:
   from .forms import toml_key, toml_value
   lines = [f"{toml_key(k)} = {toml_value(data[k], multiline=True)}" for k in STUDY_ORDER if k in data]
-  for t in ("scaling", "axes", "zip", "params", "profile"):
+  for t in ("scaling", "axes", "zip", "about", "params", "profile"):
     if data.get(t):
       lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in data[t].items()]
   for t in ("use", "files", "output", "extract"):

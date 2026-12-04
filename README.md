@@ -185,8 +185,9 @@ examples:
      value like `2x3x4` (a grid, a size `64x64x32`, a value of your own) are `{NAME[0]}`,
      `{NAME[1]}`, … counted from 0, wherever placeholders are filled in (`--px {nodes_grid[0]}`);
      the placeholders panel lists them under the value.
-   - Other values: any name with its values (`SOLVER`: `cg, gmres`); every combination is a point,
-     *paired* values go through their values together. Repeats per point (`{repeat}`).
+   - Other values: a description (optional: what it is, shown with it), a name and its values
+     (`SOLVER`: `cg, gmres`); every combination is a point, *paired* values go through their values
+     together. The scaling's fields are rows of the same table: description, placeholder, values. Repeats per point (`{repeat}`).
    - **How each value gets into the runs** (a value can be used several ways, e.g. a CMake flag
      and a flag of the program; `{}` is the value):
      - at run time, with one build for every value: a *command-line flag* (`--solver {}`; all
