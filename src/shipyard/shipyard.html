@@ -132,7 +132,8 @@ td.sqc.rbh .sq { box-shadow: 0 0 0 2px var(--info); }
 .queue { font-size: 12.5px; color: var(--muted); }
 button .ic { width: 14px; height: 14px; vertical-align: -2px; margin-right: 5px; }
 button .sm { margin-left: 6px; font-size: 12px; font-weight: 700; }
-button .sm.ok { color: var(--ok); } button .sm.bad { color: var(--err); } button .sm.old { color: var(--warn); }
+button .sm.ok { color: var(--ok); } button .sm.bad { color: var(--err); } button .sm.old { color: var(--warn); } button .sm.part { color: var(--ok); }
+.partchip { font-size: 12px; color: var(--muted); border: 1px dashed var(--muted); border-radius: 10px; padding: 1px 8px; margin-left: 6px; }
 button .sm.run { color: var(--run); animation: skel .8s ease-in-out infinite alternate; }
 button.primary .sm, button.primary .ic { color: inherit; }
 .segs a.old:not(.on) { color: var(--warn); }
@@ -570,6 +571,7 @@ function stageStatus(p) {
   if (p === 'test' && src.tests && (src.tests.exit !== 0 || src.tests.failed))
     return {mark: 'bad', sign: '✗', tip: `${src.tests.failed ? `${src.tests.failed} of ${src.tests.total} tests failed` : 'tests failed'} (${when})`};
   const old = outdated(p, src.id, Infinity);
+  if (!old && p === 'build' && src.target) return {mark: 'part', sign: '◐', tip: `only ${src.target} built (${when}): Build builds all`};
   if (old) return {mark: 'old', sign: '⚠', tip: `ran (${when}), but is not up to date: ${oldText(old)}`};
   return {mark: 'ok', sign: '✓', tip: `${p === 'test' && src.tests && src.tests.total != null ? src.tests.total + ' tests passed' : 'succeeded'} (${when})`};
 }
@@ -1121,7 +1123,7 @@ function renderDetail() {
   const foId = fo && fo.id;
   const foSel = fo ? [fo.selectionStart, fo.selectionEnd] : null;
   $('#detail').innerHTML = `<div class="detail">
-    <div class="row"><h3>${esc(sel.code)}@${esc(sel.machine)}${sel.variant !== 'default' ? ':' + esc(sel.variant) : ''}</h3>${c ? badge(c.state) : ''}
+    <div class="row"><h3>${esc(sel.code)}@${esc(sel.machine)}${sel.variant !== 'default' ? ':' + esc(sel.variant) : ''}</h3>${c ? badge(c.state) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
         ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), stageLabel('update', 'Update'), c && c.stages ? c.stages.update : null)}
@@ -1132,7 +1134,7 @@ function renderDetail() {
     ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
     ${remoteDetail(d.remote)}
     ${active.length ? `<div class="queue">jobs: ${active.slice().sort((x, y) => x.id - y.id).map(x => `<span class="kind">${kindOf(x)}</span> ${x.id} (${esc(x.state)})`).join(' → ')}</div>` : ''}
-    ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})` : `${kindOf(b)} ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean first' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
+    ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})${b.target ? ` of <b class="mono">${esc(b.target)}</b> only` : ''}` : b.target ? `${KIND[b.kind || 'build']} ${b.id} of <b class="mono">${esc(b.target)}</b> only` : `${kindOf(b)} ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean first' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
     ${instancesHtml(d.instances)}
     ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
