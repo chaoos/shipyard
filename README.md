@@ -349,6 +349,21 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   results.csv* (and *summary.csv*).
   *Save* writes `[[extract]]`, `[[derive]]`, `combine`, `only` and `leave_out` into study.toml and takes the values anew
   from every finished run; runs that finish later get them too;
+  *Plot* draws the values of Post-process (as edited there, saved or not): the completed runs in the
+  results, without the warm-up repeats. Each plot has an x (a value of the runs, or a number; log,
+  in powers of 2 where the x are), one or more y on one axis (log or not), a series (a line and
+  colour per value, or per machine) and the other values fixed to one each (a warning when a point
+  would mix runs that differ in a value). Each point is the mean, median or minimum of its repeats,
+  and its error bar is their standard deviation, standard error, 95% confidence interval
+  (t-distribution) or min–max. A plot shows the value, the speedup `t₀/t`, the parallel efficiency
+  (strong: `t₀·x₀/(x·t)`, weak: `t₀/t`; `t₀`, `x₀` are the smallest x of each line; the relative
+  errors of `t₀` and `t` are combined) or the value per x, with an ideal line (dashed). Templates:
+  *strong scaling* (time, log–log, and the efficiency), *weak scaling*, *throughput*, *free*.
+  Title, axis labels, legend, colours, lines and markers can be set. Hover over a point for its value,
+  error and repeats; click it for its runs, where one can be left out (as unticking it in
+  Post-process). *Download* gives the plot as SVG or PNG, its points as CSV, or a matplotlib script
+  with the data in it (`python3 STUDY-NAME.py` writes a PDF and a PNG). *Save* writes `[[plot]]`
+  into study.toml; nothing is written to the results;
   *Build* builds what the runs (or the points chosen) need without running them (tab *Builds*: their
   state, progress, errors, a log each), so you can check them first; *Run* submits (and builds what
   is still missing first), using those builds;
