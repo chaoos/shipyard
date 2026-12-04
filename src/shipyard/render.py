@@ -2,13 +2,111 @@
 
 from __future__ import annotations
 import hashlib
+import json
+import re
 import shlex
 from pathlib import Path
 
 from .config import PLACEHOLDER, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
 from .logs import detect_build_type
 from .names import base_of, env_of, variant_dir
-from .params import instance_dir, param_values, resolve_params, split_instance
+from .params import instance_dir, param_values, recipe_id, resolve_params, split_instance
+
+# fills a file of the code (a study's value used as a template): python3 - SRC DEST MARKER VALUE
+FILL_PY = """import sys
+src, dest, marker, value = sys.argv[1:5]
+text = open(src).read()
+if marker not in text:
+    sys.exit(f"[shipyard] {src}: {marker} is not in it (the marker the study replaces by the value)")
+open(dest, "w").write(text.replace(marker, value))
+print(f"[shipyard] {dest}: {marker} -> {value}" + (f" (from {src})" if src != dest else ""))
+"""
+CMAKE_CALL = re.compile(r"^\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*/)?cmake(?=\s|$)")
+CMAKE_NOT_CONFIGURE = re.compile(r"\s(--build|--install|-E|-P|--version|--help|--find-package)(\s|$)")
+
+
+def template_dest(path: str) -> str:
+  """Where a template of the code is written: next to it without .in (.tmpl, .template), else over it."""
+  return re.sub(r"\.(in|tmpl|template)$", "", path) or path
+
+
+def shell_commands(body: str) -> list[tuple[int, int]]:
+  """[(start, end)] of the simple commands of shell text: split at new lines (not continued with a backslash), ;, &,
+  &&, ||, | and comments, outside quotes."""
+  out, start, i, quote, n = [], 0, 0, None, len(body)
+  while i < n:
+    c = body[i]
+    if quote:
+      if c == "\\" and quote == '"':
+        i += 2
+        continue
+      quote = None if c == quote else quote
+    elif c == "\\":
+      i += 2
+      continue
+    elif c in "'\"":
+      quote = c
+    elif c == "#" and (i == 0 or body[i - 1].isspace()):
+      out.append((start, i))
+      while i < n and body[i] != "\n":
+        i += 1
+      start = i + 1
+    elif c in ";&|\n":
+      out.append((start, i))
+      while i + 1 < n and body[i + 1] in "&|" and c in "&|":
+        i += 1
+      start = i + 1
+    i += 1
+  out.append((start, n))
+  return [(a, b) for a, b in out if body[a:b].strip()]
+
+
+def add_cmake_args(body: str, args: str) -> tuple[str, int]:
+  """(body, how many cmake calls got them): the arguments at the end of each cmake call that configures (not
+  cmake --build, --install, -E, -P)."""
+  hits = []
+  for a, b in shell_commands(body):
+    cmd = body[a:b].replace("\\\n", " ").strip().lstrip("({ ")
+    if CMAKE_CALL.match(cmd) and not CMAKE_NOT_CONFIGURE.search(" " + cmd):
+      t = body[a:b].rstrip()
+      while t.endswith((")", "}")):  # (a subshell or group that ends with it)
+        t = t[:-1].rstrip()
+      hits.append(a + len(t))
+  for end in reversed(hits):
+    body = body[:end] + f" {args}" + body[end:]
+  return body, len(hits)
+
+
+def recipe_text(rec: list) -> str:
+  """A study's changes to a build, in a line."""
+  out = []
+  for x in rec:
+    if x["as"] == "cmake":
+      out.append(f"cmake {x['arg']}")
+    elif x["as"] == "make":
+      out.append(f"make {x['arg']}")
+    elif x["as"] == "template":
+      out.append(f"{x['file']}: {x['marker']}={x['value']}")
+    else:
+      out.append(f"{x['lang']} script ({x['name']}={x['value']})")
+  return "; ".join(out)
+
+
+def prepare_body(rec: list) -> str:
+  """The shell of a recipe's changes to the source (in the checkout, after it is checked out)."""
+  q, out = shlex.quote, []
+  for x in rec:
+    if x["as"] == "template":
+      out.append(f"python3 - {q(x['file'])} {q(template_dest(x['file']))} {q(x['marker'])} {q(x['value'])} <<'SHIPYARD_EOF'\n"
+                 f"{FILL_PY}SHIPYARD_EOF")
+    elif x["as"] == "script":
+      env = f"VALUE={q(x['value'])} {x['name']}={q(x['value'])}"
+      out.append(f'echo "[shipyard] {x["lang"]} script of the study ({x["name"]}={x["value"]})"')
+      if x["lang"] == "python":
+        out.append(f"{env} python3 - <<'SHIPYARD_EOF'\n{x['text'].rstrip()}\nSHIPYARD_EOF")
+      else:
+        out.append(f"(\nexport {env}\n{x['text'].rstrip()}\n)")
+  return "\n".join(out)
 
 
 def build_paths(root: str, target: str, code: str, variant: str) -> dict:
@@ -43,6 +141,11 @@ class Render:
               "jobs": text_of(mc.get("jobs", "$(nproc)")), **paths(code, variant)}
     params = resolve_params(cfg.codes[code].get("params", {}), given, f"{code}:{variant}") if given is not None else {}
     pvals = param_values(params)
+    rid = recipe_id(variant)
+    rec = self.recipe_data(rid) if rid else []  # (a study's changes to the build)
+    cmake_args = " ".join(x["arg"] for x in rec if x["as"] == "cmake")
+    make_args = " ".join(x["arg"] for x in rec if x["as"] == "make")
+    values["study_cmake_args"], values["study_make_args"] = cmake_args, make_args
     for k in pvals:
       if k in values:
         raise ValueError(f"codes.{code}.params: {k} would hide the built-in {{{k}}}")
@@ -122,6 +225,18 @@ class Render:
     test_body = substitute(str(test or "").strip("\n"), values, f"{where} test", lists)
     test_wrapper = substitute(str(test_wrapper or ""), values, f"{where} test_wrapper", lists).strip()
     wrapper = substitute(wrapper, values, f"{where} wrapper", lists).strip()
+    if cmake_args and "{study_cmake_args}" not in templates:
+      configure_body, n = add_cmake_args(configure_body, cmake_args)
+      if not n:
+        build_body, n = add_cmake_args(build_body, cmake_args)
+      if not n:
+        raise ValueError(f"{where}: the study sets CMake flags ({cmake_args}), but no configure or build command runs cmake "
+                         f"to configure: put {{study_cmake_args}} where they go (codes.{code}.configure)")
+    if make_args and "{study_make_args}" not in templates:  # (GNU make takes NAME=VALUE of MAKEFLAGS as given to it)
+      line = f'export MAKEFLAGS="${{MAKEFLAGS:+$MAKEFLAGS }}"{shlex.quote(make_args)}\n'
+      build_body = line + build_body
+      install_body = line + install_body if install_body.strip() else install_body
+      test_body = line + test_body if test_body.strip() else test_body
     files = {}  # (a parameter build: files rendered into its checkout; placeholders it does not know stay as they are)
     if given is not None:
       here = cfg.dir  # (not the code's own file: the page moves codes into codes/)
@@ -144,6 +259,9 @@ class Render:
               f"\nsource {shlex.quote(values['build'] + '/env.sh')}\nset -eo pipefail\n"
               f"cd {shlex.quote(values['src'])}\n{body}\n")
     build_sh = script("build", build_body)
+    prep = prepare_body(rec)
+    prepare_sh = (f"#!/bin/bash\n# shipyard: the study's changes to the source of {label}, in its environment (env.sh: $1)\n"
+                  f'source "$1"\nset -eo pipefail\ncd {shlex.quote(values["src"])}\n{prep}\n') if prep else None
     configure_sh = script("configure step", configure_body) if configure_body.strip() else None
     install_sh = script("install step", install_body) if install_body.strip() else None
     test_sh = script("tests", test_body) if test_body.strip() else None
@@ -158,9 +276,19 @@ class Render:
             "install_sh": install_sh, "test_sh": test_sh, "test_wrapper": test_wrapper, "test_on_build": bool(test_on_build),
             # (without a configure or install step as before, so that existing builds stay up to date; tests change nothing)
             "files": files, "params": params, "order": order, "variant": variant,
+            "prepare_sh": prepare_sh, "study_recipe": rec,
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body
                                   + ("\0install\0" + install_body if install_sh else "")
-                                  + "".join(f"\0file\0{k}\0{hashlib.sha1(v.encode()).hexdigest()}" for k, v in sorted(files.items())),
+                                  + "".join(f"\0file\0{k}\0{hashlib.sha1(v.encode()).hexdigest()}" for k, v in sorted(files.items()))
+                                  + (f"\0prepare\0{prepare_sh}" if prepare_sh else ""),
                                   wrapper),
-            "configure_key": recipe_hash(env_body, configure_body + "".join(f"\0{k}\0{v}" for k, v in sorted(files.items())),
+            "configure_key": recipe_hash(env_body, configure_body + "".join(f"\0{k}\0{v}" for k, v in sorted(files.items()))
+                                         + (f"\0prepare\0{prepare_sh}" if prepare_sh else ""),
                                          wrapper) if configure_sh else None}
+
+  def recipe_data(self, rid: str) -> list:
+    """A study's changes to a build (+HASH of an instance), as the study that asked for it kept them."""
+    rows = self.q("SELECT data FROM recipes WHERE hash=?", (rid,))
+    if not rows:
+      raise ValueError(f"+{rid}: changes to the build of a study this shipyard does not know (open or plan the study)")
+    return json.loads(rows[0]["data"])

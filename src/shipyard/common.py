@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS runs (
   elapsed REAL, node_hours REAL, metrics TEXT, problems TEXT, error TEXT,
   UNIQUE (study, target, pkey, rep));
 CREATE INDEX IF NOT EXISTS runs_state ON runs (state);
+-- a study's changes to a build (an instance VARIANT[...,+HASH]): {cmake: [args], make: [args], edits: [...]}
+CREATE TABLE IF NOT EXISTS recipes (hash TEXT PRIMARY KEY, data TEXT, created REAL);
 -- a job array (Slurm) or a sequence of runs (the shell launcher)
 CREATE TABLE IF NOT EXISTS arrays (
   id INTEGER PRIMARY KEY, study TEXT, target TEXT, variant TEXT, build INTEGER, launcher TEXT, job TEXT, jobdir TEXT,

@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 
 from .names import VARIANT_RE, VARIANT_RULE, base_of
-from .params import PARAM_NAME, base_variant, resolve_params, split_instance
+from .params import PARAM_NAME, base_variant, recipe_id, resolve_params, split_instance
 
 
 # --- Configuration ----------------------------------------------------------------------------------
@@ -285,7 +285,7 @@ class Config:
     base, params, _ = split_instance(variant)
     if base not in self.variants(code):
       raise ValueError(f"{code} has no variant {base!r} (variants: {', '.join(self.variants(code))})")
-    if params is not None:
+    if params is not None and (params or not recipe_id(variant)):
       if not self.codes[code].get("params"):
         raise ValueError(f"{code} has no compile-time parameters ([codes.{code}.params]): no parameter builds")
       resolve_params(self.codes[code]["params"], params, f"{code}:{variant}")

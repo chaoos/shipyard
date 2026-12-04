@@ -443,6 +443,8 @@ echo "[shipyard] source: {v['src']}"
       for i, dest in enumerate(r.get("files") or {}):  # (a parameter build: its files, rendered with its parameters)
         cmd.append(f'mkdir -p "$(dirname {src}/{q(dest)})"; cp "$d/file{i}" {src}/{q(dest)}; '
                    f'echo "[shipyard] rendered {dest} (parameters: {params_text(r)})"\n')
+      if r.get("prepare_sh"):  # (a study's changes to the source: its files of the code filled in, its scripts)
+        cmd.append('echo "[shipyard] the study\'s changes to the source"\nbash -l "$d/prepare.sh" "$d/env.sh" < /dev/null || exit $?\n')
     if clean:
       cmd.append(self.clean_step(src, build_dir))
     if env:
@@ -475,7 +477,8 @@ export CLICOLOR_FORCE=1 CMAKE_COLOR_DIAGNOSTICS=ON FORCE_COLOR=1
     files = {**{f"file{i}": text for i, text in enumerate((r.get("files") or {}).values()) if checkout},
              "env.sh": r["env_sh"], "build.sh": r["build_sh"], "configure.sh": r["configure_sh"] or "",
              "install.sh": r["install_sh"] or "", "test.sh": r["test_sh"] or "",
-             "fingerprint.sh": fingerprint_sh(r["requires_env"]), "cmd.sh": "".join(cmd)}
+             "fingerprint.sh": fingerprint_sh(r["requires_env"]), "cmd.sh": "".join(cmd),
+             **({"prepare.sh": r["prepare_sh"]} if checkout and r.get("prepare_sh") else {})}
     return self.start_job(m, build_id, jobdir, files, r["wrapper"] if env else "")
 
   @staticmethod
