@@ -427,7 +427,9 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   *Run*, *Rerun failed*, *Run again* (the finished runs, completed ones too: each new run replaces the
   data of the old one, its files copied back and its values in the results; one run: *Run again* in
   its details; `shipyard study submit --again`), *Cancel*, for all points or the chosen ones (each run
-  starts in an empty directory on the machine); *Delete* removes a study with
+  starts in an empty directory on the machine), and on all machines or one (*on*, `--on MACHINE`):
+  *Run* only submits runs never submitted, so a machine added later runs alone; *Run again* on it
+  leaves the others as they are; *Delete* removes a study with
   its results (not while runs are under way). Every change is checked as a whole before it is saved.
 - **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the parameter builds and
   snapshots no study has used for that many days.

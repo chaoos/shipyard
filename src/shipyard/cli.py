@@ -676,7 +676,7 @@ def print_runs(runs, args, metrics=()):
 
 def cmd_study_submit(y: Yard, args):
   mode = "missing" if args.missing else "failed" if args.failed else "again" if args.again else "both"
-  r = y.submit_study(args.study, mode, repin=args.repin, only=args.point or None)
+  r = y.submit_study(args.study, mode, repin=args.repin, only=args.point or None, on=args.on or None)
   print(f"{r['runs']} runs to submit" + (f", {r['skipped']} with problems left out" if r["skipped"] else "")
         + (f"; builds: {', '.join(map(str, r['builds']))}" if r["builds"] else ""))
   for x in r["problems"]:
@@ -710,7 +710,7 @@ def cmd_study_submit(y: Yard, args):
 
 def cmd_study_build(y: Yard, args):
   """Build what the study's runs need, without submitting them (then: study submit)."""
-  r = y.build_runs(args.study, repin=args.repin, only=args.point or None)
+  r = y.build_runs(args.study, repin=args.repin, only=args.point or None, on=args.on or None)
   for x in r["problems"]:
     print(paint(f"problem: {x}", "failed"))
   print(f"{r['total']} builds needed, {len(r['builds'])} to build" + ("" if r["builds"] else ": all up to date or under way"))
@@ -760,7 +760,7 @@ def cmd_study_results(y: Yard, args):
 
 
 def cmd_study_cancel(y: Yard, args):
-  n = y.cancel_study(args.study, args.points or None)
+  n = y.cancel_study(args.study, args.points or None, args.on or None)
   print(f"{n} runs cancelled" + (" (submitted ones: once their jobs are gone; shipyard study status shows it)" if n else ""))
 
 
@@ -813,6 +813,8 @@ def add_study_parser(sub):
                  "those points); what they copied back and their results are replaced.")
   q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
   q.add_argument("--point", action="append", help="Only this point (its name in status; several: repeat).")
+  q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (several: repeat; "
+                 "default: all), e.g. not again on the others.")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
   q.set_defaults(fn=cmd_study_submit)
   q = ss.add_parser("build", help="Build what its runs need (not up to date), without submitting them: check the "
@@ -820,6 +822,8 @@ def add_study_parser(sub):
   q.add_argument("study")
   q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
   q.add_argument("--point", action="append", help="Only what this point needs (its name in status; several: repeat).")
+  q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (several: repeat; "
+                 "default: all), e.g. not again on the others.")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds go on).")
   q.set_defaults(fn=cmd_study_build)
   q = ss.add_parser("status", help="Its runs (asks the machines now), with their state and metrics.")
@@ -831,6 +835,8 @@ def add_study_parser(sub):
   q = ss.add_parser("cancel", help="Cancel its runs under way (only of these points).")
   q.add_argument("study")
   q.add_argument("points", nargs="*")
+  q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (several: repeat; "
+                 "default: all), e.g. not again on the others.")
   q.set_defaults(fn=cmd_study_cancel)
   q = ss.add_parser("log", help="The end of a run's stdout and stderr.")
   q.add_argument("study")

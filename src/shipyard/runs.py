@@ -125,6 +125,11 @@ def warmup_arrays(warmup: int, items: list) -> list:
       where[rep] = (len(out) - 1, [it[0]["pkey"] for it in out[-1][0]])
   return out
 
+def on_target(target, on) -> bool:
+  """Whether a run's target (MACHINE or MACHINE%ENV) is one of on (targets or machines; none: all)."""
+  return not on or target in on or base_of(target) in on
+
+
 class Runs:
   """Yard: studies."""
 
@@ -1017,8 +1022,8 @@ rm -rf "$d"
       self.x("INSERT INTO studies (name, path, pins, created) VALUES (?, ?, '{}', ?) ON CONFLICT(name) DO UPDATE SET "
              "path=excluded.path", (name, str(s.path), time.time()))
 
-  def build_runs(self, name, repin=False, only=None) -> dict:
-    """Build what the study's runs need (only: [slugs]; default: all) that is not up to date and not under way, with
+  def build_runs(self, name, repin=False, only=None, on=None) -> dict:
+    """Build what the study's runs need (only: [slugs]; default: all; on: [targets or machines]) that is not up to date and not under way, with
     the codes they need, without submitting the runs: their commits are pinned first (as submitting does), so the
     runs submitted later use these builds. {builds: ids asked for, total: builds the runs need, problems}."""
     s = self.study(name)
@@ -1026,19 +1031,19 @@ rm -rf "$d"
       self.pin_study(s, repin)
       runs, problems = self.runs_of(s)
       want = sorted({(s.code, r["target"], r["instance"]) for r in runs
-                     if r["instance"] and not r["problem"] and (not only or r["point"]["slug"] in only)})
+                     if r["instance"] and not r["problem"] and (not only or r["point"]["slug"] in only) and on_target(r["target"], on)})
       memo = {}
       todo = [k for k in want if self.cell(*k, memo)["state"] not in ("up to date", "running", "starting", "queued")]
       ids = self.request(todo) if todo else []
     self.wake.set()
     return {"builds": ids, "total": len(want), "problems": problems}
 
-  def submit_study(self, name, mode="both", repin=False, only=None, runs_=None) -> dict:
+  def submit_study(self, name, mode="both", repin=False, only=None, runs_=None, on=None) -> dict:
     """Submit the runs that were never submitted (missing), those that failed (failed), or both; again: the
     finished ones (completed too), whose data the new run replaces (what was copied back, their row in the
     results: gone until it is done). Their builds are requested (the parameter builds, with the codes they need)
     and each group goes in once its build is done. only: [slugs] (default: all points); runs_: [{target, slug,
-    rep}] (only these)."""
+    rep}] (only these); on: [targets or machines] (default: all; e.g. not again on a machine added later)."""
     if mode not in ("both", "missing", "failed", "again"):
       raise ValueError(f"mode {mode!r}: both, missing, failed or again")
     pick = {(str(x.get("target")), str(x.get("slug")), int(x.get("rep") or 1)) for x in runs_ or []}
@@ -1049,7 +1054,7 @@ rm -rf "$d"
       rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (name,))}
       chosen, skipped, want = [], 0, set()
       for run in runs:
-        if only and run["point"]["slug"] not in only:
+        if (only and run["point"]["slug"] not in only) or not on_target(run["target"], on):
           continue
         if pick and (run["target"], run["point"]["slug"], run["rep"]) not in pick:
           continue
@@ -1651,12 +1656,12 @@ fi
     return [one(x) for x in rels] if isinstance(rels, list) else one(rels)
 
   # actions
-  def cancel_study(self, name, slugs=None) -> int:
+  def cancel_study(self, name, slugs=None, on=None) -> int:
     """Cancel the study's runs that are under way (only those of the points slugs): waiting ones at once, submitted
     ones with scancel (Slurm) or by the shell launcher (not started: skipped; the running one: the whole array)."""
     rows = self.q("SELECT runs.*, arrays.launcher, arrays.jobdir FROM runs LEFT JOIN arrays ON arrays.id = runs.array "
                   f"WHERE runs.study=? AND runs.state IN ({','.join('?' * len(UNDER_WAY))})", (name, *UNDER_WAY))
-    rows = [r for r in rows if not slugs or r["slug"] in slugs]
+    rows = [r for r in rows if (not slugs or r["slug"] in slugs) and on_target(r["target"], on)]
     by_machine = defaultdict(list)
     n = 0
     for r in rows:

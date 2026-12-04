@@ -233,10 +233,10 @@ class Handler(BaseHandler):
 
   def post_study_submit(self, arg, name):
     self.send_json(self.hub.submit_study(name, arg.get("mode", "both"), bool(arg.get("repin")), arg.get("points") or None,
-                                         arg.get("runs") or None))
+                                         arg.get("runs") or None, arg.get("on") or None))
 
   def post_study_build_runs(self, arg, name):
-    self.send_json(self.hub.build_runs(name, bool(arg.get("repin")), arg.get("points") or None))
+    self.send_json(self.hub.build_runs(name, bool(arg.get("repin")), arg.get("points") or None, arg.get("on") or None))
 
   def post_study_process(self, arg, name):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),
@@ -249,7 +249,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.save_post(name, arg.get("post") or {}))
 
   def post_study_cancel(self, arg, name):
-    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None)})
+    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None)})
 
   def post_study_poll(self, arg, name):
     self.hub.poll_runs(name)
