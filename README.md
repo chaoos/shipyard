@@ -78,7 +78,10 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
 - **Running studies** (of machines, environments and codes; `[… .run]`): env lines before a run, the
   launch command a job script gets as `{srun}` (default `srun`, plus a rank wrapper), sbatch options
   that come before the job script's own (`--account=s1234`), variables the run must have, and the
-  launcher (Slurm, or one run after the other without a scheduler). Machine, environment, the codes it
+  launcher (Slurm, or one run after the other without a scheduler: on the whole machine, every study's
+  runs share it, so nothing runs beside a timed run; *runs at once* (`parallel`, default 1) allows more).
+  With Slurm, Slurm places the jobs: `--exclusive` in the sbatch options gives each one whole nodes,
+  so no other job shares them. Machine, environment, the codes it
   needs, then the code: env lines and sbatch options add up, the others are replaced.
 - **`studies = ["~/studies/*/study.toml"]`:** where the studies are (set from the page the first
   time; relative to the configuration).

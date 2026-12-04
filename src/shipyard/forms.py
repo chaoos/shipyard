@@ -217,7 +217,7 @@ def parse_needs(text: str):
   return {d: v for d, v in pairs} if any(v for _, v in pairs) else [d for d, _ in pairs]
 
 
-RUN_FORM = ("run_env", "run_srun", "run_rank_wrapper", "run_sbatch", "run_requires_run_env", "run_launcher")
+RUN_FORM = ("run_env", "run_srun", "run_rank_wrapper", "run_sbatch", "run_requires_run_env", "run_launcher", "run_parallel")
 
 
 def run_form(r: dict) -> dict:
@@ -225,7 +225,8 @@ def run_form(r: dict) -> dict:
   r = r or {}
   return {"run_env": "\n".join(as_lines(r.get("env"))), "run_srun": str(r.get("srun", "")),
           "run_rank_wrapper": str(r.get("rank_wrapper", "")), "run_sbatch": "\n".join(r.get("sbatch", [])),
-          "run_requires_run_env": ", ".join(r.get("requires_run_env", [])), "run_launcher": str(r.get("launcher", ""))}
+          "run_requires_run_env": ", ".join(r.get("requires_run_env", [])), "run_launcher": str(r.get("launcher", "")),
+          "run_parallel": str(r.get("parallel", ""))}
 
 
 def run_from_form(f: dict, where: str) -> dict:
@@ -250,6 +251,10 @@ def run_from_form(f: dict, where: str) -> dict:
     if t("run_launcher").strip() not in ("slurm", "shell"):
       raise ValueError(f"{where} run: launcher is slurm or shell")
     out["launcher"] = t("run_launcher").strip()
+  if t("run_parallel").strip():
+    if not t("run_parallel").strip().isdigit() or int(t("run_parallel")) < 1:
+      raise ValueError(f"{where} run: runs at once: a number, 1 or more")
+    out["parallel"] = int(t("run_parallel"))
   return out
 
 

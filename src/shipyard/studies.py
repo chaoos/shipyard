@@ -777,12 +777,12 @@ def run_layers(cfg: Config, code: str, target: str, variant: str, needs_order: l
 def merge_run(layers: list[tuple[str, dict]]) -> dict:
   """The run settings of the layers: env lines and sbatch options add up, srun, rank_wrapper and launcher are
   replaced, requires_run_env adds up."""
-  out = {"env": [], "sbatch": [], "srun": None, "rank_wrapper": "", "launcher": None, "requires_run_env": []}
+  out = {"env": [], "sbatch": [], "srun": None, "rank_wrapper": "", "launcher": None, "parallel": None, "requires_run_env": []}
   for _, layer in layers:
     out["env"] += as_lines(layer.get("env"))
     out["sbatch"] += list(layer.get("sbatch", []))
     out["requires_run_env"] += [v for v in layer.get("requires_run_env", []) if v not in out["requires_run_env"]]
-    for k in ("srun", "rank_wrapper", "launcher"):
+    for k in ("srun", "rank_wrapper", "launcher", "parallel"):
       if k in layer:
         out[k] = layer[k]
   out["env"] = list(dict.fromkeys(out["env"]))
@@ -845,9 +845,16 @@ def task_file(run: dict) -> str:
           f"SHIPYARD_LAUNCH={shlex.quote(run['launch'])}\n")
 
 
-def shell_runner(jobdir: str, n: int) -> str:
-  """The shell launcher: the tasks of an array one after another (in a detached job of its own)."""
-  return f"for i in $(seq 0 {n - 1}); do SHIPYARD_TASK=$i bash {shlex.quote(jobdir)}/job.sh; done\nexit 0\n"
+def shell_runner(jobdir: str, n: int, slots: str | None = None, parallel: int = 1) -> str:
+  """The shell launcher: the tasks of an array one after another (in a detached job of its own), each once it has
+  one of the machine's slots (slots: their directory; parallel: how many there are), which every array of every
+  study on the machine shares: no more runs at once than that (with flock; without it, an array's alone)."""
+  q = shlex.quote
+  take = (f"  if command -v flock >/dev/null 2>&1; then  # (a slot of the machine: wait for one)\n"
+          f"    while :; do for s in $(seq 1 {parallel}); do exec 9>{q(slots)}/slot$s; flock -n 9 && break 2; exec 9>&-; done; sleep 2; done\n"
+          f"  fi\n") if slots else ""
+  return ((f"mkdir -p {q(slots)}\n" if slots else "") + f"for i in $(seq 0 {n - 1}); do\n{take}"
+          f"  SHIPYARD_TASK=$i bash {q(jobdir)}/job.sh\n  exec 9>&-\ndone\nexit 0\n")
 
 
 def set_lines(text: str, lines: list[tuple[str, str]]) -> str:

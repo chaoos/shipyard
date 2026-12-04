@@ -857,6 +857,7 @@ rm -rf "$d"
     groups = {"run": list(run_vals), "launch": ["srun", "nodes", "ntasks", "args"], "point": list(p["values"]),
               "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args")]}
     return {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
+            "parallel": merged["parallel"] or 1,
             "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
             "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
 
@@ -1219,7 +1220,7 @@ rm -rf "$d"
     else:  # (the shell launcher: the tasks one after another, detached, with a heartbeat)
       w.append(f"""mkdir -p "$d/runner"
 cat > "$d/runner/cmd.sh" <<'{EOF}'
-{shell_runner(jobdir, len(items))}{EOF}
+{shell_runner(jobdir, len(items), f"{root}/studies/.slots", max(rr.get("parallel") or 1 for _, rr in items))}{EOF}
 cat > "$d/runner/ts.py" <<'{EOF}'
 {TIMESTAMPER}{EOF}
 cat > "$d/runner/job.sh" <<'{EOF}'
@@ -1401,11 +1402,12 @@ fi
         if mk["exit"] != "":
           a = "completed" if mk["exit"] == "0" else "cancelled" if mk["exit"] == "cancelled" else "failed"
           end = mk.get("ended") or now
-          upd = {"state": a, "exit_code": mk["exit"], "finished": end, "started": started, "nodelist": host, "nnodes": nn,
+          upd = {"state": a, "exit_code": mk["exit"], "finished": end, "started": started, "nodelist": host, "nnodes": nn, "reason": None,
                  "elapsed": end - started if started else None, "node_hours": nn * (end - started) / 3600 if started else None}
         elif ru["state"] == "running":
-          upd = ({"state": "running", "started": started, "nodelist": host, "nnodes": nn} if started
-                 else {"state": "pending", "reason": "earlier runs of the array first"})
+          upd = ({"state": "running", "started": started, "nodelist": host, "nnodes": nn, "reason": None} if started
+                 else {"state": "pending", "reason": "waiting for its turn: runs on this machine one after another "
+                                                      "(Configuration → machine → Running studies: runs at once)"})
         else:
           gone = "cancelled" if ru["cancel"] or mk["cancel"] else "lost"
           upd = {"state": gone, "finished": now, "started": started,

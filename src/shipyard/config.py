@@ -28,8 +28,9 @@ VARIANT_KEYS = LAYER_KEYS | {"machines", "envs", "branch", "current", "descripti
 ON_KEYS = LAYER_KEYS | {"envs"}
 # [machines.M.run], [machines.M.envs.E.run], [codes.C.run]: how its binaries run (studies), layered like env lines:
 # machine, environment, the codes it needs, the code, the study. env lines add up, sbatch options add up, srun,
-# rank_wrapper and launcher are replaced. launcher: slurm (default) or shell (a workstation: runs one after another).
-RUN_KEYS = {"env", "srun", "sbatch", "rank_wrapper", "requires_run_env", "launcher"}
+# rank_wrapper and launcher are replaced. launcher: slurm (default) or shell (a workstation: runs one after another;
+# parallel: how many at once on the machine, of all studies: 1 by default).
+RUN_KEYS = {"env", "srun", "sbatch", "rank_wrapper", "requires_run_env", "launcher", "parallel"}
 LAUNCHERS = ("slurm", "shell")
 BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR has no table of its own
 SCALAR = (str, int, float, bool)
@@ -64,13 +65,15 @@ TYPES = {  # key: (check, what it should be)
   # (relative to the configuration's directory), with the placeholders of the build and {NAME}, {NAME0}, ... of its parameters
   "files": (lambda v: isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
             "a table \"path in the checkout\" = \"template file\""),
-  "run": (lambda v: isinstance(v, dict), "a table [... .run] (env, srun, sbatch, rank_wrapper, requires_run_env, launcher)"),
+  "run": (lambda v: isinstance(v, dict), "a table [... .run] (env, srun, sbatch, rank_wrapper, requires_run_env, launcher, parallel)"),
   "srun": (lambda v: isinstance(v, str), "a string (the launch command, e.g. srun --cpu-bind=socket)"),
   "rank_wrapper": (lambda v: isinstance(v, str), "a string (a command between srun and the program, per rank)"),
   "sbatch": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of sbatch options"),
   "requires_run_env": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z_]\w*", x) for x in v),
                        "a list of names of environment variables"),
   "launcher": (lambda v: v in LAUNCHERS, " or ".join(LAUNCHERS)),
+  "parallel": (lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
+               "a number, 1 or more (the shell launcher: how many runs at once on the machine, of all studies)"),
 }
 PLACEHOLDER = re.compile(r"(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}")  # {name}, {code.name}; not ${VAR}
 # {name|pattern}: the pattern once per element of the var (* the element), separated by spaces; a plain value is
