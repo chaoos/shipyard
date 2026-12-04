@@ -1224,7 +1224,7 @@ cat > "$d/runner/ts.py" <<'{EOF}'
 {TIMESTAMPER}{EOF}
 cat > "$d/runner/job.sh" <<'{EOF}'
 {detached_script("")}{EOF}
-cd "$d/runner" && touch heartbeat && setsid nohup bash job.sh shipyard_study_{aid}. </dev/null >/dev/null 2>&1 &
+cd "$d/runner" && touch heartbeat && {{ setsid nohup bash job.sh shipyard_study_{aid}. </dev/null >/dev/null 2>&1 & }}
 echo "shell$!" """)
     out = m.sh("\n".join(w) + "\n", timeout=300).decode("utf-8", "replace").strip().splitlines()
     job = (out[-1] if out else "").split(";")[0].strip()
