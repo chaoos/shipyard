@@ -28,7 +28,7 @@ from .names import base_of
 from .params import param_values, recipe_id, split_instance, value_text
 from .render import build_paths, prepare_body, recipe_text, script_label, template_dest
 from .studies import (ALWAYS_COLLECT, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
-                      merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
+                      merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
 
 UNDER_WAY = ("waiting", "submitting", "pending", "running")
@@ -334,6 +334,7 @@ class Runs:
                         "scripts": {k: rd[k + "_sh"] for k in ("prepare", "configure", "build", "install") if rd.get(k + "_sh")},
                         "edits": sum(1 for x in rd["study_recipe"] if x["as"] in ("patch", "template", "script"))}
       out["array_script"] = job_script(s, a)
+      out["machines"] = self.machines_run(s)
       out["node_hours"] = s.node_hours(rr["res"])
       shown = set()
       ph = []
@@ -351,6 +352,19 @@ class Runs:
       add("build", sorted(rr["groups"]["build"]))
       out["placeholders"] = ph
       return out
+
+  def machines_run(self, s: Study) -> list[dict]:
+    """How a study runs on each of its targets (the Summary's check): [{target, launcher (what it runs with), own (the
+    configuration's launcher), sbatch (the configuration's options and the study's own there), on (it has its own)}]."""
+    cfg, out = self.config(), []
+    for t in dict.fromkeys(x for ts in s.targets.values() for x in ts):
+      ct = cfg.targets[t]
+      layers = [(None, cfg.machines[ct["_machine"]].get("run", {})), (None, ct.get("_env_run", {})), (None, cfg.codes[s.code].get("run", {}))]
+      merged, on = merge_run(layers), on_settings(s.on, t)
+      own = merged["launcher"] or "slurm"
+      out.append({"target": t, "launcher": s.launcher or own, "own": own, "sbatch": merge_options(merged["sbatch"] + on["sbatch"]),
+                  "config_sbatch": merged["sbatch"], "on": bool(on["sbatch"] or on["env"] or on["srun"] is not None)})
+    return out
 
   def source_preview(self, name, form, location=None, pick=None) -> dict:
     """The study's changes to the source (its templates and scripts) for one run's point, tried on a throwaway copy
@@ -831,19 +845,19 @@ rm -rf "$d"
     values.update(run_vals)
     layers = run_layers(cfg, s.code, t, inst, r["order"])
     merged = merge_run(layers)
+    on = on_settings(s.on, t)  # (the study's own on this machine: over the configuration's and the job script's)
     launcher = s.launcher or merged["launcher"] or "slurm"
-    srun = merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
-    values["srun"] = " ".join(x for x in (s.fill(srun, values, "srun"), s.fill(merged["rank_wrapper"], values, "rank_wrapper"))
-                              if x.strip())
+    srun = on["srun"] if on["srun"] is not None else merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
+    values["srun"] = ""  # (filled with the job script: {nodes}, {ntasks} of its #SBATCH lines, e.g. mpirun -n {ntasks})
     for k in p["values"]:
       if k in values and k not in r["params"] and k not in param_values(r["params"]):
         raise ValueError(f"the value {k} has the name of one of shipyard's placeholders ({{{k}}}): rename it")
     values.update({k: value_text(x) for k, x in p["values"].items()})
-    sc = s.script_of(values)
+    sc = s.script_of(values, late={"srun": [srun, merged["rank_wrapper"]]})
     values = sc["values"]
     fill = lambda text, where: s.fill(text, values, where)  # noqa: E731
-    run_env = [fill(line, "run env") for line in merged["env"]] + sc["runtime"]["env"]
-    sbatch = merge_options([fill(o, "sbatch") for o in merged["sbatch"]] + sc["sbatch"])
+    run_env = [fill(line, "run env") for line in merged["env"]] + [fill(line, f"on.{t} env") for line in on["env"]] + sc["runtime"]["env"]
+    sbatch = merge_options([fill(o, "sbatch") for o in merged["sbatch"]] + sc["sbatch"] + [fill(o, f"on.{t} sbatch") for o in on["sbatch"]])
     files = {}
     for x in s.files:
       try:

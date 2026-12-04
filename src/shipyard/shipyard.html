@@ -2920,7 +2920,7 @@ let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
 let runBuildLog = null;  // (the study view, tab Builds: the log shown, {id, text})  // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
-    commit: 'pin', repeats: '1', warmup: '', launcher: '', outputs: [], results: '', array_limit: '',
+    commit: 'pin', repeats: '1', warmup: '', launcher: '', outputs: [], results: '', array_limit: '', on: [],
     scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', options: '', setup: '', runs: 'first'}, params: {}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
@@ -3069,6 +3069,7 @@ function readStudyForm() {
   if (root.querySelector('[data-skeep]')) f.keep_std = Object.fromEntries([...root.querySelectorAll('[data-skeep]')].map(x => [x.dataset.skeep, x.checked]));
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || ''}));
   f.uses = rows('uses').map(r => ({...(r.querySelector('[data-mv]') ? (vs => ({value: vs[0] || '', values: vs}))([...r.querySelectorAll('[data-mv]:checked')].map(x => x.value)) : {value: val(r, 'value'), values: [val(r, 'value')]}), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here', patches: [...r.querySelectorAll('[data-upatch]:checked')].map(x => x.value)}));
+  if (root.querySelector('[data-srow="on"]')) f.on = rows('on').map(r => ({key: r.dataset.key, sbatch: val(r, 'sbatch'), env: val(r, 'env'), srun: val(r, 'srun')}));
   // (the values taken: the study's Post-process tab; the form keeps them as they are)
   const loc = $('#sf-location'); if (loc) runLoc = loc.value;
   return f;
@@ -3230,6 +3231,7 @@ function studyEditorHtml(isNew) {
       <li><code>{srun}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm), <code>{prefix}</code> where the build is installed.</li>
       <li>What it prints goes to <code>stdout</code> and <code>stderr</code> of the run; its exit code says whether the run worked (0).</li></ul>`,
       `<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
+      ${onHtml(f)}
       <div id="sf-progs">${progsHtml()}</div>
       ${profileHtml(f)}`,
       `<button class="small" data-sexample="script" title="Replace it with an example that fits the scaling">Example</button>`],
@@ -3317,6 +3319,8 @@ function normForm(f) {
   const sc = f.scaling || {};
   return {name: t(f.name), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(), targets: [...(f.targets || [])].sort(), commit: t(f.commit),
     launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
+    on: (f.on || []).map(x => ({key: t(x.key).trim(), sbatch: t(x.sbatch).split('\n').map(o => o.trim()).filter(o => o && !o.startsWith('#')).join('\n'),
+      env: t(x.env).split('\n').filter(l => l.trim()).join('\n'), srun: t(x.srun).trim()})).filter(x => x.key && (x.sbatch || x.env || x.srun)).sort((a, b) => a.key.localeCompare(b.key)),
     scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
     axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: !!a.zip, about: t(a.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
     uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), ...(u.as === 'script' && useNames(u).length > 1 ? {values: useNames(u)} : {}), as: t(u.as) || 'flag',
@@ -3332,7 +3336,7 @@ function normForm(f) {
     patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff)})),
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
-const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where',
+const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script',
   scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', params: 'params', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
@@ -3375,7 +3379,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   const plus = d.filter(r => r[0] === '+').length, minus = d.filter(r => r[0] === '-').length;
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
-const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks',
+const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', on: 'run settings per machine',
   scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
@@ -3587,10 +3591,40 @@ Write it in the use's text (<code>{NAME}</code>, <code>{NAME[0]}</code> …, <co
   const lonely = inputFilePlaces(f).filter(x => !x.places.length);
   const warn4 = lonely.length ? `<div class="banner warn">Input file${lonely.length > 1 ? 's' : ''} never named: ${lonely.map(x => `<a data-sftab="files"><code>${esc(x.name)}</code></a>`).join(', ')}.
 ${lonely.length > 1 ? 'They are' : 'It is'} written into each run's directory, but the <a data-sftab="script">job script</a> does not name ${lonely.length > 1 ? 'them' : 'it'}: give ${lonely.length > 1 ? 'them' : 'it'} to the program (<code>{srun} {prefix}/bin/app ${esc(lonely[0].name)}</code>). Fine if the program opens ${lonely.length > 1 ? 'them by their fixed names' : 'it by its fixed name'}; else remove ${lonely.length > 1 ? 'them' : 'it'}.</div>` : '';
+  const ms = (p && p.machines) || [], wide = (f.targets || []).length > 1 || ms.length > 1 ? onScriptWide(f) : [];
+  const warn5 = wide.length ? `<div class="banner warn">The job script sets ${wide.map(o => `<code>${esc(o)}</code>`).join(', ')} for every machine (${ms.map(m => `<code>${esc(m.target)}</code>`).join(', ') || 'all of them'}), over their own settings.
+If it differs between them, take it out of the <a data-sftab="script">job script</a> and set it per machine: <a data-sftab="script">On each machine</a> (this study), Configuration → Running studies (every study), or a machine var (<code>#SBATCH --account={account}</code>).</div>` : '';
+  const forced = ms.filter(m => m.launcher !== m.own);
+  const warn6 = forced.length ? `<div class="banner warn">The study runs ${forced.map(m => `<code>${esc(m.target)}</code>`).join(', ')} with ${forced[0].launcher === 'slurm' ? 'Slurm' : 'the shell launcher'} (<a data-sftab="where">Where → Advanced → launcher</a>), but ${forced.length > 1 ? 'they are' : 'it is'} configured for ${forced.map(m => m.own === 'slurm' ? 'Slurm' : 'the shell launcher').filter((x, i, a) => a.indexOf(x) === i).join(' / ')}.
+${forced.some(m => m.launcher === 'slurm') ? 'Without Slurm there, the runs cannot be submitted. ' : ''}Leave the launcher “as configured for the machine” to run each machine its own way.</div>` : '';
   const partly = partlyUsedValues(f);
   const warn2 = partly.length ? `<div class="banner warn">Only partly used: ${partly.map(x => `<a data-sftab="varies"><code>{${esc(x.name)}}</code></a> has ${x.parts} parts, only ${x.used.map(i => `<code>{${esc(x.name)}[${i}]}</code>`).join(', ')} ${x.used.length > 1 ? 'are' : 'is'} used (not ${[...Array(x.parts).keys()].filter(i => !x.used.includes(i)).map(i => `[${i}]`).join(', ')})`).join('; ')}.
 Runs whose values differ only in the other parts would be the same. Use the other parts too (parts count from 0), or the whole value.</div>` : '';
-  return `${status}${warn3}${warn}${warn2}${warn4}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f)}${inputFilePlaces(f).length ? `<div class="subhead">Where each input file is named</div><table class="kv vplaces">${inputFilePlaces(f).map(x => `<tr><th><code>${esc(x.name)}</code></th><td>${x.places.length ? x.places.map(y => `<div><a data-sftab="${y.tab}" title="Go to it">${esc(y.label)}</a>${y.line ? `: <code>${esc(y.line.length > 140 ? y.line.slice(0, 140) + '…' : y.line)}</code>` : ''}</div>`).join('') : '<span class="warnt">never named</span>'}</td></tr>`).join('')}</table>` : ''}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
+  return `${status}${warn3}${warn}${warn2}${warn4}${warn5}${warn6}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f)}${inputFilePlaces(f).length ? `<div class="subhead">Where each input file is named</div><table class="kv vplaces">${inputFilePlaces(f).map(x => `<tr><th><code>${esc(x.name)}</code></th><td>${x.places.length ? x.places.map(y => `<div><a data-sftab="${y.tab}" title="Go to it">${esc(y.label)}</a>${y.line ? `: <code>${esc(y.line.length > 140 ? y.line.slice(0, 140) + '…' : y.line)}</code>` : ''}</div>`).join('') : '<span class="warnt">never named</span>'}</td></tr>`).join('')}</table>` : ''}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
+}
+// --- the study's run settings on one machine ([on."M"], [on."M%E"]): over the configuration's and the job script's
+const ON_SCRIPT_WIDE = ['--account', '-A', '--partition', '-p', '--qos', '-q', '--constraint', '-C', '--reservation', '--clusters', '-M'];
+const onMachines = key => ((runPrev && runPrev.machines) || []).filter(m => m.target === key || m.target.startsWith(key + '%'));
+function onHtml(f) {
+  const have = f.on || [], keys = [...new Set([...(f.targets || []), ...have.map(x => x.key)])];
+  if (!keys.length) return '';
+  const row = k => {
+    const x = have.find(y => y.key === k) || {}, ms = onMachines(k), gone = !(f.targets || []).includes(k);
+    const cfgOpts = [...new Set(ms.flatMap(m => m.config_sbatch || []))], launchers = [...new Set(ms.map(m => m.launcher))];
+    return `<div class="srow" data-srow="on" data-key="${esc(k)}"><div class="row"><b class="mono">${esc(k)}</b>
+        <span class="meta">${launchers.length ? `runs with ${launchers.map(l => l === 'slurm' ? 'Slurm' : 'the shell launcher (no Slurm: #SBATCH lines are comments)').join(' / ')}` : ''}${cfgOpts.length ? ` · its configuration gives <code>${esc(cfgOpts.join(' '))}</code>` : ''}</span>
+        ${gone ? '<span class="warnt">not a machine of the study any more: empty it, or choose the machine again (Where)</span>' : ''}</div>
+      <div class="row" style="align-items:flex-start;gap:8px">
+        <label class="meta" style="flex:1">sbatch options, one per line (win over the job script's)<textarea data-r="sbatch" class="mono" rows="${Math.max(2, String(x.sbatch || '').split('\n').length + 1)}" spellcheck="false" placeholder="--account=s1234\n--partition=normal">${esc(x.sbatch || '')}</textarea></label>
+        <label class="meta" style="flex:1">env lines (after the configuration's)<textarea data-r="env" data-lang="sh" class="mono" rows="${Math.max(2, String(x.env || '').split('\n').length + 1)}" spellcheck="false" placeholder="export OMP_NUM_THREADS=8">${esc(x.env || '')}</textarea></label>
+        <label class="meta" style="width:220px">{srun} here (empty: the configuration's)<input type="text" data-r="srun" value="${esc(x.srun || '')}" class="mono" spellcheck="false" placeholder="${launchers.includes('shell') ? 'mpirun -n {ntasks}' : 'srun --cpu-bind=cores'}"></label></div></div>`;
+  };
+  return `<div class="subhead">On each machine <span class="help">this study's own run settings on one machine (or environment), when they differ: e.g. the account or partition it uses there. Over the machine's and code's (Configuration → Running studies) and the job script's; <code>--nodes</code>, <code>--ntasks</code>, <code>--time</code> stay the job script's. Empty: as configured. Kept as <code>[on."MACHINE"]</code> in study.toml</span></div>${keys.map(row).join('')}`;
+}
+// the job script's #SBATCH options that every machine gets (an account, a partition …): fine with one machine
+function onScriptWide(f) {
+  const head = String(f.script || '').split('\n').filter(l => /^#SBATCH\s/.test(l)).join(' ');
+  return ON_SCRIPT_WIDE.filter(o => new RegExp(`(^|\\s)${o.replace(/[-]/g, '\\-')}(=|\\s|$)`).test(head.replace(/#SBATCH/g, ' ')));
 }
 // --- profiling of the runs ([profile]): a tool in {profile}, checked on the machines -----------------------------
 const PROFILERS = {

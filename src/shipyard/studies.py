@@ -27,7 +27,7 @@ from .params import instance_name, parse_value, value_text
 
 STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
-              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot"}  # (command, resources, run, inputs: studies written before the job script)
+              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match", "group"}
@@ -269,6 +269,7 @@ class Study:
       if not ts:
         raise ValueError(f"{self.name}: {self.code}:{v} is built on none of {', '.join(targets)}")
       self.targets[v] = list(dict.fromkeys(ts))
+    self.on = check_on(d.get("on", {}), [t for ts in self.targets.values() for t in ts], cfg, self.name)
     self.commit = d.get("commit", "pin")
     if self.commit not in ("pin", "follow"):
       raise ValueError(f"{self.name}: commit = \"pin\" (the commit the study started with; default) or \"follow\" (the variant's)")
@@ -762,16 +763,19 @@ class Study:
       return ps[int(idx)]
     return STUDY_PH.sub(one, str(text))
 
-  def script_of(self, values: dict, lenient=False) -> dict:
+  def script_of(self, values: dict, lenient=False, late: dict | None = None) -> dict:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
     res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them,
-    and {args}, the values used as flags), runtime (runtime_of)}."""
+    and {args}, the values used as flags), runtime (runtime_of)}. late: {placeholder: [texts]} filled with those
+    (e.g. {srun}: mpirun -n {ntasks}), joined by spaces."""
     lines = self.script_text.splitlines(keepends=True)
     i = script_header_end(lines)
     head = self.fill("".join(lines[:i]), values, "job script (#SBATCH lines)", lenient)
     opts, dropped = sbatch_options(head)
     res = resources_of(opts)
     vals = {"nodes": res["nodes"], "ntasks": res["ntasks"], **values}
+    for k, parts in (late or {}).items():
+      vals[k] = " ".join(x for x in (self.fill(p, vals, k, lenient) for p in parts) if x.strip())
     rt = self.runtime_of(vals, lenient)
     vals["args"] = rt["args"]
     on = self.profiled(values.get("repeat", 1))
@@ -796,6 +800,59 @@ def run_layers(cfg: Config, code: str, target: str, variant: str, needs_order: l
          (f"machines.{t['_machine']}.envs.{t['_env']}.run", t.get("_env_run", {}))]
   out += [(f"codes.{d}.run", cfg.codes[d].get("run", {})) for d, _ in needs_order]
   out.append((f"codes.{code}.run", cfg.codes[code].get("run", {})))
+  return out
+
+
+ON_KEYS = {"sbatch", "env", "srun"}
+# (what the job script sets for every machine: {nodes}, {ntasks} and the node-hours come from it)
+ON_SCRIPT_OPTIONS = {"--nodes", "--ntasks", "--ntasks-per-node", "--time"}
+
+
+def check_on(on, targets: list[str], cfg, where: str) -> dict:
+  """[on."M"] and [on."M%E"] of a study: its run settings on one machine (or environment of one), over the
+  configuration's and its job script's: sbatch options (they win), env lines (after the configuration's), srun."""
+  if not isinstance(on, dict):
+    raise ValueError(f"{where}: [on.\"MACHINE\"] tables (sbatch, env, srun)")
+  machines = {cfg.targets[t]["_machine"] for t in targets}
+  out = {}
+  for k, x in on.items():
+    w = f"{where}: on.{k}"
+    if k not in machines and k not in targets:
+      raise ValueError(f"{w}: not one of its machines ({', '.join(sorted(machines | set(targets)))})")
+    if not isinstance(x, dict) or set(x) - ON_KEYS:
+      raise ValueError(f"{w}: a table of {', '.join(sorted(ON_KEYS))}")
+    item = {}
+    if "sbatch" in x:
+      if not isinstance(x["sbatch"], list) or not all(isinstance(o, str) for o in x["sbatch"]):
+        raise ValueError(f"{w}: sbatch = [\"--account=s1234\", …]")
+      opts, own = sbatch_options("".join(f"#SBATCH {o}\n" for o in x["sbatch"]))
+      if own:
+        raise ValueError(f"{w}: {', '.join(own)}: shipyard sets it")
+      script = [o for o in opts if o.split("=", 1)[0] in ON_SCRIPT_OPTIONS]
+      if script:
+        raise ValueError(f"{w}: {', '.join(script)}: the job script's (it gives {{nodes}}, {{ntasks}}, the node-hours)")
+      item["sbatch"] = opts
+    if "env" in x:
+      item["env"] = as_lines(x["env"])
+    if "srun" in x:
+      if not isinstance(x["srun"], str):
+        raise ValueError(f"{w}: srun = a text (the launch command, {{srun}})")
+      item["srun"] = x["srun"]
+    out[k] = item
+  return out
+
+
+def on_settings(on: dict, target: str) -> dict:
+  """A study's run settings on a target: of its machine, then of the target itself (they win)."""
+  out = {"sbatch": [], "env": [], "srun": None}
+  for k in (target.partition("%")[0], target):
+    x = on.get(k) or {}
+    out["sbatch"] += x.get("sbatch", [])
+    out["env"] += x.get("env", [])
+    if "srun" in x:
+      out["srun"] = x["srun"]
+    if k == target:
+      break
   return out
 
 
@@ -1415,6 +1472,8 @@ def study_to_form(data: dict, d: Path) -> dict:
     "variants": variants if isinstance(variants, list) else [variants], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""), "launcher": data.get("launcher", ""),
+    "on": [{"key": str(k), "sbatch": "\n".join(str(o) for o in (x or {}).get("sbatch", [])), "env": "\n".join(as_lines((x or {}).get("env"))),
+            "srun": str((x or {}).get("srun", ""))} for k, x in (data.get("on") or {}).items()],
     "outputs": [dict(o, keep=o["name"] in keep or any(out_name(e.get("file") or "stdout") == o["name"] for e in whole)) for o in outputs],
     "keep_std": {k: k in keep or any((e.get("file") or "stdout") == k for e in whole) for k in STD_FILES},
     "results": str(data.get("results", "")).strip().removesuffix(".csv"),
@@ -1528,6 +1587,19 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     data["warmup"] = int(t("warmup"))
   if t("launcher"):
     data["launcher"] = t("launcher")
+  on = {}
+  for x in f.get("on") or []:  # (the study's run settings on one machine: sbatch options one per line, env lines, srun)
+    k = str(x.get("key") or "").strip()
+    opts = [o.strip() for o in str(x.get("sbatch") or "").replace("\r\n", "\n").split("\n") if o.strip() and not o.strip().startswith("#")]
+    env = [ln for ln in str(x.get("env") or "").replace("\r\n", "\n").split("\n") if ln.strip()]
+    srun = str(x.get("srun") or "").strip()
+    if not k or not (opts or env or srun):
+      continue
+    if k in on:
+      raise ValueError(f"run settings on {k}: twice")
+    on[k] = {**({"sbatch": opts} if opts else {}), **({"env": env} if env else {}), **({"srun": srun} if srun else {})}
+  if on:
+    data["on"] = on
   files = {}
   script = str(f.get("script") or "").replace("\r\n", "\n")
   if not script.strip():
@@ -1753,6 +1825,8 @@ def study_toml(data: dict) -> str:
   for t in ("scaling", "axes", "zip", "about", "params", "profile"):
     if data.get(t):
       lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in data[t].items()]
+  for k, x in (data.get("on") or {}).items():  # (the study's run settings on a machine: [on."M"])
+    lines += ["", f"[on.{toml_key(k)}]"] + [f"{toml_key(a)} = {toml_value(v, multiline=True)}" for a, v in x.items()]
   for t in ("use", "patch", "files", "output", "extract", "derive", "plot"):
     for e in data.get(t, []):
       lines += ["", f"[[{t}]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in e.items()]

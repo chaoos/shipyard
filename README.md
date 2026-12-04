@@ -269,6 +269,15 @@ examples:
    directory, after the build's environment and the run settings of machine and code (Configuration
    → *Running studies*, whose sbatch options come first: the script's win). Shipyard sets `--array`,
    `--job-name` and `--output` itself; its exit code is the run's.
+   *On each machine*: the study's own run settings on one machine (or `M%E`) when they differ there,
+   e.g. its account: sbatch options (over the configuration's and the job script's; `--nodes`,
+   `--ntasks`, `--time` stay the script's), env lines (after the configuration's) and `{srun}`
+   (e.g. `mpirun -n {ntasks}` on a machine without Slurm; `{nodes}` and `{ntasks}` of the script's
+   `#SBATCH` lines, here and in the configuration's `srun`). Kept as `[on."daint"]` in study.toml;
+   the environment's (`[on."daint%gnu"]`) win over the machine's. With several machines, the
+   Summary warns about `--account`, `--partition`, `--qos`, `--constraint`, `--reservation` in the
+   job script (every machine gets them), and about a launcher chosen for the study that a machine is
+   not configured for.
    Before submitting, shipyard looks on the machine whether what the script names in a build
    (`{prefix}/bin/app`, `{build}/…`, `{CODE.prefix}/…`, with the run's values) is in the build used:
    a program in a `bin/` an executable file, anything else there at all. A run whose script names
