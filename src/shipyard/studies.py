@@ -900,9 +900,9 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
     if not files:
       problems.append(f"{e['name']}: no file {pat}")
       continue
-    if how == "file":  # (kept whole: its path in the run's directory; the results folder gets a copy)
+    if how == "file":  # (kept whole, each file it matches: its path in the run's directory; several: a list)
       rels = [str(x.relative_to(run_dir)) for x in files]
-      out[e["name"]] = {"first": rels[0], "last": rels[-1], "all": rels}[e.get("match", "last")]
+      out[e["name"]] = rels[0] if len(rels) == 1 else rels
       continue
     found, why = [], None
     for f in files:
@@ -1117,7 +1117,7 @@ def extract_from_form(rows: list) -> list[dict]:
       continue
     how = t("how", e) or "regex"
     what = {"regex": "regex", "csv": "column", "json": "key", "file": None}.get(how, "regex")
-    if not t("name", e) and (what is None or not t(what, e)):
+    if not t("name", e) and what and not t(what, e):
       continue
     if not t("name", e) or (what and not t(what, e)):
       raise ValueError("each value taken needs a name" + (" and " + {"regex": "a pattern", "column": "a column", "key": "a key"}[what] if what else ""))
@@ -1130,9 +1130,12 @@ def extract_from_form(rows: list) -> list[dict]:
       item[what] = str(e.get("regex")) if what == "regex" else t(what, e)
     if what and t("type", e) and t("type", e) != "float":
       item["type"] = t("type", e)
-    if t("match", e) and t("match", e) != "last":
+    if what and t("match", e) and t("match", e) != "last":
       item["match"] = t("match", e)
     ex.append(item)
+  names = [x["name"] for x in ex]
+  if len(set(names)) < len(names):
+    raise ValueError(f"two values taken are called {next(n for n in names if names.count(n) > 1)}: each needs its own name (its column)")
   return ex
 
 

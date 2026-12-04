@@ -260,8 +260,8 @@ examples:
    *text pattern* (a regular expression whose `( )` is the value: `Elapsed: ([0-9.]+) s`), a *CSV
    column* (its name in the header, or its number), a *JSON key* (`timings.solve`, list items by
    number), or *the whole file* (kept as it is, for values you only think of later: its column has
-   its path in the results folder, `files/MACHINE/POINT/rN/stdout`). Found several times: the last,
-   the first, or all. *Try it* on a finished run's files or
+   its path in the results folder, `files/MACHINE/POINT/rN/stdout`; every file a pattern matches,
+   then a list). A value found several times: the last, the first, or all. *Try it* on a finished run's files or
    on pasted output; the results folder.
 9. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since

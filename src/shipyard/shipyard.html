@@ -2281,7 +2281,8 @@ function studyEditorHtml(isNew) {
     ${whole ? `<span class="meta" title="${esc(EX_HOW.file[2])}">kept whole → <code>${esc(f.results || 'results')}/files/…</code></span><span></span>`
       : `<input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(EX_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(EX_HOW[how][2])}">
     <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([x, l]) => `<option value="${x}" ${x === (e.type || 'float') ? 'selected' : ''}>${l}</option>`).join('')}</select>`}
-    <select data-r="match" title="which one, if it is found several times (several lines, rows or files)">${[['last', 'last'], ['first', 'first'], ['all', 'all (a list)']].map(([x, l]) => `<option value="${x}" ${x === (e.match || 'last') ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    ${whole ? '<span class="meta" title="every file the name or pattern matches is kept (several: the column has a list)">each file</span>'
+      : `<select data-r="match" title="which one, if it is found several times (several lines, rows or files)">${[['last', 'last'], ['first', 'first'], ['all', 'all (a list)']].map(([x, l]) => `<option value="${x}" ${x === (e.match || 'last') ? 'selected' : ''}>${l}</option>`).join('')}</select>`}
     <button class="small" data-srm="extract" data-i="${i}">Remove</button></div>`;
   };
   const outRow = (o, i) => `<div class="srow outfile" data-srow="outputs"><input type="text" data-r="name" value="${esc(o.name)}" placeholder="${esc(outName(o.path) || 'timings')}" spellcheck="false" class="mono" title="its name, for Data from each run (empty: the path)">
@@ -2449,8 +2450,9 @@ function normForm(f) {
       lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : ''}; }),
     params: Object.fromEntries(Object.entries(f.params || {}).filter(([, v]) => t(v) !== '').map(([k, v]) => [k, t(v)])),
     script: t(f.script).replace(/\s+$/, ''), files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false})),
-    extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key)).map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
-      regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '', type: t(e.type) || 'float', match: t(e.match) || 'last'})),
+    extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key) || e.how === 'file').map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
+      regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '',
+      type: e.how === 'file' ? 'float' : t(e.type) || 'float', match: e.how === 'file' ? 'last' : t(e.match) || 'last'})),
     outputs: (f.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), about: t(o.about).trim()})), results: t(f.results),
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
@@ -2501,7 +2503,7 @@ const LABELS = {name: 'name', description: 'description', code: 'code', variants
   scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
-const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match || 'last') !== 'last' ? ` (${e.match})` : ''}`;
+const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match || 'last') !== 'last' && e.how !== 'file' ? ` (${e.match})` : ''}`;
 const axisText = a => `${a.name} = ${splitVals(a.values).join(', ')}${a.zip ? ' (paired)' : ''}`;
 function changeHtml([k, a, b]) {
   const qq = v => v === '' ? '<span class="meta">(empty)</span>' : `<code>${esc(v)}</code>`;
@@ -2647,6 +2649,8 @@ function summaryHtml(f = readStudyForm()) {
   if (n.scaling.kind && !splitVals(n.scaling.counts).length) missing.push(['varies', `how many ${n.scaling.over} (the scaling)`]);
   if (n.scaling.kind && !splitVals(n.scaling.size).length) missing.push(['varies', 'the problem size (the scaling)']);
   if (!n.script.trim()) missing.push(['script', 'a job script']);
+  for (const e of n.extract.filter(e => !e.name)) missing.push(['results', `a name for ${e.how === 'file' ? 'the whole file' : 'the value'} taken from ${e.file} (Data: its column in the results)`]);
+  for (const x of [...new Set(n.extract.map(e => e.name).filter((x, i, a) => x && a.indexOf(x) !== i))]) missing.push(['results', `another name for one of the two values taken called ${x}`]);
   if (n.uses.some(u => u.as === 'flag') && !n.script.includes('{args}')) missing.push(['script', '{args} in the job script (where the flags go)']);
   for (const x of ((p && p.source_files) || []).filter(x => !x.ok)) missing.push(['varies', `${x.file} in the code's repository (at ${x.sha.slice(0, 10)})`]);
   if (n.profile.tool && !n.script.includes('{profile}')) missing.push(['script', '{profile} in the job script (where the profiler goes)']);
