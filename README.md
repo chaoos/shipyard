@@ -64,8 +64,8 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `test_targets` (tests or regexes offered first, e.g. `["invert_test.*"]`). The names offered come
   from `list_targets` and `list_tests`: commands that print them (`cmake --build {build} --target
   help`, `ctest --test-dir {build} -N`; make's `... name`, ninja's `name: phony`, ctest's `Test #1:
-  name`, or a name per line), run in the build directory on the machine after every build of all
-  and with *List*.
+  name`, or a name per line), run in the build directory on the machine after every build (also of
+  some targets) and configure, and with *List*.
 - **Layers**, from general to specific: machine, environment, code, `[codes.C.by.VAR.VALUE]` (for the
   machines or environments whose var VAR has that value, e.g. the Kokkos backend by
   `vars = { gpu = "nvidia" }`; `default` for the rest), `[codes.C.on.M]` or `[codes.C.on."M%E"]`,
@@ -142,7 +142,8 @@ of the build. Without an install step, studies run the build directory (`{build}
 - **Test only** (or `shipyard test -t 'dslash_.*' C@M`): the code's `test_target` command with a test
   name or regex, typed in or picked (the dropdown offers `test_targets`, the tests that failed in the
   last run, what `list_tests` printed, and the tests the CMake files declare, `add_test`). Its result is not the build's; a filter
-  that matches no test fails.
+  that matches no test fails. Test runs test the build directory as it is: also after a Build of
+  some targets only.
 - **Jobs** run detached on the machine (`<root>/jobs/<id>`: heartbeat, exit code, timestamped log;
   the 30 newest are kept), survive the ssh connection and shipyard itself, and are picked up by the
   next shipyard process. Up to `max_builds` per machine, one per code and variant; a build whose

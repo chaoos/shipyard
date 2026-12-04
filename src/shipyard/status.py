@@ -33,10 +33,12 @@ class Status:
     rows = self.q(sql + " ORDER BY id DESC LIMIT 1", args)
     return rows[0] if rows else None
 
-  def built(self, code, machine, variant) -> dict | None:
+  def built(self, code, machine, variant, targets_too=False) -> dict | None:
     """The job whose build is in the build directory: the latest successful one that compiled (an update or a
-    Build of all targets), unless a Clean came after it."""
-    rows = self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state='done' AND target IS NULL AND "
+    Build of all targets), unless a Clean came after it. targets_too: also a Build of some targets (what a test
+    run tests: the build directory as it is)."""
+    rows = self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state='done' "
+                  f"{'' if targets_too else 'AND target IS NULL '}AND "
                   f"COALESCE(kind, 'build') IN ({','.join('?' * len(BUILT))}) ORDER BY id DESC LIMIT 1", (code, machine, variant, *BUILT))
     b = rows[0] if rows else None
     c = self.last(code, machine, variant, ("done",), "clean")
@@ -168,7 +170,7 @@ class Status:
       "configure": None if r and r["configure_sh"] else "no configure step",
       "compile": None if r and (busy or not r["configure_sh"] or configured) else "not configured: Configure first (or Update)",
       "install": "no install step" if not (r and r["install_sh"]) else None if ok or busy else "nothing built",
-      "test": "no test step" if not (r and r["test_sh"]) else None if ok or busy else "nothing built",
+      "test": "no test step" if not (r and r["test_sh"]) else None if ok or busy or self.built(*key, targets_too=True) else "nothing built",
       "clean": None if busy or last or cfg_state else "nothing to remove", "update": None}
     for k, why in under.items():
       if why and not out["stages"][k]:

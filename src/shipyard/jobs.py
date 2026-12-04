@@ -99,7 +99,7 @@ class Jobs:
         if queued and queued["kind"] == "test" and queued["target"] == target:
           out.append(queued["id"])
           continue
-        before, done = self.last(*key, ACTIVE, kind=None), self.built(*key)
+        before, done = self.last(*key, ACTIVE, kind=None), self.built(*key, targets_too=True)
         if not before and not done:
           raise ValueError(f"{'@'.join(key[:2])}:{key[2]} was never built: build it first (or build and test)")
         if not before and done["renamed_from"]:
@@ -356,7 +356,7 @@ class Jobs:
     try:
       m = self.machine(b["machine"])
       root = self.root(m)
-      ok = self.built(b["code"], b["machine"], b["variant"])
+      ok = self.built(b["code"], b["machine"], b["variant"], targets_too=True)
       if not ok:
         raise RuntimeError("nothing built: nothing to test")
       r = self.render(b["code"], b["machine"], b["variant"], root, b["id"], test=b["target"])
@@ -745,7 +745,7 @@ fi
     self.x("UPDATE builds SET progress=NULL, memory=NULL, live_counts=NULL WHERE id=?", (build_id,))
     self.diagnostics(build_id)
     log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} {state}")
-    if state == "done" and (b["kind"] or "build") in ("build", "compile") and not b["target"]:  # (its targets and tests now)
+    if state == "done" and (b["kind"] or "build") in ("build", "compile", "configure"):  # (its targets and tests now)
       threading.Thread(target=self.list_after_build, args=(b["code"], b["machine"], b["variant"]), daemon=True).start()
     self.wake.set()
 

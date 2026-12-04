@@ -1274,7 +1274,7 @@ function listHtml(p, kind) {
   if (!(p.lists || []).includes(kind))
     return `<span class="meta">from the sources only; for the ${kind} of the build, give ${esc(sel.code)} a <code>${cmd}</code> command (e.g. <code>${kind === 'tests' ? 'ctest --test-dir {build} -N' : 'cmake --build {build} --target help'}</code>; ${edit})</span>`;
   const n = ls && ls[kind] ? ls[kind].length : null;
-  return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(sel.machine)} now (they also run after every build of all)">${busy ? 'Listing…' : 'List'}</button>
+  return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(sel.machine)} now (they also run after every build and configure)">${busy ? 'Listing…' : 'List'}</button>
     <span class="meta">${n !== null ? `${n} ${kind} in the build directory (${ago(ls.at)})` : ls ? `${cmd} not run yet` : 'not listed yet'}${ls && ls.error ? ` — <span class="cellerr">${esc(ls.error)}</span>` : ''}</span>`;
 }
 // A combo box: a text field (any text) with a list of suggestions [[name, group], ...] that opens with ▾, ↓ or
