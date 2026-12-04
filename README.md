@@ -263,22 +263,17 @@ examples:
    picked on a throwaway copy of the code at the commit its build uses (a shared clone, in a
    temporary directory: the code's clone is not changed), here, not on the machine, and without the
    build's environment: a marker's file before and after, a script's output and its `git diff`.
-8. **Output files:** the files each run writes that you want (they don't exist yet): a name (for
-   *Data*; empty: the path), what is in it, and its path relative to the run's own directory
-   (where its job script runs, one per run: `<root>/studies/NAME/runs/MACHINE/POINT/rN`):
-   `out/timings.json`, with wildcards (`out/*.json`, `**/*.csv`) and the run's values
-   (`out_{N}.json`). Not an absolute path: a file written elsewhere (`$SCRATCH`) is copied into the
-   run's directory at the end of the job script (`cp "$SCRATCH/out.json" .`). Each is copied back
-   after the run, with `stdout`, `stderr` and the profiler's reports.
-9. **Data from each run:** where the data is and how to read it; each value is a column of the
-   results table. Where: `stdout` (the default), `stderr`, or one of the output files. How: a
-   *text pattern* (a regular expression whose `( )` is the value: `Elapsed: ([0-9.]+) s`), a *CSV
-   column* (its name in the header, or its number), a *JSON key* (`timings.solve`, list items by
-   number), or *the whole file* (kept as it is, for values you only think of later: its column has
-   its path in the results folder, `files/MACHINE/POINT/rN/stdout`; every file a pattern matches,
-   then a list). A value found several times: the last, the first, or all. *Try it* on a finished run's files or
-   on pasted output; the results folder.
-10. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
+8. **Output files:** the files each run writes that you want (they don't exist yet): a name, what
+   is in it, and its path relative to the run's own directory (where its job script runs, one per
+   run: `<root>/studies/NAME/runs/MACHINE/POINT/rN`): `out/timings.json`, with wildcards
+   (`out/*.json`, `**/*.csv`) and the run's values (`out_{N}.json`). Not an absolute path: a file
+   written elsewhere (`$SCRATCH`) is copied into the run's directory at the end of the job script
+   (`cp "$SCRATCH/out.json" .`). Each is copied back after the run, with `stdout`, `stderr` (always)
+   and the profiler's reports. *In results/* (default: each): also in the results folder
+   (`files/MACHINE/POINT/rN/…`, hard links where it can), its path a column of `results.csv`
+   (`keep = [...]` in study.toml). The values are taken from these files afterwards, in the study's
+   *Post-process* tab. The results folder (default `results`) is chosen here too.
+9. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning
    lists the study's placeholders that nothing uses (its values, the scaling's: no use in *What

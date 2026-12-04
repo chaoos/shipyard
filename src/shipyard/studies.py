@@ -24,7 +24,7 @@ from .params import instance_name, parse_value, value_text
 
 STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
-              "command", "resources", "run", "inputs", "output", "about"}  # (command, resources, run, inputs: studies written before the job script)
+              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match"}
@@ -346,6 +346,11 @@ class Study:
     self.outputs = check_outputs(d.get("output", []), self.name)
     self.output_paths = {o["name"]: o["path"] for o in self.outputs}
     self.extract = check_extract(d.get("extract", []), self.name)
+    files = list(STD_FILES) + [o["name"] for o in self.outputs]
+    keep = d.get("keep", files)  # (the files also in the results folder; default: all)
+    if not isinstance(keep, list) or any(not isinstance(k, str) or k not in files for k in keep):
+      raise ValueError(f"{self.name}: keep = [the files also kept in the results folder: {', '.join(files)}]")
+    self.keep = list(dict.fromkeys(keep))
     for o in self.outputs:
       try:
         self.fill(o["path"], {n: "x" for n in self.value_names()}, f"output file {o['name']}: {o['path']!r}")
@@ -888,6 +893,11 @@ def file_pattern(pat: str, values: dict) -> str:
   return re.sub(r"\{(\w+)\}", one, re.sub(r"\{\w+\[\d+\]\}", "*", pat))
 
 
+def run_files(run_dir: Path, pat: str) -> list[Path]:
+  """The files of a run's directory a pattern (of an output file, filled in) matches, by name."""
+  return sorted(f for f in run_dir.rglob("*") if f.is_file() and fnmatch.fnmatch(str(f.relative_to(run_dir)), pat))
+
+
 def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, list[str]]:
   """({metric: value}, problems) from the collected files of a run: each [[extract]] (a regex's first group, a CSV
   column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point)."""
@@ -896,7 +906,7 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
   for e in study.extract:
     f = e.get("file") or "stdout"
     pat, how = file_pattern(outputs.get(f, f), values), e.get("how", "regex")
-    files = sorted(f for f in run_dir.rglob("*") if f.is_file() and fnmatch.fnmatch(str(f.relative_to(run_dir)), pat))
+    files = run_files(run_dir, pat)
     if not files:
       problems.append(f"{e['name']}: no file {pat}")
       continue
@@ -1015,7 +1025,7 @@ def write_if_changed(path: Path, text: str) -> bool:
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
 STUDY_ORDER = ["name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "script", "collect",
-               "hooks", "results", "array_limit"]
+               "hooks", "results", "keep", "combine", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
 
@@ -1060,13 +1070,17 @@ def study_to_form(data: dict, d: Path) -> dict:
     if p and p not in known and p not in {o["path"] for o in outputs}:
       outputs.append({"name": p, "path": p, "about": ""})
       known.add(p)
+  whole = [e for e in data.get("extract", []) if e.get("how") == "file"]  # (before: the whole file taken: now kept)
+  keep = set(data.get("keep", list(STD_FILES) + [o["name"] for o in outputs]))
   by_path = {o["path"]: o["name"] for o in outputs}
   out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731
   return {
     "name": str(data.get("name", "")), "description": str(data.get("description", "")), "code": data.get("code", ""),
     "variants": variants if isinstance(variants, list) else [variants], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)), "launcher": data.get("launcher", ""),
-    "outputs": outputs, "results": str(data.get("results", "")).strip().removesuffix(".csv"),
+    "outputs": [dict(o, keep=o["name"] in keep or any(out_name(e.get("file") or "stdout") == o["name"] for e in whole)) for o in outputs],
+    "keep_std": {k: k in keep or any((e.get("file") or "stdout") == k for e in whole) for k in STD_FILES},
+    "results": str(data.get("results", "")).strip().removesuffix(".csv"),
     "array_limit": str(data.get("array_limit", "") or ""),
     "scaling": {"kind": sc.get("kind", ""), "over": sc.get("over", "nodes"), "counts": list_text(sc.get("counts", [])),
                 "size": list_text(sc.get("size", []))},
@@ -1084,7 +1098,9 @@ def study_to_form(data: dict, d: Path) -> dict:
               "src": "repo" if u.get("as") == "script" and u.get("file") else "here"} for u in data.get("use", [])],
     "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
-                 "type": e.get("type", "float"), "match": e.get("match", "last")} for e in data.get("extract", [])],
+                 "type": e.get("type", "float"), "match": e.get("match", "last")} for e in data.get("extract", []) if e.get("how") != "file"],
+    "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", ""))} for x in data.get("derive", [])],
+    "combine": str(data.get("combine", "") or ""),
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
   }
 
@@ -1172,6 +1188,12 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   outputs = outputs_from_form(f.get("outputs") or [])
   if outputs:
     data["output"] = outputs
+  std = f.get("keep_std") or {}
+  keep = [k for k in STD_FILES if std.get(k, True) is not False]
+  keep += [(str(o.get("name") or "").strip() or str(o.get("path") or "").strip()) for o in f.get("outputs") or []
+           if isinstance(o, dict) and str(o.get("path") or "").strip() and o.get("keep", True) is not False]
+  if set(keep) != set(STD_FILES) | {o.get("name", o["path"]) for o in outputs}:
+    data["keep"] = keep
   if t("collect"):  # (a form of before output files)
     for p in (x.strip() for x in re.split(r"[,\n]+", t("collect"))):
       if p and p not in [o["path"] for o in outputs]:
@@ -1301,7 +1323,7 @@ def study_toml(data: dict) -> str:
   for t in ("scaling", "axes", "zip", "about", "params", "profile"):
     if data.get(t):
       lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in data[t].items()]
-  for t in ("use", "files", "output", "extract"):
+  for t in ("use", "files", "output", "extract", "derive"):
     for e in data.get(t, []):
       lines += ["", f"[[{t}]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in e.items()]
   return "\n".join(lines) + "\n"

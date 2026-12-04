@@ -24,7 +24,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import param_values, recipe_id, split_instance, value_text
 from .render import build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, file_pattern, run_files, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
 
@@ -1264,9 +1264,16 @@ fi
         metrics, problems = extract_metrics(s, local, json.loads(r["point"] or "{}"))
         if json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]"):
           self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))
+      under = f"files/{run_dir_name(r['target'])}/{r['slug']}/r{r['rep']}"
       for name in whole:
         if name in metrics:
-          metrics[name] = self.keep_files(s, local, f"files/{run_dir_name(r['target'])}/{r['slug']}/r{r['rep']}", metrics[name], keep)
+          metrics[name] = self.keep_files(s, local, under, metrics[name], keep)
+      if local.is_dir():  # (the files kept: their column has their path in the folder)
+        values = json.loads(r["point"] or "{}")
+        for name in s.keep:
+          rels = [str(f.relative_to(local)) for f in run_files(local, file_pattern(s.output_paths.get(name, name), values))]
+          if rels:
+            metrics[name] = self.keep_files(s, local, under, rels[0] if len(rels) == 1 else rels, keep)
       b = builds.get(r["build"])
       if r["build"] and b is None:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
