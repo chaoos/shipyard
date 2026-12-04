@@ -35,7 +35,8 @@ def toml_value(v, multiline=False) -> str:
 
 
 ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
-         "requires_env", "env", "configure", "build", "install", "test", "test_wrapper", "test_on_build"]
+         "requires_env", "env", "configure", "build", "install", "build_targets", "build_target", "install_target", "test", "test_wrapper",
+         "test_on_build"]
 
 
 def toml_table(path: list[str], data: dict) -> str:
@@ -264,6 +265,7 @@ def to_form(kind: str, d: dict) -> dict:
   def layer(l):
     return {"env": "\n".join(as_lines(l.get("env"))), "configure": str(l.get("configure", "")).strip("\n"),
             "build": str(l.get("build", "")).strip("\n"), "install": str(l.get("install", "")).strip("\n"),
+            "build_target": str(l.get("build_target", "")).strip("\n"), "install_target": str(l.get("install_target", "")).strip("\n"),
             "test": str(l.get("test", "")).strip("\n"), "test_wrapper": str(l.get("test_wrapper", "")),
             "test_on_build": bool(l.get("test_on_build")),
             "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
@@ -279,7 +281,7 @@ def to_form(kind: str, d: dict) -> dict:
                          **run_form(l.get("run"))}
                      for e, l in (d.get("envs") or {}).items()}}
   out = layer(d)
-  out.update(run_form(d.get("run")), params=vars_text(d.get("params", {})))
+  out.update(run_form(d.get("run")), params=vars_text(d.get("params", {})), build_targets=" ".join(d.get("build_targets", [])))
   out.update(path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
              current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
              envs=list(d["envs"]) if "envs" in d else None,
@@ -305,9 +307,11 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["configure"] = text("configure", l)
     if text("build", l).strip():
       out["build"] = text("build", l)
-    for k in ("install", "test"):
+    for k in ("install", "build_target", "install_target", "test"):
       if text(k, l).strip():
         out[k] = text(k, l)
+    if "build_target" in out and "{build_target}" not in out["build_target"]:
+      raise ValueError(f"{where}: build target: {{build_target}} where the targets go (e.g. make -j {{jobs}} {{build_target}})")
     if text("test_wrapper", l).strip():
       out["test_wrapper"] = text("test_wrapper", l).strip()
     if l.get("test_on_build"):
@@ -386,6 +390,12 @@ def from_form(kind: str, f: dict, name: str) -> dict:
   if f.get("envs"):  # (none: all of them)
     out["envs"] = list(f["envs"])
   out.update(layer(f, where))
+  bt = [x for x in re.split(r"[,\s]+", text("build_targets")) if x]
+  if bt:  # (the targets a study offers to build alone)
+    bad = [x for x in bt if not re.fullmatch(r"[\w.+/-]+", x)]
+    if bad:
+      raise ValueError(f"{where}: targets: {', '.join(bad)} is no target name")
+    out["build_targets"] = list(dict.fromkeys(bt))
   if "params" in f:
     ps = parse_vars(f.get("params", ""), f"{where} parameters")
     for k, v in ps.items():

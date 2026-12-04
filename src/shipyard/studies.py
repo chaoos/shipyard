@@ -25,7 +25,7 @@ from .config import LAUNCHERS, RUN_KEYS, SCHEDULERS, Config, as_lines, run_table
 from .names import variant_dir
 from .params import instance_name, parse_value, value_text
 
-STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "hooks", "collect",
+STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
               "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
@@ -270,6 +270,14 @@ class Study:
         raise ValueError(f"{self.name}: {self.code}:{v} is built on none of {', '.join(targets)}")
       self.targets[v] = list(dict.fromkeys(ts))
     self.on = check_on(d.get("on", {}), [t for ts in self.targets.values() for t in ts], cfg, self.name)
+    bt = d.get("build_target", [])  # (only these targets of the code are built: its build_target command)
+    bt = re.split(r"[,\s]+", bt) if isinstance(bt, str) else bt
+    if not isinstance(bt, list) or not all(isinstance(x, str) for x in bt):
+      raise ValueError(f"{self.name}: build_target = [the targets of the code it builds, e.g. \"check2\"]")
+    self.build_target = list(dict.fromkeys(x.strip() for x in bt if x.strip()))
+    bad = [x for x in self.build_target if not re.fullmatch(r"[\w.+/-]+", x)]
+    if bad:
+      raise ValueError(f"{self.name}: build_target: {', '.join(bad)} is no target name")
     self.commit = d.get("commit", "pin")
     if self.commit not in ("pin", "follow"):
       raise ValueError(f"{self.name}: commit = \"pin\" (the commit the study started with; default) or \"follow\" (the variant's)")
@@ -576,6 +584,8 @@ class Study:
                     "args": self.fill(u["text"].replace("{}", vt), own, f"{n} used as a script")} | ({"more": more} if more else {}))
       else:
         rec.append({"as": "script", "lang": u["lang"], "text": u["text"], "name": n, "value": vt} | ({"more": more} if more else {}))
+    if self.build_target:  # (only these targets: a build of its own)
+      rec.append({"as": "build_target", "targets": self.build_target})
     if not rec:
       return None, []
     return hashlib.sha1(json.dumps(rec, sort_keys=True).encode()).hexdigest()[:12], rec
@@ -1423,7 +1433,7 @@ def write_if_changed(path: Path, text: str) -> bool:
 
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
-STUDY_ORDER = ["name", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "script", "collect",
+STUDY_ORDER = ["name", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "script", "collect",
                "hooks", "results", "keep", "combine", "only", "leave_out", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
@@ -1478,6 +1488,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "variants": variants if isinstance(variants, list) else [variants], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
+    "build_target": " ".join(data["build_target"]) if isinstance(data.get("build_target"), list) else str(data.get("build_target", "")),
     "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")) or data.get("launcher", ""),
     "on": [{"key": str(k), "sbatch": "\n".join(str(o) for o in (x or {}).get("sbatch", [])), "env": "\n".join(as_lines((x or {}).get("env"))),
             "srun": str((x or {}).get("launch", (x or {}).get("srun", "")))} for k, x in (data.get("on") or {}).items()],
@@ -1592,6 +1603,9 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if not t("warmup").isdigit() or int(t("warmup")) >= reps:
       raise ValueError(f"warm-up repeats: a number below the repeats ({reps}): those run first, the others after them")
     data["warmup"] = int(t("warmup"))
+  bt = [x for x in re.split(r"[,\s]+", t("build_target")) if x]
+  if bt:
+    data["build_target"] = list(dict.fromkeys(bt))
   if t("launcher"):  # (the page's launcher: slurm, shell; written as scheduler = slurm, none)
     data["scheduler"] = "none" if t("launcher") == "shell" else t("launcher")
   on = {}

@@ -1611,7 +1611,7 @@ function fld(label, key, value, o = {}) {
 
 // In the tables of a machine, a property or a variant only the settings they have are shown, with links to
 // add the others (a table usually changes one or two things).
-const LAYER_FIELDS = [['env', 'env'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['test', 'test'],
+const LAYER_FIELDS = [['env', 'env'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
                       ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'vars'],
                       ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
 function layerFields(l, inherit) {
@@ -1642,6 +1642,10 @@ function layerFieldsAll(l, inherit) {
           hint: 'shell lines, run in {src} every time' + over})
     + fld('install', 'install', l.install, {area: true, ph: inherit ? '' : 'cmake --install {build}',
           hint: 'shell lines, run after a successful build: copy into {prefix}, shipyard\'s install directory of this build (cp app {prefix}/bin/, cmake --install {build} --prefix {prefix}, make install PREFIX={prefix}); studies run what is in it. Empty: no install step (studies run the build directory, {build})' + over})
+    + fld('build target', 'build_target', l.build_target, {area: true, ph: inherit ? '' : 'make -j {jobs} {build_target}',
+          hint: 'optional: what a study that builds only some targets (its step Build) runs instead of build, {build_target} the targets (e.g. cmake --build {build} -j {jobs} --target {build_target}). Such a build is a build of its own' + over})
+    + fld('install target', 'install_target', l.install_target, {area: true, ph: inherit ? '' : 'mkdir -p {prefix}/bin && cp {build_target} {prefix}/bin/',
+          hint: 'optional: the install step of such a build, instead of install (which may need every target); empty: install' + over})
     + fld('test', 'test', l.test, {area: true, ph: inherit ? '' : 'ctest --test-dir {build} -j 4 --output-on-failure',
           hint: 'shell lines, run with Test, or after every update (test on build); failing tests do not fail the build. ctest\'s summary gives the counts' + over})
     + fld('test wrapper', 'test_wrapper', l.test_wrapper, {mono: true, ph: 'e.g. srun -N1 -p gpu -t 30 --',
@@ -1805,7 +1809,8 @@ function renderCfgEditor() {
     <div class="subhead">Variants <span class="help">other builds of the same code (e.g. debug), as rows of their own</span><button class="small" data-cfg-add="variants">+ Add</button></div>
     <div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>
     <div class="subhead">Build parameters <span class="help">compile-time parameters studies can set (e.g. the local lattice): each set of values is a build of its own. Name = default, one per line; {NAME} in configure, build and the files below ({NAME0}, {NAME1}, … per element of a list)</span></div>
-    <div class="fields">${fld('parameters', 'params', f.params || '', {area: true, ph: 'L = [8, 8, 8, 8]\nNPROC = [1, 1, 1, 1]\nGDR = 0'})}</div>
+    <div class="fields">${fld('parameters', 'params', f.params || '', {area: true, ph: 'L = [8, 8, 8, 8]\nNPROC = [1, 1, 1, 1]\nGDR = 0'})}
+      ${fld('targets', 'build_targets', f.build_targets || '', {mono: true, ph: 'check2 meson_new', hint: 'the targets a study can build alone (its step Build offers them), with build target above'})}</div>
     <div class="subhead">Generated files <span class="help">written into the checkout of a parameter build before it is configured, with its placeholders (e.g. a header with the lattice size)</span><button class="small" data-cfg-add="files">+ File</button></div>
     <div id="cfg-files">${(f.files || []).map(fileBlock).join('')}</div>
     ${runDetails(f, 'of the machine and environment')}`;
@@ -2925,7 +2930,7 @@ let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
 // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
-    commit: 'pin', repeats: '1', warmup: '', launcher: '', outputs: [], results: '', array_limit: '', on: [],
+    commit: 'pin', repeats: '1', warmup: '', launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '',
     scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', options: '', setup: '', runs: 'first'}, params: {}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
@@ -3227,7 +3232,7 @@ function studyEditorHtml(isNew) {
       `<div class="fields">${params.map(([k, d]) => sfld(esc(k), 'params.' + k, (f.params || {})[k] || '', {mono: true,
         ph: names.has(k) ? `the point's ${k}` : `${valText(d)} (default)`, hint: names.has(k) ? `empty: the point's value of ${esc(k)}` : ''})).join('')}</div>`]] : []),
     ['build', 'Build', 'Build', `The builds the runs need, on each machine: ${runBuildsIntro(f)}. Build them now to see that they compile (and what they install) before you submit: building goes on while you edit the other tabs. A study submitted later uses these builds (a build is named by its compile-time values and its commit); one whose values you change is simply no longer used.`,
-      `<div id="sf-builds">${buildsHtml()}</div>`],
+      `${buildTargetHtml(f)}<div id="sf-builds">${buildsHtml()}</div>`],
     ['files', 'Input', 'Input files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
       (f.files || []).map(fileRow).join('') || '<p class="meta">None.</p>',
       `<button class="small" data-sadd="files">+ File</button><button class="small" data-sexample="file" title="A file with a line for each value">+ Example</button>`],
@@ -3325,6 +3330,7 @@ function normForm(f) {
   const sc = f.scaling || {};
   return {name: t(f.name), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(), targets: [...(f.targets || [])].sort(), commit: t(f.commit),
     launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
+    build_target: t(f.build_target).split(/[,\s]+/).filter(Boolean).join(' '),
     on: (f.on || []).map(x => ({key: t(x.key).trim(), sbatch: t(x.sbatch).split('\n').map(o => o.trim()).filter(o => o && !o.startsWith('#')).join('\n'),
       env: t(x.env).split('\n').filter(l => l.trim()).join('\n'), srun: t(x.srun).trim()})).filter(x => x.key && (x.sbatch || x.env || x.srun)).sort((a, b) => a.key.localeCompare(b.key)),
     scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
@@ -3342,7 +3348,7 @@ function normForm(f) {
     patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff)})),
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
-const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script',
+const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
   scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', params: 'params', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
@@ -3385,7 +3391,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   const plus = d.filter(r => r[0] === '+').length, minus = d.filter(r => r[0] === '-').length;
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
-const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', on: 'run settings per machine',
+const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', on: 'run settings per machine', build_target: 'targets built',
   scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
@@ -3607,6 +3613,15 @@ ${forced.some(m => m.launcher === 'slurm') ? 'Without Slurm there, the runs cann
   const warn2 = partly.length ? `<div class="banner warn">Only partly used: ${partly.map(x => `<a data-sftab="varies"><code>{${esc(x.name)}}</code></a> has ${x.parts} parts, only ${x.used.map(i => `<code>{${esc(x.name)}[${i}]}</code>`).join(', ')} ${x.used.length > 1 ? 'are' : 'is'} used (not ${[...Array(x.parts).keys()].filter(i => !x.used.includes(i)).map(i => `[${i}]`).join(', ')})`).join('; ')}.
 Runs whose values differ only in the other parts would be the same. Use the other parts too (parts count from 0), or the whole value.</div>` : '';
   return `${status}${warn3}${warn}${warn2}${warn4}${warn5}${warn6}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f)}${inputFilePlaces(f).length ? `<div class="subhead">Where each input file is named</div><table class="kv vplaces">${inputFilePlaces(f).map(x => `<tr><th><code>${esc(x.name)}</code></th><td>${x.places.length ? x.places.map(y => `<div><a data-sftab="${y.tab}" title="Go to it">${esc(y.label)}</a>${y.line ? `: <code>${esc(y.line.length > 140 ? y.line.slice(0, 140) + '…' : y.line)}</code>` : ''}</div>`).join('') : '<span class="warnt">never named</span>'}</td></tr>`).join('')}</table>` : ''}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
+}
+// --- only some targets of the code built (build_target): its build target command, {build_target} the targets
+function buildTargetHtml(f) {
+  const c = (runMeta.codes || {})[f.code] || {}, have = String(f.build_target || '').split(/[,\s]+/).filter(Boolean);
+  const offer = [...new Set([...(c.build_targets || []), ...have])];
+  const chips = offer.map(x => `<a class="phchip${have.includes(x) ? ' on' : ''}" data-sbt="${esc(x)}" title="${have.includes(x) ? 'built: click to leave it out' : 'build only this (and the others chosen)'}"><code>${esc(x)}</code></a>`).join(' ');
+  const warn = have.length && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(f.code)} has no <i>build target</i> command (Configuration → ${esc(f.code)} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): the builds would fail. Add it there, or build everything (empty).</div>` : '';
+  return `<div class="fields">${sfld('build only', 'build_target', f.build_target || '', {mono: true, ph: c.build_target ? 'everything (empty)' : 'everything (the code has no build target command)',
+      hint: `the targets of the code the runs need, e.g. the one program they run: much faster than building everything. Empty: everything (the code's build). ${offer.length ? `Targets of ${esc(f.code)}: ${chips}` : c.build_target ? `Configuration → ${esc(f.code)} → targets lists them here.` : ''} A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).`})}</div>${warn}`;
 }
 // --- the study's run settings on one machine ([on."M"], [on."M%E"]): over the configuration's and the job script's
 const ON_SCRIPT_WIDE = ['--account', '-A', '--partition', '-p', '--qos', '-q', '--constraint', '-C', '--reservation', '--clusters', '-M'];
@@ -4343,6 +4358,13 @@ $('#run-view').addEventListener('click', async ev => {
   if (ph) return insertPlaceholder(ph.dataset.ph);
   const ptab = t.closest('[data-sptab]');
   if (ptab) { runPrevTab = ptab.dataset.sptab; return updatePreviewParts(); }
+  const sbt = t.closest('[data-sbt]'), bti = $('#study-form [data-s="build_target"]');
+  if (sbt && bti) {  // (a target in or out of build only)
+    const have = bti.value.split(/[,\s]+/).filter(Boolean), x = sbt.dataset.sbt;
+    bti.value = (have.includes(x) ? have.filter(y => y !== x) : [...have, x]).join(' ');
+    sbt.classList.toggle('on', !have.includes(x));
+    return bti.dispatchEvent(new Event('input', {bubbles: true}));
+  }
   const pm = t.closest('[data-spickm]');
   if (pm) { const [target, slug, rep] = pm.dataset.spickm.split('\u0000'); runPrevPick = {target, slug, rep: +rep}; runTest = null; return loadPreview(); }
   if (t.closest('[data-stest]')) return testScript();

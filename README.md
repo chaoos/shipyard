@@ -55,6 +55,10 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   loading it, before configuring), `machines`/`envs` (where it is built), `branch`/`current`,
   `description`. A repository with its own scripts needs no translation:
   `env = "source {src}/01-work/env.sh"`, `build = "bash 01-work/build.sh"`.
+  To build only some targets: `build_target` (a build command with `{build_target}`, the targets
+  separated by spaces, e.g. `make -j {jobs} {build_target}`), optionally `install_target` (else
+  `install`), and `build_targets` (the targets the study offers, e.g. `["check2"]`). Like `build`
+  they can be set per layer. (`{target}` is the machine target `M%E`, hence `{build_target}`.)
 - **Layers**, from general to specific: machine, environment, code, `[codes.C.by.VAR.VALUE]` (for the
   machines or environments whose var VAR has that value, e.g. the Kokkos backend by
   `vars = { gpu = "nvidia" }`; `default` for the rest), `[codes.C.on.M]` or `[codes.C.on."M%E"]`,
@@ -259,7 +263,9 @@ examples:
 6. **Build** (after *Build parameters*): the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log
-   each and a link to the build view. *Build* builds what is not up to date (all, or one), with the
+   each and a link to the build view. *Build only* (if the code has `build_target`): the targets to
+   build instead of all (`build_target = ["check2"]` in `study.toml`), much faster for a study that
+   runs one program; such a build is a build of its own. *Build* builds what is not up to date (all, or one), with the
    codes it needs, while you go on editing; the study need not be saved. Submitting later uses
    these builds (a build is named by its compile-time values and its commit). Once the build of the
    run picked in the preview is done, *Job script* shows its programs by itself.

@@ -81,7 +81,9 @@ def recipe_text(rec: list) -> str:
   """A study's changes to a build, in a line."""
   out = []
   for x in rec:
-    if x["as"] == "cmake":
+    if x["as"] == "build_target":
+      out.append(f"only {' '.join(x['targets'])}")
+    elif x["as"] == "cmake":
       out.append(f"cmake {x['arg']}")
     elif x["as"] == "make":
       out.append(f"make {x['arg']}")
@@ -215,6 +217,8 @@ class Render:
       lists.update({k: elements_of(v) for k, v in layer.get("vars", {}).items()})
     values["build_type"] = build_type or ""
     values["cmake_build_type"] = f"-DCMAKE_BUILD_TYPE={shlex.quote(build_type)}" if build_type else ""
+    targets = next((x["targets"] for x in rec if x["as"] == "build_target"), None)  # (a study builds only these)
+    values["build_target"] = " ".join(targets or [])
     for k in raw:
       if k in values or k in pvals:
         raise ValueError(f"{code}: vars.{k} would hide the built-in {{{k}}}" if k in values
@@ -228,8 +232,11 @@ class Render:
     requires = list(dict.fromkeys(v for layer in layers[1:] for v in layer.get("requires_env", [])))  # (they add up)
     build, configure, wrapper = None, None, ""
     install = test = test_wrapper = None
+    build_t = install_t = None
     test_on_build = False
     for layer in layers:
+      if layer is not mc:
+        build_t, install_t = layer.get("build_target", build_t), layer.get("install_target", install_t)
       build = layer.get("build", build) if layer is not mc else None
       configure = layer.get("configure", configure) if layer is not mc else None
       wrapper = text_of(layer.get("wrapper", wrapper))
@@ -239,6 +246,13 @@ class Render:
         test_on_build = layer.get("test_on_build", test_on_build)
     if not build:
       raise ValueError(f"{where}: no build command (codes.{code}.build)")
+    if targets:  # (a study's build of some targets: build_target, and install_target if there is one)
+      if not build_t:
+        raise ValueError(f"{where}: the study builds only {' '.join(targets)}, but {code} has no command for that "
+                         f"(codes.{code}.build_target, with {{build_target}}: e.g. make -j {{jobs}} {{build_target}})")
+      build = build_t
+      if install_t is not None:
+        install = install_t
     env_lines = as_lines(mc.get("env"))
     for d, dv in order:  # the environment of the codes it is built against, too
       for layer in cfg.layers(d, machine, dv):

@@ -128,6 +128,9 @@ class Handler(BaseHandler):
       out["locations"] = y.study_locations()
       out["codes"] = {c: {"variants": {v: cfg.machines_of(c, v) for v in cfg.variants(c)},
                           "params": {k: v for k, v in cfg.codes[c].get("params", {}).items()},
+                          "build_targets": list(cfg.codes[c].get("build_targets", [])),
+                          "build_target": any(l.get("build_target") for l in [cfg.codes[c], *cfg.codes[c].get("variants", {}).values(),
+                                                                             *cfg.codes[c].get("on", {}).values()]),
                           "refs": clone_refs(cfg.codes[c]["path"])} for c in cfg.codes}
       out["machines"] = {m: cfg.target_names(m) for m in cfg.machines}
       out["config_path"] = str(y.config_path)
