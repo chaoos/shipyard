@@ -2152,7 +2152,7 @@ function ppHighlight(text, spans) {  // (the matches marked: the part in ( ) and
     const inM = spans.filter(s => s.s <= a && b <= s.e && s.s < s.e);
     if (!inM.length) { html += seg; continue; }
     const g = inM.some(s => s.g && s.g[0] <= a && b <= s.g[1]), used = inM.some(s => s.used);
-    html += `<mark class="pm${used ? ' used' : ''}${g ? ' grp' : ''}" title="${esc([...new Set(inM.map(s => s.name + (s.used ? ' (used)' : '')))].join(', '))}">${seg}</mark>`;
+    html += `<mark class="pm${used ? ' used' : ''}${g ? ' grp' : ''}" data-pn="${esc(inM.map(s => s.name).join(' '))}" title="${esc([...new Set(inM.map(s => s.name + (s.used ? ' (used)' : '')))].join(', '))}">${seg}</mark>`;
   }
   return html;
 }
@@ -2209,13 +2209,28 @@ async function loadPostPreview() {
   if (!sampleMode && out.runs && !out.runs.length && runPost.run !== 'sample') { runPost.run = 'sample'; }
   updatePostLive();
 }
+// The file view follows the value being written: to its match (the one used, else the first) when that is out of
+// sight, and otherwise stays where it is (also while the pattern matches nothing, half written).
+function ppReveal(pre, m) {
+  const pr = pre.getBoundingClientRect(), mr = m.getBoundingClientRect();
+  if (mr.top < pr.top || mr.bottom > pr.bottom) pre.scrollTop += mr.top - pr.top - pre.clientHeight / 3;
+  if (mr.left < pr.left || mr.right > pr.right) pre.scrollLeft += mr.left - pr.left - 40;
+}
 function updatePostLive() {
   const l = $('#pp-live'); if (!l) return;
   const ta = $('#pp-sample'), focus = ta && document.activeElement === ta, pos = focus ? [ta.selectionStart, ta.selectionEnd] : null;
+  const pre0 = $('#pp-text'), fs = runPost.out && runPost.out.file, shown = fs ? `${fs.run}|${fs.name}` : '';
+  const keep = pre0 && runPost.shown === shown ? [pre0.scrollTop, pre0.scrollLeft] : null;
   l.innerHTML = ppLiveHtml();
   const ta2 = $('#pp-sample'); if (focus && ta2) { ta2.focus(); ta2.setSelectionRange(...pos); }
-  const used = l.querySelector('mark.used'), pre = $('#pp-text');
-  if (used && pre) pre.scrollTop = Math.max(0, used.offsetTop - pre.offsetTop - 40);
+  const pre = $('#pp-text');
+  if (pre) {
+    runPost.shown = shown;
+    if (keep) [pre.scrollTop, pre.scrollLeft] = keep;
+    const n = runPost.focus, sel = n ? `mark[data-pn~="${CSS.escape(n)}"]` : 'mark';
+    const m = n || !keep ? pre.querySelector(sel + '.used') || pre.querySelector(sel) : null;
+    if (m) ppReveal(pre, m);
+  }
   const st = $('#pp-state'), dirty = postDirty();
   if (st) st.textContent = dirty ? 'not saved yet: saving writes study.toml and takes the values anew from every finished run (results.csv)' : 'as saved';
   const sv = $('[data-ppsave]'), rv = $('[data-pprevert]');
@@ -2225,8 +2240,18 @@ function rerenderPost() { const p = $('#pp'); if (p) p.innerHTML = postHtml(); }
 $('#run-view').addEventListener('input', ev => {
   const t = ev.target;
   if (!runPost || !t.closest('#pp')) return;
-  if (t.id === 'pp-sample') { runPost.sample = t.value; runPost.run = 'sample'; return schedulePostPreview(); }
-  if (t.closest('#pp-editor')) { runPost.form = readPost(); updatePostLive(); schedulePostPreview(); }
+  if (t.id === 'pp-sample') { runPost.sample = t.value; runPost.run = 'sample'; runPost.shown = null; return schedulePostPreview(); }  // (other text: to its match)
+  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); updatePostLive(); schedulePostPreview(); }
+});
+function ppFocus(t) {  // (the value whose row is being written: the file view follows its match)
+  const row = t.closest('[data-pprow="extract"]'), nm = row && row.querySelector('[data-r="name"]');
+  if (nm && nm.value.trim()) runPost.focus = nm.value.trim();
+}
+$('#run-view').addEventListener('focusin', ev => {
+  if (!runPost || !ev.target.closest('#pp-editor')) return;
+  ppFocus(ev.target);
+  const pre = $('#pp-text'), n = runPost.focus, m = pre && n && (pre.querySelector(`mark.used[data-pn~="${CSS.escape(n)}"]`) || pre.querySelector(`mark[data-pn~="${CSS.escape(n)}"]`));
+  if (m) ppReveal(pre, m);
 });
 $('#run-view').addEventListener('change', ev => {
   const t = ev.target;
