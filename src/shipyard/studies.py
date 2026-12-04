@@ -465,6 +465,8 @@ class Study:
       if u["as"] not in COMPILE_USES or u["as"] == "branch":
         continue
       n, v = u["value"], p.get(u["value"])
+      if v is None:
+        raise ValueError(f"{n} (used as {u['as']}): this point has no value {n}")
       vt = value_text(v)
       if u["as"] in ("cmake", "make"):
         rec.append({"as": u["as"], "arg": self.fill(u["text"].replace("{}", vt), {n: v}, f"{n} used as {u['as']}")})
@@ -574,8 +576,7 @@ class Study:
     for g in grid:
       count *= g
     p[over] = count
-    if len(grid) > 1:
-      p[f"{over}_grid"] = "x".join(map(str, grid))
+    p[f"{over}_grid"] = "x".join(map(str, grid))  # (always: a count alone is a grid of one)
     given = "size" if strong else "local_size"
     s = [number(x, given) for x in parts_of(p[given])]
     p[given] = size_value(s)
@@ -588,6 +589,7 @@ class Study:
       return
     if len(grid) == 1 and count == 1:
       grid = [1] * len(s)
+      p[f"{over}_grid"] = "x".join(map(str, grid))
     if len(grid) != len(s):
       eg = "x".join(["2"] + ["1"] * (len(s) - 1))
       raise ValueError(f"{given} {size_value(s)} has {len(s)} dimensions: give {over} as grids of {len(s)} "

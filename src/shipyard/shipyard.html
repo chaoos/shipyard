@@ -2114,13 +2114,15 @@ const useText = u => {
 };
 function callPreviewHtml(u, f) {  // (how a script on the source is called, for the first values of its value)
   const n = u.value || 'NAME', ax = ((f && f.axes) || []).find(a => a.name.trim() === n);
-  const all = ax ? axisValues(ax).map(x => x.trim()) : [], vals = all.slice(0, 4);
+  // (its values: as typed, else those the preview's runs have, e.g. what the scaling works out: nodes_grid)
+  const fromRuns = [...new Set(((runPrev && runPrev.runs) || []).filter(r => r.values && r.values[n] !== undefined && r.values[n] !== null).map(r => valText(r.values[n])))];
+  const all = ax ? axisValues(ax).map(x => x.trim()) : fromRuns, vals = all.slice(0, 4);
   const fill = (t, v) => t.replaceAll('{}', v).replaceAll(`{${n}}`, v).replace(/\{(\w+)\[(\d+)\]\}/g, (m, k, i) => k === n ? (String(v).split('x')[+i] ?? '') : m);
   const exe = u.lang === 'python' ? 'python3' : 'bash';
   const call = v => u.src === 'repo' ? `VALUE=${v} ${n}=${v} ${exe} ${(u.file || '').trim() || 'PATH'} ${fill((u.text || '').trim() || '{}', v)}`
     : `VALUE=${v} ${n}=${v} ${u.lang === 'python' ? 'python3 - <<EOF   # the script above' : 'bash -c "the script above"'}`;
-  const lines = (vals.length ? vals : ['VALUE']).map(v => call(v));
-  return `<span class="meta">How it is called, in the source directory after the checkout (before configuring)${vals.length ? `, for ${vals.length < all.length ? 'the first values' : 'each value'} of <code>${esc(n)}</code>` : ''}:</span><pre class="log" data-lang="sh">${esc(lines.join('\n'))}</pre>`;
+  const lines = (vals.length ? vals : [`<${n}>`]).map(v => call(v));
+  return `<span class="meta">How it is called, in the source directory after the checkout (before configuring)${vals.length ? `, for ${vals.length < all.length ? `the first ${vals.length} of its ${all.length} values` : 'each value'} of <code>${esc(n)}</code>` : ` — <code>&lt;${esc(n)}&gt;</code> is its value: ${runPrevBusy ? 'working out its values…' : 'its values show once the form gives runs'}`}:</span><pre class="log" data-lang="sh">${esc(lines.join('\n'))}</pre>`;
 }
 function srcCheckHtml(file) {  // (whether a script of the code is in its repository: from the preview)
   const hits = ((runPrev && runPrev.source_files) || []).filter(x => x.file === String(file || '').trim().replace(/^\.\//, ''));
@@ -2699,6 +2701,8 @@ function runDirHtml() {  // (where a run's files are: its directory on the machi
   return d ? `for the run of the preview: <code>${esc(d)}</code>` : '<code>&lt;root&gt;/studies/NAME/runs/MACHINE/POINT/rN</code> on the machine';
 }
 function updatePreviewParts() {
+  const cps = document.querySelectorAll('[data-callprev]');  // (the values the preview's runs have)
+  if (cps.length) { const ff = readStudyForm(), us = ff.uses.filter(u => u.as === 'script'); cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); }); }
   document.querySelectorAll('[data-rundir]').forEach(e => { e.innerHTML = runDirHtml(); });
   document.querySelectorAll('[data-srcfile]').forEach(e => {  // (the path as typed now)
     const inp = e.closest('[data-srow]').querySelector('[data-r=file]');
