@@ -171,7 +171,18 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 .orphans td { padding: 4px 8px; vertical-align: top; border-bottom: 1px solid var(--line); }
 .orphans td.num { text-align: right; white-space: nowrap; }
 .btrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
-.btrow #bt-target, .btrow #ts-target { width: 220px; font-family: var(--mono, monospace); }
+.btrow #bt-target, .btrow #ts-target { width: 240px; font-family: var(--mono, monospace); }
+/* combo: a text field with a list of suggestions that filters as one types (any text is fine too) */
+.combo { position: relative; display: inline-flex; align-items: stretch; }
+.combo input { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.combo .combo-btn { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; padding: 0 7px; font-size: 11px; }
+.combo-pop { position: absolute; top: calc(100% + 2px); left: 0; z-index: 30; min-width: 100%; max-width: min(520px, 90vw); max-height: 340px;
+  overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.18); padding: 4px 0; }
+.combo-pop .cg { padding: 6px 10px 2px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; position: sticky; top: -4px; background: var(--panel); }
+.combo-pop .co { padding: 3px 10px 3px 16px; font: 12.5px var(--mono, monospace); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.combo-pop .co.hi { background: var(--accent); color: var(--accent-fg); }
+.combo-pop .co b { font-weight: 700; text-decoration: underline; }
+.combo-pop .cmore, .combo-pop .cnone { padding: 4px 10px; font-size: 12px; color: var(--muted); }
 .mem.low { color: var(--err); font-weight: 600; }
 .prog .pbar { height: 9px; }
 .prog .step { color: var(--muted); font-size: 12px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1132,6 +1143,7 @@ function renderDetail() {
         <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
     </div></div>`;
   if (foSel && $('#' + foId)) { $('#' + foId).focus(); $('#' + foId).setSelectionRange(...foSel); }
+  if (combo) comboRender();  // (an open list stays open)
   const pre = $('#logpre');
   if (pre) pre.scrollTop = keepScroll !== null ? keepScroll : autoScroll ? pre.scrollHeight : 0;
   shownPane = tab === 'log' ? pane : null;
@@ -1230,8 +1242,7 @@ function targetRow(d, whyNot, pb) {
     return `<div class="btrow meta">To build single targets, give ${esc(sel.code)} a <code>build_target</code> command with <code>{build_target}</code> (e.g. <code>make -j {jobs} {build_target}</code>, <code>cmake --build {build} --target {build_target}</code>; ${edit})${opts.length ? ` — ${opts.length} targets found` : ''}</div>`;
   const val = targetText[cellKey(sel)] || '';
   return `<div class="btrow"><span title="Build only these targets (separated by spaces) with the code's build_target command, in the same build directory: no configure, no install, not the codes it needs; the build stays as it was">build only</span>
-    <input id="bt-target" list="bt-targets" value="${esc(val)}" placeholder="${opts.length ? 'pick or type a target' : 'type a target'}" spellcheck="false" autocomplete="off">
-    <datalist id="bt-targets">${opts.map(([x, l]) => `<option value="${esc(x)}" label="${esc(l)}"></option>`).join('')}</datalist>${pickHtml(opts, 'bt-target')}
+    ${comboHtml('bt-target', val, opts, opts.length ? 'pick or type targets' : 'type a target', true)}
     <button data-do="compile-target" ${!val.trim() || pb || whyNot ? 'disabled' : ''} title="${esc(whyNot || 'Build these targets only')}">Build target</button>
     ${listHtml(p, 'targets')}</div>`;
 }
@@ -1248,8 +1259,7 @@ function testRow(d, whyNot, pb) {
     return `<div class="btrow meta">To run single tests, give ${esc(sel.code)} a <code>test_target</code> command with <code>{test_target}</code> (e.g. <code>ctest --test-dir {build} --output-on-failure -R {test_target}</code>; <a href="#/config/codes/${esc(sel.code)}">edit</a>)${opts.length ? ` — ${opts.length} tests found` : ''}</div>`;
   const val = testText[cellKey(sel)] || '';
   return `<div class="btrow"><span title="Run only this test (a name or a regex, as the code's test_target command takes it) against what is built; its result is not the build's">test only</span>
-    <input id="ts-target" list="ts-targets" value="${esc(val)}" placeholder="pick a test, or type a name or regex" spellcheck="false" autocomplete="off">
-    <datalist id="ts-targets">${opts.map(([x, l]) => `<option value="${esc(x)}" label="${esc(l)}"></option>`).join('')}</datalist>${pickHtml(opts, 'ts-target')}
+    ${comboHtml('ts-target', val, opts, 'pick a test, or type a name or regex')}
     <button data-do="test-target" ${!val.trim() || pb || whyNot ? 'disabled' : ''} title="${esc(whyNot || 'Run this test only')}">Run test</button>
     ${listHtml(p, 'tests')}</div>`;
 }
@@ -1264,20 +1274,95 @@ function listHtml(p, kind) {
   return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(sel.machine)} now (they also run after every build of all)">${busy ? 'Listing…' : 'List'}</button>
     <span class="meta">${n !== null ? `${n} ${kind} in the build directory (${ago(ls.at)})` : ls ? `${cmd} not run yet` : 'not listed yet'}${ls && ls.error ? ` — <span class="cellerr">${esc(ls.error)}</span>` : ''}</span>`;
 }
-// a dropdown of the names found, by where they come from: picking one puts it into the field (which takes any name)
-function pickHtml(opts, field) {
-  if (!opts.length) return '';
-  const groups = {};
-  for (const [x, l] of opts) (groups[l] = groups[l] || []).push(x);
-  return `<select data-pick="${field}" title="the names found: pick one (or type any name in the field)"><option value="">${opts.length} found ▾</option>${Object.entries(groups).map(([l, xs]) =>
-    `<optgroup label="${esc(l)}">${xs.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</optgroup>`).join('')}</select>`;
+// A combo box: a text field (any text) with a list of suggestions [[name, group], ...] that opens with ▾, ↓ or
+// typing, filters by what is typed (multi: by the last word, and picking replaces that word), and is picked with
+// a click, or ↑ ↓ and Enter; Esc closes it. The page re-renders often: its state (combo) survives that.
+const comboOpts = {};
+let combo = null;  // {id, hi}: the open list
+function comboHtml(id, val, opts, ph, multi = false) {
+  comboOpts[id] = {opts, multi};
+  return `<span class="combo"><input id="${id}" value="${esc(val)}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false">`
+    + `<button class="combo-btn" data-combo-btn="${id}" tabindex="-1" title="${opts.length} suggestions" ${opts.length ? '' : 'disabled'}>▾</button>`
+    + `<div class="combo-pop" data-combo-pop="${id}" hidden></div></span>`;
 }
-document.addEventListener('change', ev => {
-  const f = ev.target.dataset && ev.target.dataset.pick, inp = f && $('#' + f);
-  if (!inp || !ev.target.value) return;
-  inp.value = ev.target.value; ev.target.value = '';
-  inp.dispatchEvent(new Event('input', {bubbles: true})); inp.focus();
+function comboWord(id) {  // the text the list filters by
+  const inp = $('#' + id), o = comboOpts[id];
+  if (!inp || !o) return '';
+  return o.multi ? inp.value.slice(0, inp.selectionStart ?? inp.value.length).split(/\s+/).pop() : inp.value.trim();
+}
+function comboMatches(id) {
+  const o = comboOpts[id], q = comboWord(id).toLowerCase();
+  if (!o) return [];
+  const hits = o.opts.filter(([x]) => !q || x.toLowerCase().includes(q));
+  if (q) hits.sort((a, b) => (a[0].toLowerCase().startsWith(q) ? 0 : 1) - (b[0].toLowerCase().startsWith(q) ? 0 : 1));
+  return hits;
+}
+const COMBO_MAX = 300;
+function comboRender() {
+  if (!combo) return;
+  const pop = $(`[data-combo-pop="${combo.id}"]`), inp = $('#' + combo.id);
+  if (!pop || !inp) { combo = null; return; }
+  const all = comboMatches(combo.id), hits = all.slice(0, COMBO_MAX), q = comboWord(combo.id).toLowerCase();
+  combo.hi = Math.min(combo.hi, hits.length - 1);
+  const mark = x => { const i = q ? x.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(x) : esc(x.slice(0, i)) + '<b>' + esc(x.slice(i, i + q.length)) + '</b>' + esc(x.slice(i + q.length)); };
+  let html = '', group = null;
+  hits.forEach(([x, g], i) => {
+    if (g !== group && !q) { group = g; html += `<div class="cg">${esc(g)}</div>`; }
+    html += `<div class="co${i === combo.hi ? ' hi' : ''}" data-combo-i="${i}" title="${esc(x)} (${esc(g)})">${mark(x)}</div>`;
+  });
+  if (all.length > hits.length) html += `<div class="cmore">${all.length - hits.length} more: type to narrow</div>`;
+  if (!hits.length) html += `<div class="cnone">no suggestion matches${q ? ` <code>${esc(q)}</code>` : ''}: Enter takes the text as it is</div>`;
+  pop.innerHTML = html; pop.hidden = false; inp.setAttribute('aria-expanded', 'true');
+  const h = pop.querySelector('.co.hi');
+  if (h) h.scrollIntoView({block: 'nearest'});
+}
+function comboOpen(id, hi = -1) { combo = {id, hi}; comboRender(); }
+function comboClose() {
+  if (!combo) return;
+  const pop = $(`[data-combo-pop="${combo.id}"]`), inp = $('#' + combo.id);
+  if (pop) pop.hidden = true;
+  if (inp) inp.setAttribute('aria-expanded', 'false');
+  combo = null;
+}
+function comboPick(id, i) {
+  const inp = $('#' + id), hit = comboMatches(id)[i], o = comboOpts[id];
+  if (!inp || !hit) return;
+  if (o.multi) {  // (replaces the word at the cursor; then a space for the next one)
+    const at = inp.selectionStart ?? inp.value.length, before = inp.value.slice(0, at).replace(/\S*$/, ''), after = inp.value.slice(at).replace(/^\S*/, '');
+    inp.value = before + hit[0] + (after.trim() ? after : ' ');
+    const pos = before.length + hit[0].length + 1;
+    inp.setSelectionRange(pos, pos);
+  } else inp.value = hit[0];
+  comboClose();
+  inp.focus();
+  inp.dispatchEvent(new Event('input', {bubbles: true}));
+  comboClose();  // (the input event would open it again)
+}
+document.addEventListener('mousedown', ev => {  // (mousedown: before the field loses focus)
+  const btn = ev.target.closest('[data-combo-btn]'), opt = ev.target.closest('[data-combo-i]');
+  if (btn) { ev.preventDefault(); const id = btn.dataset.comboBtn; combo && combo.id === id ? comboClose() : ($('#' + id).focus(), comboOpen(id)); return; }
+  if (opt) { ev.preventDefault(); return comboPick(opt.closest('[data-combo-pop]').dataset.comboPop, +opt.dataset.comboI); }
+  if (combo && !ev.target.closest('.combo')) comboClose();
 });
+document.addEventListener('input', ev => { if (comboOpts[ev.target.id] && document.activeElement === ev.target) comboOpen(ev.target.id, comboWord(ev.target.id) ? 0 : -1); });
+document.addEventListener('focusout', ev => { if (combo && ev.target.id === combo.id) setTimeout(() => { if (combo && document.activeElement && document.activeElement.id !== combo.id) comboClose(); }, 0); });
+document.addEventListener('keydown', ev => {
+  const id = ev.target.id;
+  if (!comboOpts[id]) return;
+  const n = Math.min(comboMatches(id).length, COMBO_MAX);
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    if (!combo || combo.id !== id) return comboOpen(id, ev.key === 'ArrowDown' ? 0 : n - 1);
+    if (!n) return;
+    combo.hi = ev.key === 'ArrowDown' ? (combo.hi + 1) % n : combo.hi <= 0 ? n - 1 : combo.hi - 1;
+    return comboRender();
+  }
+  if (ev.key === 'Escape' && combo) { ev.preventDefault(); ev.stopImmediatePropagation(); return comboClose(); }
+  if ((ev.key === 'Enter' || ev.key === 'Tab') && combo && combo.id === id && combo.hi >= 0) {
+    ev.preventDefault(); ev.stopImmediatePropagation(); return comboPick(id, combo.hi);
+  }
+  if (ev.key === 'Enter') comboClose();
+}, true);
 const TARGET_FIELDS = {'bt-target': [targetText, 'compile-target', 'compile'], 'ts-target': [testText, 'test-target', 'test']};
 document.addEventListener('input', ev => {
   const f = TARGET_FIELDS[ev.target.id];
