@@ -410,6 +410,9 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   *strong scaling* (time, log–log, and the efficiency), *weak scaling*, *throughput*, *free*.
   Title, axis labels, legend, colours, lines and markers can be set, and the label of each line in
   the legend: one for all (*line label*, e.g. `{SOLVER} solver`) or a line's own (beside its colour).
+  Where markers lie on top of each other, a line can be moved sideways by hand (the number before
+  its colour: pixels, negative to the left; saved as `offsets = {"BRANCH=main" = 6}` in `[[plot]]`,
+  also in the matplotlib script); its values stay as they are.
   In these texts `{NAME}` (or a part, `{GRID[1]}`) of a value is filled in: one with a single value in
   the plot (fixed, or the same in all its runs; e.g. a title `N = {N}`), and in a line's label also its
   series value and `{y}`; other braces stay as they are (the value buttons insert one at the cursor). Hover over a point for its value,

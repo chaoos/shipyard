@@ -40,7 +40,8 @@ PLOT_CHOICES = {"as": ("value", "speedup", "efficiency", "per_x"), "scaling": ("
                 "template": ("strong", "weak", "throughput", "free")}
 PLOT_TEXT = ("name", "x", "series", "title", "xlabel", "ylabel", "label")  # (title, labels: {NAME} of the values filled in)
 PLOT_FLAGS = ("x_log", "y_log", "ideal", "lines", "markers")
-PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | {"y", "fixed", "colors", "labels"}
+PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | {"y", "fixed", "colors", "labels", "offsets"}
+# offsets: {line: pixels}: a line's markers moved sideways by hand (points on top of each other), its values as they are
 DERIVE_FUNCS = {"abs": abs, "min": min, "max": max, "round": round, "sqrt": math.sqrt, "log": math.log, "log2": math.log2,
                 "log10": math.log10, "exp": math.exp, "int": int, "float": float, "len": len, "sum": sum,
                 "mean": lambda x: sum(x) / len(x)}
@@ -1179,11 +1180,13 @@ def check_plots(rows, where: str) -> list[dict]:
     y = p.get("y")
     if not isinstance(y, list) or not y or not all(isinstance(v, str) and v.strip() for v in y):
       raise ValueError(f"{w}: y = [the numbers plotted, one or more]")
-    for k in ("fixed", "colors", "labels"):
+    for k in ("fixed", "colors", "labels", "offsets"):
       if k in p and (not isinstance(p[k], dict) or not all(isinstance(v, (str, int, float)) and not isinstance(v, bool) for v in p[k].values())):
         raise ValueError(f"{w}: {k} = {{ NAME = value, … }}")
     if any(not isinstance(v, str) for v in p.get("labels", {}).values()):
       raise ValueError(f"{w}: labels: each a text (a line's label in the legend)")
+    if any(isinstance(v, str) or abs(v) > 200 for v in p.get("offsets", {}).values()):
+      raise ValueError(f"{w}: offsets: each a number of pixels (-200 to 200)")
     if any(not re.fullmatch(r"#[0-9a-fA-F]{6}", str(c)) for c in p.get("colors", {}).values()):
       raise ValueError(f"{w}: colors: each #rrggbb")
     out.append(dict(p, name=n))
@@ -1206,7 +1209,7 @@ def plots_from_form(rows) -> list[dict]:
       if k in d:
         d[k] = bool(d[k])
     d["y"] = [str(v).strip() for v in d.get("y") or [] if str(v).strip()]
-    for k in ("fixed", "colors", "labels"):
+    for k in ("fixed", "colors", "labels", "offsets"):
       if k in d:
         d[k] = {str(a): v for a, v in (d[k] or {}).items() if v not in (None, "")}
         if not d[k]:
