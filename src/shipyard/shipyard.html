@@ -2995,6 +2995,7 @@ const USE_KINDS = [
   ['make', 'build', 'make variable', '{name}={}', 'given to make as on its command line (by MAKEFLAGS, or where the build command has <code>{study_make_args}</code>)'],
   ['template', 'build', 'marker in a file of the code', '@{name}@', 'the marker, replaced by the value in that file of the source (path in the repository); <code>config.h.in</code> is written to <code>config.h</code>, other files are changed in place'],
   ['branch', 'build', 'branch, tag or commit of the code', '{}', 'each value is a branch, tag or commit of the code (in its local clone, else <code>origin/</code>…): a build of each, to compare them (e.g. a performance regression). With <i>commit: pin</i> each is pinned to its commit when the study is first submitted; <i>follow</i> builds what it is at each submit. The text is the name, <code>{}</code> the value (e.g. <code>release/{}</code>). One value only'],
+  ['patch', 'build', 'patch the code', '', 'filled into the edits chosen (tab <a data-sftab="patch">Patch</a>): <code>{NAME}</code>, or a part of 8x8x4 <code>{NAME[0]}</code>, in the lines an edit adds or changes is the value of each point, before the code is built. A value of the study without this use is filled into every edit it is in'],
   ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>). Written here, or a script of the code itself: its path in the repository (checked at the commit the study builds) and its <i>arguments</i>, written as on a command line, where <code>{}</code> (or <code>{NAME}</code>) is the value: <code>--size {} --verbose</code> calls it with <code>--size 16 --verbose</code> for the value 16; the parts of a value like <code>2x3x4</code> are <code>{NAME[0]}</code>, <code>{NAME[1]}</code>, … (<code>--px {NAME[0]} --py {NAME[1]}</code>). <i>How it is called</i> shows the call for each value'],
 ];
 const USE_KIND = Object.fromEntries(USE_KINDS.map(k => [k[0], k]));
@@ -3002,6 +3003,7 @@ const useDefault = (u) => (USE_KIND[u.as] || USE_KIND.flag)[3].replaceAll('{name
 const useText = u => {
   const k = USE_KIND[u.as] || USE_KIND.flag;
   if (u.as === 'branch') return `${u.value} → branch of the code${(u.text || '').trim() && u.text.trim() !== '{}' ? `: ${u.text.trim()}` : ''}`;
+  if (u.as === 'patch') return `${u.value} → patch of the code: ${(u.patches || []).join(', ') || '(no edit chosen)'}`;
   if (u.as === 'script') return `${useNames(u).join(', ')} → ${u.src === 'repo' ? `script of the code: ${u.file} ${(u.text || '').trim() || '{}'}` : `script on the source (${u.lang || 'shell'})`}`;
   return `${u.value} → ${k[2]}: ${(u.text || '').trim() || useDefault(u)}${u.file ? ` in ${u.file}` : ''}`;
 };
@@ -3066,7 +3068,7 @@ function readStudyForm() {
   f.outputs = rows('outputs').map(r => ({name: val(r, 'name'), path: val(r, 'path'), about: val(r, 'about'), keep: val(r, 'keep')}));
   if (root.querySelector('[data-skeep]')) f.keep_std = Object.fromEntries([...root.querySelectorAll('[data-skeep]')].map(x => [x.dataset.skeep, x.checked]));
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || ''}));
-  f.uses = rows('uses').map(r => ({...(r.querySelector('[data-mv]') ? (vs => ({value: vs[0] || '', values: vs}))([...r.querySelectorAll('[data-mv]:checked')].map(x => x.value)) : {value: val(r, 'value'), values: [val(r, 'value')]}), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here'}));
+  f.uses = rows('uses').map(r => ({...(r.querySelector('[data-mv]') ? (vs => ({value: vs[0] || '', values: vs}))([...r.querySelectorAll('[data-mv]:checked')].map(x => x.value)) : {value: val(r, 'value'), values: [val(r, 'value')]}), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here', patches: [...r.querySelectorAll('[data-upatch]:checked')].map(x => x.value)}));
   // (the values taken: the study's Post-process tab; the form keeps them as they are)
   const loc = $('#sf-location'); if (loc) runLoc = loc.value;
   return f;
@@ -3117,18 +3119,20 @@ function studyEditorHtml(isNew) {
       <span class="meta">used as</span>
       <select data-r="as" title="how it gets into the runs">${grp('run', 'at run time: the same build for every value')}${grp('build', 'at compile time: a build per value')}</select>
       ${k[0] === 'file' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="input.txt" spellcheck="false" class="mono" list="sf-runfiles" style="width:150px" title="the run's file">` : ''}
+      ${k[0] === 'patch' ? (ps => `<details class="mval" data-upatches><summary class="mono" title="the edits of the code it is filled into (tab Patch)">${esc((u.patches || []).join(', ') || 'choose…')}</summary><div class="mval-list"><div class="meta">the edits it is filled into</div>${ps.length ? ps.map(p => `<label><input type="checkbox" data-upatch value="${esc(p.file)}" ${(u.patches || []).includes(p.file) ? 'checked' : ''}> <code>${esc(p.file)}</code></label>`).join('') : '<div class="meta">no edits yet: tab <a data-sftab="patch">Patch</a></div>'}${(u.patches || []).filter(x => !ps.some(p => p.file === x)).map(x => `<label><input type="checkbox" data-upatch value="${esc(x)}" checked> <code>${esc(x)}</code> (no such edit)</label>`).join('')}</div></details>`)(f.patches || []) : ''}
       ${k[0] === 'template' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="include/config.h.in" spellcheck="false" class="mono" style="width:200px" title="the file, a path in the code's repository">` : ''}
       ${k[0] === 'script' ? `<select data-r="src" title="where the script is">${[['here', 'written here'], ['repo', 'a script of the code (its repository)']].map(([x, l]) => `<option value="${x}" ${x === (u.src || 'here') ? 'selected' : ''}>${l}</option>`).join('')}</select>
           ${u.src === 'repo' ? `<span class="meta">path</span><input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="tools/set_size.py" spellcheck="false" class="mono" style="width:190px" title="its path in the code's repository">
             ` : ''}
           <select data-r="lang" title="what runs it">${[['shell', u.src === 'repo' ? 'bash' : 'shell (bash)'], ['python', u.src === 'repo' ? 'python3' : 'Python']].map(([x, l]) => `<option value="${x}" ${x === (u.lang || (/\.py$/.test(u.file || '') ? 'python' : 'shell')) ? 'selected' : ''}>${l}</option>`).join('')}</select>`
-        : `<input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="${esc(useDefault(u))}" spellcheck="false" class="mono" style="flex:1;min-width:140px" title="empty: ${esc(useDefault(u))}">`}
+        : k[0] === 'patch' ? '<span style="flex:1"></span>' : `<input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="${esc(useDefault(u))}" spellcheck="false" class="mono" style="flex:1;min-width:140px" title="empty: ${esc(useDefault(u))}">`}
       <span class="pill ${k[1] === 'build' ? 'build' : ''}">${k[1] === 'build' ? 'a build per value' : 'run time'}</span>
       ${k[0] === 'template' || k[0] === 'script' ? '<button class="small" data-ssrcprev title="Try it on a copy of the source (here, not on the machine) and show what it changes">Preview the change</button>' : ''}
       <button class="small" data-srm="uses" data-i="${i}">Remove</button></div>
       ${k[0] === 'branch' ? refChipsHtml(u.value) : ''}
       ${k[0] === 'script' && u.src === 'repo' ? `<div class="row argsrow"><span class="meta">arguments</span><input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="--size {}" spellcheck="false" class="mono" style="flex:1;min-width:240px" title="what the script is called with, as on a command line: {} (or {${esc(u.value || 'NAME')}}) is the value; the parts of a value like 2x3x4: {${esc(u.value || 'NAME')}[0]}, {${esc(u.value || 'NAME')}[1]}, … Empty: just the value"></div>` : ''}
       <div data-usewarn>${useWarnHtml(u)}</div>
+      ${k[0] === 'patch' ? `<div data-upatchlines>${usePatchLinesHtml(u)}</div>` : ''}
       ${k[0] === 'script' ? `<div class="callprev" data-callprev>${callPreviewHtml(u, f)}</div>` : ''}
       ${k[0] === 'script' && u.src === 'repo' ? `<div class="srcchk" data-srcfile="${esc(u.file || '')}">${srcCheckHtml(u.file)}</div>` : ''}
       ${k[0] === 'script' && u.src !== 'repo' ? `<textarea data-r="text" data-lang="${u.lang === 'python' ? 'py' : 'sh'}" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
@@ -3140,7 +3144,8 @@ function studyEditorHtml(isNew) {
     return `<div class="srcchk refs"><span class="meta">${esc(f.code)}'s branches and tags (add one to ${esc(n)}):</span> ${refs.slice(0, 40).map(r => `<a class="phchip${have.has(r) ? ' on' : ''}" data-sref="${esc(r)}" data-sval="${esc(n)}" title="${have.has(r) ? 'already a value' : 'add it to the values of ' + esc(n)}">${esc(r)}</a>`).join(' ')}${refs.length > 40 ? ` <span class="meta">… (${refs.length - 40} more: type them)</span>` : ''}</div>`;
   };
   const usedBy = n => [...(f.uses || []).filter(u => useNames(u).includes(n)).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]),
-    ...(f.patches || []).filter(p => ptAdded(p.diff).some(l => new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(l))).map(p => `patch of ${p.file} (compile time)`)];
+    ...(f.patches || []).filter(p => ptNamesFor(f, p.file).includes(n) && !(f.uses || []).some(u => u.as === 'patch' && u.value === n)
+      && ptAdded(p.diff).some(l => new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(l))).map(p => `patch of ${p.file} (compile time)`)];
   const usesSummary = valueNames.filter(n => !n.endsWith('_grid') || usedBy(n).length).map(n => `<code>${esc(n)}</code>: ${usedBy(n).join(' + ') || '<span class="meta">a placeholder only</span>'}`).join(' · ');
   const EX_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression: the part in ( ) is the value'],
     csv: ['CSV column', 'time', 'the column: its name in the first line, or its number from 0 (comma, semicolon, tab or space separated)'],
@@ -3316,7 +3321,7 @@ function normForm(f) {
     axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: !!a.zip, about: t(a.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
     uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), ...(u.as === 'script' && useNames(u).length > 1 ? {values: useNames(u)} : {}), as: t(u.as) || 'flag',
       text: u.as === 'script' && !repo ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(), file: ['file', 'template'].includes(u.as) || repo ? t(u.file).trim() : '',
-      lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : ''}; }),
+      lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : '', ...(u.as === 'patch' ? {text: '', patches: (u.patches || []).map(t)} : {})}; }),
     params: Object.fromEntries(Object.entries(f.params || {}).filter(([, v]) => t(v) !== '').map(([k, v]) => [k, t(v)])),
     script: t(f.script).replace(/\s+$/, ''), files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false})),
     extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key) || e.how === 'file').map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
@@ -3409,17 +3414,29 @@ function changeHtml([k, a, b]) {
 function useRefs(u) {
   const names = useNames(u).filter(Boolean), t = String(u.text || ''), k = n => n.replace(/\W/g, '');
   if (['env', 'template'].includes(u.as)) return names;  // (the whole value, always)
+  if (u.as === 'patch')  // (in the lines the edits chosen add)
+    return names.filter(n => ((runForm && runForm.patches) || []).filter(p => (u.patches || []).includes(p.file)).some(p => ptAdded(p.diff).some(l => new RegExp(`\\{${k(n)}(\\[\\d+\\])?\\}`).test(l))));
   if (u.as === 'script' && u.src !== 'repo')  // (its environment: $NAME, ${NAME}, os.environ["NAME"], getenv("NAME"); the first also $VALUE)
     return names.filter((n, j) => new RegExp(`(\\$\\{?${k(n)}\\b|["']${k(n)}["'])`).test(t) || (j === 0 && /(\$\{?VALUE\b|["']VALUE["'])/.test(t)));
   if (!t.trim()) return names.slice(0, 1);  // (the default text: the value)
   return names.filter((n, j) => new RegExp(`\\{${k(n)}(\\[\\d+\\])?\\}`).test(t) || (j === 0 && t.includes('{}')));
 }
 function useWarnHtml(u) {
+  if (u.as === 'patch' && u.value) {
+    if (!(u.patches || []).length) return '<div class="usewarn">⚠ Choose the edit(s) it is filled into (tab <a data-sftab="patch">Patch</a>).</div>';
+    if (!useRefs(u).length) return `<div class="usewarn">⚠ <code>${esc(u.value)}</code> is chosen, but the edits chosen do not have <code>{${esc(u.value)}}</code> (or <code>{${esc(u.value)}[0]}</code> …) in a line they add: write it there (tab <a data-sftab="patch">Patch</a>).</div>`;
+    return '';
+  }
   const miss = useNames(u).filter(Boolean).filter(n => !useRefs(u).includes(n));
   if (!miss.length) return '';
   const where = u.as === 'script' ? (u.src === 'repo' ? 'its arguments' : 'the script') : 'its text';
   const how = u.as === 'script' && u.src !== 'repo' ? miss.map(n => '$' + n).join(', ') : miss.map(n => `{${n}}` + (useNames(u)[0] === n ? ' or {}' : '')).join(', ');
   return `<div class="usewarn">⚠ ${miss.map(n => `<code>${esc(n)}</code>`).join(', ')} ${miss.length > 1 ? 'are' : 'is'} chosen, but ${where} ${where === 'its arguments' ? 'do' : 'does'} not use ${miss.length > 1 ? 'them' : 'it'} (<code>${esc(how)}</code>)${u.as === 'script' && u.src === 'repo' ? `: fine only if the script reads ${miss.map(n => '<code>$' + esc(n) + '</code>').join(', ')} from its environment` : ''}.</div>`;
+}
+function usePatchLinesHtml(u) {  // (the lines of the edits chosen that have the value)
+  const re = new RegExp(`\\{${String(u.value || '').replace(/\W/g, '')}(\\[\\d+\\])?\\}`);
+  const ls = ((runForm && runForm.patches) || []).filter(p => (u.patches || []).includes(p.file)).flatMap(p => ptAdded(p.diff).filter(l => u.value && re.test(l)).map(l => [p.file, l.trim()]));
+  return ls.length ? `<pre class="log" style="max-height:9em;margin:4px 0">${ls.slice(0, 12).map(([fl, l]) => `<span class="meta">${esc(fl)}:</span> ${ptMark(esc(l), [u.value])}`).join('\n')}${ls.length > 12 ? `\n… ${ls.length - 12} more` : ''}</pre>` : '';
 }
 // where each input file is named (the job script, a use's text, another input file, profiling): [{name, places}]
 function inputFilePlaces(f) {
@@ -3687,6 +3704,8 @@ function previewHtml() {
 // point (a build per value: compile time); other braces stay as they are.
 const ptAdded = d => String(d || '').split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++ ')).map(l => l.slice(1));
 const ptValueNames = f => valuePlaces(f).map(v => v.name);
+// (the values filled into the edit of a file: a value used as "patch the code" only into the edits it names)
+const ptNamesFor = (f, file) => ptValueNames(f).filter(n => (us => !us.length || us.some(u => (u.patches || []).includes(file)))((f.uses || []).filter(u => u.as === 'patch' && u.value === n)));
 function ptPlaceholders(diff, names) {  // ({used: ['{size[1]}', …], other: ['{i}', …]})
   const used = new Set(), other = new Set();
   for (const l of ptAdded(diff)) for (const m of l.matchAll(/\{([A-Za-z_]\w*)(\[\d+\])?\}/g)) (names.includes(m[1]) ? used : other).add(m[0]);
@@ -3698,12 +3717,14 @@ function patchEditsHtml() {
   const ps = (runForm && runForm.patches) || [];
   if (!ps.length) return '<p class="meta">No edits: the code is built as it is.</p>';
   const names = ptValueNames(runForm);
-  return ps.map((p, i) => { const [a, r] = ptCount(p.diff), ph = ptPlaceholders(p.diff, names);
+  return ps.map((p, i) => { const [a, r] = ptCount(p.diff), ph = ptPlaceholders(p.diff, ptNamesFor(runForm, p.file));
     const phs = (ph.used.length ? `<div class="meta">fills in ${ph.used.map(x => `<code>${esc(x)}</code>`).join(', ')} for each point: compile time, a build per value${ph.used.length > 1 ? ' (combination)' : ''}</div>` : '')
-      + (ph.other.length ? `<div class="meta">${ph.other.map(x => `<code>${esc(x)}</code>`).join(', ')}: no value of the study, left as ${ph.other.length > 1 ? 'they are' : 'it is'}</div>` : '');
+      + (ph.other.length ? (([el, no]) => (el.length ? `<div class="meta">${el.map(x => `<code>${esc(x)}</code>`).join(', ')}: a value used as patch of other edits (<a data-sftab="varies">What varies</a>), left as ${el.length > 1 ? 'they are' : 'it is'} here</div>` : '')
+        + (no.length ? `<div class="meta">${no.map(x => `<code>${esc(x)}</code>`).join(', ')}: no value of the study, left as ${no.length > 1 ? 'they are' : 'it is'}</div>` : ''))(
+        [ph.other.filter(x => names.includes(x.replace(/^\{(\w+).*$/, '$1'))), ph.other.filter(x => !names.includes(x.replace(/^\{(\w+).*$/, '$1')))]) : '');
     return `<div class="srcstep"><div class="row"><span class="num">${i + 1}</span><code>${esc(p.file)}</code><span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
       <span style="margin-left:auto"></span><button class="small" data-ptopen="${esc(p.file)}">Edit</button><button class="small" data-ptrm="${i}" title="Remove this edit: the file as it is in the code">Remove</button></div>
-      ${phs}<pre class="log sdiff" style="max-height:40vh">${ptMark(gitDiffHtml(p.diff.replace(/\n$/, '')), names)}</pre></div>`; }).join('');
+      ${phs}<pre class="log sdiff" style="max-height:40vh">${ptMark(gitDiffHtml(p.diff.replace(/\n$/, '')), ptNamesFor(runForm, p.file))}</pre></div>`; }).join('');
 }
 function ptListHtml() {
   const P = runPatch, q = P.find.trim().toLowerCase(), edited = new Set(((runForm && runForm.patches) || []).map(p => p.file));
@@ -4159,6 +4180,8 @@ $('#run-view').addEventListener('input', ev => {
   if (!ev.target.closest('#study-form')) return;
   if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
   for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
+  const up = ev.target.closest('[data-upatches]');
+  if (up) up.querySelector('summary').textContent = [...up.querySelectorAll('[data-upatch]:checked')].map(x => x.value).join(', ') || 'choose…';
   const mv = ev.target.closest('[data-mvals]');
   if (mv) mv.querySelector('summary').textContent = [...mv.querySelectorAll('[data-mv]:checked')].map(x => x.value).join(', ') || 'choose…';
   const cps = document.querySelectorAll('[data-callprev]'), uws = document.querySelectorAll('[data-usewarn]');
@@ -4167,6 +4190,8 @@ $('#run-view').addEventListener('input', ev => {
     cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); });
     uws.forEach((e, i) => { if (ff.uses[i]) e.innerHTML = useWarnHtml(ff.uses[i]); });
   }
+  const ff2 = document.querySelector('[data-upatchlines]') && readStudyForm();
+  if (ff2) document.querySelectorAll('#study-form [data-srow="uses"]').forEach((r, i) => { const e = r.querySelector('[data-upatchlines]'); if (e && ff2.uses[i]) e.innerHTML = usePatchLinesHtml(ff2.uses[i]); });
   updateFormTabs();
   schedulePreview();
 });
@@ -4215,7 +4240,7 @@ $('#run-view').addEventListener('change', ev => {
   else if (t.id === 'run-repin') runRepin = t.checked;
 });
 document.addEventListener('click', ev => {  // (a dropdown of several values closes on a click outside it)
-  document.querySelectorAll('details[data-mvals][open]').forEach(d => { if (!d.contains(ev.target)) d.open = false; });
+  document.querySelectorAll('details[data-mvals][open], details[data-upatches][open]').forEach(d => { if (!d.contains(ev.target)) d.open = false; });
 });
 $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;

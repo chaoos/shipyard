@@ -206,7 +206,9 @@ examples:
        cmake call of the code's configure command, or where it has `{study_cmake_args}`), a *make
        variable* (`PROBLEM_SIZE={}`, given to make by `MAKEFLAGS`, or where the build command has
        `{study_make_args}`), a *marker in a file of the code* (`@BLOCK@` in `include/config.h.in`,
-       written to `include/config.h`; other files are changed in place), a *script on the source*
+       written to `include/config.h`; other files are changed in place), *patch the code* (filled
+       into the edits chosen of the tab Patch, one or more: `{NAME}` or `{NAME[i]}` in the lines they
+       add; the lines with it are shown), a *script on the source*
        (shell or Python, run in the checkout before configuring, in the build's environment, the
        value in `$VALUE`): written in the form, or a script of the code itself, its path in the
        repository (`tools/set_size.py`) and its arguments, as on a command line, `{}` or `{NAME}` the
@@ -242,7 +244,9 @@ examples:
    (`[[patch]]` in study.toml); a build with edits is a build of its own. A value of the study in a
    line the edit adds or changes, `{N}` or a part of one like `8x4x2`: `{size[1]}`, is filled in for
    each point (the chips above the editor insert them): a build per value, so a value varies at
-   compile time without a use of its own (*What varies* lists it as used by the patch). Only those
+   compile time without a use of its own (*What varies* lists it as used by the patch); with a use
+   *patch the code* it is filled only into the edits that use names (`patches = [...]` in its
+   `[[use]]`), and left as it is in the others. Only those
    lines are filled, and only the names of the study's values; other braces stay as they are. A
    marker in a file of the code (`@NAME@`) is the other way, for text already in the code.
 5. **Build parameters** (if the code has compile-time parameters: Configuration → code → *Build

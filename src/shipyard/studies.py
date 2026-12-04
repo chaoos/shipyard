@@ -47,11 +47,12 @@ DERIVE_FUNCS = {"abs": abs, "min": min, "max": max, "round": round, "sqrt": math
 # How a value gets into the runs ([[use]]): at run time (the same build for every value), or at compile time (a build
 # per value: the study's recipe, see params.py). {} in a text is the value.
 RUNTIME_USES = ("flag", "file", "env")
-COMPILE_USES = ("cmake", "make", "template", "script", "branch")  # (branch: the code's branch, tag or commit)
+COMPILE_USES = ("cmake", "make", "template", "script", "branch", "patch")  # (branch: the code's branch, tag or commit;
+# patch: the value filled into the study's patches named, [[patch]]; a value without such a use: into every patch)
 REF_RE = re.compile(r"[\w][\w./+@-]*")
-USE_KEYS = {"value", "as", "text", "file", "lang"}
+USE_KEYS = {"value", "as", "text", "file", "lang", "patches"}
 USE_DEFAULT_TEXT = {"flag": "--{name} {}", "file": "{name} = {}", "env": "{name}", "cmake": "-D{name}={}", "make": "{name}={}",
-                    "template": "@{name}@", "branch": "{}"}
+                    "template": "@{name}@", "branch": "{}", "patch": "{{name}}"}
 # Profilers ([profile]): {profile} in the job script is the tool and its options in the runs profiled (else empty);
 # their reports are copied back. %q{VAR} is the tool's (an environment variable in the report's name).
 PROFILERS = {
@@ -359,6 +360,10 @@ class Study:
       self.files.append({"name": n, "source": str(f["source"]), "fill": f.get("fill", True) is not False})
     self.uses = self.check_uses(d.get("use", []))
     self.patches = self.check_patches(d.get("patch", []))
+    for u in self.uses:
+      for x in u.get("patches", []):
+        if x not in [p["file"] for p in self.patches]:
+          raise ValueError(f"{self.name}: {u['value']} used as patch: no patch of {x} ({', '.join(p['file'] for p in self.patches) or 'none yet'}: tab Patch)")
     self.profile = self.check_profile(d.get("profile"))
     for pat in (self.profile or {}).get("collect", []):
       if pat not in self.collect:
@@ -424,7 +429,7 @@ class Study:
         raise ValueError(f"{self.name}: {k}: {{{k}}} is {what} (rename the value)")
     for u in rows:
       if not isinstance(u, dict) or set(u) - USE_KEYS:
-        raise ValueError(f"{self.name}: [[use]]: value, as, text, file, lang: {u}")
+        raise ValueError(f"{self.name}: [[use]]: value, as, text, file, lang, patches: {u}")
       kind, raw = u.get("as"), u.get("value", "")
       vals = list(dict.fromkeys(str(x) for x in raw)) if isinstance(raw, list) else [str(raw)]
       n = vals[0] if vals else ""
@@ -443,6 +448,11 @@ class Study:
           raise ValueError(f"{where}: the script (written here, or file = its path in the code's repository)")
         text = "{}" if kind == "script" else USE_DEFAULT_TEXT[kind].replace("{name}", n)
       item = {"value": n, "as": kind, "text": text}
+      if kind == "patch":  # (the files of the study's patches it is filled into: checked with the patches)
+        ps = u.get("patches")
+        if not isinstance(ps, list) or not ps or not all(isinstance(x, str) and x.strip() for x in ps):
+          raise ValueError(f"{where}: patches = [the files of the study's patches it is filled into, one or more]")
+        item["patches"] = list(dict.fromkeys(x.strip().removeprefix("./") for x in ps))
       if kind in ("file", "template"):
         f = str(u.get("file", "")).strip()
         if not f or f.startswith(("/", "~")) or ".." in Path(f).parts:
@@ -535,12 +545,15 @@ class Study:
   def recipe(self, p: dict) -> tuple[str | None, list]:
     """(hash, recipe) of a point's compile-time uses: what a build of it changes (none: (None, [])). The study's
     patches first (every point: they were made on the source as it is; the point's values filled in)."""
-    rec = []
+    rec, into = [], {}  # (a value used as patch: only into the patches named; else into every patch)
+    for u in self.uses:
+      if u["as"] == "patch":
+        into.setdefault(u["value"], set()).update(u["patches"])
     for x in self.patches:  # (a point's values in the lines they add: {NAME}, {NAME[i]}; a build per value)
-      diff, used = fill_patch(x["diff"], p, f"patch of {x['file']}")
+      diff, used = fill_patch(x["diff"], {k: v for k, v in p.items() if k not in into or x["file"] in into[k]}, f"patch of {x['file']}")
       rec.append({"as": "patch", "file": x["file"], "diff": diff} | ({"values": used} if used else {}))
     for u in self.uses:
-      if u["as"] not in COMPILE_USES or u["as"] == "branch":
+      if u["as"] not in COMPILE_USES or u["as"] in ("branch", "patch"):
         continue
       n, v = u["value"], p.get(u["value"])
       for m in u.get("values") or [n]:
@@ -1419,7 +1432,8 @@ def study_to_form(data: dict, d: Path) -> dict:
               "values": [str(x) for x in u["value"]] if isinstance(u.get("value"), list) else [str(u.get("value", ""))],
               "as": u.get("as", "flag"), "text": str(u.get("text", "")),
               "file": str(u.get("file", "")), "lang": u.get("lang", "python" if str(u.get("file", "")).endswith(".py") else "shell"),
-              "src": "repo" if u.get("as") == "script" and u.get("file") else "here"} for u in data.get("use", [])],
+              "src": "repo" if u.get("as") == "script" and u.get("file") else "here",
+              "patches": [str(x) for x in u.get("patches") or []]} for u in data.get("use", [])],
     "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", ""))}
@@ -1629,6 +1643,11 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
         raise ValueError(f"{item['value']} used as a script of the code: its path in the repository (e.g. tools/set_size.py)")
     if repo and "text" in item:
       item["text"] = item["text"].strip()
+    if item["as"] == "patch":
+      item.pop("text", None)
+      item["patches"] = [str(x).strip() for x in u.get("patches") or [] if str(x).strip()]
+      if not item["patches"]:
+        raise ValueError(f"{item['value']} used as patch of the code: choose the patch(es) it is filled into (tab Patch has them)")
     if item["as"] == "script":
       lang = t("lang", u) or ("python" if repo and item["file"].endswith(".py") else "shell")
       if lang != ("python" if repo and item["file"].endswith(".py") else "shell"):
