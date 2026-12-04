@@ -147,6 +147,12 @@ class Handler(BaseHandler):
   def post_study_profile_check(self, arg):
     self.send_json(self.hub.profile_check(arg.get("name") or None, arg.get("form") or {}, arg.get("location")))
 
+  def post_study_builds(self, arg):
+    self.send_json(self.hub.study_builds(arg.get("name") or None, arg.get("form") or {}, arg.get("location")))
+
+  def post_study_build(self, arg):
+    self.send_json(self.hub.build_study(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("only")))
+
   def post_study_programs(self, arg):
     self.send_json(self.hub.build_programs(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
 
@@ -222,6 +228,8 @@ Handler.ROUTES = [
   ("POST", r"/api/studies/profile-check", Handler.post_study_profile_check),
   ("POST", r"/api/studies/source-preview", Handler.post_study_source_preview),
   ("POST", r"/api/studies/programs", Handler.post_study_programs),
+  ("POST", r"/api/studies/builds", Handler.post_study_builds),
+  ("POST", r"/api/studies/build", Handler.post_study_build),
   ("GET", r"/api/study/([\w.-]+)", Handler.get_study),
   ("GET", r"/api/study/([\w.-]+)/form", Handler.get_study_form),
   ("POST", r"/api/study/([\w.-]+)/form", Handler.post_study_form),

@@ -346,6 +346,59 @@ class Runs:
           out["steps"].append(step)
       return out
 
+  def study_builds(self, name, form, location=None, fresh=False) -> dict:
+    """The builds the form's runs need (the study as on the page, saved or not), with their state: {code, compile
+    (the values used at compile time), builds: [{target, variant (the build's instance), base, values, label, runs,
+    slug, state, reasons, ok, last, active, error}], problems}. The same builds as submitting asks for (a build is
+    named by its compile-time changes and commit): a study submitted later uses them. fresh: the code's commits
+    looked at anew (as submitting does)."""
+    dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
+    with self.draft_study(dr) as s:
+      if fresh:
+        for v in s.variants:
+          self.snapshot(s.code, v, fresh=True)
+        for ref in self.study_refs(s):
+          self.ref_snapshot(s.code, ref, fresh=True)
+      runs, problems = self.runs_of(s)
+      code = s.code
+      names = [n for u in s.uses if u["as"] in ("cmake", "make", "template", "script", "branch")
+               for n in (u.get("values") or [u["value"]])]
+      names += [m for x in s.data.get("params", {}).values() for m in re.findall(r"\{(\w+)", str(x))]
+      names += [k for k in s.declared if any(k in r["point"]["values"] for r in runs[:1])]
+      names = list(dict.fromkeys(names))
+      builds = {}
+      for run in runs:
+        if not run["instance"] or run["problem"]:
+          continue
+        key = (run["target"], run["instance"])
+        if key not in builds:
+          vals = run["point"]["values"]
+          builds[key] = {"target": run["target"], "variant": run["instance"], "base": run["variant"],
+                         "values": {n: value_text(vals[n]) for n in names if n in vals},
+                         "label": self.render_params(s, run["instance"]), "runs": 0, "slug": run["point"]["slug"]}
+        builds[key]["runs"] += 1
+    memo = {}
+    for b in builds.values():
+      try:
+        c = self.cell(code, b["target"], b["variant"], memo)
+        b.update(state=c["state"], reasons=c["reasons"], ok=c["ok"], last=c["last"], active=c["active"], error=c.get("error"))
+      except Exception as e:
+        b.update(state="error", reasons=[], ok=None, last=None, active=[], error=str(e))
+    return {"code": code, "compile": names, "builds": list(builds.values()), "problems": problems}
+
+  def build_study(self, name, form, location=None, only=None) -> dict:
+    """Build what the form's runs need (only: [[target, instance]]; default: all) that is not up to date and not
+    under way, with the codes they need: the same builds as submitting asks for. Then study_builds."""
+    info = self.study_builds(name, form, location, fresh=True)
+    want = {tuple(x) for x in only} if only else None
+    with self.lock:
+      todo = [(info["code"], b["target"], b["variant"]) for b in info["builds"]
+              if (want is None or (b["target"], b["variant"]) in want)
+              and b["state"] not in ("up to date", "running", "starting", "queued")]
+      ids = self.request(todo) if todo else []
+    self.wake.set()
+    return {**self.study_builds(name, form, location), "requested": ids}
+
   def build_programs(self, name, form, location=None, pick=None) -> dict:
     """What the build of a run of the study (the form's; pick: which run) has on its machine, for the job script:
     the programs (executable files) in its {prefix}, or, without an install step, in its {build} (what a snapshot

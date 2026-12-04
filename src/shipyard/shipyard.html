@@ -2004,7 +2004,7 @@ async function loadRun(now) {
 async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
   runPrev = null; runPrevPick = null; runTest = null;
-  runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null};
+  runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
   try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
@@ -2068,7 +2068,8 @@ let runLastField = null;  // (where a click on a placeholder writes it)
 let runFormTab = 'where', runFormOrig = null;
 let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 let runSrc = {busy: false, out: null, sent: null};
-let runProgs = {busy: false, out: null};  // (the programs of the build, on its machine: for the job script)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
+let runProgs = {busy: false, out: null};  // (the programs of the build, on its machine: for the job script)
+let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};  // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', launcher: '', outputs: [], results: '', array_limit: '',
@@ -2078,7 +2079,7 @@ const STUDY_DEFAULTS = () => {
 };
 function startNewStudy() {
   runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
-  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null};
+  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 // the names of the form's values, by where they are defined (to follow a renamed one)
@@ -2360,6 +2361,8 @@ function studyEditorHtml(isNew) {
     ...(params.length ? [['params', 'Build parameters', 'Build parameters', `${esc(f.code)} is compiled with parameters: a run needs a build with its values (shipyard makes one per combination). Empty: a value of the point with the same name, else the default. A placeholder takes a value of the point, e.g. <code>{local_size}</code>.`,
       `<div class="fields">${params.map(([k, d]) => sfld(esc(k), 'params.' + k, (f.params || {})[k] || '', {mono: true,
         ph: names.has(k) ? `the point's ${k}` : `${valText(d)} (default)`, hint: names.has(k) ? `empty: the point's value of ${esc(k)}` : ''})).join('')}</div>`]] : []),
+    ['build', 'Build', 'Build', `The builds the runs need, on each machine: ${runBuildsIntro(f)}. Build them now to see that they compile (and what they install) before you submit: building goes on while you edit the other tabs. A study submitted later uses these builds (a build is named by its compile-time values and its commit); one whose values you change is simply no longer used.`,
+      `<div id="sf-builds">${buildsHtml()}</div>`],
     ['files', 'Input files', 'Input files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
       (f.files || []).map(fileRow).join('') || '<p class="meta">None.</p>',
       `<button class="small" data-sadd="files">+ File</button><button class="small" data-sexample="file" title="A file with a line for each value">+ Example</button>`],
@@ -2423,7 +2426,7 @@ function studyEditorHtml(isNew) {
 // The placeholders a study's form has, and the tab that defines each (from): the panel beside the form and the
 // "defines / can use" of each tab come from this (with the values of the previewed run, once there is one).
 const TAB_NUM = {};  // (tab: its number, as shown)
-const TAB_NAME = {where: 'What runs where', varies: 'What varies', params: 'Build parameters', script: 'Job script', files: 'Input files', preview: 'Preview and test', outputs: 'Output files', results: 'Data from each run', summary: 'Summary', config: 'the configuration'};
+const TAB_NAME = {where: 'What runs where', varies: 'What varies', params: 'Build parameters', build: 'Build', script: 'Job script', files: 'Input files', preview: 'Preview and test', outputs: 'Output files', results: 'Data from each run', summary: 'Summary', config: 'the configuration'};
 function phCatalog(f) {
   const sc = (f && f.scaling) || {}, over = (sc.over || 'nodes').trim() || 'nodes', out = [];
   const add = (group, from, names) => names.forEach(n => { if (n && !out.some(x => x.name === n)) out.push({name: n, group, from}); });
@@ -2697,6 +2700,7 @@ function summaryHtml(f = readStudyForm()) {
     ${row('other values', 'varies', n.axes.length ? n.axes.map(a => `<code>${esc(axisText(a))}</code>`).join('<br>') : none)}
     ${row('used as', 'varies', n.uses.length ? n.uses.map(u => `<code>${esc(useText(u))}</code>${USE_KIND[u.as] && USE_KIND[u.as][1] === 'build' ? ' <span class="pill build">a build per value</span>' : ''}`).join('<br>') : '<span class="meta">only as placeholders</span>')}
     ${row('runs', 'varies', pointCount(f) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
+    ${row('builds', 'build', (o => !o || o.error || !o.builds ? '<span class="meta">see <a data-sftab="build">Build</a></span>' : (bs => `${bs.filter(b => b.state === 'up to date').length} of ${bs.length} built` + [['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed']].map(([s, l]) => (k => k ? `, ${k} ${l}` : '')(bs.filter(b => b.state === s).length)).join('') + (runBuilds.sent !== JSON.stringify(f) ? ' <span class="meta">(before your last changes)</span>' : ''))(o.builds))(runBuilds.out))}
     ${Object.keys(c.params || {}).length ? row('build parameters', 'params', params.length ? params.map(([k, v]) => `<code>${esc(k)} = ${esc(v)}</code>`).join(' ') : '<span class="meta">the defaults (and the values of the same name)</span>') : ''}
     ${row('job script', 'script', `${sb.length ? sb.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>'}<div>${res}</div>`)}
     ${n.profile.tool ? row('profiling', 'script', `<code>${esc(profText(n.profile))}</code>${runProf.out && runProf.out.results ? ' · ' + runProf.out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(r.target)}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
@@ -2843,6 +2847,8 @@ function showFormTab(k) {  // (only shows another part of the form: the fields s
   document.querySelectorAll('#study-form [data-sfpanel]').forEach(x => { x.hidden = x.dataset.sfpanel !== runFormTab; });
   document.querySelectorAll('#study-form .stabs [data-sftab]').forEach(x => x.classList.toggle('on', x.dataset.sftab === runFormTab));
   if (runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
+  if (['build', 'script', 'summary'].includes(runFormTab) && !runBuilds.busy && (!runBuilds.out || runBuilds.sent !== JSON.stringify(readStudyForm()) || runFormTab === 'build')) loadBuilds();
+  else if (runFormTab === 'script') autoPrograms();
   $('#study-form .stabs').scrollIntoView({block: 'nearest'});
 }
 function srcPrevHtml() {
@@ -2922,13 +2928,94 @@ async function testScript(btn) {
   catch (e) { runTest = {ok: false, text: e.message}; }
   runTestBusy = false; updatePreviewParts();
 }
+// the builds the form's runs need (tab Build): their state, Build (all, or one), a log each
+const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && USE_KIND[u.as][1] === 'build') || Object.keys(f.params || {}).some(k => (f.params[k] || '').trim())
+  ? 'one per combination of the values used at compile time (and per commit, for branches)' : 'no value is used at compile time, so one build per machine';
+const buildKey = b => b.target + '\u0000' + b.variant;
+const BUILD_BUSY = ['queued', 'starting', 'running'];
+function buildsHtml() {
+  const o = runBuilds.out;
+  if (!o) return `<p class="meta${runBuilds.busy ? ' pulse' : ''}">${runBuilds.busy ? 'looking…' : ''}</p>`;
+  if (o.error) return `<div class="banner err">${esc(o.error)}</div><button class="small" data-sbreload>Look again</button>`;
+  const bs = o.builds || [], todo = bs.filter(b => !['up to date', ...BUILD_BUSY].includes(b.state) && !b.error);
+  const n = s => bs.filter(b => b.state === s).length;
+  const head = `<div class="row" style="margin:6px 0">
+    <button class="primary${runBuilds.busy ? ' busy' : ''}" data-sbuild ${todo.length && !runBuilds.busy ? '' : 'disabled'} title="Build what is not up to date (with the codes it needs)">${todo.length ? `Build ${todo.length === bs.length ? 'all' : 'the rest'} (${todo.length})` : bs.some(b => (b.active || []).length) ? 'Building…' : 'All built'}</button>
+    <button class="small" data-sbreload title="Look at the state again">Refresh</button>
+    <span class="meta">${bs.length} build${bs.length !== 1 ? 's' : ''}: ${[['up to date', 'up to date'], ['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed'], ['never built', 'not built']].map(([s, l]) => n(s) ? `${n(s)} ${l}` : '').filter(Boolean).join(', ') || '–'}${o.compile.length ? ` · compile-time values: ${o.compile.map(x => `<code>${esc(x)}</code>`).join(', ')}` : ''}</span></div>`;
+  if (!bs.length) return head + `<p class="meta">No builds: ${o.problems && o.problems.length ? esc(o.problems[0]) : 'no runs yet (choose a code and machines)'}.</p>`;
+  const cols = o.compile.length ? o.compile : [];
+  const row = b => {
+    const act = (b.active || [])[0], ok = b.ok, last = b.last, failed = last && ['failed', 'cancelled', 'skipped'].includes(last.state) && (!ok || last.id > ok.id);
+    const info = act ? `${act.state === 'running' ? esc(progText(act.progress) || 'building') : esc(act.state)} <span class="meta">build ${act.id}</span>`
+      : failed ? `<span class="bad">${esc(last.error || last.state)}</span> <span class="meta">build ${last.id}</span>`
+      : ok ? `<span class="meta">build ${ok.id} · ${ago(ok.finished)}</span> ${warnChip(ok)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.join(', '))}</span>` : ''}`
+      : b.error ? `<span class="bad">${esc(b.error)}</span>` : '<span class="meta">not built yet</span>';
+    const logId = act ? act.id : last ? last.id : null, open = logId && runBuilds.logs[buildKey(b)];
+    const base = b.base || 'default', href = `#${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
+    return `<tr><td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${badge(b.state)} ${info}</td><td class="num">${b.runs}</td>
+      <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc(buildKey(b))}">Build</button>` : ''}
+        ${logId ? `<button class="small${open ? ' on' : ''}" data-sblog="${esc(buildKey(b))}" data-bid="${logId}">Log</button>` : ''}
+        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its parameter builds are listed in its detail">build view ↗</a></td></tr>
+      ${open ? `<tr><td colspan="${4 + cols.length}"><pre class="log" style="max-height:30vh" data-blog="${esc(buildKey(b))}">${esc(open.text || 'loading…')}</pre></td></tr>` : ''}`;
+  };
+  return head + `<table class="runs"><tr><th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
+    + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${o.problems.slice(0, 4).map(esc).join('\n')}</div>` : '');
+}
+async function loadBuilds(build = null) {  // build: [[target, instance]] to build, or [] (all that are not up to date)
+  if (!$('#study-form') || !runForm) return;
+  clearTimeout(runBuilds.timer);
+  const f = readStudyForm(), body = {name: runNew ? null : runSel, location: runLoc, form: f};
+  runBuilds.busy = true; updateBuildParts();
+  try {
+    runBuilds.out = await api(build ? '/api/studies/build' : '/api/studies/builds', build ? {...body, only: build.length ? build : null} : body);
+    if (build) toast(runBuilds.out.requested.length ? `${runBuilds.out.requested.length} build${runBuilds.out.requested.length > 1 ? 's' : ''} started` : 'Nothing to build');
+  } catch (e) { runBuilds.out = {error: e.message}; }
+  runBuilds.busy = false; runBuilds.sent = JSON.stringify(f);
+  for (const [k, l] of Object.entries(runBuilds.logs)) {  // (an open log: read again while it is building)
+    const b = (runBuilds.out.builds || []).find(x => buildKey(x) === k), id = b && ((b.active || [])[0] || b.last || {}).id;
+    if (id && (id !== l.id || (b.active || []).length || !l.text)) await loadBuildLog(k, id, false);
+  }
+  updateBuildParts();
+  const busy = (runBuilds.out.builds || []).some(b => (b.active || []).length);
+  if (busy) runBuilds.timer = setTimeout(() => { if ($('#study-form') && ['build', 'script', 'summary'].includes(runFormTab)) loadBuilds(); }, 4000);
+}
+async function loadBuildLog(k, id, show = true) {
+  try { const r = await api(`/api/build/${id}/log`); runBuilds.logs[k] = {id, text: (r.text || '').split('\n').slice(-80).join('\n')}; }
+  catch (e) { runBuilds.logs[k] = {id, text: e.message}; }
+  if (show) updateBuildParts();
+}
+function updateBuildParts() {
+  const e = $('#sf-builds'); if (e) e.innerHTML = buildsHtml();
+  document.querySelectorAll('[data-blog]').forEach(x => { x.scrollTop = x.scrollHeight; });
+  const p = $('#sf-progs'); if (p) p.innerHTML = progsHtml();
+  const s = $('#sf-summary'); if (s && runFormTab === 'summary') s.innerHTML = summaryHtml();
+  autoPrograms();
+}
+// the build of the run picked in the preview (from tab Build), and whether its programs can be looked at
+function pickedBuild() {
+  const o = runBuilds.out, p = runPrev;
+  if (!o || !o.builds || !p || !p.pick || !p.runs) return null;
+  const r = p.runs.find(x => x.target === p.pick.target && x.slug === p.pick.slug && x.rep === p.pick.rep);
+  return r ? o.builds.find(b => b.target === r.target && b.variant === r.instance) || null : null;
+}
+function autoPrograms() {  // (the job script tab: once its build is done, its programs, without a click)
+  const b = pickedBuild();
+  if (runFormTab !== 'script' || !b || !b.ok || runProgs.busy || (b.active || []).length) return;
+  const key = buildKey(b) + '\u0000' + b.ok.id;
+  if (runProgs.key !== key) { runProgs.key = key; lookPrograms(); }
+}
 // the programs the build has (on its machine): chips that write {prefix}/bin/app into the job script
 function progsHtml() {
+  const pb = pickedBuild(), act = pb && (pb.active || [])[0];
+  const wait = !pb ? '' : act ? `<div class="meta pulse" style="margin-top:6px">Waiting for the build of this run (${esc(act.state === 'running' ? progText(act.progress) || 'building' : act.state)}, build ${act.id}): its programs then show here.</div>`
+    : !pb.ok ? `<div class="meta" style="margin-top:6px">The build of this run is not built yet: <a data-sftab="build">Build</a> it to see its programs here.</div>` : '';
+  if (wait && !runProgs.out) return wait;
   const o = runProgs.out;
   const head = `<div class="row" style="margin-top:6px"><button class="small${runProgs.busy ? ' busy' : ''}" data-sprogs ${runProgs.busy ? 'disabled' : ''} title="Look on the machine what the build has installed (what a study's snapshot takes)">${o ? 'Look again' : 'Programs in the build'}</button>
     <span class="meta">${o && !o.error ? `${esc(o.instance)} on ${esc(o.target)}` : 'what is in {prefix} of the build on the machine: a click writes it into the job script'}</span></div>`;
-  if (!o) return head;
-  if (o.error) return head + `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
+  if (!o) return wait + head;
+  if (o.error) return wait + head + `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
   const place = p => {
     if (!p.exists) return `<div class="meta">${esc(p.of)}: <code>{${p.ph}}</code> is not there yet (<code>${esc(p.path)}</code>): not built yet</div>`;
     if (!p.files) return `<div class="banner warn" style="margin:6px 0 0">${esc(p.of)}: <code>{${p.ph}}</code> is empty (<code>${esc(p.path)}</code>). ${p.ph === 'prefix'
@@ -2936,7 +3023,7 @@ function progsHtml() {
     return `<div style="margin-top:4px"><span class="meta">${esc(p.of)}, in <code>{${p.ph}}</code>${p.programs.length ? '' : `: ${p.files} files, none executable`}:</span> ${p.programs.map(r => `<code class="phchip" data-ins="{${p.ph}}/${esc(r)}" title="write {${p.ph}}/${esc(r)} into the job script">${esc(r)}</code>`).join(' ')}</div>`;
   };
   const built = o.places.filter(p => p.exists), shown = built.length ? [built[0]] : o.places;
-  return head + shown.map(place).join('') + (o.install_step ? '' : '<div class="meta">The code has no install step: a study runs its build directory, <code>{build}</code>.</div>');
+  return wait + head + shown.map(place).join('') + (o.install_step ? '' : '<div class="meta">The code has no install step: a study runs its build directory, <code>{build}</code>.</div>');
 }
 async function lookPrograms() {
   runForm = readStudyForm();
@@ -3128,6 +3215,12 @@ $('#run-view').addEventListener('click', async ev => {
   }
   if (t.closest('[data-ssrctry]')) return sourcePreview();
   if (t.closest('[data-sprogs]')) return lookPrograms();
+  if (t.closest('[data-sbuild]')) return loadBuilds([]);
+  const b1 = t.closest('[data-sbuild1]');
+  if (b1) return loadBuilds([b1.dataset.sbuild1.split('\u0000')]);
+  if (t.closest('[data-sbreload]')) return loadBuilds();
+  const bl = t.closest('[data-sblog]');
+  if (bl) { const k = bl.dataset.sblog; if (runBuilds.logs[k]) { delete runBuilds.logs[k]; return updateBuildParts(); } runBuilds.logs[k] = {id: +bl.dataset.bid, text: ''}; updateBuildParts(); return loadBuildLog(k, +bl.dataset.bid); }
   const ins = t.closest('[data-ins]');
   if (ins) return insertIntoScript(ins.dataset.ins);
   const ph = t.closest('[data-ph]');

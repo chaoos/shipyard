@@ -227,10 +227,17 @@ examples:
 3. **Build parameters** (if the code has compile-time parameters: Configuration → code → *Build
    parameters*, *Generated files*): a point's value of the same name, a placeholder (`{local_size}`),
    a value, or the default. Each set of values is a build of its own.
-4. **Input files:** input files the program reads, written into the run's directory, with
+4. **Build** (after *Build parameters*): the builds the runs need on each machine, one per combination of
+   the values used at compile time (and per commit, for branches), or one per machine: their state
+   (up to date, building with its progress, stale and why, failed with the error), warnings, a log
+   each and a link to the build view. *Build* builds what is not up to date (all, or one), with the
+   codes it needs, while you go on editing; the study need not be saved. Submitting later uses
+   these builds (a build is named by its compile-time values and its commit). Once the build of the
+   run picked in the preview is done, *Job script* shows its programs by itself.
+5. **Input files:** input files the program reads, written into the run's directory, with
    the placeholders filled in (or exactly as written). The Summary warns of an input file nothing names (the job
    script, a use's text, another input file).
-5. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
+6. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
    partition) and the commands, e.g. `{srun} {prefix}/bin/app input.txt`. *Programs in the build*
    looks on the machine what the build of the run picked has in `{prefix}` (without an install
    step: `{build}`); a click writes `{prefix}/bin/app` into the script. It runs in the run's own
@@ -249,21 +256,21 @@ examples:
    which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
    *Check on the machines* looks for it in a run's environment on each machine (login node). The
    reports (`*.nsys-rep`, `*.ncu-rep`) are copied back with the outputs.
-6. **Preview and test:** any run's job script and files with the values filled in, the job array
+7. **Preview and test:** any run's job script and files with the values filled in, the job array
    shipyard submits, the node-hours, and *Test with Slurm*: `sbatch --test-only` on the machine
    (whether Slurm accepts it and when it would start; nothing runs). *Changes to the source* (a
    marker or a script on the source; also *Preview the change* beside one) tries them for the run
    picked on a throwaway copy of the code at the commit its build uses (a shared clone, in a
    temporary directory: the code's clone is not changed), here, not on the machine, and without the
    build's environment: a marker's file before and after, a script's output and its `git diff`.
-7. **Output files:** the files each run writes that you want (they don't exist yet): a name (for
+8. **Output files:** the files each run writes that you want (they don't exist yet): a name (for
    *Data*; empty: the path), what is in it, and its path relative to the run's own directory
    (where its job script runs, one per run: `<root>/studies/NAME/runs/MACHINE/POINT/rN`):
    `out/timings.json`, with wildcards (`out/*.json`, `**/*.csv`) and the run's values
    (`out_{N}.json`). Not an absolute path: a file written elsewhere (`$SCRATCH`) is copied into the
    run's directory at the end of the job script (`cp "$SCRATCH/out.json" .`). Each is copied back
    after the run, with `stdout`, `stderr` and the profiler's reports.
-8. **Data from each run:** where the data is and how to read it; each value is a column of the
+9. **Data from each run:** where the data is and how to read it; each value is a column of the
    results table. Where: `stdout` (the default), `stderr`, or one of the output files. How: a
    *text pattern* (a regular expression whose `( )` is the value: `Elapsed: ([0-9.]+) s`), a *CSV
    column* (its name in the header, or its number), a *JSON key* (`timings.solve`, list items by
@@ -271,7 +278,7 @@ examples:
    its path in the results folder, `files/MACHINE/POINT/rN/stdout`; every file a pattern matches,
    then a list). A value found several times: the last, the first, or all. *Try it* on a finished run's files or
    on pasted output; the results folder.
-9. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
+10. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning
    lists the study's placeholders that nothing uses (its values, the scaling's: no use in *What
