@@ -387,6 +387,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .sph h4 { margin: 0 0 4px; font-size: 13.5px; }
 .phg { margin-top: 10px; }
 .phg > b { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.phc.part { padding-left: 18px; font-size: 12px; opacity: .85; }
 .phc { display: flex; gap: 8px; justify-content: space-between; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
 .phc:hover { background: var(--code); }
 .phc span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
@@ -2087,7 +2088,8 @@ const PH_HELP = {srun: 'the launch command of the machine and code (Configuratio
   args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
   profile: 'the profiler and its options in the runs profiled (Job script → Profiling), else empty: {srun} {profile} {prefix}/bin/app',
   nodes: 'nodes of the run (its #SBATCH lines, unless a value of yours is called nodes)', ntasks: 'tasks of the run (its #SBATCH lines: --ntasks, or nodes × --ntasks-per-node)',
-  size: 'the whole problem', local_size: 'the problem per one of the scaled resource',
+  size: 'the whole problem (a grid, 64x64x32: its parts are {size[0]}, {size[1]}, …)', local_size: 'the problem per one of the scaled resource (a grid: {local_size[0]}, …)',
+  nodes_grid: 'how the nodes are split per direction, 2x3x4 (a count alone: the count); its parts: {nodes_grid[0]}, {nodes_grid[1]}, …',
   study: 'the name of the study', study_dir: "the study's directory on the machine", target: 'the machine (and environment)',
   repeat: 'which repeat (1, 2, …)', point: 'the values of the run in a word (also its directory name)', run_dir: "the run's own directory (it runs there)",
   instance: 'the build it runs', prefix: 'where the build is installed ({prefix}/bin/…)', src: "the build's source", build: "the build's build directory",
@@ -2102,7 +2104,7 @@ const USE_KINDS = [
   ['make', 'build', 'make variable', '{name}={}', 'given to make as on its command line (by MAKEFLAGS, or where the build command has <code>{study_make_args}</code>)'],
   ['template', 'build', 'marker in a file of the code', '@{name}@', 'the marker, replaced by the value in that file of the source (path in the repository); <code>config.h.in</code> is written to <code>config.h</code>, other files are changed in place'],
   ['branch', 'build', 'branch, tag or commit of the code', '{}', 'each value is a branch, tag or commit of the code (in its local clone, else <code>origin/</code>…): a build of each, to compare them (e.g. a performance regression). With <i>commit: pin</i> each is pinned to its commit when the study is first submitted; <i>follow</i> builds what it is at each submit. The text is the name, <code>{}</code> the value (e.g. <code>release/{}</code>). One value only'],
-  ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>). Written here, or a script of the code itself: its path in the repository (checked at the commit the study builds) and its <i>arguments</i>, written as on a command line, where <code>{}</code> (or <code>{NAME}</code>) is the value: <code>--size {} --verbose</code> calls it with <code>--size 16 --verbose</code> for the value 16. <i>How it is called</i> shows the call for each value'],
+  ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>). Written here, or a script of the code itself: its path in the repository (checked at the commit the study builds) and its <i>arguments</i>, written as on a command line, where <code>{}</code> (or <code>{NAME}</code>) is the value: <code>--size {} --verbose</code> calls it with <code>--size 16 --verbose</code> for the value 16; the parts of a value like <code>2x3x4</code> are <code>{NAME[0]}</code>, <code>{NAME[1]}</code>, … (<code>--px {NAME[0]} --py {NAME[1]}</code>). <i>How it is called</i> shows the call for each value'],
 ];
 const USE_KIND = Object.fromEntries(USE_KINDS.map(k => [k[0], k]));
 const useDefault = (u) => (USE_KIND[u.as] || USE_KIND.flag)[3].replaceAll('{name}', u.value || 'NAME');
@@ -2219,7 +2221,7 @@ function studyEditorHtml(isNew) {
       ${k[0] === 'template' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="include/config.h.in" spellcheck="false" class="mono" style="width:200px" title="the file, a path in the code's repository">` : ''}
       ${k[0] === 'script' ? `<select data-r="src" title="where the script is">${[['here', 'written here'], ['repo', 'a script of the code (its repository)']].map(([x, l]) => `<option value="${x}" ${x === (u.src || 'here') ? 'selected' : ''}>${l}</option>`).join('')}</select>
           ${u.src === 'repo' ? `<span class="meta">path</span><input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="tools/set_size.py" spellcheck="false" class="mono" style="width:190px" title="its path in the code's repository">
-            <span class="meta">arguments</span><input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="--size {}" spellcheck="false" class="mono" style="width:170px" title="what the script is called with, as on a command line: {} (or {${esc(u.value || 'NAME')}}) is the value. Empty: just the value">` : ''}
+            <span class="meta">arguments</span><input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="--size {}" spellcheck="false" class="mono" style="width:170px" title="what the script is called with, as on a command line: {} (or {${esc(u.value || 'NAME')}}) is the value; the parts of a value like 2x3x4: {${esc(u.value || 'NAME')}[0]}, {${esc(u.value || 'NAME')}[1]}, … Empty: just the value">` : ''}
           <select data-r="lang" title="what runs it">${[['shell', u.src === 'repo' ? 'bash' : 'shell (bash)'], ['python', u.src === 'repo' ? 'python3' : 'Python']].map(([x, l]) => `<option value="${x}" ${x === (u.lang || (/\.py$/.test(u.file || '') ? 'python' : 'shell')) ? 'selected' : ''}>${l}</option>`).join('')}</select>`
         : `<input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="${esc(useDefault(u))}" spellcheck="false" class="mono" style="flex:1;min-width:140px" title="empty: ${esc(useDefault(u))}">`}
       <span class="pill ${k[1] === 'build' ? 'build' : ''}">${k[1] === 'build' ? 'a build per value' : 'run time'}</span>
@@ -2615,12 +2617,14 @@ function pointsHtml() {
 function placeholdersHtml(f = runForm) {
   const p = runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script, the files and the build parameters. Click one to write it where the cursor is; the number is the tab that defines it.
-    <ul><li><code>{NAME[0]}</code>: the first part of a value like <code>64x64x32</code></li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
+    <ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
     ${has ? `Values: of ${esc(p.pick.slug)} on ${esc(p.pick.target)}.` : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
   return head + PH_GROUPS.map(([g, title]) => {
     const items = cat.filter(x => x.group === g);
     if (!items.length) return '';
-    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] ? PH_HELP[x.name] + '\n' : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span></div>`).join('')}</div>`;
+    const parts = x => /^\d+(\.\d+)?(x\d+(\.\d+)?)+$/.test(String(x.value ?? '')) ? String(x.value).split('x') : [];  // (a grid, 2x3x4: its parts too)
+    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] ? PH_HELP[x.name] + '\n' : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span></div>`
+      + parts(x).map((v, i) => `<div class="phc part" data-ph="${esc(x.name)}[${i}]" title="part ${i + 1} of ${esc(x.name)} (counted from 0)">${phFrom(x.from)}<code>{${esc(x.name)}[${i}]}</code><span class="mono">${esc(v)}</span></div>`).join('')).join('')}</div>`;
   }).join('');
 }
 function previewHtml() {

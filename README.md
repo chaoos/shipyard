@@ -181,7 +181,10 @@ examples:
      problem size: the whole problem (strong) or per one of the resource (weak), one or several
      (a curve each). Shipyard works out the other: `{size}` and `{local_size}`
      (= size / count, per direction for grids; it must divide), and the count under the resource's
-     name (`{nodes}`, and `{nodes_grid}`: the grid, `2x2x1`, or the count alone).
+     name (`{nodes}`, and `{nodes_grid}`: the grid, `2x2x1`, or the count alone). The parts of a
+     value like `2x3x4` (a grid, a size `64x64x32`, a value of your own) are `{NAME[0]}`,
+     `{NAME[1]}`, … counted from 0, wherever placeholders are filled in (`--px {nodes_grid[0]}`);
+     the placeholders panel lists them under the value.
    - Other values: any name with its values (`SOLVER`: `cg, gmres`); every combination is a point,
      *paired* values go through their values together. Repeats per point (`{repeat}`).
    - **How each value gets into the runs** (a value can be used several ways, e.g. a CMake flag
