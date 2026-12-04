@@ -262,7 +262,7 @@ examples:
    number), or *the whole file* (kept as it is, for values you only think of later: its column has
    its path in the results folder, `files/MACHINE/POINT/rN/stdout`). Found several times: the last,
    the first, or all. *Try it* on a finished run's files or
-   on pasted output; the results file.
+   on pasted output; the results folder.
 9. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning
@@ -270,7 +270,8 @@ examples:
    varies*, and not in the job script, an input file, a use's text, an output path, a build
    parameter, profiling or the hooks): runs that would differ only in their names. Each is listed;
    for `{nodes_grid}` or `{size}` (or `{nodes}`, `{local_size}`) a note says when the other of the
-   pair is used (enough if the program needs only that). Another warning lists values like
+   pair is used (enough if the program needs only that). One warns when nothing is taken from
+   the runs (no value in *Data from each run*, no `extract` hook). Another warning lists values like
    `1x2x3x4` of which only some parts are used (`{NAME[1]}`), never the whole value nor all parts.
    And a value chosen in a use that its text does not use (no `{}`, `{NAME}`, `{NAME[i]}`; in a
    script written in the form no `$NAME`) is a warning there and beside the use; such a value
