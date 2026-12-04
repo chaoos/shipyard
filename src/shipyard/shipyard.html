@@ -338,6 +338,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .mval-list { position: absolute; z-index: 10; margin-top: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 220px; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
 .mval-list label { display: block; padding: 2px 0; cursor: pointer; white-space: nowrap; }
 .argsrow { margin-top: 6px; } .argsrow input { font-size: 12.5px; }
+.usewarn { margin-top: 4px; font-size: 12.5px; color: var(--warn); }
 .callprev { margin-top: 4px; font-size: 12.5px; } .callprev pre { margin: 2px 0 0; padding: 4px 8px; }
 .srcchk { margin-top: 4px; font-size: 12.5px; } .srcchk .good { color: var(--ok); } .srcchk .bad { color: var(--err); }
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
@@ -2245,6 +2246,7 @@ function studyEditorHtml(isNew) {
       <button class="small" data-srm="uses" data-i="${i}">Remove</button></div>
       ${k[0] === 'branch' ? refChipsHtml(u.value) : ''}
       ${k[0] === 'script' && u.src === 'repo' ? `<div class="row argsrow"><span class="meta">arguments</span><input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="--size {}" spellcheck="false" class="mono" style="flex:1;min-width:240px" title="what the script is called with, as on a command line: {} (or {${esc(u.value || 'NAME')}}) is the value; the parts of a value like 2x3x4: {${esc(u.value || 'NAME')}[0]}, {${esc(u.value || 'NAME')}[1]}, … Empty: just the value"></div>` : ''}
+      <div data-usewarn>${useWarnHtml(u)}</div>
       ${k[0] === 'script' ? `<div class="callprev" data-callprev>${callPreviewHtml(u, f)}</div>` : ''}
       ${k[0] === 'script' && u.src === 'repo' ? `<div class="srcchk" data-srcfile="${esc(u.file || '')}">${srcCheckHtml(u.file)}</div>` : ''}
       ${k[0] === 'script' && u.src !== 'repo' ? `<textarea data-r="text" data-lang="${u.lang === 'python' ? 'py' : 'sh'}" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
@@ -2509,13 +2511,29 @@ function changeHtml([k, a, b]) {
   return `<tr><th><a data-sftab="${FORM_TAB[k]}" title="Go to it">${LABELS[k]}</a></th><td>${body}</td></tr>`;
 }
 // the summary tab: the study as it is in the form (what runs, how many, with what), its problems, and what changed
+// the values a use selects that it does not use (its text has no {}, {NAME}, {NAME[i]}; a script written here: no $NAME)
+function useRefs(u) {
+  const names = useNames(u).filter(Boolean), t = String(u.text || ''), k = n => n.replace(/\W/g, '');
+  if (['env', 'template'].includes(u.as)) return names;  // (the whole value, always)
+  if (u.as === 'script' && u.src !== 'repo')  // (its environment: $NAME, ${NAME}, os.environ["NAME"], getenv("NAME"); the first also $VALUE)
+    return names.filter((n, j) => new RegExp(`(\\$\\{?${k(n)}\\b|["']${k(n)}["'])`).test(t) || (j === 0 && /(\$\{?VALUE\b|["']VALUE["'])/.test(t)));
+  if (!t.trim()) return names.slice(0, 1);  // (the default text: the value)
+  return names.filter((n, j) => new RegExp(`\\{${k(n)}(\\[\\d+\\])?\\}`).test(t) || (j === 0 && t.includes('{}')));
+}
+function useWarnHtml(u) {
+  const miss = useNames(u).filter(Boolean).filter(n => !useRefs(u).includes(n));
+  if (!miss.length) return '';
+  const where = u.as === 'script' ? (u.src === 'repo' ? 'its arguments' : 'the script') : 'its text';
+  const how = u.as === 'script' && u.src !== 'repo' ? miss.map(n => '$' + n).join(', ') : miss.map(n => `{${n}}` + (useNames(u)[0] === n ? ' or {}' : '')).join(', ');
+  return `<div class="usewarn">⚠ ${miss.map(n => `<code>${esc(n)}</code>`).join(', ')} ${miss.length > 1 ? 'are' : 'is'} chosen, but ${where} ${where === 'its arguments' ? 'do' : 'does'} not use ${miss.length > 1 ? 'them' : 'it'} (<code>${esc(how)}</code>)${u.as === 'script' && u.src === 'repo' ? `: fine only if the script reads ${miss.map(n => '<code>$' + esc(n) + '</code>').join(', ')} from its environment` : ''}.</div>`;
+}
 // the study's own placeholders (its values, the scaling's) that nothing uses: runs that differ only in name
 function unusedValues(f) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const texts = [f.script, ...(f.files || []).filter(x => x.fill !== false).map(x => x.text), ...(f.uses || []).flatMap(u => [u.text, u.file]),
     ...(f.outputs || []).map(o => o.path), ...Object.values(f.params || {}), (f.profile || {}).options, (f.profile || {}).setup].map(t => String(t || '')).join('\n');
   const declared = Object.keys(((runMeta.codes || {})[f.code] || {}).params || {});
-  const used = n => (f.uses || []).some(u => useNames(u).includes(n)) || declared.includes(n)
+  const used = n => (f.uses || []).some(u => useRefs(u).includes(n)) || declared.includes(n)
     || new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(texts)
     || new RegExp(`["']${n.replace(/\W/g, '')}["']`).test(String(f.hooks || ''));  // (hooks: p["NAME"])
   const out = [];  // [name, what, its partner (the same thing another way)]
@@ -2601,10 +2619,13 @@ function summaryHtml(f = readStudyForm()) {
   const unused = unusedValues(f);
   const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>${x.partner ? ` <span class="meta">(fine if the program needs only {${esc(x.partner)}}, which is used)</span>` : ''}`).join(', ')}.
 Each value should change something in the runs, else they differ only in their names. Use it in <a data-sftab="varies">What varies</a> (how it gets into the runs), or write it in the <a data-sftab="script">job script</a>, an <a data-sftab="files">input file</a> or a build parameter.</div>` : '';
+  const notInUse = (f.uses || []).map(u => [u, useNames(u).filter(Boolean).filter(n => !useRefs(u).includes(n))]).filter(([, m]) => m.length);
+  const warn3 = notInUse.length ? `<div class="banner warn">Chosen in a use, but not used by it: ${notInUse.map(([u, m]) => `${m.map(n => `<code>${esc(n)}</code>`).join(', ')} in <a data-sftab="varies"><code>${esc(useText(u))}</code></a>`).join('; ')}.
+Write it in the use's text (<code>{NAME}</code>, <code>{NAME[0]}</code> …, <code>{}</code> for the first), or leave it out of the use.</div>` : '';
   const partly = partlyUsedValues(f);
   const warn2 = partly.length ? `<div class="banner warn">Only partly used: ${partly.map(x => `<a data-sftab="varies"><code>{${esc(x.name)}}</code></a> has ${x.parts} parts, only ${x.used.map(i => `<code>{${esc(x.name)}[${i}]}</code>`).join(', ')} ${x.used.length > 1 ? 'are' : 'is'} used (not ${[...Array(x.parts).keys()].filter(i => !x.used.includes(i)).map(i => `[${i}]`).join(', ')})`).join('; ')}.
 Runs whose values differ only in the other parts would be the same. Use the other parts too (parts count from 0), or the whole value.</div>` : '';
-  return `${status}${warn}${warn2}<div class="subhead">The study</div>${study}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
+  return `${status}${warn3}${warn}${warn2}<div class="subhead">The study</div>${study}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
 }
 // --- profiling of the runs ([profile]): a tool in {profile}, checked on the machines -----------------------------
 const PROFILERS = {
@@ -2894,8 +2915,12 @@ $('#run-view').addEventListener('input', ev => {
   const c = $('#sf-count'); if (c) c.innerHTML = pointCount(readStudyForm());
   const mv = ev.target.closest('[data-mvals]');
   if (mv) mv.querySelector('summary').textContent = [...mv.querySelectorAll('[data-mv]:checked')].map(x => x.value).join(', ') || 'choose…';
-  const cps = document.querySelectorAll('[data-callprev]');
-  if (cps.length) { const ff = readStudyForm(), us = ff.uses.filter(u => u.as === 'script'); cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); }); }
+  const cps = document.querySelectorAll('[data-callprev]'), uws = document.querySelectorAll('[data-usewarn]');
+  if (cps.length || uws.length) {
+    const ff = readStudyForm(), us = ff.uses.filter(u => u.as === 'script');
+    cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); });
+    uws.forEach((e, i) => { if (ff.uses[i]) e.innerHTML = useWarnHtml(ff.uses[i]); });
+  }
   updateFormTabs();
   schedulePreview();
 });

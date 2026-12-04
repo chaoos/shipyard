@@ -263,6 +263,9 @@ examples:
    for `{nodes_grid}` or `{size}` (or `{nodes}`, `{local_size}`) a note says when the other of the
    pair is used (enough if the program needs only that). Another warning lists values like
    `1x2x3x4` of which only some parts are used (`{NAME[1]}`), never the whole value nor all parts.
+   And a value chosen in a use that its text does not use (no `{}`, `{NAME}`, `{NAME[i]}`; in a
+   script written in the form no `$NAME`) is a warning there and beside the use; such a value
+   counts as not used.
 
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
 previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
