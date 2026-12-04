@@ -2074,7 +2074,7 @@ function renderRunInner(v) {
         ${btn('cancel', 'Cancel', 'Cancel the runs under way' + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
         ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
     ${d.description ? `<div class="meta">${esc(d.description)}</div>` : ''}
-    <div class="meta">${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))} · ${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
+    <div class="meta">${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))} · ${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
     <div class="meta mono">${esc(d.path)} → results ${esc(d.results)}</div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(esc).join('\n')}</div>` : ''}
@@ -2136,7 +2136,7 @@ function postHtml() {
     ${(f.extract || []).map(exRow).join('') || '<p class="meta">None yet: <b>+ Value</b>.</p>'}
     <div class="subhead">Derived columns <span class="help">worked out of a run's values, one after another: the values taken, the run's values (<code>N</code>, <code>nodes</code> …), <code>elapsed_s</code>, <code>node_hours</code>, <code>repeat</code>; e.g. <code>elapsed / N</code>, <code>mean(times)</code> of a value taken with “all”</span><button class="small" data-ppadd="derive">+ Column</button></div>
     ${(f.derive || []).map(dvRow).join('') || '<p class="meta">None.</p>'}
-    <div class="subhead">Repeats <span class="help">the repeats of each point combined into <code>results/summary.csv</code>: a row per machine and point, each number combined (mean: with its standard deviation, <code>NAME_std</code>), and how many repeats there were</span></div>
+    <div class="subhead">Repeats <span class="help">the repeats of each point combined into <code>results/summary.csv</code>: a row per machine and point, each number combined (mean: with its standard deviation, <code>NAME_std</code>), and how many repeats there were${+f.warmup > 0 ? `; the warm-up repeat${+f.warmup > 1 ? 's' : ''} (${+f.warmup > 1 ? '1–' + f.warmup : '1'}) left out (set in the form, <i>What varies</i>)` : ''}</span></div>
     <div class="row"><select data-ppcombine style="width:auto">${[['', 'not combined'], ['mean', 'mean'], ['median', 'median'], ['min', 'minimum'], ['max', 'maximum']].map(([k, l]) => opt(k, f.combine || '', l)).join('')}</select></div>
   </div>
   <div class="subhead">Live <span class="help">what the values above give, on the finished runs' copied-back files (the first 200), as you type</span><button class="small" data-pprefresh title="Again (e.g. after more runs finished)">Refresh</button></div>
@@ -2270,7 +2270,7 @@ let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
 let runBuildLog = null;  // (the study view, tab Builds: the log shown, {id, text})  // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
-    commit: 'pin', repeats: '1', launcher: '', outputs: [], results: '', array_limit: '',
+    commit: 'pin', repeats: '1', warmup: '', launcher: '', outputs: [], results: '', array_limit: '',
     scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', options: '', setup: '', runs: 'first'}, params: {}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
@@ -2397,7 +2397,8 @@ function pointCount(f) {
   const zl = [...new Set(named.filter(a => a.zip).map(a => axisValues(a).length))];
   if (zl.length > 1) return '<span class="cellerr">the paired values need as many values each</span>';
   const n = prod * (zl.length ? zl[0] : 1), t = (f.targets || []).length, r = Math.max(1, parseInt(f.repeats) || 1);
-  return `${n} point${n !== 1 ? 's' : ''} × ${t} target${t !== 1 ? 's' : ''}${r > 1 ? ` × ${r} repeats` : ''} = <b>${n * t * r} runs</b>`;
+  const w = parseInt(f.warmup) || 0;
+  return `${n} point${n !== 1 ? 's' : ''} × ${t} target${t !== 1 ? 's' : ''}${r > 1 ? ` × ${r} repeats` : ''} = <b>${n * t * r} runs</b>${w > 0 ? (w < r ? ` (${n * t * w} warm-up)` : ' <span class="bad">· the warm-up repeats must be fewer than the repeats</span>') : ''}`;
 }
 function readStudyForm() {
   const root = $('#study-form');
@@ -2552,7 +2553,7 @@ function studyEditorHtml(isNew) {
       ${(f.uses || []).map(useRow).join('')}
       ${valueNames.length ? `<div class="meta" style="margin:4px 0">${usesSummary}</div>` : ''}
       <datalist id="sf-runfiles">${(f.files || []).filter(x => x.name).map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
-      <div class="fields">${sfld('repeats', 'repeats', f.repeats, {mono: true, ph: '1', hint: 'runs of each point (for the noise); <code>{repeat}</code> is 1, 2, …'})}</div>
+      <div class="fields">${sfld('repeats', 'repeats', f.repeats, {mono: true, ph: '1', hint: 'runs of each point (for the noise); <code>{repeat}</code> is 1, 2, …'})}${sfld('warm-up repeats', 'warmup', f.warmup, {mono: true, ph: '0', hint: 'the first repeats of each point only warm up (e.g. tune, writing what the others use): they run first, the others of the point start once they completed (Slurm: an array per repeat), and they are left out of <code>summary.csv</code>'})}</div>
       <div class="meta" id="sf-count" style="margin:8px 0 4px">${pointCount(f)}</div>
       <div id="sf-points">${pointsHtml()}</div>`],
     ...(params.length ? [['params', 'Build parameters', 'Build parameters', `${esc(f.code)} is compiled with parameters: a run needs a build with its values (shipyard makes one per combination). Empty: a value of the point with the same name, else the default. A placeholder takes a value of the point, e.g. <code>{local_size}</code>.`,
@@ -2656,7 +2657,7 @@ function normForm(f) {
   return {name: t(f.name), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(), targets: [...(f.targets || [])].sort(), commit: t(f.commit),
     launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
     scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
-    axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: !!a.zip, about: t(a.about).trim()})), repeats: t(f.repeats || '1'),
+    axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: !!a.zip, about: t(a.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
     uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), ...(u.as === 'script' && useNames(u).length > 1 ? {values: useNames(u)} : {}), as: t(u.as) || 'flag',
       text: u.as === 'script' && !repo ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(), file: ['file', 'template'].includes(u.as) || repo ? t(u.file).trim() : '',
       lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : ''}; }),
@@ -2670,7 +2671,7 @@ function normForm(f) {
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
 const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where',
-  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'varies', params: 'params', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
+  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'varies', warmup: 'varies', params: 'params', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!runFormOrig || runNew) return [];
@@ -2713,7 +2714,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
 const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks',
-  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
+  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
 const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match || 'last') !== 'last' && e.how !== 'file' ? ` (${e.match})` : ''}`;

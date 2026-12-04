@@ -95,6 +95,36 @@ def sacct_time(t) -> float | None:
     return None
 
 
+
+def warmup_arrays(warmup: int, items: list) -> list:
+  """The runs of a study with warm-up repeats as job arrays, in the order they are submitted: [(items, (index of the
+  array it waits for, dependency kind) or None)], an array per repeat. Repeat r of a point waits for its repeat r-1
+  while that is a warm-up, the later ones for the last warm-up. Task i of an array waits for task i of the other
+  (aftercorr: the same points in the same order); if this submission has not the same points in both (failed ones
+  again), for the whole of it (afterok). A run whose warm-up is not in this submission (done) does not wait."""
+  by_rep = defaultdict(list)
+  for it in items:
+    by_rep[it[0]["rep"]].append(it)
+  out, where = [], {}  # where: repeat -> (index of its array, [its points in order])
+  for rep in sorted(by_rep):
+    prev = where.get(min(rep - 1, warmup))
+    wait = [it for it in by_rep[rep] if prev and it[0]["pkey"] in prev[1]]
+    free = [it for it in by_rep[rep] if not (prev and it[0]["pkey"] in prev[1])]
+    if free:
+      out.append((free, None))
+    if wait:
+      if sorted(it[0]["pkey"] for it in wait) == sorted(prev[1]):
+        pos = {k: i for i, k in enumerate(prev[1])}
+        out.append((sorted(wait, key=lambda it: pos[it[0]["pkey"]]), (prev[0], "aftercorr")))
+      else:
+        out.append((wait, (prev[0], "afterok")))
+    if rep <= warmup:  # (only a warm-up is waited for: one array of it)
+      its = wait + free
+      if wait and free:  # (both: one array waited for, those without theirs one too; keep them together)
+        out[-2:] = [(its, (out[-1][1][0], "afterok"))]
+      where[rep] = (len(out) - 1, [it[0]["pkey"] for it in out[-1][0]])
+  return out
+
 class Runs:
   """Yard: studies."""
 
@@ -805,9 +835,11 @@ rm -rf "$d"
           pins[v if ref is None else f"{v}@{ref}"] = {"sha": sha, "pinned": pinned}
         except ValueError as e:
           pins[v if ref is None else f"{v}@{ref}"] = {"error": str(e)}
-    groups = {(r["target"], r["instance"], json.dumps(r["res"], sort_keys=True)) for r in out_runs if r["instance"] and not r["problem"]}
+    groups = {(r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
+              for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
     return {"name": s.name, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
+            "warmup": s.warmup,
             "axes": {**s.lead_axes(), **s.axes, **s.zip}, "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "definition": s.path.read_text(),
@@ -985,7 +1017,16 @@ rm -rf "$d"
           continue
         shapes[(rr["launcher"], tuple(rr["sbatch"]), tuple(rr["requires_run_env"]))].append((row, rr))
       for (launcher, sbatch, req), items in shapes.items():
-        self.submit_array(m, s, target, inst, build_id, launcher, list(sbatch), list(req), f"{snap_dir}/env.sh", items)
+        arrays = [(items, None)]
+        if s.warmup and launcher == "slurm":
+          arrays = warmup_arrays(s.warmup, items)
+        elif s.warmup:  # (the shell launcher runs its tasks one after another: the warm-up repeats first)
+          arrays = [(sorted(items, key=lambda it: it[0]["rep"]), None)]
+        jobs = []
+        for its, after in arrays:
+          dep = f"{after[1]}:{jobs[after[0]]}" if after else None
+          jobs.append(self.submit_array(m, s, target, inst, build_id, launcher, list(sbatch), list(req),
+                                                     f"{snap_dir}/env.sh", its, dep))
     except Exception as e:
       log.warning(f"study {s.name}: submitting {target} {inst}: {e}")
       self.fail_runs(rows, f"submit: {e}")
@@ -1033,7 +1074,9 @@ rm -rf "$d"
       log.warning(f"study {s.name}: {len(out)} runs not submitted: {next(iter(why.values()))}")
     return out
 
-  def submit_array(self, m, s: Study, target, inst, build_id, launcher, sbatch, req, env_sh, items):
+  def submit_array(self, m, s: Study, target, inst, build_id, launcher, sbatch, req, env_sh, items, after=None) -> str:
+    """after: a Slurm dependency (aftercorr:JOB, afterok:JOB): the array waits for it; never satisfied, it is
+    cancelled."""
     q = shlex.quote
     aid = self.x("INSERT INTO arrays (study, target, variant, build, launcher, submitted) VALUES (?, ?, ?, ?, ?, ?)",
                  (s.name, target, inst, build_id, launcher, time.time()))[0]
@@ -1051,7 +1094,7 @@ rm -rf "$d"
       for name, text in rr["files"].items():
         w.append(f"mkdir -p \"$(dirname {rd}/{q(name)})\"; cat > {rd}/{q(name)} <<'{EOF}'\n{text}{'' if text.endswith(chr(10)) else chr(10)}{EOF}")
     if launcher == "slurm":
-      w.append('cd "$d" && sbatch --parsable job.sh')
+      w.append(f'cd "$d" && sbatch --parsable {f"--dependency={after} --kill-on-invalid-dep=yes " if after else ""}job.sh')
     else:  # (the shell launcher: the tasks one after another, detached, with a heartbeat)
       w.append(f"""mkdir -p "$d/runner"
 cat > "$d/runner/cmd.sh" <<'{EOF}'
@@ -1072,7 +1115,8 @@ echo "shell$!" """)
              (aid, i, f"{job}_{i}" if launcher == "slurm" else job, rr["run_dir"],
               json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"]}), time.time(), row["id"]))
     self._run_poll_at = {**getattr(self, "_run_poll_at", {}), m.name: 0}  # (look soon)
-    log.info(f"study {s.name}: array {aid} ({len(items)} runs on {target}) submitted: {job}")
+    log.info(f"study {s.name}: array {aid} ({len(items)} runs on {target}) submitted: {job}" + (f" ({after})" if after else ""))
+    return job
 
   # snapshots of builds (§5.3): what a job runs, immutable
   def snapshot_build(self, m, root, build_id, done=None) -> tuple[str, dict]:
@@ -1218,7 +1262,9 @@ fi
           a = SLURM_STATES.get(e["state"], "failed")
           if a == "completed" and mk["exit"] not in ("", "0"):
             a = "failed"
-          upd = {"state": a, "exit_code": e["exit"], "started": e["start"] or started, "finished": e["end"] or now,
+          if a == "cancelled" and not e["start"] and (r["reason"] or "").startswith("Dependency"):
+            upd["error"] = "not run: the warm-up repeat it waited for did not complete (Rerun failed runs both)"
+          upd = {**upd, "state": a, "exit_code": e["exit"], "started": e["start"] or started, "finished": e["end"] or now,
                  "elapsed": e["elapsed"], "nodelist": e["nodes"], "nnodes": e["nnodes"],
                  "node_hours": (e["nnodes"] or 0) * (e["elapsed"] or 0) / 3600}
         elif mk["exit"] != "":
@@ -1345,7 +1391,7 @@ fi
     extract = check_extract(extract_from_form(post.get("extract") or []), "values taken")
     derive = check_derive(derive_from_form(post.get("derive") or []), "derived columns")
     combine = str(post.get("combine") or "")
-    stub = type("Post", (), {"extract": extract, "derive_cols": derive, "output_paths": s.output_paths, "hook": s.hook,
+    stub = type("Post", (), {"extract": extract, "derive_cols": derive, "warmup": s.warmup, "output_paths": s.output_paths, "hook": s.hook,
                              "axis_names": s.axis_names})()
     name_of = str(file or "stdout")
     tmp = None

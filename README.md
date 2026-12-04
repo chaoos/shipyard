@@ -194,6 +194,11 @@ examples:
    - Other values: a description (optional: what it is, shown with it), a name and its values
      (`SOLVER`: `cg, gmres`); every combination is a point, *paired* values go through their values
      together. The scaling's fields are rows of the same table: description, placeholder, values. Repeats per point (`{repeat}`).
+     *Warm-up repeats* (e.g. 1, when the first run tunes and writes what the others use): the first
+     repeats of each point run first, the other repeats of the point start once those completed (Slurm:
+     an array per repeat, `--dependency=aftercorr`, so each point waits only for its own warm-up; one that
+     fails cancels the runs waiting for it, *Rerun failed* runs both; the shell launcher just runs them
+     first), and they are left out of `summary.csv` (still in `results.csv`).
    - **How each value gets into the runs** (a value can be used several ways, e.g. a CMake flag
      and a flag of the program; `{}` is the value):
      - at run time, with one build for every value: a *command-line flag* (`--solver {}`; all
@@ -323,7 +328,7 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   / 1e9`: numbers, the values, `elapsed_s`, `node_hours`, `repeat`, + - * / // % **, `x[0]`, `abs`,
   `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`) and the
   repeats of each point combined (mean with its standard deviation, median, min or max:
-  `results/summary.csv`). Live as you type, on the finished runs (or pasted output): a run's file
+  `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs (or pasted output): a run's file
   with each match marked (the `( )` and the match used in their own colours), a table of every run's
   values (what is not found, and why), the summary. A pattern that takes too long is stopped (6 s).
   *Save* writes `[[extract]]`, `[[derive]]` and `combine` into study.toml and takes the values anew

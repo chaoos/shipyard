@@ -27,7 +27,7 @@ from .params import instance_name, parse_value, value_text
 
 STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
-              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine"}  # (command, resources, run, inputs: studies written before the job script)
+              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match"}
@@ -266,6 +266,10 @@ class Study:
     self.repeats = d.get("repeats", 1)
     if not isinstance(self.repeats, int) or isinstance(self.repeats, bool) or self.repeats < 1:
       raise ValueError(f"{self.name}: repeats = a number (1 or more)")
+    self.warmup = d.get("warmup", 0)
+    if not isinstance(self.warmup, int) or isinstance(self.warmup, bool) or not 0 <= self.warmup < self.repeats:
+      raise ValueError(f"{self.name}: warmup = the first repeats of each point that only warm up (tuning): 0 to "
+                       f"{self.repeats - 1} (fewer than repeats = {self.repeats})")
     self.launcher = d.get("launcher")
     if self.launcher is not None and self.launcher not in LAUNCHERS:
       raise ValueError(f"{self.name}: launcher = {' or '.join(LAUNCHERS)}")
@@ -1022,13 +1026,13 @@ def row_env(values: dict, metrics: dict, run: dict) -> dict:
 
 
 def summary_csv(study, runs: list[dict], how: str) -> str:
-  """The repeats of each point combined (its completed runs, per machine): each number the mean, median, min or
-  max of its repeats (with mean: NAME_std too), and repeats: how many there were."""
+  """The repeats of each point combined (its completed runs, per machine; the warm-up repeats left out): each number
+  the mean, median, min or max of its repeats (with mean: NAME_std too), and repeats: how many there were."""
   axes = study.axis_names()
   derived = sorted({k for r in runs for k in r["values"] if k not in axes})
   groups = {}
   for r in runs:
-    if r["state"] == "completed":
+    if r["state"] == "completed" and (r.get("rep") or 1) > getattr(study, "warmup", 0):
       groups.setdefault((r["target"], json.dumps(r["values"], sort_keys=True)), []).append(r)
   num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
   nums = lambda r: {**{k: v for k, v in r["metrics"].items() if num(v)},  # noqa: E731
@@ -1200,7 +1204,7 @@ def write_if_changed(path: Path, text: str) -> bool:
 
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
-STUDY_ORDER = ["name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "script", "collect",
+STUDY_ORDER = ["name", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "launcher", "script", "collect",
                "hooks", "results", "keep", "combine", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
@@ -1253,7 +1257,8 @@ def study_to_form(data: dict, d: Path) -> dict:
   return {
     "name": str(data.get("name", "")), "description": str(data.get("description", "")), "code": data.get("code", ""),
     "variants": variants if isinstance(variants, list) else [variants], "targets": list(data.get("targets", [])),
-    "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)), "launcher": data.get("launcher", ""),
+    "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
+    "warmup": str(data.get("warmup", "") or ""), "launcher": data.get("launcher", ""),
     "outputs": [dict(o, keep=o["name"] in keep or any(out_name(e.get("file") or "stdout") == o["name"] for e in whole)) for o in outputs],
     "keep_std": {k: k in keep or any((e.get("file") or "stdout") == k for e in whole) for k in STD_FILES},
     "results": str(data.get("results", "")).strip().removesuffix(".csv"),
@@ -1353,6 +1358,11 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
       raise ValueError("repeats: a number (1 or more)")
     if int(t("repeats")) != 1:
       data["repeats"] = int(t("repeats"))
+  if t("warmup") and t("warmup") != "0":
+    reps = int(t("repeats")) if t("repeats").isdigit() else 1
+    if not t("warmup").isdigit() or int(t("warmup")) >= reps:
+      raise ValueError(f"warm-up repeats: a number below the repeats ({reps}): those run first, the others after them")
+    data["warmup"] = int(t("warmup"))
   if t("launcher"):
     data["launcher"] = t("launcher")
   files = {}
