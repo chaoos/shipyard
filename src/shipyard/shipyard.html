@@ -3461,9 +3461,11 @@ function valuePlaces(f) {
   });
 }
 function valuePlacesHtml(f) {
-  const vs = valuePlaces(f);
+  const vs = valuePlaces(f), sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
+  const partner = {[over]: over + '_grid', [over + '_grid']: over, size: 'local_size', local_size: 'size'};
+  const via = v => sc.kind && partner[v.name] && (vs.find(w => w.name === partner[v.name]) || {}).used ? partner[v.name] : '';
   if (!vs.length) return '<p class="meta">No values yet (What varies).</p>';
-  return `<table class="kv vplaces">${vs.map(v => `<tr><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : v.what === 'yours' ? 'your value' : esc(v.what)}</div></th><td>${(v.used ? '' : '<div class="warnt">not used anywhere</div>') + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}><a data-sftab="${x.tab}" title="Go to it">${esc(x.label)}</a>${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
+  return `<table class="kv vplaces">${vs.map(v => `<tr><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : v.what === 'yours' ? 'your value' : esc(v.what)}</div></th><td>${(v.used ? '' : via(v) ? `<div class="meta">not itself: {${esc(via(v))}} is used (the same, another way)</div>` : '<div class="warnt">not used anywhere</div>') + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}><a data-sftab="${x.tab}" title="Go to it">${esc(x.label)}</a>${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
 }
 // the study's own placeholders (its values, the scaling's) that nothing uses: runs that differ only in name
 function unusedValues(f) {
@@ -3479,7 +3481,8 @@ function unusedValues(f) {
   if (sc.kind) out.push([over, `how many ${over} (the scaling)`, over + '_grid'], [over + '_grid', `how the ${over} are split per direction (the scaling)`, over],
     ['size', 'the whole problem (the scaling)', 'local_size'], ['local_size', `the problem per one of the ${over} (the scaling)`, 'size']);
   for (const a of f.axes || []) if (a.name.trim()) out.push([a.name.trim(), 'a value of yours', null]);
-  return out.filter(([n]) => !used(n)).map(([n, what, partner]) => ({names: [n], what, partner: partner && used(partner) ? partner : null}));
+  // (a scaling value whose partner is used: the same thing another way, it changes with it; not unused)
+  return out.filter(([n, , partner]) => !used(n) && !(partner && used(partner))).map(([n, what]) => ({names: [n], what}));
 }
 // values like 1x2x3x4 of which only some parts are used ({NAME[1]}) and never the whole: [{name, parts, used}]
 function partlyUsedValues(f) {
@@ -3559,7 +3562,7 @@ function summaryHtml(f = readStudyForm()) {
     : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
     : '<p class="meta">None: the form is as it was saved.</p>';
   const unused = unusedValues(f);
-  const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>${x.partner ? ` <span class="meta">(fine if the program needs only {${esc(x.partner)}}, which is used)</span>` : ''}`).join(', ')}.
+  const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>`).join(', ')}.
 Each value should change something in the runs, else they differ only in their names. Use it in <a data-sftab="varies">What varies</a> (how it gets into the runs), or write it in the <a data-sftab="script">job script</a>, an <a data-sftab="files">input file</a> or a build parameter.</div>` : '';
   const notInUse = (f.uses || []).map(u => [u, useNames(u).filter(Boolean).filter(n => !useRefs(u).includes(n))]).filter(([, m]) => m.length);
   const warn3 = notInUse.length ? `<div class="banner warn">Chosen in a use, but not used by it: ${notInUse.map(([u, m]) => `${m.map(n => `<code>${esc(n)}</code>`).join(', ')} in <a data-sftab="varies"><code>${esc(useText(u))}</code></a>`).join('; ')}.
