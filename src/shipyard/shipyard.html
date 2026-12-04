@@ -2081,6 +2081,29 @@ function startNewStudy() {
   runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
+// the names of the form's values, by where they are defined (to follow a renamed one)
+const valueSlots = f => {
+  const sc = f.scaling || {}, over = (sc.over || 'nodes').trim();
+  return [...(sc.kind ? [['over', over], ['grid', over + '_grid']] : []), ...(f.axes || []).map((a, i) => ['axis' + i, (a.name || '').trim()])];
+};
+// a value renamed (a → b): what refers to it follows: the uses (their value, text, arguments), the job script, the
+// files, the output paths, the build parameters, profiling ({a}, {a[0]}, and $a, ${a} in a script on the source)
+function renameValue(f, a, b) {
+  const q = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const ph = x => typeof x === 'string' ? x.replace(new RegExp(`\\{${q}(\\[\\d+\\])?\\}`, 'g'), (m, i) => `{${b}${i || ''}}`) : x;
+  const sh = x => typeof x === 'string' ? ph(x).replace(new RegExp(`\\$(\\{${q}\\}|${q}(?!\\w))`, 'g'), m => m[1] === '{' ? '${' + b + '}' : '$' + b) : x;
+  for (const u of f.uses || []) {
+    if (u.value === a) u.value = b;
+    if (Array.isArray(u.values)) u.values = u.values.map(n => n === a ? b : n);
+    u.text = u.as === 'script' ? sh(u.text) : ph(u.text);
+  }
+  f.script = ph(f.script);
+  if (f._tmpl !== undefined) f._tmpl = ph(f._tmpl);
+  for (const x of f.files || []) { x.text = ph(x.text); x.name = ph(x.name); }
+  for (const o of f.outputs || []) o.path = ph(o.path);
+  for (const k of Object.keys(f.params || {})) f.params[k] = ph(f.params[k]);
+  if (f.profile) f.profile.options = ph(f.profile.options);
+}
 function scriptTemplate(f) {
   const sc = f.scaling || {}, over = sc.kind ? (sc.over || 'nodes').trim() : '';
   const L = ['#!/bin/bash'];
@@ -3047,10 +3070,18 @@ $('#run-view').addEventListener('change', ev => {
   if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; runForm = readStudyForm(); return renderRunInnerKeep(); }
   if (t.closest('#study-form')) {
     runFormDirty = true;
-    if (t.matches('[data-s=code], [data-s="scaling.kind"], [data-s="scaling.over"], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-srow=outputs] input')) {
+    if (t.matches('[data-s=code], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-srow=outputs] input')) {
       const untouched = runForm && runForm.script === runForm._tmpl;
       const oldOuts = ((runForm && runForm.outputs) || []).map(o => (o.name || '').trim() || (o.path || '').trim());
+      const oldSlots = new Map(runForm ? valueSlots(runForm) : []);
       runForm = readStudyForm();
+      if (t.matches('[data-s="scaling.over"], [data-srow=axes] [data-r=name]')) {  // (a renamed value: what uses it follows)
+        const now = valueSlots(runForm), taken = new Set(now.map(([, n]) => n));
+        for (const [slot, b] of now) {
+          const a = oldSlots.get(slot);
+          if (a && b && a !== b && /^[A-Za-z_]\w*$/.test(b) && now.filter(([, n]) => n === b).length === 1 && !taken.has(a)) renameValue(runForm, a, b);
+        }
+      }
       if (t.closest('[data-srow=outputs]')) {  // (a renamed output file: the values taken from it follow)
         const i = [...document.querySelectorAll('[data-srow=outputs]')].indexOf(t.closest('[data-srow=outputs]')), o = runForm.outputs[i];
         const was = oldOuts[i], now = o && ((o.name || '').trim() || (o.path || '').trim());

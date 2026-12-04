@@ -180,7 +180,9 @@ examples:
    array limit, Python hooks (skip or check points, extract more).
 2. **What varies between runs:**
    - *Strong scaling* (the same problem on more resources) or *weak scaling* (the problem grows with
-     them): the scaled resource (`nodes`, `ntasks`, `gpus`, `threads`, any name), how many
+     them): the scaled resource (`nodes`, `ntasks`, `gpus`, `threads`, any name; renaming it, or one
+     of your values, renames what uses it: the uses, `{nodes}`, `{nodes_grid[0]}`, `$nodes` in the
+     job script, files, output paths and build parameters), how many
      (`1, 2, 4, 8`, or grids `1x1x1, 2x1x1, 2x2x1` for a problem split per direction), and the
      problem size: the whole problem (strong) or per one of the resource (weak), one or several
      (a curve each). Shipyard works out the other: `{size}` and `{local_size}`
