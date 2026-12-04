@@ -229,6 +229,11 @@ examples:
    directory, after the build's environment and the run settings of machine and code (Configuration
    → *Running studies*, whose sbatch options come first: the script's win). Shipyard sets `--array`,
    `--job-name` and `--output` itself; its exit code is the run's.
+   Before submitting, shipyard looks on the machine whether what the script names in a build
+   (`{prefix}/bin/app`, `{build}/…`, `{CODE.prefix}/…`, with the run's values) is in the build used:
+   a program in a `bin/` an executable file, anything else there at all. A run whose script names
+   one that is not fails before it is submitted, with what the directory has instead (a path
+   with a shell variable, `$EXE`, is not checked); the other runs are submitted.
    *Profiling* (optional): NVIDIA Nsight Systems (`nsys`), Nsight Compute (`ncu`) or another tool
    (its whole command: `perf record -o perf.data --`). `{profile}` is the tool and its options in a
    profiled run, empty in the others: `{srun} {profile} {prefix}/bin/app {args}` (a report per MPI

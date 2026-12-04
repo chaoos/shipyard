@@ -34,6 +34,22 @@ SLURM_STATES = {"COMPLETED": "completed", "FAILED": "failed", "TIMEOUT": "timeou
                 "DEADLINE": "timeout", "REVOKED": "cancelled"}
 POLL_RUNNING, POLL_PENDING = 20, 90  # s between looks at a machine's jobs: some running, only pending ones
 LOST_AFTER = 600  # s a submitted job may be in neither squeue nor sacct before it counts as lost
+# a program of a build the job script runs: {prefix}/bin/app, {build}/app, {CODE.prefix}/bin/tool (up to a space, ;, |, &, …)
+PROGRAM_RE = re.compile(r"\{(?:prefix|build|[A-Za-z_][\w-]*\.(?:prefix|build))\}/[^\s;|&<>()'\"`]+")
+
+
+def program_paths(s: Study, values: dict) -> list[tuple[str, str]]:
+  """[(as written, its path in the run)] of the programs of builds the job script runs; one the run's values do not
+  fill (a shell variable in it, an unknown placeholder) is left out."""
+  out = []
+  for written in dict.fromkeys(PROGRAM_RE.findall(s.script_text)):
+    try:
+      path = s.fill(written, values, "the job script")
+    except ValueError:
+      continue
+    if "$" not in path and "{" not in path:
+      out.append((written, path))
+  return out
 
 
 def sacct_time(t) -> float | None:
@@ -795,13 +811,19 @@ rm -rf "$d"
       root = self.root(m)
       snap_dir, snap = self.snapshot_build(m, root, build_id)
       snap = {k: v for k, v in snap.items() if k != "_replace"}
-      shapes = defaultdict(list)
+      shapes, resolved = defaultdict(list), []
       for row in rows:
         run = {"target": target, "instance": inst, "rep": row["rep"],
                "point": {"slug": row["slug"], "values": json.loads(row["point"])}}
         run["res"] = {}
         rr = self.resolve_run(s, run, root, snap)
         rr["env_sh"] = f"{snap_dir}/env.sh"
+        resolved.append((row, rr))
+      missing = self.missing_programs(m, s, build_id, resolved)
+      for row, rr in resolved:
+        if row["id"] in missing:
+          self.fail_runs([row], missing[row["id"]])
+          continue
         shapes[(rr["launcher"], tuple(rr["sbatch"]), tuple(rr["requires_run_env"]))].append((row, rr))
       for (launcher, sbatch, req), items in shapes.items():
         self.submit_array(m, s, target, inst, build_id, launcher, list(sbatch), list(req), f"{snap_dir}/env.sh", items)
@@ -810,6 +832,47 @@ rm -rf "$d"
       self.fail_runs(rows, f"submit: {e}")
     finally:
       self.wake.set()
+
+  def missing_programs(self, m, s: Study, build_id, resolved) -> dict:
+    """The runs whose job script runs a program the build does not have (in its snapshot, executable): {run id: why}.
+    One look on the machine for all of them; what the directory has instead is part of why."""
+    q, wanted = shlex.quote, {}
+    for row, rr in resolved:
+      for written, path in program_paths(s, rr["values"]):
+        wanted.setdefault(path, written)
+    if not wanted:
+      return {}
+    paths = list(wanted)
+    # a program (in a bin/): an executable file; anything else (a data file or directory of the build): there
+    test = lambda p: '[ ! -f "$p" ] || [ ! -x "$p" ]' if Path(p).parent.name == "bin" else '[ ! -e "$p" ]'
+    script = "".join(f'p={q(p)}; if {test(p)}; then echo "MISSING {i}"; '
+                     f'[ -e "$p" ] && echo "HAVE {i} (not an executable file)" || '
+                     f'echo "HAVE {i} $(ls -1 "$(dirname "$p")" 2>/dev/null | head -20 | tr "\\n" " ")"; fi\n'
+                     for i, p in enumerate(paths))
+    out = m.sh(script, timeout=120).decode("utf-8", "replace").splitlines()
+    gone, have = set(), {}
+    for line in out:
+      kind, _, rest = line.partition(" ")
+      i, _, text = rest.partition(" ")
+      if kind == "MISSING" and i.isdigit():
+        gone.add(paths[int(i)])
+      elif kind == "HAVE" and i.isdigit():
+        have[paths[int(i)]] = text.strip()
+    why = {}
+    for p in gone:
+      inside = have.get(p, "")
+      what = inside if inside.startswith("(") else (f"its {Path(p).parent.name}/ has: {', '.join(inside.split())}" if inside.split()
+                                                    else f"it has no {Path(p).parent.name}/ or it is empty")
+      why[p] = (f"{wanted[p]}: not in build {build_id} ({Path(p).name} is not there; {what}). "
+                f"The job script names a program the build does not install: correct its name, or the build")
+    out = {}
+    for row, rr in resolved:
+      bad = [why[p] for _, p in program_paths(s, rr["values"]) if p in why]
+      if bad:
+        out[row["id"]] = "; ".join(bad)
+    if out:
+      log.warning(f"study {s.name}: {len(out)} runs not submitted: {next(iter(why.values()))}")
+    return out
 
   def submit_array(self, m, s: Study, target, inst, build_id, launcher, sbatch, req, env_sh, items):
     q = shlex.quote
