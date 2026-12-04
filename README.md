@@ -265,7 +265,10 @@ examples:
    `1x2x3x4` of which only some parts are used (`{NAME[1]}`), never the whole value nor all parts.
    And a value chosen in a use that its text does not use (no `{}`, `{NAME}`, `{NAME[i]}`; in a
    script written in the form no `$NAME`) is a warning there and beside the use; such a value
-   counts as not used.
+   counts as not used. *Where each value is used* lists, for each of the study's values (its own and
+   the scaling's), every place that uses it: the uses in *What varies*, the lines of the job
+   script and input files, output paths, build parameters, profiling and hooks (each a link to
+   its tab), or that it is not used.
 
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
 previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value

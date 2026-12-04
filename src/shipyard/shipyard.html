@@ -338,6 +338,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .mval-list { position: absolute; z-index: 10; margin-top: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 220px; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
 .mval-list label { display: block; padding: 2px 0; cursor: pointer; white-space: nowrap; }
 .argsrow { margin-top: 6px; } .argsrow input { font-size: 12.5px; }
+.vplaces td div { padding: 1px 0; } .vplaces td code { font-size: 12px; } .warnt { color: var(--warn); }
 .usewarn { margin-top: 4px; font-size: 12.5px; color: var(--warn); }
 .callprev { margin-top: 4px; font-size: 12.5px; } .callprev pre { margin: 2px 0 0; padding: 4px 8px; }
 .srcchk { margin-top: 4px; font-size: 12.5px; } .srcchk .good { color: var(--ok); } .srcchk .bad { color: var(--err); }
@@ -2527,6 +2528,35 @@ function useWarnHtml(u) {
   const how = u.as === 'script' && u.src !== 'repo' ? miss.map(n => '$' + n).join(', ') : miss.map(n => `{${n}}` + (useNames(u)[0] === n ? ' or {}' : '')).join(', ');
   return `<div class="usewarn">⚠ ${miss.map(n => `<code>${esc(n)}</code>`).join(', ')} ${miss.length > 1 ? 'are' : 'is'} chosen, but ${where} ${where === 'its arguments' ? 'do' : 'does'} not use ${miss.length > 1 ? 'them' : 'it'} (<code>${esc(how)}</code>)${u.as === 'script' && u.src === 'repo' ? `: fine only if the script reads ${miss.map(n => '<code>$' + esc(n) + '</code>').join(', ')} from its environment` : ''}.</div>`;
 }
+// where each of the study's own values is used: [{name, what, places: [{tab, label, line}]}]
+function valuePlaces(f) {
+  const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes', k = n => n.replace(/\W/g, '');
+  const names = [...(sc.kind ? [[over, 'scaling'], [over + '_grid', 'scaling'], ['size', 'scaling'], ['local_size', 'scaling']] : []),
+    ...(f.axes || []).map(a => [a.name.trim(), 'yours']).filter(([n]) => n)];
+  const declared = Object.keys(((runMeta.codes || {})[f.code] || {}).params || {});
+  return names.map(([n, what]) => {  // (a place with warn: chosen, but not used there)
+    const re = new RegExp(`\\{${k(n)}(\\[\\d+\\])?\\}`), places = [];
+    const lines = (tab, label, text) => String(text || '').split('\n').forEach((l, i) => { if (re.test(l)) places.push({tab, label: `${label}, line ${i + 1}`, line: l.trim()}); });
+    for (const u of f.uses || []) {
+      if (useRefs(u).includes(n)) places.push({tab: 'varies', label: (USE_KIND[u.as] || USE_KIND.flag)[2], line: useText(u)});
+      else if (useNames(u).includes(n)) places.push({tab: 'varies', label: `chosen in a ${(USE_KIND[u.as] || USE_KIND.flag)[2]}, but not in its ${u.as === 'script' && u.src === 'repo' ? 'arguments' : 'text'}`, line: useText(u), warn: true});
+    }
+    if (declared.includes(n)) places.push({tab: 'params', label: 'build parameter of the code (by its name)', line: ''});
+    lines('script', 'job script', f.script);
+    for (const x of f.files || []) if (x.fill !== false) lines('files', `input file ${x.name || '(no name)'}`, x.text);
+    for (const o of f.outputs || []) if (re.test(o.path || '')) places.push({tab: 'outputs', label: `output file ${o.name || o.path}`, line: o.path});
+    for (const [pk, pv] of Object.entries(f.params || {})) if (re.test(String(pv || ''))) places.push({tab: 'params', label: `build parameter ${pk}`, line: `${pk} = ${pv}`});
+    lines('script', 'profiling options', (f.profile || {}).options);
+    lines('script', 'profiling setup', (f.profile || {}).setup);
+    if (new RegExp(`["']${k(n)}["']`).test(String(f.hooks || ''))) places.push({tab: 'where', label: 'hooks', line: ''});
+    return {name: n, what, places, used: places.some(x => !x.warn)};
+  });
+}
+function valuePlacesHtml(f) {
+  const vs = valuePlaces(f);
+  if (!vs.length) return '<p class="meta">No values yet (What varies).</p>';
+  return `<table class="kv vplaces">${vs.map(v => `<tr><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : 'your value'}</div></th><td>${(v.used ? '' : '<div class="warnt">not used anywhere</div>') + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}><a data-sftab="${x.tab}" title="Go to it">${esc(x.label)}</a>${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
+}
 // the study's own placeholders (its values, the scaling's) that nothing uses: runs that differ only in name
 function unusedValues(f) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
@@ -2625,7 +2655,7 @@ Write it in the use's text (<code>{NAME}</code>, <code>{NAME[0]}</code> …, <co
   const partly = partlyUsedValues(f);
   const warn2 = partly.length ? `<div class="banner warn">Only partly used: ${partly.map(x => `<a data-sftab="varies"><code>{${esc(x.name)}}</code></a> has ${x.parts} parts, only ${x.used.map(i => `<code>{${esc(x.name)}[${i}]}</code>`).join(', ')} ${x.used.length > 1 ? 'are' : 'is'} used (not ${[...Array(x.parts).keys()].filter(i => !x.used.includes(i)).map(i => `[${i}]`).join(', ')})`).join('; ')}.
 Runs whose values differ only in the other parts would be the same. Use the other parts too (parts count from 0), or the whole value.</div>` : '';
-  return `${status}${warn3}${warn}${warn2}<div class="subhead">The study</div>${study}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
+  return `${status}${warn3}${warn}${warn2}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f)}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
 }
 // --- profiling of the runs ([profile]): a tool in {profile}, checked on the machines -----------------------------
 const PROFILERS = {
