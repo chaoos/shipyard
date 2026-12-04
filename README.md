@@ -76,7 +76,7 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   in `<root>/params/{src,build,install}/C/V/p-HASH`, built like any other build and listed in their
   variant's cell (`+3 parameter builds`), not as rows of the matrix.
 - **Running studies** (of machines, environments and codes; `[… .run]`): env lines before a run, the
-  launch command a job script gets as `{srun}` (default `srun`, plus a rank wrapper), sbatch options
+  launch command a job script gets as `{launcher}` (default `srun`, plus a rank wrapper; `{srun}`, its old name, still works), sbatch options
   that come before the job script's own (`--account=s1234`), variables the run must have, and the
   launcher (Slurm, or one run after the other without a scheduler: on the whole machine, every study's
   runs share it, so nothing runs beside a timed run; *runs at once* (`parallel`, default 1) allows more).
@@ -263,7 +263,7 @@ examples:
    the placeholders filled in (or exactly as written). The Summary warns of an input file nothing names (the job
    script, a use's text, another input file).
 8. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
-   partition) and the commands, e.g. `{srun} {prefix}/bin/app input.txt`. *Programs in the build*
+   partition) and the commands, e.g. `{launcher} {prefix}/bin/app input.txt`. *Programs in the build*
    looks on the machine what the build of the run picked has in `{prefix}` (without an install
    step: `{build}`); a click writes `{prefix}/bin/app` into the script. It runs in the run's own
    directory, after the build's environment and the run settings of machine and code (Configuration
@@ -271,7 +271,7 @@ examples:
    `--job-name` and `--output` itself; its exit code is the run's.
    *On each machine*: the study's own run settings on one machine (or `M%E`) when they differ there,
    e.g. its account: sbatch options (over the configuration's and the job script's; `--nodes`,
-   `--ntasks`, `--time` stay the script's), env lines (after the configuration's) and `{srun}`
+   `--ntasks`, `--time` stay the script's), env lines (after the configuration's) and `{launcher}`
    (e.g. `mpirun -n {ntasks}` on a machine without Slurm; `{nodes}` and `{ntasks}` of the script's
    `#SBATCH` lines, here and in the configuration's `srun`). Kept as `[on."daint"]` in study.toml;
    the environment's (`[on."daint%gnu"]`) win over the machine's. With several machines, the
@@ -285,7 +285,7 @@ examples:
    with a shell variable, `$EXE`, is not checked); the other runs are submitted.
    *Profiling* (optional): NVIDIA Nsight Systems (`nsys`), Nsight Compute (`ncu`) or another tool
    (its whole command: `perf record -o perf.data --`). `{profile}` is the tool and its options in a
-   profiled run, empty in the others: `{srun} {profile} {prefix}/bin/app {args}` (a report per MPI
+   profiled run, empty in the others: `{launcher} {profile} {prefix}/bin/app {args}` (a report per MPI
    rank with `%q{SLURM_PROCID}`). By default only repeat 1 is profiled; the results table says
    which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
    *Check on the machines* looks for it in a run's environment on each machine (login node). The
@@ -325,7 +325,7 @@ examples:
 
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
 previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
-of yours has the name), `{srun}`, the run's `{study}`, `{target}`, `{repeat}`, `{point}`,
+of yours has the name), `{launcher}`, the run's `{study}`, `{target}`, `{repeat}`, `{point}`,
 `{run_dir}`, and the build's `{prefix}`, `{src}`, … and machine vars. `{NAME[0]}` is the first part of
 a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 

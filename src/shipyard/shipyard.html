@@ -1725,7 +1725,7 @@ document.addEventListener('input', ev => {
 });
 // How the binaries run (studies): [... .run], layered machine → environment → codes it needs → code → study.
 const runFields = (l, what) => fld('run env', 'run_env', l.run_env || '', {area: true, ph: 'export MPICH_GPU_SUPPORT_ENABLED=1', hint: `shell lines before each run (after env.sh of the build${what ? ', and those ' + what : ''})`})
-  + fld('srun', 'run_srun', l.run_srun || '', {mono: true, ph: 'srun', hint: 'the launch command (the most specific one wins); e.g. srun --cpu-bind=socket'})
+  + fld('launch command', 'run_srun', l.run_srun || '', {mono: true, ph: 'srun', hint: 'what a job script gets as {launcher} (the most specific one wins); e.g. srun --cpu-bind=socket, or mpirun -n {ntasks} without Slurm ({nodes}, {ntasks}: of the job script\'s #SBATCH lines)'})
   + fld('rank wrapper', 'run_rank_wrapper', l.run_rank_wrapper || '', {mono: true, ph: 'e.g. ./select_gpu.sh', hint: 'a command between srun and the program'})
   + fld('sbatch options', 'run_sbatch', l.run_sbatch || '', {area: true, ph: '--account=s1234\n--partition=normal', hint: 'one per line (they add up)'})
   + fld('requires', 'run_requires_run_env', l.run_requires_run_env || '', {mono: true, ph: 'MPICH_GPU_SUPPORT_ENABLED', hint: 'environment variables the run settings must set (checked when a study is planned)'})
@@ -2965,7 +2965,7 @@ function scriptTemplate(f) {
   if (over === 'threads') L.push('export OMP_NUM_THREADS={threads}');
   else if (over && !['nodes', 'ntasks', 'gpus'].includes(over)) L.push(`# {${over}}: how many ${over} this run has`);
   const flags = (f.uses || []).some(u => u.value && u.as === 'flag');
-  L.push("# runs in the run's own directory: its files are there", '{srun} ' + ((f.profile || {}).tool ? '{profile} ' : '') + '{prefix}/bin/PROGRAM' + (flags ? ' {args}' : '') + ((f.files || []).length ? ' ' + f.files[0].name : ''));
+  L.push("# runs in the run's own directory: its files are there", '{launcher} ' + ((f.profile || {}).tool ? '{profile} ' : '') + '{prefix}/bin/PROGRAM' + (flags ? ' {args}' : '') + ((f.files || []).length ? ' ' + f.files[0].name : ''));
   return L.join('\n') + '\n';
 }
 function exampleFile(f) {
@@ -2975,9 +2975,9 @@ function exampleFile(f) {
   if (lines.length === 1) lines.push('steps = 100', 'seed = {repeat}');
   return {name: 'input.txt', text: lines.join('\n') + '\n', fill: true, source: ''};
 }
-const PH_HELP = {srun: 'the launch command of the machine and code (Configuration → Running studies); empty without Slurm',
+const PH_HELP = {launcher: 'the launch command of the machine and code (Configuration → Running studies; this study\'s own: Job script → On each machine): srun by default, empty without Slurm; {srun} is its old name',
   args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
-  profile: 'the profiler and its options in the runs profiled (Job script → Profiling), else empty: {srun} {profile} {prefix}/bin/app',
+  profile: 'the profiler and its options in the runs profiled (Job script → Profiling), else empty: {launcher} {profile} {prefix}/bin/app',
   nodes: 'nodes of the run (its #SBATCH lines, unless a value of yours is called nodes)', ntasks: 'tasks of the run (its #SBATCH lines: --ntasks, or nodes × --ntasks-per-node)',
   size: 'the whole problem (a grid, 64x64x32: its parts are {size[0]}, {size[1]}, …)', local_size: 'the problem per one of the scaled resource (a grid: {local_size[0]}, …)',
   nodes_grid: 'how the nodes are split per direction, 2x3x4 (a count alone: the count); its parts: {nodes_grid[0]}, {nodes_grid[1]}, …',
@@ -2988,7 +2988,7 @@ const PH_HELP = {srun: 'the launch command of the machine and code (Configuratio
 const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build and machine']];
 // how a value gets into the runs ([[use]]): [kind, when, label, default text ({name}: the value's name), help]
 const USE_KINDS = [
-  ['flag', 'run', 'command-line flag', '--{name} {}', 'the argument(s), <code>{}</code> the value: all flags go to <code>{args}</code> of the job script, e.g. <code>{srun} {prefix}/bin/app {args}</code>'],
+  ['flag', 'run', 'command-line flag', '--{name} {}', 'the argument(s), <code>{}</code> the value: all flags go to <code>{args}</code> of the job script, e.g. <code>{launcher} {prefix}/bin/app {args}</code>'],
   ['file', 'run', 'line in an input file', '{name} = {}', 'the line, <code>{}</code> the value: it replaces the lines of the run\'s file that begin the same way (<code>steps =</code> …), else it is added at the end (a file of step Files, or a new one)'],
   ['env', 'run', 'environment variable', '{name}', 'its name: set to the value (exported) before the job script runs'],
   ['cmake', 'build', 'CMake flag', '-D{name}={}', 'added to the cmake call of the code\'s configure command (or where it has <code>{study_cmake_args}</code>); <code>{}</code> the value, <code>{NAME[0]}</code> the first part of 8x8x4'],
@@ -3228,7 +3228,7 @@ function studyEditorHtml(isNew) {
     ['script', 'Job script', 'Job script', `The script of one run: shipyard fills in the placeholders, writes it into the run's own directory and runs it there, as one task of a Slurm job array.
       <ul><li><code>#SBATCH</code> lines: what the run needs, e.g. <code>--nodes</code>, <code>--ntasks-per-node</code>, <code>--time</code>, <code>--partition</code>. The machine's options (Configuration → Running studies) come first and yours win. Shipyard sets <code>--array</code>, <code>--job-name</code> and <code>--output</code> itself.</li>
       <li>Before it runs, the build's environment is loaded (its modules, paths) and the run settings of the machine and code.</li>
-      <li><code>{srun}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm), <code>{prefix}</code> where the build is installed.</li>
+      <li><code>{launcher}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm; its value on each machine: beside, under Placeholders), <code>{prefix}</code> where the build is installed.</li>
       <li>What it prints goes to <code>stdout</code> and <code>stderr</code> of the run; its exit code says whether the run worked (0).</li></ul>`,
       `<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
       ${onHtml(f)}
@@ -3280,7 +3280,7 @@ function phCatalog(f) {
   if (sc.kind) add('scaling', 'varies', [over, over + '_grid', 'size', 'local_size']);
   add('point', 'varies', ((f && f.axes) || []).map(a => a.name.trim()));
   add('launch', 'varies', ['args']);
-  add('launch', 'config', ['srun']);
+  add('launch', 'config', ['launcher']);
   add('launch', 'script', ['nodes', 'ntasks', 'profile']);
   add('run', 'repeats', ['repeat']);
   add('run', 'varies', ['point']);
@@ -3590,7 +3590,7 @@ Each value should change something in the runs, else they differ only in their n
 Write it in the use's text (<code>{NAME}</code>, <code>{NAME[0]}</code> …, <code>{}</code> for the first), or leave it out of the use.</div>` : '';
   const lonely = inputFilePlaces(f).filter(x => !x.places.length);
   const warn4 = lonely.length ? `<div class="banner warn">Input file${lonely.length > 1 ? 's' : ''} never named: ${lonely.map(x => `<a data-sftab="files"><code>${esc(x.name)}</code></a>`).join(', ')}.
-${lonely.length > 1 ? 'They are' : 'It is'} written into each run's directory, but the <a data-sftab="script">job script</a> does not name ${lonely.length > 1 ? 'them' : 'it'}: give ${lonely.length > 1 ? 'them' : 'it'} to the program (<code>{srun} {prefix}/bin/app ${esc(lonely[0].name)}</code>). Fine if the program opens ${lonely.length > 1 ? 'them by their fixed names' : 'it by its fixed name'}; else remove ${lonely.length > 1 ? 'them' : 'it'}.</div>` : '';
+${lonely.length > 1 ? 'They are' : 'It is'} written into each run's directory, but the <a data-sftab="script">job script</a> does not name ${lonely.length > 1 ? 'them' : 'it'}: give ${lonely.length > 1 ? 'them' : 'it'} to the program (<code>{launcher} {prefix}/bin/app ${esc(lonely[0].name)}</code>). Fine if the program opens ${lonely.length > 1 ? 'them by their fixed names' : 'it by its fixed name'}; else remove ${lonely.length > 1 ? 'them' : 'it'}.</div>` : '';
   const ms = (p && p.machines) || [], wide = (f.targets || []).length > 1 || ms.length > 1 ? onScriptWide(f) : [];
   const warn5 = wide.length ? `<div class="banner warn">The job script sets ${wide.map(o => `<code>${esc(o)}</code>`).join(', ')} for every machine (${ms.map(m => `<code>${esc(m.target)}</code>`).join(', ') || 'all of them'}), over their own settings.
 If it differs between them, take it out of the <a data-sftab="script">job script</a> and set it per machine: <a data-sftab="script">On each machine</a> (this study), Configuration → Running studies (every study), or a machine var (<code>#SBATCH --account={account}</code>).</div>` : '';
@@ -3617,7 +3617,7 @@ function onHtml(f) {
       <div class="row" style="align-items:flex-start;gap:8px">
         <label class="meta" style="flex:1">sbatch options, one per line (win over the job script's)<textarea data-r="sbatch" class="mono" rows="${Math.max(2, String(x.sbatch || '').split('\n').length + 1)}" spellcheck="false" placeholder="--account=s1234\n--partition=normal">${esc(x.sbatch || '')}</textarea></label>
         <label class="meta" style="flex:1">env lines (after the configuration's)<textarea data-r="env" data-lang="sh" class="mono" rows="${Math.max(2, String(x.env || '').split('\n').length + 1)}" spellcheck="false" placeholder="export OMP_NUM_THREADS=8">${esc(x.env || '')}</textarea></label>
-        <label class="meta" style="width:220px">{srun} here (empty: the configuration's)<input type="text" data-r="srun" value="${esc(x.srun || '')}" class="mono" spellcheck="false" placeholder="${launchers.includes('shell') ? 'mpirun -n {ntasks}' : 'srun --cpu-bind=cores'}"></label></div></div>`;
+        <label class="meta" style="width:220px">{launcher} here (empty: the configuration's)<input type="text" data-r="srun" value="${esc(x.srun || '')}" class="mono" spellcheck="false" placeholder="${launchers.includes('shell') ? 'mpirun -n {ntasks}' : 'srun --cpu-bind=cores'}"></label></div></div>`;
   };
   return `<div class="subhead">On each machine <span class="help">this study's own run settings on one machine (or environment), when they differ: e.g. the account or partition it uses there. Over the machine's and code's (Configuration → Running studies) and the job script's; <code>--nodes</code>, <code>--ntasks</code>, <code>--time</code> stay the job script's. Empty: as configured. Kept as <code>[on."MACHINE"]</code> in study.toml</span></div>${keys.map(row).join('')}`;
 }
@@ -3646,7 +3646,7 @@ function profileHtml(f) {
     </div>
     ${missing ? `<div class="banner err" style="margin-top:6px">The job script has no <code>{profile}</code>: put it between the launcher and the program. <button class="small" data-sprofput>Put it in</button></div>` : ''}
     ${tool ? `<details style="margin-top:8px"><summary class="meta">How profiling works, and tips for ${esc(tool === 'custom' ? 'other tools' : tool)}</summary><div class="help"><ul>
-      <li><code>{profile}</code> is <code>${esc(tool === 'custom' ? (pr.options || T[1]) : tool + ' ' + (pr.options || T[1]))}</code> in a profiled run and empty in the others. Put it between the launcher and the program: <code>{srun} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
+      <li><code>{profile}</code> is <code>${esc(tool === 'custom' ? (pr.options || T[1]) : tool + ' ' + (pr.options || T[1]))}</code> in a profiled run and empty in the others. Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
       <li>Profiling slows a run down: by default only repeat 1 is profiled, and the results table has a column <code>profiled</code> to leave those runs out of the timings.</li>
       ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/rN/</code>: open them with ${tool === 'nsys' ? 'Nsight Systems' : 'Nsight Compute'} on your computer.</li>` : '<li>Its reports: add them as <a data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
       ${tool === 'nsys' ? '<li>Long runs: limit it, e.g. <code>--duration=60</code>, or <code>--capture-range=cudaProfilerApi</code> with cudaProfilerStart/Stop in the code; <code>--trace=cuda,nvtx</code> alone keeps reports small.</li>' : ''}
@@ -3701,6 +3701,12 @@ function pointsHtml() {
     `<tr>${keys.map(k => `<td class="mono">${esc(r.values[k] === undefined ? '' : valText(r.values[k]))}</td>`).join('')}<td>${r.problem ? `<span class="bad" title="${esc(r.problem)}">${esc(r.problem)}</span>` : ''}</td></tr>`).join('')}</table>
     ${pts.length > shown.length ? `<div class="meta">… and ${pts.length - shown.length} more points</div>` : ''}`;
 }
+// ({launcher} on each machine of the study: it is the machine's)
+function phEach(name) {
+  const ms = (runPrev && runPrev.machines) || [];
+  if (name !== 'launcher' || ms.length < 2) return '';
+  return ms.map(m => `<div class="phc part" title="{launcher} on ${esc(m.target)} (${m.launcher === 'slurm' ? 'Slurm' : 'the shell launcher'})${m.launch_error ? ': ' + esc(m.launch_error) : ''}"><span class="meta mono">${esc(m.target)}</span><span class="mono">${m.launch === undefined ? '–' : esc(m.launch) || '<i class="meta">empty</i>'}</span></div>`).join('');
+}
 function placeholdersHtml(f = runForm) {
   const p = runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script, the files and the build parameters. Click one to write it where the cursor is; the number is the tab that defines it.
@@ -3710,7 +3716,7 @@ function placeholdersHtml(f = runForm) {
     const items = cat.filter(x => x.group === g);
     if (!items.length) return '';
     const parts = x => /^\d+(\.\d+)?(x\d+(\.\d+)?)+$/.test(String(x.value ?? '')) ? String(x.value).split('x') : [];  // (a grid, 2x3x4: its parts too)
-    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] || ((f.axes || []).find(a => a.name.trim() === x.name) || {}).about ? (PH_HELP[x.name] || (f.axes || []).find(a => a.name.trim() === x.name).about) + '\n' : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span></div>`
+    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] || ((f.axes || []).find(a => a.name.trim() === x.name) || {}).about ? (PH_HELP[x.name] || (f.axes || []).find(a => a.name.trim() === x.name).about) + '\n' : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span></div>${phEach(x.name)}`
       + parts(x).map((v, i) => `<div class="phc part" data-ph="${esc(x.name)}[${i}]" title="part ${i + 1} of ${esc(x.name)} (counted from 0)">${phFrom(x.from)}<code>{${esc(x.name)}[${i}]}</code><span class="mono">${esc(v)}</span></div>`).join('')).join('')}</div>`;
   }).join('');
 }
@@ -4325,7 +4331,8 @@ $('#run-view').addEventListener('click', async ev => {
   if (t.closest('[data-sprofput]')) {
     runForm = readStudyForm(); runFormDirty = true;
     const sc = runForm.script || '';
-    runForm.script = sc.includes('{srun} ') ? sc.replace('{srun} ', '{srun} {profile} ') : sc.includes('{prefix}/bin/') ? sc.replace('{prefix}/bin/', '{profile} {prefix}/bin/') : sc.replace(/\n?$/, '\n{profile} # (before the program)\n');
+    const ln = ['{launcher} ', '{srun} '].find(x => sc.includes(x));
+    runForm.script = ln ? sc.replace(ln, ln + '{profile} ') : sc.includes('{prefix}/bin/') ? sc.replace('{prefix}/bin/', '{profile} {prefix}/bin/') : sc.replace(/\n?$/, '\n{profile} # (before the program)\n');
     renderRunInnerKeep();
     return schedulePreview(100);
   }

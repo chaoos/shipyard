@@ -219,7 +219,7 @@ def legacy_script(d: dict) -> str:
   res, run = d.get("resources", {}) or {}, d.get("run", {}) or {}
   lines = ["#!/bin/bash"] + [f"#SBATCH {o}={res[k]}" for k, o in opt.items() if str(res.get(k, "")) != ""]
   lines += [f"#SBATCH {o}" for o in run.get("sbatch", [])] + [""] + as_lines(run.get("env"))
-  launch = [str(run["srun"]) if "srun" in run else "{srun}", str(run.get("rank_wrapper", "")), str(d.get("command") or "")]
+  launch = [str(run["srun"]) if "srun" in run else "{launcher}", str(run.get("rank_wrapper", "")), str(d.get("command") or "")]
   lines.append(" ".join(x for x in launch if x.strip()))
   return "\n".join(lines) + "\n"
 
@@ -340,7 +340,7 @@ class Study:
       self.script_text = ""
     lines = self.script_text.splitlines()
     if script_header_end(lines) >= len(lines):
-      raise ValueError(f"{self.name}: the job script runs nothing (e.g. {{srun}} {{prefix}}/bin/program)")
+      raise ValueError(f"{self.name}: the job script runs nothing (e.g. {{launcher}} {{prefix}}/bin/program)")
     for k in ("resources", "run", "inputs", "command"):
       if k in d and d.get("script"):
         raise ValueError(f"{self.name}: {k} and a job script: the job script has it")
@@ -485,7 +485,7 @@ class Study:
       raise ValueError(f"{self.name}: only one value can be the code's branch (a build is of one commit)")
     if any(u["as"] == "flag" for u in out) and "{args}" not in self.script_text:
       raise ValueError(f"{self.name}: values are used as flags, but the job script has no {{args}} (where they go: "
-                       f"e.g. {{srun}} {{prefix}}/bin/program {{args}})")
+                       f"e.g. {{launcher}} {{prefix}}/bin/program {{args}})")
     return out
 
   def check_profile(self, d) -> dict | None:
@@ -509,7 +509,7 @@ class Study:
       raise ValueError(f"{self.name}: profile: collect = [patterns of its reports]")
     if "{profile}" not in self.script_text:
       raise ValueError(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
-                       f"the launcher and the program, e.g. {{srun}} {{profile}} {{prefix}}/bin/program)")
+                       f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)")
     return {"tool": tool, "options": options, "setup": as_lines(d.get("setup")), "runs": runs,
             "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)),
             "command": options if tool == "custom" else f"{PROFILERS[tool]['exe']} {options}",
@@ -767,7 +767,7 @@ class Study:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
     res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them,
     and {args}, the values used as flags), runtime (runtime_of)}. late: {placeholder: [texts]} filled with those
-    (e.g. {srun}: mpirun -n {ntasks}), joined by spaces."""
+    (e.g. {launcher}: mpirun -n {ntasks}), joined by spaces."""
     lines = self.script_text.splitlines(keepends=True)
     i = script_header_end(lines)
     head = self.fill("".join(lines[:i]), values, "job script (#SBATCH lines)", lenient)
@@ -836,7 +836,7 @@ def check_on(on, targets: list[str], cfg, where: str) -> dict:
       item["env"] = as_lines(x["env"])
     if "srun" in x:
       if not isinstance(x["srun"], str):
-        raise ValueError(f"{w}: srun = a text (the launch command, {{srun}})")
+        raise ValueError(f"{w}: srun = a text (the launch command, {{launcher}})")
       item["srun"] = x["srun"]
     out[k] = item
   return out
@@ -1603,7 +1603,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   files = {}
   script = str(f.get("script") or "").replace("\r\n", "\n")
   if not script.strip():
-    raise ValueError("the job script: what each run runs (e.g. {srun} {prefix}/bin/program)")
+    raise ValueError("the job script: what each run runs (e.g. {launcher} {prefix}/bin/program)")
   data["script"] = old.get("script") or SCRIPT_FILE
   files[data["script"]] = script if script.endswith("\n") else script + "\n"
   outputs = outputs_from_form(f.get("outputs") or [])

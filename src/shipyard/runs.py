@@ -300,6 +300,7 @@ class Runs:
     m = self.machine(run["target"])
     root = self.root(m, resolve=False) or m.root_expr
     rr = self.resolve_run(s, run, root, None)
+    rr["all_runs"] = runs  # (study_preview: {launcher} on each machine)
     a = {"id": "N", "jobdir": f"{root}/studies/{s.name}/jobs/aN", "ntasks": sum(
            1 for r in runs if r["target"] == run["target"] and r["instance"] == run["instance"] and not r["problem"]),
          "target": run["target"], "sbatch": rr["sbatch"], "env_sh": f"{root}/studies/{s.name}/snapshots/…/env.sh",
@@ -335,6 +336,18 @@ class Runs:
                         "edits": sum(1 for x in rd["study_recipe"] if x["as"] in ("patch", "template", "script"))}
       out["array_script"] = job_script(s, a)
       out["machines"] = self.machines_run(s)
+      for mr in out["machines"]:  # ({launcher} there: of the run picked, else the first there without a problem)
+        if mr["target"] == run["target"]:
+          mr["launch"] = rr["values"].get("launcher", "")
+          continue
+        there = [r for r in rr["all_runs"] if r["target"] == mr["target"] and not r["problem"] and r["instance"]]
+        o = next((r for r in there if r["point"]["slug"] == run["point"]["slug"] and r["rep"] == run["rep"]), there[0] if there else None)
+        if o:
+          try:
+            m = self.machine(o["target"])
+            mr["launch"] = self.resolve_run(s, o, self.root(m, resolve=False) or m.root_expr, None)["values"].get("launcher", "")
+          except ValueError as e:
+            mr["launch_error"] = str(e)
       out["node_hours"] = s.node_hours(rr["res"])
       shown = set()
       ph = []
@@ -848,12 +861,13 @@ rm -rf "$d"
     on = on_settings(s.on, t)  # (the study's own on this machine: over the configuration's and the job script's)
     launcher = s.launcher or merged["launcher"] or "slurm"
     srun = on["srun"] if on["srun"] is not None else merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
-    values["srun"] = ""  # (filled with the job script: {nodes}, {ntasks} of its #SBATCH lines, e.g. mpirun -n {ntasks})
+    values["launcher"] = values["srun"] = ""  # (filled with the job script: {nodes}, {ntasks} of its #SBATCH lines, e.g. mpirun -n {ntasks}; {srun}: its old name)
     for k in p["values"]:
       if k in values and k not in r["params"] and k not in param_values(r["params"]):
         raise ValueError(f"the value {k} has the name of one of shipyard's placeholders ({{{k}}}): rename it")
     values.update({k: value_text(x) for k, x in p["values"].items()})
-    sc = s.script_of(values, late={"srun": [srun, merged["rank_wrapper"]]})
+    launch = [srun, merged["rank_wrapper"]]
+    sc = s.script_of(values, late={"launcher": launch, "srun": launch})
     values = sc["values"]
     fill = lambda text, where: s.fill(text, values, where)  # noqa: E731
     run_env = [fill(line, "run env") for line in merged["env"]] + [fill(line, f"on.{t} env") for line in on["env"]] + sc["runtime"]["env"]
@@ -870,7 +884,7 @@ rm -rf "$d"
     files[RUN_SCRIPT] = sc["text"]
     req = merged["requires_run_env"] + [v for v in s.data.get("run", {}).get("requires_run_env", [])
                                         if v not in merged["requires_run_env"]]
-    groups = {"run": list(run_vals), "launch": ["srun", "nodes", "ntasks", "args"], "point": list(p["values"]),
+    groups = {"run": list(run_vals), "launch": ["launcher", "nodes", "ntasks", "args"], "point": list(p["values"]),
               "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args")]}
     return {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
             "parallel": merged["parallel"] or 1,
