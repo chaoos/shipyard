@@ -67,6 +67,8 @@ button.small { padding: 1px 7px; font-size: 12px; }
 button:disabled { opacity: .5; cursor: default; }
 /* a button whose action is under way: it pulses until its effect is seen (and takes no second click) */
 button.busy { animation: skel .6s ease-in-out infinite alternate; cursor: progress; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .hk { color: #c49cff; } :root:not([data-theme="light"]) .hs { color: #7ee2a0; } :root:not([data-theme="light"]) .hv { color: #ffb86b; } :root:not([data-theme="light"]) .hn, :root:not([data-theme="light"]) .ht { color: #8cc2ff; } :root:not([data-theme="light"]) .hb { color: #ff8fc8; } }
+:root[data-theme="dark"] .hk { color: #c49cff; } :root[data-theme="dark"] .hs { color: #7ee2a0; } :root[data-theme="dark"] .hv { color: #ffb86b; } :root[data-theme="dark"] .hn, :root[data-theme="dark"] .ht { color: #8cc2ff; } :root[data-theme="dark"] .hb { color: #ff8fc8; }
 @keyframes skel { from { opacity: .4; } to { opacity: 1; } }
 .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; white-space: pre-wrap; }
 .banner.err { background: var(--err-bg); color: var(--err); }
@@ -226,6 +228,22 @@ nav a:hover { text-decoration: none; background: var(--code); }
 input[type=text], textarea, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); width: 100%; }
 input[type=text]:disabled { opacity: .45; cursor: not-allowed; }
 textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; min-height: 60px; resize: vertical; }
+/* code editors (textarea[data-lang]: highlighted text behind a transparent textarea, line numbers that follow
+   wrapped lines) and views (pre[data-lang]) */
+.ced { position: relative; border: 1px solid var(--line); border-radius: 6px; background: var(--code); max-height: 70vh; overflow: auto; }
+.ced:focus-within { border-color: var(--accent); }
+.ced-in { position: relative; }
+.ced-hl, .ced .ced-ta, pre.cview { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 4; letter-spacing: 0; }
+.ced-hl, .ced .ced-ta { margin: 0; padding: 6px 10px 6px 50px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; border: 0; border-radius: 0; }
+.ced-hl { background: linear-gradient(to right, var(--line) 0 40px, transparent 40px); min-height: 3em; overflow: visible; }
+.ced .ced-ta { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; color: transparent; background: transparent; caret-color: var(--fg); resize: none; overflow: hidden; box-shadow: none; outline: none; }
+.ced .ced-ta::placeholder { color: var(--muted); opacity: .7; }
+.ced .ced-ta::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: transparent; }
+pre.cview { padding: 6px 10px 6px 50px; background: linear-gradient(to right, var(--line) 0 40px, var(--code) 40px); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ced-hl .l, pre.cview .l { display: block; position: relative; min-height: 1.5em; }
+.ced-hl .l::before, pre.cview .l::before { content: attr(data-n); position: absolute; left: -48px; width: 34px; text-align: right; color: var(--muted); opacity: .75; user-select: none; }
+.hk { color: #8250df; font-weight: 600; } .hs { color: #0a7a3c; } .hc { color: var(--muted); font-style: italic; } .hv { color: #b35900; }
+.hp { color: var(--accent); font-weight: 600; } .hn { color: #0550ae; } .hb { color: #b3005a; font-weight: 600; } .ht { color: #0550ae; font-weight: 600; }
 textarea.big { min-height: 150px; }
 textarea.raw { min-height: 420px; }
 input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
@@ -1005,9 +1023,9 @@ function renderDetail() {
   } else if (tab === 'warn') {
     body = b ? diagParts(b) : '<p class="meta">Never built.</p>';
   } else if (tab === 'next') {
-    body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p><pre>${esc(d.preview.env_sh)}</pre>${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Configure)</p><pre>${esc(d.preview.configure_sh)}</pre>` : ''}<p class="meta">build.sh</p><pre>${esc(d.preview.build_sh)}</pre>`
-      + (d.preview.install_sh ? `<p class="meta">install.sh</p><pre>${esc(d.preview.install_sh)}</pre>` : '')
-      + (d.preview.test_sh ? `<p class="meta">test.sh (with Test, or on every update with test on build${d.preview.test_wrapper ? `; inside <code>${esc(d.preview.test_wrapper)}</code>` : ''})</p><pre>${esc(d.preview.test_sh)}</pre>` : '');
+    body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p><pre data-lang="sh">${esc(d.preview.env_sh)}</pre>${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Configure)</p><pre data-lang="sh">${esc(d.preview.configure_sh)}</pre>` : ''}<p class="meta">build.sh</p><pre data-lang="sh">${esc(d.preview.build_sh)}</pre>`
+      + (d.preview.install_sh ? `<p class="meta">install.sh</p><pre data-lang="sh">${esc(d.preview.install_sh)}</pre>` : '')
+      + (d.preview.test_sh ? `<p class="meta">test.sh (with Test, or on every update with test on build${d.preview.test_wrapper ? `; inside <code>${esc(d.preview.test_wrapper)}</code>` : ''})</p><pre data-lang="sh">${esc(d.preview.test_sh)}</pre>` : '');
   } else if (tab === 'fp') {
     const rec = d.full && b && d.full.id === b.id ? d.full : null;
     if (b && !rec) loadFull(b.id);
@@ -1426,10 +1444,98 @@ const envChecks = (chosen, inherit) => allEnvs().length ? fld('environments', 'e
   `<label><input type="checkbox" value="${esc(e)}" ${(chosen || []).includes(e) ? 'checked' : ''}>${esc(e)}</label>`).join('')}</div>`,
   hint: `on machines with environments, built in these; none checked: ${inherit ? 'as for the code' : 'in all of them'}`}) : '';
 
+// --- Syntax highlighting: shell, Python, TOML and text with placeholders; editors and views with line numbers ---
+const HL_KW = {
+  sh: new Set('if then else elif fi for while until do done case esac in function return exit export source local set unset shift break continue select time readonly declare trap eval exec'.split(' ')),
+  py: new Set('def class return if elif else for while in not and or is None True False import from as with try except finally raise pass break continue lambda yield global nonlocal assert del async await'.split(' ')),
+  toml: new Set(['true', 'false'])};
+const HL_PH = /\{\{?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?\}\}?/y;
+const HL_RULES = {  // [class, sticky regex, where: 'line' (at a line's start), 'word' (not after a word character)]
+  sh: [['hb', /[ \t]*#SBATCH[^\n]*/y, 'line'], ['hc', /#[^\n]*/y, 'space'], ['hs', /'[^']*'?/y], ['dq', /"(?:\\[\s\S]|[^"\\])*"?/y],
+       ['hv', /\$\{[^}\n]*\}?|\$[A-Za-z_]\w*|\$[0-9@#?*$!-]/y], ['hp', HL_PH], ['w', /[A-Za-z_][\w-]*/y, 'word'], ['hn', /\d+(?:\.\d+)?\b/y, 'word']],
+  py: [['hc', /#[^\n]*/y], ['hs', /(?:[rRbBuUfF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)/y],
+       ['ht', /@[\w.]+/y, 'line'], ['w', /[A-Za-z_]\w*/y, 'word'], ['hn', /\d[\d_]*(?:\.\d*)?(?:[eE][-+]?\d+)?/y, 'word']],
+  toml: [['hc', /#[^\n]*/y], ['ht', /[ \t]*\[\[?[^\]\n]*\]\]?/y, 'line'], ['hk', /[ \t]*[A-Za-z0-9_.\-"]+(?=[ \t]*=)/y, 'line'],
+         ['hs', /"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'[^'\n]*'?/y], ['hp', HL_PH], ['w', /[A-Za-z_]\w*/y, 'word'], ['hn', /[-+]?\d[\d_]*(?:\.\d*)?(?:[eE][-+]?\d+)?/y, 'word']],
+  text: [['hc', /[ \t]*[#!][^\n]*/y, 'line'], ['hp', HL_PH], ['hv', /\$\{[^}\n]*\}|\$[A-Za-z_]\w*/y], ['hn', /[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/y, 'word']]};
+function hlTokens(text, lang) {  // [[class or '', text]]
+  const rules = HL_RULES[lang] || HL_RULES.text, out = [];
+  let i = 0, plain = '';
+  const flush = () => { if (plain) out.push(['', plain]); plain = ''; };
+  while (i < text.length) {
+    const prev = i ? text[i - 1] : '\n';
+    let hit = null;
+    for (const [cls, re, where] of rules) {
+      if (where === 'line' && prev !== '\n') continue;
+      if (where === 'space' && !/\s/.test(prev)) continue;
+      if (where === 'word' && /[\w.$-]/.test(prev)) continue;
+      re.lastIndex = i;
+      const m = re.exec(text);
+      if (m && m[0]) { hit = [cls, m[0]]; break; }
+    }
+    if (!hit) { plain += text[i++]; continue; }
+    flush();
+    let [cls, t] = hit;
+    if (cls === 'w') cls = (HL_KW[lang] || new Set()).has(t) ? 'hk' : '';
+    if (cls === 'dq') {  // (a shell string: its variables and placeholders too)
+      for (const [c2, t2] of hlTokens(t, 'dqin')) out.push([c2 || 'hs', t2]);
+    } else out.push([cls, t]);
+    i += hit[1].length;
+  }
+  flush();
+  return out;
+}
+HL_RULES.dqin = [['hv', /\$\{[^}\n]*\}?|\$[A-Za-z_]\w*|\$[0-9@#?*$!-]/y], ['hp', HL_PH]];
+function hlLines(text, lang) {  // the HTML of a text's lines (one .l each, with its number)
+  const lines = [['']];
+  let cur = lines[0];
+  for (const [cls, t] of hlTokens(String(text ?? ''), lang)) {
+    t.split('\n').forEach((part, k) => {
+      if (k) { cur = ['']; lines.push(cur); }
+      if (part) cur[0] += cls ? `<span class="${cls}">${esc(part)}</span>` : esc(part);
+    });
+  }
+  return lines.map((l, i) => `<span class="l" data-n="${i + 1}">${l[0] || ''}</span>`).join('');
+}
+const langOf = name => /\.py$/.test(name || '') ? 'py' : /\.(sh|bash|sbatch)$/.test(name || '') ? 'sh' : /\.toml$/.test(name || '') ? 'toml' : 'text';
+function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data-lang]: a view
+  for (const ta of root.querySelectorAll('textarea[data-lang]:not(.ced-ta)')) {
+    const w = document.createElement('div'), inner = document.createElement('div'), hl = document.createElement('pre');
+    w.className = 'ced'; inner.className = 'ced-in'; hl.className = 'ced-hl'; hl.setAttribute('aria-hidden', 'true');
+    ta.classList.add('ced-ta'); ta.setAttribute('wrap', 'soft');
+    ta.replaceWith(w); w.append(inner); inner.append(hl, ta);
+    hl.innerHTML = hlLines(ta.value, ta.dataset.lang);
+  }
+  for (const pre of root.querySelectorAll('pre[data-lang]:not(.cview)')) {
+    pre.classList.add('cview');
+    pre.innerHTML = hlLines(pre.textContent, pre.dataset.lang);
+  }
+}
+new MutationObserver(muts => {
+  for (const m of muts) for (const n of m.addedNodes) {
+    if (n.nodeType !== 1) continue;
+    if (n.matches('textarea[data-lang], pre[data-lang]') || n.querySelector('textarea[data-lang], pre[data-lang]')) codeEnhance(n.parentNode || n);
+  }
+}).observe(document.body, {childList: true, subtree: true});
+for (const ev of ['input', 'change']) document.addEventListener(ev, e => {
+  const ta = e.target;
+  if (ta.classList && ta.classList.contains('ced-ta')) ta.previousElementSibling.innerHTML = hlLines(ta.value, ta.dataset.lang);
+});
+document.addEventListener('keydown', e => {  // (Tab in an editor: two spaces, not the next field)
+  const ta = e.target;
+  if (e.key !== 'Tab' || e.shiftKey || !ta.classList || !ta.classList.contains('ced-ta')) return;
+  e.preventDefault();
+  const a = ta.selectionStart, b = ta.selectionEnd;
+  ta.value = ta.value.slice(0, a) + '  ' + ta.value.slice(b);
+  ta.selectionStart = ta.selectionEnd = a + 2;
+  ta.dispatchEvent(new Event('input', {bubbles: true}));
+});
+
 function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
   const rows = Math.min(24, String(value || '').split('\n').length + 1);  // (as high as its content, a list over lines too)
-  const input = o.area ? `<textarea data-f="${key}" class="${o.area === 'big' ? 'big' : ''}" rows="${rows}" spellcheck="false"${ph}>${esc(value)}</textarea>`
+  const lang = o.lang || ({vars: 'toml', params: 'toml', run_sbatch: 'text'}[key] || 'sh');
+  const input = o.area ? `<textarea data-f="${key}" data-lang="${lang}" class="${o.area === 'big' ? 'big' : ''}" rows="${rows}" spellcheck="false"${ph}>${esc(value)}</textarea>`
     : o.html ? o.html : `<input type="text" data-f="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}>`;
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
 }
@@ -1570,7 +1676,7 @@ const hasRun = l => ['run_env', 'run_srun', 'run_rank_wrapper', 'run_sbatch', 'r
 const runDetails = (l, what) => `<details class="rundet"${hasRun(l) ? ' open' : ''}><summary class="subhead" style="cursor:pointer">Running studies <span class="help">how programs built here are started: srun, sbatch options, environment</span></summary><div class="fields">${runFields(l, what)}</div></details>`;
 const fileBlock = x => `<div class="sub" data-layer="files" data-source="${esc(x.source || '')}"><div class="row"><b>file</b><input type="text" data-key value="${esc(x.path || '')}" placeholder="include/global.h" style="max-width:320px" class="mono" title="the path in the checkout">
   <span class="meta">${x.source ? 'template ' + esc(x.source) : ''}</span><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
-  <textarea data-f="text" rows="${Math.min(24, (x.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="#define L0 {L0}\n#define NPROC0 {NPROC0}" style="margin-top:6px">${esc(x.text || '')}</textarea></div>`;
+  <textarea data-f="text" data-lang="${langOf(x.dest || x.name || '')}" rows="${Math.min(24, (x.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="#define L0 {L0}\n#define NPROC0 {NPROC0}" style="margin-top:6px">${esc(x.text || '')}</textarea></div>`;
 const EMPTY_LAYER = {env: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 
 function renderCfgEditor() {
@@ -1591,7 +1697,7 @@ function renderCfgEditor() {
     const raw = e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.NAME.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n'
       : '[codes.NAME]\npath = "~/projects/NAME"\nbuild = \'\'\'\n\n\'\'\'\n');
     body = `<p class="help">The ${kind.slice(0, -1)} as TOML: comments stay. The tables must all be <code>[${kind}.NAME…]</code> of one ${kind.slice(0, -1)} (renaming it here renames it).</p>
-      <textarea class="raw" id="cfg-raw" spellcheck="false">${esc(raw)}</textarea>`;
+      <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>`;
   } else if (kind === 'machines') {
     body = `<div class="fields">
       ${fld('name', 'name', name || '', {mono: true, ph: 'daint', hint: 'letters, digits, _ and -; used in code@machine'})}
@@ -1985,7 +2091,7 @@ const useDefault = (u) => (USE_KIND[u.as] || USE_KIND.flag)[3].replaceAll('{name
 const useText = u => { const k = USE_KIND[u.as] || USE_KIND.flag; return `${u.value} → ${k[2]}${u.as === 'script' ? ` (${u.lang || 'shell'})` : `: ${(u.text || '').trim() || useDefault(u)}`}${u.file ? ` in ${u.file}` : ''}`; };
 function sfld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
-  const input = o.html !== undefined ? o.html : o.area ? `<textarea data-s="${key}" class="${o.mono ? 'mono' : ''}" rows="${o.rows || Math.min(16, String(value || '').split('\n').length + 1)}" spellcheck="false"${ph}>${esc(value)}</textarea>`
+  const input = o.html !== undefined ? o.html : o.area ? `<textarea data-s="${key}"${o.lang ? ` data-lang="${o.lang}"` : ''} class="${o.mono ? 'mono' : ''}" rows="${o.rows || Math.min(16, String(value || '').split('\n').length + 1)}" spellcheck="false"${ph}>${esc(value)}</textarea>`
     : `<input type="text" data-s="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}${o.list ? ` list="${o.list}"` : ''}>`;
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
 }
@@ -2057,7 +2163,7 @@ function studyEditorHtml(isNew) {
   const fileRow = (x, i) => `<div class="srow" data-srow="files" data-source="${esc(x.source || '')}"><div class="row"><input type="text" data-r="name" value="${esc(x.name)}" placeholder="input.txt" spellcheck="false" class="mono" style="max-width:260px" title="its name in the run's directory">
     <label class="meta" title="replace {NAME} by the run's values; off: written exactly as it is"><input type="checkbox" data-r="fill" ${x.fill !== false ? 'checked' : ''}> fill in placeholders</label>
     <span style="margin-left:auto"><button class="small" data-srm="files" data-i="${i}">Remove</button></span></div>
-    <textarea data-r="text" class="mono" rows="${Math.min(20, (x.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="size = {size}\nsolver = {SOLVER}">${esc(x.text || '')}</textarea></div>`;
+    <textarea data-r="text" data-lang="${langOf(x.name)}" class="mono" rows="${Math.min(20, (x.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="size = {size}\nsolver = {SOLVER}">${esc(x.text || '')}</textarea></div>`;
   const valueNames = [...(sc.kind ? [over, over + '_grid', 'size', 'local_size'] : []), ...(f.axes || []).map(a => a.name.trim()).filter(Boolean)];
   const useRow = (u, i) => {
     const k = USE_KIND[u.as] || USE_KIND.flag, opts = valueNames.includes(u.value) || !u.value ? valueNames : [u.value, ...valueNames];
@@ -2072,7 +2178,7 @@ function studyEditorHtml(isNew) {
         : `<input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="${esc(useDefault(u))}" spellcheck="false" class="mono" style="flex:1;min-width:140px" title="empty: ${esc(useDefault(u))}">`}
       <span class="pill ${k[1] === 'build' ? 'build' : ''}">${k[1] === 'build' ? 'a build per value' : 'run time'}</span>
       <button class="small" data-srm="uses" data-i="${i}">Remove</button></div>
-      ${k[0] === 'script' ? `<textarea data-r="text" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
+      ${k[0] === 'script' ? `<textarea data-r="text" data-lang="${u.lang === 'python' ? 'py' : 'sh'}" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
       <div class="hint">${k[4]}</div></div>`;
   };
   const usedBy = n => (f.uses || []).filter(u => u.value === n).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]);
@@ -2113,7 +2219,7 @@ function studyEditorHtml(isNew) {
     <details style="margin-top:14px"${f.hooks || f.array_limit || f.launcher ? ' open' : ''}><summary class="meta">Advanced: how the runs are launched, hooks</summary><div class="fields">
       ${sfld('launcher', '', '', {html: sselect('launcher', f.launcher, [['', 'as configured for the machine (default: Slurm)'], ['slurm', 'Slurm job arrays'], ['shell', 'one run after another, without Slurm']])})}
       ${sfld('array limit', 'array_limit', f.array_limit, {mono: true, ph: 'none', hint: 'at most this many runs of a job array at the same time'})}
-      ${sfld('hooks (Python)', 'hooks', f.hooks, {area: true, mono: true, rows: 8, ph: 'def check(p):\n    if p["nodes"] > 8 and p["size"] < 1000: return "too small for 8 nodes"', hint: 'optional: point(p) → p (changed values), None, or False (skip the point); check(p) → a problem (text) or None; extract(run_dir, p) → {name: value}'})}
+      ${sfld('hooks (Python)', 'hooks', f.hooks, {area: true, mono: true, rows: 8, lang: 'py', ph: 'def check(p):\n    if p["nodes"] > 8 and p["size"] < 1000: return "too small for 8 nodes"', hint: 'optional: point(p) → p (changed values), None, or False (skip the point); check(p) → a problem (text) or None; extract(run_dir, p) → {name: value}'})}
     </div></details>`],
     ['varies', 'What varies', 'What varies between runs', 'Each run is one <i>point</i>: one value of everything that varies. Choose a scaling study and/or add values of your own; every combination is run. Each name becomes a placeholder, <code>{NAME}</code>, for the job script and the files.', `
       ${scaling}
@@ -2134,7 +2240,7 @@ function studyEditorHtml(isNew) {
       <li>Before it runs, the build's environment is loaded (its modules, paths) and the run settings of the machine and code.</li>
       <li><code>{srun}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm), <code>{prefix}</code> where the build is installed.</li>
       <li>What it prints goes to <code>stdout</code> and <code>stderr</code> of the run; its exit code says whether the run worked (0).</li></ul>`,
-      `<textarea data-s="script" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>`,
+      `<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>`,
       `<button class="small" data-sexample="script" title="Replace it with an example that fits the scaling">Example</button>`],
     ['files', 'Files', 'Files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
       (f.files || []).map(fileRow).join('') || '<p class="meta">None.</p>',
@@ -2411,7 +2517,7 @@ function previewHtml() {
     ${p.dropped && p.dropped.length ? `<div class="meta" style="color:var(--warn)">left out (shipyard sets them): ${p.dropped.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}
     ${(p.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${p.problems.slice(0, 5).map(esc).join('\n')}</div>` : ''}
     <div class="tabs">${tabs.map(([k, l]) => `<a class="${runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
-    <pre class="log" style="max-height:50vh">${esc(text || '')}</pre>`;
+    <pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`;
 }
 function buildText(b) {
   if (!b) return '';
