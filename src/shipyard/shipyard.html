@@ -1958,7 +1958,7 @@ let runSel = null, runData = null, runList = null, runTab = 'runs', runPick = nu
 let runShown = null, runNew = false, runMeta = {locations: [], codes: {}, machines: {}};
 let runForm = null, runFormFor, runFormInfo = {}, runFormDirty = false, runFormErr = null, runLoc = '';  // (the study's form)
 const runPoints = new Set();  // (the points the actions are limited to; none: all)
-const runBusy = new Set();
+const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
 const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
 const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
 function instancesHtml(list) {
@@ -1990,6 +1990,7 @@ async function loadRun(now) {
     $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
   }
   if (runPick) await loadRunLog();
+  if (runBuildLog && runTab === 'builds' && runData && (runData.builds || []).some(b => (b.active || []).some(a => a.id === runBuildLog.id))) await loadStudyBuildLog();
   // a refresh redraws the study only when something changed (or runs are running: their times), and never the
   // form of a new study or while one is in a text field, a list or the editor
   const ae = document.activeElement, key = JSON.stringify([runList, runData, runLog]);
@@ -2007,6 +2008,11 @@ async function loadStudyForm() {
   runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
   try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
+}
+async function loadStudyBuildLog() {  // (the study view: the build log shown, its last lines)
+  if (!runBuildLog) return;
+  try { const r = await api(`/api/build/${runBuildLog.id}/log`); runBuildLog.text = (r.text || '').split('\n').slice(-80).join('\n'); }
+  catch (e) { runBuildLog.text = e.message; }
 }
 async function loadRunLog() {
   try { runLog = await api(`/api/run/${runPick}/log`); } catch (e) { runLog = {error: e.message}; }
@@ -2036,18 +2042,25 @@ function renderRunInner(v) {
   const underWay = d.runs.some(r => r.run && UNDER_WAY.includes(r.run.state) && (!runPoints.size || runPoints.has(r.slug)));
   const nNew = d.runs.filter(r => !r.run && !r.problem && (!runPoints.size || runPoints.has(r.slug))).length;
   const nFailed = d.runs.filter(r => r.run && RUN_FAILED.includes(r.run.state) && (!runPoints.size || runPoints.has(r.slug))).length;
+  const needed = new Set(d.runs.filter(r => r.instance && !r.problem && (!runPoints.size || runPoints.has(r.slug))).map(r => r.target + '\u0000' + r.instance));
+  const toBuild = d.builds.filter(b => needed.has(b.target + '\u0000' + b.variant) && !['up to date', 'running', 'starting', 'queued'].includes(b.state) && b.state !== 'error').length;
+  const building = d.builds.filter(b => (b.active || []).length).length;
   const btn = (act, label, title, dis, primary) => `<button data-run="${act}" class="${primary ? 'primary' : ''}${runBusy.has(act) ? ' busy' : ''}" ${dis || runBusy.has(act) ? 'disabled' : ''} title="${esc(title)}">${label}</button>`;
-  const pins = Object.entries(d.pins).map(([k, p]) => `${esc(d.code)}:${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on submit)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ');
+  const pins = Object.entries(d.pins).map(([k, p]) => `${esc(d.code)}:${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on Build or Run)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ');
   let body = '';
   if (runTab === 'runs') body = runsTable(d);
-  else if (runTab === 'builds') body = `<table class="runs"><tr><th>target</th><th>parameters</th><th>state</th><th class="num">runs</th></tr>${d.builds.map(b =>
-    `<tr><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.join(', '))}</span>` : ''}</td><td class="num">${b.runs}</td></tr>`).join('') || '<tr><td colspan="4" class="meta">none</td></tr>'}</table>`;
+  else if (runTab === 'builds') body = `<table class="runs"><tr><th>target</th><th>parameters</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.map(b => {
+    const id = ((b.active || [])[0] || b.last || {}).id, open = id && runBuildLog && runBuildLog.id === id;
+    return `<tr><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
+      <td>${id ? `<button class="small${open ? ' on' : ''}" data-rblog="${id}">Log</button>` : ''}</td></tr>${open ? `<tr><td colspan="5"><pre class="log" style="max-height:35vh" data-blog>${esc(runBuildLog.text || 'loading…')}</pre></td></tr>` : ''}`;
+  }).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table>`;
   else if (runTab === 'results') body = resultsTable(d);
   else body = null;
   v.innerHTML = `<div class="detail">
     <div class="row"><h3>${esc(d.name)}</h3>${countChips(d.counts)}
       <span style="margin-left:auto" class="row">
-        ${btn('missing', 'Submit' + (nNew ? ` ${nNew}` : ''), 'Submit the runs never submitted' + sel + ' (their builds first)', !nNew, true)}
+        ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them` : building ? 'Builds are under way (tab Builds)' : 'Everything the runs need is built', !toBuild)}
+        ${btn('missing', 'Run' + (nNew ? ` ${nNew}` : ''), 'Submit the runs never submitted' + sel + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !nNew, true)}
         ${btn('failed', 'Rerun failed' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
         ${d.commit === 'pin' ? `<label class="meta" title="Pin the commit of the clone as it is now (new parameter builds)"><input type="checkbox" id="run-repin" ${runRepin ? 'checked' : ''}> re-pin</label>` : ''}
         ${btn('cancel', 'Cancel', 'Cancel the runs under way' + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
@@ -2069,7 +2082,8 @@ let runFormTab = 'where', runFormOrig = null;
 let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 let runSrc = {busy: false, out: null, sent: null};
 let runProgs = {busy: false, out: null};  // (the programs of the build, on its machine: for the job script)
-let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};  // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
+let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
+let runBuildLog = null;  // (the study view, tab Builds: the log shown, {id, text})  // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', launcher: '', outputs: [], results: '', array_limit: '',
@@ -2928,6 +2942,14 @@ async function testScript(btn) {
   catch (e) { runTest = {ok: false, text: e.message}; }
   runTestBusy = false; updatePreviewParts();
 }
+// a build's state in words: building (its progress), failed (why), built (when, warnings, why stale), not built
+function buildInfo(b) {
+  const act = (b.active || [])[0], ok = b.ok, last = b.last, failed = last && ['failed', 'cancelled', 'skipped'].includes(last.state) && (!ok || last.id > ok.id);
+  return act ? `${act.state === 'running' ? esc(progText(act.progress) || 'building') : esc(act.state)} <span class="meta">build ${act.id}</span>`
+    : failed ? `<span class="bad">${esc(last.error || last.state)}</span> <span class="meta">build ${last.id}</span>`
+    : ok ? `<span class="meta">build ${ok.id} · ${ago(ok.finished)}</span> ${warnChip(ok)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.join(', '))}</span>` : ''}`
+    : b.error ? `<span class="bad">${esc(b.error)}</span>` : '<span class="meta">not built yet</span>';
+}
 // the builds the form's runs need (tab Build): their state, Build (all, or one), a log each
 const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && USE_KIND[u.as][1] === 'build') || Object.keys(f.params || {}).some(k => (f.params[k] || '').trim())
   ? 'one per combination of the values used at compile time (and per commit, for branches)' : 'no value is used at compile time, so one build per machine';
@@ -2946,11 +2968,7 @@ function buildsHtml() {
   if (!bs.length) return head + `<p class="meta">No builds: ${o.problems && o.problems.length ? esc(o.problems[0]) : 'no runs yet (choose a code and machines)'}.</p>`;
   const cols = o.compile.length ? o.compile : [];
   const row = b => {
-    const act = (b.active || [])[0], ok = b.ok, last = b.last, failed = last && ['failed', 'cancelled', 'skipped'].includes(last.state) && (!ok || last.id > ok.id);
-    const info = act ? `${act.state === 'running' ? esc(progText(act.progress) || 'building') : esc(act.state)} <span class="meta">build ${act.id}</span>`
-      : failed ? `<span class="bad">${esc(last.error || last.state)}</span> <span class="meta">build ${last.id}</span>`
-      : ok ? `<span class="meta">build ${ok.id} · ${ago(ok.finished)}</span> ${warnChip(ok)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.join(', '))}</span>` : ''}`
-      : b.error ? `<span class="bad">${esc(b.error)}</span>` : '<span class="meta">not built yet</span>';
+    const act = (b.active || [])[0], last = b.last, info = buildInfo(b);
     const logId = act ? act.id : last ? last.id : null, open = logId && runBuilds.logs[buildKey(b)];
     const base = b.base || 'default', href = `#${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
     return `<tr><td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${badge(b.state)} ${info}</td><td class="num">${b.runs}</td>
@@ -3300,6 +3318,12 @@ $('#run-view').addEventListener('click', async ev => {
   }
   const rc = t.closest('[data-rid]');
   if (rc) { runPick = +rc.dataset.rid; runLog = null; renderRun(); await loadRunLog(); return renderRun(); }
+  const rbl = t.closest('[data-rblog]');
+  if (rbl) {
+    const id = +rbl.dataset.rblog;
+    if (runBuildLog && runBuildLog.id === id) { runBuildLog = null; return renderRun(); }
+    runBuildLog = {id, text: ''}; renderRun(); await loadStudyBuildLog(); return renderRun();
+  }
   const b = t.closest('[data-run]');
   if (!b) return;
   const act = b.dataset.run, points = [...runPoints];
@@ -3308,7 +3332,11 @@ $('#run-view').addEventListener('click', async ev => {
   if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''} of ${runSel}?`)) return;
   runBusy.add(act); renderRun();
   try {
-    if (act === 'missing' || act === 'failed') {
+    if (act === 'build') {
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/build`, {repin: runRepin, points});
+      toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
+      runRepin = false; runTab = 'builds';
+    } else if (act === 'missing' || act === 'failed') {
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: act, repin: runRepin, points});
       toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
       runRepin = false;

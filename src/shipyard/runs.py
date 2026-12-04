@@ -731,14 +731,14 @@ rm -rf "$d"
       if run["instance"] and (s.code, t, run["instance"]) not in builds:
         try:
           c = self.cell(s.code, t, run["instance"], memo)
-          state, reasons = c["state"], c.get("reasons") or []
+          state, reasons, more = c["state"], c.get("reasons") or [], {"ok": c["ok"], "last": c["last"], "active": c["active"]}
           if c.get("error"):
             problems.append(f"{s.code}@{t}:{run['instance']}: {c['error']}")
         except Exception as e:
-          state, reasons = "error", []
+          state, reasons, more = "error", [], {}
           problems.append(f"{s.code}@{t}:{run['instance']}: {e}")
         builds[(s.code, t, run["instance"])] = {"code": s.code, "target": t, "variant": run["instance"], "state": state,
-                                                "reasons": reasons, "runs": 0, "params": self.render_params(s, run["instance"])}
+                                                "reasons": reasons, **more, "runs": 0, "params": self.render_params(s, run["instance"])}
       if run["instance"]:
         builds[(s.code, t, run["instance"])]["runs"] += 1
       if run["node_hours"] and not run["problem"]:
@@ -812,27 +812,49 @@ rm -rf "$d"
     return out
 
   # submit
+  def pin_study(self, s: Study, repin=False):
+    """(under the lock) The study recorded; a study that pins its commits: those not pinned yet (or all: repin)
+    pinned as the clone is now (and the branches it compares)."""
+    name = s.name
+    if s.commit == "pin":
+      pins, refs = self.pins(name), self.study_refs(s)
+      for v in s.variants:
+        for ref in refs or [None]:
+          key = f"{s.code}:{v}" + (f"@{ref}" if ref else "")
+          if repin or not pins.get(key):
+            snap = self.ref_snapshot(s.code, ref, fresh=True) if ref else self.snapshot(s.code, v, fresh=True)
+            if "error" in snap:
+              raise ValueError(f"{s.code}:{v}{'@' + ref if ref else ''}: {snap['error']}")
+            pins[key] = snap["sha"]
+      self.x("INSERT INTO studies (name, path, pins, created) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET "
+             "path=excluded.path, pins=excluded.pins", (name, str(s.path), json.dumps(pins), time.time()))
+    else:
+      self.x("INSERT INTO studies (name, path, pins, created) VALUES (?, ?, '{}', ?) ON CONFLICT(name) DO UPDATE SET "
+             "path=excluded.path", (name, str(s.path), time.time()))
+
+  def build_runs(self, name, repin=False, only=None) -> dict:
+    """Build what the study's runs need (only: [slugs]; default: all) that is not up to date and not under way, with
+    the codes they need, without submitting the runs: their commits are pinned first (as submitting does), so the
+    runs submitted later use these builds. {builds: ids asked for, total: builds the runs need, problems}."""
+    s = self.study(name)
+    with self.lock:
+      self.pin_study(s, repin)
+      runs, problems = self.runs_of(s)
+      want = sorted({(s.code, r["target"], r["instance"]) for r in runs
+                     if r["instance"] and not r["problem"] and (not only or r["point"]["slug"] in only)})
+      memo = {}
+      todo = [k for k in want if self.cell(*k, memo)["state"] not in ("up to date", "running", "starting", "queued")]
+      ids = self.request(todo) if todo else []
+    self.wake.set()
+    return {"builds": ids, "total": len(want), "problems": problems}
+
   def submit_study(self, name, mode="both", repin=False, only=None) -> dict:
     """Submit the runs that were never submitted (missing), those that failed (failed), or both. Their builds are
     requested (the parameter builds, with the codes they need) and each group goes in once its build is done.
     only: [slugs] (default: all points)."""
     s = self.study(name)
     with self.lock:
-      if s.commit == "pin":
-        pins, refs = self.pins(name), self.study_refs(s)
-        for v in s.variants:
-          for ref in refs or [None]:
-            key = f"{s.code}:{v}" + (f"@{ref}" if ref else "")
-            if repin or not pins.get(key):
-              snap = self.ref_snapshot(s.code, ref, fresh=True) if ref else self.snapshot(s.code, v, fresh=True)
-              if "error" in snap:
-                raise ValueError(f"{s.code}:{v}{'@' + ref if ref else ''}: {snap['error']}")
-              pins[key] = snap["sha"]
-        self.x("INSERT INTO studies (name, path, pins, created) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET "
-               "path=excluded.path, pins=excluded.pins", (name, str(s.path), json.dumps(pins), time.time()))
-      else:
-        self.x("INSERT INTO studies (name, path, pins, created) VALUES (?, ?, '{}', ?) ON CONFLICT(name) DO UPDATE SET "
-               "path=excluded.path", (name, str(s.path), time.time()))
+      self.pin_study(s, repin)
       runs, problems = self.runs_of(s)
       rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (name,))}
       chosen, skipped, want = [], 0, set()

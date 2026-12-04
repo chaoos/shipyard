@@ -323,6 +323,9 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   study, `shipyard study results`), they are taken anew from the finished runs' copied-back files.
 - **The page** (*Runs*): the studies, a study's plan (node-hours, builds, problems), its runs as
   points × targets with their state and metrics, their output, the results table and its settings;
+  *Build* builds what the runs (or the points chosen) need without running them (tab *Builds*: their
+  state, progress, errors, a log each), so you can check them first; *Run* submits (and builds what
+  is still missing first), using those builds;
   *Submit*, *Rerun failed*, *Cancel*, for all points or the chosen ones; *Delete* removes a study with
   its results (not while runs are under way). Every change is checked as a whole before it is saved.
 - **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the parameter builds and

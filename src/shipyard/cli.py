@@ -708,6 +708,15 @@ def cmd_study_submit(y: Yard, args):
   return 0
 
 
+def cmd_study_build(y: Yard, args):
+  """Build what the study's runs need, without submitting them (then: study submit)."""
+  r = y.build_runs(args.study, repin=args.repin, only=args.point or None)
+  for x in r["problems"]:
+    print(paint(f"problem: {x}", "failed"))
+  print(f"{r['total']} builds needed, {len(r['builds'])} to build" + ("" if r["builds"] else ": all up to date or under way"))
+  return run_jobs(y, args, r["builds"]) if r["builds"] else 0
+
+
 def study_in_background(y: Yard, name):
   with open(y.dir / "drive.log", "ab") as out:
     subprocess.Popen([sys.executable, "-m", "shipyard", "-c", str(y.config_path), "--state-dir", str(y.dir),
@@ -804,6 +813,13 @@ def add_study_parser(sub):
   q.add_argument("--point", action="append", help="Only this point (its name in status; several: repeat).")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
   q.set_defaults(fn=cmd_study_submit)
+  q = ss.add_parser("build", help="Build what its runs need (not up to date), without submitting them: check the "
+                    "builds, then study submit (which uses them).")
+  q.add_argument("study")
+  q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
+  q.add_argument("--point", action="append", help="Only what this point needs (its name in status; several: repeat).")
+  q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds go on).")
+  q.set_defaults(fn=cmd_study_build)
   q = ss.add_parser("status", help="Its runs (asks the machines now), with their state and metrics.")
   q.add_argument("study")
   q.set_defaults(fn=cmd_study_status)
