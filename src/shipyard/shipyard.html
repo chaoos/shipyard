@@ -319,8 +319,13 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .checkrow label { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; }
 .checkrow label span { overflow-wrap: anywhere; }
 .sgrid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; align-items: start; }
-.sgrid.noph { grid-template-columns: minmax(0, 1fr); }
-.sgrid.noph > .sph { display: none; }
+.phflow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 8px 0 4px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--code); border-radius: 0 6px 6px 0; font-size: 12.5px; }
+.phflow > b { color: var(--muted); font-weight: 600; }
+.phchip { cursor: pointer; white-space: nowrap; }
+.phchip:hover { text-decoration: underline; }
+.phfrom { font-size: 10px; min-width: 15px; height: 15px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--line); color: var(--muted); cursor: pointer; flex: none; }
+.phfrom:hover { text-decoration: none; background: var(--accent); color: var(--accent-fg); }
+.phc code { flex: none; }
 .stabs { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
 .stabs a { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .stabs .num { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--line); font-size: 11px; font-weight: 600; }
@@ -2158,6 +2163,8 @@ function studyEditorHtml(isNew) {
     ['summary', 'Summary', 'Summary', isNew ? 'The study as it will be created, and what is still missing.' : 'The study as it will be saved, and what you changed since it was last saved.',
       `<div id="sf-summary">${summaryHtml(f)}</div>`]];
   if (!sections.some(x => x[0] === runFormTab)) runFormTab = 'where';
+  for (const k in TAB_NUM) delete TAB_NUM[k];
+  sections.forEach(([k], i) => { TAB_NUM[k] = i + 1; });
   const at = sections.findIndex(x => x[0] === runFormTab), changed = formChangedTabs();
   const nav = (i, label) => i >= 0 && i < sections.length ? `<button data-sftab="${sections[i][0]}">${label}</button>` : '';
   return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
@@ -2166,12 +2173,52 @@ function studyEditorHtml(isNew) {
         ${runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
     ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
     <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div>
-    <div class="sgrid${PH_TABS.includes(runFormTab) ? '' : ' noph'}"><div class="smain">
-    ${sections.map(([k, , title, help, body, extra], i) => `<div data-sfpanel="${k}" ${k === runFormTab ? '' : 'hidden'}>${step(i + 1, title, help, body, extra)}
+    <div class="sgrid"><div class="smain">
+    ${sections.map(([k, , title, help, body, extra], i) => `<div data-sfpanel="${k}" ${k === runFormTab ? '' : 'hidden'}>${step(i + 1, title, help, `<div id="sf-flow-${k}">${phFlowHtml(k, f)}</div>` + body, extra)}
       <div class="row" style="margin-top:14px">${nav(i - 1, '← ' + (sections[i - 1] || [])[1])}<span style="margin-left:auto"></span>${nav(i + 1, (sections[i + 1] || [])[1] + ' →')}${k === 'summary' ? save : ''}</div></div>`).join('')}
     </div><aside class="sph" id="sf-ph">${placeholdersHtml()}</aside></div></div>`;
 }
-const PH_TABS = ['varies', 'params', 'script', 'files', 'preview'];  // (the tabs that show the placeholders beside)
+// The placeholders a study's form has, and the tab that defines each (from): the panel beside the form and the
+// "defines / can use" of each tab come from this (with the values of the previewed run, once there is one).
+const TAB_NUM = {};  // (tab: its number, as shown)
+const TAB_NAME = {where: 'What runs where', varies: 'What varies', params: 'Build parameters', script: 'Job script', files: 'Files', preview: 'Preview and test', results: 'Data from each run', summary: 'Summary', config: 'the configuration'};
+function phCatalog(f) {
+  const sc = (f && f.scaling) || {}, over = (sc.over || 'nodes').trim() || 'nodes', out = [];
+  const add = (group, from, names) => names.forEach(n => { if (n && !out.some(x => x.name === n)) out.push({name: n, group, from}); });
+  if (sc.kind) add('scaling', 'varies', [over, over + '_grid', 'size', 'local_size']);
+  add('point', 'varies', ((f && f.axes) || []).map(a => a.name.trim()));
+  add('launch', 'varies', ['args']);
+  add('launch', 'config', ['srun']);
+  add('launch', 'script', ['nodes', 'ntasks']);
+  add('run', 'varies', ['repeat', 'point']);
+  add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'instance']);
+  add('build', 'where', ['prefix', 'src', 'build', 'root', 'code', 'variant', 'machine', 'env']);
+  const p = runPrev;
+  for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : 'where', [x.name]);  // (machine vars, build parameters, …)
+  const vals = Object.fromEntries(((p && p.placeholders) || []).map(x => [x.name, x.value]));
+  return out.map(x => ({...x, value: vals[x.name]}));
+}
+const phChip = n => `<code class="phchip" data-ph="${esc(n)}" title="${esc(PH_HELP[n] || 'click: write it where the cursor is')}">{${esc(n)}}</code>`;
+const phFrom = k => k === 'config' ? '<span class="phfrom" title="from the configuration of the machine and code (Configuration → Running studies)">⚙</span>'
+  : `<a class="phfrom" data-sftab="${k}" title="defined in ${esc(TAB_NAME[k] || k)}">${TAB_NUM[k] || '?'}</a>`;
+function phFlowHtml(key, f) {
+  const cat = phCatalog(f), chips = xs => xs.map(x => phChip(x.name)).join(' ');
+  const of = from => cat.filter(x => x.from === from);
+  const values = cat.filter(x => x.group === 'scaling' || x.group === 'point');
+  const row = (label, html) => `<b>${label}</b><span>${html}</span>`;
+  const flows = {
+    where: [row('defines', chips(of('where')) + ' <span class="meta">(of the run and its build)</span>'), row('can use', '<span class="meta">no placeholders: it decides what the others have</span>')],
+    varies: [row('defines', chips(of('varies')) + (values.length ? '' : ' <span class="meta">and a placeholder for each value you add</span>')),
+             row('can use', '<span class="meta">in the text of a use: <code>{}</code>, its value; a flag or a line of a file also any value of the run; a compile-time use only its own value</span>')],
+    params: [row('defines', `<span class="meta">the code's build parameters, for its build commands and generated files (Configuration → code)</span>`), row('can use', chips(values) || '<span class="meta">the values of What varies</span>')],
+    script: [row('defines', chips(of('script')) + ' <span class="meta">(from its #SBATCH lines, unless a value has the name)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
+    files: [row('defines', '<span class="meta">no placeholders: files in the run\'s directory</span>'), row('can use', '<span class="meta">every placeholder on the right (with <i>fill in placeholders</i>)</span>')],
+    preview: [row('shows', '<span class="meta">every placeholder with the value of the run chosen</span>')],
+    results: [row('defines', '<span class="meta">no placeholders: the columns of the results table</span>'), row('can use', '<span class="meta">no placeholders: files are named as in the run\'s directory</span>')],
+    summary: []};
+  const r = flows[key] || [];
+  return r.length ? `<div class="phflow">${r.join('')}</div>` : '';
+}
 // what the form is: the same text for the same study (as loaded, as read back from the page)
 function normForm(f) {
   const t = v => v === undefined || v === null ? '' : String(v);
@@ -2201,7 +2248,10 @@ function updateFormTabs() {  // (the marks of the changed tabs, and the summary,
   if (!$('#study-form')) return;
   const ch = new Set(formChanges().map(([k]) => FORM_TAB[k]));
   document.querySelectorAll('#study-form [data-sftab] .dot').forEach(d => { d.hidden = !ch.has(d.parentNode.dataset.sftab); });
-  if (runFormTab === 'summary') { const e = $('#sf-summary'); if (e) e.innerHTML = summaryHtml(); }
+  const f = readStudyForm();
+  if (runFormTab === 'summary') { const e = $('#sf-summary'); if (e) e.innerHTML = summaryHtml(f); }
+  const ph = $('#sf-ph'); if (ph) ph.innerHTML = placeholdersHtml(f);
+  for (const k of ['varies', 'params']) { const e = $('#sf-flow-' + k); if (e) e.innerHTML = phFlowHtml(k, f); }
 }
 // a line diff (the longest common subsequence: the texts are short)
 function lineDiff(a, b) {
@@ -2333,16 +2383,15 @@ function pointsHtml() {
     `<tr>${keys.map(k => `<td class="mono">${esc(r.values[k] === undefined ? '' : valText(r.values[k]))}</td>`).join('')}<td>${r.problem ? `<span class="bad" title="${esc(r.problem)}">${esc(r.problem)}</span>` : ''}</td></tr>`).join('')}</table>
     ${pts.length > shown.length ? `<div class="meta">… and ${pts.length - shown.length} more points</div>` : ''}`;
 }
-function placeholdersHtml() {
-  const p = runPrev, list = (p && p.placeholders) || [];
-  const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script, the files and the build parameters. Click one to write it where the cursor is.
+function placeholdersHtml(f = runForm) {
+  const p = runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
+  const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script, the files and the build parameters. Click one to write it where the cursor is; the number is the tab that defines it.
     <ul><li><code>{NAME[0]}</code>: the first part of a value like <code>64x64x32</code></li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
-    ${list.length ? `Values: of ${esc(p.pick.slug)} on ${esc(p.pick.target)}.` : ''}</div>`;
-  if (!list.length) return head + `<p class="meta">${runPrevBusy ? '<span class="pulse">working out…</span>' : p && p.error ? 'Shown once the form gives a run (see Preview).' : ''}</p>`;
+    ${has ? `Values: of ${esc(p.pick.slug)} on ${esc(p.pick.target)}.` : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
   return head + PH_GROUPS.map(([g, title]) => {
-    const items = list.filter(x => x.group === g);
+    const items = cat.filter(x => x.group === g);
     if (!items.length) return '';
-    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] ? PH_HELP[x.name] + '\n' : '') + x.value)}"><code>{${esc(x.name)}}</code><span class="mono">${esc(x.value)}</span></div>`).join('')}</div>`;
+    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] ? PH_HELP[x.name] + '\n' : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span></div>`).join('')}</div>`;
   }).join('');
 }
 function previewHtml() {
@@ -2371,7 +2420,7 @@ function buildText(b) {
     Object.entries(b.scripts || {}).map(([k, t]) => `\n# ---------- ${what[k] || k}\n${t}`).join('');
 }
 function updatePreviewParts() {
-  for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', placeholdersHtml], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml]]) { const e = $(id); if (e) e.innerHTML = fn(); }
+  for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', () => placeholdersHtml(readStudyForm())], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml]]) { const e = $(id); if (e) e.innerHTML = fn(); }
 }
 function schedulePreview(ms = 700) {
   clearTimeout(runPrevTimer);
@@ -2540,7 +2589,6 @@ $('#run-view').addEventListener('click', async ev => {
     runFormTab = sft.dataset.sftab;
     document.querySelectorAll('#study-form [data-sfpanel]').forEach(x => { x.hidden = x.dataset.sfpanel !== runFormTab; });
     document.querySelectorAll('#study-form .stabs [data-sftab]').forEach(x => x.classList.toggle('on', x.dataset.sftab === runFormTab));
-    $('#study-form .sgrid').classList.toggle('noph', !PH_TABS.includes(runFormTab));
     if (runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
     $('#study-form .stabs').scrollIntoView({block: 'nearest'});
     return;

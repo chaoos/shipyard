@@ -225,8 +225,8 @@ examples:
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab.
 
-**Placeholders**, listed beside the form with the values of the previewed run (click one to insert
-it): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
+**Placeholders**, listed beside every tab with the tab that defines each and the values of the
+previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
 of yours has the name), `{srun}`, the run's `{study}`, `{target}`, `{repeat}`, `{point}`,
 `{run_dir}`, and the build's `{prefix}`, `{src}`, … and machine vars. `{NAME[0]}` is the first part of
 a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.

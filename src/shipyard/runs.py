@@ -429,7 +429,7 @@ rm -rf "$d"
     req = merged["requires_run_env"] + [v for v in s.data.get("run", {}).get("requires_run_env", [])
                                         if v not in merged["requires_run_env"]]
     groups = {"run": list(run_vals), "launch": ["srun", "nodes", "ntasks", "args"], "point": list(p["values"]),
-              "build": [k for k in r["values"] if k != "jobs"]}
+              "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args")]}
     return {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
             "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
             "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
