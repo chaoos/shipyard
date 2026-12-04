@@ -534,8 +534,11 @@ class Study:
 
   def recipe(self, p: dict) -> tuple[str | None, list]:
     """(hash, recipe) of a point's compile-time uses: what a build of it changes (none: (None, [])). The study's
-    patches first (every point: they were made on the source as it is)."""
-    rec = [{"as": "patch", "file": x["file"], "diff": x["diff"]} for x in self.patches]
+    patches first (every point: they were made on the source as it is; the point's values filled in)."""
+    rec = []
+    for x in self.patches:  # (a point's values in the lines they add: {NAME}, {NAME[i]}; a build per value)
+      diff, used = fill_patch(x["diff"], p, f"patch of {x['file']}")
+      rec.append({"as": "patch", "file": x["file"], "diff": diff} | ({"values": used} if used else {}))
     for u in self.uses:
       if u["as"] not in COMPILE_USES or u["as"] == "branch":
         continue
@@ -1674,6 +1677,41 @@ def source_path(path, where: str) -> str:
   if not p or p.startswith(("/", "~")) or ".." in Path(p).parts:
     raise ValueError(f"{where}: {path!r}: a file of the source, relative to its top (e.g. src/main.c)")
   return p
+
+
+PATCH_PH = re.compile(r"\{([A-Za-z_]\w*)(?:\[(\d+)\])?\}")  # ({NAME}, {NAME[i]} in a patch's added lines)
+
+
+def patch_lines(diff: str) -> list[str]:
+  """The lines a patch adds (without their +)."""
+  return [ln[1:] for ln in str(diff).split("\n") if ln.startswith("+") and not ln.startswith("+++ ")]
+
+
+def patch_names(diff: str) -> list[str]:
+  """The names in {NAME} and {NAME[i]} of the lines a patch adds (values of the study or not), in order."""
+  return list(dict.fromkeys(m[1] for ln in patch_lines(diff) for m in PATCH_PH.finditer(ln)))
+
+
+def fill_patch(diff: str, values: dict, where: str) -> tuple[str, dict]:
+  """(the patch, {placeholder: what it became}): {NAME} and {NAME[i]} of a point's values filled in, in the lines it
+  adds only (the others are the file as it is); other braces stay as they are."""
+  used = {}
+
+  def one(m):
+    name, idx = m[1], m[2]
+    if name not in values:
+      return m[0]
+    v = values[name]
+    if idx is None:
+      used[m[0]] = value_text(v)
+    else:
+      ps = parts_of(v)
+      if int(idx) >= len(ps):
+        raise ValueError(f"{where}: {m[0]}: {value_text(v)} has {len(ps)} part(s), counted from 0")
+      used[m[0]] = ps[int(idx)]
+    return used[m[0]]
+  out = [PATCH_PH.sub(one, ln) if ln.startswith("+") and not ln.startswith("+++ ") else ln for ln in str(diff).split("\n")]
+  return "\n".join(out), used
 
 
 def patch_file(path: str) -> str:

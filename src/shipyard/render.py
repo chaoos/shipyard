@@ -88,7 +88,7 @@ def recipe_text(rec: list) -> str:
     elif x["as"] == "template":
       out.append(f"{x['file']}: {x['marker']}={x['value']}")
     elif x["as"] == "patch":
-      out.append(f"patch of {x['file']}")
+      out.append(f"patch of {x['file']}" + (f" ({', '.join(f'{k}={v}' for k, v in x['values'].items())})" if x.get("values") else ""))
     elif x.get("file"):
       out.append(f"{x['file']} {x['args']}".strip())
     else:

@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import param_values, recipe_id, split_instance, value_text
 from .render import build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
 
@@ -387,7 +387,8 @@ class Runs:
             return None
         for x in edits:
           if x["as"] == "patch":
-            step = {"as": "patch", "file": x["file"], "label": f"patch of {x['file']}"}
+            step = {"as": "patch", "file": x["file"], "label": f"patch of {x['file']}" + (
+              f" with {', '.join(f'{k} → {v}' for k, v in x['values'].items())}" if x.get("values") else "")}
           elif x["as"] == "template":
             step = {"as": "template", "file": x["file"], "dest": template_dest(x["file"]),
                     "label": f"{x['marker']} in {x['file']} → {x['value']}", "before": read(x["file"])}
@@ -507,6 +508,7 @@ class Runs:
       names = [n for u in s.uses if u["as"] in ("cmake", "make", "template", "script", "branch")
                for n in (u.get("values") or [u["value"]])]
       names += [m for x in s.data.get("params", {}).values() for m in re.findall(r"\{(\w+)", str(x))]
+      names += [m for x in s.patches for m in patch_names(x["diff"])]  # (values in the patches: compile time)
       names += [k for k in s.declared if any(k in r["point"]["values"] for r in runs[:1])]
       names = list(dict.fromkeys(names))
       builds = {}

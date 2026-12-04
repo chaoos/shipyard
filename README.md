@@ -239,7 +239,12 @@ examples:
    `git diff`, listed with its diff to edit again or remove. Each build of the study applies them to
    the checkout (`git apply`) before anything else changes it (markers, scripts); one that no longer
    applies (the code changed) stops the build with a message. Kept in the study's `patches/`
-   (`[[patch]]` in study.toml); a build with edits is a build of its own.
+   (`[[patch]]` in study.toml); a build with edits is a build of its own. A value of the study in a
+   line the edit adds or changes, `{N}` or a part of one like `8x4x2`: `{size[1]}`, is filled in for
+   each point (the chips above the editor insert them): a build per value, so a value varies at
+   compile time without a use of its own (*What varies* lists it as used by the patch). Only those
+   lines are filled, and only the names of the study's values; other braces stay as they are. A
+   marker in a file of the code (`@NAME@`) is the other way, for text already in the code.
 5. **Build parameters** (if the code has compile-time parameters: Configuration → code → *Build
    parameters*, *Generated files*): a point's value of the same name, a placeholder (`{local_size}`),
    a value, or the default. Each set of values is a build of its own.

@@ -383,6 +383,7 @@ tr.sel td { background: color-mix(in srgb, var(--run) 10%, transparent); }
 .phflow > b { color: var(--muted); font-weight: 600; }
 .phchip { cursor: pointer; white-space: nowrap; }
 .phchip:hover { text-decoration: underline; }
+mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: inherit; border-radius: 2px; }
 .srcchk.refs .phchip { font-family: var(--mono, monospace); font-size: 12px; border: 1px solid var(--line); border-radius: 9px; padding: 0 6px; display: inline-block; margin: 2px 0; }
 .srcchk.refs .phchip.on { opacity: .5; }
 .phfrom { font-size: 10px; min-width: 15px; height: 15px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--line); color: var(--muted); cursor: pointer; flex: none; }
@@ -3090,7 +3091,8 @@ function studyEditorHtml(isNew) {
     if (!refs.length) return '<div class="srcchk meta">no branches found in the code\'s local clone</div>';
     return `<div class="srcchk refs"><span class="meta">${esc(f.code)}'s branches and tags (add one to ${esc(n)}):</span> ${refs.slice(0, 40).map(r => `<a class="phchip${have.has(r) ? ' on' : ''}" data-sref="${esc(r)}" data-sval="${esc(n)}" title="${have.has(r) ? 'already a value' : 'add it to the values of ' + esc(n)}">${esc(r)}</a>`).join(' ')}${refs.length > 40 ? ` <span class="meta">… (${refs.length - 40} more: type them)</span>` : ''}</div>`;
   };
-  const usedBy = n => (f.uses || []).filter(u => useNames(u).includes(n)).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]);
+  const usedBy = n => [...(f.uses || []).filter(u => useNames(u).includes(n)).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]),
+    ...(f.patches || []).filter(p => ptAdded(p.diff).some(l => new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(l))).map(p => `patch of ${p.file} (compile time)`)];
   const usesSummary = valueNames.filter(n => !n.endsWith('_grid') || usedBy(n).length).map(n => `<code>${esc(n)}</code>: ${usedBy(n).join(' + ') || '<span class="meta">a placeholder only</span>'}`).join(' · ');
   const EX_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression: the part in ( ) is the value'],
     csv: ['CSV column', 'time', 'the column: its name in the first line, or its number from 0 (comma, semicolon, tab or space separated)'],
@@ -3399,6 +3401,7 @@ function valuePlaces(f) {
       else if (useNames(u).includes(n)) places.push({tab: 'varies', label: `chosen in a ${(USE_KIND[u.as] || USE_KIND.flag)[2]}, but not in its ${u.as === 'script' && u.src === 'repo' ? 'arguments' : 'text'}`, line: useText(u), warn: true});
     }
     if (declared.includes(n)) places.push({tab: 'params', label: 'build parameter of the code (by its name)', line: ''});
+    for (const p of f.patches || []) for (const l of ptAdded(p.diff)) if (re.test(l)) places.push({tab: 'patch', label: `patch of ${p.file} (compile time)`, line: l.trim()});
     lines('script', 'job script', f.script);
     for (const x of f.files || []) if (x.fill !== false) lines('files', `input file ${x.name || '(no name)'}`, x.text);
     for (const o of f.outputs || []) if (re.test(o.path || '')) places.push({tab: 'outputs', label: `output file ${o.name || o.path}`, line: o.path});
@@ -3418,7 +3421,8 @@ function valuePlacesHtml(f) {
 function unusedValues(f) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const texts = [f.script, ...(f.files || []).filter(x => x.fill !== false).map(x => x.text), ...(f.uses || []).flatMap(u => [u.text, u.file]),
-    ...(f.outputs || []).map(o => o.path), ...Object.values(f.params || {}), (f.profile || {}).options, (f.profile || {}).setup].map(t => String(t || '')).join('\n');
+    ...(f.outputs || []).map(o => o.path), ...Object.values(f.params || {}), (f.profile || {}).options, (f.profile || {}).setup,
+    ...(f.patches || []).flatMap(p => ptAdded(p.diff))].map(t => String(t || '')).join('\n');
   const declared = Object.keys(((runMeta.codes || {})[f.code] || {}).params || {});
   const used = n => (f.uses || []).some(u => useRefs(u).includes(n)) || declared.includes(n)
     || new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(texts)
@@ -3434,7 +3438,8 @@ function partlyUsedValues(f) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const names = [...(sc.kind ? [over, over + '_grid', 'size', 'local_size'] : []), ...(f.axes || []).map(a => a.name.trim()).filter(Boolean)];
   const texts = [f.script, ...(f.files || []).filter(x => x.fill !== false).map(x => x.text), ...(f.uses || []).flatMap(u => [u.text, u.file]),
-    ...(f.outputs || []).map(o => o.path), ...Object.values(f.params || {}), (f.profile || {}).options, (f.profile || {}).setup].map(t => String(t || '')).join('\n');
+    ...(f.outputs || []).map(o => o.path), ...Object.values(f.params || {}), (f.profile || {}).options, (f.profile || {}).setup,
+    ...(f.patches || []).flatMap(p => ptAdded(p.diff))].map(t => String(t || '')).join('\n');
   const declared = Object.keys(((runMeta.codes || {})[f.code] || {}).params || {});
   const nparts = n => {  // (the most parts its values have: as typed, else the preview's runs)
     const ax = (f.axes || []).find(a => a.name.trim() === n);
@@ -3627,14 +3632,27 @@ function previewHtml() {
     ${runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
 }
 // --- tab Patch: the study's edits of the code's files (git diffs of the source at the commit its builds use) -----
+// A patch's added lines, and the placeholders in them: {NAME}, {NAME[i]} of the study's values are filled in for each
+// point (a build per value: compile time); other braces stay as they are.
+const ptAdded = d => String(d || '').split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++ ')).map(l => l.slice(1));
+const ptValueNames = f => valuePlaces(f).map(v => v.name);
+function ptPlaceholders(diff, names) {  // ({used: ['{size[1]}', …], other: ['{i}', …]})
+  const used = new Set(), other = new Set();
+  for (const l of ptAdded(diff)) for (const m of l.matchAll(/\{([A-Za-z_]\w*)(\[\d+\])?\}/g)) (names.includes(m[1]) ? used : other).add(m[0]);
+  return {used: [...used], other: [...other]};
+}
+const ptMark = (html, names) => names.length ? html.replace(new RegExp(`\\{(${names.map(n => n.replace(/\W/g, '')).join('|')})(\\[\\d+\\])?\\}`, 'g'), m => `<mark class="ptph">${m}</mark>`) : html;
 const ptCount = d => [(d.match(/^\+(?!\+\+ )/gm) || []).length, (d.match(/^-(?!-- )/gm) || []).length];
 function patchEditsHtml() {
   const ps = (runForm && runForm.patches) || [];
   if (!ps.length) return '<p class="meta">No edits: the code is built as it is.</p>';
-  return ps.map((p, i) => { const [a, r] = ptCount(p.diff);
+  const names = ptValueNames(runForm);
+  return ps.map((p, i) => { const [a, r] = ptCount(p.diff), ph = ptPlaceholders(p.diff, names);
+    const phs = (ph.used.length ? `<div class="meta">fills in ${ph.used.map(x => `<code>${esc(x)}</code>`).join(', ')} for each point: compile time, a build per value${ph.used.length > 1 ? ' (combination)' : ''}</div>` : '')
+      + (ph.other.length ? `<div class="meta">${ph.other.map(x => `<code>${esc(x)}</code>`).join(', ')}: no value of the study, left as ${ph.other.length > 1 ? 'they are' : 'it is'}</div>` : '');
     return `<div class="srcstep"><div class="row"><span class="num">${i + 1}</span><code>${esc(p.file)}</code><span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
       <span style="margin-left:auto"></span><button class="small" data-ptopen="${esc(p.file)}">Edit</button><button class="small" data-ptrm="${i}" title="Remove this edit: the file as it is in the code">Remove</button></div>
-      <pre class="log sdiff" style="max-height:40vh">${gitDiffHtml(p.diff.replace(/\n$/, ''))}</pre></div>`; }).join('');
+      ${phs}<pre class="log sdiff" style="max-height:40vh">${ptMark(gitDiffHtml(p.diff.replace(/\n$/, '')), names)}</pre></div>`; }).join('');
 }
 function ptListHtml() {
   const P = runPatch, q = P.find.trim().toLowerCase(), edited = new Set(((runForm && runForm.patches) || []).map(p => p.file));
@@ -3686,6 +3704,7 @@ function ptEditorHtml() {
   return `<div class="pteditor"><div class="row" style="margin:6px 0"><b><code>${esc(o.file)}</code></b><span class="meta">at ${esc(o.sha)}</span>
       <span style="margin-left:auto"></span><button class="primary${o.saving ? ' busy' : ''}" data-ptsave ${o.saving ? 'disabled' : ''}>Save edit</button><button data-ptclose>Close</button></div>
     ${o.error ? `<div class="banner warn">${esc(o.error)}</div>` : ''}
+    ${(names => names.length ? `<div class="row meta" style="margin:4px 0;gap:6px">a value in a line you add or change is filled in for each point (a build per value): ${names.map(n => `<a class="phchip" data-ptph="{${esc(n)}}" title="Insert {${esc(n)}} at the cursor (a part of 8x4x2: {${esc(n)}[0]}, {${esc(n)}[1]}, …)"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '')(ptValueNames(runForm || {}))}
     <textarea id="pt-text" class="mono" rows="28" spellcheck="false" wrap="off">${esc(o.text)}</textarea>
     <div class="meta" id="pt-msg">${esc(o.msg || '')}</div></div>`;
 }
@@ -3696,7 +3715,7 @@ function patchHtml() {
     : `<div class="row"><button data-ptbrowse class="${P.browse ? 'on' : ''}" title="The source as a tree of folders: choose a file in it">${P.browse ? 'Hide the tree' : 'Browse…'}</button>
         <input type="text" id="pt-find" value="${esc(P.find)}" placeholder="or find a file: part of its path (e.g. main.c)" spellcheck="false" class="mono" style="flex:1">
         <span class="meta">${esc(P.code)}:${esc(P.variant)} at ${esc(P.sha)} · ${P.files.length} files</span></div><div id="pt-tree">${ptTreeHtml()}</div><div id="pt-list">${ptListHtml()}</div>`;
-  return `<div class="subhead">Edits <span class="help">applied in this order, each the change of one file (git diff); a build of the code without them, or with others, is a build of its own</span></div>
+  return `<div class="subhead">Edits <span class="help">applied in this order, each the change of one file (git diff); a build of the code without them, or with others, is a build of its own. A value of the study in a line added or changed (<code>{N}</code>, <code>{size[1]}</code>) is filled in for each point: a build per value, as a value used at compile time</span></div>
     <div id="pt-edits">${patchEditsHtml()}</div>
     <div class="notform"><div class="subhead">Edit a file <span class="help">of the source the study builds: its first variant${(f.variants || []).length > 1 ? ' (the others get the same edits: they must apply there too)' : ''}, at the commit its builds use (pinned, or the variant's now)</span></div>
     ${finder}<div id="pt-editor">${ptEditorHtml()}</div></div>`;
@@ -3778,6 +3797,12 @@ $('#run-view').addEventListener('click', ev => {
     return ptChanged();
   }
   if (t.closest('[data-ptsave]')) return ptSave();
+  const ph = t.closest('[data-ptph]'), ta = $('#pt-text');
+  if (ph && ta) {  // (a value at the cursor)
+    const a = ta.selectionStart, b = ta.selectionEnd, s = ph.dataset.ptph;
+    ta.focus(); ta.setRangeText(s, a, b, 'end'); ta.dispatchEvent(new Event('input', {bubbles: true}));
+    return;
+  }
   if (t.closest('[data-ptclose]')) {
     if (ptDirty() && !confirm(`Discard what you changed in ${runPatch.open.file} (not saved as an edit)?`)) return;
     runPatch.open = null; const e = $('#pt-editor'); if (e) e.innerHTML = ''; const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml(); const tr = $('#pt-tree'); if (tr) tr.innerHTML = ptTreeHtml();
