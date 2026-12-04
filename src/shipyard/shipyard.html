@@ -351,7 +351,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .vrow input[type=text] { width: 100%; min-width: 0; }
 .vrow .vhint { grid-column: 2 / -1; margin: -2px 0 6px; font-size: 12.5px; color: var(--muted); }
 @media (max-width: 700px) { .vtab { grid-template-columns: minmax(0, 1fr); } .vrow .vhint { grid-column: 1; } .vrow.vhead { display: none; } }
-.srow.extract { display: grid; grid-template-columns: 120px 130px 120px minmax(0, 1fr) 120px 110px 72px 150px auto; gap: 8px; align-items: center; }
+.srow.extract { display: grid; grid-template-columns: 120px 130px 120px minmax(0, 1fr) 120px 110px 96px 150px auto; gap: 8px; align-items: center; }
 .runs td.nf { color: var(--err); text-align: center; }
 .srow.use .row { gap: 8px; }
 .srow.use select { width: auto; }
@@ -371,7 +371,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
-.srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) 90px auto; gap: 8px; align-items: center; }
+.srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) 110px auto; gap: 8px; align-items: center; }
 mark.pm { background: color-mix(in srgb, var(--run) 18%, transparent); color: inherit; border-radius: 2px; }
 mark.pm.grp { background: color-mix(in srgb, var(--run) 38%, transparent); }
 mark.pm.used { outline: 1px solid var(--run); }
@@ -1289,7 +1289,7 @@ let combo = null;  // {id, hi}: the open list
 function comboHtml(id, val, opts, ph, multi = false, o = {}) {
   comboOpts[id] = {opts, multi, pick: o.pick};
   return `<span class="combo${o.full ? ' full' : ''}"><input type="text" id="${id}" ${o.attrs || ''} class="${o.cls || 'mono'}" value="${esc(val)}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false"${o.title ? ` title="${esc(o.title)}"` : ''}${o.width ? ` style="width:${o.width}"` : ''}>`
-    + `<button class="combo-btn" data-combo-btn="${id}" tabindex="-1" title="${opts.length} suggestions" ${opts.length ? '' : 'disabled'}>▾</button>`
+    + (n => `<button class="combo-btn" data-combo-btn="${id}" tabindex="-1" title="${n} suggestions" ${n ? '' : 'disabled'}>▾</button>`)(typeof opts === 'function' ? 1 : opts.length)
     + `<div class="combo-pop" data-combo-pop="${id}" hidden></div></span>`;
 }
 function comboWord(id) {  // the text the list filters by
@@ -1297,10 +1297,11 @@ function comboWord(id) {  // the text the list filters by
   if (!inp || !o) return '';
   return o.multi ? inp.value.slice(0, inp.selectionStart ?? inp.value.length).split(/\s+/).pop() : inp.value.trim();
 }
+const comboList = id => { const o = comboOpts[id]; return !o ? [] : typeof o.opts === 'function' ? o.opts() : o.opts; };  // (opts: a list, or a function giving it now)
 function comboMatches(id) {
   const o = comboOpts[id], q = combo && combo.id === id && combo.all ? '' : comboWord(id).toLowerCase();
   if (!o) return [];
-  const hits = o.opts.filter(([x]) => !q || x.toLowerCase().includes(q));
+  const hits = comboList(id).filter(([x]) => !q || x.toLowerCase().includes(q));
   if (q) hits.sort((a, b) => (a[0].toLowerCase().startsWith(q) ? 0 : 1) - (b[0].toLowerCase().startsWith(q) ? 0 : 1));
   return hits;
 }
@@ -1325,7 +1326,7 @@ function comboRender() {
 }
 // all: the whole list (opened with ▾ or ↓), the current value marked; typing filters again
 function comboOpen(id, hi = -1, all = false) {
-  if (all) { const w = comboWord(id), i = comboOpts[id] ? comboOpts[id].opts.findIndex(([x]) => x === w) : -1; if (i >= 0 && i < COMBO_MAX) hi = i; }
+  if (all) { const w = comboWord(id), i = comboList(id).findIndex(([x]) => x === w); if (i >= 0 && i < COMBO_MAX) hi = i; }
   combo = {id, hi, all}; comboRender();
 }
 function comboClose() {
@@ -2405,13 +2406,13 @@ function postHtml() {
       <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">
       ${how === 'regex' ? `<select data-r="group" title="which part of the match is the value: one of the pattern's ( ) (the first, if you choose none), or the whole match">${ppGroupOpts(detail, e.group)}</select>` : '<span></span>'}
       <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([k, l]) => opt(k, e.type || 'float', l)).join('')}</select>
-      <input type="text" data-r="unit" value="${esc(e.unit || '')}" placeholder="unit" spellcheck="false" class="mono" title="its unit (e.g. s, GB/s, GFlop/s): shown in the tables and the plots' axis labels (bw [GB/s])">
+      ${comboHtml('pp-unit-' + i, e.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "its unit (e.g. s, GB/s, GFlop/s): shown in the tables and the plots' axis labels (bw [GB/s]); pick one or type any"})}
       ${matchHtml(e.match, e.nth, 'which one, if it is found several times (lines, rows, files)')}
       <button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>`;
   };
   const dvRow = (x, i) => `<div class="srow derive" data-pprow="derive"><input type="text" data-r="name" value="${esc(x.name)}" placeholder="gflops" spellcheck="false" class="mono" title="its name: a column of results.csv">
     <span class="meta">=</span><input type="text" data-r="expr" value="${esc(x.expr)}" placeholder="flops / elapsed / 1e9" spellcheck="false" class="mono" title="numbers, names, + - * / // % **, ( ), x[0] and abs, min, max, round, sqrt, log, log2, log10, exp, int, float, len, sum, mean">
-    <input type="text" data-r="unit" value="${esc(x.unit || '')}" placeholder="unit" spellcheck="false" class="mono" title="its unit (e.g. GFlop/s): shown in the tables and the plots' axis labels">
+    ${comboHtml('pp-dunit-' + i, x.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "its unit (e.g. GFlop/s): shown in the tables and the plots' axis labels; pick one or type any"})}
     <button class="small" data-pprm="derive" data-i="${i}">Remove</button></div>`;
   return `<div id="pp-editor">
     <div class="row" style="margin:8px 0"><button class="primary${runPost.saving ? ' busy' : ''}" data-ppsave ${dirty && !runPost.saving ? '' : 'disabled'}>Save</button>
@@ -2760,6 +2761,13 @@ function unitOf(k) {
   return u[k] || {elapsed_s: 's', elapsed: 's'}[k] || '';
 }
 const withUnit = (n, u) => u ? `${n} [${u}]` : n;
+// the units a unit field offers: those of the study's other values first, then common ones
+const UNITS = [['time', ['s', 'ms', 'µs', 'ns', 'min', 'h']], ['rate', ['GB/s', 'MB/s', 'GiB/s', 'TB/s', 'GFlop/s', 'TFlop/s', 'Flop/s', 'it/s', 'sites/s']],
+               ['size', ['B', 'kB', 'MB', 'GB', 'GiB', 'TB']], ['other', ['%', 'W', 'J', 'Hz', 'GHz', 'iterations']]];
+function unitOpts(f) {
+  const used = [...new Set([...(f.extract || []), ...(f.derive || [])].map(x => x.unit).filter(Boolean))];
+  return [...used.map(u => [u, 'in this study']), ...UNITS.flatMap(([g, us]) => us.filter(u => !used.includes(u)).map(u => [u, g]))];
+}
 function plotYUnits(p) {  // (a plot's y label with units: one shared unit at the end, else each its own)
   const ys = p.y || [], us = ys.map(unitOf), one = us.every(u => u === us[0]);
   if ((p.as || 'value') === 'per_x') { const xu = unitOf(p.x); return withUnit(`${ys.join(', ')} / ${p.x}`, one && us[0] ? (xu ? `${us[0]}/${xu}` : us[0]) : ''); }
