@@ -220,7 +220,10 @@ examples:
 3. **Build parameters** (if the code has compile-time parameters: Configuration → code → *Build
    parameters*, *Generated files*): a point's value of the same name, a placeholder (`{local_size}`),
    a value, or the default. Each set of values is a build of its own.
-4. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
+4. **Input files:** input files the program reads, written into the run's directory, with
+   the placeholders filled in (or exactly as written). The Summary warns of an input file nothing names (the job
+   script, a use's text, another input file).
+5. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
    partition) and the commands, e.g. `{srun} {prefix}/bin/app input.txt`. It runs in the run's own
    directory, after the build's environment and the run settings of machine and code (Configuration
    → *Running studies*, whose sbatch options come first: the script's win). Shipyard sets `--array`,
@@ -232,8 +235,6 @@ examples:
    which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
    *Check on the machines* looks for it in a run's environment on each machine (login node). The
    reports (`*.nsys-rep`, `*.ncu-rep`) are copied back with the outputs.
-5. **Input files:** input files the program reads, written into the run's directory, with
-   the placeholders filled in (or exactly as written).
 6. **Preview and test:** any run's job script and files with the values filled in, the job array
    shipyard submits, the node-hours, and *Test with Slurm*: `sbatch --test-only` on the machine
    (whether Slurm accepts it and when it would start; nothing runs). *Changes to the source* (a
