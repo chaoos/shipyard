@@ -307,13 +307,32 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .instlist { font-size: 12.5px; margin-top: 6px; }
 .srow { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 6px 0; }
 .srow.axes { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
-.srow.extract { display: grid; grid-template-columns: 130px minmax(0, 1fr) 110px 80px 110px auto; gap: 8px; align-items: center; }
+.srow.extract { display: grid; grid-template-columns: 120px 130px 120px minmax(0, 1fr) 110px 100px auto; gap: 8px; align-items: center; }
+.srow.use .row { gap: 8px; }
+.srow.use select { width: auto; }
+.srow.use .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
+.pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
 .srow textarea { margin-top: 6px; }
 .checkrow { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 4px; }
 .checkrow label { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; }
 .checkrow label span { overflow-wrap: anywhere; }
 .sgrid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; align-items: start; }
+.sgrid.noph { grid-template-columns: minmax(0, 1fr); }
+.sgrid.noph > .sph { display: none; }
+.stabs { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.stabs a { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.stabs .num { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--line); font-size: 11px; font-weight: 600; }
+.stabs a.on .num { background: var(--accent); color: var(--accent-fg); }
+.stabs .dot { color: var(--warn); font-weight: 700; }
+[data-sfpanel] > .step { border-top: none; margin-top: 4px; padding-top: 4px; }
+.kv { width: auto; margin: 4px 0 8px; }
+.kv th { text-align: left; vertical-align: top; padding-right: 14px; white-space: nowrap; }
+.kv th a { cursor: pointer; }
+.kv td code { white-space: pre-wrap; }
+.sdiff { max-height: 40vh; margin: 4px 0; }
+.da { color: var(--ok); } .dr { color: var(--err); } .dc { color: var(--warn); } .dl { color: var(--muted); }
 @media (max-width: 1100px) { .sgrid { grid-template-columns: minmax(0, 1fr); } }
 .step { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
 .step h4 { margin: 0 0 4px; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -1841,7 +1860,7 @@ async function loadRun(now) {
 async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
   runPrev = null; runPrevPick = null; runTest = null;
-  try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; }
+  try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
 async function loadRunLog() {
@@ -1901,16 +1920,18 @@ function renderRunInner(v) {
 // --- the form of a study: everything it is (the page writes its study.toml, job script, files and hooks) ---------
 let runPrev = null, runPrevPick = null, runPrevTab = 'script', runPrevBusy = false, runPrevTimer = null, runTest = null, runTestBusy = false;
 let runLastField = null;  // (where a click on a placeholder writes it)
+let runFormTab = 'where', runFormOrig = null;
+let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', launcher: '', collect: '', results: '', array_limit: '',
-    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], params: {}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
+    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], params: {}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
 };
 function startNewStudy() {
   runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
-  runPrev = null; runPrevPick = null; runTest = null;
+  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null;
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 function scriptTemplate(f) {
@@ -1924,7 +1945,8 @@ function scriptTemplate(f) {
   L.push('#SBATCH --time=00:30:00', '');
   if (over === 'threads') L.push('export OMP_NUM_THREADS={threads}');
   else if (over && !['nodes', 'ntasks', 'gpus'].includes(over)) L.push(`# {${over}}: how many ${over} this run has`);
-  L.push("# runs in the run's own directory: its files are there", '{srun} {prefix}/bin/PROGRAM' + ((f.files || []).length ? ' ' + f.files[0].name : ''));
+  const flags = (f.uses || []).some(u => u.value && u.as === 'flag');
+  L.push("# runs in the run's own directory: its files are there", '{srun} {prefix}/bin/PROGRAM' + (flags ? ' {args}' : '') + ((f.files || []).length ? ' ' + f.files[0].name : ''));
   return L.join('\n') + '\n';
 }
 function exampleFile(f) {
@@ -1935,6 +1957,7 @@ function exampleFile(f) {
   return {name: 'input.txt', text: lines.join('\n') + '\n', fill: true, source: ''};
 }
 const PH_HELP = {srun: 'the launch command of the machine and code (Configuration → Running studies); empty without Slurm',
+  args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
   nodes: 'nodes of the run (its #SBATCH lines, unless a value of yours is called nodes)', ntasks: 'tasks of the run (its #SBATCH lines: --ntasks, or nodes × --ntasks-per-node)',
   size: 'the whole problem', local_size: 'the problem per one of the scaled resource',
   study: 'the name of the study', study_dir: "the study's directory on the machine", target: 'the machine (and environment)',
@@ -1942,6 +1965,19 @@ const PH_HELP = {srun: 'the launch command of the machine and code (Configuratio
   instance: 'the build it runs', prefix: 'where the build is installed ({prefix}/bin/…)', src: "the build's source", build: "the build's build directory",
   root: "shipyard's directory on the machine", code: 'the code', machine: 'the machine', env: 'the environment', variant: 'the variant'};
 const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build and machine']];
+// how a value gets into the runs ([[use]]): [kind, when, label, default text ({name}: the value's name), help]
+const USE_KINDS = [
+  ['flag', 'run', 'command-line flag', '--{name} {}', 'the argument(s), <code>{}</code> the value: all flags go to <code>{args}</code> of the job script, e.g. <code>{srun} {prefix}/bin/app {args}</code>'],
+  ['file', 'run', 'line in an input file', '{name} = {}', 'the line, <code>{}</code> the value: it replaces the lines of the run\'s file that begin the same way (<code>steps =</code> …), else it is added at the end (a file of step Files, or a new one)'],
+  ['env', 'run', 'environment variable', '{name}', 'its name: set to the value (exported) before the job script runs'],
+  ['cmake', 'build', 'CMake flag', '-D{name}={}', 'added to the cmake call of the code\'s configure command (or where it has <code>{study_cmake_args}</code>); <code>{}</code> the value, <code>{NAME[0]}</code> the first part of 8x8x4'],
+  ['make', 'build', 'make variable', '{name}={}', 'given to make as on its command line (by MAKEFLAGS, or where the build command has <code>{study_make_args}</code>)'],
+  ['template', 'build', 'marker in a file of the code', '@{name}@', 'the marker, replaced by the value in that file of the source (path in the repository); <code>config.h.in</code> is written to <code>config.h</code>, other files are changed in place'],
+  ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>)'],
+];
+const USE_KIND = Object.fromEntries(USE_KINDS.map(k => [k[0], k]));
+const useDefault = (u) => (USE_KIND[u.as] || USE_KIND.flag)[3].replaceAll('{name}', u.value || 'NAME');
+const useText = u => { const k = USE_KIND[u.as] || USE_KIND.flag; return `${u.value} → ${k[2]}${u.as === 'script' ? ` (${u.lang || 'shell'})` : `: ${(u.text || '').trim() || useDefault(u)}`}${u.file ? ` in ${u.file}` : ''}`; };
 function sfld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
   const input = o.html !== undefined ? o.html : o.area ? `<textarea data-s="${key}" class="${o.mono ? 'mono' : ''}" rows="${o.rows || Math.min(16, String(value || '').split('\n').length + 1)}" spellcheck="false"${ph}>${esc(value)}</textarea>`
@@ -1975,7 +2011,11 @@ function readStudyForm() {
   const val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? (e.type === 'checkbox' ? e.checked : e.value) : ''; };
   f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip')}));
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || ''}));
-  f.extract = rows('extract').map(r => ({name: val(r, 'name'), regex: val(r, 'regex'), file: val(r, 'file'), type: val(r, 'type'), match: val(r, 'match')}));
+  f.uses = rows('uses').map(r => ({value: val(r, 'value'), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell'}));
+  f.extract = rows('extract').map(r => {
+    const how = val(r, 'how') || 'regex', d = val(r, 'detail');
+    return {name: val(r, 'name'), file: val(r, 'file'), how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d : '', key: how === 'json' ? d : '', type: val(r, 'type'), match: val(r, 'match')};
+  });
   const loc = $('#sf-location'); if (loc) runLoc = loc.value;
   return f;
 }
@@ -2013,12 +2053,39 @@ function studyEditorHtml(isNew) {
     <label class="meta" title="replace {NAME} by the run's values; off: written exactly as it is"><input type="checkbox" data-r="fill" ${x.fill !== false ? 'checked' : ''}> fill in placeholders</label>
     <span style="margin-left:auto"><button class="small" data-srm="files" data-i="${i}">Remove</button></span></div>
     <textarea data-r="text" class="mono" rows="${Math.min(20, (x.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="size = {size}\nsolver = {SOLVER}">${esc(x.text || '')}</textarea></div>`;
-  const exRow = (e, i) => `<div class="srow extract" data-srow="extract"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its column in the results">
-    <input type="text" data-r="regex" value="${esc(e.regex)}" placeholder="Elapsed: ([0-9.]+) s" spellcheck="false" class="mono" title="a regular expression; the part in ( ) is the value">
-    <input type="text" data-r="file" value="${esc(e.file)}" placeholder="stdout" spellcheck="false" class="mono" title="the file of the run it is in (default: stdout, what the job script prints)">
+  const valueNames = [...(sc.kind ? [over, over + '_grid', 'size', 'local_size'] : []), ...(f.axes || []).map(a => a.name.trim()).filter(Boolean)];
+  const useRow = (u, i) => {
+    const k = USE_KIND[u.as] || USE_KIND.flag, opts = valueNames.includes(u.value) || !u.value ? valueNames : [u.value, ...valueNames];
+    const grp = (when, label) => `<optgroup label="${label}">${USE_KINDS.filter(x => x[1] === when).map(x => `<option value="${x[0]}" ${x[0] === k[0] ? 'selected' : ''}>${x[2]}</option>`).join('')}</optgroup>`;
+    return `<div class="srow use" data-srow="uses"><div class="row">
+      <select data-r="value" title="the value">${opts.map(n => `<option value="${esc(n)}" ${n === u.value ? 'selected' : ''}>${esc(n)}${valueNames.includes(n) ? '' : ' (no such value)'}</option>`).join('') || '<option value="">(add a value first)</option>'}</select>
+      <span class="meta">used as</span>
+      <select data-r="as" title="how it gets into the runs">${grp('run', 'at run time: the same build for every value')}${grp('build', 'at compile time: a build per value')}</select>
+      ${k[0] === 'file' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="input.txt" spellcheck="false" class="mono" list="sf-runfiles" style="width:150px" title="the run's file">` : ''}
+      ${k[0] === 'template' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="include/config.h.in" spellcheck="false" class="mono" style="width:200px" title="the file, a path in the code's repository">` : ''}
+      ${k[0] === 'script' ? `<select data-r="lang">${[['shell', 'shell (bash)'], ['python', 'Python']].map(([x, l]) => `<option value="${x}" ${x === (u.lang || 'shell') ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+        : `<input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="${esc(useDefault(u))}" spellcheck="false" class="mono" style="flex:1;min-width:140px" title="empty: ${esc(useDefault(u))}">`}
+      <span class="pill ${k[1] === 'build' ? 'build' : ''}">${k[1] === 'build' ? 'a build per value' : 'run time'}</span>
+      <button class="small" data-srm="uses" data-i="${i}">Remove</button></div>
+      ${k[0] === 'script' ? `<textarea data-r="text" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
+      <div class="hint">${k[4]}</div></div>`;
+  };
+  const usedBy = n => (f.uses || []).filter(u => u.value === n).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]);
+  const usesSummary = valueNames.filter(n => !n.endsWith('_grid')).map(n => `<code>${esc(n)}</code>: ${usedBy(n).join(' + ') || '<span class="meta">a placeholder only</span>'}`).join(' · ');
+  const EX_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression: the part in ( ) is the value'],
+    csv: ['CSV column', 'time', 'the column: its name in the first line, or its number from 0 (comma, semicolon, tab or space separated)'],
+    json: ['JSON key', 'timings.solve', 'the key, with dots for keys inside (a list item by its number: steps.0)']};
+  const exRow = (e, i) => {
+    const how = EX_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
+    return `<div class="srow extract" data-srow="extract"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of the results table">
+    <input type="text" data-r="file" value="${esc(e.file)}" placeholder="stdout" spellcheck="false" class="mono" list="sf-outfiles" title="the file of the run it is in: stdout (what it prints, the default), stderr, or a file it writes (a pattern: out/*.json)">
+    <select data-r="how" title="how to read it">${Object.entries(EX_HOW).map(([x, [l]]) => `<option value="${x}" ${x === how ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(EX_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(EX_HOW[how][2])}">
     <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([x, l]) => `<option value="${x}" ${x === (e.type || 'float') ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <select data-r="match" title="which one, if it is found several times">${[['last', 'last'], ['first', 'first'], ['all', 'all (a list)']].map(([x, l]) => `<option value="${x}" ${x === (e.match || 'last') ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <select data-r="match" title="which one, if it is found several times (several lines, rows or files)">${[['last', 'last'], ['first', 'first'], ['all', 'all (a list)']].map(([x, l]) => `<option value="${x}" ${x === (e.match || 'last') ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <button class="small" data-srm="extract" data-i="${i}">Remove</button></div>`;
+  };
+  const doneRuns = !isNew && runData && runData.runs ? runData.runs.filter(r => r.run && r.run.state === 'completed') : [];
   const save = `<button class="primary" data-ssave>${isNew ? 'Create' : 'Save'}</button>`;
   const radio = (v, label, help) => `<label class="choice${(sc.kind || '') === v ? ' on' : ''}"><input type="radio" name="sf-kind" data-s="scaling.kind" value="${v}" ${(sc.kind || '') === v ? 'checked' : ''}><b>${label}</b><span>${help}</span></label>`;
   const scaling = `<div class="choices">${radio('', 'No scaling', 'only the values below')}${radio('strong', 'Strong scaling', 'the same problem on more and more resources: the time should drop')}${radio('weak', 'Weak scaling', 'the problem grows with the resources: the time should stay the same')}</div>
@@ -2028,13 +2095,8 @@ function studyEditorHtml(isNew) {
       ${sc.kind === 'strong' ? sfld('problem size', 'scaling.size', sc.size || '', {mono: true, ph: '1000000  or  256x256x256', hint: `the whole problem, the same in every run (several: a curve each): <code>{size}</code>. Shipyard works out the part of each one of ${esc(over)}: <code>{local_size}</code> = size / ${esc(over)} (per direction for grids; it must divide)`})
         : sfld(`size per one of ${esc(over)}`, 'scaling.size', sc.size || '', {mono: true, ph: '100000  or  64x64x64', hint: `what each one of ${esc(over)} has, the same in every run (several: a curve each): <code>{local_size}</code>. Shipyard works out the whole problem: <code>{size}</code> = local size × ${esc(over)} (per direction for grids)`})}
     </div><datalist id="sf-overs"><option value="nodes"><option value="ntasks"><option value="gpus"><option value="threads"></datalist>` : ''}`;
-  return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
-    <div class="row"><h3>${isNew ? 'New study' : 'Settings'}</h3>${runFormDirty ? '<span class="meta">changed</span>' : ''}
-      <span style="margin-left:auto" class="row">${!isNew ? `<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>` : ''}
-        ${runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
-    ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
-    <div class="sgrid"><div class="smain">
-    ${step(1, 'What runs where', 'A study runs a program that shipyard builds, on the machines you choose, once for every combination of the values in step 2.', `<div class="fields">
+  const sections = [
+    ['where', 'Where', 'What runs where', 'A study runs a program that shipyard builds, on the machines you choose, once for every combination of the values in <i>What varies</i>.', `<div class="fields">
       ${isNew ? sfld('in', '', '', {html: `<select id="sf-location">${L.map(l => `<option value="${esc(l.pattern)}" ${l.pattern === runLoc ? 'selected' : ''}>${esc(l.dir)}/</option>`).join('')}</select>`, hint: 'where shipyard keeps it (its own directory, named after it): results and copied-back outputs go there too'}) : ''}
       ${sfld('name', 'name', f.name, {mono: true, ph: 'solver-scaling', hint: 'letters, digits, _ - .' + (runFormInfo.has_runs ? ' (it has runs: it keeps its name)' : '')})}
       ${sfld('description', 'description', f.description, {ph: 'How the solver scales on 1 to 16 nodes'})}
@@ -2042,43 +2104,222 @@ function studyEditorHtml(isNew) {
       ${sfld('variants', '', '', {html: checks('variants', vs.map(v => [v, esc(v), chosen.includes(v)])) || '<span class="meta">none</span>', hint: 'which builds of it (several: each is compared)'})}
       ${sfld('machines', '', '', {html: checks('targets', tItems) || '<span class="cellerr">built nowhere: choose a variant</span>', hint: 'where it runs (where the chosen variants are built)'})}
       ${sfld('commit', '', '', {html: sselect('commit', f.commit, [['pin', 'the commit when first submitted (later changes of the code do not change the study)'], ['follow', 'whatever the code is when a run is submitted']])})}
-    </div>`)}
-    ${step(2, 'What varies between runs', 'Each run is one <i>point</i>: one value of everything that varies. Choose a scaling study and/or add values of your own; every combination is run. Each name becomes a placeholder, <code>{NAME}</code>, for the job script and the files.', `
+    </div>
+    <details style="margin-top:14px"${f.hooks || f.array_limit || f.launcher ? ' open' : ''}><summary class="meta">Advanced: how the runs are launched, hooks</summary><div class="fields">
+      ${sfld('launcher', '', '', {html: sselect('launcher', f.launcher, [['', 'as configured for the machine (default: Slurm)'], ['slurm', 'Slurm job arrays'], ['shell', 'one run after another, without Slurm']])})}
+      ${sfld('array limit', 'array_limit', f.array_limit, {mono: true, ph: 'none', hint: 'at most this many runs of a job array at the same time'})}
+      ${sfld('hooks (Python)', 'hooks', f.hooks, {area: true, mono: true, rows: 8, ph: 'def check(p):\n    if p["nodes"] > 8 and p["size"] < 1000: return "too small for 8 nodes"', hint: 'optional: point(p) → p (changed values), None, or False (skip the point); check(p) → a problem (text) or None; extract(run_dir, p) → {name: value}'})}
+    </div></details>`],
+    ['varies', 'What varies', 'What varies between runs', 'Each run is one <i>point</i>: one value of everything that varies. Choose a scaling study and/or add values of your own; every combination is run. Each name becomes a placeholder, <code>{NAME}</code>, for the job script and the files.', `
       ${scaling}
       <div class="subhead">Other values <span class="help">anything else to compare: e.g. <code>SOLVER</code> = <code>cg, gmres</code>, <code>BLOCK</code> = <code>8, 16, 32</code>, an input deck. Paired values go through their values together instead of every combination</span><button class="small" data-sadd="axes">+ Value</button></div>
       ${(f.axes || []).map(axisRow).join('')}
+      <div class="subhead">How each value gets into the runs <span class="help">a value can be used several ways (e.g. a CMake flag and a flag of the program). Values used at compile time make a build for each of their values; the rest share one build. A value used no way is a placeholder: <code>{NAME}</code> wherever you write it (job script, files, build parameters)</span><button class="small" data-sadd="uses" ${valueNames.length ? '' : 'disabled title="add a value first"'}>+ Use</button></div>
+      ${(f.uses || []).map(useRow).join('')}
+      ${valueNames.length ? `<div class="meta" style="margin:4px 0">${usesSummary}</div>` : ''}
+      <datalist id="sf-runfiles">${(f.files || []).filter(x => x.name).map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
       <div class="fields">${sfld('repeats', 'repeats', f.repeats, {mono: true, ph: '1', hint: 'runs of each point (for the noise); <code>{repeat}</code> is 1, 2, …'})}</div>
       <div class="meta" id="sf-count" style="margin:8px 0 4px">${pointCount(f)}</div>
-      <div id="sf-points">${pointsHtml()}</div>`)}
-    ${params.length ? step(3, 'Build parameters', `${esc(f.code)} is compiled with parameters: a run needs a build with its values (shipyard makes one per combination). Empty: a value of the point with the same name, else the default. A placeholder takes a value of the point, e.g. <code>{local_size}</code>.`,
+      <div id="sf-points">${pointsHtml()}</div>`],
+    ...(params.length ? [['params', 'Build parameters', 'Build parameters', `${esc(f.code)} is compiled with parameters: a run needs a build with its values (shipyard makes one per combination). Empty: a value of the point with the same name, else the default. A placeholder takes a value of the point, e.g. <code>{local_size}</code>.`,
       `<div class="fields">${params.map(([k, d]) => sfld(esc(k), 'params.' + k, (f.params || {})[k] || '', {mono: true,
-        ph: names.has(k) ? `the point's ${k}` : `${valText(d)} (default)`, hint: names.has(k) ? `empty: the point's value of ${esc(k)}` : ''})).join('')}</div>`) : ''}
-    ${step(params.length ? 4 : 3, 'Job script', `The script of one run: shipyard fills in the placeholders, writes it into the run's own directory and runs it there, as one task of a Slurm job array.
+        ph: names.has(k) ? `the point's ${k}` : `${valText(d)} (default)`, hint: names.has(k) ? `empty: the point's value of ${esc(k)}` : ''})).join('')}</div>`]] : []),
+    ['script', 'Job script', 'Job script', `The script of one run: shipyard fills in the placeholders, writes it into the run's own directory and runs it there, as one task of a Slurm job array.
       <ul><li><code>#SBATCH</code> lines: what the run needs, e.g. <code>--nodes</code>, <code>--ntasks-per-node</code>, <code>--time</code>, <code>--partition</code>. The machine's options (Configuration → Running studies) come first and yours win. Shipyard sets <code>--array</code>, <code>--job-name</code> and <code>--output</code> itself.</li>
       <li>Before it runs, the build's environment is loaded (its modules, paths) and the run settings of the machine and code.</li>
       <li><code>{srun}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm), <code>{prefix}</code> where the build is installed.</li>
       <li>What it prints goes to <code>stdout</code> and <code>stderr</code> of the run; its exit code says whether the run worked (0).</li></ul>`,
       `<textarea data-s="script" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>`,
-      `<button class="small" data-sexample="script" title="Replace it with an example that fits the scaling">Example</button>`)}
-    ${step(params.length ? 5 : 4, 'Files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
+      `<button class="small" data-sexample="script" title="Replace it with an example that fits the scaling">Example</button>`],
+    ['files', 'Files', 'Files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
       (f.files || []).map(fileRow).join('') || '<p class="meta">None.</p>',
-      `<button class="small" data-sadd="files">+ File</button><button class="small" data-sexample="file" title="A file with a line for each value">+ Example</button>`)}
-    ${step(params.length ? 6 : 5, 'Preview and test', 'One run as it will be: its job script and files with the values filled in, and the job array shipyard submits. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
-      `<div id="sf-preview">${previewHtml()}</div>`)}
-    ${step(params.length ? 7 : 6, 'Results', `Values taken from each run's output into the results table (one row per run, with its values, build, nodes and time). Example: the program prints <code>Elapsed: 12.3 s</code> → name <code>time</code>, pattern <code>Elapsed: ([0-9.]+) s</code>: the part in ( ) is the value.`,
-      `${(f.extract || []).length ? `<div class="srow extract head meta"><span>name</span><span>pattern (the part in ( ) is the value)</span><span>in the file</span><span>type</span><span>if several</span><span></span></div>` : ''}
-      ${(f.extract || []).map(exRow).join('') || '<p class="meta">None yet.</p>'}
+      `<button class="small" data-sadd="files">+ File</button><button class="small" data-sexample="file" title="A file with a line for each value">+ Example</button>`],
+    ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script and files with the values filled in, and the job array shipyard submits. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
+      `<div id="sf-preview">${previewHtml()}</div>`],
+    ['results', 'Data', 'Data from each run', `The runs produce data: tell shipyard where it is and how to read it. Each value you name here becomes a column of the results table, one row per run (with the run's values, its build, nodes and time).
+      <ul><li><b>where:</b> <code>stdout</code> (what the run prints, the default), <code>stderr</code>, or a file the run writes in its directory (a pattern: <code>out/*.json</code>)</li>
+      <li><b>how:</b> a <i>text pattern</i> (it prints <code>Elapsed: 12.3 s</code> → <code>Elapsed: ([0-9.]+) s</code>: the part in ( ) is the value), a <i>CSV column</i> (<code>time</code>, or its number), a <i>JSON key</i> (<code>timings.solve</code>)</li>
+      <li>found several times (lines, rows, files): the last, the first, or all of them as a list</li></ul>
+      Files to keep as they are: <i>copy back</i> (below). Then <b>Try it</b> on what a run printed.`,
+      `${(f.extract || []).length ? `<div class="srow extract head meta"><span>name</span><span>in the file</span><span>how</span><span>pattern, column or key</span><span>type</span><span>if several</span><span></span></div>` : ''}
+      ${(f.extract || []).map(exRow).join('') || '<p class="meta">None yet: <b>+ Value</b>.</p>'}
+      <datalist id="sf-outfiles"><option value="stdout"><option value="stderr">${(f.collect || '').split('\n').map(x => x.trim()).filter(Boolean).map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+      <div class="subhead">Try it <span class="help">on a finished run's files, or on output you paste: shows what each value would be (without hooks)</span></div>
+      <div class="notform">
+        <div class="row"><select id="sf-trysrc" style="max-width:100%"><option value="">pasted output</option>${doneRuns.map(r => `<option value="${r.run.id}" ${String(runTry.src) === String(r.run.id) ? 'selected' : ''}>run ${r.run.id}: ${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · r' + r.rep : ''}</option>`).join('')}</select>
+          ${runTry.src ? '' : `<span class="meta">as the file</span><input type="text" id="sf-tryfile" value="${esc(runTry.file)}" placeholder="stdout" spellcheck="false" class="mono" style="width:160px">`}
+          <button data-stry class="${runTry.busy ? 'busy' : ''}" ${runTry.busy ? 'disabled' : ''}>Try it</button></div>
+        ${runTry.src ? '' : `<textarea id="sf-trytext" class="mono" rows="5" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runTry.text)}</textarea>`}
+        <div id="sf-tryout">${tryHtml()}</div></div>
       <div class="fields">
         ${sfld('copy back', 'collect', f.collect, {area: true, rows: 2, mono: true, ph: '*.log\nprofile/*.json', hint: "files of each run copied into the study's directory (stdout and stderr always are), one pattern per line"})}
         ${sfld('results file', 'results', f.results, {mono: true, ph: 'results.csv', hint: "the table, in the study's directory"})}
-      </div>`, `<button class="small" data-sadd="extract">+ Value</button>`)}
-    <details style="margin-top:14px"${f.hooks || f.array_limit || f.launcher ? ' open' : ''}><summary class="meta">Advanced</summary><div class="fields">
-      ${sfld('launcher', '', '', {html: sselect('launcher', f.launcher, [['', 'as configured for the machine (default: Slurm)'], ['slurm', 'Slurm job arrays'], ['shell', 'one run after another, without Slurm']])})}
-      ${sfld('array limit', 'array_limit', f.array_limit, {mono: true, ph: 'none', hint: 'at most this many runs of a job array at the same time'})}
-      ${sfld('hooks (Python)', 'hooks', f.hooks, {area: true, mono: true, rows: 8, ph: 'def check(p):\n    if p["nodes"] > 8 and p["size"] < 1000: return "too small for 8 nodes"', hint: 'optional: point(p) → p (changed values), None, or False (skip the point); check(p) → a problem (text) or None; extract(run_dir, p) → {name: value}'})}
-    </div></details>
-    <div class="row" style="margin-top:12px"><span style="margin-left:auto"></span>${save}</div>
+      </div>`, `<button class="small" data-sadd="extract">+ Value</button>`],
+    ['summary', 'Summary', 'Summary', isNew ? 'The study as it will be created, and what is still missing.' : 'The study as it will be saved, and what you changed since it was last saved.',
+      `<div id="sf-summary">${summaryHtml(f)}</div>`]];
+  if (!sections.some(x => x[0] === runFormTab)) runFormTab = 'where';
+  const at = sections.findIndex(x => x[0] === runFormTab), changed = formChangedTabs();
+  const nav = (i, label) => i >= 0 && i < sections.length ? `<button data-sftab="${sections[i][0]}">${label}</button>` : '';
+  return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
+    <div class="row"><h3>${isNew ? 'New study' : 'Settings'}</h3>${runFormDirty ? '<span class="meta">changed</span>' : ''}
+      <span style="margin-left:auto" class="row">${!isNew ? `<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>` : ''}
+        ${runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
+    ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
+    <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div>
+    <div class="sgrid${PH_TABS.includes(runFormTab) ? '' : ' noph'}"><div class="smain">
+    ${sections.map(([k, , title, help, body, extra], i) => `<div data-sfpanel="${k}" ${k === runFormTab ? '' : 'hidden'}>${step(i + 1, title, help, body, extra)}
+      <div class="row" style="margin-top:14px">${nav(i - 1, '← ' + (sections[i - 1] || [])[1])}<span style="margin-left:auto"></span>${nav(i + 1, (sections[i + 1] || [])[1] + ' →')}${k === 'summary' ? save : ''}</div></div>`).join('')}
     </div><aside class="sph" id="sf-ph">${placeholdersHtml()}</aside></div></div>`;
+}
+const PH_TABS = ['varies', 'params', 'script', 'files', 'preview'];  // (the tabs that show the placeholders beside)
+// what the form is: the same text for the same study (as loaded, as read back from the page)
+function normForm(f) {
+  const t = v => v === undefined || v === null ? '' : String(v);
+  const sc = f.scaling || {};
+  return {name: t(f.name), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(), targets: [...(f.targets || [])].sort(), commit: t(f.commit),
+    launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
+    scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
+    axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: !!a.zip})), repeats: t(f.repeats || '1'),
+    uses: (f.uses || []).filter(u => t(u.value)).map(u => ({value: t(u.value), as: t(u.as) || 'flag', text: u.as === 'script' ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(),
+      file: ['file', 'template'].includes(u.as) ? t(u.file).trim() : '', lang: u.as === 'script' ? t(u.lang) || 'shell' : ''})),
+    params: Object.fromEntries(Object.entries(f.params || {}).filter(([, v]) => t(v) !== '').map(([k, v]) => [k, t(v)])),
+    script: t(f.script).replace(/\s+$/, ''), files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false})),
+    extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key)).map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
+      regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '', type: t(e.type) || 'float', match: t(e.match) || 'last'})),
+    collect: t(f.collect).trim(), results: t(f.results)};
+}
+const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where',
+  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'varies', params: 'params', script: 'script', files: 'files', extract: 'results', collect: 'results', results: 'results'};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
+  if (!runFormOrig || runNew) return [];
+  const a = normForm(runFormOrig), b = normForm(cur || readStudyForm());
+  return Object.keys(FORM_TAB).filter(k => !same(a[k], b[k])).map(k => [k, a[k], b[k]]);
+}
+function formChangedTabs() { return new Set(formChanges(runForm).map(([k]) => FORM_TAB[k])); }
+function updateFormTabs() {  // (the marks of the changed tabs, and the summary, as the form is edited)
+  if (!$('#study-form')) return;
+  const ch = new Set(formChanges().map(([k]) => FORM_TAB[k]));
+  document.querySelectorAll('#study-form [data-sftab] .dot').forEach(d => { d.hidden = !ch.has(d.parentNode.dataset.sftab); });
+  if (runFormTab === 'summary') { const e = $('#sf-summary'); if (e) e.innerHTML = summaryHtml(); }
+}
+// a line diff (the longest common subsequence: the texts are short)
+function lineDiff(a, b) {
+  const x = a ? a.split('\n') : [], y = b ? b.split('\n') : [], n = x.length, m = y.length;
+  if (n * m > 250000) return [['-', `(${n} lines)`], ['+', `(${m} lines)`]];
+  const L = Array.from({length: n + 1}, () => new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { out.push([' ', x[i]]); i++; j++; }
+    else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) out.push(['+', y[j++]]);
+    else out.push(['-', x[i++]]);
+  }
+  return out;
+}
+function diffHtml(a, b) {  // the changed lines with two lines around them
+  const d = lineDiff(a, b), keep = d.map((r, i) => d.slice(Math.max(0, i - 2), i + 3).some(q => q[0] !== ' '));
+  let out = '', gap = false;
+  d.forEach((r, i) => {
+    if (!keep[i]) { if (!gap) out += '<span class="dl">…</span>\n'; gap = true; return; }
+    gap = false; out += `<span class="${r[0] === '+' ? 'da' : r[0] === '-' ? 'dr' : 'dl'}">${r[0]} ${esc(r[1])}</span>\n`;
+  });
+  const plus = d.filter(r => r[0] === '+').length, minus = d.filter(r => r[0] === '-').length;
+  return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
+}
+const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks',
+  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', params: 'build parameters', script: 'job script', files: 'files', extract: 'values taken', collect: 'copy back', results: 'results file'};
+const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
+const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match || 'last') !== 'last' ? ` (${e.match})` : ''}`;
+const axisText = a => `${a.name} = ${splitVals(a.values).join(', ')}${a.zip ? ' (paired)' : ''}`;
+function changeHtml([k, a, b]) {
+  const qq = v => v === '' ? '<span class="meta">(empty)</span>' : `<code>${esc(v)}</code>`;
+  const byName = (xs, ys, show, txt) => {
+    const A = new Map(xs.map(x => [x.name, x])), B = new Map(ys.map(x => [x.name, x])), L = [];
+    for (const [n, x] of B) if (!A.has(n)) L.push(`<div><span class="da">added</span> ${show(x)}</div>`);
+    for (const [n, x] of A) if (!B.has(n)) L.push(`<div><span class="dr">removed</span> ${show(x)}</div>`);
+    for (const [n, x] of B) if (A.has(n) && !same(A.get(n), x)) L.push(`<div><span class="dc">changed</span> ${txt ? `<code>${esc(n)}</code>${A.get(n).fill !== x.fill ? ` (fill in: ${x.fill ? 'on' : 'off'})` : ''}${A.get(n).text !== x.text ? diffHtml(A.get(n).text, x.text) : ''}` : `${show(A.get(n))} → ${show(x)}`}</div>`);
+    return L.join('');
+  };
+  let body;
+  if (k === 'script' || k === 'hooks') body = diffHtml(a, b);
+  else if (k === 'variants' || k === 'targets') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
+  else if (k === 'scaling') body = `${esc(scalingText(a))} → <b>${esc(scalingText(b))}</b>`;
+  else if (k === 'axes') body = byName(a, b, x => `<code>${esc(axisText(x))}</code>`);
+  else if (k === 'uses') {
+    const A = a.map(u => JSON.stringify(u)), B = b.map(u => JSON.stringify(u));
+    body = [...b.filter((u, i) => !A.includes(B[i])).map(u => `<div><span class="da">added</span> <code>${esc(useText(u))}</code></div>`),
+            ...a.filter((u, i) => !B.includes(A[i])).map(u => `<div><span class="dr">removed</span> <code>${esc(useText(u))}</code></div>`)].join('')
+      || '<span class="meta">the same, in another order</span>';
+  }
+  else if (k === 'files') body = byName(a, b, x => `<code>${esc(x.name)}</code>`, true);
+  else if (k === 'extract') body = byName(a, b, x => `<code>${esc(exText(x))}</code>`);
+  else if (k === 'params') body = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(p => a[p] !== b[p]).map(p => `<div><code>${esc(p)}</code>: ${qq(a[p] || '')} → ${qq(b[p] || '')}</div>`).join('');
+  else body = `${qq(a)} → ${qq(b)}`;
+  return `<tr><th><a data-sftab="${FORM_TAB[k]}" title="Go to it">${LABELS[k]}</a></th><td>${body}</td></tr>`;
+}
+// the summary tab: the study as it is in the form (what runs, how many, with what), its problems, and what changed
+function summaryHtml(f = readStudyForm()) {
+  if (!f) return '';
+  const n = normForm(f), p = runPrev, codes = runMeta.codes || {}, c = codes[n.code] || {};
+  const row = (label, tab, v) => `<tr><th><a data-sftab="${tab}" title="Go to it">${label}</a></th><td>${v}</td></tr>`;
+  const none = '<span class="meta">none</span>', list = xs => xs.length ? xs.map(x => `<code>${esc(x)}</code>`).join(' ') : none;
+  const missing = [];
+  if (!n.name) missing.push(['where', 'a name']);
+  if (!n.code) missing.push(['where', 'a code']);
+  if (!n.targets.length) missing.push(['where', 'a machine to run on']);
+  if (n.scaling.kind && !splitVals(n.scaling.counts).length) missing.push(['varies', `how many ${n.scaling.over} (the scaling)`]);
+  if (n.scaling.kind && !splitVals(n.scaling.size).length) missing.push(['varies', 'the problem size (the scaling)']);
+  if (!n.script.trim()) missing.push(['script', 'a job script']);
+  if (n.uses.some(u => u.as === 'flag') && !n.script.includes('{args}')) missing.push(['script', '{args} in the job script (where the flags go)']);
+  const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
+  const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w]) => `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
+    : probs.length ? `<div class="banner err">${probs.slice(0, 6).map(esc).join('\n')}${probs.length > 6 ? `\n… and ${probs.length - 6} more` : ''}</div>`
+    : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${runTest ? ` · Slurm test: ${esc(runTest.ok ? 'accepted' : runTest.ok === false ? 'refused' : runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
+    : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
+  const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (≤ ${fmtH(p.node_hours)} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(p.pick.target)}</span>` : '<span class="meta">see the preview</span>';
+  const sb = n.script.split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => l.replace(/^#SBATCH\s+/, ''));
+  const params = Object.entries(n.params);
+  const study = `<table class="kv">
+    ${row('name', 'where', n.name ? `<code>${esc(n.name)}</code>${n.description ? ` · ${esc(n.description)}` : ''}` : none)}
+    ${runNew ? row('in', 'where', `<code>${esc(((runMeta.locations || []).find(l => l.pattern === runLoc) || {}).dir || '')}/${esc(n.name || 'NAME')}</code>`) : ''}
+    ${row('program', 'where', n.code ? `<code>${esc(n.code)}</code>, variant${n.variants.length !== 1 ? 's' : ''} ${list(n.variants)} · ${n.commit === 'follow' ? 'follows the code' : 'commit pinned when first submitted'}` : none)}
+    ${row('machines', 'where', list(n.targets))}
+    ${row('scaling', 'varies', esc(scalingText(n.scaling)))}
+    ${row('other values', 'varies', n.axes.length ? n.axes.map(a => `<code>${esc(axisText(a))}</code>`).join('<br>') : none)}
+    ${row('used as', 'varies', n.uses.length ? n.uses.map(u => `<code>${esc(useText(u))}</code>${USE_KIND[u.as] && USE_KIND[u.as][1] === 'build' ? ' <span class="pill build">a build per value</span>' : ''}`).join('<br>') : '<span class="meta">only as placeholders</span>')}
+    ${row('runs', 'varies', pointCount(f) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
+    ${Object.keys(c.params || {}).length ? row('build parameters', 'params', params.length ? params.map(([k, v]) => `<code>${esc(k)} = ${esc(v)}</code>`).join(' ') : '<span class="meta">the defaults (and the values of the same name)</span>') : ''}
+    ${row('job script', 'script', `${sb.length ? sb.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>'}<div>${res}</div>`)}
+    ${row('files', 'files', n.files.length ? n.files.map(x => `<code>${esc(x.name)}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
+    ${row('data', 'results', `${n.extract.length ? n.extract.map(e => `<code>${esc(exText(e))}</code>`).join('<br>') : '<span class="meta">no values taken</span>'}<br>→ <code>${esc(n.results || 'results.csv')}</code>${n.collect ? ` · copies back ${list(n.collect.split('\n').map(x => x.trim()).filter(Boolean))}` : ''}`)}
+    ${n.launcher || n.array_limit || n.hooks ? row('advanced', 'where', [n.launcher && `launcher ${esc(n.launcher)}`, n.array_limit && `at most ${esc(n.array_limit)} at a time`, n.hooks && 'hooks'].filter(Boolean).join(' · ')) : ''}
+  </table>`;
+  const ch = formChanges(f);
+  const changes = runNew ? '<p class="meta">A new study: nothing is saved yet. <b>Create</b> writes it (its study.toml, job script and files); nothing is submitted.</p>'
+    : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
+    : '<p class="meta">None: the form is as it was saved.</p>';
+  return `${status}<div class="subhead">The study</div>${study}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
+}
+function tryHtml() {
+  const o = runTry.out;
+  if (!o) return '';
+  if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
+  const vals = Object.entries(o.values || {});
+  return `${vals.length ? `<table class="kv" style="margin-top:6px">${vals.map(([k, v]) => `<tr><th>${esc(k)}</th><td class="mono">${esc(JSON.stringify(v))}</td></tr>`).join('')}</table>` : ''}
+    ${(o.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${o.problems.map(esc).join('\n')}</div>` : vals.length ? '' : '<p class="meta">Nothing found.</p>'}
+    ${runTry.src && o.files ? `<div class="meta">its files: ${o.files.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}`;
+}
+async function tryExtract() {
+  runForm = readStudyForm();
+  runTry.busy = true; runTry.out = null;
+  const b = $('[data-stry]'); if (b) { b.disabled = true; b.classList.add('busy'); }
+  const body = {name: runNew ? null : runSel, form: runForm, ...(runTry.src ? {run: +runTry.src} : {sample: {file: runTry.file || 'stdout', text: runTry.text}})};
+  try { runTry.out = await api('/api/studies/extract', body); } catch (e) { runTry.out = {error: e.message}; }
+  runTry.busy = false;
+  if (b && document.body.contains(b)) { b.disabled = false; b.classList.remove('busy'); }
+  const o = $('#sf-tryout'); if (o) o.innerHTML = tryHtml();
 }
 function pointsHtml() {
   const p = runPrev;
@@ -2086,7 +2327,9 @@ function pointsHtml() {
   const seen = new Set(), pts = p.runs.filter(r => !seen.has(r.slug) && seen.add(r.slug));
   const keys = [...new Set(pts.flatMap(r => Object.keys(r.values || {})))];
   const shown = pts.slice(0, 12);
-  return `<table class="runs ptable"><tr>${keys.map(k => `<th class="mono">{${esc(k)}}</th>`).join('')}<th></th></tr>${shown.map(r =>
+  const insts = new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance));
+  const builds = insts.size ? `<div class="meta">→ ${insts.size} build${insts.size > 1 ? 's' : ''} (one per combination of the values used at compile time, per machine and variant)</div>` : '';
+  return `${builds}<table class="runs ptable"><tr>${keys.map(k => `<th class="mono">{${esc(k)}}</th>`).join('')}<th></th></tr>${shown.map(r =>
     `<tr>${keys.map(k => `<td class="mono">${esc(r.values[k] === undefined ? '' : valText(r.values[k]))}</td>`).join('')}<td>${r.problem ? `<span class="bad" title="${esc(r.problem)}">${esc(r.problem)}</span>` : ''}</td></tr>`).join('')}</table>
     ${pts.length > shown.length ? `<div class="meta">… and ${pts.length - shown.length} more points</div>` : ''}`;
 }
@@ -2108,9 +2351,9 @@ function previewHtml() {
   if (p.error && !p.script) return `<div class="banner err">${esc(p.error)}</div>`;
   const opts = (p.runs || []).filter(r => r.target);
   const key = r => `${r.target}\u0000${r.slug}\u0000${r.rep}`, cur = key(p.pick);
-  const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ['array', 'job array (what is submitted)']];
+  const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ...(p.build ? [['build', 'the build (compile-time values)']] : []), ['array', 'job array (what is submitted)']];
   if (!tabs.some(t => t[0] === runPrevTab)) runPrevTab = 'script';
-  const text = runPrevTab === 'script' ? p.script : runPrevTab === 'array' ? p.array_script : (p.files || {})[runPrevTab.slice(5)];
+  const text = runPrevTab === 'script' ? p.script : runPrevTab === 'array' ? p.array_script : runPrevTab === 'build' ? buildText(p.build) : (p.files || {})[runPrevTab.slice(5)];
   const t = runTest;
   return `<div class="row"><select id="sf-pick" style="max-width:100%">${opts.map(r => `<option value="${esc(key(r))}" ${key(r) === cur ? 'selected' : ''} ${r.problem ? 'disabled' : ''}>${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · repeat ' + r.rep : ''}${r.problem ? ' (problem)' : ''}</option>`).join('')}</select>
       <button data-stest class="${runTestBusy ? 'busy' : ''}" ${runTestBusy || p.launcher !== 'slurm' ? 'disabled' : ''} title="${p.launcher === 'slurm' ? 'sbatch --test-only on the machine: whether Slurm accepts it, and when it would start (nothing runs)' : 'runs without Slurm (the shell launcher)'}">Test with Slurm</button></div>
@@ -2121,8 +2364,14 @@ function previewHtml() {
     <div class="tabs">${tabs.map(([k, l]) => `<a class="${runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
     <pre class="log" style="max-height:50vh">${esc(text || '')}</pre>`;
 }
+function buildText(b) {
+  if (!b) return '';
+  const what = {prepare: "prepare.sh: the study's changes to the source (after the checkout)", configure: 'configure.sh', build: 'build.sh', install: 'install.sh'};
+  return `# the build this run needs: ${b.instance}\n# what the study changes: ${b.changes}\n` +
+    Object.entries(b.scripts || {}).map(([k, t]) => `\n# ---------- ${what[k] || k}\n${t}`).join('');
+}
 function updatePreviewParts() {
-  for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', placeholdersHtml], ['#sf-points', pointsHtml]]) { const e = $(id); if (e) e.innerHTML = fn(); }
+  for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', placeholdersHtml], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml]]) { const e = $(id); if (e) e.innerHTML = fn(); }
 }
 function schedulePreview(ms = 700) {
   clearTimeout(runPrevTimer);
@@ -2229,9 +2478,13 @@ function runLogHtml(d) {
       ${L.stderr ? `<div class="tabs"><a class="on">stderr</a></div><pre class="log" style="max-height:30vh">${esc(L.stderr)}</pre>` : ''}` : '<p class="meta pulse">loading…</p>'}</div>`;
 }
 $('#run-view').addEventListener('input', ev => {
+  if (ev.target.id === 'sf-trytext') { runTry.text = ev.target.value; return; }
+  if (ev.target.id === 'sf-tryfile') { runTry.file = ev.target.value; return; }
+  if (ev.target.closest('.notform')) return;
   if (!ev.target.closest('#study-form')) return;
   if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
   const c = $('#sf-count'); if (c) c.innerHTML = pointCount(readStudyForm());
+  updateFormTabs();
   schedulePreview();
 });
 $('#run-view').addEventListener('focusin', ev => {
@@ -2246,9 +2499,10 @@ $('#run-view').addEventListener('change', ev => {
     runPrevPick = {target, slug, rep: +rep}; runTest = null;
     return loadPreview();
   }
+  if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; runForm = readStudyForm(); return renderRunInnerKeep(); }
   if (t.closest('#study-form')) {
     runFormDirty = true;
-    if (t.matches('[data-s=code], [data-s="scaling.kind"], [data-s="scaling.over"], [data-sl=variants]')) {
+    if (t.matches('[data-s=code], [data-s="scaling.kind"], [data-s="scaling.over"], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how]')) {
       const untouched = runForm && runForm.script === runForm._tmpl;
       runForm = readStudyForm();
       if (untouched && runForm.script === runForm._tmpl) runForm.script = runForm._tmpl = scriptTemplate(runForm);
@@ -2256,6 +2510,7 @@ $('#run-view').addEventListener('change', ev => {
       return schedulePreview(100);
     }
     const c = $('#sf-count'); if (c) c.innerHTML = pointCount(readStudyForm());
+    updateFormTabs();
     return schedulePreview();
   }
   if (t.dataset.pt !== undefined) { t.checked ? runPoints.add(t.dataset.pt) : runPoints.delete(t.dataset.pt); renderRun(); }
@@ -2280,11 +2535,22 @@ $('#run-view').addEventListener('click', async ev => {
     catch (e) { toast(e.message, 8000); }
     return loadRun(true);
   }
+  const sft = t.closest('[data-sftab]');
+  if (sft && $('#study-form')) {  // (only shows another part: the fields stay as they are)
+    runFormTab = sft.dataset.sftab;
+    document.querySelectorAll('#study-form [data-sfpanel]').forEach(x => { x.hidden = x.dataset.sfpanel !== runFormTab; });
+    document.querySelectorAll('#study-form .stabs [data-sftab]').forEach(x => x.classList.toggle('on', x.dataset.sftab === runFormTab));
+    $('#study-form .sgrid').classList.toggle('noph', !PH_TABS.includes(runFormTab));
+    if (runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
+    $('#study-form .stabs').scrollIntoView({block: 'nearest'});
+    return;
+  }
   const ph = t.closest('[data-ph]');
   if (ph) return insertPlaceholder(ph.dataset.ph);
   const ptab = t.closest('[data-sptab]');
   if (ptab) { runPrevTab = ptab.dataset.sptab; return updatePreviewParts(); }
   if (t.closest('[data-stest]')) return testScript();
+  if (t.closest('[data-stry]')) return tryExtract();
   const exm = t.closest('[data-sexample]');
   if (exm) {
     runForm = readStudyForm(); runFormDirty = true;
@@ -2304,7 +2570,9 @@ $('#run-view').addEventListener('click', async ev => {
   if (add) {
     runForm = readStudyForm(); runFormDirty = true;
     const k = add.dataset.sadd;
-    runForm[k] = [...(runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: false} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : {name: '', regex: '', file: '', type: 'float', match: 'last'}];
+    const firstFree = () => { const ns = [...(runForm.axes || []).map(a => a.name.trim()).filter(Boolean)]; return ns.find(n => !(runForm.uses || []).some(u => u.value === n)) || ns[0] || ''; };
+    runForm[k] = [...(runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: false} : k === 'files' ? {name: '', text: '', fill: true, source: ''}
+      : k === 'uses' ? {value: firstFree(), as: 'flag', text: '', file: '', lang: 'shell'} : {name: '', file: '', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'}];
     renderRunInnerKeep();
     const rows = document.querySelectorAll(`[data-srow="${k}"]`); if (rows.length) rows[rows.length - 1].querySelector('input').focus();
     return;

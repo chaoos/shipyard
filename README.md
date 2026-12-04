@@ -167,11 +167,13 @@ A study runs a program many times, once per *point*, and collects what the runs 
 weak scaling, a parameter scan, a comparison of variants or machines. It is made and changed on the
 page (*Runs* → *+ New*, then *Settings*); shipyard keeps it as a directory of its own (the files the
 form writes, later the outputs and results), under the directory chosen the first time
-(`studies = ["~/studies/*/study.toml"]` in the configuration). The form goes step by step, with
+(`studies = ["~/studies/*/study.toml"]` in the configuration). The form is a row of numbered tabs
+(*← / →* go through them in order; a dot marks a tab changed since the study was saved), with
 examples:
 
 1. **What runs where:** the code, its variants, the machines (or `M%E`) where they are built, and the
-   commit: *pinned* (the one at the first submit) or *follow* the code.
+   commit: *pinned* (the one at the first submit) or *follow* the code. *Advanced:* the launcher, an
+   array limit, Python hooks (skip or check points, extract more).
 2. **What varies between runs:**
    - *Strong scaling* (the same problem on more resources) or *weak scaling* (the problem grows with
      them): the scaled resource (`nodes`, `ntasks`, `gpus`, `threads`, any name), how many
@@ -182,7 +184,24 @@ examples:
      name (`{nodes}`, with `{nodes_grid}` for grids).
    - Other values: any name with its values (`SOLVER`: `cg, gmres`); every combination is a point,
      *paired* values go through their values together. Repeats per point (`{repeat}`).
-   - A table shows the points with every value they have.
+   - **How each value gets into the runs** (a value can be used several ways, e.g. a CMake flag
+     and a flag of the program; `{}` is the value):
+     - at run time, with one build for every value: a *command-line flag* (`--solver {}`; all
+       flags go to `{args}` of the job script), a *line in an input file* (`steps = {}`: it
+       replaces the file's lines that begin with `steps =`, else it is added at the end), an *environment variable* (exported before the job script);
+     - at compile time, with a build per value: a *CMake flag* (`-DPROBLEM_SIZE={}`, added to the
+       cmake call of the code's configure command, or where it has `{study_cmake_args}`), a *make
+       variable* (`PROBLEM_SIZE={}`, given to make by `MAKEFLAGS`, or where the build command has
+       `{study_make_args}`), a *marker in a file of the code* (`@BLOCK@` in `include/config.h.in`,
+       written to `include/config.h`; other files are changed in place), a *script on the source*
+       (shell or Python, run in the checkout before configuring, in the build's environment, the
+       value in `$VALUE`);
+     - neither: a placeholder `{NAME}`, wherever you write it.
+     The study's changes to a build are kept by their hash: its parameter build is
+     `VARIANT[+HASH]` (with the code's own build parameters, if it has any), shared by every study
+     that changes the build the same way. A compile-time use takes only its own value (another
+     would make a build of every point).
+   - A table shows the points with every value they have, and how many builds they need.
 3. **Build parameters** (if the code has compile-time parameters: Configuration → code → *Build
    parameters*, *Generated files*): a point's value of the same name, a placeholder (`{local_size}`),
    a value, or the default. Each set of values is a build of its own.
@@ -196,9 +215,15 @@ examples:
 6. **Preview and test:** any run's job script and files with the values filled in, the job array
    shipyard submits, the node-hours, and *Test with Slurm*: `sbatch --test-only` on the machine
    (whether Slurm accepts it and when it would start; nothing runs).
-7. **Results:** values taken from each run's output (a name and a regular expression whose `( )` is the
-   value: `Elapsed: ([0-9.]+) s`), files to copy back, the results file. *Advanced:* the launcher, an
-   array limit, Python hooks (skip or check points, extract more).
+7. **Data from each run:** where the data is and how to read it; each value is a column of the
+   results table. Where: `stdout` (the default), `stderr`, or a file of the run (a pattern,
+   `out/*.json`). How: a *text pattern* (a regular expression whose `( )` is the value:
+   `Elapsed: ([0-9.]+) s`), a *CSV column* (its name in the header, or its number), a *JSON key*
+   (`timings.solve`, list items by number). Found several times: the last, the first, or all.
+   *Try it* on a finished run's files or on pasted output. Files to copy back, the results file.
+8. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
+   and node-hours of a run, files, results), what is still missing or wrong, and the changes since
+   it was saved (the scripts and files as line diffs); a click on a line goes to its tab.
 
 **Placeholders**, listed beside the form with the values of the previewed run (click one to insert
 it): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
