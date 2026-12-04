@@ -334,6 +334,9 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
+.srow.outfile { display: grid; grid-template-columns: 160px minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.srow.outfile.builtin { grid-template-columns: 160px minmax(0, 1fr); padding-top: 4px; padding-bottom: 4px; }
+.srow.outfile.head { border: 0; padding: 0 8px; margin: 0; }
 .srow textarea { margin-top: 6px; }
 .checkrow { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 4px; }
 .checkrow label { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; }
@@ -387,7 +390,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .phc:hover { background: var(--code); }
 .phc span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
 .ptable { margin-top: 6px; width: auto; }
-@media (max-width: 700px) { .srow.axes, .srow.extract { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 700px) { .srow.axes, .srow.extract, .srow.outfile { grid-template-columns: minmax(0, 1fr); } }
 .instlist div { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 2px 0; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; max-width: calc(100vw - 32px); white-space: pre-wrap; z-index: 20; }
 </style>
@@ -2047,7 +2050,7 @@ let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 let runSrc = {busy: false, out: null, sent: null};  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
-    commit: 'pin', repeats: '1', launcher: '', collect: '', results: '', array_limit: '',
+    commit: 'pin', repeats: '1', launcher: '', outputs: [], results: '', array_limit: '',
     scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', options: '', setup: '', runs: 'first'}, params: {}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
@@ -2147,6 +2150,7 @@ function readStudyForm() {
   const rows = k => [...root.querySelectorAll(`[data-srow="${k}"]`)];
   const val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? (e.type === 'checkbox' ? e.checked : e.value) : ''; };
   f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip')}));
+  f.outputs = rows('outputs').map(r => ({name: val(r, 'name'), path: val(r, 'path'), about: val(r, 'about')}));
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || ''}));
   f.uses = rows('uses').map(r => ({value: val(r, 'value'), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here'}));
   f.extract = rows('extract').map(r => {
@@ -2226,13 +2230,17 @@ function studyEditorHtml(isNew) {
   const exRow = (e, i) => {
     const how = EX_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
     return `<div class="srow extract" data-srow="extract"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of the results table">
-    <input type="text" data-r="file" value="${esc(e.file)}" placeholder="stdout" spellcheck="false" class="mono" list="sf-outfiles" title="the file of the run it is in: stdout (what it prints, the default), stderr, or a file it writes: a path relative to the run's directory (where its job script runs), e.g. out/timings.json; wildcards (out/*.json) and the run's values ({N}) can be used; no absolute paths">
+    ${outFileSelect(e.file, 'data-r="file"', 'the file of the run it is in: stdout (what it prints), stderr, or an output file (step Output files)')}
     <select data-r="how" title="how to read it">${Object.entries(EX_HOW).map(([x, [l]]) => `<option value="${x}" ${x === how ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(EX_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(EX_HOW[how][2])}">
     <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([x, l]) => `<option value="${x}" ${x === (e.type || 'float') ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <select data-r="match" title="which one, if it is found several times (several lines, rows or files)">${[['last', 'last'], ['first', 'first'], ['all', 'all (a list)']].map(([x, l]) => `<option value="${x}" ${x === (e.match || 'last') ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <button class="small" data-srm="extract" data-i="${i}">Remove</button></div>`;
   };
+  const outRow = (o, i) => `<div class="srow outfile" data-srow="outputs"><input type="text" data-r="name" value="${esc(o.name)}" placeholder="${esc(outName(o.path) || 'timings')}" spellcheck="false" class="mono" title="its name, for Data from each run (empty: the path)">
+    <input type="text" data-r="path" value="${esc(o.path)}" placeholder="out/timings_{N}.json" spellcheck="false" class="mono" title="its path relative to the run's directory: wildcards (*, ?, **/) and the run's values ({N}) can be used">
+    <input type="text" data-r="about" value="${esc(o.about || '')}" placeholder="what is in it (optional)" spellcheck="false">
+    <button class="small" data-srm="outputs" data-i="${i}">Remove</button></div>`;
   const doneRuns = !isNew && runData && runData.runs ? runData.runs.filter(r => r.run && r.run.state === 'completed') : [];
   const save = `<button class="primary" data-ssave>${isNew ? 'Create' : 'Save'}</button>`;
   const radio = (v, label, help) => `<label class="choice${(sc.kind || '') === v ? ' on' : ''}"><input type="radio" name="sf-kind" data-s="scaling.kind" value="${v}" ${(sc.kind || '') === v ? 'checked' : ''}><b>${label}</b><span>${help}</span></label>`;
@@ -2280,28 +2288,36 @@ function studyEditorHtml(isNew) {
       `<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
       ${profileHtml(f)}`,
       `<button class="small" data-sexample="script" title="Replace it with an example that fits the scaling">Example</button>`],
-    ['files', 'Files', 'Files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
+    ['files', 'Input files', 'Input files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
       (f.files || []).map(fileRow).join('') || '<p class="meta">None.</p>',
       `<button class="small" data-sadd="files">+ File</button><button class="small" data-sexample="file" title="A file with a line for each value">+ Example</button>`],
     ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script and files with the values filled in, and the job array shipyard submits. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
       `<div id="sf-preview">${previewHtml()}</div>`],
+    ['outputs', 'Output files', 'Output files of each run', `The files each run writes that you want: to take values from (Data from each run) and to keep. They do not exist yet: give each a path, <b>relative to the run's own directory</b>, the directory its job script runs in, one per run (<span data-rundir>${runDirHtml()}</span>).
+      <ul><li><b>path:</b> <code>timings.json</code>, <code>out/timings.json</code>; wildcards: <code>out/*.json</code>, <code>**/*.csv</code>; the run's values: <code>out_{N}.json</code></li>
+      <li>not an absolute path: if the program writes elsewhere (<code>$SCRATCH</code>), copy the file into the run's directory at the end of the job script (<code>cp "$SCRATCH/out.json" .</code>)</li>
+      <li>each is copied back after the run, into the study's <code>runs/MACHINE/POINT/rN/</code></li></ul>`,
+      `<div class="srow outfile builtin"><code>stdout</code><span class="meta">what the run prints</span></div>
+      <div class="srow outfile builtin"><code>stderr</code><span class="meta">its errors</span></div>
+      ${f.profile && f.profile.tool && (PROFILERS[f.profile.tool] || [])[3] ? `<div class="srow outfile builtin"><code>${PROFILERS[f.profile.tool][3]}</code><span class="meta">the profiler's reports (Job script → Profiling)</span></div>` : ''}
+      ${(f.outputs || []).length ? `<div class="srow outfile head meta"><span>name</span><span>path in the run's directory</span><span>what is in it</span><span></span></div>` : ''}
+      ${(f.outputs || []).map(outRow).join('')}`,
+      `<button class="small" data-sadd="outputs">+ Output file</button>`],
     ['results', 'Data', 'Data from each run', `The runs produce data: tell shipyard where it is and how to read it. Each value you name here becomes a column of the results table, one row per run (with the run's values, its build, nodes and time).
-      <ul><li><b>in the file:</b> <code>stdout</code> (what the run prints, the default), <code>stderr</code>, or a file the run writes, its path <b>relative to the run's own directory</b>: the directory its job script runs in, one per run (<span data-rundir>${runDirHtml()}</span>). E.g. <code>timings.json</code>, <code>out/timings.json</code>. Wildcards: <code>out/*.json</code>, <code>**/*.csv</code>. Placeholders: the run's values (<code>out_{N}.json</code>). Not an absolute path: if the program writes elsewhere (<code>$SCRATCH</code>), copy the file into the run's directory at the end of the job script (<code>cp "$SCRATCH/out.json" .</code>). These files are copied back by themselves.</li>
+      <ul><li><b>in the file:</b> <code>stdout</code> (what the run prints, the default), <code>stderr</code>, or one of the <a data-sftab="outputs">output files</a> (add the files the run writes there)</li>
       <li><b>how:</b> a <i>text pattern</i> (it prints <code>Elapsed: 12.3 s</code> → <code>Elapsed: ([0-9.]+) s</code>: the part in ( ) is the value), a <i>CSV column</i> (<code>time</code>, or its number), a <i>JSON key</i> (<code>timings.solve</code>)</li>
       <li>found several times (lines, rows, files): the last, the first, or all of them as a list</li></ul>
-      Files to keep as they are: <i>copy back</i> (below). Then <b>Try it</b> on what a run printed.`,
+      Then <b>Try it</b> on what a run printed.`,
       `${(f.extract || []).length ? `<div class="srow extract head meta"><span>name</span><span>in the file</span><span>how</span><span>pattern, column or key</span><span>type</span><span>if several</span><span></span></div>` : ''}
       ${(f.extract || []).map(exRow).join('') || '<p class="meta">None yet: <b>+ Value</b>.</p>'}
-      <datalist id="sf-outfiles"><option value="stdout"><option value="stderr">${(f.collect || '').split('\n').map(x => x.trim()).filter(Boolean).map(x => `<option value="${esc(x)}">`).join('')}</datalist>
       <div class="subhead">Try it <span class="help">on a finished run's files, or on output you paste: shows what each value would be (without hooks)</span></div>
       <div class="notform">
         <div class="row"><select id="sf-trysrc" style="max-width:100%"><option value="">pasted output</option>${doneRuns.map(r => `<option value="${r.run.id}" ${String(runTry.src) === String(r.run.id) ? 'selected' : ''}>run ${r.run.id}: ${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · r' + r.rep : ''}</option>`).join('')}</select>
-          ${runTry.src ? '' : `<span class="meta">as the file</span><input type="text" id="sf-tryfile" value="${esc(runTry.file)}" placeholder="stdout" spellcheck="false" class="mono" style="width:160px">`}
+          ${runTry.src ? '' : `<span class="meta">as the file</span>${outFileSelect(runTry.file, 'id="sf-tryfile"', 'the file the pasted text is')}`}
           <button data-stry class="${runTry.busy ? 'busy' : ''}" ${runTry.busy ? 'disabled' : ''}>Try it</button></div>
         ${runTry.src ? '' : `<textarea id="sf-trytext" class="mono" rows="5" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runTry.text)}</textarea>`}
         <div id="sf-tryout">${tryHtml()}</div></div>
       <div class="fields">
-        ${sfld('copy back', 'collect', f.collect, {area: true, rows: 2, mono: true, ph: '*.log\nprofile/*.json', hint: "more files of each run to copy into the study's directory (relative to the run's directory, one pattern per line). stdout, stderr and the files values are taken from always are"})}
         ${sfld('results file', 'results', f.results, {mono: true, ph: 'results.csv', hint: "the table, in the study's directory"})}
       </div>`, `<button class="small" data-sadd="extract">+ Value</button>`],
     ['summary', 'Summary', 'Summary', isNew ? 'The study as it will be created, and what is still missing.' : 'The study as it will be saved, and what you changed since it was last saved.',
@@ -2325,7 +2341,7 @@ function studyEditorHtml(isNew) {
 // The placeholders a study's form has, and the tab that defines each (from): the panel beside the form and the
 // "defines / can use" of each tab come from this (with the values of the previewed run, once there is one).
 const TAB_NUM = {};  // (tab: its number, as shown)
-const TAB_NAME = {where: 'What runs where', varies: 'What varies', params: 'Build parameters', script: 'Job script', files: 'Files', preview: 'Preview and test', results: 'Data from each run', summary: 'Summary', config: 'the configuration'};
+const TAB_NAME = {where: 'What runs where', varies: 'What varies', params: 'Build parameters', script: 'Job script', files: 'Input files', preview: 'Preview and test', outputs: 'Output files', results: 'Data from each run', summary: 'Summary', config: 'the configuration'};
 function phCatalog(f) {
   const sc = (f && f.scaling) || {}, over = (sc.over || 'nodes').trim() || 'nodes', out = [];
   const add = (group, from, names) => names.forEach(n => { if (n && !out.some(x => x.name === n)) out.push({name: n, group, from}); });
@@ -2358,7 +2374,8 @@ function phFlowHtml(key, f) {
     script: [row('defines', chips(of('script')) + ' <span class="meta">({nodes} and {ntasks} from its #SBATCH lines, unless a value has the name; {profile} from Profiling)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
     files: [row('defines', '<span class="meta">no placeholders: files in the run\'s directory</span>'), row('can use', '<span class="meta">every placeholder on the right (with <i>fill in placeholders</i>)</span>')],
     preview: [row('shows', '<span class="meta">every placeholder with the value of the run chosen</span>')],
-    results: [row('defines', '<span class="meta">no placeholders: the columns of the results table</span>'), row('can use', `<span class="meta">in <i>in the file</i> only: the run's values</span> ${chips(values) || '<span class="meta">(the values of What varies)</span>'} <span class="meta">and wildcards <code>*</code> <code>?</code>; the path is relative to the run's directory</span>`)],
+    outputs: [row('defines', '<span class="meta">no placeholders: the files Data from each run can read</span>'), row('can use', `<span class="meta">in a path: the run's values</span> ${chips(values) || '<span class="meta">(the values of What varies)</span>'} <span class="meta">and wildcards <code>*</code> <code>?</code> <code>**/</code>; relative to the run's directory</span>`)],
+    results: [row('defines', '<span class="meta">no placeholders: the columns of the results table</span>'), row('can use', '<span class="meta">no placeholders: the files are stdout, stderr and the output files</span>')],
     summary: []};
   const r = flows[key] || [];
   return r.length ? `<div class="phflow">${r.join('')}</div>` : '';
@@ -2378,11 +2395,11 @@ function normForm(f) {
     script: t(f.script).replace(/\s+$/, ''), files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false})),
     extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key)).map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
       regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '', type: t(e.type) || 'float', match: t(e.match) || 'last'})),
-    collect: t(f.collect).trim(), results: t(f.results),
+    outputs: (f.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), about: t(o.about).trim()})), results: t(f.results),
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
 const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where',
-  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'varies', params: 'params', script: 'script', profile: 'script', files: 'files', extract: 'results', collect: 'results', results: 'results'};
+  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'varies', params: 'params', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', extract: 'results', results: 'results'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!runFormOrig || runNew) return [];
@@ -2425,7 +2442,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
 const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks',
-  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'files', extract: 'values taken', collect: 'copy back', results: 'results file'};
+  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
 const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match || 'last') !== 'last' ? ` (${e.match})` : ''}`;
@@ -2452,6 +2469,7 @@ function changeHtml([k, a, b]) {
       || '<span class="meta">the same, in another order</span>';
   }
   else if (k === 'files') body = byName(a, b, x => `<code>${esc(x.name)}</code>`, true);
+  else if (k === 'outputs') body = byName(a, b, x => `<code>${esc(x.name === x.path ? x.path : x.name + ': ' + x.path)}</code>`);
   else if (k === 'extract') body = byName(a, b, x => `<code>${esc(exText(x))}</code>`);
   else if (k === 'params') body = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(p => a[p] !== b[p]).map(p => `<div><code>${esc(p)}</code>: ${qq(a[p] || '')} → ${qq(b[p] || '')}</div>`).join('');
   else body = `${qq(a)} → ${qq(b)}`;
@@ -2494,8 +2512,9 @@ function summaryHtml(f = readStudyForm()) {
     ${Object.keys(c.params || {}).length ? row('build parameters', 'params', params.length ? params.map(([k, v]) => `<code>${esc(k)} = ${esc(v)}</code>`).join(' ') : '<span class="meta">the defaults (and the values of the same name)</span>') : ''}
     ${row('job script', 'script', `${sb.length ? sb.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>'}<div>${res}</div>`)}
     ${n.profile.tool ? row('profiling', 'script', `<code>${esc(profText(n.profile))}</code>${runProf.out && runProf.out.results ? ' · ' + runProf.out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(r.target)}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
-    ${row('files', 'files', n.files.length ? n.files.map(x => `<code>${esc(x.name)}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
-    ${row('data', 'results', `${n.extract.length ? n.extract.map(e => `<code>${esc(exText(e))}</code>`).join('<br>') : '<span class="meta">no values taken</span>'}<br>→ <code>${esc(n.results || 'results.csv')}</code>${n.collect ? ` · copies back ${list(n.collect.split('\n').map(x => x.trim()).filter(Boolean))}` : ''}`)}
+    ${row('input files', 'files', n.files.length ? n.files.map(x => `<code>${esc(x.name)}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
+    ${row('output files', 'outputs', `<code>stdout</code> <code>stderr</code> ${n.outputs.map(o => `<code>${esc(o.name === o.path ? o.path : o.name + ': ' + o.path)}</code>`).join(' ')} <span class="meta">(copied back)</span>`)}
+    ${row('data', 'results', `${n.extract.length ? n.extract.map(e => `<code>${esc(exText(e))}</code>`).join('<br>') : '<span class="meta">no values taken</span>'}<br>→ <code>${esc(n.results || 'results.csv')}</code>`)}
     ${n.launcher || n.array_limit || n.hooks ? row('advanced', 'where', [n.launcher && `launcher ${esc(n.launcher)}`, n.array_limit && `at most ${esc(n.array_limit)} at a time`, n.hooks && 'hooks'].filter(Boolean).join(' · ')) : ''}
   </table>`;
   const ch = formChanges(f);
@@ -2526,7 +2545,7 @@ function profileHtml(f) {
     ${tool ? `<details style="margin-top:8px"><summary class="meta">How profiling works, and tips for ${esc(tool === 'custom' ? 'other tools' : tool)}</summary><div class="help"><ul>
       <li><code>{profile}</code> is <code>${esc(tool === 'custom' ? (pr.options || T[1]) : tool + ' ' + (pr.options || T[1]))}</code> in a profiled run and empty in the others. Put it between the launcher and the program: <code>{srun} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
       <li>Profiling slows a run down: by default only repeat 1 is profiled, and the results table has a column <code>profiled</code> to leave those runs out of the timings.</li>
-      ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/rN/</code>: open them with ${tool === 'nsys' ? 'Nsight Systems' : 'Nsight Compute'} on your computer.</li>` : '<li>Its reports: add their names to <i>copy back</i> (Data from each run) to have them in the study\'s directory.</li>'}
+      ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/rN/</code>: open them with ${tool === 'nsys' ? 'Nsight Systems' : 'Nsight Compute'} on your computer.</li>` : '<li>Its reports: add them as <a data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
       ${tool === 'nsys' ? '<li>Long runs: limit it, e.g. <code>--duration=60</code>, or <code>--capture-range=cudaProfilerApi</code> with cudaProfilerStart/Stop in the code; <code>--trace=cuda,nvtx</code> alone keeps reports small.</li>' : ''}
       ${tool === 'ncu' ? '<li>Nsight Compute replays each kernel many times: choose a few, e.g. <code>--kernel-name regex:solve --launch-skip 10 --launch-count 3</code>, and profile a small run (one rank).</li>' : ''}
       ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, <code>rocprofv3 --kernel-trace -d rocprof --</code>. A report per rank: a small wrapper script that names it by <code>$SLURM_PROCID</code>.</li>' : ''}
@@ -2654,6 +2673,14 @@ function buildText(b) {
   const what = {prepare: "prepare.sh: the study's changes to the source (after the checkout)", configure: 'configure.sh', build: 'build.sh', install: 'install.sh'};
   return `# the build this run needs: ${b.instance}\n# what the study changes: ${b.changes}\n` +
     Object.entries(b.scripts || {}).map(([k, t]) => `\n# ---------- ${what[k] || k}\n${t}`).join('');
+}
+const outName = p => String(p || '').split('/').pop().replace(/\{[^}]*\}|[*?]/g, '').replace(/[._-]+(?=\.|$)/g, '').replace(/\.[^.]*$/, '');
+function outFileSelect(cur, attr, title) {  // stdout, stderr and the output files (a file of before: as it is)
+  const outs = ((runForm && runForm.outputs) || []).filter(o => (o.path || '').trim()).map(o => [(o.name || '').trim() || o.path.trim(), o.path.trim()]);
+  const opts = [['stdout', ''], ['stderr', ''], ...outs.map(([n, p]) => [n, n === p ? '' : p])];
+  cur = cur || 'stdout';
+  if (!opts.some(o => o[0] === cur)) opts.push([cur, 'not an output file']);
+  return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(([n, p]) => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}${p ? ' — ' + esc(p) : ''}</option>`).join('')}</select>`;
 }
 function runDirHtml() {  // (where a run's files are: its directory on the machine)
   const d = runPrev && runPrev.run_dir;
@@ -2793,12 +2820,19 @@ $('#run-view').addEventListener('change', ev => {
     runPrevPick = {target, slug, rep: +rep}; runTest = null;
     return loadPreview();
   }
+  if (t.id === 'sf-tryfile') { runTry.file = t.value; return; }
   if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; runForm = readStudyForm(); return renderRunInnerKeep(); }
   if (t.closest('#study-form')) {
     runFormDirty = true;
-    if (t.matches('[data-s=code], [data-s="scaling.kind"], [data-s="scaling.over"], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"]')) {
+    if (t.matches('[data-s=code], [data-s="scaling.kind"], [data-s="scaling.over"], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-srow=outputs] input')) {
       const untouched = runForm && runForm.script === runForm._tmpl;
+      const oldOuts = ((runForm && runForm.outputs) || []).map(o => (o.name || '').trim() || (o.path || '').trim());
       runForm = readStudyForm();
+      if (t.closest('[data-srow=outputs]')) {  // (a renamed output file: the values taken from it follow)
+        const i = [...document.querySelectorAll('[data-srow=outputs]')].indexOf(t.closest('[data-srow=outputs]')), o = runForm.outputs[i];
+        const was = oldOuts[i], now = o && ((o.name || '').trim() || (o.path || '').trim());
+        if (was && now && was !== now) (runForm.extract || []).forEach(e => { if (e.file === was) e.file = now; });
+      }
       if (untouched && runForm.script === runForm._tmpl) runForm.script = runForm._tmpl = scriptTemplate(runForm);
       renderRunInnerKeep();
       return schedulePreview(100);
@@ -2890,7 +2924,7 @@ $('#run-view').addEventListener('click', async ev => {
     runForm = readStudyForm(); runFormDirty = true;
     const k = add.dataset.sadd;
     const firstFree = () => { const ns = [...(runForm.axes || []).map(a => a.name.trim()).filter(Boolean)]; return ns.find(n => !(runForm.uses || []).some(u => u.value === n)) || ns[0] || ''; };
-    runForm[k] = [...(runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: false} : k === 'files' ? {name: '', text: '', fill: true, source: ''}
+    runForm[k] = [...(runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: false} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: ''}
       : k === 'uses' ? {value: firstFree(), as: 'flag', text: '', file: '', lang: 'shell'} : {name: '', file: '', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'}];
     renderRunInnerKeep();
     const rows = document.querySelectorAll(`[data-srow="${k}"]`); if (rows.length) rows[rows.length - 1].querySelector('input').focus();

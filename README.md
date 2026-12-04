@@ -224,7 +224,7 @@ examples:
    which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
    *Check on the machines* looks for it in a run's environment on each machine (login node). The
    reports (`*.nsys-rep`, `*.ncu-rep`) are copied back with the outputs.
-5. **Files for each run:** input files the program reads, written into the run's directory, with
+5. **Input files:** input files the program reads, written into the run's directory, with
    the placeholders filled in (or exactly as written).
 6. **Preview and test:** any run's job script and files with the values filled in, the job array
    shipyard submits, the node-hours, and *Test with Slurm*: `sbatch --test-only` on the machine
@@ -233,17 +233,20 @@ examples:
    picked on a throwaway copy of the code at the commit its build uses (a shared clone, in a
    temporary directory: the code's clone is not changed), here, not on the machine, and without the
    build's environment: a marker's file before and after, a script's output and its `git diff`.
-7. **Data from each run:** where the data is and how to read it; each value is a column of the
-   results table. Where: `stdout` (the default), `stderr`, or a file the run writes, its path
-   relative to the run's own directory (where its job script runs, one per run:
-   `<root>/studies/NAME/runs/MACHINE/POINT/rN`): `out/timings.json`, with wildcards
-   (`out/*.json`) and the run's values (`out_{N}.json`). Not an absolute path: a file written
-   elsewhere (`$SCRATCH`) is copied into the run's directory at the end of the job script
-   (`cp "$SCRATCH/out.json" .`). These files are copied back by themselves. How: a *text pattern* (a regular expression whose `( )` is the value:
-   `Elapsed: ([0-9.]+) s`), a *CSV column* (its name in the header, or its number), a *JSON key*
-   (`timings.solve`, list items by number). Found several times: the last, the first, or all.
-   *Try it* on a finished run's files or on pasted output. Files to copy back, the results file.
-8. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
+7. **Output files:** the files each run writes that you want (they don't exist yet): a name (for
+   *Data*; empty: the path), what is in it, and its path relative to the run's own directory
+   (where its job script runs, one per run: `<root>/studies/NAME/runs/MACHINE/POINT/rN`):
+   `out/timings.json`, with wildcards (`out/*.json`, `**/*.csv`) and the run's values
+   (`out_{N}.json`). Not an absolute path: a file written elsewhere (`$SCRATCH`) is copied into the
+   run's directory at the end of the job script (`cp "$SCRATCH/out.json" .`). Each is copied back
+   after the run, with `stdout`, `stderr` and the profiler's reports.
+8. **Data from each run:** where the data is and how to read it; each value is a column of the
+   results table. Where: `stdout` (the default), `stderr`, or one of the output files. How: a
+   *text pattern* (a regular expression whose `( )` is the value: `Elapsed: ([0-9.]+) s`), a *CSV
+   column* (its name in the header, or its number), a *JSON key* (`timings.solve`, list items by
+   number). Found several times: the last, the first, or all. *Try it* on a finished run's files or
+   on pasted output; the results file.
+9. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab.
 
@@ -267,7 +270,7 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   `serve` does it, else `shipyard study submit -d` keeps a process at it until all runs are final.
   `shipyard study cancel` (scancel), `study log [-f]` (stdout and stderr).
 - **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the
-  files to copy back), the values are extracted there, and `results.csv` (or the file chosen) gets a row
+  output files), the values are extracted there, and `results.csv` (or the file chosen) gets a row
   per finished run: target, point values, repeat, state, build, commit, parameters, environment
   fingerprint, job, nodes, elapsed, node-hours and metrics (rewritten only when it changes).
 - **The page** (*Runs*): the studies, a study's plan (node-hours, builds, problems), its runs as

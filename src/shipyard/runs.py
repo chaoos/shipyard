@@ -24,7 +24,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import param_values, recipe_id, split_instance, value_text
 from .render import build_paths, prepare_body, recipe_text, template_dest
-from .studies import (ALWAYS_COLLECT, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, extract_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
 
@@ -331,7 +331,8 @@ class Runs:
     rows = check_extract(extract_from_form(form.get("extract") or []), "values taken")
     if not rows:
       raise ValueError("no values to take yet: add one")
-    stub = type("Stub", (), {"extract": rows, "hook": staticmethod(lambda *a: None)})()
+    outputs = {o["name"]: o["path"] for o in check_outputs(outputs_from_form(form.get("outputs") or []), "output files")}
+    stub = type("Stub", (), {"extract": rows, "output_paths": outputs, "hook": staticmethod(lambda *a: None)})()
     with tempfile.TemporaryDirectory() as tmp:
       if run_id:
         s = self.study(name)
@@ -343,8 +344,8 @@ class Runs:
       else:
         sample = sample or {}
         rel = str(sample.get("file") or "stdout").strip()
-        if rel.startswith(("/", "~")) or ".." in Path(rel).parts or any(c in rel for c in "*?["):
-          raise ValueError(f"{rel!r}: the name of the file the sample is (e.g. stdout, out/timings.json)")
+        rel = re.sub(r"\{[^{}]*\}|[*?]|\[[^\]]*\]", "x", outputs.get(rel, rel)).replace("**/", "")  # (a file the pattern has)
+        check_path(rel, "the file the sample is")
         d = Path(tmp)
         (d / rel).parent.mkdir(parents=True, exist_ok=True)
         (d / rel).write_text(str(sample.get("text") or ""))
