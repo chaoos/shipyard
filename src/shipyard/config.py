@@ -30,8 +30,25 @@ ON_KEYS = LAYER_KEYS | {"envs"}
 # machine, environment, the codes it needs, the code, the study. env lines add up, sbatch options add up, srun,
 # rank_wrapper and launcher are replaced. launcher: slurm (default) or shell (a workstation: runs one after another;
 # parallel: how many at once on the machine, of all studies: 1 by default).
-RUN_KEYS = {"env", "srun", "sbatch", "rank_wrapper", "requires_run_env", "launcher", "parallel"}
-LAUNCHERS = ("slurm", "shell")
+RUN_KEYS = {"env", "launch", "sbatch", "rank_wrapper", "requires_run_env", "scheduler", "parallel",
+            "srun", "launcher"}  # (srun, launcher: the old names of launch, scheduler; still read)
+LAUNCHERS = ("slurm", "shell")  # (the scheduler inside: slurm, or shell = none, one run after another)
+SCHEDULERS = ("slurm", "none")
+
+
+def run_table(r: dict | None, where: str = "run") -> dict:
+  """A run table with the old names as the code has them: scheduler (slurm, none) as launcher (slurm, shell), launch
+  as srun. Both names of one key: an error."""
+  r = dict(r or {})
+  for new, old in (("scheduler", "launcher"), ("launch", "srun")):
+    if new in r and old in r:
+      raise ValueError(f"{where}: {new} and {old} (its old name): only {new}")
+  if "scheduler" in r:
+    sched = r.pop("scheduler")
+    r["launcher"] = "shell" if sched == "none" else sched
+  if "launch" in r:
+    r["srun"] = r.pop("launch")
+  return r
 BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR has no table of its own
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
@@ -65,13 +82,15 @@ TYPES = {  # key: (check, what it should be)
   # (relative to the configuration's directory), with the placeholders of the build and {NAME}, {NAME0}, ... of its parameters
   "files": (lambda v: isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
             "a table \"path in the checkout\" = \"template file\""),
-  "run": (lambda v: isinstance(v, dict), "a table [... .run] (env, srun, sbatch, rank_wrapper, requires_run_env, launcher, parallel)"),
-  "srun": (lambda v: isinstance(v, str), "a string (the launch command, e.g. srun --cpu-bind=socket)"),
+  "run": (lambda v: isinstance(v, dict), "a table [... .run] (scheduler, launch, env, sbatch, rank_wrapper, requires_run_env, parallel)"),
+  "launch": (lambda v: isinstance(v, str), "a string (the launch command, {launcher}: e.g. srun --cpu-bind=socket, mpirun -n {ntasks})"),
+  "srun": (lambda v: isinstance(v, str), "a string (the launch command: its new name is launch)"),
+  "scheduler": (lambda v: v in SCHEDULERS, " or ".join(SCHEDULERS)),
   "rank_wrapper": (lambda v: isinstance(v, str), "a string (a command between srun and the program, per rank)"),
   "sbatch": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of sbatch options"),
   "requires_run_env": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z_]\w*", x) for x in v),
                        "a list of names of environment variables"),
-  "launcher": (lambda v: v in LAUNCHERS, " or ".join(LAUNCHERS)),
+  "launcher": (lambda v: v in LAUNCHERS, " or ".join(LAUNCHERS) + " (its new name: scheduler = slurm or none)"),
   "parallel": (lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
                "a number, 1 or more (the shell launcher: how many runs at once on the machine, of all studies)"),
 }
@@ -123,7 +142,9 @@ class Config:
         self.targets[f"{name}%{e}"] = dict(t, _machine=name, _env=e, _env_description=ec.get("description", ""),
                                            _env_run=ec.get("run", {}))
         self.check_keys(ec.get("run", {}), RUN_KEYS, f"machines.{name}.envs.{e}.run")
+        run_table(ec.get("run"), f"machines.{name}.envs.{e}.run")
       self.check_keys(m.get("run", {}), RUN_KEYS, f"machines.{name}.run")
+      run_table(m.get("run"), f"machines.{name}.run")
     env_names = {t["_env"] for t in self.targets.values() if t["_env"]}
     known = lambda m: m in self.machines or m in self.targets  # noqa: E731
     for name, c in self.codes.items():
@@ -131,6 +152,7 @@ class Config:
       if not c.get("path"):
         raise ValueError(f"codes.{name}: path (the local clone) is missing")
       self.check_keys(c.get("run", {}), RUN_KEYS, f"codes.{name}.run")
+      run_table(c.get("run"), f"codes.{name}.run")
       if c.get("files") and not c.get("params"):
         raise ValueError(f"codes.{name}.files: only parameter builds render files: declare [codes.{name}.params]")
       for where, layer in [(f"codes.{name}", c), *[(f"codes.{name}.variants.{v}", l) for v, l in c.get("variants", {}).items()]]:

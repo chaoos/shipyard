@@ -223,6 +223,7 @@ RUN_FORM = ("run_env", "run_srun", "run_rank_wrapper", "run_sbatch", "run_requir
 def run_form(r: dict) -> dict:
   """A run table ([... .run]: how the binaries run, for studies) as the form's fields run_*."""
   r = r or {}
+  r = {**r, **({"srun": r["launch"]} if "launch" in r else {}), **({"launcher": "shell" if r["scheduler"] == "none" else r["scheduler"]} if "scheduler" in r else {})}
   return {"run_env": "\n".join(as_lines(r.get("env"))), "run_srun": str(r.get("srun", "")),
           "run_rank_wrapper": str(r.get("rank_wrapper", "")), "run_sbatch": "\n".join(r.get("sbatch", [])),
           "run_requires_run_env": ", ".join(r.get("requires_run_env", [])), "run_launcher": str(r.get("launcher", "")),
@@ -235,9 +236,9 @@ def run_from_form(f: dict, where: str) -> dict:
   out = {}
   if t("run_env").strip():
     out["env"] = t("run_env").strip("\n")
-  for k in ("srun", "rank_wrapper"):
+  for k, key in (("srun", "launch"), ("rank_wrapper", "rank_wrapper")):  # (written by their new names: launch, scheduler)
     if t(f"run_{k}").strip():
-      out[k] = t(f"run_{k}").strip()
+      out[key] = t(f"run_{k}").strip()
   sb = [x.strip() for x in t("run_sbatch").splitlines() if x.strip()]
   if sb:
     out["sbatch"] = sb
@@ -249,8 +250,8 @@ def run_from_form(f: dict, where: str) -> dict:
     out["requires_run_env"] = list(dict.fromkeys(req))
   if t("run_launcher").strip():
     if t("run_launcher").strip() not in ("slurm", "shell"):
-      raise ValueError(f"{where} run: launcher is slurm or shell")
-    out["launcher"] = t("run_launcher").strip()
+      raise ValueError(f"{where} run: scheduler is slurm or none")
+    out["scheduler"] = "none" if t("run_launcher").strip() == "shell" else "slurm"
   if t("run_parallel").strip():
     if not t("run_parallel").strip().isdigit() or int(t("run_parallel")) < 1:
       raise ValueError(f"{where} run: runs at once: a number, 1 or more")

@@ -75,14 +75,15 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   Studies ask for builds with other values: *instances* `default[L=8x8x8x8,NPROC=2x1x1x1]#COMMIT`,
   in `<root>/params/{src,build,install}/C/V/p-HASH`, built like any other build and listed in their
   variant's cell (`+3 parameter builds`), not as rows of the matrix.
-- **Running studies** (of machines, environments and codes; `[… .run]`): the *scheduler* (`launcher`:
-  Slurm job arrays, or `"shell"`, none: one run after the other on the whole machine, every study's
+- **Running studies** (of machines, environments and codes; `[… .run]`): the *scheduler* (`scheduler =
+  "slurm"`, job arrays, or `"none"`: one run after the other on the whole machine, every study's
   runs share it, so nothing runs beside a timed run; *runs at once* (`parallel`, default 1) allows more),
-  the *launcher*, the launch command a job script gets as `{launcher}` (`srun`: default `srun` with
+  the *launcher*, the launch command a job script gets as `{launcher}` (`launch = "…"`: default `srun` with
   Slurm, none without; e.g. `mpirun -n {ntasks}`, with `{nodes}` and `{ntasks}` of the job script's
   `#SBATCH` lines; plus a rank wrapper; `{srun}`, its old name, still works), env lines before a run,
   sbatch options that come before the job script's own (`--account=s1234`) and variables the run must
-  have.
+  have. (Their old names, `launcher = "slurm" | "shell"` and `srun`, are still read; a study's
+  `launcher` likewise, now `scheduler`.)
   With Slurm, Slurm places the jobs: `--exclusive` in the sbatch options gives each one whole nodes,
   so no other job shares them. Machine, environment, the codes it
   needs, then the code: env lines and sbatch options add up, the others are replaced.
@@ -276,7 +277,7 @@ examples:
    e.g. its account: sbatch options (over the configuration's and the job script's; `--nodes`,
    `--ntasks`, `--time` stay the script's), env lines (after the configuration's) and `{launcher}`
    (e.g. `mpirun -n {ntasks}` on a machine without Slurm; `{nodes}` and `{ntasks}` of the script's
-   `#SBATCH` lines, here and in the configuration's `srun`). Kept as `[on."daint"]` in study.toml;
+   `#SBATCH` lines, here and in the configuration's `launch`). Kept as `[on."daint"]` (`launch`, `sbatch`, `env`) in study.toml;
    the environment's (`[on."daint%gnu"]`) win over the machine's. With several machines, the
    Summary warns about `--account`, `--partition`, `--qos`, `--constraint`, `--reservation` in the
    job script (every machine gets them), and about a launcher chosen for the study that a machine is

@@ -21,11 +21,11 @@ import statistics
 import tomllib
 from pathlib import Path
 
-from .config import LAUNCHERS, RUN_KEYS, Config, as_lines
+from .config import LAUNCHERS, RUN_KEYS, SCHEDULERS, Config, as_lines, run_table
 from .names import variant_dir
 from .params import instance_name, parse_value, value_text
 
-STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "hooks", "collect",
+STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
               "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
@@ -216,7 +216,7 @@ def legacy_script(d: dict) -> str:
   """The job script of a study written before there was one: its [resources], [run] and command."""
   opt = {"nodes": "--nodes", "ntasks": "--ntasks", "ntasks_per_node": "--ntasks-per-node", "cpus_per_task": "--cpus-per-task",
          "gpus_per_task": "--gpus-per-task", "gpus_per_node": "--gpus-per-node", "time": "--time", "mem": "--mem"}
-  res, run = d.get("resources", {}) or {}, d.get("run", {}) or {}
+  res, run = d.get("resources", {}) or {}, run_table(d.get("run", {}) or {})
   lines = ["#!/bin/bash"] + [f"#SBATCH {o}={res[k]}" for k, o in opt.items() if str(res.get(k, "")) != ""]
   lines += [f"#SBATCH {o}" for o in run.get("sbatch", [])] + [""] + as_lines(run.get("env"))
   launch = [str(run["srun"]) if "srun" in run else "{launcher}", str(run.get("rank_wrapper", "")), str(d.get("command") or "")]
@@ -280,9 +280,13 @@ class Study:
     if not isinstance(self.warmup, int) or isinstance(self.warmup, bool) or not 0 <= self.warmup < self.repeats:
       raise ValueError(f"{self.name}: warmup = the first repeats of each point that only warm up (tuning): 0 to "
                        f"{self.repeats - 1} (fewer than repeats = {self.repeats})")
-    self.launcher = d.get("launcher")
+    if "scheduler" in d and "launcher" in d:
+      raise ValueError(f"{self.name}: scheduler and launcher (its old name): only scheduler")
+    if "scheduler" in d and d["scheduler"] not in SCHEDULERS:
+      raise ValueError(f"{self.name}: scheduler = {' or '.join(SCHEDULERS)} (none: one run after another)")
+    self.launcher = {"none": "shell"}.get(d["scheduler"], d["scheduler"]) if "scheduler" in d else d.get("launcher")  # (inside: slurm, shell)
     if self.launcher is not None and self.launcher not in LAUNCHERS:
-      raise ValueError(f"{self.name}: launcher = {' or '.join(LAUNCHERS)}")
+      raise ValueError(f"{self.name}: launcher = {' or '.join(LAUNCHERS)} (its new name: scheduler = slurm or none)")
     self.collect = d.get("collect", [])
     if not isinstance(self.collect, list) or not all(isinstance(x, str) for x in self.collect):
       raise ValueError(f"{self.name}: collect = [patterns of files in a run's directory to copy back]")
@@ -803,7 +807,7 @@ def run_layers(cfg: Config, code: str, target: str, variant: str, needs_order: l
   return out
 
 
-ON_KEYS = {"sbatch", "env", "srun"}
+ON_KEYS = {"sbatch", "env", "launch", "srun"}  # (srun: the old name of launch)
 # (what the job script sets for every machine: {nodes}, {ntasks} and the node-hours come from it)
 ON_SCRIPT_OPTIONS = {"--nodes", "--ntasks", "--ntasks-per-node", "--time"}
 
@@ -812,7 +816,7 @@ def check_on(on, targets: list[str], cfg, where: str) -> dict:
   """[on."M"] and [on."M%E"] of a study: its run settings on one machine (or environment of one), over the
   configuration's and its job script's: sbatch options (they win), env lines (after the configuration's), srun."""
   if not isinstance(on, dict):
-    raise ValueError(f"{where}: [on.\"MACHINE\"] tables (sbatch, env, srun)")
+    raise ValueError(f"{where}: [on.\"MACHINE\"] tables (sbatch, env, launch)")
   machines = {cfg.targets[t]["_machine"] for t in targets}
   out = {}
   for k, x in on.items():
@@ -820,7 +824,8 @@ def check_on(on, targets: list[str], cfg, where: str) -> dict:
     if k not in machines and k not in targets:
       raise ValueError(f"{w}: not one of its machines ({', '.join(sorted(machines | set(targets)))})")
     if not isinstance(x, dict) or set(x) - ON_KEYS:
-      raise ValueError(f"{w}: a table of {', '.join(sorted(ON_KEYS))}")
+      raise ValueError(f"{w}: a table of sbatch, env, launch")
+    x = run_table(x, w)
     item = {}
     if "sbatch" in x:
       if not isinstance(x["sbatch"], list) or not all(isinstance(o, str) for o in x["sbatch"]):
@@ -836,7 +841,7 @@ def check_on(on, targets: list[str], cfg, where: str) -> dict:
       item["env"] = as_lines(x["env"])
     if "srun" in x:
       if not isinstance(x["srun"], str):
-        raise ValueError(f"{w}: srun = a text (the launch command, {{launcher}})")
+        raise ValueError(f"{w}: launch = a text (the launch command, {{launcher}})")
       item["srun"] = x["srun"]
     out[k] = item
   return out
@@ -860,7 +865,8 @@ def merge_run(layers: list[tuple[str, dict]]) -> dict:
   """The run settings of the layers: env lines and sbatch options add up, srun, rank_wrapper and launcher are
   replaced, requires_run_env adds up."""
   out = {"env": [], "sbatch": [], "srun": None, "rank_wrapper": "", "launcher": None, "parallel": None, "requires_run_env": []}
-  for _, layer in layers:
+  for where, layer in layers:
+    layer = run_table(layer, where or "run")  # (scheduler, launch: as launcher, srun)
     out["env"] += as_lines(layer.get("env"))
     out["sbatch"] += list(layer.get("sbatch", []))
     out["requires_run_env"] += [v for v in layer.get("requires_run_env", []) if v not in out["requires_run_env"]]
@@ -1417,7 +1423,7 @@ def write_if_changed(path: Path, text: str) -> bool:
 
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
-STUDY_ORDER = ["name", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "launcher", "script", "collect",
+STUDY_ORDER = ["name", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "script", "collect",
                "hooks", "results", "keep", "combine", "only", "leave_out", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
@@ -1471,9 +1477,10 @@ def study_to_form(data: dict, d: Path) -> dict:
     "name": str(data.get("name", "")), "description": str(data.get("description", "")), "code": data.get("code", ""),
     "variants": variants if isinstance(variants, list) else [variants], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
-    "warmup": str(data.get("warmup", "") or ""), "launcher": data.get("launcher", ""),
+    "warmup": str(data.get("warmup", "") or ""),
+    "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")) or data.get("launcher", ""),
     "on": [{"key": str(k), "sbatch": "\n".join(str(o) for o in (x or {}).get("sbatch", [])), "env": "\n".join(as_lines((x or {}).get("env"))),
-            "srun": str((x or {}).get("srun", ""))} for k, x in (data.get("on") or {}).items()],
+            "srun": str((x or {}).get("launch", (x or {}).get("srun", "")))} for k, x in (data.get("on") or {}).items()],
     "outputs": [dict(o, keep=o["name"] in keep or any(out_name(e.get("file") or "stdout") == o["name"] for e in whole)) for o in outputs],
     "keep_std": {k: k in keep or any((e.get("file") or "stdout") == k for e in whole) for k in STD_FILES},
     "results": str(data.get("results", "")).strip().removesuffix(".csv"),
@@ -1585,8 +1592,8 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if not t("warmup").isdigit() or int(t("warmup")) >= reps:
       raise ValueError(f"warm-up repeats: a number below the repeats ({reps}): those run first, the others after them")
     data["warmup"] = int(t("warmup"))
-  if t("launcher"):
-    data["launcher"] = t("launcher")
+  if t("launcher"):  # (the page's launcher: slurm, shell; written as scheduler = slurm, none)
+    data["scheduler"] = "none" if t("launcher") == "shell" else t("launcher")
   on = {}
   for x in f.get("on") or []:  # (the study's run settings on one machine: sbatch options one per line, env lines, srun)
     k = str(x.get("key") or "").strip()
@@ -1597,7 +1604,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
       continue
     if k in on:
       raise ValueError(f"run settings on {k}: twice")
-    on[k] = {**({"sbatch": opts} if opts else {}), **({"env": env} if env else {}), **({"srun": srun} if srun else {})}
+    on[k] = {**({"sbatch": opts} if opts else {}), **({"env": env} if env else {}), **({"launch": srun} if srun else {})}
   if on:
     data["on"] = on
   files = {}
