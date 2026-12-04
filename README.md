@@ -75,11 +75,14 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   Studies ask for builds with other values: *instances* `default[L=8x8x8x8,NPROC=2x1x1x1]#COMMIT`,
   in `<root>/params/{src,build,install}/C/V/p-HASH`, built like any other build and listed in their
   variant's cell (`+3 parameter builds`), not as rows of the matrix.
-- **Running studies** (of machines, environments and codes; `[… .run]`): env lines before a run, the
-  launch command a job script gets as `{launcher}` (default `srun`, plus a rank wrapper; `{srun}`, its old name, still works), sbatch options
-  that come before the job script's own (`--account=s1234`), variables the run must have, and the
-  launcher (Slurm, or one run after the other without a scheduler: on the whole machine, every study's
-  runs share it, so nothing runs beside a timed run; *runs at once* (`parallel`, default 1) allows more).
+- **Running studies** (of machines, environments and codes; `[… .run]`): the *scheduler* (`launcher`:
+  Slurm job arrays, or `"shell"`, none: one run after the other on the whole machine, every study's
+  runs share it, so nothing runs beside a timed run; *runs at once* (`parallel`, default 1) allows more),
+  the *launcher*, the launch command a job script gets as `{launcher}` (`srun`: default `srun` with
+  Slurm, none without; e.g. `mpirun -n {ntasks}`, with `{nodes}` and `{ntasks}` of the job script's
+  `#SBATCH` lines; plus a rank wrapper; `{srun}`, its old name, still works), env lines before a run,
+  sbatch options that come before the job script's own (`--account=s1234`) and variables the run must
+  have.
   With Slurm, Slurm places the jobs: `--exclusive` in the sbatch options gives each one whole nodes,
   so no other job shares them. Machine, environment, the codes it
   needs, then the code: env lines and sbatch options add up, the others are replaced.
@@ -179,7 +182,7 @@ form writes, later the outputs and results), under the directory chosen the firs
 examples:
 
 1. **What runs where:** the code, its variants, the machines (or `M%E`) where they are built, and the
-   commit: *pinned* (the one at the first submit) or *follow* the code. *Advanced:* the launcher, an
+   commit: *pinned* (the one at the first submit) or *follow* the code. *Advanced:* the scheduler (Slurm or none; the launcher, `{launcher}`, is per machine), an
    array limit, Python hooks (skip or check points, extract more).
 2. **Patch:** edits of the code's files. Choose a file of the source at the commit the study's builds
    use (its first variant's, pinned or as it is now): *Browse…* its tree of folders, or find it by a
