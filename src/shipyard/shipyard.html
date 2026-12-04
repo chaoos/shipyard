@@ -2690,6 +2690,7 @@ function plotData(p) {
     });
     const label = [p.y.length > 1 ? y : '', ser ? (ser === 'machine' ? sk : `${ser}=${sk}`) : ''].filter(Boolean).join(' · ') || y;
     const vars = {y, ...out.vars, ...(ser ? {[ser]: (plotDistinct(runs, ser).find(v => String(v) === sk) ?? sk)} : {})};
+    if (!('nruns' in out.vars)) vars.nruns = plotNruns(pts);  // (in a line's label: the runs of the line)
     const own = (p.labels || {})[label], text = plotFill(own !== undefined && own !== '' ? own : p.label || label, vars);
     const line = {label, text, y, key: sk, pts, ideal: []};
     const numeric = !out.cat && pts.length && pts.every(q => q.x > 0);
@@ -2713,18 +2714,20 @@ function plotData(p) {
     }
     if (pts.length) out.lines.push(line);
   }
+  if (!('nruns' in out.vars)) out.vars.nruns = plotNruns(out.lines.flatMap(l => l.pts));  // (the runs in the plot's points)
   out.mixed = [...mixed];
   if (out.mixed.length) out.warn.push(`a point mixes runs with different ${out.mixed.map(a => `<code>${esc(a)}</code>`).join(', ')}: fix ${out.mixed.length > 1 ? 'them' : 'it'} (below) or use ${out.mixed.length > 1 ? 'one' : 'it'} as series`);
   if (!out.lines.length) out.none = `No numbers of ${(p.y || []).map(y => `<code>${esc(y)}</code>`).join(', ') || 'y'} over <code>${esc(p.x)}</code> in these runs.`;
   return out;
 }
 // The values one plot's texts can name ({NAME}, {NAME[i]}: a part of 4x8): those with one value in its runs (fixed, or
-// the same in all); a line's label also its series value and {y}. Other braces stay as they are.
+// the same in all); a line's label also its series value and {y}; {nruns} the number of runs (in a line's label: of the line). Other braces stay as they are.
 function plotVars(runs, all) {
   const names = [...new Set([...plotFields(all).values, ...((runPlot.out || {}).axes || []), 'machine'])], out = {};
   for (const a of names) { const v = plotDistinct(runs, a); if (v.length === 1) out[a] = v[0]; }
   return out;
 }
+const plotNruns = pts => new Set(pts.flatMap(q => q.runs.map(r => r.id ?? r.name))).size;  // (how many runs these points are of)
 function plotFill(text, vars) {
   return String(text ?? '').replace(/\{([A-Za-z_]\w*)(?:\[(\d+)\])?\}/g, (m, n, i) => {
     if (!vars || !Object.prototype.hasOwnProperty.call(vars, n)) return m;
@@ -2925,8 +2928,8 @@ function plotCardHtml(p, i) {
     + (has('offsets') ? '<button class="small" data-poffreset title="Every line where its values are again">no shifts</button>' : '')
     + (has('colors') ? '<button class="small" data-pcolreset title="The default colours again">default colours</button>' : '') + (has('labels') ? '<button class="small" data-plabreset title="The labels of the line label again">default labels</button>' : '') : '';
   const vars = d.vars || {}, perLine = [...(p.series ? [p.series] : []), ...('y' in vars ? [] : ['y'])];
-  const chips = [...Object.keys(vars).filter(n => n !== p.series).map(n => [n, `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`])];
-  const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
+  const chips = [...Object.keys(vars).filter(n => n !== p.series).map(n => [n, n === 'nruns' && !plotFields(plotRuns()).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`])];
+  const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor${n === 'nruns' ? '' : ` (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})`}"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
   const pick = runPlot.pick && runPlot.pick.i === i && d.lines[runPlot.pick.li] && d.lines[runPlot.pick.li].pts[runPlot.pick.pi];
   const pickHtml = pick ? `<div class="plotpick"><div class="row"><b>${esc(d.lines[runPlot.pick.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(d.lines[runPlot.pick.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
     <table class="runs">${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${esc(r.name)}" title="Leave this run out of the results (Post-process → Runs: unticked there; saved with Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
@@ -2949,7 +2952,7 @@ function plotCardHtml(p, i) {
       ${chk('lines', 'lines', 'lines between the points', true)}${chk('markers', 'markers', 'a marker on each point (a shape per line)', true)}
       <label>legend ${sel('legend', p.legend || 'top right', ['top right', 'top left', 'bottom right', 'bottom left', 'none'])}</label></div>
     <div class="plotctl"><label>title ${txt('title', p.name, '200px', 'empty: its name; {NAME} of a value with one value in the plot is filled in (e.g. N = {N})')}</label><label>x label ${txt('xlabel', p.x, '150px', 'e.g. nodes; {NAME} of a value is filled in')}</label><label>y label ${txt('ylabel', plotLabelY({...p, ylabel: ''}), '180px', 'e.g. time per step [s]; {NAME} of a value is filled in')}</label>
-      ${d.lines.length > 1 || p.label ? `<label>line label ${txt('label', plotLineLabel(p), '170px', 'the label of each line in the legend: {NAME} of its series value, {y} its number, or a value with one value in the plot (a line\'s own label: beside its colour)')}</label>` : ''}</div>
+      ${d.lines.length > 1 || p.label ? `<label>line label ${txt('label', plotLineLabel(p), '170px', 'the label of each line in the legend: {NAME} of its series value, {y} its number, {nruns} its runs, or a value with one value in the plot (a line\'s own label: beside its colour)')}</label>` : ''}</div>
     ${chipsHtml}${colors ? `<div class="plotctl">${colors}</div>` : ''}
     <div class="plotfig" data-fig="${i}">${plotFigHtml(p, i, d)}</div>${pickHtml}<div class="plottip"></div></div>`;
 }
