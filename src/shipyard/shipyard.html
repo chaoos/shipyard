@@ -2052,7 +2052,10 @@ function renderRunList() {
 function renderRunInnerKeep() {
   const v = $('#run-view');
   const wrap = v.querySelector('.wrap'), wrapTop = wrap ? wrap.scrollTop : 0;
+  // (the logs shown stay where they were scrolled to; one scrolled to its end follows it as it grows)
+  const logs = new Map([...v.querySelectorAll('[data-keep]')].map(e => [e.dataset.keep, {top: e.scrollTop, left: e.scrollLeft, end: e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 4}]));
   renderRunInner(v);
+  v.querySelectorAll('[data-keep]').forEach(e => { const s = logs.get(e.dataset.keep); if (s) { e.scrollTop = s.end ? e.scrollHeight : s.top; e.scrollLeft = s.left; } });
   const wrap2 = v.querySelector('.wrap');
   if (wrap2) wrap2.scrollTop = wrapTop;
   if ($('#study-form') && !runPrev && !runPrevBusy) schedulePreview(50);
@@ -2078,7 +2081,7 @@ function renderRunInner(v) {
   else if (runTab === 'builds') body = `<table class="runs"><tr><th>target</th><th>parameters</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.map(b => {
     const id = ((b.active || [])[0] || b.last || {}).id, open = id && runBuildLog && runBuildLog.id === id;
     return `<tr><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
-      <td>${id ? `<button class="small${open ? ' on' : ''}" data-rblog="${id}">Log</button>` : ''}</td></tr>${open ? `<tr><td colspan="5"><pre class="log" style="max-height:35vh" data-blog>${esc(runBuildLog.text || 'loading…')}</pre></td></tr>` : ''}`;
+      <td>${id ? `<button class="small${open ? ' on' : ''}" data-rblog="${id}">Log</button>` : ''}</td></tr>${open ? `<tr><td colspan="5"><pre class="log" style="max-height:35vh" data-blog data-keep="blog:${id}">${esc(runBuildLog.text || 'loading…')}</pre></td></tr>` : ''}`;
   }).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table>`;
   else if (runTab === 'results') body = resultsTable(d);
   else if (runTab === 'process') body = postHtml();
@@ -4070,8 +4073,8 @@ function runLogHtml(d) {
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error ? ' · ' + esc(x.error) : ''}</span>
       <span style="margin-left:auto" class="row">${x.state === 'completed' || RUN_FAILED.includes(x.state) ? `<button class="small" data-run="again1" title="Submit this run again: the new run replaces its data (the files copied back, its values in the results)">Run again</button>` : ''}<button class="small" data-run="closelog">✕</button></span></div>
     <div class="meta mono">${esc(x.run_dir || '')} · ${esc(r.instance || '')}</div>
-    ${L.error ? `<div class="banner err">${esc(L.error)}</div>` : runLog ? `<div class="tabs"><a class="on">stdout</a></div><pre class="log" style="max-height:40vh">${esc(L.stdout || '(empty)')}</pre>
-      ${L.stderr ? `<div class="tabs"><a class="on">stderr</a></div><pre class="log" style="max-height:30vh">${esc(L.stderr)}</pre>` : ''}` : '<p class="meta pulse">loading…</p>'}</div>`;
+    ${L.error ? `<div class="banner err">${esc(L.error)}</div>` : runLog ? `<div class="tabs"><a class="on">stdout</a></div><pre class="log" style="max-height:40vh" data-keep="out:${x.id}">${esc(L.stdout || '(empty)')}</pre>
+      ${L.stderr ? `<div class="tabs"><a class="on">stderr</a></div><pre class="log" style="max-height:30vh" data-keep="err:${x.id}">${esc(L.stderr)}</pre>` : ''}` : '<p class="meta pulse">loading…</p>'}</div>`;
 }
 $('#run-view').addEventListener('input', ev => {
   if (ev.target.id === 'sf-trytext') { runTry.text = ev.target.value; return; }
