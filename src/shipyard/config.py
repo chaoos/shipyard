@@ -21,7 +21,10 @@ MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "descri
 # own wrapper and jobs if it has them. A machine without environments builds nothing.
 ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description", "run"}
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
-              "requires_env", "build_type", "build_target", "install_target", "test_target"}
+              "requires_env", "build_type", "build_target", "install_target", "test_target",
+              "list_targets", "list_tests"}
+# list_targets, list_tests: commands that print the targets and tests of a build, run in its build directory
+# (e.g. cmake --build {build} --target help, ctest --test-dir {build} -N); the page offers what they print
 # build_target, install_target: what a study that builds only some targets runs instead of build and install,
 # {build_target} the targets (e.g. make -j {jobs} {build_target}); build_targets: the names a study offers
 CODE_KEYS = LAYER_KEYS | {"path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
@@ -98,6 +101,8 @@ TYPES = {  # key: (check, what it should be)
                   "shell lines with {test_target}, the test (a name or regex) a test run runs (e.g. ctest --test-dir {build} -R {test_target})"),
   "test_targets": (lambda v: isinstance(v, list) and all(isinstance(x, str) and x.strip() and "\n" not in x for x in v),
                    "a list of test names or regexes (e.g. [\"invert_test\", \"dslash_.*\"])"),
+  "list_targets": (lambda v: isinstance(v, str), "shell lines that print the build targets (e.g. cmake --build {build} --target help)"),
+  "list_tests": (lambda v: isinstance(v, str), "shell lines that print the tests (e.g. ctest --test-dir {build} -N)"),
   "scheduler": (lambda v: v in SCHEDULERS, " or ".join(SCHEDULERS)),
   "rank_wrapper": (lambda v: isinstance(v, str), "a string (a command between srun and the program, per rank)"),
   "sbatch": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of sbatch options"),

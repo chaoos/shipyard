@@ -176,12 +176,37 @@ def project_targets(path, commands: list[str], max_age=60) -> dict:
       for m in CMAKE_TARGET.finditer(t):
         if not re.search(r"\b(IMPORTED|ALIAS|INTERFACE)\b", m[3]):
           cmake.append(m[2])
-      tests += [m[1] for m in CMAKE_TEST.finditer(t)]
+      tests += [m[1] for m in CMAKE_TEST.finditer(t) if m[1] != "NAME"]
     seen.append(f"{len(names)} CMake files" if len(names) > 1 else "CMakeLists.txt")
   out = {"make": list(dict.fromkeys(make))[:1000], "cmake": sorted(set(cmake), key=str.lower)[:1000], "files": seen,
          "tests": sorted(set(tests), key=str.lower)[:1000]}
   TARGETS_SEEN[key] = (time.time(), out)
   return out
+
+
+LISTED_SKIP = re.compile(r"CMakeFiles|\.(o|obj|d|a|so|lib|i|ii|s|cubin|ptx|fatbin|gch|pch)$|^(The following|Total|Test project)\b")
+
+
+DASHBOARD = re.compile(r"(Continuous|Experimental|Nightly)\w*\b|(edit_cache|rebuild_cache|list_install_components)\b")
+
+
+def parse_listing(text: str, kind: str) -> list[str]:
+  """The names a list_targets or list_tests command printed, one per line: ctest -N's "Test #3: name", cmake
+  --target help's "... name" (make) or "name: phony" (ninja), or a name per line; object files and the like left out."""
+  lines = [ANSI_RE.sub("", line).strip() for line in text.splitlines()]
+  ctest = [m[1] for line in lines for m in [re.match(r"Test\s*#\d+:\s*(\S+)", line)] if m]
+  if kind == "tests" and ctest:  # (ctest -N: only its test lines)
+    return list(dict.fromkeys(ctest))[:5000]
+  out = []
+  for line in lines:
+    if DASHBOARD.match(line.removeprefix("... ")):  # (CTest's dashboard targets: Experimental, Nightly...)
+      continue
+    line = re.sub(r"^\.\.\.\s*", "", line)
+    m = re.match(r"([^\s:]+)(?::|\s|$)", line)
+    if not m or LISTED_SKIP.search(m[1]) or LISTED_SKIP.search(line) or not re.fullmatch(r"[\w.+/-]+", m[1]):
+      continue
+    out.append(m[1])
+  return list(dict.fromkeys(out))[:5000]
 
 
 def make_targets(text: str) -> list[str]:

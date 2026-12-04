@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS builds (
 CREATE INDEX IF NOT EXISTS builds_cell ON builds (code, machine, variant, state);
 CREATE TABLE IF NOT EXISTS remote_checks (  -- the last look at a branch or tag on the remote of a local clone
   path TEXT, remote TEXT, ref TEXT, at REAL, data TEXT, PRIMARY KEY (path, remote, ref));
+-- what a code's list_targets and list_tests printed in a build directory (JSON lists), the last time
+CREATE TABLE IF NOT EXISTS listings (
+  code TEXT, machine TEXT, variant TEXT, at REAL, targets TEXT, tests TEXT, error TEXT,
+  PRIMARY KEY (code, machine, variant));
 CREATE TABLE IF NOT EXISTS checks (
   code TEXT, machine TEXT, variant TEXT, build INTEGER, at REAL, fingerprint TEXT, diff TEXT,
   PRIMARY KEY (code, machine, variant));

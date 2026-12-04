@@ -1222,8 +1222,8 @@ let targetText = {};  // per cell (cellKey): what is typed in
 function targetRow(d, whyNot, pb) {
   const p = d.preview;
   if (!sel || !p) return '';
-  const t = p.targets || {}, seen = new Set(), opts = [];
-  for (const [list, label] of [[t.configured, 'build_targets'], [t.make, 'make'], [t.cmake, 'CMake']])
+  const t = p.targets || {}, seen = new Set(), opts = [], ls = p.listing || {};
+  for (const [list, label] of [[t.configured, 'build_targets'], [ls.targets, 'build directory'], [t.make, 'Makefile'], [t.cmake, 'CMake files']])
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
   const edit = `<a href="#/config/codes/${esc(sel.code)}">edit</a>`;
   if (!p.build_target)
@@ -1231,9 +1231,9 @@ function targetRow(d, whyNot, pb) {
   const val = targetText[cellKey(sel)] || '';
   return `<div class="btrow"><span title="Build only these targets (separated by spaces) with the code's build_target command, in the same build directory: no configure, no install, not the codes it needs; the build stays as it was">build only</span>
     <input id="bt-target" list="bt-targets" value="${esc(val)}" placeholder="${opts.length ? 'pick or type a target' : 'type a target'}" spellcheck="false" autocomplete="off">
-    <datalist id="bt-targets">${opts.map(([x, l]) => `<option value="${esc(x)}" label="${esc(l)}"></option>`).join('')}</datalist>
+    <datalist id="bt-targets">${opts.map(([x, l]) => `<option value="${esc(x)}" label="${esc(l)}"></option>`).join('')}</datalist>${pickHtml(opts, 'bt-target')}
     <button data-do="compile-target" ${!val.trim() || pb || whyNot ? 'disabled' : ''} title="${esc(whyNot || 'Build these targets only')}">Build target</button>
-    <span class="meta">${opts.length ? `${opts.length} found` : 'none found'}${t.files && t.files.length ? ' in ' + t.files.map(esc).join(', ') : ''}</span></div>`;
+    ${listHtml(p, 'targets')}</div>`;
 }
 // A test run of one test only (the code's test_target command, {test_target} a name or regex): the tests offered
 // are the code's test_targets, the tests that failed in the last run, and the CTest tests of the clone
@@ -1241,18 +1241,43 @@ let testText = {};  // per cell (cellKey): what is typed in
 function testRow(d, whyNot, pb) {
   const p = d.preview;
   if (!sel || !p || !p.test_sh) return '';
-  const t = p.tests || {}, seen = new Set(), opts = [];
-  for (const [list, label] of [[t.configured, 'tests'], [t.failed, 'failed last time'], [t.ctest, 'CTest']])
+  const t = p.tests || {}, seen = new Set(), opts = [], ls = p.listing || {};
+  for (const [list, label] of [[t.configured, 'tests'], [t.failed, 'failed last time'], [ls.tests, 'build directory'], [t.ctest, 'CMake files']])
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
   if (!p.test_target)
     return `<div class="btrow meta">To run single tests, give ${esc(sel.code)} a <code>test_target</code> command with <code>{test_target}</code> (e.g. <code>ctest --test-dir {build} --output-on-failure -R {test_target}</code>; <a href="#/config/codes/${esc(sel.code)}">edit</a>)${opts.length ? ` — ${opts.length} tests found` : ''}</div>`;
   const val = testText[cellKey(sel)] || '';
   return `<div class="btrow"><span title="Run only this test (a name or a regex, as the code's test_target command takes it) against what is built; its result is not the build's">test only</span>
     <input id="ts-target" list="ts-targets" value="${esc(val)}" placeholder="pick a test, or type a name or regex" spellcheck="false" autocomplete="off">
-    <datalist id="ts-targets">${opts.map(([x, l]) => `<option value="${esc(x)}" label="${esc(l)}"></option>`).join('')}</datalist>
+    <datalist id="ts-targets">${opts.map(([x, l]) => `<option value="${esc(x)}" label="${esc(l)}"></option>`).join('')}</datalist>${pickHtml(opts, 'ts-target')}
     <button data-do="test-target" ${!val.trim() || pb || whyNot ? 'disabled' : ''} title="${esc(whyNot || 'Run this test only')}">Run test</button>
-    <span class="meta">${opts.length ? `${opts.length} found` : 'none found'}${t.failed && t.failed.length ? ` (${t.failed.length} failed last time)` : ''}</span></div>`;
+    ${listHtml(p, 'tests')}</div>`;
 }
+// Where the names come from: the code's list_targets / list_tests, run in the build directory (after each build of
+// all, and with List), else only what the sources show
+function listHtml(p, kind) {
+  const ls = p.listing, cmd = 'list_' + kind, edit = `<a href="#/config/codes/${esc(sel.code)}">edit</a>`;
+  const busy = pend.has('list:' + cellKey(sel));
+  if (!(p.lists || []).includes(kind))
+    return `<span class="meta">from the sources only; for the ${kind} of the build, give ${esc(sel.code)} a <code>${cmd}</code> command (e.g. <code>${kind === 'tests' ? 'ctest --test-dir {build} -N' : 'cmake --build {build} --target help'}</code>; ${edit})</span>`;
+  const n = ls && ls[kind] ? ls[kind].length : null;
+  return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(sel.machine)} now (they also run after every build of all)">${busy ? 'Listing…' : 'List'}</button>
+    <span class="meta">${n !== null ? `${n} ${kind} in the build directory (${ago(ls.at)})` : ls ? `${cmd} not run yet` : 'not listed yet'}${ls && ls.error ? ` — <span class="cellerr">${esc(ls.error)}</span>` : ''}</span>`;
+}
+// a dropdown of the names found, by where they come from: picking one puts it into the field (which takes any name)
+function pickHtml(opts, field) {
+  if (!opts.length) return '';
+  const groups = {};
+  for (const [x, l] of opts) (groups[l] = groups[l] || []).push(x);
+  return `<select data-pick="${field}" title="the names found: pick one (or type any name in the field)"><option value="">${opts.length} found ▾</option>${Object.entries(groups).map(([l, xs]) =>
+    `<optgroup label="${esc(l)}">${xs.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</optgroup>`).join('')}</select>`;
+}
+document.addEventListener('change', ev => {
+  const f = ev.target.dataset && ev.target.dataset.pick, inp = f && $('#' + f);
+  if (!inp || !ev.target.value) return;
+  inp.value = ev.target.value; ev.target.value = '';
+  inp.dispatchEvent(new Event('input', {bubbles: true})); inp.focus();
+});
 const TARGET_FIELDS = {'bt-target': [targetText, 'compile-target', 'compile'], 'ts-target': [testText, 'test-target', 'test']};
 document.addEventListener('input', ev => {
   const f = TARGET_FIELDS[ev.target.id];
@@ -1431,6 +1456,13 @@ document.addEventListener('click', async ev => {
     if (what === 'clean' && !confirm(`Clean ${sel.code}@${sel.machine}${sel.variant !== 'default' ? ':' + sel.variant : ''}: remove its build directory (and untracked files in shipyard's checkout) on ${sel.machine}? The install prefix stays; the next Update configures and builds from scratch.`)) return;
     if (['configure', 'compile', 'install', 'clean'].includes(what)) return stage([sel], what);
     if (what === 'compile-target') return stage([sel], 'compile', (targetText[cellKey(sel)] || '').trim());
+    if (what === 'list-names') {
+      const key = 'list:' + cellKey(sel), s = sel;
+      pend.set(key, {}); renderDetail();
+      try { const r = await api('/api/list', s); toast(`Listed: ${(r.targets || []).length} targets, ${(r.tests || []).length} tests${r.error ? ' — ' + r.error : ''}`, r.error ? 8000 : 3000); }
+      catch (e) { toast(e.message, 8000); }
+      pend.delete(key); return loadCell();
+    }
     if (what === 'test-target') return runTests([sel], (testText[cellKey(sel)] || '').trim());
     if (what === 'cancel') {
       const ids = cellData.builds.filter(x => ACTIVE.includes(x.state)).map(x => x.id), key = 'cancel:' + cellKey(sel);
@@ -1675,7 +1707,7 @@ function fld(label, key, value, o = {}) {
 // In the tables of a machine, a property or a variant only the settings they have are shown, with links to
 // add the others (a table usually changes one or two things).
 const LAYER_FIELDS = [['env', 'env'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
-                      ['test_target', 'test target'], ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'vars'],
+                      ['test_target', 'test target'], ['list_targets', 'list targets'], ['list_tests', 'list tests'], ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'vars'],
                       ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
 function layerFields(l, inherit) {
   const all = layerFieldsAll(l, inherit);
@@ -1713,6 +1745,10 @@ function layerFieldsAll(l, inherit) {
           hint: 'shell lines, run with Test, or after every update (test on build); failing tests do not fail the build. ctest\'s summary gives the counts' + over})
     + fld('test target', 'test_target', l.test_target, {area: true, ph: inherit ? '' : 'ctest --test-dir {build} --output-on-failure -R {test_target}',
           hint: 'optional: what a test run of some tests only runs (Builds → a build → test only), {test_target} the test name or regex, shell-quoted' + over})
+    + fld('list targets', 'list_targets', l.list_targets, {area: true, ph: inherit ? '' : 'cmake --build {build} --target help',
+          hint: 'optional: prints the targets of the build, one per line (make\'s "... name" and ninja\'s "name: phony" too); run in the build directory after every build of all, and with List. The page offers them for build only' + over})
+    + fld('list tests', 'list_tests', l.list_tests, {area: true, ph: inherit ? '' : 'ctest --test-dir {build} -N',
+          hint: 'optional: prints the tests (ctest -N\'s "Test #1: name", or a name per line); the page offers them for test only' + over})
     + fld('test wrapper', 'test_wrapper', l.test_wrapper, {mono: true, ph: 'e.g. srun -N1 -p gpu -t 30 --',
           hint: 'command prefix the tests run inside (e.g. on a node with GPUs)' + over})
     + fld('test on build', 'test_on_build', '', {html: `<div class="checks"><label><input type="checkbox" data-f="test_on_build" ${l.test_on_build ? 'checked' : ''}>run the tests after every build</label></div>`})

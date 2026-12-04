@@ -236,12 +236,13 @@ class Render:
     requires = list(dict.fromkeys(v for layer in layers[1:] for v in layer.get("requires_env", [])))  # (they add up)
     build, configure, wrapper = None, None, ""
     install = test = test_wrapper = None
-    build_t = install_t = test_t = None
+    build_t = install_t = test_t = list_t = list_ts = None
     test_on_build = False
     for layer in layers:
       if layer is not mc:
         build_t, install_t = layer.get("build_target", build_t), layer.get("install_target", install_t)
         test_t = layer.get("test_target", test_t)
+        list_t, list_ts = layer.get("list_targets", list_t), layer.get("list_tests", list_ts)
       build = layer.get("build", build) if layer is not mc else None
       configure = layer.get("configure", configure) if layer is not mc else None
       wrapper = text_of(layer.get("wrapper", wrapper))
@@ -320,10 +321,13 @@ class Render:
     configure_sh = script("configure step", configure_body) if configure_body.strip() else None
     install_sh = script("install step", install_body) if install_body.strip() else None
     test_sh = script("tests", test_body) if test_body.strip() else None
+    lists_sh = {k: script(f"list of the {k}", substitute(str(t).strip("\n"), values, f"{where} list_{k}", lists))
+                for k, t in (("targets", list_t), ("tests", list_ts)) if t and str(t).strip()}
     return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
             "layers": cfg.layer_names(code, machine, variant),
             "build_target": bool(build_t), "targets": targets or None, "commands": commands, "test_target": bool(test_t),
+            "lists_sh": lists_sh,
             "build_type_detected": detect_build_type(configure_body, build_body),
             # build_type is set but no command uses it ({build_type}, {cmake_build_type}, or the same value literally)
             "build_type_unused": bool(build_type) and not uses_build_type

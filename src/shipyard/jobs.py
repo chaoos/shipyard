@@ -12,7 +12,7 @@ from pathlib import Path
 from .hub import EOF, SSH, TIMESTAMPER, git, job_script, job_state_sh
 from .common import (ACTIVE, BAD, CONFIGURED, JOB_KINDS, KEEP_JOBS, KIND_LABEL, LOG_CHUNK, MARK, POLL_SECONDS, STAGES,
                      log)
-from .logs import (COUNT_SH, PROGRESS_GREP, fingerprint_diff, fingerprint_sh, log_sections, missing_of, parse_progress,
+from .logs import (COUNT_SH, parse_listing, PROGRESS_GREP, fingerprint_diff, fingerprint_sh, log_sections, missing_of, parse_progress,
                    parse_tests, scan_diagnostics, tests_text)
 from .machines import Machine
 from .names import base_of, on_branch, parse_spec, ref_name
@@ -745,6 +745,8 @@ fi
     self.x("UPDATE builds SET progress=NULL, memory=NULL, live_counts=NULL WHERE id=?", (build_id,))
     self.diagnostics(build_id)
     log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} {state}")
+    if state == "done" and (b["kind"] or "build") in ("build", "compile") and not b["target"]:  # (its targets and tests now)
+      threading.Thread(target=self.list_after_build, args=(b["code"], b["machine"], b["variant"]), daemon=True).start()
     self.wake.set()
 
   def diagnostics(self, build_id) -> dict | None:
@@ -836,6 +838,55 @@ fi
       cut -= 1
     cut = cut if cut else len(data)
     return data[:cut].decode("utf-8", "replace"), int(offset) + cut, b["state"], max(size, int(offset) + cut)
+
+  def list_names(self, code, machine, variant) -> dict:
+    """Run the code's list_targets and list_tests in its build directory on the machine (in its environment and
+    wrapper) and keep what they print (listings): {at, targets, tests, error}."""
+    m = self.machine(machine)
+    r = self.render(code, machine, variant, self.root(m))
+    if not r["lists_sh"]:
+      raise ValueError(f"{code} has no list_targets or list_tests command (Configuration → {code})")
+    build = shlex.quote(r["values"]["build"])
+    script = [f'd=$(mktemp -d)\nif [ ! -f {build}/env.sh ]; then echo "{MARK}nobuild"; rm -rf "$d"; exit 0; fi']
+    for k, sh in r["lists_sh"].items():
+      script.append(f'cat > "$d/{k}.sh" <<\'{EOF}\'\n{sh}{EOF}\n'
+                    f'{r["wrapper"]} bash -l "$d/{k}.sh" > "$d/{k}.out" 2> "$d/{k}.err" < /dev/null; rc=$?\n'
+                    f'echo "{MARK}{k} $rc"; head -c 4000000 "$d/{k}.out"; echo "{MARK}err"; tail -c 2000 "$d/{k}.err"')
+    script.append('rm -rf "$d"')
+    out = m.sh("\n".join(script) + "\n", timeout=300).decode("utf-8", "replace")
+    if f"{MARK}nobuild" in out:
+      raise ValueError(f"{code}@{machine}:{variant} is not built there yet (no build directory): build it first")
+    got, errors = {}, []
+    for part in out.split(MARK)[1:]:
+      head, _, body = part.partition("\n")
+      w = head.split()
+      if len(w) == 2 and w[0] in ("targets", "tests"):
+        k, rc = w[0], w[1]
+        got[k] = parse_listing(body, k)
+        last = k
+      elif w and w[0] == "err" and got:
+        if rc != "0" or not got[last]:
+          errors.append(f"list_{last}: exit code {rc}" + (f": {body.strip()[-300:]}" if body.strip() else "")
+                        + ("" if got[last] else " (no names in its output)"))
+    row = {"at": time.time(), "targets": got.get("targets"), "tests": got.get("tests"), "error": "; ".join(errors) or None}
+    self.x("INSERT OR REPLACE INTO listings VALUES (?, ?, ?, ?, ?, ?, ?)",
+           (code, machine, variant, row["at"], json.dumps(row["targets"]) if row["targets"] is not None else None,
+            json.dumps(row["tests"]) if row["tests"] is not None else None, row["error"]))
+    return row
+
+  def list_after_build(self, code, machine, variant):
+    try:
+      if self.render(code, machine, variant)["lists_sh"]:
+        self.list_names(code, machine, variant)
+    except Exception as e:
+      log.info(f"listing the targets of {code}@{machine}:{variant}: {e}")
+
+  def listing(self, code, machine, variant) -> dict | None:
+    rows = self.q("SELECT * FROM listings WHERE code=? AND machine=? AND variant=?", (code, machine, variant))
+    if not rows:
+      return None
+    x = rows[0]
+    return {"at": x["at"], "error": x["error"], **{k: json.loads(x[k]) if x[k] else None for k in ("targets", "tests")}}
 
   def check(self, code, machine, variant) -> dict:
     """The environment on the machine now, compared with the fingerprint of the last build."""

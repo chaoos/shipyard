@@ -58,6 +58,7 @@ class Handler(BaseHandler):
       preview["targets"] = {"configured": code.get("build_targets", []), **found}
       ok = self.hub.built(*key)
       failed = [t["name"] for t in ((self.hub.tests_of(ok["id"]) or {}).get("failed_tests") or [])] if ok else []
+      preview["listing"], preview["lists"] = self.hub.listing(*key), sorted(r["lists_sh"])
       preview["tests"] = {"configured": code.get("test_targets", []), "failed": failed, "ctest": found.get("tests", [])}
     except ValueError as e:
       preview, error = None, str(e)
@@ -90,6 +91,9 @@ class Handler(BaseHandler):
   def post_cancel(self, arg, bid):
     self.hub.cancel(int(bid))
     self.send_json({})
+
+  def post_list(self, arg):  # (the targets and tests of a build, as its list_targets and list_tests print them)
+    self.send_json(self.hub.list_names(arg["code"], arg["machine"], arg.get("variant", "default")))
 
   def post_check(self, arg):
     self.send_json(self.hub.check(arg["code"], arg["machine"], arg.get("variant", "default")))
@@ -256,6 +260,7 @@ Handler.ROUTES = [
   ("POST", r"/api/stage", Handler.post_stage),
   ("POST", r"/api/build/(\d+)/cancel", Handler.post_cancel),
   ("POST", r"/api/check", Handler.post_check),
+  ("POST", r"/api/list", Handler.post_list),
   ("POST", r"/api/remotes/check", Handler.post_remotes_check),
   ("POST", r"/api/remote/fetch", Handler.post_remote_fetch),
   ("POST", r"/api/machine/([^/]+)/(connect|disconnect|reconnect)", Handler.post_connection),

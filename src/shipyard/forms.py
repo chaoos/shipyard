@@ -35,7 +35,7 @@ def toml_value(v, multiline=False) -> str:
 
 
 ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
-         "requires_env", "env", "configure", "build", "install", "build_targets", "build_target", "install_target", "test", "test_target", "test_targets", "test_wrapper",
+         "requires_env", "env", "configure", "build", "install", "build_targets", "build_target", "install_target", "test", "test_target", "test_targets", "list_targets", "list_tests", "test_wrapper",
          "test_on_build"]
 
 
@@ -266,7 +266,8 @@ def to_form(kind: str, d: dict) -> dict:
     return {"env": "\n".join(as_lines(l.get("env"))), "configure": str(l.get("configure", "")).strip("\n"),
             "build": str(l.get("build", "")).strip("\n"), "install": str(l.get("install", "")).strip("\n"),
             "build_target": str(l.get("build_target", "")).strip("\n"), "install_target": str(l.get("install_target", "")).strip("\n"),
-            "test": str(l.get("test", "")).strip("\n"), "test_target": str(l.get("test_target", "")).strip("\n"), "test_wrapper": str(l.get("test_wrapper", "")),
+            "test": str(l.get("test", "")).strip("\n"), "test_target": str(l.get("test_target", "")).strip("\n"),
+            "list_targets": str(l.get("list_targets", "")).strip("\n"), "list_tests": str(l.get("list_tests", "")).strip("\n"), "test_wrapper": str(l.get("test_wrapper", "")),
             "test_on_build": bool(l.get("test_on_build")),
             "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
             "needs": needs_text(l.get("needs")) if "needs" in l else "",
@@ -308,7 +309,7 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["configure"] = text("configure", l)
     if text("build", l).strip():
       out["build"] = text("build", l)
-    for k in ("install", "build_target", "install_target", "test", "test_target"):
+    for k in ("install", "build_target", "install_target", "test", "test_target", "list_targets", "list_tests"):
       if text(k, l).strip():
         out[k] = text(k, l)
     if "build_target" in out and "{build_target}" not in out["build_target"]:
