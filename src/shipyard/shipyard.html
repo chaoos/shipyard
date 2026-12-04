@@ -2226,7 +2226,7 @@ function studyEditorHtml(isNew) {
   const exRow = (e, i) => {
     const how = EX_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
     return `<div class="srow extract" data-srow="extract"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of the results table">
-    <input type="text" data-r="file" value="${esc(e.file)}" placeholder="stdout" spellcheck="false" class="mono" list="sf-outfiles" title="the file of the run it is in: stdout (what it prints, the default), stderr, or a file it writes (a pattern: out/*.json)">
+    <input type="text" data-r="file" value="${esc(e.file)}" placeholder="stdout" spellcheck="false" class="mono" list="sf-outfiles" title="the file of the run it is in: stdout (what it prints, the default), stderr, or a file it writes: a path relative to the run's directory (where its job script runs), e.g. out/timings.json; wildcards (out/*.json) and the run's values ({N}) can be used; no absolute paths">
     <select data-r="how" title="how to read it">${Object.entries(EX_HOW).map(([x, [l]]) => `<option value="${x}" ${x === how ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(EX_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(EX_HOW[how][2])}">
     <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([x, l]) => `<option value="${x}" ${x === (e.type || 'float') ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -2286,7 +2286,7 @@ function studyEditorHtml(isNew) {
     ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script and files with the values filled in, and the job array shipyard submits. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
       `<div id="sf-preview">${previewHtml()}</div>`],
     ['results', 'Data', 'Data from each run', `The runs produce data: tell shipyard where it is and how to read it. Each value you name here becomes a column of the results table, one row per run (with the run's values, its build, nodes and time).
-      <ul><li><b>where:</b> <code>stdout</code> (what the run prints, the default), <code>stderr</code>, or a file the run writes in its directory (a pattern: <code>out/*.json</code>)</li>
+      <ul><li><b>in the file:</b> <code>stdout</code> (what the run prints, the default), <code>stderr</code>, or a file the run writes, its path <b>relative to the run's own directory</b>: the directory its job script runs in, one per run (<span data-rundir>${runDirHtml()}</span>). E.g. <code>timings.json</code>, <code>out/timings.json</code>. Wildcards: <code>out/*.json</code>, <code>**/*.csv</code>. Placeholders: the run's values (<code>out_{N}.json</code>). Not an absolute path: if the program writes elsewhere (<code>$SCRATCH</code>), copy the file into the run's directory at the end of the job script (<code>cp "$SCRATCH/out.json" .</code>). These files are copied back by themselves.</li>
       <li><b>how:</b> a <i>text pattern</i> (it prints <code>Elapsed: 12.3 s</code> → <code>Elapsed: ([0-9.]+) s</code>: the part in ( ) is the value), a <i>CSV column</i> (<code>time</code>, or its number), a <i>JSON key</i> (<code>timings.solve</code>)</li>
       <li>found several times (lines, rows, files): the last, the first, or all of them as a list</li></ul>
       Files to keep as they are: <i>copy back</i> (below). Then <b>Try it</b> on what a run printed.`,
@@ -2301,7 +2301,7 @@ function studyEditorHtml(isNew) {
         ${runTry.src ? '' : `<textarea id="sf-trytext" class="mono" rows="5" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runTry.text)}</textarea>`}
         <div id="sf-tryout">${tryHtml()}</div></div>
       <div class="fields">
-        ${sfld('copy back', 'collect', f.collect, {area: true, rows: 2, mono: true, ph: '*.log\nprofile/*.json', hint: "files of each run copied into the study's directory (stdout and stderr always are), one pattern per line"})}
+        ${sfld('copy back', 'collect', f.collect, {area: true, rows: 2, mono: true, ph: '*.log\nprofile/*.json', hint: "more files of each run to copy into the study's directory (relative to the run's directory, one pattern per line). stdout, stderr and the files values are taken from always are"})}
         ${sfld('results file', 'results', f.results, {mono: true, ph: 'results.csv', hint: "the table, in the study's directory"})}
       </div>`, `<button class="small" data-sadd="extract">+ Value</button>`],
     ['summary', 'Summary', 'Summary', isNew ? 'The study as it will be created, and what is still missing.' : 'The study as it will be saved, and what you changed since it was last saved.',
@@ -2358,7 +2358,7 @@ function phFlowHtml(key, f) {
     script: [row('defines', chips(of('script')) + ' <span class="meta">({nodes} and {ntasks} from its #SBATCH lines, unless a value has the name; {profile} from Profiling)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
     files: [row('defines', '<span class="meta">no placeholders: files in the run\'s directory</span>'), row('can use', '<span class="meta">every placeholder on the right (with <i>fill in placeholders</i>)</span>')],
     preview: [row('shows', '<span class="meta">every placeholder with the value of the run chosen</span>')],
-    results: [row('defines', '<span class="meta">no placeholders: the columns of the results table</span>'), row('can use', '<span class="meta">no placeholders: files are named as in the run\'s directory</span>')],
+    results: [row('defines', '<span class="meta">no placeholders: the columns of the results table</span>'), row('can use', `<span class="meta">in <i>in the file</i> only: the run's values</span> ${chips(values) || '<span class="meta">(the values of What varies)</span>'} <span class="meta">and wildcards <code>*</code> <code>?</code>; the path is relative to the run's directory</span>`)],
     summary: []};
   const r = flows[key] || [];
   return r.length ? `<div class="phflow">${r.join('')}</div>` : '';
@@ -2655,7 +2655,12 @@ function buildText(b) {
   return `# the build this run needs: ${b.instance}\n# what the study changes: ${b.changes}\n` +
     Object.entries(b.scripts || {}).map(([k, t]) => `\n# ---------- ${what[k] || k}\n${t}`).join('');
 }
+function runDirHtml() {  // (where a run's files are: its directory on the machine)
+  const d = runPrev && runPrev.run_dir;
+  return d ? `for the run of the preview: <code>${esc(d)}</code>` : '<code>&lt;root&gt;/studies/NAME/runs/MACHINE/POINT/rN</code> on the machine';
+}
 function updatePreviewParts() {
+  document.querySelectorAll('[data-rundir]').forEach(e => { e.innerHTML = runDirHtml(); });
   document.querySelectorAll('[data-srcfile]').forEach(e => {  // (the path as typed now)
     const inp = e.closest('[data-srow]').querySelector('[data-r=file]');
     e.innerHTML = srcCheckHtml(inp ? inp.value : e.dataset.srcfile);

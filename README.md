@@ -234,8 +234,12 @@ examples:
    temporary directory: the code's clone is not changed), here, not on the machine, and without the
    build's environment: a marker's file before and after, a script's output and its `git diff`.
 7. **Data from each run:** where the data is and how to read it; each value is a column of the
-   results table. Where: `stdout` (the default), `stderr`, or a file of the run (a pattern,
-   `out/*.json`). How: a *text pattern* (a regular expression whose `( )` is the value:
+   results table. Where: `stdout` (the default), `stderr`, or a file the run writes, its path
+   relative to the run's own directory (where its job script runs, one per run:
+   `<root>/studies/NAME/runs/MACHINE/POINT/rN`): `out/timings.json`, with wildcards
+   (`out/*.json`) and the run's values (`out_{N}.json`). Not an absolute path: a file written
+   elsewhere (`$SCRATCH`) is copied into the run's directory at the end of the job script
+   (`cp "$SCRATCH/out.json" .`). These files are copied back by themselves. How: a *text pattern* (a regular expression whose `( )` is the value:
    `Elapsed: ([0-9.]+) s`), a *CSV column* (its name in the header, or its number), a *JSON key*
    (`timings.solve`, list items by number). Found several times: the last, the first, or all.
    *Try it* on a finished run's files or on pasted output. Files to copy back, the results file.

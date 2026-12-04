@@ -337,6 +337,15 @@ class Study:
       if pat not in self.collect:
         self.collect.append(pat)
     self.extract = check_extract(d.get("extract", []), self.name)
+    for e in self.extract:  # (the files values are taken from: copied back, a placeholder as any name)
+      pat = e.get("file") or "stdout"
+      try:
+        self.fill(pat, {n: "x" for n in self.value_names()}, f"{e['name']}: the file {pat!r}")
+      except ValueError as x:
+        raise ValueError(f"{self.name}: {x}") from None
+      glob_pat = re.sub(r"\{[^{}]*\}", "*", pat)
+      if glob_pat not in ALWAYS_COLLECT + self.collect:
+        self.collect.append(glob_pat)
     self.declared = cfg.codes[self.code].get("params", {})
     self.hooks = self.load_hooks(d.get("hooks"))
     self.recipes = {}  # (the recipes of the instances worked out: runs.py keeps them)
@@ -800,6 +809,11 @@ def check_extract(rows, where: str) -> list[dict]:
     elif not str(e.get("column" if how == "csv" else "key", "")).strip():
       raise ValueError(f"{where}: {e['name']}: " + ("the column (its name in the header, or its number from 0)"
                                                          if how == "csv" else "the key (e.g. timings.solve; list items by number)"))
+    f = str(e.get("file") or "").strip()
+    if f.startswith(("/", "~", "$")) or ".." in Path(f).parts:
+      raise ValueError(f"{where}: {e['name']}: the file {f!r}: a path in the run's directory (where its job script runs: "
+                       f"e.g. stdout, out/timings.json), not an absolute one. A file written elsewhere: copy it there at "
+                       f"the end of the job script (cp \"$SCRATCH/out.json\" .)")
     if e.get("type", "float") not in ("float", "int", "str"):
       raise ValueError(f"{where}: {e['name']}: type = float, int or str")
     if e.get("match", "last") not in ("first", "last", "all"):
@@ -807,12 +821,22 @@ def check_extract(rows, where: str) -> list[dict]:
   return rows
 
 
+def file_pattern(pat: str, values: dict) -> str:
+  """The file a value is taken from, for a run: its placeholders ({N}: the run's values) filled in, as a pattern
+  (one the run has not: any name, *)."""
+  def one(m):
+    if m[1] not in values:
+      return "*"
+    return re.sub(r"([*?\[])", r"[\1]", value_text(values[m[1]]))
+  return re.sub(r"\{(\w+)\}", one, re.sub(r"\{\w+\[\d+\]\}", "*", pat))
+
+
 def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, list[str]]:
   """({metric: value}, problems) from the collected files of a run: each [[extract]] (a regex's first group, a CSV
   column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point)."""
   out, problems = {}, []
   for e in study.extract:
-    pat, how = e.get("file") or "stdout", e.get("how", "regex")
+    pat, how = file_pattern(e.get("file") or "stdout", values), e.get("how", "regex")
     files = sorted(f for f in run_dir.rglob("*") if f.is_file() and fnmatch.fnmatch(str(f.relative_to(run_dir)), pat))
     if not files:
       problems.append(f"{e['name']}: no file {pat}")
