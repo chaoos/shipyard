@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import param_values, recipe_id, split_instance, value_text
 from .render import build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, regex_group, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed)
 
@@ -822,6 +822,7 @@ rm -rf "$d"
       out_runs.append({"target": t, "variant": run["variant"], "slug": p["slug"], "key": p["key"], "values": p["values"],
                        "rep": run["rep"], "instance": run["instance"], "problem": run["problem"],
                        "res": run["res"], "node_hours": run["node_hours"],
+                       "in": s.run_in(t, run["point"]["slug"], run["rep"]),
                        "run": self.run_brief(row) if row else None})
     for r in out_runs:
       if r["problem"] and f"{r['slug']}: {r['problem']}" not in problems:
@@ -840,6 +841,7 @@ rm -rf "$d"
     return {"name": s.name, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
             "warmup": s.warmup,
+            "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()],
             "axes": {**s.lead_axes(), **s.axes, **s.zip}, "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "definition": s.path.read_text(),
@@ -1335,6 +1337,7 @@ fi
     (after the values taken changed)."""
     rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep",
                   (s.name, *FINAL))
+    rows = [r for r in rows if s.run_in(r["target"], r["slug"], r["rep"])]  # (the runs selected: Post-process)
     whole = [e["name"] for e in s.extract if e.get("how") == "file"]
     keep = set()
     builds = {}
@@ -1391,6 +1394,7 @@ fi
     extract = check_extract(extract_from_form(post.get("extract") or []), "values taken")
     derive = check_derive(derive_from_form(post.get("derive") or []), "derived columns")
     combine = str(post.get("combine") or "")
+    only, leave_out = str(post.get("only") or "").split(), [str(x) for x in post.get("leave_out") or []]
     stub = type("Post", (), {"extract": extract, "derive_cols": derive, "warmup": s.warmup, "output_paths": s.output_paths, "hook": s.hook,
                              "axis_names": s.axis_names})()
     name_of = str(file or "stdout")
@@ -1419,7 +1423,8 @@ fi
         derived, more = derive_values(derive, row_env(values, metrics, r))
         out.append({"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": r["rep"], "state": r["state"],
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,
-                    "elapsed": r["elapsed"], "node_hours": r["node_hours"]})
+                    "elapsed": r["elapsed"], "node_hours": r["node_hours"], "name": run_name(r["target"], r["slug"], r["rep"]),
+                    "in": r["id"] == 0 or run_selected(only, leave_out, r["target"], r["slug"], r["rep"])})
       shown = None
       if pick:
         local, values = Path(pick["local"]), json.loads(pick["point"] or "{}")
@@ -1441,7 +1446,7 @@ fi
                                      "g": list(m.span(g)) if g else None})
       summary = None
       if combine and out:
-        summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}) for x in out], combine))))
+        summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}) for x in out if x["in"]], combine))))
       return {"runs": out, "total": total, "file": shown, "summary": summary}
     try:
       return run_limited(work, 6)
@@ -1452,7 +1457,8 @@ fi
   def save_post(self, name, post) -> dict:
     """The study's post-processing (values taken, derived columns, repeats combined) saved; the results anew."""
     form = self.study_form(name)["form"]
-    form.update(extract=post.get("extract") or [], derive=post.get("derive") or [], combine=str(post.get("combine") or ""))
+    form.update(extract=post.get("extract") or [], derive=post.get("derive") or [], combine=str(post.get("combine") or ""),
+                only=str(post.get("only") or ""), leave_out=list(post.get("leave_out") or []))
     return self.save_study(name, form)
 
   def keep_files(self, s: Study, local: Path, under: str, rels, keep: set):

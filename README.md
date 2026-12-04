@@ -332,7 +332,11 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs (or pasted output): a run's file
   with each match marked (the `( )` and the match used in their own colours), a table of every run's
   values (what is not found, and why), the summary. A pattern that takes too long is stopped (6 s).
-  *Save* writes `[[extract]]`, `[[derive]]` and `combine` into study.toml and takes the values anew
+  Which runs are in the results: those matching `only` (each a part of the run's name
+  `MACHINE/POINT/rN`, e.g. `SOLVER=cg`, or a pattern with `*` `?`; none: all), less those unticked in
+  the table (`leave_out`); the others stay in `runs/`. *Results* shows them, with *Download
+  results.csv* (and *summary.csv*).
+  *Save* writes `[[extract]]`, `[[derive]]`, `combine`, `only` and `leave_out` into study.toml and takes the values anew
   from every finished run; runs that finish later get them too;
   *Build* builds what the runs (or the points chosen) need without running them (tab *Builds*: their
   state, progress, errors, a log each), so you can check them first; *Run* submits (and builds what

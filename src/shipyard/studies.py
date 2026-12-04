@@ -27,7 +27,7 @@ from .params import instance_name, parse_value, value_text
 
 STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "launcher", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
-              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup"}  # (command, resources, run, inputs: studies written before the job script)
+              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match", "group"}
@@ -364,6 +364,10 @@ class Study:
     self.keep = list(dict.fromkeys(keep))
     self.derive_cols = check_derive(d.get("derive", []), self.name)
     self.combine = str(d.get("combine", "") or "")
+    self.only, self.leave_out = d.get("only", []), d.get("leave_out", [])
+    for k in ("only", "leave_out"):
+      if not isinstance(getattr(self, k), list) or not all(isinstance(x, str) and x.strip() for x in getattr(self, k)):
+        raise ValueError(f"{self.name}: {k} = [the runs, as MACHINE/POINT/rN; only: patterns too]")
     if self.combine and self.combine not in COMBINE:
       raise ValueError(f"{self.name}: combine = {', '.join(COMBINE)} (the repeats of a point: results/summary.csv)")
     taken = [e["name"] for e in self.extract] + [x["name"] for x in self.derive_cols]
@@ -489,6 +493,10 @@ class Study:
             "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)),
             "command": options if tool == "custom" else f"{PROFILERS[tool]['exe']} {options}",
             "exe": PROFILERS[tool]["exe"] or shlex.split(options)[0]}
+
+  def run_in(self, target, slug, rep) -> bool:
+    """Whether the run is in the results (results.csv, summary.csv; only, leave_out: Post-process)."""
+    return run_selected(self.only, self.leave_out, target, slug, rep)
 
   def profiled(self, rep) -> bool:
     """Whether the run of this repeat (1, 2, …) is profiled."""
@@ -1030,6 +1038,19 @@ def row_env(values: dict, metrics: dict, run: dict) -> dict:
   return {**env, **values, **metrics}
 
 
+def run_name(target, slug, rep) -> str:
+  """A run's name in a study: MACHINE/POINT/rN (what the run selection matches)."""
+  return f"{target}/{slug}/r{rep}"
+
+
+def run_selected(only: list, leave_out: list, target, slug, rep) -> bool:
+  """Whether a run is in the results: it matches one of only (a pattern with * ? [ ]: the whole name; else a part of
+  it, e.g. SOLVER=cg), if there are any, and is not left out (by its name)."""
+  n = run_name(target, slug, rep)
+  hit = lambda p: fnmatch.fnmatchcase(n, p) if any(c in p for c in "*?[") else p in n  # noqa: E731
+  return (not only or any(hit(p) for p in only)) and n not in leave_out
+
+
 def summary_csv(study, runs: list[dict], how: str) -> str:
   """The repeats of each point combined (its completed runs, per machine; the warm-up repeats left out): each number
   the mean, median, min or max of its repeats (with mean: NAME_std too), and repeats: how many there were."""
@@ -1218,7 +1239,7 @@ def write_if_changed(path: Path, text: str) -> bool:
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
 STUDY_ORDER = ["name", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "launcher", "script", "collect",
-               "hooks", "results", "keep", "combine", "array_limit"]
+               "hooks", "results", "keep", "combine", "only", "leave_out", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
 
@@ -1296,6 +1317,7 @@ def study_to_form(data: dict, d: Path) -> dict:
                 for e in data.get("extract", []) if e.get("how") != "file"],
     "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", ""))} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
+    "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
   }
 
@@ -1510,6 +1532,12 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if t("combine") not in COMBINE:
       raise ValueError(f"repeats combined: {', '.join(COMBINE)}")
     data["combine"] = t("combine")
+  only = str(f.get("only") or "").split()
+  if only:
+    data["only"] = only
+  leave = list(dict.fromkeys(str(x).strip() for x in f.get("leave_out") or [] if str(x).strip()))
+  if leave:
+    data["leave_out"] = leave
   ex = extract_from_form(f.get("extract") or [])
   if ex:
     data["extract"] = ex

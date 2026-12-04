@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 
 from .clones import clone_refs
-from .hub import BaseHandler
+from .hub import BaseHandler, NotFound
 from .common import HTML_FILE, ICONS
 from .status import brief
 
@@ -180,6 +180,13 @@ class Handler(BaseHandler):
     except ValueError as e:
       self.send_json({"name": name, "error": str(e)})
 
+  def get_study_download(self, arg, name, file):
+    """The study's results.csv or summary.csv, as a file to save (STUDY-results.csv)."""
+    p = self.hub.study(name).results_dir / file
+    if not p.is_file():
+      raise NotFound(f"{name}: no {file} yet")
+    self.send_path(p, "text/csv; charset=utf-8", name=f"{name}-{file}", attachment=True)
+
   def post_study_submit(self, arg, name):
     self.send_json(self.hub.submit_study(name, arg.get("mode", "both"), bool(arg.get("repin")), arg.get("points") or None))
 
@@ -248,6 +255,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/build", Handler.post_study_build_runs),
   ("POST", r"/api/study/([\w.-]+)/process", Handler.post_study_process),
   ("POST", r"/api/study/([\w.-]+)/post", Handler.post_study_post_save),
+  ("GET", r"/api/study/([\w.-]+)/download/(results\.csv|summary\.csv)", Handler.get_study_download),
   ("POST", r"/api/study/([\w.-]+)/poll", Handler.post_study_poll),
   ("GET", r"/api/run/(\d+)/log", Handler.get_run_log),
   ("GET", r"/api/instances", Handler.get_instances),
