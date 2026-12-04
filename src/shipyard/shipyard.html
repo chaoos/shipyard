@@ -330,6 +330,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .srow.use select { width: auto; }
 .srow.use .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
 #sf-profcheck .good { color: var(--ok); } #sf-profcheck .bad { color: var(--err); }
+.srcchk { margin-top: 4px; font-size: 12.5px; } .srcchk .good { color: var(--ok); } .srcchk .bad { color: var(--err); }
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
@@ -2087,11 +2088,22 @@ const USE_KINDS = [
   ['cmake', 'build', 'CMake flag', '-D{name}={}', 'added to the cmake call of the code\'s configure command (or where it has <code>{study_cmake_args}</code>); <code>{}</code> the value, <code>{NAME[0]}</code> the first part of 8x8x4'],
   ['make', 'build', 'make variable', '{name}={}', 'given to make as on its command line (by MAKEFLAGS, or where the build command has <code>{study_make_args}</code>)'],
   ['template', 'build', 'marker in a file of the code', '@{name}@', 'the marker, replaced by the value in that file of the source (path in the repository); <code>config.h.in</code> is written to <code>config.h</code>, other files are changed in place'],
-  ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>)'],
+  ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>). Written here, or a script of the code itself: its path in the repository (checked at the commit the study builds) and its arguments, <code>{}</code> the value'],
 ];
 const USE_KIND = Object.fromEntries(USE_KINDS.map(k => [k[0], k]));
 const useDefault = (u) => (USE_KIND[u.as] || USE_KIND.flag)[3].replaceAll('{name}', u.value || 'NAME');
-const useText = u => { const k = USE_KIND[u.as] || USE_KIND.flag; return `${u.value} → ${k[2]}${u.as === 'script' ? ` (${u.lang || 'shell'})` : `: ${(u.text || '').trim() || useDefault(u)}`}${u.file ? ` in ${u.file}` : ''}`; };
+const useText = u => {
+  const k = USE_KIND[u.as] || USE_KIND.flag;
+  if (u.as === 'script') return `${u.value} → ${u.src === 'repo' ? `script of the code: ${u.file} ${(u.text || '').trim() || '{}'}` : `script on the source (${u.lang || 'shell'})`}`;
+  return `${u.value} → ${k[2]}: ${(u.text || '').trim() || useDefault(u)}${u.file ? ` in ${u.file}` : ''}`;
+};
+function srcCheckHtml(file) {  // (whether a script of the code is in its repository: from the preview)
+  const hits = ((runPrev && runPrev.source_files) || []).filter(x => x.file === String(file || '').trim().replace(/^\.\//, ''));
+  if (!file || !hits.length) return `<span class="meta">${file ? 'looked for with the preview…' : ''}</span>`;
+  const bad = hits.filter(x => !x.ok);
+  return bad.length ? `<span class="bad">✗ not in the repository at ${bad.map(x => esc(x.sha.slice(0, 10)) + (hits.length > 1 ? ` (${esc(x.variant)})` : '')).join(', ')}</span>`
+    : `<span class="good">✓ in the repository at ${esc(hits[0].sha.slice(0, 10))}</span>`;
+}
 function sfld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
   const input = o.html !== undefined ? o.html : o.area ? `<textarea data-s="${key}"${o.lang ? ` data-lang="${o.lang}"` : ''} class="${o.mono ? 'mono' : ''}" rows="${o.rows || Math.min(16, String(value || '').split('\n').length + 1)}" spellcheck="false"${ph}>${esc(value)}</textarea>`
@@ -2125,7 +2137,7 @@ function readStudyForm() {
   const val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? (e.type === 'checkbox' ? e.checked : e.value) : ''; };
   f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip')}));
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || ''}));
-  f.uses = rows('uses').map(r => ({value: val(r, 'value'), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell'}));
+  f.uses = rows('uses').map(r => ({value: val(r, 'value'), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here'}));
   f.extract = rows('extract').map(r => {
     const how = val(r, 'how') || 'regex', d = val(r, 'detail');
     return {name: val(r, 'name'), file: val(r, 'file'), how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d : '', key: how === 'json' ? d : '', type: val(r, 'type'), match: val(r, 'match')};
@@ -2177,11 +2189,15 @@ function studyEditorHtml(isNew) {
       <select data-r="as" title="how it gets into the runs">${grp('run', 'at run time: the same build for every value')}${grp('build', 'at compile time: a build per value')}</select>
       ${k[0] === 'file' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="input.txt" spellcheck="false" class="mono" list="sf-runfiles" style="width:150px" title="the run's file">` : ''}
       ${k[0] === 'template' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="include/config.h.in" spellcheck="false" class="mono" style="width:200px" title="the file, a path in the code's repository">` : ''}
-      ${k[0] === 'script' ? `<select data-r="lang">${[['shell', 'shell (bash)'], ['python', 'Python']].map(([x, l]) => `<option value="${x}" ${x === (u.lang || 'shell') ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+      ${k[0] === 'script' ? `<select data-r="src" title="where the script is">${[['here', 'written here'], ['repo', 'a script of the code (its repository)']].map(([x, l]) => `<option value="${x}" ${x === (u.src || 'here') ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          ${u.src === 'repo' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="tools/set_size.py" spellcheck="false" class="mono" style="width:190px" title="its path in the code's repository">
+            <input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="{}" spellcheck="false" class="mono" style="width:120px" title="its arguments: {} is the value (empty: the value)">` : ''}
+          <select data-r="lang" title="what runs it">${[['shell', u.src === 'repo' ? 'bash' : 'shell (bash)'], ['python', u.src === 'repo' ? 'python3' : 'Python']].map(([x, l]) => `<option value="${x}" ${x === (u.lang || (/\.py$/.test(u.file || '') ? 'python' : 'shell')) ? 'selected' : ''}>${l}</option>`).join('')}</select>`
         : `<input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="${esc(useDefault(u))}" spellcheck="false" class="mono" style="flex:1;min-width:140px" title="empty: ${esc(useDefault(u))}">`}
       <span class="pill ${k[1] === 'build' ? 'build' : ''}">${k[1] === 'build' ? 'a build per value' : 'run time'}</span>
       <button class="small" data-srm="uses" data-i="${i}">Remove</button></div>
-      ${k[0] === 'script' ? `<textarea data-r="text" data-lang="${u.lang === 'python' ? 'py' : 'sh'}" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
+      ${k[0] === 'script' && u.src === 'repo' ? `<div class="srcchk" data-srcfile="${esc(u.file || '')}">${srcCheckHtml(u.file)}</div>` : ''}
+      ${k[0] === 'script' && u.src !== 'repo' ? `<textarea data-r="text" data-lang="${u.lang === 'python' ? 'py' : 'sh'}" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
       <div class="hint">${k[4]}</div></div>`;
   };
   const usedBy = n => (f.uses || []).filter(u => u.value === n).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]);
@@ -2337,8 +2353,9 @@ function normForm(f) {
     launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
     scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
     axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: !!a.zip})), repeats: t(f.repeats || '1'),
-    uses: (f.uses || []).filter(u => t(u.value)).map(u => ({value: t(u.value), as: t(u.as) || 'flag', text: u.as === 'script' ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(),
-      file: ['file', 'template'].includes(u.as) ? t(u.file).trim() : '', lang: u.as === 'script' ? t(u.lang) || 'shell' : ''})),
+    uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), as: t(u.as) || 'flag',
+      text: u.as === 'script' && !repo ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(), file: ['file', 'template'].includes(u.as) || repo ? t(u.file).trim() : '',
+      lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : ''}; }),
     params: Object.fromEntries(Object.entries(f.params || {}).filter(([, v]) => t(v) !== '').map(([k, v]) => [k, t(v)])),
     script: t(f.script).replace(/\s+$/, ''), files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false})),
     extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key)).map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
@@ -2436,6 +2453,7 @@ function summaryHtml(f = readStudyForm()) {
   if (n.scaling.kind && !splitVals(n.scaling.size).length) missing.push(['varies', 'the problem size (the scaling)']);
   if (!n.script.trim()) missing.push(['script', 'a job script']);
   if (n.uses.some(u => u.as === 'flag') && !n.script.includes('{args}')) missing.push(['script', '{args} in the job script (where the flags go)']);
+  for (const x of ((p && p.source_files) || []).filter(x => !x.ok)) missing.push(['varies', `${x.file} in the code's repository (at ${x.sha.slice(0, 10)})`]);
   if (n.profile.tool && !n.script.includes('{profile}')) missing.push(['script', '{profile} in the job script (where the profiler goes)']);
   if (runProf.out && runProf.out.results && runProf.out.results.some(r => !r.ok)) missing.push(['script', `${runProf.out.tool} on ${runProf.out.results.filter(r => !r.ok).map(r => r.target).join(', ')}`]);
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
@@ -2580,6 +2598,10 @@ function buildText(b) {
     Object.entries(b.scripts || {}).map(([k, t]) => `\n# ---------- ${what[k] || k}\n${t}`).join('');
 }
 function updatePreviewParts() {
+  document.querySelectorAll('[data-srcfile]').forEach(e => {  // (the path as typed now)
+    const inp = e.closest('[data-srow]').querySelector('[data-r=file]');
+    e.innerHTML = srcCheckHtml(inp ? inp.value : e.dataset.srcfile);
+  });
   for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', () => placeholdersHtml(readStudyForm())], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml]]) { const e = $(id); if (e) e.innerHTML = fn(); }
 }
 function schedulePreview(ms = 700) {

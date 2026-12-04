@@ -17,7 +17,7 @@ import tomllib
 from collections import defaultdict
 from pathlib import Path
 
-from .hub import EOF, NotFound, TIMESTAMPER, job_script as detached_script, job_state_sh
+from .hub import EOF, NotFound, git, TIMESTAMPER, job_script as detached_script, job_state_sh
 from .common import ACTIVE, BAD, MARK, log
 from .config import Config, text_of
 from .names import base_of
@@ -228,6 +228,7 @@ class Runs:
         run, rr, a, out["runs"], out["problems"] = self.preview_run(s, pick)
       except ValueError as e:
         out["error"] = str(e)
+        out["source_files"] = s.source_checks
         if not out["runs"]:
           try:
             pts, _ = s.points()
@@ -235,6 +236,7 @@ class Runs:
           except ValueError:
             pass
         return out
+      out["source_files"] = s.source_checks
       out["pick"] = {"target": run["target"], "slug": run["point"]["slug"], "rep": run["rep"]}
       out.update({k: rr[k] for k in ("script", "files", "sbatch", "dropped", "launcher", "run_dir", "run_env", "res")})
       out["files"] = {k: v for k, v in rr["files"].items() if k != RUN_SCRIPT}
@@ -395,10 +397,11 @@ rm -rf "$d"
       except ValueError as e:
         problems.append(str(e))
         commit = None
+      missing = self.source_missing(s, v, commit)
       for t in s.targets[v]:
         tvars = {k: text_of(x) for k, x in cfg.targets[t].get("vars", {}).items()}
         for p in points:
-          problem, inst, res = p["problem"], None, {}
+          problem, inst, res = p["problem"] or missing, None, {}
           if not problem:
             try:
               inst = s.instance(v, p["values"], commit)
@@ -411,6 +414,27 @@ rm -rf "$d"
                         "res": res, "node_hours": s.node_hours(res) if res else None})
     self.keep_recipes(s)
     return out, problems
+
+  def source_missing(self, s: Study, variant, commit) -> str | None:
+    """Whether the scripts of the code the study runs (a value used as a script of the code: its path) are in the
+    code's repository at the commit its builds use (pinned, else the clone's now); what is not, or None. Each look
+    goes to s.source_checks: [{variant, file, ok, sha}]."""
+    files = [u["file"] for u in s.uses if u["as"] == "script" and u.get("file")]
+    if not files:
+      return None
+    sha = commit or self.snapshot(s.code, variant).get("sha")
+    if not sha:
+      return None  # (no snapshot: that problem is reported on its own)
+    path, bad = Path(self.config().codes[s.code]["path"]).expanduser(), []
+    for f in dict.fromkeys(files):
+      try:
+        git("cat-file", "-e", f"{sha}:{f}", cwd=path, timeout=30)
+        ok = True
+      except Exception:
+        ok = False
+        bad.append(f)
+      s.source_checks.append({"variant": variant, "file": f, "ok": ok, "sha": sha[:12]})
+    return f"{', '.join(bad)}: not in {s.code}'s repository at {sha[:10]} (a script of the code the study runs)" if bad else None
 
   def keep_recipes(self, s: Study):
     """The recipes of the study's instances into the database (by their hash: a build finds its own there)."""

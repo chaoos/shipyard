@@ -339,6 +339,7 @@ class Study:
     self.declared = cfg.codes[self.code].get("params", {})
     self.hooks = self.load_hooks(d.get("hooks"))
     self.recipes = {}  # (the recipes of the instances worked out: runs.py keeps them)
+    self.source_checks = []  # (whether the scripts of the code it uses are in its repository: runs.py looks)
 
   def value_names(self) -> list[str]:
     """Every value a point has by name: the scaling's (with what it works out) and the study's own."""
@@ -365,10 +366,11 @@ class Study:
       if kind not in RUNTIME_USES + COMPILE_USES:
         raise ValueError(f"{self.name}: {n}: as = {', '.join(RUNTIME_USES + COMPILE_USES)}")
       text = str(u.get("text") if u.get("text") is not None else "")
+      repo_file = str(u.get("file", "")).strip().removeprefix("./") if kind == "script" else ""
       if not text.strip():
-        if kind == "script":
-          raise ValueError(f"{where}: the script")
-        text = USE_DEFAULT_TEXT[kind].replace("{name}", n)
+        if kind == "script" and not repo_file:
+          raise ValueError(f"{where}: the script (written here, or file = its path in the code's repository)")
+        text = "{}" if kind == "script" else USE_DEFAULT_TEXT[kind].replace("{name}", n)
       item = {"value": n, "as": kind, "text": text}
       if kind in ("file", "template"):
         f = str(u.get("file", "")).strip()
@@ -380,10 +382,14 @@ class Study:
       if kind == "env" and not ENV_NAME.fullmatch(text.strip()):
         raise ValueError(f"{where}: {text!r} is not the name of an environment variable")
       if kind == "script":
-        item["lang"] = u.get("lang") or "shell"
+        item["lang"] = u.get("lang") or ("python" if repo_file.endswith(".py") else "shell")
         if item["lang"] not in ("shell", "python"):
           raise ValueError(f"{where}: lang = shell or python")
-      if kind in ("cmake", "make"):  # (a compile-time use knows only its own value: else every point is a build)
+        if repo_file:  # (a script of the code itself: file is its path in the repository, text its arguments)
+          if repo_file.startswith(("/", "~")) or ".." in Path(repo_file).parts:
+            raise ValueError(f"{where}: file = {repo_file!r}: a path in the code's repository (e.g. tools/set_size.py)")
+          item["file"] = repo_file
+      if kind in ("cmake", "make") or repo_file:  # (a compile-time use knows only its own value: else every point is a build)
         try:
           self.fill(text.replace("{}", "1"), {n: "1x1x1x1x1x1x1x1"}, where, lenient=False)
         except ValueError:
@@ -439,6 +445,9 @@ class Study:
         rec.append({"as": u["as"], "arg": self.fill(u["text"].replace("{}", vt), {n: v}, f"{n} used as {u['as']}")})
       elif u["as"] == "template":
         rec.append({"as": "template", "file": u["file"], "marker": u["text"], "value": vt})
+      elif u.get("file"):
+        rec.append({"as": "script", "lang": u["lang"], "file": u["file"], "name": n, "value": vt,
+                    "args": self.fill(u["text"].replace("{}", vt), {n: v}, f"{n} used as a script")})
       else:
         rec.append({"as": "script", "lang": u["lang"], "text": u["text"], "name": n, "value": vt})
     if not rec:
@@ -957,7 +966,8 @@ def study_to_form(data: dict, d: Path) -> dict:
     "profile": {"tool": (data.get("profile") or {}).get("tool", ""), "options": str((data.get("profile") or {}).get("options", "")),
                 "setup": "\n".join(as_lines((data.get("profile") or {}).get("setup"))), "runs": (data.get("profile") or {}).get("runs", "first")},
     "uses": [{"value": str(u.get("value", "")), "as": u.get("as", "flag"), "text": str(u.get("text", "")),
-              "file": str(u.get("file", "")), "lang": u.get("lang", "shell")} for u in data.get("use", [])],
+              "file": str(u.get("file", "")), "lang": u.get("lang", "python" if str(u.get("file", "")).endswith(".py") else "shell"),
+              "src": "repo" if u.get("as") == "script" and u.get("file") else "here"} for u in data.get("use", [])],
     "extract": [{"name": e.get("name", ""), "file": e.get("file", ""), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last")} for e in data.get("extract", [])],
@@ -1106,10 +1116,17 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     text = str(u.get("text") or "").replace("\r\n", "\n")
     if text.strip():
       item["text"] = text if item["as"] == "script" else text.strip()
-    if item["as"] in ("file", "template"):
+    repo = item["as"] == "script" and t("src", u) == "repo"
+    if item["as"] in ("file", "template") or repo:
       item["file"] = t("file", u)
-    if item["as"] == "script" and t("lang", u) and t("lang", u) != "shell":
-      item["lang"] = t("lang", u)
+      if repo and not item["file"]:
+        raise ValueError(f"{item['value']} used as a script of the code: its path in the repository (e.g. tools/set_size.py)")
+    if repo and "text" in item:
+      item["text"] = item["text"].strip()
+    if item["as"] == "script":
+      lang = t("lang", u) or ("python" if repo and item["file"].endswith(".py") else "shell")
+      if lang != ("python" if repo and item["file"].endswith(".py") else "shell"):
+        item["lang"] = lang
     uses.append(item)
   if uses:
     data["use"] = uses

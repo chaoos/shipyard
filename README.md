@@ -195,7 +195,9 @@ examples:
        `{study_make_args}`), a *marker in a file of the code* (`@BLOCK@` in `include/config.h.in`,
        written to `include/config.h`; other files are changed in place), a *script on the source*
        (shell or Python, run in the checkout before configuring, in the build's environment, the
-       value in `$VALUE`);
+       value in `$VALUE`): written in the form, or a script of the code itself, its path in the
+       repository (`tools/set_size.py`, with arguments, `{}` the value), which shipyard looks for at
+       the commit the study builds (a missing one keeps the runs from being submitted);
      - neither: a placeholder `{NAME}`, wherever you write it.
      The study's changes to a build are kept by their hash: its parameter build is
      `VARIANT[+HASH]` (with the code's own build parameters, if it has any), shared by every study

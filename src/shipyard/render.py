@@ -87,6 +87,8 @@ def recipe_text(rec: list) -> str:
       out.append(f"make {x['arg']}")
     elif x["as"] == "template":
       out.append(f"{x['file']}: {x['marker']}={x['value']}")
+    elif x.get("file"):
+      out.append(f"{x['file']} {x['args']}".strip())
     else:
       out.append(f"{x['lang']} script ({x['name']}={x['value']})")
   return "; ".join(out)
@@ -99,6 +101,11 @@ def prepare_body(rec: list) -> str:
     if x["as"] == "template":
       out.append(f"python3 - {q(x['file'])} {q(template_dest(x['file']))} {q(x['marker'])} {q(x['value'])} <<'SHIPYARD_EOF'\n"
                  f"{FILL_PY}SHIPYARD_EOF")
+    elif x["as"] == "script" and x.get("file"):  # (a script of the code: in the checkout)
+      f = q(x["file"])
+      out.append(f'[ -f {f} ] || {{ echo "[shipyard] {x["file"]}: not in the source (the study runs it)"; exit 1; }}\n'
+                 f'echo "[shipyard] {x["file"]} {x["args"]} ({x["name"]}={x["value"]})"\n'
+                 f"VALUE={q(x['value'])} {x['name']}={q(x['value'])} {'python3' if x['lang'] == 'python' else 'bash'} {f} {x['args']}")
     elif x["as"] == "script":
       env = f"VALUE={q(x['value'])} {x['name']}={q(x['value'])}"
       out.append(f'echo "[shipyard] {x["lang"]} script of the study ({x["name"]}={x["value"]})"')
