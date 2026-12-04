@@ -959,7 +959,8 @@ rm -rf "$d"
             "axes": {**s.lead_axes(), **s.axes, **s.zip}, "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "definition": s.path.read_text(),
-            "metrics": [e["name"] for e in s.extract], "counts": self.counts(out_runs)}
+            "metrics": [e["name"] for e in s.extract], "counts": self.counts(out_runs),
+            "units": {e["name"]: e["unit"] for e in [*s.extract, *s.derive_cols] if e.get("unit")}}
 
   @staticmethod
   def counts(runs) -> dict:

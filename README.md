@@ -386,7 +386,8 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   the whole match), CSV columns, JSON keys (in stdout, stderr or an output
   file; the last, first, the n-th (from 0: `match = 2`) or all if found several times), derived columns (`gflops = flops / elapsed
   / 1e9`: numbers, the values, `elapsed_s`, `node_hours`, `repeat`, + - * / // % **, `x[0]`, `abs`,
-  `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`) and the
+  `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`), each with an
+  optional unit (`unit = "GB/s"`: in the tables, and in the plots' axis labels, `bw [GB/s]`), and the
   repeats of each point combined (mean with its standard deviation, median, min or max:
   `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs (or pasted output): a run's file
   with each match marked (the `( )` and the match used in their own colours), a table of every run's

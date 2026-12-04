@@ -349,7 +349,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .vrow input[type=text] { width: 100%; min-width: 0; }
 .vrow .vhint { grid-column: 2 / -1; margin: -2px 0 6px; font-size: 12.5px; color: var(--muted); }
 @media (max-width: 700px) { .vtab { grid-template-columns: minmax(0, 1fr); } .vrow .vhint { grid-column: 1; } .vrow.vhead { display: none; } }
-.srow.extract { display: grid; grid-template-columns: 120px 130px 120px minmax(0, 1fr) 120px 110px 150px auto; gap: 8px; align-items: center; }
+.srow.extract { display: grid; grid-template-columns: 120px 130px 120px minmax(0, 1fr) 120px 110px 72px 150px auto; gap: 8px; align-items: center; }
 .runs td.nf { color: var(--err); text-align: center; }
 .srow.use .row { gap: 8px; }
 .srow.use select { width: auto; }
@@ -369,7 +369,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
-.srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) 90px auto; gap: 8px; align-items: center; }
 mark.pm { background: color-mix(in srgb, var(--run) 18%, transparent); color: inherit; border-radius: 2px; }
 mark.pm.grp { background: color-mix(in srgb, var(--run) 38%, transparent); }
 mark.pm.used { outline: 1px solid var(--run); }
@@ -2353,8 +2353,8 @@ async function loadPost() {
   runPost = {name, busy: true, file: 'stdout', run: null, sample: '', seq: 0};
   try {
     const r = await api(`/api/study/${encodeURIComponent(name)}/form`), f = r.form;
-    const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || ''})),
-                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || []};
+    const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || ''})),
+                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || []};
     Object.assign(runPost, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
     runPlot = {name, plots: JSON.parse(JSON.stringify(f.plots || [])), orig: JSON.stringify(f.plots || []), out: null, seq: 0, pick: null, cache: []};
   } catch (e) { runPost.error = e.message; }
@@ -2381,11 +2381,13 @@ function postHtml() {
       <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">
       ${how === 'regex' ? `<select data-r="group" title="which part of the match is the value: one of the pattern's ( ) (the first, if you choose none), or the whole match">${ppGroupOpts(detail, e.group)}</select>` : '<span></span>'}
       <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([k, l]) => opt(k, e.type || 'float', l)).join('')}</select>
+      <input type="text" data-r="unit" value="${esc(e.unit || '')}" placeholder="unit" spellcheck="false" class="mono" title="its unit (e.g. s, GB/s, GFlop/s): shown in the tables and the plots' axis labels (bw [GB/s])">
       ${matchHtml(e.match, e.nth, 'which one, if it is found several times (lines, rows, files)')}
       <button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>`;
   };
   const dvRow = (x, i) => `<div class="srow derive" data-pprow="derive"><input type="text" data-r="name" value="${esc(x.name)}" placeholder="gflops" spellcheck="false" class="mono" title="its name: a column of results.csv">
     <span class="meta">=</span><input type="text" data-r="expr" value="${esc(x.expr)}" placeholder="flops / elapsed / 1e9" spellcheck="false" class="mono" title="numbers, names, + - * / // % **, ( ), x[0] and abs, min, max, round, sqrt, log, log2, log10, exp, int, float, len, sum, mean">
+    <input type="text" data-r="unit" value="${esc(x.unit || '')}" placeholder="unit" spellcheck="false" class="mono" title="its unit (e.g. GFlop/s): shown in the tables and the plots' axis labels">
     <button class="small" data-pprm="derive" data-i="${i}">Remove</button></div>`;
   return `<div id="pp-editor">
     <div class="row" style="margin:8px 0"><button class="primary${runPost.saving ? ' busy' : ''}" data-ppsave ${dirty && !runPost.saving ? '' : 'disabled'}>Save</button>
@@ -2394,7 +2396,7 @@ function postHtml() {
     <div class="subhead">Runs <span class="help">the finished runs in the results (results.csv, summary.csv): those matching one of these (none: all), each a part of the run's name <code>MACHINE/POINT/rN</code> (e.g. <code>SOLVER=cg</code>) or a pattern of the whole name with <code>*</code> <code>?</code> (e.g. <code>*/N=32_*/r1</code>); and of those the ones ticked in the table below. The others stay in <code>runs/</code>, only not in the results</span></div>
     <div class="row"><input type="text" data-ppsel value="${esc(f.only || '')}" placeholder="all finished runs (e.g. SOLVER=cg  N=32_)" spellcheck="false" class="mono" style="flex:1"></div>
     <div class="subhead">Values from each run's files <span class="help">each a column of results.csv: a text pattern, a CSV column or a JSON key, in stdout, stderr or an output file (Settings → Output)</span><button class="small" data-ppadd="extract">+ Value</button></div>
-    ${(f.extract || []).length ? `<div class="srow extract head meta"><span>name</span><span>in the file</span><span>how</span><span>pattern, column or key</span><span>the value is</span><span>type</span><span>if several</span><span></span></div>` : ''}
+    ${(f.extract || []).length ? `<div class="srow extract head meta"><span>name</span><span>in the file</span><span>how</span><span>pattern, column or key</span><span>the value is</span><span>type</span><span>unit</span><span>if several</span><span></span></div>` : ''}
     ${(f.extract || []).map(exRow).join('') || '<p class="meta">None yet: <b>+ Value</b>.</p>'}
     <div class="subhead">Derived columns <span class="help">worked out of a run's values, one after another: the values taken, the run's values (<code>N</code>, <code>nodes</code> …), <code>elapsed_s</code>, <code>node_hours</code>, <code>repeat</code>; e.g. <code>elapsed / N</code>, <code>mean(times)</code> of a value taken with “all”</span><button class="small" data-ppadd="derive">+ Column</button></div>
     ${(f.derive || []).map(dvRow).join('') || '<p class="meta">None.</p>'}
@@ -2451,7 +2453,7 @@ function ppLiveHtml() {
   const cell = (r, n, v, kind) => v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
   const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
   const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([n, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${esc(n)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
-    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>machine</th><th>point</th><th>rep</th>${names.map(n => `<th class="num">${esc(n)}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}</th>`).join('')}</tr>
+    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>machine</th><th>point</th><th>rep</th>${names.map(n => `<th class="num">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
     ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td>${r.rep}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n])).join('')}</tr>`; }).join('')}</table></div>` : '';
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
@@ -2462,9 +2464,9 @@ function readPost() {
   if (!ed || !runPost || !runPost.form) return runPost && runPost.form;
   const rows = k => [...ed.querySelectorAll(`[data-pprow="${k}"]`)], val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? e.value : ''; };
   const extract = rows('extract').map(r => { const how = val(r, 'how') || 'regex', d = val(r, 'detail');
-    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')),
+    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(),
       group: how === 'regex' && val(r, 'group') !== (rxGroups(d).length ? '1' : '0') ? val(r, 'group') : ''}; });
-  const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim()}));
+  const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim()}));
   const c = ed.querySelector('[data-ppcombine]');
   const sel = ed.querySelector('[data-ppsel]');
   return {extract, derive, combine: c ? c.value : runPost.form.combine, only: sel ? sel.value : runPost.form.only || '', leave_out: runPost.form.leave_out || []};
@@ -2705,7 +2707,7 @@ function plotFill(text, vars) {
   });
 }
 const plotTitle = (p, d) => plotFill(p.title !== undefined && p.title !== '' ? p.title : p.name, d.vars);
-const plotXText = (p, d) => plotFill(p.xlabel || p.x, d.vars);
+const plotXText = (p, d) => plotFill(p.xlabel || withUnit(p.x, unitOf(p.x)), d.vars);
 const plotYText = (p, d) => plotFill(plotLabelY(p), d.vars);
 const plotLineLabel = p => [(p.y || []).length > 1 ? '{y}' : '', p.series ? (p.series === 'machine' ? '{machine}' : `${p.series}={${p.series}}`) : ''].filter(Boolean).join(' · ') || '{y}';
 // --- drawing: an SVG (its own colours: on the page as the theme, in a download light) ---
@@ -2726,7 +2728,20 @@ function plotLogTicks(a, b, two) {  // (a log axis over [a, b]: powers of 2, or 
   return t;
 }
 const plotFmt = v => { if (!plotNum(v)) return String(v); const a = Math.abs(v); return a && (a >= 1e5 || a < 1e-3) ? v.toExponential(a >= 1e5 && Number.isInteger(v / 10 ** Math.floor(Math.log10(a))) ? 0 : 1).replace('e+', 'e') : String(+v.toPrecision(4)); };
-const plotLabelY = p => p.ylabel || ({speedup: 'speedup', efficiency: 'parallel efficiency', per_x: `${(p.y || []).join(', ')} / ${p.x}`}[p.as || 'value'] || (p.y || []).join(', '));
+// Units of the values (Post-process: unit of a value taken or a derived column; as edited there), for labels: bw [GB/s]
+function unitOf(k) {
+  const f = runPost && runPost.name === runSel && runPost.form, e = f && [...(f.extract || []), ...(f.derive || [])].find(x => x.name === k);
+  if (e) return e.unit || '';
+  const u = (runData && runData.units) || {};
+  return u[k] || {elapsed_s: 's', elapsed: 's'}[k] || '';
+}
+const withUnit = (n, u) => u ? `${n} [${u}]` : n;
+function plotYUnits(p) {  // (a plot's y label with units: one shared unit at the end, else each its own)
+  const ys = p.y || [], us = ys.map(unitOf), one = us.every(u => u === us[0]);
+  if ((p.as || 'value') === 'per_x') { const xu = unitOf(p.x); return withUnit(`${ys.join(', ')} / ${p.x}`, one && us[0] ? (xu ? `${us[0]}/${xu}` : us[0]) : ''); }
+  return one ? withUnit(ys.join(', '), us[0]) : ys.map((y, i) => withUnit(y, us[i])).join(', ');
+}
+const plotLabelY = p => p.ylabel || ({speedup: 'speedup', efficiency: 'parallel efficiency', per_x: plotYUnits(p), value: plotYUnits(p)}[p.as || 'value'] || (p.y || []).join(', '));
 const plotColor = (p, l, i, mode) => (p.colors || {})[l.label] || PLOT_PAL[mode][i % 8];
 function plotMark(shape, x, y, r, fill, ring) {
   const st = `fill="${fill}" stroke="${ring}" stroke-width="1.5"`;
@@ -3100,7 +3115,7 @@ $('#run-view').addEventListener('mousemove', ev => {
   const i = +c.dataset.plot, p = runPlot.plots[i], d = runPlot.cache[i], [li, pi] = pt.dataset.pt.split(':').map(Number);
   const l = d && d.lines[li], q = l && l.pts[pi]; if (!q) return;
   const err = q.hi > q.lo ? (Math.abs(q.hi - q.y - (q.y - q.lo)) < 1e-9 * Math.abs(q.y || 1) ? ` ± ${plotFmt(q.hi - q.y)}` : ` (${plotFmt(q.lo)} – ${plotFmt(q.hi)})`) : '';
-  tip.innerHTML = `<b>${esc(l.label)}</b><br>${esc(p.x)} = ${esc(plotFmt(q.x))}<br>${esc(plotLabelY(p))} = <b>${esc(plotFmt(q.y))}</b>${esc(err)}<br><span class="meta">${q.n} repeat${q.n > 1 ? 's' : ''}${q.n > 1 && (p.as || 'value') === 'value' ? `, σ ${esc(plotFmt(q.sd))}` : ''} · click: its runs</span>`;
+  tip.innerHTML = `<b>${esc(l.label)}</b><br>${esc(p.x)} = ${esc(plotFmt(q.x))}${esc(unitOf(p.x) ? ' ' + unitOf(p.x) : '')}<br>${esc((p.y || []).length > 1 ? l.y : plotLabelY(p).replace(/ \[[^\]]*\]$/, ''))} = <b>${esc(plotFmt(q.y))}</b>${esc(err)}${esc((p.as || 'value') === 'value' && unitOf(l.y) ? ' ' + unitOf(l.y) : '')}<br><span class="meta">${q.n} repeat${q.n > 1 ? 's' : ''}${q.n > 1 && (p.as || 'value') === 'value' ? `, σ ${esc(plotFmt(q.sd))}` : ''} · click: its runs</span>`;
   const r = c.getBoundingClientRect();
   tip.style.display = 'block';
   const x = ev.clientX - r.left + 14, y = ev.clientY - r.top + 14;
@@ -3532,7 +3547,7 @@ function normForm(f) {
     script: t(f.script).replace(/\s+$/, ''), files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false})),
     extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key) || e.how === 'file').map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
       regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '',
-      type: e.how === 'file' ? 'float' : t(e.type) || 'float', match: e.how === 'file' ? 'last' : matchOf(t(e.match), t(e.nth))})),
+      type: e.how === 'file' ? 'float' : t(e.type) || 'float', match: e.how === 'file' ? 'last' : matchOf(t(e.match), t(e.nth)), unit: t(e.unit).trim()})),
     outputs: (f.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), about: t(o.about).trim(), keep: o.keep !== false})), results: t(f.results),
     keep_std: {stdout: (f.keep_std || {}).stdout !== false, stderr: (f.keep_std || {}).stderr !== false},
     patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff)})),
@@ -4435,7 +4450,7 @@ function resultsTable(d) {
   if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? 'Every completed run is left out (Post-process → Runs).' : 'No completed runs yet.'}</p>`;
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...done.flatMap(r => Object.keys(r.run.metrics || {}))])];
-  return head + `<table class="runs"><tr><th>target</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}</th>`).join('')}</tr>
+  return head + `<table class="runs"><tr><th>target</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
     ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td>${r.rep}</td>
       <td class="num">${fmtSecs(r.run.elapsed)}</td><td class="num">${fmtH(r.run.node_hours)}</td>${metrics.map(m => `<td class="num mono">${esc(r.run.metrics[m] ?? '')}</td>`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;

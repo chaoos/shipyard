@@ -30,7 +30,7 @@ STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "re
               "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
-EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match", "group"}
+EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match", "group", "unit"}  # (unit: e.g. s, GB/s)
 EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
 COMBINE = ("mean", "median", "min", "max")  # (the repeats of a point combined: results/summary.csv)
 # [[plot]]: a plot of the study's results (tab Plot): drawn by the page, downloaded on request
@@ -1008,6 +1008,8 @@ def check_extract(rows, where: str) -> list[dict]:
       check_path(e["file"], f"{where}: {e['name']}: the file")
     if e.get("type", "float") not in ("float", "int", "str"):
       raise ValueError(f"{where}: {e['name']}: type = float, int or str")
+    if "unit" in e and (not isinstance(e["unit"], str) or "\n" in e["unit"]):
+      raise ValueError(f"{where}: {e['name']}: unit = a text (e.g. \"s\", \"GB/s\")")
     m = e.get("match", "last")
     if m not in ("first", "last", "all") and not (isinstance(m, int) and not isinstance(m, bool) and m >= 0):
       raise ValueError(f"{where}: {e['name']}: match = first, last (default), all, or a number n (the n-th, from 0)")
@@ -1129,7 +1131,7 @@ def check_derive(rows, where: str) -> list[dict]:
     raise ValueError(f"{where}: [[derive]] tables (name, expr)")
   out, names = [], set()
   for x in rows:
-    if not isinstance(x, dict) or set(x) - {"name", "expr"} or not str(x.get("name") or "").strip() or not str(x.get("expr") or "").strip():
+    if not isinstance(x, dict) or set(x) - {"name", "expr", "unit"} or not str(x.get("name") or "").strip() or not str(x.get("expr") or "").strip():
       raise ValueError(f"{where}: each derived column needs a name and an expression: {x}")
     n = str(x["name"]).strip()
     if not re.fullmatch(r"[A-Za-z_]\w*", n):
@@ -1138,7 +1140,9 @@ def check_derive(rows, where: str) -> list[dict]:
       raise ValueError(f"{where}: derived column {n} twice")
     names.add(n)
     parse_expr(x["expr"], f"{where}: {n}")
-    out.append({"name": n, "expr": str(x["expr"]).strip()})
+    if "unit" in x and (not isinstance(x["unit"], str) or "\n" in x["unit"]):
+      raise ValueError(f"{where}: derived column {n}: unit = a text (e.g. \"GFlop/s\")")
+    out.append({"name": n, "expr": str(x["expr"]).strip(), **({"unit": x["unit"].strip()} if str(x.get("unit") or "").strip() else {})})
   return out
 
 
@@ -1290,7 +1294,8 @@ def derive_from_form(rows: list) -> list[dict]:
       continue
     if not n or not e:
       raise ValueError(f"derived column {n or e!r}: " + ("an expression (e.g. flops / elapsed / 1e9)" if n else "a name"))
-    out.append({"name": n, "expr": e})
+    unit = str(x.get("unit") or "").strip()
+    out.append({"name": n, "expr": e, **({"unit": unit} if unit else {})})
   return out
 
 
@@ -1521,9 +1526,10 @@ def study_to_form(data: dict, d: Path) -> dict:
               "patches": [str(x) for x in u.get("patches") or []]} for u in data.get("use", [])],
     "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
-                 "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", ""))}
+                 "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
+                 "unit": str(e.get("unit", ""))}
                 for e in data.get("extract", []) if e.get("how") != "file"],
-    "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", ""))} for x in data.get("derive", [])],
+    "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", ""))} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
     "plots": [dict(p) for p in data.get("plot", [])],
     "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],
@@ -1578,6 +1584,8 @@ def extract_from_form(rows: list) -> list[dict]:
       if not (m in ("first", "all") or m.isdigit()):
         raise ValueError(f"{item['name']}: which one: first, last, all, or a number (from 0), not {m!r}")
       item["match"] = int(m) if m.isdigit() else m
+    if what and t("unit", e):
+      item["unit"] = t("unit", e)
     if what == "regex" and t("group", e):
       item["group"] = int(t("group", e)) if t("group", e).isdigit() else t("group", e)
     ex.append(item)
