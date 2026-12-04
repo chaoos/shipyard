@@ -260,7 +260,8 @@ examples:
    lists the study's placeholders that nothing uses (its values, the scaling's: no use in *What
    varies*, and not in the job script, an input file, a use's text, an output path, a build
    parameter, profiling or the hooks): runs that would differ only in their names. Of `{nodes}`
-   and `{nodes_grid}`, and of `{size}` and `{local_size}`, one is enough.
+   and `{nodes_grid}`, and of `{size}` and `{local_size}`, one is enough. Another warning lists values like
+   `1x2x3x4` of which only some parts are used (`{NAME[1]}`), never the whole value nor all parts.
 
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
 previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
