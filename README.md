@@ -229,8 +229,9 @@ examples:
      that changes the build the same way. A compile-time use takes only its own value (another
      would make a build of every point).
    - A table shows the points with every value they have, and how many builds they need.
-3. **Patch:** edits of the code's files. Find a file of the source (at the commit the study's builds
-   use: its first variant's, pinned or as it is now), edit it in the page, *Save edit*: the edit is its
+3. **Patch:** edits of the code's files. Choose a file of the source at the commit the study's builds
+   use (its first variant's, pinned or as it is now): *Browse…* its tree of folders, or find it by a
+   part of its path. Edit it in the page, *Save edit*: the edit is its
    `git diff`, listed with its diff to edit again or remove. Each build of the study applies them to
    the checkout (`git apply`) before anything else changes it (markers, scripts); one that no longer
    applies (the code changed) stops the build with a message. Kept in the study's `patches/`
