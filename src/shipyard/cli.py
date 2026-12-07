@@ -729,11 +729,24 @@ def cmd_study_list(y: Yard, args):
           + (f", {s['node_hours']:.1f} node-hours" if s["node_hours"] else "") + (f"  — {first_line(s['description'])}" if s["description"] else ""))
 
 
+def plan_factors(p) -> list[str]:
+  """What the runs multiply out of: each axis with its count, each group of paired values once (they go through
+  their values together), the targets and the repeats."""
+  paired = {k for g in p.get("zip", {}).values() for k in g}
+  out = [f"{k} {len(v)}" for k, v in p["axes"].items() if k not in paired]
+  out += [f"{', '.join(g)} paired {len(next(iter(g.values())))}" for g in p.get("zip", {}).values() if g]
+  targets = sum(len(ts) for ts in p["targets"].values())
+  if targets > 1:
+    out.append(f"{targets} targets")
+  if p["repeats"] > 1:
+    out.append(f"{p['repeats']} repeats")
+  return out
+
+
 def cmd_study_plan(y: Yard, args):
   p = y.study_plan(args.study)
   print(f"{p['name']}: {p['code']}:{', '.join(p['variants'])} on {', '.join(t for ts in p['targets'].values() for t in ts)}"
-        f", {len(p['runs'])} runs ({' × '.join(f'{k} {len(v)}' for k, v in p['axes'].items())}"
-        + (f" × {p['repeats']} repeats" if p["repeats"] > 1 else "") + ")")
+        f", {len(p['runs'])} runs ({' × '.join(plan_factors(p))})")
   for v, pin in p["pins"].items():
     ref = f" ({v.partition('@')[2]})" if "@" in v else ""
     if "error" in pin:

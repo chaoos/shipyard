@@ -1139,7 +1139,7 @@ rm -rf "$d"
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
             "warmup": s.warmup,
             "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()],
-            "axes": {**s.lead_axes(), **s.axes, **s.zip}, "results": str(s.results_dir), "launcher": s.launcher,
+            "axes": {**s.lead_axes(), **s.axes, **s.zip}, "zip": s.zip_groups, "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "definition": s.path.read_text(),
             "metrics": [e["name"] for e in s.extract], "counts": self.counts(out_runs),
