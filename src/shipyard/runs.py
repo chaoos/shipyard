@@ -206,43 +206,38 @@ class Runs:
       raise ValueError(f"{f}: {e}") from None
     form = study_to_form(data, f.parent)
     form["name"] = name
-    return {"form": form, "error": None if isinstance(s, Study) else s["error"], "path": str(f),
+    return {"form": form, "error": None if isinstance(s, Study) else s["error"], "path": str(f), "dir": str(f.parent),
             "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,)))}
+
+  def new_study_id(self, loc: dict) -> str:
+    """The next number not taken in location loc, nor by any study (its id and directory: 1, 2, …)."""
+    taken = set(self.studies()) | {p.name for p in Path(loc["dir"]).glob("*")} | set(
+      r["study"] for r in self.q("SELECT DISTINCT study FROM runs"))
+    n = 1 + max((int(x) for x in taken if x.isdigit()), default=0)
+    while str(n) in taken:
+      n += 1
+    return str(n)
 
   def study_draft(self, name, form, location=None) -> dict:
     """What saving the page's form would write: {f (study.toml now), target (where it goes), data, files, old, new}.
-    name None: a new study in location (a studies glob)."""
-    new = str(form.get("name") or "").strip()
-    if not NAME_RE.fullmatch(new):
-      raise ValueError(f"name {new!r}: letters, digits, _, - and . (not first)")
-    studies = self.studies()
+    name None: a new study in location (a studies glob), its id the next number. A study's id (its directory, its
+    runs, its paths on the machines) never changes; its title (the name shown) is any text."""
     if name is None:
       loc = next((x for x in self.study_locations() if x["pattern"] == location), None)
       if not loc:
         raise ValueError("choose where the study goes (a studies glob DIR/*/study.toml)")
+      new = self.new_study_id(loc)
       f = Path(loc["dir"]) / new / loc["file"]
-      if f.parent.exists():
-        raise ValueError(f"{f.parent} exists already")
-      old = {"_dir": new}
+      old = {}
     else:
+      new = name
       f, _ = self.study_entry(name)
       try:
         old = tomllib.loads(f.read_text())
       except (tomllib.TOMLDecodeError, OSError):
         old = {}
-      old["_dir"] = f.parent.name
-    if new != name and new in studies:
-      raise ValueError(f"there is a study {new} already")
-    if name is not None and new != name and self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,)):
-      raise ValueError(f"{name} has runs: it keeps its name")
     data, files = study_from_form(form, old)
-    # renamed (no runs yet): its directory too, if it is named after it
-    if name is not None and new != name and f.parent.name == name and not (f.parent.parent / new).exists():
-      data.pop("name", None)
-      target = f.parent.parent / new / f.name
-    else:
-      target = f
-    return {"f": f, "target": target, "data": data, "files": files, "old": old, "new": new}
+    return {"f": f, "target": f, "data": data, "files": files, "old": old, "new": new}
 
   @contextlib.contextmanager
   def draft_study(self, draft: dict):
@@ -957,7 +952,7 @@ rm -rf "$d"
           pins[v if ref is None else f"{v}@{ref}"] = {"error": str(e)}
     groups = {(r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
-    return {"name": s.name, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
+    return {"name": s.name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
             "warmup": s.warmup,
             "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()],
@@ -991,12 +986,12 @@ rm -rf "$d"
     out = []
     for name, s in self.studies().items():
       if not isinstance(s, Study):
-        out.append({"name": name, "path": s["path"], "error": s["error"]})
+        out.append({"name": name, "title": name, "path": s["path"], "error": s["error"]})
         continue
       counts = defaultdict(int)
       for r in self.q("SELECT state FROM runs WHERE study=?", (name,)):
         counts[r["state"]] += 1
-      out.append({"name": name, "path": str(s.path), "description": s.description, "code": s.code, "error": None,
+      out.append({"name": name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code, "error": None,
                   "counts": dict(counts), "targets": sorted({t for ts in s.targets.values() for t in ts}),
                   "node_hours": sum(r["node_hours"] or 0 for r in self.q("SELECT node_hours FROM runs WHERE study=?", (name,)))})
     return out

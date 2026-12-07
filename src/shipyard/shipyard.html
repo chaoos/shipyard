@@ -2277,7 +2277,7 @@ async function loadRunLog() {
 }
 function renderRun() { renderRunList(); renderRunInnerKeep(); }
 function renderRunList() {
-  $('#run-list').innerHTML = `<h4>Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}" href="#/runs/${esc(st.name)}">${esc(st.name)}
+  $('#run-list').innerHTML = `<h4>Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc(st.code)} · ${esc(st.targets.join(', '))}`}</span>
     ${st.counts && Object.keys(st.counts).length ? `<span class="meta">${Object.entries(st.counts).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}</a>`).join('')
     || '<p class="meta" style="padding:0 8px">No studies yet: <b>+ New</b>.</p>'}`;
@@ -2298,7 +2298,7 @@ function renderRunInner(v) {
   if (!runSel) { v.innerHTML = `<div class="detail"><p class="meta">Choose a study, or make one with <b>+ New</b>: a program, where it runs, what varies from run to run (e.g. a strong or weak scaling), the job script and files of a run, and what to take from its output.</p></div>`; return; }
   const d = runData;
   if (!d) { v.innerHTML = '<div class="detail"><p class="meta pulse">loading…</p></div>'; return; }
-  if (d.error) { v.innerHTML = `<div class="detail"><h3>${esc(d.name)}</h3><div class="banner err" style="margin-top:8px">${esc(d.error)}</div>${studyEditorHtml(false)}</div>`; return; }
+  if (d.error) { v.innerHTML = `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${esc(d.error)}</div>${studyEditorHtml(false)}</div>`; return; }
   const targetsOf = [...new Set(d.runs.map(r => r.target))];
   if (runOn && !targetsOf.includes(runOn)) runOn = '';
   const sel = runPoints.size || runOn ? ` (${[runPoints.size ? `${runPoints.size} point${runPoints.size > 1 ? 's' : ''}` : '', runOn ? 'on ' + runOn : ''].filter(Boolean).join(', ')})` : '';
@@ -2323,7 +2323,7 @@ function renderRunInner(v) {
   else if (runTab === 'plot') body = plotTabHtml();
   else body = null;
   v.innerHTML = `<div class="detail">
-    <div class="row"><h3>${esc(d.name)}</h3>${countChips(d.counts)}
+    <div class="row"><h3>${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${countChips(d.counts)}
       <span style="margin-left:auto" class="row">
         ${targetsOf.length > 1 ? `<label class="meta" title="What Build, Run, Rerun failed, Run again and Cancel act on: every machine, or one (e.g. one added later, without running the others again)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, t])].map(([v, l]) => `<option value="${esc(v)}" ${v === runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
         ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them` : building ? 'Builds are under way (tab Builds)' : 'Everything the runs need is built', !toBuild)}
@@ -2336,7 +2336,7 @@ function renderRunInner(v) {
     ${d.description ? `<div class="meta">${esc(d.description)}</div>` : ''}
     <div class="meta">${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))} · ${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
-    <div class="meta mono">${esc(d.path)} → results ${esc(d.results)}</div>
+    <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(esc).join('\n')}</div>` : ''}
     <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
       ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}</div>
@@ -3000,7 +3000,8 @@ async function loadPlotData() {
 }
 // --- downloads: made here (light) ---
 function plotSave(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
-const plotFile = p => `${runSel}-${String(p.name || 'plot').trim().replace(/[^\w.-]+/g, '_')}`;
+const studyTitle = () => (runData && runData.name === runSel && runData.title) || runSel;  // (the name shown; runSel: its id)
+const plotFile = p => `${studyTitle()}-${String(p.name || 'plot').trim()}`.replace(/[^\w.-]+/g, '_');
 function plotCsv(p, d) {
   const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v), f = v => plotNum(v) ? String(+v.toPrecision(10)) : '';
   const rows = [['series', 'y', p.x, 'value', 'low', 'high', 'repeats', 'ideal']];
@@ -3016,7 +3017,7 @@ function plotPy(p, d) {
   const mk = {circle: 'o', square: 's', triangle: '^', diamond: 'D', down: 'v', cross: 'x'};
   const title = plotTitle(p, d);
   return `#!/usr/bin/env python3
-"""${title.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}: study ${runSel}, as shipyard's tab Plot drew it. python3 ${name}.py writes ${name}.pdf and ${name}.png.
+"""${title.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}: study ${studyTitle()}, as shipyard's tab Plot drew it. python3 ${name}.py writes ${name}.pdf and ${name}.png.
 The points: ${PLOT_ERR.find(e => e[0] === (p.error || 'std'))[1]} error bars, ${p.stat || 'mean'} of the repeats (the data below: also the plot's "data" download)."""
 import csv
 import io
@@ -3193,7 +3194,7 @@ let runPatch = {busy: false, files: null, key: null, err: null, find: '', open: 
 let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
 // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
-  const f = {name: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
+  const f = {name: '', title: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', warmup: '', launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '',
     scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', options: '', setup: '', runs: 'first'}, params: {}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
@@ -3312,6 +3313,15 @@ function sfld(label, key, value, o = {}) {
     : `<input type="text" data-s="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}${o.list ? ` list="${o.list}"` : ''}>`;
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
 }
+// a path with a button that copies it (also where the clipboard API is not allowed: plain http)
+const pathCopy = (p, what = 'the path') => p ? `<span class="mono">${esc(p)}</span> <button class="small" data-copy="${esc(p)}" title="Copy ${esc(what)} to the clipboard">Copy</button>` : '';
+function copyText(text) {
+  const ok = () => toast(`Copied: ${text}`);
+  const old = () => { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select();
+    try { document.execCommand('copy') ? ok() : toast(text); } catch { toast(text); } t.remove(); };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(ok, old); else old();
+}
+document.addEventListener('click', ev => { const b = ev.target.closest('[data-copy]'); if (b) { ev.preventDefault(); copyText(b.dataset.copy); } });
 const sselect = (key, value, opts) => `<select data-s="${key}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 const splitVals = t => (/[,\n]/.test(t || '') ? String(t).split(/[,\n]+/) : String(t || '').trim().split(/\s+/)).filter(x => x.trim());
 const axisValues = a => splitVals(a.values);
@@ -3356,7 +3366,7 @@ function studyEditorHtml(isNew) {
   if (isNew && !L.length) return `<div class="editor"><div class="row"><h3>New study</h3><span style="margin-left:auto">${close}</span></div>
     <p>First, where studies go: a directory with one directory per study.</p>
     <div class="fields"><label>directory</label><div><input type="text" id="rglob" value="~/studies/*/study.toml" spellcheck="false">
-      <div class="hint">* is the study's name. Kept in the configuration (${esc(runMeta.config_path || 'shipyard.toml')}).</div></div></div>
+      <div class="hint">* is the study's id (a number: 1, 2, …). Kept in the configuration (${esc(runMeta.config_path || 'shipyard.toml')}).</div></div></div>
     <p><button class="primary" data-rglob>Use it</button></p></div>`;
   if (isNew && !L.some(l => l.pattern === runLoc)) runLoc = L[0].pattern;
   const c = codes[f.code] || {variants: {}, params: {}}, vs = Object.keys(c.variants);
@@ -3466,8 +3476,11 @@ function studyEditorHtml(isNew) {
     </div>` : ''}`;
   const sections = [
     ['where', 'Where', 'What runs where', 'A study runs a program that shipyard builds, on the machines you choose, once for every combination of the values in <i>What varies</i>.', `<div class="fields">
-      ${isNew ? sfld('in', '', '', {html: `<select id="sf-location">${L.map(l => `<option value="${esc(l.pattern)}" ${l.pattern === runLoc ? 'selected' : ''}>${esc(l.dir)}/</option>`).join('')}</select>`, hint: 'where shipyard keeps it (its own directory, named after it): results and copied-back outputs go there too'}) : ''}
-      ${sfld('name', 'name', f.name, {mono: true, ph: 'solver-scaling', hint: 'letters, digits, _ - .' + (runFormInfo.has_runs ? ' (it has runs: it keeps its name)' : '')})}
+      ${isNew ? sfld('in', '', '', {html: `<select id="sf-location">${L.map(l => `<option value="${esc(l.pattern)}" ${l.pattern === runLoc ? 'selected' : ''}>${esc(l.dir)}/</option>`).join('')}</select>`, hint: 'where shipyard keeps it (its own directory, numbered): results and copied-back outputs go there too'}) : ''}
+      ${sfld('name', 'title', f.title, {ph: 'Solver scaling on daint', hint: 'the name shown: any text, changed any time (nothing moves)'})}
+      ${sfld('directory', '', '', {html: isNew ? `<span class="meta">${esc(((L.find(l => l.pattern === runLoc) || {}).dir) || '')}/<i>the next number</i>, given when it is created</span>`
+        : pathCopy(runFormInfo.dir || ''), hint: isNew ? 'its id: the directory, its runs, its paths on the machines, the CLI (it never changes)'
+        : `its id <code>${esc(f.name)}</code>: the directory, its runs, its paths on the machines, the CLI (<code>shipyard study submit ${esc(f.name)}</code>); it never changes`})}
       ${sfld('description', 'description', f.description, {ph: 'How the solver scales on 1 to 16 nodes'})}
       ${sfld('code', '', '', {html: sselect('code', f.code, Object.keys(codes).map(x => [x, x])), hint: 'the program, as configured under Configuration → codes'})}
       ${sfld('variants', '', '', {html: checks('variants', vs.map(v => [v, esc(v), chosen.includes(v)])) || '<span class="meta">none</span>', hint: 'which builds of it (several: each is compared)'})}
@@ -3595,7 +3608,7 @@ function phFlowHtml(key, f) {
 function normForm(f) {
   const t = v => v === undefined || v === null ? '' : String(v);
   const sc = f.scaling || {};
-  return {name: t(f.name), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(), targets: [...(f.targets || [])].sort(), commit: t(f.commit),
+  return {name: t(f.name), title: t(f.title), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(), targets: [...(f.targets || [])].sort(), commit: t(f.commit),
     launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
     build_target: t(f.build_target).split(/[,\s]+/).filter(Boolean).join(' '),
     on: (f.on || []).map(x => ({key: t(x.key).trim(), sbatch: t(x.sbatch).split('\n').map(o => o.trim()).filter(o => o && !o.startsWith('#')).join('\n'),
@@ -4475,7 +4488,7 @@ async function saveStudy(btn) {
       : await api(`/api/study/${encodeURIComponent(runSel)}/form`, {form: runForm});
     const created = runNew;
     runFormDirty = false; runFormErr = null; runNew = false;
-    toast(created ? `Study ${r.name} created` : 'Saved');
+    toast(created ? `Study ${r.name} created: ${r.path.replace(/\/[^/]*$/, '')}` : 'Saved');
     if (created) runTab = 'runs';
     if (r.name !== runSel) { location.hash = '#/runs/' + r.name; return; }
     await loadStudyForm();
@@ -4716,8 +4729,8 @@ $('#run-view').addEventListener('click', async ev => {
     return schedulePreview(50);
   }
   if (t.closest('[data-sdelete]')) {
-    if (!confirm(`Delete the study ${runSel}? Its directory goes, with the results and the outputs copied back (${runFormInfo.path || ''}). The runs' directories on the machines stay.`)) return;
-    try { await api(`/api/study/${encodeURIComponent(runSel)}/delete`, {}); runFormDirty = false; toast(`${runSel} deleted`); location.hash = '#/runs'; }
+    if (!confirm(`Delete the study ${studyTitle()}? Its directory goes, with the results and the outputs copied back (${runFormInfo.path || ''}). The runs' directories on the machines stay.`)) return;
+    try { await api(`/api/study/${encodeURIComponent(runSel)}/delete`, {}); runFormDirty = false; toast(`${studyTitle()} deleted`); location.hash = '#/runs'; }
     catch (e) { toast(e.message, 8000); }
     return;
   }
@@ -4728,9 +4741,9 @@ $('#run-view').addEventListener('click', async ev => {
   const act = b.dataset.run, points = [...runPoints], on = runOn ? [runOn] : null, onText = runOn ? ` on ${runOn}` : '';
   if (act === 'closelog') { runPick = null; runLog = null; return renderRun(); }
   if (act === 'clearpts') { runPoints.clear(); return renderRun(); }
-  if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${runSel}?`)) return;
+  if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
   const one = act === 'again1' && runData && (runData.runs.find(x => x.run && x.run.id === runPick) || null);
-  if (act === 'again' && !confirm(`Run again the ${b.textContent.replace(/\D/g, '')} finished runs${points.length ? ' of the chosen points' : ` of ${runSel} (every point)`}${onText}? Each new run replaces the data of the old one: the files copied back and its values in the results (results.csv, summary.csv) are gone until it is done.`)) return;
+  if (act === 'again' && !confirm(`Run again the ${b.textContent.replace(/\D/g, '')} finished runs${points.length ? ' of the chosen points' : ` of ${studyTitle()} (every point)`}${onText}? Each new run replaces the data of the old one: the files copied back and its values in the results (results.csv, summary.csv) are gone until it is done.`)) return;
   if (act === 'again1' && (!one || !confirm(`Run ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`))) return;
   runBusy.add(act); renderRun();
   try {

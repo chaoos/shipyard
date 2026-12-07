@@ -200,7 +200,12 @@ A study runs a program many times, once per *point*, and collects what the runs 
 weak scaling, a parameter scan, a comparison of variants or machines. It is made and changed on the
 page (*Runs* → *+ New*, then *Settings*); shipyard keeps it as a directory of its own (the files the
 form writes, later the outputs and results), under the directory chosen the first time
-(`studies = ["~/studies/*/study.toml"]` in the configuration). The form is a row of numbered tabs
+(`studies = ["~/studies/*/study.toml"]` in the configuration), numbered: `~/studies/3/`. The number
+is its id (the directory, its runs, its paths on the machines, `shipyard study submit 3`, the
+page's address) and never changes; its *name* is only what is shown (`title = "…"` in study.toml),
+any text, changed whenever you like, runs or not. The study's page and *What runs where* show its
+directory, with *Copy* (to the clipboard). Older studies keep their directory's name as their id.
+The form is a row of numbered tabs
 (*← / →* go through them in order; a dot marks a tab changed since the study was saved), with
 examples:
 

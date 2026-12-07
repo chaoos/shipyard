@@ -25,7 +25,7 @@ from .config import LAUNCHERS, RUN_KEYS, SCHEDULERS, Config, as_lines, run_table
 from .names import variant_dir
 from .params import instance_name, parse_value, value_text
 
-STUDY_KEYS = {"name", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "hooks", "collect",
+STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
               "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
@@ -242,6 +242,9 @@ class Study:
     self.name = str(d.get("name") or self.dir.name)
     if not NAME_RE.fullmatch(self.name):
       raise ValueError(f"{self.path}: name {self.name!r}: letters, digits, _, - and . (not first)")
+    if not isinstance(d.get("title", ""), str):
+      raise ValueError(f"{self.path}: title = a text (the name shown)")
+    self.title = d.get("title", "").strip() or self.name  # (the name shown: any text, changed freely; name is its id)
     self.description = str(d.get("description", ""))
     self.code = d.get("code")
     if self.code not in cfg.codes:
@@ -1449,7 +1452,7 @@ def write_if_changed(path: Path, text: str) -> bool:
 
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
-STUDY_ORDER = ["name", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "script", "collect",
+STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "script", "collect",
                "hooks", "results", "keep", "combine", "only", "leave_out", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
@@ -1500,7 +1503,7 @@ def study_to_form(data: dict, d: Path) -> dict:
   by_path = {o["path"]: o["name"] for o in outputs}
   out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731
   return {
-    "name": str(data.get("name", "")), "description": str(data.get("description", "")), "code": data.get("code", ""),
+    "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")), "code": data.get("code", ""),
     "variants": variants if isinstance(variants, list) else [variants], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
@@ -1604,8 +1607,10 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   old = old or {}
   t = lambda k, src=f: str(src.get(k) or "").strip()  # noqa: E731
   data = {}
-  if t("name") and t("name") != old.get("_dir"):
-    data["name"] = t("name")
+  if old.get("name"):  # (its id, if study.toml gives one: else its directory's name; it never changes)
+    data["name"] = old["name"]
+  if t("title"):
+    data["title"] = t("title")
   if t("description"):
     data["description"] = t("description")
   data["code"] = t("code")
