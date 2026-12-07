@@ -37,7 +37,8 @@ code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fo
 code { background: var(--code); padding: 1px 4px; border-radius: 4px; }
 pre { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow: auto; margin: 0; }
 pre.log { max-height: 65vh; white-space: pre; }
-pre .ts { color: var(--muted); }
+pre .ts { color: var(--muted); user-select: none; }
+pre .ts::before { content: attr(data-ts); }  /* (drawn, not text: selecting and copying the log leaves the timestamps out) */
 pre .sy { color: var(--accent); }
 pre .e { color: var(--err); }
 /* ANSI colors in logs (compilers, cmake, ninja), readable in both themes */
@@ -1247,7 +1248,7 @@ function fmtLog(text) {
   return text.split('\n').map(l => {
     const ts = l.match(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /);
     const rest = ts ? l.slice(ts[0].length) : l;
-    const head = ts ? `<span class="ts">${ts[0]}</span>` : '';
+    const head = ts ? `<span class="ts" data-ts="${ts[0]}"></span>` : '';
     if (/^\[shipyard\]/.test(rest)) return head + `<span class="sy">${esc(rest.replace(ANSI, ''))}</span>`;
     if (!rest.includes('\x1b') && !ansiStyle(ansiState) && /\b(?:error|Error|ERROR)\b/.test(rest))
       return head + `<span class="e">${esc(rest)}</span>`;  // (uncolored output: errors in red)
