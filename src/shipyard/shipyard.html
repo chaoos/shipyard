@@ -437,6 +437,7 @@ details.rundet > summary { list-style: none; } details.rundet > summary::before 
 textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
 .lf { display: contents; }
 .lf.off { display: none; }
+.editor.bt-sys .lfadd > a.bt-gen { display: none; }
 .lfadd { grid-column: 1 / -1; display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 12.5px; }
 .lfadd a[hidden], .lfadd a.hide { display: none; }
 .fields .verr { color: var(--err); font-size: 12px; margin-top: 3px; }
@@ -2454,10 +2455,12 @@ function bsFieldsHtml(sys, fields, c, inherit, hide = [], show = null) {  // (sh
 // In a layer only the settings it has are shown; links add the others (the build system's ones: in its row of links)
 const bsAddLinks = (sys, fields, c, dirs) => (dirs ? `<a data-bsadd="dirs" data-sys="make" ${c.dirs ? 'hidden' : ''}>+ a Makefile's own</a>` : '')
   + fields.filter(([k]) => !dirs || !MAKE_TOP_ONLY.includes(k)).map(([k, , label]) => `<a data-bsadd="${k}" data-sys="${sys}" ${k in c || (c.reset || []).includes(k) ? 'hidden' : ''}>+ ${label}</a>`).join('');
+const BT_SYS = ['cmake', 'meson'];  // (the build systems with a build type of their own: -DCMAKE_BUILD_TYPE, --buildtype)
 function bsLayerLinks(l) {
   return Object.entries(BS).map(([sys, spec]) => {
     let c = {}; try { c = l[sys] ? JSON.parse(l[sys]) : {}; } catch { c = {}; }
-    return `<span class="lfadd-sys" data-sys="${sys}"><span class="help">${spec.label}:</span> ${bsAddLinks(sys, spec.fields, c, sys === 'make')}</span>`;
+    const bt = BT_SYS.includes(sys) ? `<a data-lfadd="build_type" ${l.build_type && String(l.build_type).trim() ? 'hidden' : ''}>+ build type</a>` : '';
+    return `<span class="lfadd-sys" data-sys="${sys}"><span class="help">${spec.label}:</span> ${bt}${bsAddLinks(sys, spec.fields, c, sys === 'make')}</span>`;
   }).join('');
 }
 const bsDirHtml = (name, c, inherit) => `<div class="bs-dir">
@@ -2670,6 +2673,21 @@ function bsMode() {  // the fields of the build system chosen (and of others a l
     const b = bt.length ? bt[1].querySelector('[data-f="build_type"]') : null, has = !!(b && b.value.trim());
     bt.forEach(e => e.classList.toggle('empty', !has));
   }
+  // in a layer likewise: its build type in its box of cmake or meson (shown once it is there), else among its fields
+  ed.classList.toggle('bt-sys', BT_SYS.includes(sys));
+  for (const fs of ed.querySelectorAll('.sub > .fields')) {
+    const own = e => e.closest('.sub') === fs.parentElement;
+    const lf = [...fs.querySelectorAll('.lf[data-lf="build_type"]')].find(own);
+    if (!lf) continue;
+    let home = [...fs.querySelectorAll('[data-lbt-home]')].find(own);
+    if (!home) { home = document.createElement('span'); home.hidden = true; home.dataset.lbtHome = ''; lf.before(home); }
+    const det = BT_SYS.includes(sys) && [...fs.querySelectorAll(`details.bsys[data-sys="${sys}"]`)].find(own);
+    const inner = det && det.querySelector(':scope > .fields');
+    if (inner) {
+      if (lf.parentElement !== inner) inner.prepend(lf);
+      if (!lf.classList.contains('off') && !det.classList.contains('shown')) { det.classList.add('shown'); det.open = true; }
+    } else if (lf.previousElementSibling !== home) home.after(lf);
+  }
   for (const f of ed.querySelectorAll('.sub .lf')) f.classList.toggle('bh-set', BH_KEYS.includes(f.dataset.lf) && !f.classList.contains('off'));
   const bar = ed.querySelector('.bh-bar'), all = ed.classList.contains('bh-all');
   if (bar) bar.innerHTML = `<b>Commands written by hand</b> <span class="help">${set.length ? `${set.map(k => `<code>${k}</code>`).join(' ')}: replace${set.length === 1 ? 's' : ''} the generated one${set.length === 1 ? '' : 's'}; the others are generated` : `none: every command is generated from the ${esc((BS[sys] || {label: sys}).label)} settings above`}</span>
@@ -2729,7 +2747,7 @@ function layerFields(l, inherit) {
     const key = kids[i + 1].querySelector('[data-f]').dataset.f, has = !!l[key] && String(l[key]).trim() !== '';
     out.push(`<div class="lf${has ? '' : ' off'}" data-lf="${key}">${kids[i].outerHTML}${kids[i + 1].outerHTML}</div>`);
   }
-  const add = ([k, n]) => `<a data-lfadd="${k}" ${l[k] && String(l[k]).trim() ? 'hidden' : ''}>+ ${n}</a>`;
+  const add = ([k, n]) => `<a data-lfadd="${k}" ${k === 'build_type' ? 'class="bt-gen" ' : ''}${l[k] && String(l[k]).trim() ? 'hidden' : ''}>+ ${n}</a>`;
   return bsAll(l, true) + out.join('') + `<div class="lfadd">${bsLayerLinks(l)}${LAYER_FIELDS.filter(([k]) => !BH_KEYS.includes(k)).map(add).join('')}
     <span class="lfadd-bh"><span class="help">by hand (replaces the generated one):</span> ${LAYER_FIELDS.filter(([k]) => BH_KEYS.includes(k)).map(add).join('')}</span></div>`;
 }
@@ -2737,7 +2755,8 @@ document.addEventListener('click', ev => {
   const a = ev.target.closest('[data-lfadd]');
   if (!a) return;
   const sub = a.closest('.fields'), f = sub.querySelector(`.lf[data-lf="${a.dataset.lfadd}"]`);
-  f.classList.remove('off'); a.hidden = true;
+  f.classList.remove('off');
+  for (const x of sub.querySelectorAll(`[data-lfadd="${a.dataset.lfadd}"]`)) x.hidden = true;  // (build type: in two rows)
   const input = f.querySelector('[data-f]'); if (input) input.focus();
   bsMode();
 });
