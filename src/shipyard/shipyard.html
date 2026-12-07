@@ -586,6 +586,13 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .sdiff { max-height: 40vh; margin: 4px 0; }
 .da { color: var(--ok); } .dr { color: var(--err); } .dc { color: var(--warn); } .dl { color: var(--muted); } .dh { font-weight: 600; }
 .srcstep { border-top: 1px solid var(--line); padding: 8px 0; margin-top: 6px; }
+/* a study's edit of a file: closed, a line (caret, file, +/−); open, also its diff */
+.srcstep.pcoll > .row { cursor: pointer; }
+.srcstep.pcoll > .row .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; }
+.srcstep.pcoll:not(.closed) > .row .subtog { transform: rotate(90deg); }
+.srcstep.pcoll.closed > :not(.row) { display: none; }
+.srcstep.pcoll.closed { padding: 4px 0; margin-top: 2px; }
+.srcstep.pcoll:not(.closed) .ptsum { display: none; }
 .ptlist { max-height: 30vh; overflow: auto; margin: 4px 0; border: 1px solid var(--line); border-radius: 6px; }
 .ptlist a { display: block; padding: 2px 8px; font-family: var(--mono, monospace); font-size: 13px; cursor: pointer; }
 .ptlist a:hover, .ptlist a.on { background: var(--line); }
@@ -5543,6 +5550,8 @@ function ptPlaceholders(diff, names) {  // ({used: ['{size[1]}', …], other: ['
 }
 const ptMark = (html, names) => names.length ? html.replace(new RegExp(`\\{(${names.map(n => n.replace(/\W/g, '')).join('|')})(\\[\\d+\\])?\\}`, 'g'), m => `<mark class="ptph">${m}</mark>`) : html;
 const ptCount = d => [(d.match(/^\+(?!\+\+ )/gm) || []).length, (d.match(/^-(?!-- )/gm) || []).length];
+// (the edits opened, of this study: they stay open as the list is redrawn; one just saved opens)
+const ptShown = new Set(), ptShowKey = file => `${runSel || ''}\0${file}`;
 function patchEditsHtml() {
   const ps = (runForm && runForm.patches) || [];
   if (!ps.length) return '<p class="meta">No edits: the code is built as it is.</p>';
@@ -5552,7 +5561,7 @@ function patchEditsHtml() {
       + (ph.other.length ? (([el, no]) => (el.length ? `<div class="meta">${el.map(x => `<code>${esc(x)}</code>`).join(', ')}: a value used as patch of other edits (<a data-sftab="varies">What varies</a>), left as ${el.length > 1 ? 'they are' : 'it is'} here</div>` : '')
         + (no.length ? `<div class="meta">${no.map(x => `<code>${esc(x)}</code>`).join(', ')}: no value of the study, left as ${no.length > 1 ? 'they are' : 'it is'}</div>` : ''))(
         [ph.other.filter(x => names.includes(x.replace(/^\{(\w+).*$/, '$1'))), ph.other.filter(x => !names.includes(x.replace(/^\{(\w+).*$/, '$1')))]) : '');
-    return `<div class="srcstep"><div class="row"><span class="num">${i + 1}</span><code>${esc(p.file)}</code><span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
+    return `<div class="srcstep pcoll${ptShown.has(ptShowKey(p.file)) ? '' : ' closed'}" data-ptfile="${esc(p.file)}"><div class="row"><a class="subtog" title="open / close: its diff">▸</a><span class="num">${i + 1}</span><code>${esc(p.file)}</code>${ph.used.length ? ` <span class="meta ptsum" title="a build per value">fills in ${ph.used.map(esc).join(', ')}</span>` : ''}<span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
       <span style="margin-left:auto"></span><button class="small" data-ptopen="${esc(p.file)}">Edit</button><button class="small" data-ptrm="${i}" title="Remove this edit: the file as it is in the code">Remove</button></div>
       ${phs}<pre class="log sdiff" style="max-height:40vh">${ptMark(gitDiffHtml(p.diff.replace(/\n$/, '')), ptNamesFor(runForm, p.file))}</pre></div>`; }).join('');
 }
@@ -5662,11 +5671,18 @@ async function ptSave() {
     const ps = [...(runForm.patches || [])], i = ps.findIndex(x => x.file === o.file);
     if (!r.diff.trim()) { if (i >= 0) ps.splice(i, 1); o.msg = i >= 0 ? 'the same as in the code: its edit is removed' : 'nothing changed'; }
     else { if (i >= 0) ps[i] = {file: o.file, diff: r.diff}; else ps.push({file: o.file, diff: r.diff}); const [a, rm] = ptCount(r.diff); o.msg = `saved as an edit (+${a} −${rm}): listed above; the study's Save keeps it`; }
+    ptShown.add(ptShowKey(o.file));
     runForm.patches = ps; o.saved = text; o.error = null; ptChanged();
   } catch (err) { o.msg = err.message; }
   o.saving = false; if (b) { b.disabled = false; b.classList.remove('busy'); }
   const m = $('#pt-msg'); if (m) m.textContent = o.msg;
 }
+$('#run-view').addEventListener('click', ev => {  // (an edit: open, close)
+  const row = ev.target.closest('.srcstep.pcoll > .row');
+  if (!row || ev.target.closest('button, input, a:not(.subtog)')) return;
+  const s = row.parentElement, k = ptShowKey(s.dataset.ptfile), open = s.classList.contains('closed');
+  s.classList.toggle('closed', !open); open ? ptShown.add(k) : ptShown.delete(k);
+});
 $('#run-view').addEventListener('input', ev => {
   if (ev.target.id === 'pt-find') { runPatch.find = ev.target.value; const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml(); }
 });
