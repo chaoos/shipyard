@@ -39,6 +39,15 @@ pre { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow:
 pre.log { max-height: 65vh; white-space: pre; }
 pre .ts { color: var(--muted); user-select: none; }
 pre .ts::before { content: attr(data-ts); }  /* (drawn, not text: selecting and copying the log leaves the timestamps out) */
+pre.log.nots .ts { display: none; }
+pre.log { counter-reset: ln; }
+pre.log .ll { counter-increment: ln; }
+pre.log.lnum .ll::before { content: counter(ln); display: inline-block; min-width: var(--lnw, 3ch); text-align: right; margin-right: 1.5ch; color: var(--muted); opacity: .75; user-select: none; }  /* (drawn too: not copied) */
+.logbox { background: var(--code); border-radius: 6px; }
+.logbox > pre.log { border-radius: 0 0 6px 6px; padding-top: 4px; }
+.logopts { display: flex; justify-content: flex-end; gap: 14px; padding: 5px 12px 0; font-size: 12px; color: var(--muted); }
+.logopts label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
+.logopts input { margin: 0; }
 pre .sy { color: var(--accent); }
 pre .e { color: var(--err); }
 /* ANSI colors in logs (compilers, cmake, ninja), readable in both themes */
@@ -327,7 +336,6 @@ input.poff:not(.on) { color: var(--muted); }
 pre.loadlog { color: var(--muted); }
 .pulse { animation: skel .8s ease-in-out infinite alternate; }
 .segs a.on .live { color: inherit; }
-.tabs .autoscroll { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
 .tabs a:hover { text-decoration: none; background: var(--code); }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
@@ -670,11 +678,26 @@ const KIND = {build: 'update', compile: 'build', configure: 'configure', install
 const kindOf = b => KIND[(b && b.kind) || 'build'] + (b && b.target ? ` of ${esc(b.target)}` : '');  // (HTML: a test may be a regex)
 const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
 const ACTIVE = ['queued', 'starting', 'running'];
-let autoScroll = true;
-try { autoScroll = localStorage.getItem('shipyard.autoscroll') !== '0'; } catch { }
+// the options of the log view (kept in the browser): autoscroll, timestamps, line numbers; by default timestamps only
+let autoScroll = false, logOpt = {ts: true, ln: false};
+try { autoScroll = localStorage.getItem('shipyard.autoscroll') === '1'; } catch { }
+try { logOpt = {...logOpt, ...JSON.parse(localStorage.getItem('shipyard.logopts') || '{}')}; } catch { }
+const logPreCls = () => `log${logOpt.ts ? '' : ' nots'}${logOpt.ln ? ' lnum' : ''}`;
+const lnWidth = pre => { if (pre) pre.style.setProperty('--lnw', String(pre.childElementCount).length + 'ch'); };
+const logOptsHtml = () => `<div class="logopts">
+  <label title="the number of each line (of this part of the log); not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label>
+  <label title="when each line was written; not copied with the text"><input type="checkbox" data-logopt="ts" ${logOpt.ts ? 'checked' : ''}>timestamps</label>
+  <label title="keep the newest lines in view; off: scroll freely"><input type="checkbox" id="autoscroll" ${autoScroll ? 'checked' : ''}>autoscroll</label></div>`;
 document.addEventListener('change', ev => {
   const pv = ev.target.closest && ev.target.closest('[data-partver]');
   if (pv) { partVer[pv.dataset.partver] = +pv.value; renderDetail(); return; }
+  const lo = ev.target.dataset && ev.target.dataset.logopt;
+  if (lo) {
+    logOpt[lo] = ev.target.checked;
+    try { localStorage.setItem('shipyard.logopts', JSON.stringify(logOpt)); } catch { }
+    const pre = $('#logpre'); if (pre) pre.className = logPreCls();
+    return;
+  }
   if (ev.target.id !== 'autoscroll') return;
   autoScroll = ev.target.checked;
   try { localStorage.setItem('shipyard.autoscroll', autoScroll ? '1' : '0'); } catch { }
@@ -1249,10 +1272,11 @@ function fmtLog(text) {
     const ts = l.match(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /);
     const rest = ts ? l.slice(ts[0].length) : l;
     const head = ts ? `<span class="ts" data-ts="${ts[0]}"></span>` : '';
-    if (/^\[shipyard\]/.test(rest)) return head + `<span class="sy">${esc(rest.replace(ANSI, ''))}</span>`;
+    const ll = h => `<span class="ll">${h}</span>`;  // (a line: its number is drawn before it)
+    if (/^\[shipyard\]/.test(rest)) return ll(head + `<span class="sy">${esc(rest.replace(ANSI, ''))}</span>`);
     if (!rest.includes('\x1b') && !ansiStyle(ansiState) && /\b(?:error|Error|ERROR)\b/.test(rest))
-      return head + `<span class="e">${esc(rest)}</span>`;  // (uncolored output: errors in red)
-    return head + ansiLine(rest);
+      return ll(head + `<span class="e">${esc(rest)}</span>`);  // (uncolored output: errors in red)
+    return ll(head + ansiLine(rest));
   }).join('\n');
 }
 
@@ -1304,7 +1328,7 @@ function renderDetail() {
     const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
       ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
     body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${failed}${verSel}${oldNote}
-      <pre class="log" id="logpre">${text || (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre>`
+      <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre">${text || (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
       : '<p class="meta">Never built.</p>';
   }
   else if (['env', 'configure', 'build', 'install', 'test'].includes(tab)) {
@@ -1367,7 +1391,7 @@ function renderDetail() {
     ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
     <div class="cols"><div>
       <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
-        ${tab === 'log' && b ? `<label class="autoscroll" title="Keep the newest lines in view; off: scroll freely"><input type="checkbox" id="autoscroll" ${autoScroll ? 'checked' : ''}>autoscroll</label>` : ''}</div>
+</div>
       ${body}</div>
       <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
         <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
@@ -1375,6 +1399,7 @@ function renderDetail() {
   if (foSel && $('#' + foId)) { $('#' + foId).focus(); $('#' + foId).setSelectionRange(...foSel); }
   if (combo) comboRender();  // (an open list stays open)
   const pre = $('#logpre');
+  lnWidth(pre);
   if (pre) pre.scrollTop = keepScroll !== null ? keepScroll : autoScroll ? pre.scrollHeight : 0;
   shownPane = tab === 'log' ? pane : null;
   if (tab === 'log' && b) pollLog();
@@ -1646,6 +1671,7 @@ async function pollLog() {
       // complete lines go to the part of the phase they are in (a running log's last line waits for its end)
       const lines = (logPending + r.text).split('\n');
       logPending = ACTIVE.includes(r.state) ? lines.pop() : '';
+      if (!ACTIVE.includes(r.state) && lines.length && lines[lines.length - 1] === '') lines.pop();  // (the newline that ends the log: no empty line after it)
       logOffset = r.offset;
       const added = emptyLog();
       for (const line of lines) {
@@ -1663,6 +1689,7 @@ async function pollLog() {
         const pre = $('#logpre');
         if (pre && added[paneNow()]) {  // (only new text moves it: a finished log stays where it is scrolled to)
           pre.insertAdjacentHTML('beforeend', added[paneNow()]);
+          lnWidth(pre);
           if (autoScroll) pre.scrollTop = pre.scrollHeight;
         }
       }
