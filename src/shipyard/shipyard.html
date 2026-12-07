@@ -367,6 +367,15 @@ pre.loadlog { color: var(--muted); }
 nav { display: flex; gap: 4px; }
 nav a { padding: 5px 10px; border-radius: 6px; color: var(--fg); }
 nav a.active { background: var(--code); font-weight: 600; }
+/* a tab's activity: running, queued, and (outlined in the colour of a cell not looked at) finished since it was looked at */
+nav a .nact { display: inline-flex; gap: 4px; margin-left: 7px; font-size: 11.5px; font-weight: 600; vertical-align: 1px; }
+nav a .nact:empty { display: none; }
+.nact > span { padding: 0 6px; border-radius: 999px; line-height: 17px; }
+.nact .run { background: var(--run-bg); color: var(--run); }
+.nact .queued { background: var(--none-bg); color: var(--none); }
+.nact .ok { background: var(--ok-bg); color: var(--ok); box-shadow: inset 0 0 0 1.5px var(--new); }
+.nact .err { background: var(--err-bg); color: var(--err); box-shadow: inset 0 0 0 1.5px var(--new); }
+#run-list .item.new { box-shadow: inset 3px 0 0 var(--new); }
 nav a:hover { text-decoration: none; background: var(--code); }
 .cfg-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 800px) { .cfg-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -1063,11 +1072,55 @@ function syncSeen() {
   let changed = first;
   for (const r of state.rows || []) for (const c of Object.values(r.cells)) {
     const k = seenKey(c), n = lastDone(c);
-    const look = sel && k === `${sel.code}@${sel.machine}:${sel.variant}`;
+    const look = view === 'builds' && sel && k === `${sel.code}@${sel.machine}:${sel.variant}`;
     if ((!(k in seen) || look) && seen[k] !== n) { seen[k] = n; changed = true; }
   }
   if (changed) try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
 }
+// a study's runs: when the last of them it was looked at with (open in Runs) finished, in this browser; a study met
+// for the first time counts as looked at
+const RSEEN_KEY = 'shipyard.seenruns';
+let rseen = null;
+try { rseen = JSON.parse(localStorage.getItem(RSEEN_KEY) || 'null'); } catch { }
+function syncRunSeen() {
+  const st = (state.activity || {}).studies || {};
+  const first = !rseen;
+  if (first) rseen = {};
+  let changed = first;
+  for (const [n, s] of Object.entries(st)) {
+    const look = view === 'run' && runSel === n;
+    if ((!(n in rseen) || look) && rseen[n] !== s.last) { rseen[n] = s.last; changed = true; }
+    if (look || first) s.new = {};
+  }
+  if (changed) try { localStorage.setItem(RSEEN_KEY, JSON.stringify(rseen)); } catch { }
+}
+const sumOf = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
+const runsNew = name => { const s = ((state && state.activity || {}).studies || {})[name]; return s ? s.new || {} : {}; };
+function navAct(id, n, tip) {
+  const el = $('#nav-' + id);
+  let s = el.querySelector('.nact');
+  if (!s) { s = document.createElement('span'); s.className = 'nact'; el.appendChild(s); }
+  s.innerHTML = [['running', 'run', '▶'], ['queued', 'queued', '◷'], ['done', 'ok', '✓'], ['failed', 'err', '✕']]
+    .filter(([k]) => n[k]).map(([k, c, sym]) => `<span class="${c}">${sym} ${n[k]}</span>`).join('');
+  const parts = [n.running && `${n.running} running`, n.queued && `${n.queued} queued`].filter(Boolean);
+  const fin = [n.done && `${n.done} done`, n.failed && `${n.failed} failed`].filter(Boolean);
+  el.title = [parts.join(', '), fin.length && `finished since you last looked: ${fin.join(', ')} (${tip})`].filter(Boolean).join('\n');
+}
+// the tabs Builds and Runs: what is running, queued, and finished since it was looked at
+function renderNav() {
+  const a = state.activity || {builds: {}, studies: {}}, b = a.builds;
+  syncSeen(); syncRunSeen();
+  const fresh = (state.rows || []).flatMap(r => Object.values(r.cells)).filter(isNew);
+  const bad = c => { const j = [c.ok, c.last, c.partial].find(x => x && x.id === lastDone(c)); return !!j && BAD_STATES.includes(j.state); };
+  navAct('builds', {running: (b.running || 0) + (b.starting || 0), queued: b.queued || 0,
+                    done: fresh.filter(c => !bad(c)).length, failed: fresh.filter(bad).length},
+         'the cells with a yellow border; click one');
+  const ss = Object.values(a.studies), act = k => ss.reduce((n, s) => n + (s.active[k] || 0), 0);
+  const nw = ss.reduce((o, s) => { for (const [k, v] of Object.entries(s.new || {})) o[k === 'completed' ? 'done' : 'failed'] += v; return o; }, {done: 0, failed: 0});
+  navAct('run', {running: act('running'), queued: act('waiting') + act('submitting') + act('pending'), ...nw},
+         'the studies marked in the list; open one');
+}
+const BAD_STATES = ['failed', 'cancelled', 'lost', 'skipped'];
 const newTip = c => isNew(c) ? ` · new: build ${lastDone(c)} finished since you last looked (click)` : '';
 
 function cellHtml(c, dim) {
@@ -1112,7 +1165,7 @@ function groupCellHtml(cs, expand) {
 
 function renderMatrix() {
   const s = state;
-  syncSeen();
+  renderNav();  // (a cell clicked: looked at)
   $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
   $('#banner').innerHTML = (s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '')
     + ((s.no_envs || []).length ? `<div class="banner">${s.no_envs.map(m => `<a href="#/config/machines/${esc(m)}">${esc(m)}</a>`).join(', ')}: no environment, so nothing is built there. A machine's env lines (modules, compilers …) belong to an environment: add one to it.</div>` : '');
@@ -2036,6 +2089,7 @@ function fromHash() {
   $('#nav-run').classList.toggle('active', view === 'run');
   $('#nav-builds').classList.toggle('active', view === 'builds');
   $('#nav-config').classList.toggle('active', view === 'config');
+  if (state) renderNav();
 }
 
 // --- configuration ---------------------------------------------------------------------------------------
@@ -3458,9 +3512,10 @@ async function loadRunLog() {
 }
 function renderRun() { renderRunList(); renderRunInnerKeep(); }
 function renderRunList() {
-  $('#run-list').innerHTML = `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
+  $('#run-list').innerHTML = `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc(st.code)} · ${esc(st.targets.join(', '))}`}</span>
-    ${st.counts && Object.keys(st.counts).length ? `<span class="meta">${Object.entries(st.counts).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}</a>`).join('')
+    ${st.counts && Object.keys(st.counts).length ? `<span class="meta">${Object.entries(st.counts).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}
+    ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')
     || '<p class="meta" style="padding:0 8px">No studies yet: <b>+ New</b>.</p>'}`;
 }
 function renderRunInnerKeep() {
@@ -6043,13 +6098,14 @@ if (view === 'run') loadRun(true);
 let lastVersion = null;
 async function refresh() {
   try {
-    state = await api('/api/state');
+    state = await api('/api/state?' + q({seen: JSON.stringify(rseen || {})}));
   } catch (e) {
     $('#banner').innerHTML = `<div class="banner err">${esc(e.message)} — is shipyard serve running?</div>`;
     return;
   }
   renderConns();
   if (hashOpen) { fromHash(); setHash(); }
+  renderNav();
   const settled = settle();
   if (view === 'run') return loadRun();
   if (view !== 'builds') return;

@@ -28,6 +28,11 @@ class Handler(BaseHandler):
       out["config_error"] = None
     except ValueError as e:
       out.update(machines=[], rows=[], config_error=str(e))
+    try:
+      seen = json.loads(arg.get("seen") or "{}")
+    except ValueError:
+      seen = {}
+    out["activity"] = y.activity(seen if isinstance(seen, dict) else {})
     out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=y.progress_of(b))
                      for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (int(arg.get("limit", 50)),))]
     self.send_json(out)

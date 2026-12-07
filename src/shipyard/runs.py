@@ -1164,6 +1164,25 @@ rm -rf "$d"
                               "error", "run_dir")} | {"metrics": json.loads(r["metrics"] or "{}"),
                                                      "problems": json.loads(r["problems"] or "[]")}
 
+  def activity(self, seen: dict | None = None) -> dict:
+    """What is under way, and what finished since it was looked at (the page's tabs): the builds by state (queued,
+    starting, running); each study's runs under way by state, when its last one finished, and (seen: {study: that
+    time, as the page last looked}) its runs finished after it, by state."""
+    qs = lambda xs: ",".join("?" * len(xs))
+    studies = defaultdict(lambda: {"active": {}, "last": 0, "new": {}})
+    for r in self.q(f"SELECT study, state, COUNT(*) AS n FROM runs WHERE state IN ({qs(UNDER_WAY)}) GROUP BY study, state", UNDER_WAY):
+      studies[r["study"]]["active"][r["state"]] = r["n"]
+    for r in self.q(f"SELECT study, MAX(finished) AS t FROM runs WHERE finished IS NOT NULL AND state NOT IN ({qs(UNDER_WAY)}) "
+                    "GROUP BY study", UNDER_WAY):
+      studies[r["study"]]["last"] = r["t"]
+    for name, t in (seen or {}).items():
+      if isinstance(t, (int, float)) and name in studies:
+        for r in self.q(f"SELECT state, COUNT(*) AS n FROM runs WHERE study=? AND finished > ? AND state NOT IN ({qs(UNDER_WAY)}) "
+                        "GROUP BY state", (name, t, *UNDER_WAY)):
+          studies[name]["new"][r["state"]] = r["n"]
+    builds = {r["state"]: r["n"] for r in self.q(f"SELECT state, COUNT(*) AS n FROM builds WHERE state IN ({qs(ACTIVE)}) GROUP BY state", ACTIVE)}
+    return {"builds": builds, "studies": dict(studies)}
+
   def study_list(self) -> list[dict]:
     out = []
     for name, s in self.studies().items():

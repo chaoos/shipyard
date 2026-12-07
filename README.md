@@ -287,6 +287,9 @@ of the build. Without an install step, studies run the build directory (`{build}
 `shipyard serve`: the matrix (codes × machines or swapped), *Update* per cell and *Update all stale*.
 A cell opens its live log, scripts, fingerprint, warnings and history. A cell where a build finished since you last
 clicked it has a yellow border (done or failed) until you click it (kept in the browser).
+The tabs *Builds* and *Runs* show what is running (▶) and queued (◷), and how many finished since you
+last looked (✓ done, ✕ failed): for builds, the cells with a yellow border; for runs, the studies marked in
+the list of studies until you open them.
 
 - **Filtering:** the CLI's spelling (`quda`, `@daint`, `@*%gnu`, `*`, `?`) and state chips (stale,
   failed, running, never built, remote ahead); click a name to filter to it. Below them a chip per
