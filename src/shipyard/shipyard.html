@@ -63,6 +63,14 @@ h2 .sub { font-weight: 400; color: var(--muted); font-size: 13px; }
 button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); cursor: pointer; white-space: nowrap; }
 button:hover { border-color: var(--muted); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+dialog.ask { max-width: min(560px, calc(100vw - 32px)); padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--fg); box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+dialog.ask::backdrop { background: rgba(0,0,0,.3); }
+dialog.ask h4 { margin: 0 0 8px; }
+dialog.ask p { margin: 0 0 10px; line-height: 1.45; }
+dialog.ask .askopt { display: flex; gap: 8px; align-items: flex-start; line-height: 1.45; cursor: pointer; }
+dialog.ask .askopt input { margin-top: 4px; }
+dialog.ask .askopt .meta { display: block; margin-top: 4px; }
+dialog.ask code { word-break: break-all; }
 button.small { padding: 1px 7px; font-size: 12px; }
 button:disabled { opacity: .5; cursor: default; }
 /* a button whose action is under way: it pulses until its effect is seen (and takes no second click) */
@@ -1278,7 +1286,7 @@ function renderDetail() {
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
         ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), stageLabel('update', 'Update'), c && c.stages ? c.stages.update : null)}
-        <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', stageLabel('configure', 'Configure', 'configure'), why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', stageLabel('compile', 'Build', 'build'), why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', stageLabel('install', 'Install', 'install'), why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', stageLabel('test', 'Test', 'test'), why('test'))}${bbtn('clean', '', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix stays", stageLabel('clean', 'Clean'), why('clean'))}</span>
+        <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', stageLabel('configure', 'Configure', 'configure'), why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', stageLabel('compile', 'Build', 'build'), why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', stageLabel('install', 'Install', 'install'), why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', stageLabel('test', 'Test', 'test'), why('test'))}${bbtn('clean', '', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix too, if you choose", stageLabel('clean', 'Clean'), why('clean'))}</span>
         <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) ? 'disabled' : ''} title="Compare the environment on the machine now with the one of the last build">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
         <button data-do="close">✕</button></span></div>
@@ -1649,9 +1657,28 @@ async function runTests(specs, target) {
 
 // queue jobs: an update (what is needed), or one stage (configure, compile, install, clean)
 async function build(specs, btn = 'update') { return queueJobs(specs, btn, '/api/build', {deps: true}, 'update'); }
-async function stage(specs, name, target) {
+async function stage(specs, name, target, install) {
   return target ? queueJobs(specs, 'compile-target', '/api/stage', {stage: name, target}, `build of ${target}`)
-    : queueJobs(specs, name, '/api/stage', {stage: name}, KIND[name]);
+    : queueJobs(specs, name, '/api/stage', {stage: name, ...(install ? {install: true} : {})}, KIND[name] + (install ? ' (with the install prefix)' : ''));
+}
+// Clean: what goes (the build directory; the install prefix only if ticked), as a dialog: null (cancelled) or {install}
+function askClean(s) {
+  const name = `${s.code}@${s.machine}${s.variant !== 'default' ? ':' + s.variant : ''}`;
+  const pre = (((cellData || {}).preview || {}).explain || {}).placeholders, prefix = pre && pre.prefix ? pre.prefix.value : '';
+  return new Promise(res => {
+    const d = document.createElement('dialog');
+    d.className = 'ask';
+    d.innerHTML = `<form method="dialog"><h4>Clean ${esc(name)}</h4>
+      <p>Removes its build directory (and untracked files in shipyard's checkout) on ${esc(s.machine)}: the next Update configures and builds from scratch.</p>
+      <label class="askopt"><input type="checkbox" data-inst> <span>Also the install directory${prefix ? ` <code>${esc(prefix)}</code>` : ' (the install prefix)'}
+        <span class="meta">What an earlier install left there stays otherwise, and a configure may find it again instead of building it
+        (<code>find_package</code> searches the install prefix: e.g. a dependency FetchContent would build). Codes built against this one
+        do not find it there until it is installed again.</span></span></label>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="ok" class="primary">Clean</button></div></form>`;
+    document.body.append(d);
+    d.addEventListener('close', () => { res(d.returnValue === 'ok' ? {install: d.querySelector('[data-inst]').checked} : null); d.remove(); });
+    d.showModal();
+  });
 }
 async function queueJobs(specs, btn, url, extra, label) {
   const keys = specs.map(s => 'build:' + cellKey(s));
@@ -1712,7 +1739,7 @@ document.addEventListener('click', async ev => {
     if (what === 'close') { sel = null; cellData = null; setHash(); renderDetail(); return renderMatrix(); }
     if (what === 'update') return build([sel], what);
     if (what === 'test') return runTests([sel]);
-    if (what === 'clean' && !confirm(`Clean ${sel.code}@${sel.machine}${sel.variant !== 'default' ? ':' + sel.variant : ''}: remove its build directory (and untracked files in shipyard's checkout) on ${sel.machine}? The install prefix stays; the next Update configures and builds from scratch.`)) return;
+    if (what === 'clean') { const s0 = {...sel}, a = await askClean(s0); return a ? stage([s0], 'clean', undefined, a.install) : undefined; }
     if (['configure', 'compile', 'install', 'clean'].includes(what)) return stage([sel], what);
     if (what === 'compile-target') return stage([sel], 'compile', (targetText[cellKey(sel)] || '').trim());
     if (what === 'list-names') {

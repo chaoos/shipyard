@@ -27,7 +27,8 @@ class Jobs:
     """Queue builds of (code, machine, variant), and of the codes they need that are stale or
     were never built (deps). Returns the ids of the builds asked for. reconfigure: run their
     configure step even if nothing changed (not that of the codes they need). clean: remove their
-    build directory first (and untracked files in their checkout: in-source builds), which configures anew.
+    build directory first (and untracked files in their checkout: in-source builds), which configures anew;
+    2: their install prefix too.
     tests: run their test step after building (the codes they need: only if test_on_build)."""
     cfg = self.config()
     planned, out, memo = {}, [], {}
@@ -59,13 +60,13 @@ class Jobs:
         old = json.loads(queued["after"] or "[]")
         self.x("UPDATE builds SET after=?, reconfigure=MAX(COALESCE(reconfigure, 0), ?), clean=MAX(COALESCE(clean, 0), ?), "
                "run_tests=MAX(COALESCE(run_tests, 0), ?) WHERE id=?",
-               (json.dumps(sorted(set(old + after))), int(reconfigure and explicit), int(clean and explicit),
+               (json.dumps(sorted(set(old + after))), int(reconfigure and explicit), int(clean) if explicit else 0,
                 int(tests and explicit), queued["id"]))
         planned[key] = queued["id"]
       else:
         planned[key] = self.x("INSERT INTO builds (code, machine, variant, state, after, queued, reconfigure, clean, run_tests) "
                               "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
-                              (*key, json.dumps(after), time.time(), int(reconfigure and explicit), int(clean and explicit),
+                              (*key, json.dumps(after), time.time(), int(reconfigure and explicit), int(clean) if explicit else 0,
                                int(tests and explicit)))[0]
       return planned[key]
 
@@ -131,13 +132,16 @@ class Jobs:
         return f"{KIND_LABEL[kind]} {b['id']} is running its {part} step"
     return None
 
-  def request_stage(self, specs: list[tuple], stage, target=None) -> list[int]:
+  def request_stage(self, specs: list[tuple], stage, target=None, install=False) -> list[int]:
     """Queue jobs of one stage (configure, compile, install, clean) of (code, machine, variant): only that, on
     what is there (never the codes it needs), after the jobs queued for it already. Returns their ids.
     target: compile only these targets (names separated by spaces; the code's build_target command), in the
-    same build directory; such a Build leaves the build as it was (built() is the last Build of all)."""
+    same build directory; such a Build leaves the build as it was (built() is the last Build of all).
+    install: a clean that removes the install prefix too."""
     if stage not in STAGES:
       raise ValueError(f"No stage {stage!r} ({', '.join(STAGES)})")
+    if install and stage != "clean":
+      raise ValueError("Only a clean removes the install prefix")
     targets = (target or "").split() or None
     if targets and stage != "compile":
       raise ValueError("Only Build builds some targets")
@@ -173,11 +177,15 @@ class Jobs:
             elif stage == "compile" and not self.output(d, key[1], dv):
               raise ValueError(f"{what} needs {d}:{dv}, which is not built there (Update builds it first)")
         queued = self.last(*key, ("queued",), kind=(*JOB_KINDS, "test"))
+        level = (2 if install else 1) if stage == "clean" else None  # (a clean: 2, the install prefix too)
         if queued and queued["kind"] == stage and queued["target"] == target:
+          if level:
+            self.x("UPDATE builds SET clean=MAX(COALESCE(clean, 0), ?) WHERE id=?", (level, queued["id"]))
           out.append(queued["id"])
           continue
-        out.append(self.x("INSERT INTO builds (code, machine, variant, state, after, queued, kind, target) "
-                          "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)", (*key, json.dumps(after), time.time(), stage, target))[0])
+        out.append(self.x("INSERT INTO builds (code, machine, variant, state, after, queued, kind, target, clean) "
+                          "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?)", (*key, json.dumps(after), time.time(), stage, target,
+                                                                         level))[0])
     self.wake.set()
     return out
 
@@ -279,7 +287,7 @@ class Jobs:
       if self.one("SELECT state FROM builds WHERE id=?", (build_id,))["state"] != "starting":
         return  # cancelled meanwhile
       jobdir = f"{root}/jobs/{build_id}"
-      pid, node = self.launch(m, build_id, jobdir, repo, snap, r, clean=bool(b["clean"]),
+      pid, node = self.launch(m, build_id, jobdir, repo, snap, r, clean=int(b["clean"] or 0),
                               configure="force" if b["reconfigure"] else "auto", test=run_tests)
       self.x("UPDATE builds SET state='running', pid=?, node=?, jobdir=? WHERE id=? AND state='starting'",
              (pid, node, jobdir, build_id))
@@ -334,7 +342,7 @@ class Jobs:
         pid, node = self.launch(m, build_id, jobdir, repo, ok, r, checkout=False, configure="none", build=False, install=True,
                                 label="install")
       else:  # clean
-        pid, node = self.launch(m, build_id, jobdir, repo, None, r, checkout=False, clean=True, configure="none",
+        pid, node = self.launch(m, build_id, jobdir, repo, None, r, checkout=False, clean=max(1, int(b["clean"] or 0)), configure="none",
                                 build=False, install=False, env=False, label="clean")
       self.x("UPDATE builds SET state='running', pid=?, node=?, jobdir=? WHERE id=? AND state='starting'",
              (pid, node, jobdir, build_id))
@@ -424,7 +432,7 @@ echo $? > "$d/test_exit"
   def launch(self, m: Machine, build_id, jobdir, repo, snap, r, *, checkout=True, clean=False, configure="auto",
              build=True, install=None, test=False, env=True, label="update", keep_build_sh=False) -> tuple[int, str]:
     """Write a job into a fresh job directory on the machine and start it. The steps, in this order: checkout
-    (of snap), clean, (the environment, if env), configure (auto: when needed, force, require: only that it was,
+    (of snap), clean (1: the build directory; 2: the install prefix too), (the environment, if env), configure (auto: when needed, force, require: only that it was,
     none), build, install (None: if the code has an install step), test."""
     v = r["values"]
     q = shlex.quote
@@ -454,7 +462,7 @@ echo "[shipyard] source: {v['src']}"
       if r.get("prepare_sh"):  # (a study's changes to the source: its files of the code filled in, its scripts)
         cmd.append('echo "[shipyard] the study\'s changes to the source"\nbash -l "$d/prepare.sh" "$d/env.sh" < /dev/null || exit $?\n')
     if clean:
-      cmd.append(self.clean_step(src, build_dir))
+      cmd.append(self.clean_step(src, build_dir, prefix if clean >= 2 else None))
     if env:
       scripts = '"$d/env.sh"' if keep_build_sh else '"$d/env.sh" "$d/build.sh"'  # (a Build of some targets: the scripts stay)
       copies = "" if keep_build_sh else " ".join(f'cp "$d/{k}.sh" {build_dir}/;' if r[k + "_sh"] else f'rm -f {build_dir}/{k}.sh;'
@@ -512,18 +520,24 @@ fi
 """
 
   @staticmethod
-  def clean_step(src, build) -> str:
+  def clean_step(src, build, prefix=None) -> str:
     """Shell of the job: a clean build. The build directory goes (with the cmake cache, and the marker
     of the configure step), and so does what is not tracked in the checkout (objects of in-source
-    builds); both are shipyard's own (under its root), never the local clone. The install prefix stays."""
+    builds); both are shipyard's own (under its root), never the local clone. The install prefix stays,
+    unless given: then it goes too (what an earlier install left there, which a configure may find again:
+    find_package searches the install prefix)."""
+    wipe = f"""case {prefix} in */install/*) ;; *) echo "[shipyard] clean: {prefix} does not look like an install prefix of shipyard's: not removed"; exit 2;; esac
+echo "[shipyard] clean: removing the install prefix {prefix}"
+rm -rf {prefix}
+""" if prefix else ""
     return f"""case {build} in */build/*) ;; *) echo "[shipyard] clean: {build} does not look like a build directory"; exit 2;; esac
-echo "[shipyard] clean: removing the build directory and untracked files in the checkout"
+{wipe}echo "[shipyard] clean: removing the build directory and untracked files in the checkout"
 rm -rf {build}
 if [ -e {src}/.git ]; then
   git -C {src} clean -q -ffdx
   if [ -f {src}/.gitmodules ]; then git -C {src} submodule foreach -q --recursive git clean -q -ffdx; fi
 fi
-echo "[shipyard] clean: done (the install prefix stays)"
+echo "[shipyard] clean: done{' (the install prefix too)' if prefix else ' (the install prefix stays)'}"
 """
 
   @staticmethod

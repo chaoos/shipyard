@@ -84,11 +84,11 @@ class Handler(BaseHandler):
   def post_build(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
     self.send_json({"ids": self.hub.request(specs, bool(arg.get("deps", True)), bool(arg.get("reconfigure")),
-                                            bool(arg.get("clean")), bool(arg.get("tests")))})
+                                            2 if arg.get("clean") == "install" else int(bool(arg.get("clean"))), bool(arg.get("tests")))})
 
   def post_stage(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
-    self.send_json({"ids": self.hub.request_stage(specs, arg.get("stage"), arg.get("target") or None)})
+    self.send_json({"ids": self.hub.request_stage(specs, arg.get("stage"), arg.get("target") or None, bool(arg.get("install")))})
 
   def post_test(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]

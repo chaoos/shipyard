@@ -241,7 +241,10 @@ of the build. Without an install step, studies run the build directory (`{build}
   environment or the wrapper changed), build, install, and the tests with `test_on_build`.
 - **One stage alone** (*Configure*, *Build*, *Install*, *Test*, *Clean*), never the codes it needs.
   *Build* refuses an unconfigured build directory; *Clean* removes the build directory and untracked
-  files of the checkout, never the install prefix. Buttons show each stage's state (✓ ✗ ⚠ ●) and are
+  files of the checkout; the install prefix only if asked (the dialog's *Also the install directory*,
+  `shipyard clean --install`): what an earlier install left there stays otherwise, and a configure
+  may find it again instead of building it (`find_package` searches the install prefix, so a
+  dependency FetchContent would build is taken from there). Buttons show each stage's state (✓ ✗ ⚠ ●) and are
   greyed out, with the reason, when the stage cannot run or is already under way. Jobs of a cell run
   in the order asked for (*Clean* then *Update*: a build from scratch).
 - **Build target** (*build only*, or `shipyard build -t check2 C@M`): the code's `build_target`

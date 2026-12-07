@@ -384,13 +384,15 @@ def cmd_stage(y: Yard, args):
   """One stage alone: configure, build (compile), install, or clean."""
   stage = {"build": "compile"}.get(args.cmd, args.cmd)
   specs = [s for spec in args.spec for s in y.expand(spec)]
+  wipe = stage == "clean" and getattr(args, "install", False)
   if stage == "clean" and not args.yes and sys.stdin.isatty():
     names = ", ".join(f"{c}@{m}:{v}" for c, m, v in specs)
-    if input(f"Remove the build directory of {names} (and untracked files in shipyard's checkout; the install prefix stays)? [y/N] "
-             ).strip().lower() not in ("y", "yes"):
+    what = ("the build directory and the install prefix" if wipe else "the build directory")
+    if input(f"Remove {what} of {names} (and untracked files in shipyard's checkout"
+             f"{'' if wipe else '; the install prefix stays'})? [y/N] ").strip().lower() not in ("y", "yes"):
       print("Nothing removed.")
       return 0
-  return run_jobs(y, args, y.request_stage(specs, stage, " ".join(getattr(args, "target", None) or []) or None))
+  return run_jobs(y, args, y.request_stage(specs, stage, " ".join(getattr(args, "target", None) or []) or None, wipe))
 
 
 def run_jobs(y: Yard, args, ids):
@@ -983,7 +985,8 @@ def main() -> int:
                      ("build", "Run the build step only (no configure, no install, not the codes it needs): like make in "
                                "the build directory, with the code as it is now."),
                      ("install", "Run the install step only, of what is built."),
-                     ("clean", "Remove the build directory (and untracked files in shipyard's checkout); the install prefix stays.")):
+                     ("clean", "Remove the build directory (and untracked files in shipyard's checkout); the install prefix "
+                               "stays (--install: it goes too).")):
     p = sub.add_parser(name, help=what)
     p.add_argument("spec", nargs="+")
     p.add_argument("-d", "--detach", action="store_true", help="Start the jobs and return (follow them with log -f).")
@@ -992,6 +995,8 @@ def main() -> int:
                                                                "command, in the same build directory.")
     if name == "clean":
       p.add_argument("-y", "--yes", action="store_true", help="Without asking.")
+      p.add_argument("--install", action="store_true", help="Remove the install prefix too: what an earlier install left "
+                                                             "there (which a configure may find again, e.g. find_package).")
     p.set_defaults(fn=cmd_stage, cmd=name)
   p = sub.add_parser("show", help="The env.sh and build.sh of code@machine:variant, as they would run.")
   p.add_argument("spec", nargs="+")
