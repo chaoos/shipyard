@@ -2547,7 +2547,8 @@ function xcustomise(cmd) {
   const d = cmdData, c = d && d.explain && d.explain.commands[cmd];
   if (!c || !c.template) return;
   let b = xblock(['on', d.machine]);
-  if (!b) { $('#cfg-on').insertAdjacentHTML('beforeend', onBlock(d.machine, EMPTY_LAYER)); b = xblock(['on', d.machine]); bsMode(); }
+  if (!b) { $('#cfg-on').insertAdjacentHTML('beforeend', onBlock(d.machine, EMPTY_LAYER, true)); b = xblock(['on', d.machine]); bsMode(); }
+  subToggle(b, true);
   const f = b.querySelector(`.lf[data-lf="${cmd}"]`);
   if (f) f.classList.remove('off');
   const add = b.querySelector(`[data-lfadd="${cmd}"]`); if (add) add.hidden = true;
@@ -3006,7 +3007,7 @@ function layerFieldsAll(l, inherit) {
 }
 
 const onChoices = () => Object.keys(cfgData.machines).flatMap(m => envsOf(m).length ? [m, ...targetsOf(m)] : [m]);
-const onBlock = (m, l) => `<div class="sub" data-layer="on"><div class="row"><b>on</b><select data-key>${[...new Set([...onChoices(), m])].map(x =>
+const onBlock = (m, l, isNew) => `<div class="${subCls('on', isNew ? '' : m)}" data-layer="on"><div class="row">${subHead(l)}<b>on</b><select data-key>${[...new Set([...onChoices(), m])].map(x =>
   `<option ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${layerFields(l, true)}</div></div>`;
 // What is built: a branch, tag or commit of the local clone, or (checkbox, instead) its current state.
@@ -3552,7 +3553,7 @@ document.addEventListener('click', ev => {
     if (add.dataset.cfgAdd === 'by') {
       const last = [...document.querySelectorAll('#cfg-by .sub [data-key]')].pop();
       $('#cfg-by').insertAdjacentHTML('beforeend', byBlock(last ? last.value : '', '', EMPTY_LAYER));
-    } else if (add.dataset.cfgAdd === 'on') $('#cfg-on').insertAdjacentHTML('beforeend', onBlock($('#cfg-add-on').value, EMPTY_LAYER));
+    } else if (add.dataset.cfgAdd === 'on') $('#cfg-on').insertAdjacentHTML('beforeend', onBlock($('#cfg-add-on').value, EMPTY_LAYER, true));
     else if (add.dataset.cfgAdd === 'envs') {
       const box = $('#cfg-envs'), adopt = box.dataset.had === '0' && !box.querySelector('[data-adopt]');
       const none = box.querySelector('p.cellerr'); if (none) none.remove();
