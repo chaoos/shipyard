@@ -3414,7 +3414,7 @@ async function loadRun(now) {
 async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
   runPrev = null; runPrevPick = null; runTest = null;
-  runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
+  runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
   try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
@@ -4339,7 +4339,7 @@ let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 let runSrc = {busy: false, out: null, sent: null};
 let runProgs = {busy: false, out: null};  // (the programs of the build, on its machine: for the job script)
 let runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null};  // (tab Patch: the source's files, the file being edited)
-let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
+let runBuilds = {busy: false, out: null, sent: null, timer: null};
 // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', title: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
@@ -4350,7 +4350,7 @@ const STUDY_DEFAULTS = () => {
 };
 function startNewStudy() {
   runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
-  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
+  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 // the names of the form's values, by where they are defined (to follow a renamed one)
@@ -5558,15 +5558,11 @@ function buildsHtml() {
   if (!bs.length) return head + `<p class="meta">No builds: ${o.problems && o.problems.length ? esc(o.problems[0]) : 'no runs yet (choose a code and machines)'}.</p>`;
   const cols = o.compile.length ? o.compile : [];
   const row = b => {
-    const act = (b.active || [])[0], last = b.last, info = buildInfo(b);
-    const logId = act ? act.id : last ? last.id : null, open = logId && runBuilds.logs[buildKey(b)];
+    const info = buildInfo(b);
     const base = b.base || 'default', href = `#${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
     return `<tr><td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${badge(b.state)} ${info}</td><td class="num">${b.runs}</td>
       <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
-        ${logId ? `<button class="small${open ? ' on' : ''}" data-sblog="${esc(buildKey(b))}" data-bid="${logId}">Log</button>` : ''}
-        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>
-      ${open ? `<tr><td colspan="${4 + cols.length}">${open.error ? `<div class="cellerr">${esc(open.text)}</div>` : !open.text ? '<p class="meta pulse">loading…</p>'
-        : `${open.from ? `<div class="meta">the last 80 lines of build ${open.id}'s log</div>` : ''}${logView(open.text, `style="max-height:30vh" data-blog="${esc(buildKey(b))}"`, open.from)}`}</td></tr>` : ''}`;
+        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
   };
   return head + `<table class="runs"><tr><th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
     + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${o.problems.slice(0, 4).map(esc).join('\n')}</div>` : '');
@@ -5581,30 +5577,12 @@ async function loadBuilds(build = null) {  // build: [[target, instance]] to bui
     if (build) toast(runBuilds.out.requested.length ? `${runBuilds.out.requested.length} build${runBuilds.out.requested.length > 1 ? 's' : ''} started` : 'Nothing to build');
   } catch (e) { runBuilds.out = {error: e.message}; }
   runBuilds.busy = false; runBuilds.sent = JSON.stringify(f);
-  for (const [k, l] of Object.entries(runBuilds.logs)) {  // (an open log: read again while it is building)
-    const b = (runBuilds.out.builds || []).find(x => buildKey(x) === k), id = b && ((b.active || [])[0] || b.last || {}).id;
-    if (id && (id !== l.id || (b.active || []).length || !l.text)) await loadBuildLog(k, id, false);
-  }
   updateBuildParts();
   const busy = (runBuilds.out.builds || []).some(b => (b.active || []).length);
   if (busy) runBuilds.timer = setTimeout(() => { if ($('#study-form') && ['build', 'script', 'summary'].includes(runFormTab)) loadBuilds(); }, 4000);
 }
-async function loadBuildLog(k, id, show = true) {
-  try {
-    const ls = (r => (r.text || '').replace(/\n$/, '').split('\n'))(await api(`/api/build/${id}/log`));
-    runBuilds.logs[k] = {id, text: ls.slice(-80).join('\n'), from: Math.max(0, ls.length - 80)};  // (its last 80 lines)
-  }
-  catch (e) { runBuilds.logs[k] = {id, text: e.message, error: true}; }
-  if (show) updateBuildParts();
-}
 function updateBuildParts() {
-  const e = $('#sf-builds');
-  if (e) {  // (an open log stays where it was scrolled to; with autoscroll at its end)
-    const at = new Map([...e.querySelectorAll('[data-blog]')].map(x => [x.dataset.blog, [x.scrollTop, x.scrollLeft]]));
-    e.innerHTML = buildsHtml();
-    e.querySelectorAll('[data-blog]').forEach(x => { const s = at.get(x.dataset.blog); if (s) [x.scrollTop, x.scrollLeft] = s; });
-    logFollow(e);
-  }
+  const e = $('#sf-builds'); if (e) e.innerHTML = buildsHtml();
   const p = $('#sf-progs'); if (p) p.innerHTML = progsHtml();
   const s = $('#sf-summary'); if (s && runFormTab === 'summary') s.innerHTML = summaryHtml();
   autoPrograms();
@@ -5853,8 +5831,6 @@ $('#run-view').addEventListener('click', async ev => {
   const b1 = t.closest('[data-sbuild1]');
   if (b1) return loadBuilds([b1.dataset.sbuild1.split(' ').map(decodeURIComponent)]);
   if (t.closest('[data-sbreload]')) return loadBuilds();
-  const bl = t.closest('[data-sblog]');
-  if (bl) { const k = bl.dataset.sblog; if (runBuilds.logs[k]) { delete runBuilds.logs[k]; return updateBuildParts(); } runBuilds.logs[k] = {id: +bl.dataset.bid, text: ''}; updateBuildParts(); return loadBuildLog(k, +bl.dataset.bid); }
   const ins = t.closest('[data-ins]');
   if (ins) return insertIntoScript(ins.dataset.ins);
   const ph = t.closest('[data-ph]');
