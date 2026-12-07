@@ -217,6 +217,9 @@ details.bsys.bad { border-left-color: var(--err); }
 .diag table { width: 100%; }
 .diag table td:first-child { width: 1%; white-space: nowrap; }
 .diag { font-size: 12.5px; }
+.xenvl { margin: 4px 0; }
+.xenvnote { font-size: 12.5px; margin: 2px 0 2px 26px; color: var(--muted); }
+.xenvnote.warn { color: var(--warn); border-left: 3px solid var(--warn); padding-left: 8px; }
 .diag .flags { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
 .diag .flags a { padding: 1px 8px; border-radius: 999px; background: var(--code); color: var(--fg); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
 .diag .flags a.on { background: var(--accent); color: var(--accent-fg); }
@@ -1950,14 +1953,23 @@ function explainHtml(x, o = {}) {
     ${x.values.map(v => `<tr class="${v.changed ? 'xchanged' : ''}"><td class="mono">${esc(v.key)}</td><td><code class="xfin" style="--c:var(${xcol(v.layer)})">${esc(xval(v.key, v.final))}</code></td>
       <td>${v.events.map((e, i) => xevent(x, v.key, e, i === v.events.length - 1 || ['append', 'reset'].includes(e.action))).join('<span class="xarr">→</span>')}</td></tr>`).join('')}</table>`
     : '<p class="meta">No values of a build system: the commands are as written in the layers.</p>';
+  const env = x.environment, enotes = i => ((env || {}).notes || []).filter(n => n.line === i).map(n =>
+    `<div class="xenvnote ${n.level}">${n.level === 'warn' ? '⚠ ' : ''}<code>${esc(n.var)}</code>: ${esc(n.note)}</div>`).join('');
+  const envWarn = ((env || {}).notes || []).filter(n => n.level === 'warn');
+  const envHtml = !env || (!env.lines.length && !env.notes.length) ? '' : `<div class="subhead" id="x-env">Environment <span class="help">env.sh: the env lines of the layers, sourced before every step (each in the colour of its layer); what compilers and build tools read of them, and whether it reaches them in this build</span></div>
+    <div class="xenv">${env.lines.map((l, i) => `<div class="xenvl"><div class="row" style="flex-wrap:nowrap;align-items:baseline">${l.of ? `<span class="meta" title="the environment of a code it is built against">${esc(l.of)}</span>` : xlayer(x, l.layer, true)}
+      <pre class="xtok" style="flex:1;margin:0"><span class="tk" style="--c:var(${l.of ? '--muted' : xcol(l.layer)})">${xph(x, l.template, l.text)}</span></pre></div>${enotes(i)}</div>`).join('')}${enotes(null)}
+    ${env.lines.length ? '<p class="meta">A change of these lines makes the builds stale (their next build runs), but make and ninja do not notice a changed variable: what was compiled before stays as it was. <b>Clean</b> to rebuild everything with it.</p>' : ''}</div>`;
   const ph = Object.entries(x.placeholders);
   const phs = ph.length ? `<table class="xtab"><tr><th>placeholder</th><th>value</th><th>from</th></tr>${ph.map(([n, p]) => `<tr><td class="mono">{${esc(n)}}</td>
     <td class="mono xwrap">${p.value === '' ? '<span class="meta">(empty)</span>' : esc(p.value)}</td><td>${p.layer !== null && p.layer !== undefined ? xlayer(x, p.layer, true) + ' ' : ''}<span class="meta">${esc(p.source)}</span></td></tr>`).join('')}</table>` : '';
   return `<div class="xpl">
     <div class="row xhead"><span>build system: <b>${esc(x.build_system)}</b> <span class="meta">${x.build_system !== 'custom' ? `— the commands are generated from the ${esc((BS[x.build_system] || {label: x.build_system}).label)} settings of the layers below; one written by hand in a layer replaces the generated one` : '— the commands are as written in the layers (the most specific one wins)'}</span></span>
       <label class="meta" style="margin-left:auto;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-xfill ${xplFilled ? 'checked' : ''}>placeholders filled in</label></div>
+    ${envWarn.length ? `<div class="banner warn">The environment: ${envWarn.map(n => `<code>${esc(n.var)}</code>`).join(', ')} ${envWarn.length > 1 ? 'do' : 'does'} not reach the build as written: see <a data-xenv>Environment</a> below.</div>` : ''}
     ${cmds.filter(([k]) => MAIN_CMDS.includes(k)).map(cmdHtml).join('')}
     ${(more => more.length ? `<details class="xmore" ${keepOpen('more')}><summary class="meta">${more.length} more: ${more.map(([k]) => esc(k)).join(', ')}</summary>${more.map(cmdHtml).join('')}</details>` : '')(cmds.filter(([k]) => !MAIN_CMDS.includes(k)))}
+    ${envHtml}
     <div class="subhead">Order of precedence <span class="help">the layers of this build, least specific first: a later one wins; the colour of each part above is that of its layer</span></div>${layers}
     <div class="subhead">How each value came about <span class="help">set, changed, appended, reset or removed, layer by layer; earlier values struck through</span></div>${values}
     ${phs ? `<div class="subhead">Placeholders <span class="help">their values for this build and where they come from</span></div>${phs}` : ''}
@@ -2069,6 +2081,7 @@ document.addEventListener('click', ev => {
   const t = ev.target;
   if (t.closest('[data-cmd-open]')) { cmdOpen = !cmdOpen; renderCfgEditorKeep(); return; }
   if (t.closest('[data-cmd-close]')) { cmdOpen = false; renderCfgEditorKeep(); return; }
+  if (t.closest('[data-xenv]')) { const e = t.closest('.xpl').querySelector('#x-env'); if (e) e.scrollIntoView({behavior: 'smooth', block: 'start'}); return; }
   const r = t.closest('[data-xref]');
   if (r) { ev.preventDefault(); return xgoto(JSON.parse(r.dataset.xref)); }
   const cu = t.closest('[data-xcustom]');
@@ -2555,7 +2568,8 @@ const envBlock = (n, l, adopt) => `<div class="sub" data-layer="envs"><div class
     ${fld('env', 'env', l.env || '', {area: true, ph: 'module load PrgEnv-gnu', hint: 'shell lines that enter this environment (before those of the codes)'})}
     ${fld('wrapper', 'wrapper', l.wrapper || '', {mono: true, ph: "empty: the machine's", hint: "instead of the machine's wrapper"})}
     ${fld('jobs', 'jobs', l.jobs || '', {mono: true, ph: "empty: the machine's"})}
-    ${fld('vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: "name = value, one per line: with the machine's (these win); codes can choose by them (By machine property)"})}</div>
+    ${fld('vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: "name = value, one per line: with the machine's (these win); codes can choose by them (By machine property)"})}
+    ${fld('flags', 'flags', l.flags || '', {area: true, lang: 'text', ph: 'cxx = -Wno-error=unused-parameter', hint: "after those of the machine; " + FLAGS_HINT})}</div>
   ${runDetails(l, "of the machine")}</div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
 // default: for the others). The machines' vars from their forms (name = value lines), for suggestions.
@@ -2619,7 +2633,7 @@ const EMPTY_LAYER = {env: '', configure: '', build: '', install: '', test: '', t
 let cfgStep = '', cfgStepOf = '';
 const CFG_STEPS = isNew => ({
   machines: [['machine', 'Machine', 'The machine', 'Where it is: its ssh host (empty: this computer) and the directory there that shipyard keeps everything in.'],
-    ['builds', 'Builds', 'What every build there shares', 'A command prefix every build runs inside (a uenv, or srun … to build on a compute node), parallel compile jobs, builds at once, and vars the codes use as <code>{name}</code>.'],
+    ['builds', 'Builds', 'What every build there shares', 'A command prefix every build runs inside (a uenv, or srun … to build on a compute node), parallel compile jobs, builds at once, vars the codes use as <code>{name}</code>, and compiler flags for every code.'],
     ['envs', 'Environments', 'Environments', 'Compilers, modules …: every code is built in each (code@machine%gnu), against what it needs built in the same one; the settings of the steps before are common to all. A machine needs at least one: without, nothing is built there.',
       '<button class="small" data-cfg-add="envs">+ Add</button>'],
     ['run', 'Running', 'Running studies', 'How the programs built here are started by studies: scheduler, launcher (srun, mpirun …), sbatch options, environment. Optional: an environment, a code and a study add to it.'],
@@ -2713,7 +2727,7 @@ async function cfgSummary() {
     if (!envs.length) warn.push(['no environment: nothing is built there', 'envs']);
     rows = row('name', 'machine', sumVal(f.name)) + (isSet(f.description) ? row('description', 'machine', esc(f.description)) : '')
       + row('host', 'machine', isSet(f.host) ? sumVal(f.host) : 'this computer') + row('root', 'machine', isSet(f.root) ? sumVal(f.root) : '<span class="meta">~/shipyard</span>')
-      + row('builds', 'builds', ['wrapper', 'jobs', 'max_builds', 'vars'].filter(k => isSet(f[k])).map(k => `<div>${k.replace('_', ' ')} ${sumVal(f[k], 4)}</div>`).join(''))
+      + row('builds', 'builds', ['wrapper', 'jobs', 'max_builds', 'vars', 'flags'].filter(k => isSet(f[k])).map(k => `<div>${k.replace('_', ' ')} ${sumVal(f[k], 4)}</div>`).join(''))
       + row('environments', 'envs', envs.map(([n, l]) => `<div><b>${esc(n)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary({...l, description: ''}).replace(/^<span class="meta">nothing yet<\/span>$/, '')}</div>`).join(''))
       + row('running studies', 'run', run || '<span class="meta">as by default (Slurm, srun)</span>');
   } else {
@@ -2750,6 +2764,7 @@ async function cfgSummary() {
   try { render(await api(`/api/config-draft/${kind}`, {form: f, name: (f.name || '').trim() || 'NAME', orig: name || ''})); }
   catch (e) { render({fail: e.message}); }
 }
+const FLAGS_HINT = 'KIND = flags, one line per kind (c, cxx, fortran, cuda, hip, ld), for every code built here before its own (a layer of a code drops them with reset): generated build systems put them into <code>-DCMAKE_CXX_FLAGS</code>, make\'s and configure\'s <code>CXXFLAGS=…</code>, meson\'s <code>-Dcpp_args</code>; commands written by hand use <code>{cflags}</code> <code>{cxxflags}</code> <code>{fflags}</code> <code>{cudaflags}</code> <code>{hipflags}</code> <code>{ldflags}</code>. Better than exporting CXXFLAGS in env (which a build system ignores once it is given flags)';
 const PH_HELP_CODE = `<p class="help">Placeholders: <code>{src}</code> <code>{build}</code> <code>{prefix}</code> <code>{jobs}</code> <code>{root}</code> <code>{machine}</code> <code>{env}</code> (its environment, if the machine has them) <code>{code}</code> <code>{variant}</code>,
       every var (of the machine and the code), and <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of the codes it needs. <code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set, e.g. <code>{kokkos_arch|-DKokkos_ARCH_*=ON}</code>). <code>\${VAR}</code> stays a shell variable.</p>`;
 function renderCfgEditor() {
@@ -2783,6 +2798,7 @@ function renderCfgEditor() {
       ${fld('jobs', 'jobs', f.jobs, {mono: true, ph: '$(nproc)', hint: '{jobs}: parallel compile jobs'})}
       ${fld('max_builds', 'max_builds', f.max_builds, {mono: true, ph: '1', hint: 'builds at the same time on this machine'})}
       ${fld('vars', 'vars', f.vars, {area: true, ph: 'gpu_arch = sm_90', hint: 'name = value, one per line: {name} in env, build and wrapper (a code can override them)'})}
+      ${fld('flags', 'flags', f.flags || '', {area: true, lang: 'text', ph: 'cxx = -O3 -march=native\nld = -L/opt/lib', hint: FLAGS_HINT + '; an environment adds its own'})}
     </div>`,
       envs: `<div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${Object.entries(f.envs || {}).map(([n, l]) => envBlock(n, l)).join('') || (isNew ? envBlock('default', {}) : '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>')}</div>`,
       run: `<div class="fields">${runFields(f, '')}</div>`});

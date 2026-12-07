@@ -117,11 +117,15 @@ class Editing:
             if "run" in old and "run_env" not in form:
               data["run"] = old["run"]
             if kind == "machines":
+              if "flags" in old and "flags" not in form:
+                data["flags"] = old["flags"]
               back = {n: o for o, n in (renames or {}).items()}
               for e, el in data.get("envs", {}).items():
                 was = (old.get("envs") or {}).get(back.get(e, e), {})
                 if "run" in was and "run_env" not in (form.get("envs") or {}).get(e, {}):
                   el["run"] = was["run"]
+                if "flags" in was and "flags" not in (form.get("envs") or {}).get(e, {}):
+                  el["flags"] = was["flags"]
         text = entity_toml(kind, new, data)
       if not re.fullmatch(r"[\w-]+", new):
         raise ValueError(f"Name {new!r}: use letters, digits, _ and -")

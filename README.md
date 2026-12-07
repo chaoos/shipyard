@@ -44,10 +44,11 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
 
 - **`[machines.M]`:** `host` (ssh host; none: this machine), `root`, `wrapper` (a command prefix the
   whole build runs inside, e.g. `uenv run --view=default prgenv-gnu/24.11:v1 --`, optionally after
-  `srun …` to build on a compute node), `vars`, `jobs`, `max_builds` (default 1), `description`.
+  `srun …` to build on a compute node), `vars`, `jobs`, `max_builds` (default 1), `description`,
+  `flags` (below).
 - **`[machines.M.envs.E]`, environments** (compilers, module sets, a uenv): `env` (shell lines that
   load it), `vars` (merged over the machine's), `wrapper` and `jobs` (replace the machine's),
-  `description`. Every machine needs at least one; without one nothing is built there. A code is
+  `flags` (after the machine's), `description`. Every machine needs at least one; without one nothing is built there. A code is
   built in each environment as the target `M%E` (Spack's spelling: `quda@daint%gnu:debug`;
   `quda@daint` is all of daint's). `needs` stay within the environment.
 - **`[codes.C]`:** `path` (the local clone), `configure`, `build`, `install`, `test`, `test_wrapper`,
@@ -73,6 +74,15 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `[codes.C.variants.V]` (another build of the same code, e.g. debug). `env` lines add up (including
   those of the codes it needs), `vars` are merged, `configure`, `build`, `wrapper` and `needs` are
   replaced.
+- **Flags of a machine or environment** (`flags = { cxx = ["-Wno-error=unused-parameter"] }`; kinds
+  `c`, `cxx`, `fortran`, `cuda`, `hip`, `ld`; those of the machine, then the environment's): for every
+  code built there, before the code's own. A generated build system puts them into its flag lists as
+  their first layer: CMake's `-DCMAKE_CXX_FLAGS` (`ld`: `-DCMAKE_EXE_LINKER_FLAGS`), make's and
+  configure's `CXXFLAGS=…`, meson's `-Dcpp_args` (`ld`: `c_link_args` and `cpp_link_args`); a layer
+  of the code drops them with `reset = ["cxx_flags"]`, and *Commands* shows them in the machine's
+  colour. Commands written by hand use `{cflags}`, `{cxxflags}`, `{fflags}`, `{cudaflags}`,
+  `{hipflags}`, `{ldflags}`. Unlike `export CXXFLAGS=…` in `env`, which a build system ignores once
+  it is given flags of its own (CMake also reads it only at the first configure of a build directory).
 - **Placeholders:** `{src}`, `{build}`, `{prefix}`, `{jobs}`, `{root}`, `{machine}`, `{env}`,
   `{code}`, `{variant}`, every var, and `{quda.prefix}`, `{quda.src}`, `{quda.build}` of the codes
   it needs; `${VAR}` stays a shell variable. Lists are joined with spaces, `true`/`false` become
@@ -169,6 +179,12 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   commands are written by hand, and with *Read again*): each option asked for, as asked or not
   (another value: the project forces its own, or the cache is older; *not declared*: misspelt or
   unused), and all its entries.
+  And the build's *Environment*: its `env` lines layer by layer, and what becomes of the variables
+  compilers and build tools read (`CXXFLAGS`, `CC`, `LDFLAGS`, `HIPCC_COMPILE_FLAGS_APPEND`,
+  `NVCC_APPEND_FLAGS`, `CMAKE_PREFIX_PATH`, …): read on every call, taken only at the first configure,
+  or lost (CMake given `-DCMAKE_CXX_FLAGS`, make given `CXXFLAGS=…`): a warning then, also at the top.
+  Likewise machine flags that a command written by hand does not use. A changed `env` makes the builds
+  stale, but make and ninja do not notice a changed variable: *Clean* to recompile everything.
 - **Study builds:** a study that changes what is compiled (its patches, CMake flags, make variables,
   markers, scripts on the source: e.g. the local lattice in `include/global.h`, see *Patch* under
   Studies) or pins a commit gets builds of its own: *instances* `default[+HASH]#COMMIT`, in

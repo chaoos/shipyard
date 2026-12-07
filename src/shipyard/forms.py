@@ -262,6 +262,31 @@ def run_from_form(f: dict, where: str) -> dict:
   return out
 
 
+def flags_text(t: dict) -> str:
+  """A flags table of a machine or environment as the form's lines: cxx = -O3 -march=native."""
+  import shlex
+  return "\n".join(f"{k} = {' '.join(shlex.quote(x) for x in v)}" for k, v in (t or {}).items())
+
+
+def parse_flags(text: str, where: str) -> dict:
+  """The form's flags lines (KIND = -flag -flag …; KIND c, cxx, fortran, cuda, hip, ld) as a flags table."""
+  import shlex
+  from .buildsys import MACHINE_FLAGS
+  out = {}
+  for i, line in enumerate(str(text or "").splitlines(), 1):
+    if not line.strip() or line.strip().startswith("#"):
+      continue
+    m = re.match(r"^\s*([A-Za-z]+)\s*=\s*(.*)$", line)
+    if not m or m[1] not in MACHINE_FLAGS:
+      raise ValueError(f"{where} flags, line {i}: KIND = -flag -flag …, KIND one of {', '.join(MACHINE_FLAGS)}")
+    try:
+      xs = shlex.split(m[2])
+    except ValueError as e:
+      raise ValueError(f"{where} flags, line {i}: {e}") from None
+    out[m[1]] = out.get(m[1], []) + xs
+  return {k: v for k, v in out.items() if v}
+
+
 def to_form(kind: str, d: dict) -> dict:
   """A machine or code as the page's form shows it (texts)."""
   def layer(l):
@@ -279,10 +304,10 @@ def to_form(kind: str, d: dict) -> dict:
     return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
             "wrapper": d.get("wrapper", ""),
             "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {})),
-            **run_form(d.get("run")),
+            "flags": flags_text(d.get("flags")), **run_form(d.get("run")),
             "envs": {e: {"description": l.get("description", ""), "env": "\n".join(as_lines(l.get("env"))),
                          "wrapper": l.get("wrapper", ""), "jobs": str(l.get("jobs", "")), "vars": vars_text(l.get("vars", {})),
-                         **run_form(l.get("run"))}
+                         "flags": flags_text(l.get("flags")), **run_form(l.get("run"))}
                      for e, l in (d.get("envs") or {}).items()}}
   out = layer(d)
   out.update(run_form(d.get("run")), build_targets=" ".join(d.get("build_targets", [])),
@@ -362,6 +387,9 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     v = parse_vars(f.get("vars", ""), f"{where} vars")
     if v:
       out["vars"] = v
+    fl = parse_flags(f.get("flags", ""), where)
+    if fl:
+      out["flags"] = fl
     if "run_env" in f:  # (a form without them: kept as they were, save_entity)
       r = run_from_form(f, where)
       if r:
@@ -384,6 +412,9 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       ev = parse_vars(l.get("vars", ""), f"{where}.envs.{e} vars")
       if ev:
         el["vars"] = ev
+      efl = parse_flags(l.get("flags", ""), f"{where}.envs.{e}")
+      if efl:
+        el["flags"] = efl
       if "run_env" in l:
         r = run_from_form(l, f"{where}.envs.{e}")
         if r:

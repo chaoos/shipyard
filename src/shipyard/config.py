@@ -16,11 +16,13 @@ from .params import base_variant, recipe_id, split_instance
 
 # --- Configuration ----------------------------------------------------------------------------------
 
-MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "description", "envs", "run"}
+MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "description", "envs", "run", "flags"}
 # [machines.M.envs.E]: an environment of the machine (compilers, modules ...): the target M%E builds in it, with
 # its env lines (a machine has none: what is loaded is the environment's), the vars of both (its own win), its
 # own wrapper and jobs if it has them. A machine without environments builds nothing.
-ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description", "run"}
+ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description", "run", "flags"}
+# flags: [machines.M.flags], [machines.M.envs.E.flags] (c, cxx, fortran, cuda, hip, ld = [...]): those of the machine,
+# then the environment's, are the first layer of the flag lists of a generated build system (buildsys.MACHINE_FLAGS)
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
               "requires_env", "build_type", "build_target", "install_target", "test_target",
               "list_targets", "list_tests", "cmake", "make", "autotools", "meson"}
@@ -140,12 +142,15 @@ class Config:
         self.load(f)
     self.targets: dict[str, dict] = {}  # what is built on: a machine, or each environment of one (M%E), merged
     self.no_envs: list[str] = []  # machines without environments: nothing is built there
+    from .buildsys import MACHINE_FLAGS, check_flags  # (here: buildsys uses this module)
     for name, m in self.machines.items():
       if "env" in m:
         raise ValueError(f"machines.{name}.env: env lines belong to an environment of the machine, "
                          f"[machines.{name}.envs.NAME] env = ... (every machine needs one; the machine keeps host, "
                          f"root, vars, wrapper, jobs, max_builds)")
       self.check_keys(m, MACHINE_KEYS, f"machines.{name}")
+      if "flags" in m:
+        check_flags(m["flags"], f"machines.{name}.flags")
       if isinstance(m.get("envs"), list):
         raise ValueError(f"machines.{name}.envs: tables [machines.{name}.envs.ENV] (env, vars, wrapper, jobs)")
       envs = m.get("envs") or {}
@@ -155,7 +160,11 @@ class Config:
         if not VARIANT_RE.fullmatch(e):
           raise ValueError(f"machines.{name}.envs: name {e!r}: {VARIANT_RULE}")
         self.check_keys(ec, ENV_KEYS, f"machines.{name}.envs.{e}")
+        if "flags" in ec:
+          check_flags(ec["flags"], f"machines.{name}.envs.{e}.flags")
         t = {k: v for k, v in m.items() if k != "envs"}
+        fl = {k: list((m.get("flags") or {}).get(k, [])) + list((ec.get("flags") or {}).get(k, [])) for k in MACHINE_FLAGS}
+        t["flags"] = {k: v for k, v in fl.items() if v}  # (the machine's, then the environment's)
         t["env"] = as_lines(ec.get("env"))
         t["vars"] = {**m.get("vars", {}), **ec.get("vars", {})}
         t.update({k: ec[k] for k in ("wrapper", "jobs") if k in ec})

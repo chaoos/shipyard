@@ -297,6 +297,17 @@ def explain_text(x: dict, only=None) -> str:
         for t in parts:
           txt = t["text"].split("=", 1)[0] if t["text"].startswith("-D") else t["text"]
           out.append(f"    {txt[:48] or '(empty)':<48} ← {t['key']} ({name(t['layer'])})")
+  env = x.get("environment")
+  if env and (env["lines"] or env["notes"]) and not only:
+    out.append("\nenvironment (env.sh, sourced before every step; the same line once):")
+    for i, ln in enumerate(env["lines"]):
+      src = f"code {ln['of']} it needs" if ln["of"] else name(ln["layer"])
+      out.append(f"  {ln['text']:<60} ({src})")
+      out += [f"    {'!' if n['level'] == 'warn' else '·'} {n['var']}: {n['note']}" for n in env["notes"] if n["line"] == i]
+    out += [f"  ! {n['var']}: {n['note']}" for n in env["notes"] if n["line"] is None]
+    if env["lines"]:
+      out.append("  (a change here makes the builds stale, but make and ninja do not notice a changed variable: "
+                 "objects built before stay; Clean to rebuild them all)")
   if x["placeholders"]:
     out.append("\nplaceholders in the commands:")
     for n, p in x["placeholders"].items():

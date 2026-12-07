@@ -7,7 +7,7 @@ import re
 import shlex
 from pathlib import Path
 
-from .buildsys import (SPEC, scan_cmake, scan_project, visible_presets, PH, cmake_commands, decided_by, merge_cmake, merge_system,
+from .buildsys import (FLAGS as CMAKE_FLAGS, FLAG_PLACEHOLDERS, MACHINE_FLAGS, env_notes, machine_flags_table, SPEC, scan_cmake, scan_project, visible_presets, PH, cmake_commands, decided_by, merge_cmake, merge_system,
                        system_commands)
 from .config import PLACEHOLDER, toml_name, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
 from .logs import detect_build_type
@@ -152,7 +152,54 @@ BUILTIN = {"src": "shipyard's checkout of the code for this build", "build": "th
            "code": "the code", "variant": "the variant", "build_type": "build_type (below)",
            "cmake_build_type": "-DCMAKE_BUILD_TYPE= of build_type", "study_cmake_args": "a study's CMake flags (its build)",
            "study_make_args": "a study's make variables (its build)", "build_target": "the targets of a Build of some targets",
-           "test_target": "the test (name or regex) of a test run of some tests"}
+           "test_target": "the test (name or regex) of a test run of some tests",
+           **{p: f"the {MACHINE_FLAGS[k]} flags of the machine and environment (flags.{k})" for k, p in FLAG_PLACEHOLDERS.items()}}
+
+
+def flag_events(ev: dict, kind_of: dict, mflags: dict, system: str, info: list):
+  """The events of the machine's flags (layer 0 of a merge): why they are there; kinds the build system has no list for."""
+  for key, evs in ev.items():
+    k = key.rsplit(": ", 1)[-1]  # (make with directories: "DIR: cxxflags")
+    for e in evs:
+      if e["layer"] == 0 and e["action"] == "append" and k in kind_of:
+        e["why"] = (f"flags.{kind_of[k]} of {info[0]['name']}: before the code's (a layer drops them with reset = [\"{k}\"])")
+  for kind, xs in mflags.items():
+    if xs and kind not in FLAGS_INTO_OF(system):
+      ev[f"flags.{kind}"] = [{"layer": 0, "action": "note", "value": None, "before": None,
+                              "why": f"not used: {system} has no setting for {MACHINE_FLAGS[kind]} flags (put them where the build takes them, e.g. "
+                                     f"a variable of the code's [{system}])"}]
+
+
+def FLAGS_INTO_OF(system):  # noqa: N802
+  from .buildsys import FLAGS_INTO
+  return FLAGS_INTO.get(system, {})
+
+
+def explain_env(env_src, bodies, values, lists, where, build_system, cmd, cmd_src, mflags, info) -> dict:
+  """The environment of a build (render(explain=True)): {lines [{text, template, layer, of}], notes [{line, var, level,
+  note}]}: its env lines, each with its layer (of: a code it needs), and what the compilers and build tools read of them."""
+  from .config import substitute
+  lines = []
+  for t, n, of in env_src:
+    try:
+      txt = substitute(t, values, f"{where} env", lists)
+    except ValueError:
+      txt = t
+    lines.append({"template": t, "text": txt, "layer": n, "of": of})
+  notes = env_notes([x["text"] for x in lines], bodies)
+  carrier = "build" if build_system == "make" else "configure"  # (the command the flags go into)
+  tpl = str(cmd.get(carrier) or "")
+  all_tpl = "".join(str(cmd.get(k) or "") for k in ("configure", "build", "install", "test"))
+  lost = [k for k, xs in mflags.items() if xs and f"{{{FLAG_PLACEHOLDERS[k]}}}" not in all_tpl
+          and (build_system == "custom" or (cmd_src.get(carrier) != "generated" and k in FLAGS_INTO_OF(build_system)))]
+  if lost:
+    how = ("the commands are written by hand" if build_system == "custom" else
+           f"the {carrier} command is written by hand ({info[cmd_src[carrier]]['table']}.{carrier})" if isinstance(cmd_src.get(carrier), int) else "")
+    eg = [f'-D{CMAKE_FLAGS[ck]}="{{{FLAG_PLACEHOLDERS[k]}}} …"' for k in lost if (ck := {"ld": "linker_flags"}.get(k, k + "_flags")) in CMAKE_FLAGS]
+    notes.append({"line": None, "var": "flags", "level": "warn",
+                  "note": f"the machine's flags ({'; '.join(f'{k}: ' + ' '.join(mflags[k]) for k in lost)}) are not used: {how}. Put "
+                          + " ".join(f"{{{FLAG_PLACEHOLDERS[k]}}}" for k in lost) + " where they go" + (f" (e.g. {eg[0]})" if eg and "cmake" in tpl else "")})
+  return {"lines": lines, "notes": notes}
 
 
 def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, bt_events, gen, cmd, cmd_src, bodies,
@@ -282,6 +329,8 @@ class Render:
     cmake_args = " ".join(x["arg"] for x in rec if x["as"] == "cmake")
     make_args = " ".join(x["arg"] for x in rec if x["as"] == "make")
     values["study_cmake_args"], values["study_make_args"] = cmake_args, make_args
+    mflags = mc.get("flags") or {}  # (the machine's and the environment's: {cflags}, {cxxflags}, …; generated: the first layer)
+    values.update({p: " ".join(mflags.get(k, [])) for k, p in FLAG_PLACEHOLDERS.items()})
     needs = cfg.needs(code, machine, variant)
     order, seen = [], set()
 
@@ -339,14 +388,18 @@ class Render:
     if build_system == "cmake":  # (the commands generated from the [cmake] tables of its layers: the defaults)
       info, inactive = cfg.layer_info(code, machine, variant)
       project = scan_cmake(cfg.codes[code]["path"])
-      cm_state, cm_events = merge_cmake([(i, l["cmake"]) for i, l in enumerate(layers) if l is not mc and l.get("cmake")],
+      pre, kind_of = machine_flags_table("cmake", mflags)
+      cm_state, cm_events = merge_cmake([(0, pre)] * bool(pre) + [(i, l["cmake"]) for i, l in enumerate(layers) if l is not mc and l.get("cmake")],
                                         values, lists, lambda n: info[n]["table"], project)
+      flag_events(cm_events, kind_of, mflags, "cmake", info)
       gen = cmake_commands(cm_state, bool(build_type), bool(cmake_args))
     elif build_system in SPEC:  # (make, autotools, meson: likewise, from [make], [autotools], [meson])
       info, inactive = cfg.layer_info(code, machine, variant)
       path = cfg.codes[code]["path"]
-      st, cm_events, project = merge_system(build_system, [(i, l[build_system]) for i, l in enumerate(layers) if l is not mc and l.get(build_system)],
+      pre, kind_of = machine_flags_table(build_system, mflags)
+      st, cm_events, project = merge_system(build_system, [(0, pre)] * bool(pre) + [(i, l[build_system]) for i, l in enumerate(layers) if l is not mc and l.get(build_system)],
                                             values, lists, lambda n: info[n]["table"], lambda given: scan_project(build_system, path, given))
+      flag_events(cm_events, kind_of, mflags, build_system, info)
       gen = system_commands(build_system, st, build_type or None)
     cmd = {k: None for k in CMD_KEYS}
     cmd["test_on_build"], cmd_src, wrapper = False, {}, ""
@@ -376,13 +429,15 @@ class Render:
       build = build_t
       if install_t is not None:
         install = install_t
-    env_lines = as_lines(mc.get("env"))
+    env_src = [(x, 0, None) for x in as_lines(mc.get("env"))]  # (line, its layer, the code it needs it is of)
     for d, dv in order:  # the environment of the codes it is built against, too
       for layer in cfg.layers(d, machine, dv):
-        env_lines += as_lines(layer.get("env"))
-    for layer in layers[1:]:
-      env_lines += as_lines(layer.get("env"))
-    env_lines = list(dict.fromkeys(env_lines))  # the same line once
+        env_src += [(x, None, d) for x in as_lines(layer.get("env"))]
+    for i, layer in enumerate(layers[1:], 1):
+      env_src += [(x, i, None) for x in as_lines(layer.get("env"))]
+    seen_l = set()
+    env_src = [x for x in env_src if not (x[0] in seen_l or seen_l.add(x[0]))]  # the same line once (where it is first)
+    env_lines = [x for x, _, _ in env_src]
     env_body = substitute("\n".join(env_lines), values, f"{where} env", lists)
     templates = str(build) + str(configure or "") + str(install or "") + str(test or "") + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
     uses_build_type = ("{build_type}" in templates or "{cmake_build_type}" in templates
@@ -430,6 +485,7 @@ class Render:
       bodies = {"configure": configure_body, "build": build_body, "install": install_body, "test": test_body}
       out_explain = explain_build(cfg, code, machine, build_system, info, inactive, cm_events, bt_events, gen, cmd, cmd_src,
                                   bodies, values, lists, raw_src, where, bool(cmake_args), bool(make_args))
+      out_explain["environment"] = explain_env(env_src, bodies, values, lists, where, build_system, cmd, cmd_src, mflags, info)
       if project and build_system == "cmake":
         out_explain["project"] = {k: project[k] for k in ("found", "path", "files", "install", "tests", "error")} | {
           "options": len(project["options"]), "presets": visible_presets(project["presets"]), "user_presets": project["user_presets"]}
