@@ -2512,7 +2512,6 @@ function renderCfgEditor() {
         ${kind === 'machines' && !isNew ? '<button data-cfg="test" title="ssh, the root, git and the environment there">Test</button>' : ''}
         ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
         ${kind === 'codes' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
-        ${kind === 'codes' && !isNew && (f.build_system || 'custom') === 'custom' && [f, ...Object.values(f.on || {}), ...Object.values(f.variants || {}), ...Object.values(f.by || {}).flatMap(Object.values)].some(l => /^\s*cmake\b/.test(l.configure || '')) ? '<button data-cfg="convert" title="Turn the cmake command written by hand into CMake settings per layer (build system cmake), checked on every build: shown first, written only when you say so">Convert to CMake…</button>' : ''}
         ${!isNew ? '<button data-cfg="delete">Delete</button>' : ''}
         <button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button></span></div>
     ${file}
@@ -2626,31 +2625,6 @@ async function cfgAction(what) {
       toast((r.note || `Saved ${r.file}.`) + moved, r.note || moved ? 8000 : 3000);
       await loadConfig();
       if (r.name !== name) cfgHash(kind, r.name);
-    } else if (what === 'convert' || what === 'convert-write') {
-      const write = what === 'convert-write';
-      if (write && !confirm(`Write ${name} as build system cmake? Its file is kept as .bak next to it; comments in it are not kept.`)) return;
-      if (cfgDirty && !confirm('The form has changes that are not saved: the conversion starts from the saved settings. Go on?')) return;
-      cfgShowOut(`<p class="meta">${write ? 'Writing' : 'Converting and checking every build'}…</p>`);
-      const r = await api('/api/config/convert', {code: name, write});
-      if (r.error) return cfgShowOut(`<div class="err-inline">Not converted: ${esc(r.error)}</div>`);
-      if (r.written) {
-        cfgDirty = false; cfgShown = null;
-        toast((r.note || `Written ${r.written}`) + ` (before: ${r.backup})`, 8000);
-        await loadConfig(); return;
-      }
-      const bad = r.builds.filter(b => b.error || Object.values(b.commands).some(x => !['same', 'order', 'added'].includes(x)));
-      const added = [...new Set(r.builds.flatMap(b => Object.entries(b.commands).filter(([, x]) => x === 'added').map(([k]) => k)))];
-      const recon = r.builds.filter(b => b.reconfigure).length;
-      const list = (t, xs) => xs.length ? `<p><b>${t}</b></p><ul>${xs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
-      cfgShowOut(`<div class="convert"><h4>${esc(name)} as build system cmake</h4>
-        <p>${r.ok ? `<span class="ok">✓ All ${r.builds.length} builds come out the same</span>: the configure command with the same options, compilers, flags and arguments (in another order), the other commands word for word${added.length ? `; added: ${added.map(esc).join(', ')} (generated, none before)` : ''}.`
-          : `<span class="cellerr">${bad.length} of ${r.builds.length} builds would not come out the same: not written.</span>`}
-          ${recon ? ` ${recon} builds configure again at their next update (the text of the command changes).` : ''}</p>
-        ${bad.length ? `<table class="xtab">${bad.map(b => `<tr><td class="mono">${esc(b.machine)}:${esc(b.variant)}</td><td>${esc(b.error || Object.entries(b.commands).filter(([, x]) => !['same', 'order', 'added'].includes(x)).map(([k, x]) => k + ' ' + x).join(', '))}</td></tr>`).join('')}</table>` : ''}
-        ${list('Notes', r.notes)}${list('Vars only the configure command used (removed)', r.removed_vars)}${list('Kept as written', r.kept)}
-        <p><b>As it would be written</b> <span class="meta">(the Commands panel shows how each command comes about once it is)</span></p>
-        <pre data-lang="toml">${esc(r.toml)}</pre>
-        ${r.ok ? '<p><button class="primary" data-cfg="convert-write">Write it</button> <span class="meta">its file is kept as .bak</span></p>' : ''}</div>`);
     } else if (what === 'delete') {
       if (!confirm(`Delete ${kind.slice(0, -1)} ${name}? (Its builds stay on the machines and in the history.)`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});

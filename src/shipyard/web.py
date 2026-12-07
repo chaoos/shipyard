@@ -129,11 +129,6 @@ class Handler(BaseHandler):
   def get_project_names(self, arg):
     self.send_json(self.hub.project_names(arg["code"], arg.get("system")))
 
-  def post_config_convert(self, arg):
-    """A code converted to build_system = "cmake" (checked on every build); write: written, if every build comes out the same."""
-    from .convert import convert
-    self.send_json(dict(convert(self.hub, arg["code"], write=bool(arg.get("write"))), note=self.hub.commit_note))
-
   def post_config_explain(self, arg):
     """How the commands of a build of a code would come about with the form (or TOML) as it is, not saved."""
     name = arg.get("name") or None
@@ -341,7 +336,6 @@ Handler.ROUTES = [
   ("GET", r"/api/config", Handler.get_config),
   ("POST", r"/api/config/commit", Handler.post_config_commit),
   ("POST", r"/api/config/explain", Handler.post_config_explain),
-  ("POST", r"/api/config/convert", Handler.post_config_convert),
   ("POST", r"/api/cmake-cache", Handler.post_cmake_cache),
   ("GET", r"/api/project-names", Handler.get_project_names),
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
