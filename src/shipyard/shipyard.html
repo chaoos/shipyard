@@ -500,6 +500,8 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .step h4 { margin: 0 0 4px; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .step h4 .num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-size: 12px; }
 .step h4 button:first-of-type { margin-left: auto; }
+.step h4 select { width: auto; max-width: 50%; margin-left: auto; font-weight: normal; }
+.step h4 select + button:first-of-type { margin-left: 0; }
 .step > .help, .sph .help { color: var(--muted); font-size: 12.5px; }
 .step > .help ul, .sph .help ul { margin: 4px 0; padding-left: 18px; }
 .choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
@@ -2668,9 +2670,12 @@ const CFG_STEPS = isNew => ({
     ['summary', 'Summary', 'Summary', isNew ? 'The machine as it will be added, what is still missing, and its TOML.' : 'The machine as it will be saved, what is wrong, and its TOML.']],
   codes: [['code', 'Code', 'The code', 'Its name and where it comes from: the local clone, and which commit of it is built.'],
     ['where', 'Where', 'Where it is built', 'The machines (and their environments) it is built on.'],
-    ['env', 'Environment', 'Its environment', 'Shell lines that set up the environment, a command prefix, vars, the codes it is built against, and the variables the environment must set: for every build of it (the steps Per machine and Variants add to them).'],
+    ['env', 'Environment', 'Its environment', 'Shell lines that set up the environment, a command prefix, vars, the codes it is built against, and the variables the environment must set: for every build of it (the steps By property, On a machine and Variants add to them).'],
     ['build', 'Build', 'Build and test', 'How it is built, installed and tested: a build system the commands are generated from (CMake, make, autotools, meson), or the commands as you write them (custom). <b>Commands</b> (above) shows each command as it comes out.'],
-    ['layers', 'Per machine', 'Per machine', 'Settings for some machines only: by a property of theirs (a var of the machine: gpu = nvidia), or for one machine. They add to those of the code, or change them. Optional.'],
+    ['by', 'By property', 'By machine property', 'Settings for the machines whose var has a value, e.g. <code>gpu = nvidia</code> (set the vars on the machines; <code>default</code>: the other machines). They add to those of the code, or change them. Optional.',
+      '<button class="small" data-cfg-add="by">+ Add</button>'],
+    ['on', 'On a machine', 'On a machine', 'Settings for one machine only (a machine, or M%E: one of its environments), after those by property. They add to those of the code, or change them. Optional.',
+      () => `<select id="cfg-add-on">${onChoices().map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button>`],
     ['variants', 'Variants', 'Variants', 'Other builds of the same code (e.g. debug), as rows of their own: each changes some settings. Optional.',
       '<button class="small" data-cfg-add="variants">+ Add</button>'],
     ['run', 'Running', 'Running studies', 'How studies start its programs: scheduler, launcher, sbatch options, environment, over those of the machine and environment. Optional.'],
@@ -2681,7 +2686,7 @@ function cfgStepsHtml(kind, isNew, parts) {
   const nav = (i, label) => `<button data-cstep="${S[i][0]}">${label}</button>`;
   const save = `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`;
   return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
-    + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || '', extra || '')}
+    + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || '', (typeof extra === 'function' ? extra() : extra) || '')}
       <div class="row" style="margin-top:14px">${i ? nav(i - 1, '← ' + S[i - 1][1]) : ''}<span style="margin-left:auto"></span>${i + 1 < S.length ? nav(i + 1, S[i + 1][1] + ' →') : save}</div></div>`).join('');
 }
 function cfgGoStep(k, quiet) {
@@ -2772,8 +2777,8 @@ async function cfgSummary() {
       + row(gen ? 'by hand' : 'commands', 'build', hand.map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])}${gen ? ' <span class="meta">(replaces the generated one)</span>' : ''} ${sumVal(f[k], 4)}</div>`).join('') || (gen ? '<span class="meta">none: all generated</span>' : ''))
       + (isSet(f.build_targets) || isSet(f.test_targets) ? row('targets, tests', 'build', [f.build_targets, f.test_targets].filter(isSet).map(x => sumVal(x, 3)).join(' ')) : '')
       + (isSet(f.test_wrapper) || f.test_on_build ? row('tests', 'build', `${isSet(f.test_wrapper) ? 'in ' + sumVal(f.test_wrapper) : ''}${f.test_on_build ? ' after every build' : ''}`) : '')
-      + row('per machine', 'layers', [...Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => `<div><b>by ${esc(v)} = ${esc(val)}</b>${layerSummary(l)}</div>`)),
-          ...Object.entries(f.on || {}).map(([m, l]) => `<div><b>on ${esc(m)}</b>${layerSummary(l)}</div>`)].join(''))
+      + row('by machine property', 'by', Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => `<div><b>${esc(v)} = ${esc(val)}</b>${layerSummary(l)}</div>`)).join(''))
+      + row('on a machine', 'on', Object.entries(f.on || {}).map(([m, l]) => `<div><b>${esc(m)}</b>${layerSummary(l)}</div>`).join(''))
       + row('variants', 'variants', Object.entries(f.variants || {}).map(([v, l]) => `<div><b>${esc(v)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary({...l, description: ''})}</div>`).join(''))
       + row('running studies', 'run', run || '<span class="meta">as for the machine</span>');
   }
@@ -2842,12 +2847,8 @@ function renderCfgEditor() {
       ${envChecks(f.envs, false)}</div>`,
       env: `<div class="fields">${lf.env}</div>${PH_HELP_CODE}`,
       build: `<div class="fields">${lf.build}</div>${PH_HELP_CODE}`,
-      layers: `<div class="subhead">By machine property <span class="help">settings for the machines whose var has a value, e.g. gpu = nvidia (set the vars on the machines; default: the other machines)</span>
-      <button class="small" data-cfg-add="by">+ Add</button></div>
-    <div id="cfg-by">${Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => byBlock(v, val, l))).join('')}</div>
-    <div class="subhead">On a machine <span class="help">settings for one machine only (after those by property)</span>
-      <select id="cfg-add-on">${onChoices().map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button></div>
-    <div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>`,
+      by: `<div id="cfg-by">${Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => byBlock(v, val, l))).join('')}</div>`,
+      on: `<div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>`,
       variants: `<div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>`,
       run: `<div class="fields">${runFields(f, 'of the machine and environment')}</div>`});
   }
