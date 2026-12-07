@@ -200,8 +200,14 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
       c["text"] = bodies[k] if k in bodies else fill(str(tpl).strip("\n"))
       if src == "generated":
         c["source"] = "generated"
-        c["tokens"] = [{"template": t, "text": fill(t), "key": key,
-                        "layer": next((v["layer"] for v in vals if v["key"] == key), None) if key else None} for t, key in gen[k]["tokens"]]
+        toks, gt, at = gen[k]["tokens"], gen[k]["text"], []  # (sep: what follows a part in the generated text, e.g. " \\\n  ")
+        for t, _ in toks:
+          i = gt.find(t, max([e for _, e in at if e >= 0], default=0))
+          at.append((i, i + len(t)) if i >= 0 else (-1, -1))
+        seps = [gt[e:at[n + 1][0]] if n + 1 < len(at) and e >= 0 and at[n + 1][0] >= e else ("" if n + 1 == len(at) else " ")
+                for n, (_, e) in enumerate(at)]
+        c["tokens"] = [{"template": t, "text": fill(t), "key": key, "sep": sep,
+                        "layer": next((v["layer"] for v in vals if v["key"] == key), None) if key else None} for (t, key), sep in zip(toks, seps)]
       else:
         c["source"], c["layer"] = "layer", src
         c["why"] = f"written in {info[src]['table']}.{k}"

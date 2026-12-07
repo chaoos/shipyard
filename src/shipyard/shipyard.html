@@ -1923,8 +1923,8 @@ function explainHtml(x, o = {}) {
     if (!c.template) return `<div class="xcmd"><div class="row"><b>${esc(k)}</b><span class="meta">not run: ${esc(c.why || '')}</span></div></div>`;
     const src = c.source === 'generated' ? `generated (build system ${esc(x.build_system)})` : `written by hand in ${xref(x, x.layers[c.layer], o)} ${xlayer(x, c.layer)}`;
     const body = c.tokens
-      ? c.tokens.map(t => `<span class="tk${t.key ? '' : ' fixed'}" style="--c:var(${t.key ? xcol(t.layer) : '--muted'})" title="${esc(t.key ? xhist(x, t.key) : 'build system ' + x.build_system)}">${xph(x, t.template, t.text)}</span>`)
-          .join(k === 'configure' ? ' \\\n  ' : ' ')
+      ? c.tokens.map(t => `<span class="tk${t.key ? '' : ' fixed'}" style="--c:var(${t.key ? xcol(t.layer) : '--muted'})" title="${esc(t.key ? xhist(x, t.key) : 'build system ' + x.build_system)}">${xph(x, t.template, t.text)}</span>`
+          + esc(t.sep ?? (k === 'configure' ? ' \\\n  ' : ' '))).join('')
       : xph(x, c.template, c.text);
     const cust = o.form && c.source === 'generated' && o.target
       ? `<button class="small" data-xcustom="${esc(k)}" title="Copy this generated command (as written, with its placeholders) into the ${esc(k)} field of “on ${esc(o.target)}”, to change it by hand there: for this build only; the others keep the generated one">Write by hand…</button>` : '';

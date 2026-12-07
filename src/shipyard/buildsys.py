@@ -541,6 +541,15 @@ def system_commands(system: str, st: dict, build_type: str | None) -> dict:
 
   def one(tokens, sep=" "):
     return {"text": sep.join(t for t, _ in tokens), "tokens": tokens}
+
+  def wrapped(env, head, rest, width=80):  # (make: one line if it fits, else a part per line after make and its options)
+    tokens = env + head + rest
+    flat = " ".join(t for t, _ in tokens)
+    if len(flat) <= width or not rest:
+      return {"text": flat, "tokens": tokens}
+    first = " ".join(t for t, _ in env + head)
+    lines = [first] if len(first) <= width else [t for t, _ in env] + [" ".join(t for t, _ in head)]
+    return {"text": " \\\n  ".join(lines + [t for t, _ in rest]), "tokens": tokens}
   flags = [(f"{var}={dq(' '.join(x for x, _ in st['lists'][k]))}", k) for k, var in sp["lists"].items()
            if var and st["lists"][k]]
   out = {k: None for k in ("configure", "build", "build_target", "install", "test", "test_target", "list_targets", "list_tests")}
@@ -548,14 +557,15 @@ def system_commands(system: str, st: dict, build_type: str | None) -> dict:
     env = flags + [(f"{k}={dq(value_word(v))}", f"environment {k}") for k, v in maps["environment"].items()]
     base = [("make", None)] + ([(f"-C {dq(sc['dir'])}", "dir")] if sc.get("dir") else []) + ([(f"-f {dq(sc['file'])}", "file")] if sc.get("file") else [])
     var = [(f"{k}={dq(value_word(v))}", f"variable {k}") for k, v in maps["variables"].items()]
-    out["build"] = one(env + base + [("-j {jobs}", None)] + var + [(" ".join(dq(x) for x in sc.get("targets") or []), "targets")] * bool(sc.get("targets")))
-    out["build_target"] = one(env + base + [("-j {jobs}", None)] + var + [("{build_target}", "build_target")])
+    jobs = [("-j {jobs}", None)]
+    out["build"] = wrapped(env, base + jobs, var + [(" ".join(dq(x) for x in sc.get("targets") or []), "targets")] * bool(sc.get("targets")))
+    out["build_target"] = wrapped(env, base + jobs, var + [("{build_target}", "build_target")])
     if sc.get("install"):
       pv = [(f"{sc['prefix_var']}={{prefix}}", "prefix_var")] if sc.get("prefix_var") else []
-      out["install"] = one(env + base + var + pv + [(dq(sc.get("install_target") or "install"), "install_target")])
+      out["install"] = wrapped(env, base, var + pv + [(dq(sc.get("install_target") or "install"), "install_target")])
     if sc.get("tests"):
       tt = sc.get("test_target") or "test"
-      out["test"] = one(env + base + var + [(dq(tt), "test_target")])
+      out["test"] = wrapped(env, base, var + [(dq(tt), "test_target")])
   elif system == "autotools":
     conf = []
     if sc.get("bootstrap"):
