@@ -184,6 +184,21 @@ table.xtab td.mono { word-break: break-all; min-width: 120px; }
 .xarr { color: var(--muted); margin: 0 6px; }
 .xchg { color: var(--warn); font-weight: 600; font-size: 11.5px; }
 .xst { color: var(--c); font-weight: 600; font-size: 12px; }
+.md { line-height: 1.5; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md pre, .md table { margin: 0 0 8px; }
+.md ul, .md ol { padding-left: 20px; }
+.md li.mdsub { margin-left: 18px; }
+.md .mdh { font-weight: 600; margin: 10px 0 4px; }
+.md .mdh1 { font-size: 1.15em; }
+.md table { border-collapse: collapse; font-size: 13px; width: auto; }
+.md th, .md td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; }
+.md th { background: var(--code); font-weight: 600; }
+.md pre { background: var(--code); padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; }
+textarea.mdta { font-family: inherit; font-size: 14px; line-height: 1.45; resize: vertical; }
+.mdprev { margin-top: 6px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 13.5px; }
+.mdprev:empty { display: none; }
 .xcbad { all: unset; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .xcbad.xst { color: var(--c); font-weight: 600; font-size: 12px; }
 .xcbad:hover, .xcbad:focus-visible { text-decoration-style: solid; }
@@ -570,6 +585,57 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const cls = s => 's-' + String(s).replace(/ /g, '-');
+// Markdown of a description (machine, code, study): paragraphs (a line break stays one), # headings, - and 1. lists,
+// | tables |, ``` blocks ```, **bold**, *italic*, `code`, [links](https://…) and bare https:// links. Escaped first:
+// no HTML of its own.
+function mdInline(t) {
+  const codes = [];
+  let o = esc(t).replace(/`([^`]+)`/g, (m, c) => `\u0000${codes.push(c) - 1}\u0000`);
+  o = o.replace(/\[([^\]]+)\]\(((?:https?:\/\/|#)[^\s)]*)\)/g, (m, x, u) => `<a href="${u}" target="_blank" rel="noopener">${x}</a>`)
+    .replace(/(^|[\s(])(https?:\/\/[^\s<]*[^\s<.,;:!?)])/g, (m, pre, u) => `${pre}<a href="${u}" target="_blank" rel="noopener">${u}</a>`)
+    .replace(/\*\*(?=\S)(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*\w])\*(?=\S)([^*]+?)\*(?!\w)/g, '$1<i>$2</i>')
+    .replace(/(^|[^\w])_(?=\S)([^_]+?)_(?!\w)/g, '$1<i>$2</i>');
+  return o.replace(/\u0000(\d+)\u0000/g, (m, i) => `<code>${codes[i]}</code>`);
+}
+function mdHtml(text) {
+  const L = String(text || '').replace(/\r/g, '').split('\n'), out = [];
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  const li = /^\s*([-*+]|\d+[.)])\s+/, sep = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+  for (let i = 0; i < L.length;) {
+    const l = L[i];
+    if (/^\s*```/.test(l)) {
+      const b = []; for (i++; i < L.length && !/^\s*```/.test(L[i]); i++) b.push(L[i]);
+      i++; out.push(`<pre>${esc(b.join('\n'))}</pre>`); continue;
+    }
+    if (!l.trim()) { i++; continue; }
+    const m = l.match(/^(#{1,6})\s+(.*)$/);
+    if (m) { out.push(`<div class="mdh mdh${Math.min(m[1].length, 3)}">${mdInline(m[2])}</div>`); i++; continue; }
+    if (/^\s*\|/.test(l) && i + 1 < L.length && sep.test(L[i + 1])) {
+      const head = cells(l), rows = [];
+      for (i += 2; i < L.length && /^\s*\|/.test(L[i]); i++) rows.push(cells(L[i]));
+      out.push(`<table>${head.some(Boolean) ? `<tr>${head.map(c => `<th>${mdInline(c)}</th>`).join('')}</tr>` : ''}${rows.map(r => `<tr>${r.map(c => `<td>${mdInline(c)}</td>`).join('')}</tr>`).join('')}</table>`);
+      continue;
+    }
+    if (li.test(l)) {
+      const ol = /^\s*\d/.test(l), items = [];
+      for (; i < L.length && (li.test(L[i]) || (L[i].trim() && /^\s{2,}/.test(L[i]) && items.length)); i++)
+        if (li.test(L[i])) items.push([L[i].match(/^\s*/)[0].length, L[i].replace(li, '')]); else items[items.length - 1][1] += '\n' + L[i].trim();
+      const base = Math.min(...items.map(x => x[0]));
+      out.push(`<${ol ? 'ol' : 'ul'}>${items.map(([ind, x]) => `<li${ind > base ? ' class="mdsub"' : ''}>${x.split('\n').map(mdInline).join('<br>')}</li>`).join('')}</${ol ? 'ol' : 'ul'}>`);
+      continue;
+    }
+    const p = [l];
+    for (i++; i < L.length && L[i].trim() && !/^\s*```/.test(L[i]) && !/^#{1,6}\s/.test(L[i]) && !li.test(L[i]) && !/^\s*\|/.test(L[i]); i++) p.push(L[i]);
+    out.push(`<p>${p.map(mdInline).join('<br>')}</p>`);
+  }
+  return out.join('');
+}
+// (as plain text: a tooltip, a line in a list)
+const mdPlain = t => String(t || '').replace(/```[^\n]*\n?/g, '').replace(/^[ \t]*\|?[ \t]*:?-{2,}[-|: \t]*\n?/gm, '').replace(/^#{1,6}\s+/gm, '').replace(/^\s*[-*+]\s+/gm, '· ')
+  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1$2').replace(/`([^`]+)`/g, '$1')
+  .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (m, x) => x.split('|').map(c => c.trim()).join(' · ')).replace(/\n{3,}/g, '\n\n').trim();
+const mdLine = t => mdPlain(t).split('\n').find(x => x.trim()) || '';
+const mdBlock = t => String(t || '').trim() ? `<div class="md">${mdHtml(t)}</div>` : '';
 // what a job did (kind): an update (what is needed), one stage, or a test run
 const KIND = {build: 'update', compile: 'build', configure: 'configure', install: 'install', clean: 'clean', test: 'test run'};
 const kindOf = b => KIND[(b && b.kind) || 'build'] + (b && b.target ? ` of ${esc(b.target)}` : '');  // (HTML: a test may be a regex)
@@ -811,7 +877,7 @@ const sub = g => g.kind === 'code' ? g.leaves.length > 1 || g.leaves[0].variant 
 const isCollapsed = g => !!mv.collapsed[g.kind + ':' + g.key] && g.leaves.length > 1;
 const facts = (name, m) => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(name)}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
 // a name's tooltip: its description (only ever shown there), and what a click on it does
-const tipOf = (desc, only) => esc((desc ? desc + '\n' : '') + `(click: only ${only})`);
+const tipOf = (desc, only) => esc((desc ? mdPlain(desc) + '\n' : '') + `(click: only ${only})`);
 const tw = g => g.leaves.length > 1 ? `<span class="tw" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
 
 // the remote of a code's variant (as last checked) and what is only in the clone; full: with words for the detail
@@ -1005,6 +1071,10 @@ document.addEventListener('click', ev => {
   const f = t.closest('#matrix [data-focus]');
   if (f) { ev.preventDefault(); ev.stopPropagation(); $('#mq').value = f.dataset.focus; return set('q', f.dataset.focus); }
 }, true);
+document.addEventListener('input', ev => {  // (a description: its Markdown as it will look, below it)
+  if (!ev.target.matches || !ev.target.matches('textarea[data-md]')) return;
+  const pv = ev.target.nextElementSibling; if (pv && pv.classList.contains('mdprev')) pv.innerHTML = mdHtml(ev.target.value);
+});
 document.addEventListener('input', ev => { if (ev.target.id === 'mq') { mv.q = ev.target.value; saveMv(); renderMatrix(); } });
 $('#mq').value = mv.q;
 
@@ -1770,7 +1840,7 @@ function renderCfgList() {
   $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
     + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '');
   const item = (kind, n, e) => `<a class="item ${cfgSel && cfgSel.kind === kind && cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}">${esc(n)}
-      <span class="meta">${esc(kind === 'machines' ? (e.form.host || 'this machine') : (e.form.description || e.form.path))}</span></a>`;
+      <span class="meta">${esc(kind === 'machines' ? (e.form.host || 'this machine') : (mdLine(e.form.description) || e.form.path))}</span></a>`;
   $('#cfg-list').innerHTML = `
     <h4>Machines <button class="small" data-cfg-new="machines">+ Add</button></h4>
     ${Object.entries(d.machines).map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
@@ -2514,7 +2584,8 @@ function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
   const rows = Math.min(24, String(value || '').split('\n').length + 1);  // (as high as its content, a list over lines too)
   const lang = o.lang || ({vars: 'toml', run_sbatch: 'text'}[key] || 'sh');
-  const input = o.area ? `<textarea data-f="${key}" data-lang="${lang}" class="${o.area === 'big' ? 'big' : ''}" rows="${rows}" spellcheck="false"${ph}>${esc(value)}</textarea>`
+  const input = o.md ? `<textarea data-f="${key}" class="mdta" data-md rows="${Math.max(3, rows)}" spellcheck="true"${ph}>${esc(value)}</textarea><div class="mdprev md">${mdHtml(value)}</div>`
+    : o.area ? `<textarea data-f="${key}" data-lang="${lang}" class="${o.area === 'big' ? 'big' : ''}" rows="${rows}" spellcheck="false"${ph}>${esc(value)}</textarea>`
     : o.html ? o.html
     : o.combo ? comboHtml(`cfg-${key}-${++comboSeq}`, value ?? '', o.combo, o.ph || '', !!o.multi, {attrs: `data-f="${key}"`, full: true, cls: o.mono ? 'mono' : ''})
     : `<input type="text" data-f="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}>`;
@@ -2808,7 +2879,7 @@ async function cfgSummary() {
   if (kind === 'machines') {
     const envs = Object.entries(f.envs || {});
     if (!envs.length) warn.push(['no environment: nothing is built there', 'envs']);
-    rows = row('name', 'machine', sumVal(f.name)) + (isSet(f.description) ? row('description', 'machine', esc(f.description)) : '')
+    rows = row('name', 'machine', sumVal(f.name)) + (isSet(f.description) ? row('description', 'machine', mdBlock(f.description)) : '')
       + row('host', 'machine', isSet(f.host) ? sumVal(f.host) : 'this computer') + row('root', 'machine', isSet(f.root) ? sumVal(f.root) : '<span class="meta">~/shipyard</span>')
       + row('builds', 'builds', ['wrapper', 'jobs', 'max_builds', 'vars', 'flags'].filter(k => isSet(f[k])).map(k => `<div>${k.replace('_', ' ')} ${sumVal(f[k], 4)}</div>`).join(''))
       + row('environments', 'envs', envs.map(([n, l]) => `<div><b>${esc(n)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary({...l, description: ''}).replace(/^<span class="meta">nothing yet<\/span>$/, '')}</div>`).join(''))
@@ -2818,7 +2889,7 @@ async function cfgSummary() {
     const sys = f.build_system || 'custom', gen = sys !== 'custom';
     const hand = BH_KEYS.filter(k => isSet(f[k]));
     if (!gen && !isSet(f.build)) warn.push(['no build command (custom): a build does nothing', 'build']);
-    rows = row('name', 'code', sumVal(f.name)) + (isSet(f.description) ? row('description', 'code', esc(f.description)) : '')
+    rows = row('name', 'code', sumVal(f.name)) + (isSet(f.description) ? row('description', 'code', mdBlock(f.description)) : '')
       + row('path', 'code', sumVal(f.path))
       + row('commit', 'code', f.current ? 'the current state of the clone (uncommitted changes too)' : isSet(f.branch) ? `the commit of ${sumVal(f.branch)}` : 'what is checked out')
       + row('where', 'where', (isSet(f.machines) ? f.machines.map(esc).join(', ') : 'every machine') + (isSet(f.envs) ? ` <span class="meta">in</span> ${f.envs.map(esc).join(', ')}` : ''))
@@ -2873,7 +2944,7 @@ function renderCfgEditor() {
   } else if (kind === 'machines') {
     body = cfgStepsHtml(kind, isNew, {machine: `<div class="fields">
       ${fld('name', 'name', name || '', {mono: true, ph: 'daint', hint: 'letters, digits, _ and -; used in code@machine'})}
-      ${fld('description', 'description', f.description)}
+      ${fld('description', 'description', f.description, {md: true, hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
       ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this machine', hint: 'ssh host, as in ~/.ssh/config', combo: ((cfgData || {}).ssh_hosts || []).map(h => [h, '~/.ssh/config'])})}
       ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there'})}
     </div>`, builds: `<div class="fields">
@@ -2889,7 +2960,7 @@ function renderCfgEditor() {
     const lf = layerFields(f, false);
     body = cfgStepsHtml(kind, isNew, {code: `<div class="fields">
       ${fld('name', 'name', name || '', {mono: true, ph: 'quda'})}
-      ${fld('description', 'description', f.description)}
+      ${fld('description', 'description', f.description, {md: true, hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
       ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone the code comes from'})}
       ${sourceFields(f, false)}</div>`,
       where: `<div class="fields">
@@ -3212,7 +3283,7 @@ function renderRunInner(v) {
         ${d.commit === 'pin' ? `<label class="meta" title="Pin the commit of the clone as it is now (new builds of the study)"><input type="checkbox" id="run-repin" ${runRepin ? 'checked' : ''}> re-pin</label>` : ''}
         ${btn('cancel', 'Cancel', 'Cancel the runs under way' + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
         ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
-    ${d.description ? `<div class="meta">${esc(d.description)}</div>` : ''}
+    ${d.description ? `<div class="sdesc">${mdBlock(d.description)}</div>` : ''}
     <div class="meta">${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))} · ${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
     <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
@@ -4188,7 +4259,8 @@ function srcCheckHtml(file) {  // (whether a script of the code is in its reposi
 }
 function sfld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
-  const input = o.html !== undefined ? o.html : o.area ? `<textarea data-s="${key}"${o.lang ? ` data-lang="${o.lang}"` : ''} class="${o.mono ? 'mono' : ''}" rows="${o.rows || Math.min(16, String(value || '').split('\n').length + 1)}" spellcheck="false"${ph}>${esc(value)}</textarea>`
+  const input = o.html !== undefined ? o.html : o.md ? `<textarea data-s="${key}" class="mdta" data-md rows="${Math.max(3, Math.min(16, String(value || '').split('\n').length + 1))}" spellcheck="true"${ph}>${esc(value)}</textarea><div class="mdprev md">${mdHtml(value)}</div>`
+    : o.area ? `<textarea data-s="${key}"${o.lang ? ` data-lang="${o.lang}"` : ''} class="${o.mono ? 'mono' : ''}" rows="${o.rows || Math.min(16, String(value || '').split('\n').length + 1)}" spellcheck="false"${ph}>${esc(value)}</textarea>`
     : `<input type="text" data-s="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}${o.list ? ` list="${o.list}"` : ''}>`;
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
 }
@@ -4386,7 +4458,7 @@ function studyEditorHtml(isNew) {
       ${sfld('directory', '', '', {html: isNew ? `<span class="meta">${esc(((L.find(l => l.pattern === runLoc) || {}).dir) || '')}/<i>the next number</i>, given when it is created</span>`
         : pathCopy(runFormInfo.dir || ''), hint: isNew ? 'its id: the directory, its runs, its paths on the machines, the CLI (it never changes)'
         : `its id <code>${esc(f.name)}</code>: the directory, its runs, its paths on the machines, the CLI (<code>shipyard study submit ${esc(f.name)}</code>); it never changes`})}
-      ${sfld('description', 'description', f.description, {ph: 'How the solver scales on 1 to 16 nodes'})}
+      ${sfld('description', 'description', f.description, {md: true, ph: 'How the solver scales on 1 to 16 nodes', hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
       ${sfld('code', '', '', {html: sselect('code', f.code, Object.keys(codes).map(x => [x, x])), hint: 'the program, as configured under Configuration → codes'})}
       ${sfld('variants', '', '', {html: checks('variants', vs.map(v => [v, esc(v), chosen.includes(v)])) || '<span class="meta">none</span>', hint: 'which builds of it (several: each is compared)'})}
       ${sfld('machines', '', '', {html: checks('targets', tItems) || '<span class="cellerr">built nowhere: choose a variant</span>', hint: 'where it runs (where the chosen variants are built)'})}
@@ -4761,7 +4833,8 @@ function summaryHtml(f = readStudyForm()) {
   const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (≤ ${fmtH(p.node_hours)} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(p.pick.target)}</span>` : '<span class="meta">see the preview</span>';
   const sb = n.script.split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => l.replace(/^#SBATCH\s+/, ''));
   const study = `<table class="kv">
-    ${row('name', 'where', n.name ? `<code>${esc(n.name)}</code>${n.description ? ` · ${esc(n.description)}` : ''}` : none)}
+    ${row('name', 'where', n.name ? `<code>${esc(n.name)}</code>` : none)}
+    ${n.description ? row('description', 'where', mdBlock(n.description)) : ''}
     ${runNew ? row('in', 'where', `<code>${esc(((runMeta.locations || []).find(l => l.pattern === runLoc) || {}).dir || '')}/${esc(n.name || 'NAME')}</code>`) : ''}
     ${row('program', 'where', n.code ? `<code>${esc(n.code)}</code>, variant${n.variants.length !== 1 ? 's' : ''} ${list(n.variants)} · ${n.commit === 'follow' ? 'follows the code' : 'commit pinned when first submitted'}` : none)}
     ${row('machines', 'where', list(n.targets))}

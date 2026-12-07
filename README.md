@@ -287,7 +287,10 @@ A cell opens its live log, scripts, fingerprint, warnings and history.
 - **Filtering:** the CLI's spelling (`quda`, `@daint`, `@*%gnu`, `*`, `?`) and state chips (stale,
   failed, running, never built, remote ahead); click a name to filter to it. Codes' variants and
   machines' environments can be collapsed; *compact* shows a square per build. `description`s are
-  tooltips on the names.
+  tooltips on the names. The description of a machine, a code and a study is Markdown (several
+  lines, `**bold**`, `` `code` ``, lists, tables, links), written in the form with a preview below
+  it, shown so in the Summary and on the study's page (as plain text in tooltips, its first line in
+  lists and the CLI).
 - **Configuration:** add, change, rename and delete machines and codes, as a form or as TOML (which
   keeps comments). The form goes in steps, as a study's: a machine's *Machine* (host, root),
   *Builds* (wrapper, jobs, vars), *Environments*, *Running*; a code's *Code* (path, commit), *Where*,

@@ -55,6 +55,13 @@ COLORS = {"up to date": "32", "done": "32", "stale": "33", "running": "35", "sta
           "failed": "31", "lost": "31", "skipped": "31", "cancelled": "90", "never built": "90"}
 
 
+def first_line(text) -> str:
+  """A description (Markdown, maybe several lines) in a line: its first line with text, without its # or - in front."""
+  for line in str(text or "").splitlines():
+    if line.strip() and not set(line.strip()) <= set("|-: "):
+      return re.sub(r"^\s*(#+|[-*+]|\|)\s*", "", line).strip(" |")
+  return ""
+
 def paint(text, state):
   return f"\033[{COLORS.get(state, '0')}m{text}\033[0m" if sys.stdout.isatty() else text
 
@@ -87,8 +94,8 @@ def cmd_status(y: Yard, args):
     print("Nothing matches.")
   for m in mx.get("no_envs", []):
     print(f"{m}: no environment, nothing is built there (add [machines.{m}.envs.NAME] with its env lines)")
-  tdesc = {m["name"]: " · ".join(x for x in (m["description"], m["env_description"]) if x) for m in mx["machines"]}
-  cdesc = lambda r: " · ".join(x for x in (r["description"], r.get("variant_description")) if x)  # noqa: E731
+  tdesc = {m["name"]: " · ".join(x for x in (first_line(m["description"]), m["env_description"]) if x) for m in mx["machines"]}
+  cdesc = lambda r: " · ".join(x for x in (first_line(r["description"]), r.get("variant_description")) if x)  # noqa: E731
   grey = lambda d: "  " + paint(f"— {d}", "cancelled") if d else ""  # noqa: E731
   if args.by == "machine":  # (machines, environments; the codes built there)
     for t in [m["name"] for m in mx["machines"]]:
@@ -717,7 +724,7 @@ def cmd_study_list(y: Yard, args):
       continue
     counts = ", ".join(rpaint(f"{n} {k}", k) for k, n in sorted(s["counts"].items())) or "not submitted"
     print(f"{s['name']:<20} " + (f"{s['title']}: " if s["title"] != s["name"] else "") + f"{s['code']} on {', '.join(s['targets'])}: {counts}"
-          + (f", {s['node_hours']:.1f} node-hours" if s["node_hours"] else "") + (f"  — {s['description']}" if s["description"] else ""))
+          + (f", {s['node_hours']:.1f} node-hours" if s["node_hours"] else "") + (f"  — {first_line(s['description'])}" if s["description"] else ""))
 
 
 def cmd_study_plan(y: Yard, args):

@@ -339,7 +339,7 @@ def to_form(kind: str, d: dict) -> dict:
             "requires_env": ", ".join(l.get("requires_env", [])), "build_type": str(l.get("build_type", "")),
             **{k: json.dumps(l[k]) if l.get(k) else "" for k in ("cmake", "make", "autotools", "meson")}}  # (the page's fields of a build system)
   if kind == "machines":
-    return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
+    return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", "").strip(),
             "wrapper": d.get("wrapper", ""),
             "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {})),
             "flags": flags_text(d.get("flags")), **run_form(d.get("run")),
@@ -352,7 +352,7 @@ def to_form(kind: str, d: dict) -> dict:
   out = layer(d)
   out.update(run_form(d.get("run")), build_targets=" ".join(d.get("build_targets", [])),
              test_targets="\n".join(d.get("test_targets", [])))
-  out.update(build_system=d.get("build_system", ""), path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
+  out.update(build_system=d.get("build_system", ""), path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", "").strip(),
              current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
              envs=list(d["envs"]) if "envs" in d else None,
              on={m: layer(l) for m, l in d.get("on", {}).items()},

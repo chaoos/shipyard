@@ -1535,7 +1535,7 @@ def study_to_form(data: dict, d: Path) -> dict:
   by_path = {o["path"]: o["name"] for o in outputs}
   out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731
   return {
-    "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")), "code": data.get("code", ""),
+    "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")).strip(), "code": data.get("code", ""),
     "variants": variants if isinstance(variants, list) else [variants], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
