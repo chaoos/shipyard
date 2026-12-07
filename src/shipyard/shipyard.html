@@ -139,6 +139,15 @@ td.sqc.rbh .sq { box-shadow: 0 0 0 2px var(--info); }
 .stages button:first-child { border-left: 0; }
 .queue { font-size: 12.5px; color: var(--muted); }
 button .ic { width: 14px; height: 14px; vertical-align: -2px; margin-right: 5px; }
+.nic { width: 1.05em; height: 1.05em; vertical-align: -.16em; margin-right: .32em; flex: none; color: var(--muted); }
+nav a .nic { color: inherit; opacity: .75; }
+nav a.active .nic { opacity: 1; }
+h2 .nic, h3 .nic { color: var(--accent); }
+h2 > .nic { margin-right: -6px; }
+h3 .dsep { color: var(--muted); font-weight: 400; margin: 0 .3em 0 .2em; }
+.list h4 .nic { width: 13px; height: 13px; margin-right: 5px; }
+.list a.item .nic { width: 13px; height: 13px; }
+#matrix .nic { width: 13px; height: 13px; }
 button .sm { margin-left: 6px; font-size: 12px; font-weight: 700; }
 button .sm.ok { color: var(--ok); } button .sm.bad { color: var(--err); } button .sm.old { color: var(--warn); } button .sm.part { color: var(--ok); }
 #study-form input.ferr, #study-form textarea.ferr, #study-form input.ferr:focus, #study-form textarea.ferr:focus { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); outline-color: var(--err); }
@@ -712,6 +721,23 @@ const STAGE_ICON = {
   test: svg('<path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/><path d="M7.5 15h9"/>'),
   clean: svg('<path d="M4 7h16"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/><path d="M9 7V4h6v3"/>'),
 };
+// What a thing is, as a small icon before its name: a code, a machine, an environment, a variant, a study; the views
+const ICON = {
+  code: '<path d="M16 18l6-6-6-6"/><path d="M8 6l-6 6 6 6"/>',
+  machine: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  env: '<path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>',
+  variant: '<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  study: '<path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 6-6"/>',
+  builds: '<path d="M13 7l4 4"/><path d="M4 20l9.5-9.5"/><path d="M11 5l3-3 8 8-3 3z"/>',
+  config: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  recent: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+};
+const ico = (n, title) => `<svg class="nic nic-${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${title ? `<title>${esc(title)}</title>` : ''}${ICON[n]}</svg>`;
+// (the page's own headings: the views, the sections of Builds)
+$('#nav-builds').insertAdjacentHTML('afterbegin', ico('builds'));
+$('#nav-run').insertAdjacentHTML('afterbegin', ico('study'));
+$('#nav-config').insertAdjacentHTML('afterbegin', ico('config'));
+{ const [h1, h2] = document.querySelectorAll('#v-builds > h2'); h1.insertAdjacentHTML('afterbegin', ico('builds')); h2.insertAdjacentHTML('afterbegin', ico('recent')); }
 function stageStatus(p) {
   const bs = cellData ? cellData.builds : [];
   const run = bs.find(x => x.state === 'running' && x.progress && x.progress.phase === p);
@@ -1006,15 +1032,15 @@ function renderMatrix() {
   // the header: groups, then (if any has them) environments or variants
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
   const gHead = g => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${esc(g.key)}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
-    : `<a class="focus" data-focus="${esc(g.key)}" title="${tipOf(g.leaves[0].row.description, g.key)}">${esc(g.key)}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}`;
+    ? `<a class="focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${ico('machine')}${esc(g.key)}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
+    : `<a class="focus" data-focus="${esc(g.key)}" title="${tipOf(g.leaves[0].row.description, g.key)}">${ico('code')}${esc(g.key)}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}`;
   const lHead = (g, l) => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">%${esc(l.env)}</a>${facts(l.key, l.m)}`
-    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>`;
+    ? `<a class="focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">${ico('env')}%${esc(l.env)}</a>${facts(l.key, l.m)}`
+    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>`;
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
-  let h = colgroup + `<tr><th ${twoRows ? 'rowspan="2"' : ''} ${twoCols ? 'colspan="2" class="c2"' : ''}>${corner}</th>${cols.map(g => {
+  let h = colgroup + `<tr><th ${twoRows ? 'rowspan="2"' : ''} ${twoCols ? 'colspan="2" class="c2"' : ''}>${ico(corner)}${corner}</th>${cols.map(g => {
     const n = colsOf(g).length, two = sub(g) && !folded(g);
     return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}" ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''}>${tw(g)}${gHead(g)}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
   }).join('')}</tr>`;
@@ -1026,10 +1052,10 @@ function renderMatrix() {
     let body;
     if (g.kind === 'code') {
       const r = g.vis[0].row;
-      body = `<a class="name focus" data-focus="${esc(g.key)}" title="${tipOf(r.description, g.key)}">${esc(g.key)}</a>
+      body = `<a class="name focus" data-focus="${esc(g.key)}" title="${tipOf(r.description, g.key)}">${ico('code')}${esc(g.key)}</a>
         <div class="meta" title="${esc(r.path)}">${esc(r.path)}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     } else {
-      body = `<a class="name focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${esc(g.key)}</a>
+      body = `<a class="name focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${ico('machine')}${esc(g.key)}</a>
         <div class="meta">${esc(g.m.host || 'this machine')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     }
     return `<td class="code grp" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
@@ -1044,8 +1070,8 @@ function renderMatrix() {
     return `<div>${facts(l.key, l.m)}</div>`;
   }
   const lCell = (g, l) => `<td class="code leaf">${g.kind === 'code'
-    ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
-    : `<a class="variant focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
+    ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
+    : `<a class="variant focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">${ico('env')}%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
   for (const g of rows) {
     const split = sub(g) && !folded(g), leaves = folded(g) ? [null] : g.vis;
     for (const [i, l] of leaves.entries()) {
@@ -1287,7 +1313,7 @@ function renderDetail() {
   const foId = fo && fo.id;
   const foSel = fo ? [fo.selectionStart, fo.selectionEnd] : null;
   $('#detail').innerHTML = `<div class="detail">
-    <div class="row"><h3>${esc(sel.code)}@${esc(sel.machine)}${sel.variant !== 'default' ? ':' + esc(sel.variant) : ''}</h3>${c ? badge(c.state) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
+    <div class="row"><h3>${ico('code', 'code')}${esc(sel.code)}<span class="dsep">@</span>${ico(sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${esc(sel.machine)}${sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(sel.variant)}` : ''}</h3>${c ? badge(c.state) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
         ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), stageLabel('update', 'Update'), c && c.stages ? c.stages.update : null)}
@@ -1895,13 +1921,13 @@ function renderCfgList() {
   const d = cfgData;
   $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
     + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '');
-  const item = (kind, n, e) => `<a class="item ${cfgSel && cfgSel.kind === kind && cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}">${esc(n)}
+  const item = (kind, n, e) => `<a class="item ${cfgSel && cfgSel.kind === kind && cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(n)}
       <span class="meta">${esc(kind === 'machines' ? (e.form.host || 'this machine') : (mdLine(e.form.description) || e.form.path))}</span></a>`;
   $('#cfg-list').innerHTML = `
-    <h4>Machines <button class="small" data-cfg-new="machines">+ Add</button></h4>
+    <h4>${ico('machine')}Machines <button class="small" data-cfg-new="machines">+ Add</button></h4>
     ${Object.entries(d.machines).map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     <div class="sep"></div>
-    <h4>Codes <button class="small" data-cfg-new="codes" ${Object.keys(d.machines).length ? '' : 'disabled title="Add a machine first"'}>+ Add</button></h4>
+    <h4>${ico('code')}Codes <button class="small" data-cfg-new="codes" ${Object.keys(d.machines).length ? '' : 'disabled title="Add a machine first"'}>+ Add</button></h4>
     ${Object.entries(d.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     <div class="sep"></div>
     <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/NAME.toml</code>, <code>codes/NAME.toml</code>).</div>
@@ -3032,7 +3058,7 @@ function renderCfgEditor() {
   const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
   const withCmd = cmdOpen && kind === 'codes';
   ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
-    <div class="row"><h3>${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(name)}</h3>
+    <div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(name)}</h3>
       <span style="margin-left:auto" class="row">
         ${kind === 'machines' && !isNew ? '<button data-cfg="test" title="ssh, the root, git and the environment there">Test</button>' : ''}
         ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
@@ -3282,7 +3308,7 @@ async function loadRunLog() {
 }
 function renderRun() { renderRunList(); renderRunInnerKeep(); }
 function renderRunList() {
-  $('#run-list').innerHTML = `<h4>Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
+  $('#run-list').innerHTML = `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc(st.code)} · ${esc(st.targets.join(', '))}`}</span>
     ${st.counts && Object.keys(st.counts).length ? `<span class="meta">${Object.entries(st.counts).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}</a>`).join('')
     || '<p class="meta" style="padding:0 8px">No studies yet: <b>+ New</b>.</p>'}`;
@@ -3329,7 +3355,7 @@ function renderRunInner(v) {
   else if (runTab === 'plot') body = plotTabHtml();
   else body = null;
   v.innerHTML = `<div class="detail">
-    <div class="row"><h3>${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${countChips(d.counts)}
+    <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${countChips(d.counts)}
       <span style="margin-left:auto" class="row">
         ${targetsOf.length > 1 ? `<label class="meta" title="What Build, Run, Rerun failed, Run again and Cancel act on: every machine, or one (e.g. one added later, without running the others again)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, t])].map(([v, l]) => `<option value="${esc(v)}" ${v === runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
         ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them` : building ? 'Builds are under way (tab Builds)' : 'Everything the runs need is built', !toBuild)}
@@ -4397,7 +4423,7 @@ function studyEditorHtml(isNew) {
   const f = runForm, L = runMeta.locations || [], codes = runMeta.codes || {};
   if (!f) return runFormInfo.loadError ? `<div class="banner err">${esc(runFormInfo.loadError)}</div>` : '<p class="meta pulse">loading…</p>';
   const close = isNew ? '<button data-rnew-cancel title="Close without creating">✕</button>' : '';
-  if (isNew && !L.length) return `<div class="editor"><div class="row"><h3>New study</h3><span style="margin-left:auto">${close}</span></div>
+  if (isNew && !L.length) return `<div class="editor"><div class="row"><h3>${ico('study')}New study</h3><span style="margin-left:auto">${close}</span></div>
     <p>First, where studies go: a directory with one directory per study.</p>
     <div class="fields"><label>directory</label><div><input type="text" id="rglob" value="~/studies/*/study.toml" spellcheck="false">
       <div class="hint">* is the study's id (a number: 1, 2, …). Kept in the configuration (${esc(runMeta.config_path || 'shipyard.toml')}).</div></div></div>
@@ -4582,7 +4608,7 @@ function studyEditorHtml(isNew) {
   const at = sections.findIndex(x => x[0] === runFormTab), changed = formChangedTabs();
   const nav = (i, label) => i >= 0 && i < sections.length ? `<button data-sftab="${sections[i][0]}">${label}</button>` : '';
   return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
-    <div class="row"><h3>${isNew ? 'New study' : 'Settings'}</h3>${runFormDirty ? '<span class="meta">changed</span>' : ''}
+    <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${runFormDirty ? '<span class="meta">changed</span>' : ''}
       <span style="margin-left:auto" class="row">${!isNew ? `<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>` : ''}
         ${runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
     ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
