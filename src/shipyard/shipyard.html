@@ -163,6 +163,7 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 pre.xtok { white-space: pre-wrap; word-break: break-all; line-height: 1.7; }
 pre.xtok .tk { color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); border-radius: 3px; padding: 1px 2px; cursor: help; }
 pre.xtok .tk.fixed { background: none; }
+pre.xtok .tk .tk.ph { outline: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
 .xgen pre { opacity: .8; }
 .xn { display: inline-block; min-width: 18px; text-align: center; font: 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--c); border: 1px solid var(--c); border-radius: 4px; padding: 0 4px; }
 table.xtab { border-collapse: collapse; width: 100%; font-size: 13px; margin-bottom: 6px; }
@@ -1891,6 +1892,20 @@ function xref(x, l, o) {  // a layer's table: in the form, scrolls to its block;
   const href = r[0] === 'machine' ? `#/config/machines/${encodeURIComponent(r[1])}` : `#/config/codes/${encodeURIComponent(o.code)}`;
   return `<a class="mono xtable" ${o.form && r[0] !== 'machine' ? `data-xref="${esc(JSON.stringify(r))}"` : `href="${href}"`} title="${esc(l.file)}">[${esc(l.table)}]</a>`;
 }
+// A command (or a part of one) with each {placeholder} in the colour of where its value comes from (hover: value and
+// source), as written or filled in; filled in only where that gives exactly the text the build runs (else that text).
+const PH_RE = /(^|[^$])\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}/g;
+function xph(x, tmpl, text) {
+  tmpl = String(tmpl || '');
+  if (xplFilled) {
+    const plain = tmpl.replace(PH_RE, (all, pre, n) => n in x.placeholders ? pre + x.placeholders[n].value : all);
+    if (plain.trim() !== String(text || '').trim()) return esc(text || '');
+  }
+  return esc(tmpl).replace(PH_RE, (all, pre, n) => {
+    const p = x.placeholders[n];
+    return p ? `${pre}<span class="tk ph" style="--c:var(${xcol(p.layer)})" title="${esc(`{${n}} = ${p.value === '' ? '(empty)' : p.value}\n${p.source}`)}">${esc(xplFilled ? p.value : `{${n}}`)}</span>` : all;
+  });
+}
 function explainHtml(x, o = {}) {
   if (!x) return '';
   const cmds = Object.entries(x.commands).filter(([k, c]) => c.template || ['configure', 'build', 'install', 'test'].includes(k));
@@ -1898,12 +1913,9 @@ function explainHtml(x, o = {}) {
     if (!c.template) return `<div class="xcmd"><div class="row"><b>${esc(k)}</b><span class="meta">not run: ${esc(c.why || '')}</span></div></div>`;
     const src = c.source === 'generated' ? `generated (build system cmake)` : `written by hand in ${xref(x, x.layers[c.layer], o)} ${xlayer(x, c.layer)}`;
     const body = c.tokens
-      ? c.tokens.map(t => `<span class="tk${t.key ? '' : ' fixed'}" style="--c:var(${t.key ? xcol(t.layer) : '--muted'})" title="${esc(t.key ? xhist(x, t.key) : 'build system cmake')}">${esc(xplFilled ? t.text : t.template)}</span>`)
+      ? c.tokens.map(t => `<span class="tk${t.key ? '' : ' fixed'}" style="--c:var(${t.key ? xcol(t.layer) : '--muted'})" title="${esc(t.key ? xhist(x, t.key) : 'build system cmake')}">${xph(x, t.template, t.text)}</span>`)
           .join(k === 'configure' ? ' \\\n  ' : ' ')
-      : xplFilled ? esc(c.text) : esc(c.template).replace(/(^|[^$])\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}/g, (all, pre, n) => {  // (each placeholder: where its value comes from)
-          const p = x.placeholders[n];
-          return p ? `${pre}<span class="tk" style="--c:var(${xcol(p.layer)})" title="${esc(`{${n}} = ${p.value === '' ? '(empty)' : p.value}\n${p.source}`)}">{${n}}</span>` : all;
-        });
+      : xph(x, c.template, c.text);
     const cust = o.form && c.source === 'generated' && o.target
       ? `<button class="small" data-xcustom="${esc(k)}" title="Copy this generated command (as written, with its placeholders) into the ${esc(k)} field of “on ${esc(o.target)}”, to change it by hand there: for this build only; the others keep the generated one">Write by hand…</button>` : '';
     return `<div class="xcmd"><div class="row"><b>${esc(k)}</b><span class="meta">${src}</span>
