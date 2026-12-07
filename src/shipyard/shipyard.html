@@ -2289,7 +2289,7 @@ function bsSync(det) {  // the fields → the hidden JSON; errors under them
     }
     if (Object.keys(dirs).length) out.dirs = dirs;
     const both = MAKE_TOP_ONLY.filter(k => k in out);
-    if (both.length) errs.push(`${both.join(', ')} above and directories: with several directories, each says its own`);
+    if (both.length) errs.push(`with directories, ${both.join(', ')} belong${both.length === 1 ? 's' : ''} into each directory: see the field${both.length === 1 ? '' : 's'} marked above`);
   }
   det.classList.toggle('has-dirs', blocks.length > 0);
   if (det.closest('.sub')) for (const a of det.parentElement.querySelectorAll(`:scope > .lfadd [data-bsadd][data-sys="${sys}"]`))  // (in a layer: with directories, no links to the top's own fields of one)
@@ -2297,6 +2297,16 @@ function bsSync(det) {  // the fields → the hidden JSON; errors under them
   for (const f of det.querySelectorAll(':scope > .fields > .bsf')) {  // (with directories, the top's own fields of one directory: hidden while empty)
     const el = f.querySelector('[data-c]');
     f.classList.toggle('hide', blocks.length > 0 && MAKE_TOP_ONLY.includes(f.dataset.k) && el && !el.value.trim());
+    const bad = blocks.length > 0 && MAKE_TOP_ONLY.includes(f.dataset.k) && el && !!el.value.trim();  // (set here and directories below: the field says so)
+    el && el.classList.toggle('invalid', bad);
+    let m = f.querySelector(':scope .verr.bs-top');
+    if (bad && !m) { m = document.createElement('div'); m.className = 'verr bs-top'; el.closest('.row, div').after(m); }
+    if (m) {
+      if (!bad) m.remove();
+      else m.innerHTML = f.dataset.k === 'dir' ? 'With directories, their names say where make runs: clear this.'
+        : f.dataset.k === 'file' ? 'With directories, each says its own makefile (its <i>makefile</i> field): move it into the directories below, or clear it.'
+        : `With directories, each has its own ${f.dataset.k}: move ${f.dataset.k === 'targets' ? 'these' : 'them'} into the directory ${f.dataset.k === 'targets' ? 'they belong to' : 'that makes them'} below, then clear this.`;
+    }
   }
   det.querySelector(`input[data-f="${sys}"]`).value = Object.keys(out).length ? JSON.stringify(out) : '';
   const er = det.querySelector('.bs-err');
