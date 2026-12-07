@@ -192,6 +192,9 @@ details.bsys { border-left: 3px solid var(--line); padding-left: 10px; margin: 6
 details.bsys.bad { border-left-color: var(--err); }
 .bsf { display: contents; }
 .bsf.hide, .bsf.off, .bs-dirsgrp.off { display: none; }
+details.bsys:not(.many) > details.bs-shared:not(.has) { display: none; }
+details.bsys.has-dirs .bs-nodirs { display: none; }
+details.bs-shared { margin-top: 10px; }
 .sub details.bsys:not(.has):not(.shown) { display: none; }
 .lfadd-sys { display: none; width: 100%; gap: 4px 12px; flex-wrap: wrap; }
 .lfadd-sys.on { display: flex; }
@@ -2197,7 +2200,8 @@ function cmParseList(t) {
 // make with several Makefiles: [… .make.dirs.DIR], a block per directory (its own fields; skip in a layer)
 const MAKE_TOP_ONLY = ['dir', 'file', 'targets', 'programs', 'libraries', 'headers'];  // (with directories: each says its own)
 const MAKE_DIR_FIELDS = () => BS.make.fields.filter(([k]) => k !== 'dir');
-function bsFieldsHtml(sys, fields, c, inherit, hide = []) {
+const MAKE_DIR_MAIN = ['targets', 'variables', 'programs'];  // (a Makefile's block: these shown, the others behind + links)
+function bsFieldsHtml(sys, fields, c, inherit, hide = [], show = null) {  // (show: the keys shown while empty; the others behind + links)
   const rs = new Set(c.reset || []);
   const field = ([k, kind, label, o = {}]) => {
     const ph = esc(inherit && ['text'].includes(kind) ? 'as before' : (o.ph || ''));
@@ -2215,13 +2219,13 @@ function bsFieldsHtml(sys, fields, c, inherit, hide = []) {
       body = `<label>${label}</label><div><div class="row" style="flex-wrap:nowrap"><input type="text" class="mono" data-c="${k}" value="${esc(val)}" spellcheck="false" placeholder="${ph}" style="flex:1"${o.list ? ` list="bs-${sys}-${o.list}"` : ''}>
         ${kind === 'list' && inherit ? `<label class="help" style="white-space:nowrap" title="drop what the layers before added to ${k}, then add these"><input type="checkbox" data-creset="${k}" ${rs.has(k) ? 'checked' : ''}>reset</label>` : ''}</div>${hint}</div>`;
     }
-    return `<div class="bsf${hide.includes(k) && !(k in c) ? ' hide' : ''}${inherit && !(k in c) && !rs.has(k) ? ' off' : ''}" data-k="${k}">${body}</div>`;
+    return `<div class="bsf${hide.includes(k) && !(k in c) ? ' hide' : ''}${(inherit || show) && !(k in c) && !rs.has(k) && !(show || []).includes(k) ? ' off' : ''}" data-k="${k}">${body}</div>`;
   };
   return fields.map(field).join('');
 }
 // In a layer only the settings it has are shown; links add the others (the build system's ones: in its row of links)
-const bsAddLinks = (sys, fields, c, dirs) => fields.map(([k, , label]) => `<a data-bsadd="${k}" data-sys="${sys}" ${k in c || (c.reset || []).includes(k) ? 'hidden' : ''}${dirs && c.dirs && MAKE_TOP_ONLY.includes(k) ? ' class="hide"' : ''}>+ ${label}</a>`).join('')
-  + (dirs ? `<a data-bsadd="dirs" data-sys="make" ${c.dirs ? 'hidden' : ''}>+ directories</a>` : '');
+const bsAddLinks = (sys, fields, c, dirs) => (dirs ? `<a data-bsadd="dirs" data-sys="make" ${c.dirs ? 'hidden' : ''}>+ a Makefile's own</a>` : '')
+  + fields.filter(([k]) => !dirs || !MAKE_TOP_ONLY.includes(k)).map(([k, , label]) => `<a data-bsadd="${k}" data-sys="${sys}" ${k in c || (c.reset || []).includes(k) ? 'hidden' : ''}>+ ${label}</a>`).join('');
 function bsLayerLinks(l) {
   return Object.entries(BS).map(([sys, spec]) => {
     let c = {}; try { c = l[sys] ? JSON.parse(l[sys]) : {}; } catch { c = {}; }
@@ -2229,24 +2233,34 @@ function bsLayerLinks(l) {
   }).join('');
 }
 const bsDirHtml = (name, c, inherit) => `<div class="bs-dir">
-  <div class="row"><b>directory</b><input type="text" class="mono" data-dirname value="${esc(name)}" placeholder="main" list="bs-make-dirs" spellcheck="false" style="max-width:260px" title="make -C DIR: relative to the source">
+  <div class="row"><b>Makefile in</b><input type="text" class="mono" data-dirname value="${esc(name)}" placeholder="main, or . (the source itself)" list="bs-make-dirs" spellcheck="false" style="max-width:300px" title="its directory, relative to the source (make -C DIR); . is the source itself. The list: the directories of the clone with a Makefile">
     ${inherit ? `<label class="meta" title="no make call in this directory for the builds of this layer"><input type="checkbox" data-dirskip ${c.skip ? 'checked' : ''}> skip here</label>` : ''}
     <span style="margin-left:auto"><button class="small" data-dirrm>Remove</button></span></div>
   <div class="bs-dirinfo meta"></div>
-  <div class="fields">${bsFieldsHtml('make', MAKE_DIR_FIELDS(), c, inherit)}</div>${inherit ? `<div class="lfadd bsadd">${bsAddLinks('make', MAKE_DIR_FIELDS(), c)}</div>` : ''}</div>`;
+  <div class="fields">${bsFieldsHtml('make', MAKE_DIR_FIELDS(), c, inherit, [], inherit ? null : MAKE_DIR_MAIN)}</div>
+  <div class="lfadd bsadd">${bsAddLinks('make', MAKE_DIR_FIELDS().filter(([k]) => inherit || !MAKE_DIR_MAIN.includes(k)), c)}</div></div>`;
 function bsHtml(sys, l, inherit) {
   const spec = BS[sys];
   let c = {};
   try { c = l[sys] ? JSON.parse(l[sys]) : {}; } catch { c = {}; }
   const has = Object.keys(c).length > 0, dirs = c.dirs || {};
-  const dirsHtml = sys !== 'make' ? '' : `<div class="bs-dirsgrp${inherit && !Object.keys(dirs).length ? ' off' : ''}"><div class="subhead">Directories <span class="help">several Makefiles: a make call in each, one after the other in this order; what is above goes to every one of them (in a layer, a directory's own settings win over it)</span></div>
+  const nd = Object.keys(dirs).length;
+  // make: each Makefile a block of its own ([… .make.dirs.DIR], "." the source itself), added with a button; what all
+  // of them share in a part of its own, shown with several (or when set). A layer: its own settings of a Makefile.
+  const dirsHtml = sys !== 'make' ? '' : `<div class="bs-dirsgrp${inherit && !nd ? ' off' : ''}">${inherit ? `<div class="subhead">Makefiles <span class="help">the settings of a Makefile in this layer (over those of the layers before); skip here: no make call there</span></div>` : ''}
       <div class="bs-dirs">${Object.entries(dirs).map(([n, dc]) => bsDirHtml(n, dc, inherit)).join('')}</div>
-      <input type="text" class="mono" data-diradd list="bs-make-dirs" spellcheck="false" placeholder="+ directory with a Makefile (e.g. main): a make call of its own" style="max-width:420px"></div>`;
-  return `<details class="bsys${has ? ' has' : ''}${Object.keys(dirs).length ? ' has-dirs' : ''}" data-sys="${sys}" ${has ? 'open' : ''} style="grid-column:1/-1"><summary class="subhead" style="cursor:pointer">${spec.label} <span class="help">${inherit
+      ${inherit ? '' : `<p class="meta bs-nodirs">No Makefile yet: make runs in the source itself, with its first target. Add each directory with a Makefile (<code>.</code>: the source itself); with several, make runs in each, one after the other in this order.</p>`}
+      <button class="small" data-diradd>+ Add directory with Makefile</button></div>`;
+  const sharedSet = sys === 'make' && BS.make.fields.some(([k]) => !MAKE_TOP_ONLY.includes(k) && k in c);
+  const fieldsHtml = sys === 'make' && !inherit
+    ? `<div class="fields">${bsFieldsHtml(sys, spec.fields, c, false, MAKE_TOP_ONLY, [])}</div><div class="lfadd bsadd">${bsAddLinks('make', spec.fields.filter(([k]) => !MAKE_TOP_ONLY.includes(k)), c)}</div>`
+    : `<div class="fields">${bsFieldsHtml(sys, spec.fields, c, inherit, sys === 'make' ? MAKE_TOP_ONLY : [])}</div>`;
+  return `<details class="bsys${has ? ' has' : ''}${nd ? ' has-dirs' : ''}${nd > 1 ? ' many' : ''}" data-sys="${sys}" ${has ? 'open' : ''} style="grid-column:1/-1"><summary class="subhead" style="cursor:pointer">${spec.label} <span class="help">${inherit
         ? 'added to those of the layers before: by name (these win), lists appended, removed with unset'
         : spec.what + '; the layers below add to them and change them'}</span></summary>
       <input type="hidden" data-f="${sys}" value="${esc(has ? JSON.stringify(c) : '')}">
-      <div class="fields">${bsFieldsHtml(sys, spec.fields, c, inherit, Object.keys(dirs).length ? MAKE_TOP_ONLY : [])}</div>${dirsHtml}<div class="verr bs-err" hidden></div></details>`;
+      ${sys === 'make' && !inherit ? `${dirsHtml}<details class="bs-shared${sharedSet ? ' has' : ''}" open><summary class="subhead" style="cursor:pointer">Settings for every Makefile <span class="help">what each of them gets (variables, flags …); a Makefile's own settings win</span></summary>${fieldsHtml}</details>`
+        : fieldsHtml + dirsHtml}<div class="verr bs-err" hidden></div></details>`;
 }
 const bsAll = (l, inherit) => Object.keys(BS).map(sys => bsHtml(sys, l, inherit)).join('');
 function bsRead(fields, own, root, errs, where) {  // (the fields of a block → its table)
@@ -2291,12 +2305,14 @@ function bsSync(det) {  // the fields → the hidden JSON; errors under them
     const both = MAKE_TOP_ONLY.filter(k => k in out);
     if (both.length) errs.push(`with directories, ${both.join(', ')} belong${both.length === 1 ? 's' : ''} into each directory: see the field${both.length === 1 ? '' : 's'} marked above`);
   }
-  det.classList.toggle('has-dirs', blocks.length > 0);
+  det.classList.toggle('has-dirs', blocks.length > 0); det.classList.toggle('many', blocks.length > 1);
+  const sh = det.querySelector(':scope > .bs-shared');
+  if (sh) sh.classList.toggle('has', Object.keys(out).some(k => k !== 'dirs'));
   if (det.closest('.sub')) for (const a of det.parentElement.querySelectorAll(`:scope > .lfadd [data-bsadd][data-sys="${sys}"]`))  // (in a layer: with directories, no links to the top's own fields of one)
     if (MAKE_TOP_ONLY.includes(a.dataset.bsadd)) a.classList.toggle('hide', blocks.length > 0);
-  for (const f of det.querySelectorAll(':scope > .fields > .bsf')) {  // (with directories, the top's own fields of one directory: hidden while empty)
+  for (const f of det.querySelectorAll(':scope > .fields > .bsf, :scope > .bs-shared > .fields > .bsf')) {  // (make: a Makefile's own fields at the top only while set, from a TOML before directories)
     const el = f.querySelector('[data-c]');
-    f.classList.toggle('hide', blocks.length > 0 && MAKE_TOP_ONLY.includes(f.dataset.k) && el && !el.value.trim());
+    f.classList.toggle('hide', sys === 'make' && MAKE_TOP_ONLY.includes(f.dataset.k) && el && !el.value.trim());
     const bad = blocks.length > 0 && MAKE_TOP_ONLY.includes(f.dataset.k) && el && !!el.value.trim();  // (set here and directories below: the field says so)
     el && el.classList.toggle('invalid', bad);
     let m = f.querySelector(':scope .verr.bs-top');
@@ -2334,18 +2350,19 @@ document.addEventListener('click', ev => {
     if (!have.includes(tg.dataset.dirtarget)) { inp.value = [...have, tg.dataset.dirtarget].join(' '); inp.dispatchEvent(new Event('input', {bubbles: true})); }
   }
 });
-function bsAddDir(inp) {
-  const name = inp.value.trim().replace(/\/+$/, ''), det = inp.closest('details.bsys');
-  if (!name) return;
-  if ([...det.querySelectorAll('[data-dirname]')].some(e => e.value.trim() === name)) { inp.value = ''; return toast(`${name} is there already`); }
-  det.querySelector('.bs-dirs').insertAdjacentHTML('beforeend', bsDirHtml(name, {}, !!det.closest('.sub')));
+function bsAddDir(det) {  // (a Makefile: a block with its directory to name, then its settings)
+  det.querySelector('.bs-dirsgrp').classList.remove('off'); det.classList.add('shown'); det.open = true;
+  det.querySelector('.bs-dirs').insertAdjacentHTML('beforeend', bsDirHtml('', {}, !!det.closest('.sub')));
   const b = [...det.querySelectorAll('.bs-dir')].pop();
-  inp.value = ''; bsDirInfo(b); bsSync(det); cfgDirty = true;
-  b.querySelector('[data-c="targets"]').focus();
+  bsDirInfo(b); bsSync(det); cfgDirty = true;
+  b.querySelector('[data-dirname]').focus();
 }
+document.addEventListener('click', ev => {
+  const a = ev.target.closest('[data-diradd]');
+  if (a) bsAddDir(a.closest('details.bsys'));
+});
 for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
   if (ev.target.matches('input.bs-add')) { if (evn === 'change') bsAddName(ev.target); return; }
-  if (ev.target.matches('[data-diradd]')) { if (evn === 'change') bsAddDir(ev.target); return; }
   if (ev.target.matches('[data-dirname]')) bsDirInfo(ev.target.closest('.bs-dir'));
   const det = ev.target.closest('details.bsys');
   if (det && !ev.target.matches('input[type=hidden]')) bsSync(det);
@@ -2365,7 +2382,7 @@ async function bsOffer(code) {
     if (!dl) { ed.insertAdjacentHTML('beforeend', '<div id="bs-lists" hidden></div>'); dl = $('#bs-lists'); }
     dl.innerHTML = Object.entries(d.maps || {}).map(([k, xs]) => `<datalist id="bs-${esc(d.system)}-${esc(k)}">${xs.map(o => `<option value="${esc(o.name)}">${esc((o.help || '').slice(0, 90))}${o.type ? ` — ${esc(o.type)} ${esc(o.default ?? '')}` : ''}${o.src ? ` (${esc(o.src)})` : ''}</option>`).join('')}</datalist>`).join('')
       + `<datalist id="bs-cmake-preset">${(d.presets || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist>`
-      + (d.dirs ? `<datalist id="bs-make-dirs">${d.dirs.filter(x => x.name).map(x => `<option value="${esc(x.name)}">${esc(x.targets.slice(0, 8).join(' '))}</option>`).join('')}</datalist>`
+      + (d.dirs ? `<datalist id="bs-make-dirs">${d.dirs.map(x => `<option value="${esc(x.name)}">${esc(x.targets.slice(0, 8).join(' '))}</option>`).join('')}</datalist>`
         + d.dirs.map((x, i) => `<datalist id="bs-mkd-${i}">${x.variables.map(n => `<option value="${esc(n)}">set in ${esc(x.name || '.')}/${esc(x.file)}</option>`).join('')}</datalist>`).join('') : '');
     for (const b of ed.querySelectorAll('.bs-dir')) bsDirInfo(b);
     for (const i of ed.querySelectorAll('input.bs-add')) {
@@ -2499,8 +2516,9 @@ document.addEventListener('click', ev => {
   const a = ev.target.closest('[data-bsadd]');
   if (!a) return;
   const b = a.closest('.bs-dir'), sub = a.closest('.fields');
-  const det = b ? b.closest('details.bsys') : sub.querySelector(`:scope > details.bsys[data-sys="${a.dataset.sys}"]`);
-  const f = a.dataset.bsadd === 'dirs' ? det.querySelector('.bs-dirsgrp') : (b || det).querySelector(`:scope > .fields > .bsf[data-k="${a.dataset.bsadd}"]`);
+  const det = a.closest('details.bsys') || sub.querySelector(`:scope > details.bsys[data-sys="${a.dataset.sys}"]`);
+  if (a.dataset.bsadd === 'dirs') { a.hidden = true; return bsAddDir(det); }
+  const f = (b || det).querySelector(`:scope > .fields > .bsf[data-k="${a.dataset.bsadd}"], :scope > .bs-shared > .fields > .bsf[data-k="${a.dataset.bsadd}"]`);
   det.classList.add('shown'); det.open = true;
   f.classList.remove('off', 'hide'); a.hidden = true;
   const input = f.querySelector('input.bs-add') || f.querySelector('[data-diradd]') || f.querySelector('[data-c]'); if (input) input.focus();

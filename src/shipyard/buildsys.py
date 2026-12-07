@@ -593,6 +593,10 @@ def merge_make_dirs(tables: list[tuple[int, dict]], values: dict, lists: dict, t
     found = found or pj.get("found", False)
     facts += [[f"{d}: {a}", b] for a, b in pj.get("facts", [])]
     names += [dict(x, dir=d) for x in pj.get("names", [])]
+  if len(out) == 1:  # (one make call: its keys as those of a single Makefile)
+    p = f"{out[0][0]}: "
+    ev = {(k[len(p):] if k.startswith(p) else k): x for k, x in ev.items()}
+    facts = [[a[len(p):] if a.startswith(p) else a, b] for a, b in facts]
   return {"dirs": out}, ev, {"found": found, "path": scan({}).get("path", ""), "facts": facts, "defaults": {}, "warnings": {},
                              "names": names, "dirs": order}
 
@@ -617,11 +621,12 @@ def make_commands(st: dict) -> dict:
   token's key under "DIR: " then; install: make install where the Makefile has it, then the programs, libraries and
   headers copied into {prefix}/bin, lib, include."""
   out = {k: None for k in ("configure", "build", "build_target", "install", "test", "test_target", "list_targets", "list_tests")}
-  multi = "dirs" in st
-  dirs = st["dirs"] if multi else [(st["scalars"].get("dir") or "", st)]
+  dirs = st["dirs"] if "dirs" in st else [(st["scalars"].get("dir") or "", st)]
+  multi = len(dirs) > 1  # (several make calls; one directory: as a single Makefile)
+  dirs = [("" if d == "." else d, s) for d, s in dirs]  # (".": the source itself)
 
   def parts(d, s):  # (the environment, make and its options, the variables)
-    P = f"{d}: " if multi else ""
+    P = f"{d or '.'}: " if multi else ""
     sc, maps = s["scalars"], s["maps"]
     env = [(f"{var}={dq(' '.join(x for x, _ in s['lists'][k]))}", P + k) for k, var in SPEC["make"]["lists"].items()
            if var and s["lists"][k]]
@@ -657,14 +662,14 @@ def make_commands(st: dict) -> dict:
     if copies[k]:
       inst.append(wrapped([], [(f"mkdir -p {{prefix}}/{sub} && cp -v", None)], copies[k] + [(f"{{prefix}}/{sub}/", None)]))
   out["build"], out["install"], out["test"] = lines(build), lines(inst), lines(test)
-  if not multi:
+  if not multi and dirs:
     P, env, base, var = parts(*dirs[0])
     out["build_target"] = wrapped(env, base + jobs, var + [("{build_target}", "build_target")])
   elif cases:  # (a Build of some targets: each in the directory that names it)
     known = ", ".join(x for _, tg, _ in cases for x in tg)
     toks = [('for t in {build_target}; do\n  case "$t" in', None)]
     for d, tg, c in cases:
-      toks += [("\n    " + "|".join(dq(x) for x in tg) + ")", f"{d}: targets"), ("\n      " + c["text"].replace("\n", "\n      ") + " || exit $? ;;", None)]
+      toks += [("\n    " + "|".join(dq(x) for x in tg) + ")", f"{d or '.'}: targets"), ("\n      " + c["text"].replace("\n", "\n      ") + " || exit $? ;;", None)]
     toks += [(f'\n    *) echo "[shipyard] $t: not a target of the directories of [make] ({known})" >&2; exit 1 ;;\n  esac\ndone', None)]
     out["build_target"] = {"text": "".join(t for t, _ in toks), "tokens": toks}
   return out
@@ -806,7 +811,7 @@ def make_dirs(path, limit=80) -> list:
       text = (root / f).read_text(errors="replace")
     except OSError:
       continue
-    out[d] = {"name": "" if d == "." else d, "file": Path(f).name,
+    out[d] = {"name": d, "file": Path(f).name,  # (".": the source itself)
               "targets": [t for t in make_targets(text) if t not in ("all", "clean", "install", ".PHONY")][:40],
               "variables": sorted({m[1] for m in MAKE_ASSIGN.finditer(text)})[:80]}
   return list(out.values())

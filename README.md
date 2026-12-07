@@ -150,8 +150,12 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
     programs = ["check2"]
     ```
 
-    On the page: *Directories* in the make settings, each with the targets its Makefile has
-    (click to add) and the variables it sets.
+    On the page every Makefile is a block of its own, also a single one: *+ Add directory with
+    Makefile*, its directory (`.`: the source itself; offered: those of the clone with a Makefile),
+    then its targets (the Makefile's, click to add), variables and programs, the rest behind
+    *+ links*; with several, *Settings for every Makefile* holds what all of them get. A code written
+    with one Makefile at the top of `[make]` shows as such a block, and is saved so (the same
+    commands).
   - `[autotools]`: `enable = { shared = true, fast = false }` (`--enable-shared --disable-fast`,
     a value: `--enable-x=value`), `with = { mpi = "/opt/mpi", blas = false }` (`--with-mpi=/opt/mpi
     --without-blas`), `variables` (`CC=mpicc` as arguments of configure), the flags (`fflags` is

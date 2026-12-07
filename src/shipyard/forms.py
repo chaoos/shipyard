@@ -279,12 +279,50 @@ def parse_flags(text: str, where: str) -> dict:
     m = re.match(r"^\s*([A-Za-z]+)\s*=\s*(.*)$", line)
     if not m or m[1] not in MACHINE_FLAGS:
       raise ValueError(f"{where} flags, line {i}: KIND = -flag -flag …, KIND one of {', '.join(MACHINE_FLAGS)}")
+    rest = m[2].strip()
     try:
-      xs = shlex.split(m[2])
+      if rest.startswith("[") and rest.endswith("]"):  # (as a list: ["-a", "-b"], or [-a, -b])
+        try:
+          xs = tomllib.loads(f"x = {rest}")["x"]
+          if not all(isinstance(x, str) for x in xs):
+            raise ValueError("flags are strings")
+        except (tomllib.TOMLDecodeError, ValueError):
+          xs = [x.strip().strip("'\"") for x in rest[1:-1].split(",") if x.strip()]
+      else:
+        xs = shlex.split(rest)
     except ValueError as e:
       raise ValueError(f"{where} flags, line {i}: {e}") from None
     out[m[1]] = out.get(m[1], []) + xs
   return {k: v for k, v in out.items() if v}
+
+
+MAKE_OWN = ("file", "targets", "programs", "libraries", "headers")  # (what each Makefile says of its own)
+
+
+def make_as_dirs(d: dict) -> dict:
+  """A code's [make] tables as the form shows them: every Makefile a directory ([… .make.dirs.DIR], "." the source
+  itself), also a single one written at the top of [make] (dir, targets, variables …: all of the code's [make] into
+  its directory) and a layer's settings of its own of it (file, targets, programs …). As it is if it has
+  directories already, or a layer moves the Makefile elsewhere (dir)."""
+  import copy
+  def all_layers(x):
+    return [x, *x.get("variants", {}).values(), *x.get("on", {}).values(), *[l for t in x.get("by", {}).values() for l in t.values()]]
+  makes = [l["make"] for l in all_layers(d) if isinstance(l.get("make"), dict)]
+  top = d.get("make") if isinstance(d.get("make"), dict) else {}
+  if any("dirs" in m for m in makes) or not (top or any(k in m for m in makes for k in ("dir", *MAKE_OWN))):
+    return d
+  name = str(top.get("dir") or ".").rstrip("/") or "."
+  if any(str(m.get("dir", name)).rstrip("/") != name for m in makes):
+    return d
+  d = copy.deepcopy(d)
+  for i, l in enumerate(all_layers(d)):
+    m = l.get("make")
+    if i == 0:
+      l["make"] = {"dirs": {name: {k: v for k, v in (m or {}).items() if k != "dir"}}}
+    elif isinstance(m, dict) and any(k in m for k in ("dir", *MAKE_OWN)):
+      m.pop("dir", None)
+      m["dirs"] = {name: {k: m.pop(k) for k in MAKE_OWN if k in m}}
+  return d
 
 
 def to_form(kind: str, d: dict) -> dict:
@@ -309,6 +347,8 @@ def to_form(kind: str, d: dict) -> dict:
                          "wrapper": l.get("wrapper", ""), "jobs": str(l.get("jobs", "")), "vars": vars_text(l.get("vars", {})),
                          "flags": flags_text(l.get("flags")), **run_form(l.get("run"))}
                      for e, l in (d.get("envs") or {}).items()}}
+  if d.get("build_system") == "make":
+    d = make_as_dirs(d)
   out = layer(d)
   out.update(run_form(d.get("run")), build_targets=" ".join(d.get("build_targets", [])),
              test_targets="\n".join(d.get("test_targets", [])))
