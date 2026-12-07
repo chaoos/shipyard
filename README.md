@@ -183,7 +183,9 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   cache: `CMakeCache.txt` in the build directory, read after every configure (also of codes whose
   commands are written by hand, and with *Read again*): each option asked for, as asked or not
   (another value: the project forces its own, or the cache is older; *not declared*: misspelt or
-  unused), and all its entries.
+  unused; a click on one, or on its name, says what it means and what to do; a compiler by its name
+  is as asked when CMake found it at a full path, and CMake's own `CMAKE_*` need no declaration),
+  and all its entries.
   And the build's *Environment*: its `env` lines layer by layer, and what becomes of the variables
   compilers and build tools read (`CXXFLAGS`, `CC`, `LDFLAGS`, `HIPCC_COMPILE_FLAGS_APPEND`,
   `NVCC_APPEND_FLAGS`, `CMAKE_PREFIX_PATH`, …): read on every call, taken only at the first configure,

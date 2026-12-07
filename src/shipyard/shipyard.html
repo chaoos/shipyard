@@ -184,6 +184,16 @@ table.xtab td.mono { word-break: break-all; min-width: 120px; }
 .xarr { color: var(--muted); margin: 0 6px; }
 .xchg { color: var(--warn); font-weight: 600; font-size: 11.5px; }
 .xst { color: var(--c); font-weight: 600; font-size: 12px; }
+.xcbad { all: unset; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.xcbad.xst { color: var(--c); font-weight: 600; font-size: 12px; }
+.xcbad:hover, .xcbad:focus-visible { text-decoration-style: solid; }
+.xcpop { position: fixed; inset: auto; margin: 0; max-width: min(440px, calc(100vw - 24px)); padding: 12px 14px; background: var(--panel); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.18); font-size: 13px; line-height: 1.45; }
+.xcpop p { margin: 6px 0 0; }
+.xcpop table { margin-top: 6px; border-collapse: collapse; }
+.xcpop th, .xcpop td { border: 0; }
+.xcpop th { text-align: left; font-weight: normal; color: var(--muted); padding: 1px 10px 1px 0; vertical-align: top; }
+.xcpop td { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
 .xtable { font-size: 12px; word-break: break-all; }
 #cmdpanel { position: fixed; top: 56px; right: 0; bottom: 0; width: min(46vw, 720px); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -6px 0 18px rgba(0,0,0,.08); padding: 12px 14px; display: flex; flex-direction: column; z-index: 4; }
 #cmdpanel #cmd-body { overflow: auto; flex: 1; }
@@ -2003,16 +2013,30 @@ function xprojectHtml(x) {
 // what CMake made of the -D of the configure command (its cache in the build directory, after the last configure)
 let xCacheAll = false, xCacheFilter = '';
 const XSTATE = {same: ['as asked', '--ok'], differs: ['differs', '--warn'], undeclared: ['not declared', '--err'], missing: ['not in the cache', '--muted'], shell: ['from the shell', '--muted']};
+// (what a state that is not as asked means, and what to do: the popover of its name)
+const XSTATE_HELP = {
+  differs: ['CMake ended up with another value than the configure command asked for.',
+    'Either the project sets it itself (<code>set(… FORCE)</code>, or a toolchain file), and then your value is overridden every time; or the cache is older than the command: it was written by an earlier configure, and the next one updates it. Build again (a changed configure command configures again) and Read again; if it still differs, it is the project.'],
+  undeclared: ['The project never declares this option: no <code>option()</code> or <code>set(… CACHE …)</code> for it.',
+    'CMake keeps the value (type UNINITIALIZED), but nothing reads it: probably misspelt, or not (or no longer) an option of this version of the project. Compare the name with the options under <i>The project</i>.'],
+  missing: ['The cache has no entry for it at all.',
+    'The cache was written by an earlier configure, before this option was in the command. The next configure adds it: build again, then Read again.']};
+function xcPopHtml(r) {
+  const [what, more] = XSTATE_HELP[r.state] || ['', ''];
+  return `<div class="row" style="gap:8px"><b class="mono">${esc(r.name)}</b><span class="xst" style="--c:var(${XSTATE[r.state][1]})">${XSTATE[r.state][0]}</span></div>
+    <table><tr><th>asked</th><td>${esc(r.asked)}</td></tr><tr><th>in the cache</th><td>${r.cached === null ? '<span class="meta">(none)</span>' : esc(r.cached)}${r.type ? ` <span class="meta">${esc(r.type)}</span>` : ''}</td></tr></table>
+    <p>${what}</p><p class="meta">${more}</p>`;
+}
 function xcacheHtml(x, o) {
   const c = x.cache, read = o.cell ? `<button class="small" data-xcache title="Read CMakeCache.txt in the build directory on the machine now">${c ? 'Read again' : 'Read it'}</button>` : '';
   if (!c) return x.build_system === 'cmake' || (o.cell && x.build_system === 'custom') ? `<div class="subhead">CMake's cache <span class="help">what CMake made of the options: read after every configure</span>${read}</div><p class="meta">Not read yet (no configure of this build since${o.cell ? ', or read it now' : ''}).</p>` : '';
   const bad = c.compare.filter(r => r.state !== 'same' && r.state !== 'shell');
   const rows = c.compare.map(r => `<tr><td class="mono">${esc(r.name)}</td><td class="mono xwrap">${esc(r.asked)}</td><td class="mono xwrap">${r.cached === null ? '' : esc(r.cached)}${r.type ? ` <span class="meta">${esc(r.type)}</span>` : ''}</td>
-    <td><span class="xst" style="--c:var(${XSTATE[r.state][1]})">${XSTATE[r.state][0]}</span>${r.why ? `<div class="meta">${esc(r.why)}</div>` : ''}</td></tr>`).join('');
+    <td>${XSTATE_HELP[r.state] ? `<button class="xcbad xst" style="--c:var(${XSTATE[r.state][1]})" data-xcpop="${esc(xcPopHtml(r))}" title="What it means">${XSTATE[r.state][0]}</button>` : `<span class="xst" style="--c:var(${XSTATE[r.state][1]})">${XSTATE[r.state][0]}</span>`}${r.why ? `<div class="meta">${esc(r.why)}</div>` : ''}</td></tr>`).join('');
   const f = xCacheFilter.toLowerCase();
   const ents = c.entries.filter(e => (xCacheAll || !e.advanced) && (!f || (e.name + ' ' + e.help + ' ' + e.value).toLowerCase().includes(f)));
   return `<div class="subhead">CMake's cache <span class="help">what CMake made of the options of the configure command (its -D and its preset), as its CMakeCache.txt says (after ${c.build ? `build ${c.build}'s configure` : 'the last configure'}, read ${ago(c.at)}; the commands above may be newer)</span>${read}</div>
-    ${bad.length ? `<p class="cellerr">${bad.length} not as asked: ${bad.map(r => esc(r.name)).join(', ')}</p>` : ''}
+    ${bad.length ? `<p class="cellerr">${bad.length} not as asked: ${bad.map(r => `<button class="xcbad mono" data-xcpop="${esc(xcPopHtml(r))}" title="What it means">${esc(r.name)}</button>`).join(', ')}</p>` : ''}
     <table class="xtab"><tr><th>option</th><th>asked</th><th>in the cache</th><th></th></tr>${rows}</table>
     <details class="xcacheall" ${keepOpen('cache')}><summary class="meta">all ${c.entries.length} entries of the cache</summary>
       <div class="row" style="margin:6px 0"><input type="text" id="xc-filter" data-xcfilter placeholder="filter: name, value or help" value="${esc(xCacheFilter)}" style="flex:1">
@@ -2027,6 +2051,22 @@ document.addEventListener('input', ev => {
   if (ev.target.closest('#detail')) renderDetail(); else cmdPanelRender();
   const n = document.querySelector('[data-xcfilter]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
 });
+let xcPopWas = null;  // (what the popover showed when the click began: a click on its own button closes it, light dismiss did)
+document.addEventListener('pointerdown', ev => { const p = document.getElementById('xc-pop'); xcPopWas = p && p.matches(':popover-open') ? p.dataset.for : null; }, true);
+document.addEventListener('click', ev => {  // (a cache entry not as asked: what it means, in a popover beside it)
+  const b = ev.target.closest('[data-xcpop]');
+  if (!b) return;
+  if (xcPopWas === b.dataset.xcpop) { xcPopWas = null; const p = document.getElementById('xc-pop'); if (p.matches(':popover-open')) p.hidePopover(); return; }
+  let pop = document.getElementById('xc-pop');
+  if (!pop) { pop = document.createElement('div'); pop.id = 'xc-pop'; pop.className = 'xcpop'; pop.setAttribute('popover', 'auto'); document.body.append(pop); }
+  pop.innerHTML = b.dataset.xcpop; pop.dataset.for = b.dataset.xcpop;
+  pop.style.left = '0px'; pop.style.top = '0px';
+  pop.showPopover();
+  const r = b.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(12, Math.min(r.left, innerWidth - w - 12)) + 'px';
+  pop.style.top = (r.bottom + 6 + h > innerHeight - 12 ? Math.max(12, r.top - 6 - h) : r.bottom + 6) + 'px';
+});
+document.addEventListener('scroll', () => { const p = document.getElementById('xc-pop'); if (p && p.matches(':popover-open')) p.hidePopover(); }, true);
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-xcache]');
   if (!b) return;
