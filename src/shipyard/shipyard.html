@@ -863,7 +863,7 @@ function cellHtml(c, dim) {
     ${c.missing && c.missing.length ? `<div class="cellerr" title="requires_env: the environment there does not set them">not set: ${c.missing.map(esc).join(', ')}</div>` : ''}</td>`;
 }
 // a collapsed group's cell: a dot per cell (the shown ones), the worst state, and an Update of its stale ones
-function summaryHtml(cs, expand) {
+function groupCellHtml(cs, expand) {
   if (!cs.length) return `<td class="na">—</td>`;
   const worst = cs.reduce((a, c) => rank(c) < rank(a) ? c : a, cs[0]);
   const n = cs.filter(c => c.state === worst.state).length, stale = cs.filter(c => c.state === 'stale');
@@ -958,7 +958,7 @@ function renderMatrix() {
       h += `<tr class="${i === leaves.length - 1 ? 'glast' : 'gin'}">` + (i === 0 ? gCell(g, split ? leaves.length : 1, !split) : '') + (split ? lCell(g, l) : '');
       for (const col of flatCols) {
         const rl = l ? [l] : g.vis, collapsedHere = !l || col.leaves.length > 1;
-        if (collapsedHere) { h += summaryHtml(cellsIn(rl, col.leaves), `${g.kind}:${g.key}|${col.group.kind}:${col.group.key}`); continue; }
+        if (collapsedHere) { h += groupCellHtml(cellsIn(rl, col.leaves), `${g.kind}:${g.key}|${col.group.kind}:${col.group.key}`); continue; }
         const c = get(l, col.leaves[0]);
         h += c ? cellHtml(c, filtering && !pass(c)) : '<td class="na">—</td>';
       }
