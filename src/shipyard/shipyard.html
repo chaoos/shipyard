@@ -164,6 +164,10 @@ pre.xtok { white-space: pre-wrap; word-break: break-all; line-height: 1.7; }
 pre.xtok .tk { color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); border-radius: 3px; padding: 1px 2px; cursor: help; }
 pre.xtok .tk.fixed { background: none; }
 pre.xtok .tk .tk.ph { outline: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
+pre.xtok .tk.ph { cursor: pointer; }
+pre.xtok .tk.ph:hover { outline: 1px solid var(--c); }
+.xtab tr.xhl > td { animation: xhl 2.5s ease-out; }
+@keyframes xhl { from { background: rgba(255, 214, 0, .55); } 30% { background: rgba(255, 214, 0, .45); } to { background: transparent; } }
 .xgen pre { opacity: .8; }
 .xn { display: inline-block; min-width: 18px; text-align: center; font: 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--c); border: 1px solid var(--c); border-radius: 4px; padding: 0 4px; }
 table.xtab { border-collapse: collapse; width: 100%; font-size: 13px; margin-bottom: 6px; }
@@ -1929,7 +1933,7 @@ function xph(x, tmpl, text) {
   }
   return esc(tmpl).replace(PH_RE, (all, pre, n) => {
     const p = x.placeholders[n];
-    return p ? `${pre}<span class="tk ph" style="--c:var(${xcol(p.layer)})" title="${esc(`{${n}} = ${p.value === '' ? '(empty)' : p.value}\n${p.source}`)}">${esc(xplFilled ? p.value : `{${n}}`)}</span>` : all;
+    return p ? `${pre}<span class="tk ph" data-xph="${esc(n)}" style="--c:var(${xcol(p.layer)})" title="${esc(`{${n}} = ${p.value === '' ? '(empty)' : p.value}\n${p.source}\n(click: where it is set, under Placeholders)`)}">${esc(xplFilled ? p.value : `{${n}}`)}</span>` : all;
   });
 }
 function explainHtml(x, o = {}) {
@@ -1966,7 +1970,7 @@ function explainHtml(x, o = {}) {
       <pre class="xtok" style="flex:1;margin:0"><span class="tk" style="--c:var(${l.of ? '--muted' : xcol(l.layer)})">${xph(x, l.template, l.text)}</span></pre></div>${enotes(i)}</div>`).join('')}${enotes(null)}
     ${env.lines.length ? '<p class="meta">A change of these lines makes the builds stale (their next build runs), but make and ninja do not notice a changed variable: what was compiled before stays as it was. <b>Clean</b> to rebuild everything with it.</p>' : ''}</div>`;
   const ph = Object.entries(x.placeholders);
-  const phs = ph.length ? `<table class="xtab"><tr><th>placeholder</th><th>value</th><th>from</th></tr>${ph.map(([n, p]) => `<tr><td class="mono">{${esc(n)}}</td>
+  const phs = ph.length ? `<table class="xtab"><tr><th>placeholder</th><th>value</th><th>from</th></tr>${ph.map(([n, p]) => `<tr data-xphrow="${esc(n)}"><td class="mono">{${esc(n)}}</td>
     <td class="mono xwrap">${p.value === '' ? '<span class="meta">(empty)</span>' : esc(p.value)}</td><td>${p.layer !== null && p.layer !== undefined ? xlayer(x, p.layer, true) + ' ' : ''}<span class="meta">${esc(p.source)}</span></td></tr>`).join('')}</table>` : '';
   return `<div class="xpl">
     <div class="row xhead"><span>build system: <b>${esc(x.build_system)}</b> <span class="meta">${x.build_system !== 'custom' ? `— the commands are generated from the ${esc((BS[x.build_system] || {label: x.build_system}).label)} settings of the layers below; one written by hand in a layer replaces the generated one` : '— the commands are as written in the layers (the most specific one wins)'}</span></span>
@@ -2086,6 +2090,12 @@ document.addEventListener('click', ev => {
   const t = ev.target;
   if (t.closest('[data-cmd-open]')) { cmdOpen = !cmdOpen; renderCfgEditorKeep(); return; }
   if (t.closest('[data-cmd-close]')) { cmdOpen = false; renderCfgEditorKeep(); return; }
+  const xp = t.closest('.xpl [data-xph]');
+  if (xp) {  // (a placeholder in a command: its row under Placeholders, highlighted)
+    const row = [...xp.closest('.xpl').querySelectorAll('tr[data-xphrow]')].find(r => r.dataset.xphrow === xp.dataset.xph);
+    if (row) { row.scrollIntoView({behavior: 'smooth', block: 'center'}); row.classList.remove('xhl'); void row.offsetWidth; row.classList.add('xhl'); }
+    return;
+  }
   if (t.closest('[data-xenv]')) { const e = t.closest('.xpl').querySelector('#x-env'); if (e) e.scrollIntoView({behavior: 'smooth', block: 'start'}); return; }
   const r = t.closest('[data-xref]');
   if (r) { ev.preventDefault(); return xgoto(JSON.parse(r.dataset.xref)); }

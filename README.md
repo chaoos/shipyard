@@ -175,7 +175,8 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   changed, appended, reset, unset, layer by layer), and each command: generated or written where,
   each part with the key and layer it comes from, and every placeholder's value and source.
   On the page: a build's *Commands* tab (the next build's commands, each part in the colour of its
-  layer, its history on hover), and *Commands* in a code's form: the same for any of its builds,
+  layer, its history on hover; a click on a placeholder goes to its row under *Placeholders*, where its
+  value comes from, highlighted), and *Commands* in a code's form: the same for any of its builds,
   with the form as it is (not saved yet), updated as you type; a layer's table there jumps to its
   block, and *Write by hand…* copies a generated command into `on M%E` of that build to change it.
   It also shows what the project declares (options, install rules, tests, presets) and CMake's
