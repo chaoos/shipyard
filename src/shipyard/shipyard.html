@@ -507,6 +507,13 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .chips.counts { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .instlist { font-size: 12.5px; margin-top: 6px; }
 .srow { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 6px 0; }
+/* an input file of a study: closed, a line (caret, name, fill in, how long); open, also its text */
+.srow.fcoll > .row { cursor: pointer; }
+.srow.fcoll > .row .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; }
+.srow.fcoll:not(.closed) > .row .subtog { transform: rotate(90deg); }
+.srow.fcoll.closed > :not(.row) { display: none; }
+.srow.fcoll.closed { padding: 3px 8px; margin: 4px 0; }
+.srow.fcoll:not(.closed) .fsum { display: none; }
 .srow.axes { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
 .vtab { display: grid; grid-template-columns: minmax(140px, 220px) minmax(110px, 170px) minmax(0, 1fr) 190px; column-gap: 10px; margin: 8px 0; }
 .vrow { display: contents; }
@@ -4794,8 +4801,9 @@ function studyEditorHtml(isNew) {
     <span class="vextra"><select data-r="zip" class="zipsel${zipOf(a) ? ' on' : ''}" title="Paired: goes through its values together with the others of its group (1st with 1st, 2nd with 2nd …) instead of every combination; the groups (A, B …) are crossed with each other and with the values not paired. E.g. v1, v2 in A and v3, v4 in B: each pair of v1, v2 with each pair of v3, v4">${
       [...new Set(['', 'A', 'B', 'C', 'D', ...(f.axes || []).map(zipOf).filter(Boolean)])].map(g => `<option value="${esc(g)}" ${g === zipOf(a) ? 'selected' : ''}>${g ? 'paired ' + esc(g) : 'not paired'}</option>`).join('')}</select>
     <button class="small" data-srm="axes" data-i="${i}">Remove</button></span></div>`;
-  const fileRow = (x, i) => `<div class="srow" data-srow="files" data-source="${esc(x.source || '')}"><div class="row"><input type="text" data-r="name" value="${esc(x.name)}" placeholder="input.txt" spellcheck="false" class="mono" style="max-width:260px" title="its name in the run's directory">
+  const fileRow = (x, i) => `<div class="srow fcoll${!x.name || sfFileShown.has(sfFileKey(x.name)) ? '' : ' closed'}" data-srow="files" data-source="${esc(x.source || '')}"><div class="row"><a class="subtog" title="open / close: its text">▸</a><input type="text" data-r="name" value="${esc(x.name)}" placeholder="input.txt" spellcheck="false" class="mono" style="max-width:260px" title="its name in the run's directory">
     <label class="meta" title="replace {NAME} by the run's values; off: written exactly as it is"><input type="checkbox" data-r="fill" ${x.fill !== false ? 'checked' : ''}> fill in placeholders</label>
+    <span class="meta fsum">${sfFileSum(x.text)}</span>
     <span style="margin-left:auto"><button class="small" data-srm="files" data-i="${i}">Remove</button></span></div>
     <textarea data-r="text" data-lang="${langOf(x.name)}" class="mono" rows="${Math.min(20, (x.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="size = {size}\nsolver = {SOLVER}">${esc(x.text || '')}</textarea></div>`;
   const valueNames = [...(sc.kind ? [over, over + '_grid', 'size', 'local_size'] : []), ...(f.axes || []).map(a => a.name.trim()).filter(Boolean)];
@@ -5552,6 +5560,20 @@ const ptMark = (html, names) => names.length ? html.replace(new RegExp(`\\{(${na
 const ptCount = d => [(d.match(/^\+(?!\+\+ )/gm) || []).length, (d.match(/^-(?!-- )/gm) || []).length];
 // (the edits opened, of this study: they stay open as the list is redrawn; one just saved opens)
 const ptShown = new Set(), ptShowKey = file => `${runSel || ''}\0${file}`;
+// (a study's input files opened: by name, they stay open as the form is redrawn; a new one is open)
+const sfFileShown = new Set(), sfFileKey = name => `${runSel || ''}\0${name}`;
+const sfFileSum = text => { const n = (text || '').replace(/\n$/, '').split('\n').length; return text && text.trim() ? `${n} line${n > 1 ? 's' : ''}` : 'empty'; };
+$('#run-view').addEventListener('click', ev => {
+  const row = ev.target.closest('.srow.fcoll > .row');
+  if (!row || ev.target.closest('button, input, label')) return;
+  const s = row.parentElement, name = (s.querySelector('[data-r="name"]') || {}).value || '', open = s.classList.contains('closed');
+  if (!open) { const t = s.querySelector('textarea[data-r="text"]'), m = s.querySelector('.fsum'); if (m && t) m.textContent = sfFileSum(t.value); }
+  s.classList.toggle('closed', !open); open ? sfFileShown.add(sfFileKey(name)) : sfFileShown.delete(sfFileKey(name));
+});
+$('#run-view').addEventListener('input', ev => {  // (renamed while open: stays open)
+  const s = ev.target.matches('[data-r="name"]') && ev.target.closest('.srow.fcoll:not(.closed)');
+  if (s) sfFileShown.add(sfFileKey(ev.target.value));
+});
 function patchEditsHtml() {
   const ps = (runForm && runForm.patches) || [];
   if (!ps.length) return '<p class="meta">No edits: the code is built as it is.</p>';
