@@ -368,7 +368,9 @@ def cache_bool(v):
 
 def cache_compare(configure: str, entries: list[dict], preset: dict | None = None) -> list[dict]:
   """[{name, asked, cached, type, state, why}] of each -DNAME[:TYPE]=VALUE of a configure command (its text, filled in)
-  against CMake's cache: same, differs, undeclared (UNINITIALIZED: the project does not declare it) or missing."""
+  against CMake's cache: same, differs, undeclared (UNINITIALIZED: the project does not declare it) or missing. A
+  compiler by its name is the same as the full path CMake found for it; CMake's own variables (CMAKE_*) need no
+  declaration."""
   import shlex
   try:
     words = shlex.split(configure.replace("\\\n", " "), comments=False)
@@ -397,7 +399,13 @@ def cache_compare(configure: str, entries: list[dict], preset: dict | None = Non
       continue
     boolish = e["type"] == "BOOL" or cache_bool(v) in ("ON", "OFF") and cache_bool(e["value"]) in ("ON", "OFF")
     same = cache_bool(v) == cache_bool(e["value"]) if boolish else v == e["value"]
-    if e["type"] == "UNINITIALIZED":
+    if not same and n.endswith("_COMPILER") and "/" not in v and e["value"].rsplit("/", 1)[-1] == v:
+      out.append({"name": n, "asked": v, "cached": e["value"], "type": e["type"], "state": "same",
+                  "why": "CMake keeps the full path of the compiler it found in the PATH"})
+    elif e["type"] == "UNINITIALIZED" and n.startswith("CMAKE_"):
+      out.append({"name": n, "asked": v, "cached": e["value"], "type": e["type"], "state": "same",
+                  "why": "a variable of CMake's own: CMake reads it, the project need not declare it"})
+    elif e["type"] == "UNINITIALIZED":
       out.append({"name": n, "asked": v, "cached": e["value"], "type": e["type"], "state": "undeclared",
                   "why": "the project does not declare it (no option() or set(… CACHE …)): misspelt, not used, or only read with if()"})
     elif same:
