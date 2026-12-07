@@ -26,10 +26,12 @@ from .common import ACTIVE, BAD, MARK, log
 from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
-from .render import build_paths, prepare_body, recipe_text, script_label, template_dest
+from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
 from .studies import (ALWAYS_COLLECT, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
-                      study_sources, study_to_form, study_toml, task_file, write_if_changed)
+                      study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
+                      script_header_end, as_lines, value_text, SHORT_OPTIONS)
+from .config import run_table
 
 UNDER_WAY = ("waiting", "submitting", "pending", "running")
 SLURM_STATES = {"COMPLETED": "completed", "FAILED": "failed", "TIMEOUT": "timeout", "OUT_OF_MEMORY": "oom",
@@ -299,7 +301,7 @@ class Runs:
       raise ValueError(f"{run['target']} {run['point']['slug']}: {run['problem']}")
     m = self.machine(run["target"])
     root = self.root(m, resolve=False) or m.root_expr
-    rr = self.resolve_run(s, run, root, None)
+    rr = self.resolve_run(s, run, root, None, explain=True)
     rr["all_runs"] = runs  # (study_preview: {launcher} on each machine)
     a = {"id": "N", "jobdir": f"{root}/studies/{s.name}/jobs/aN", "ntasks": sum(
            1 for r in runs if r["target"] == run["target"] and r["instance"] == run["instance"] and not r["problem"]),
@@ -335,6 +337,10 @@ class Runs:
                         "scripts": {k: rd[k + "_sh"] for k in ("prepare", "configure", "build", "install") if rd.get(k + "_sh")},
                         "edits": sum(1 for x in rd["study_recipe"] if x["as"] in ("patch", "template", "script"))}
       out["array_script"] = job_script(s, a)
+      out["job"] = rr["explain"]  # (how its job script comes about: the page's one view of it)
+      out["job"].update(own=[{"text": o, "why": w} for o, w in own_options(s, a)] if a["launcher"] == "slurm" else [],
+                        ntasks=a["ntasks"], jobdir=a["jobdir"], env_sh=a["env_sh"], run_dir=rr["run_dir"], study=s.name,
+                        task=task_file(rr), files=sorted(k for k in rr["files"] if k != RUN_SCRIPT))
       out["machines"] = self.machines_run(s)
       for mr in out["machines"]:  # (the run there: {launcher}, its job script; the point picked, else the first there)
         there = [r for r in rr["all_runs"] if r["target"] == mr["target"] and not r["problem"] and r["instance"]]
@@ -873,7 +879,7 @@ rm -rf "$d"
       s.tasks_of({"nodes": res["nodes"], **vals})
     return res
 
-  def resolve_run(self, s: Study, run: dict, root: str, snap: dict | None) -> dict:
+  def resolve_run(self, s: Study, run: dict, root: str, snap: dict | None, explain=False) -> dict:
     """How a run runs: {run_dir, run_env, launch, sbatch (options of its array), requires_run_env, launcher,
     files {name: text} (with the job script), script, dropped, values, groups}. snap: the snapshot's paths (None: the
     build's own, for the plan)."""
@@ -919,10 +925,160 @@ rm -rf "$d"
                                         if v not in merged["requires_run_env"]]
     groups = {"run": list(run_vals), "launch": ["launcher", "nodes", "ntasks", "args"], "point": list(p["values"]),
               "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args")]}
-    return {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
-            "parallel": merged["parallel"] or 1,
-            "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
-            "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
+    out = {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
+           "parallel": merged["parallel"] or 1,
+           "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
+           "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
+    if explain:
+      out["explain"] = self.explain_job(s, run, layers, merged, sc, values, run_vals, r, launcher, sbatch, fill, snap)
+    return out
+
+  def explain_job(self, s: Study, run, layers, merged, sc, values, run_vals, r, launcher, sbatch, fill, snap) -> dict:
+    """How a run's job script comes about (the page's Preview: like a build's Commands): {layers [{n, name, table,
+    why, ref, decides}], own [{text, why}] (the options shipyard sets), sbatch [{name, text, tokens, layer, why, events}]
+    (the options as the job gets them, each with what set it and what it replaced), dropped, env [{tokens, text, layer,
+    why}], requires, launch {srun, rank_wrapper}, script (the run's job.sh: tokens), placeholders {name: {value, source,
+    layer, used}}}. The layers: the run settings of the configuration (machine, environment, the codes it needs, the
+    code), the job script, the study's own on the machine, then where the other placeholders come from."""
+    cfg = self.config()
+    t, p = run["target"], run["point"]
+    tt = cfg.targets[t]
+    mach, env = tt["_machine"], tt["_env"]
+    L = []
+
+    def layer(name, table, why, ref=None):
+      L.append({"n": len(L), "name": name, "table": table, "why": why, "ref": ref, "decides": []})
+      return len(L) - 1
+    cl = []  # (the configuration's layers: their index, or None for an environment the target does not have)
+    for where, _ in layers:
+      if where.startswith("machines.") and ".envs." in where:
+        cl.append(layer(f"environment {t}", where, "the environment its build is in", ["machine", mach]) if env else None)
+      elif where.startswith("machines."):
+        cl.append(layer(f"machine {mach}", where, "the machine the run is on", ["machine", mach]))
+      else:
+        c = where.split(".")[1]
+        cl.append(layer(f"code {c}", where, "the code the study runs" if c == s.code else "a code its build needs: its run settings come along",
+                        ["code", c]))
+    script_name = str(s.data.get("script") or "") or "the job script"
+    js = layer(f"job script {script_name}" if s.data.get("script") else "the job script", f"{s.name}/{script_name}",
+               "the study's job script: its #SBATCH lines (and tasks per run), the script of each run", ["study", "script"])
+    keys = [mach] if t == mach else [mach, t]
+    on_l = {k: layer(f"the study on {k}", f"{s.name}: on.\"{k}\"", "the study's own settings on this machine (On each machine): they win",
+                     ["study", "on"]) for k in keys if s.on.get(k)}
+    pl = layer(f"this point ({p['slug']})", f"{s.name}: values", "the study's values at this point (What varies, and the values worked out of them)",
+               ["study", "values"])
+    rl = layer(f"this run (repeat {run['rep']})", "", "the run itself: its own directory, its repeat")
+    bl = layer(f"the build {s.code}:{run['instance']}", "", "what the run runs: the directories and vars of its build"
+               + ("" if snap else " (when it is submitted: a snapshot of the build, a copy of its install)"), ["build"])
+
+    # the sbatch options: each from where it is set, a later one with the same name replacing it
+    ev = {}
+
+    def key(o):
+      n = o.split("=", 1)[0].strip()
+      return SHORT_OPTIONS.get(n, n)
+
+    def opt(tpl, text, n, why=None):
+      k, prev = key(text), ev.get(key(text))
+      act = "set" if not prev else "same" if prev[-1]["text"] == text else "change"
+      ev.setdefault(k, []).append({"layer": n, "text": text, "tokens": ph_tokens(tpl, values) if tpl else [{"t": text}],
+                                    "action": act, "why": why})
+    for (where, tbl), n in zip(layers, cl):
+      for o in run_table(tbl, where).get("sbatch", []):
+        opt(o, fill(o, "sbatch"), n)
+    lines = s.script_text.splitlines(keepends=True)
+    tpls, _ = sbatch_options("".join(lines[:script_header_end(lines)]))
+    own_js = [o for o in sc["sbatch"] if o not in sc["added"]]
+    for i, o in enumerate(own_js):
+      opt(tpls[i] if len(tpls) == len(own_js) else None, o, js)
+    for o in sc["added"]:
+      opt(None, o, js, f"of tasks per run ({s.tasks})")
+    for k in keys:
+      for o in (s.on.get(k) or {}).get("sbatch", []):
+        opt(o, fill(o, f"on.{k} sbatch"), on_l[k])
+    opts = []
+    for o in sbatch:
+      e = ev[key(o)][-1]
+      opts.append({"name": key(o), "text": o, "tokens": e["tokens"], "layer": e["layer"], "why": e["why"], "events": ev[key(o)]})
+      if e["layer"] is not None:
+        L[e["layer"]]["decides"].append(key(o))
+
+    # the run environment: the configuration's lines (each once), the study's on the machine, the values used as env
+    env_lines, seen = [], set()
+    for (where, tbl), n in zip(layers, cl):
+      for line in as_lines(run_table(tbl, where).get("env")):
+        if line not in seen:
+          seen.add(line)
+          env_lines.append({"tokens": ph_tokens(line, values), "text": fill(line, "run env"), "layer": n})
+    for k in keys:
+      for line in as_lines((s.on.get(k) or {}).get("env")):
+        env_lines.append({"tokens": ph_tokens(line, values), "text": fill(line, f"on.{k} env"), "layer": on_l[k]})
+    for line, v in zip(sc["runtime"]["env"], sc["runtime"]["env_from"]):
+      env_lines.append({"tokens": [{"t": line}], "text": line, "layer": js if v == "profile" else pl,
+                        "why": "the profiler's setup (Profile)" if v == "profile" else f"the value {v}, used as an environment variable"})
+    for e in env_lines:
+      if e["layer"] is not None:
+        L[e["layer"]]["decides"].append("run env")
+
+    # {launcher}: the launch command and the rank wrapper
+    srun_l = next((on_l[k] for k in reversed(keys) if "srun" in (s.on.get(k) or {})), None)
+    if srun_l is None:
+      srun_l = next((n for (where, tbl), n in reversed(list(zip(layers, cl))) if "srun" in run_table(tbl, where)), None)
+    rw_l = next((n for (where, tbl), n in reversed(list(zip(layers, cl))) if "rank_wrapper" in run_table(tbl, where)), None)
+    for n, what in ((srun_l, "launch"), (rw_l, "rank_wrapper")):
+      if n is not None:
+        L[n]["decides"].append(what)
+    launch_src = (f"the launch command of {L[srun_l]['name']} ({L[srun_l]['table']}" + (".launch)" if srun_l in cl else ": launch)")
+                  if srun_l is not None else ("srun: the default with Slurm" if launcher == "slurm" else "empty: no scheduler (none is configured)"))
+    if rw_l is not None:
+      launch_src += f", then the rank wrapper of {L[rw_l]['name']} ({L[rw_l]['table']}.rank_wrapper)"
+
+    # the placeholders: their values and where they come from
+    res = sc["res"]
+    run_desc = {"study": "the study's name", "study_dir": "the study's directory on the machine", "target": "the machine (and environment) of the run",
+                "repeat": "the repeat of the point (1, 2 …)", "point": "the point's name (its directory)",
+                "run_dir": "the run's own directory: it runs there, its files are there", "instance": "the build the study runs (its variant, commit, parameters)"}
+    scaling = (s.scaling or {}).get("over")
+    used = set()
+    for e in [*(x for o in opts for x in o["tokens"]), *(x for e in env_lines for x in e["tokens"])]:
+      if "ph" in e:
+        used.add(e["ph"])
+    script = ph_tokens(s.script_text, values)
+    used |= {e["ph"] for e in script if "ph" in e}
+    ph = {}
+    for k, v in values.items():
+      if k in run_vals:
+        src, n = run_desc.get(k, "the run"), rl
+      elif k in p["values"]:
+        n = pl
+        src = ("varies (What varies)" if k in s.axes else "varies, paired with others (What varies)" if k in s.zip
+               else "the scaling: worked out of the problem size" if scaling and k in (scaling, f"{scaling}_grid", "size", "local_size")
+               else "a value of the study, worked out for this point")
+      elif k == "nodes":
+        src, n = "--nodes of the job script's #SBATCH lines (1 without)", js
+      elif k == "ntasks":
+        src, n = (f"the job script: {res['ntasks_from']}" if res.get("ntasks_from") else "a guess: nothing gives the number of tasks (tasks per run, or --ntasks …)"), js
+      elif k in ("launcher", "srun"):
+        src, n = launch_src + (" ({srun}: the old name of {launcher})" if k == "srun" else ""), srun_l if srun_l is not None else rw_l
+      elif k == "args":
+        src, n = "the values used as flags (Values: used as a flag)", pl
+      elif k == "profile":
+        src, n = "the profiler's command (Profile), in the repeats it profiles" + ("" if v else ": not this one"), js
+      elif k in r["values"]:
+        src, n = BUILTIN.get(k) or ("of a code it needs" if "." in k else "a var of its build (vars of the machine, environment or code)"), bl
+        if not snap and k in ("prefix", "build"):
+          src += " (when submitted: in its snapshot)"
+      else:
+        src, n = "shipyard", None
+      ph[k] = {"value": value_text(v), "source": src, "layer": n, "used": k in used}
+    for k in sorted(used):
+      if k in ph and ph[k]["layer"] is not None and k not in L[ph[k]["layer"]]["decides"]:
+        L[ph[k]["layer"]]["decides"].append("{" + k + "}")
+    for x in L:
+      x["decides"] = list(dict.fromkeys(x["decides"]))
+    req = merged["requires_run_env"] + [v for v in s.data.get("run", {}).get("requires_run_env", []) if v not in merged["requires_run_env"]]
+    return {"layers": L, "sbatch": opts, "dropped": sc["dropped"], "env": env_lines, "requires": req, "script": script,
+            "launch_source": launch_src, "placeholders": ph, "launcher": launcher}
 
   def study_plan(self, name) -> dict:
     """What the study is, and what submitting it would do: its runs (with their state so far), the builds they need,

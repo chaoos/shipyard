@@ -198,6 +198,13 @@ pre.xtok .tk.fixed { background: none; }
 pre.xtok .tk .tk.ph { outline: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
 pre.xtok .tk.ph { cursor: pointer; }
 pre.xtok .tk.ph:hover { outline: 1px solid var(--c); }
+pre.jobscript { line-height: 1.75; }
+pre.jobscript .jc { color: var(--muted); }
+pre.jobscript .xn { user-select: none; font-size: 10px; padding: 0 3px; vertical-align: 1px; margin-left: 1ch; }
+pre.jobscript .xn::after, pre.jobscript .jrep::after { content: attr(data-d); }
+pre.jobscript .jrep { color: var(--muted); font-size: 11.5px; user-select: none; margin-left: 1ch; text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+pre.jobscript .jsep { display: block; border-top: 1px dashed var(--line); margin: 2px 0 4px; }
+pre.jobscript .jscript { display: block; border-left: 3px solid var(--line); padding-left: 8px; }
 .xtab tr.xhl > td { animation: xhl 2.5s ease-out; }
 @keyframes xhl { from { background: rgba(255, 214, 0, .55); } 30% { background: rgba(255, 214, 0, .45); } to { background: transparent; } }
 .xgen pre { opacity: .8; }
@@ -4712,7 +4719,7 @@ function studyEditorHtml(isNew) {
       <div id="sf-progs">${progsHtml()}</div>
       ${profileHtml(f)}`,
       `<button class="small" data-sexample="script" title="Replace it with an example that fits the scaling">Example</button>`],
-    ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script and files with the values filled in, and the job array shipyard submits. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
+    ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script as shipyard submits it on each machine, with where each part comes from (the #SBATCH options of the machine, its environment, the code, the job script and the study; the run environment; every placeholder), and its files with the values filled in. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
       `<div id="sf-preview">${previewHtml()}</div>`],
     ['outputs', 'Output', 'Output files of each run', `The files each run writes that you want: copied back after each run, to keep and to take values from (in the study's <b>Post-process</b> tab, once runs have finished: text patterns, CSV columns, JSON keys, tried live on their output). They do not exist yet: give each a path, <b>relative to the run's own directory</b>, the directory its job script runs in, one per run (<span data-rundir>${runDirHtml()}</span>).
       <ul><li><b>path:</b> <code>timings.json</code>, <code>out/timings.json</code>; wildcards: <code>out/*.json</code>, <code>**/*.csv</code>; the run's values: <code>out_{N}.json</code></li>
@@ -5233,9 +5240,9 @@ function previewHtml() {
   if (p.error && !p.script) return `<div class="banner err">${probHtml(p.error)}</div>`;
   const opts = (p.runs || []).filter(r => r.target);
   const key = r => [r.target, r.slug, r.rep].map(x => encodeURIComponent(x)).join(' '), cur = key(p.pick);  // (not \0: an attribute cannot hold it)
-  const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ...(p.build ? [['build', 'the build (compile-time values)']] : []), ...((p.build && p.build.edits) || runSrc.out || runSrc.busy ? [['source', 'changes to the source']] : []), ['array', 'job array (what is submitted)']];
+  const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ...(p.build ? [['build', 'the build (compile-time values)']] : []), ...((p.build && p.build.edits) || runSrc.out || runSrc.busy ? [['source', 'changes to the source']] : [])];
   if (!tabs.some(t => t[0] === runPrevTab)) runPrevTab = 'script';
-  const text = runPrevTab === 'script' ? p.script : runPrevTab === 'array' ? p.array_script : runPrevTab === 'build' ? buildText(p.build) : (p.files || {})[runPrevTab.slice(5)];
+  const text = runPrevTab === 'script' ? p.script : runPrevTab === 'build' ? buildText(p.build) : (p.files || {})[runPrevTab.slice(5)];
   const t = runTest;
   return `<div class="row"><select id="sf-pick" style="max-width:100%">${opts.map(r => `<option value="${esc(key(r))}" ${key(r) === cur ? 'selected' : ''} ${r.problem ? 'disabled' : ''}>${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · repeat ' + r.rep : ''}${r.problem ? ' (problem)' : ''}</option>`).join('')}</select>
       <button data-stest class="${runTestBusy ? 'busy' : ''}" ${runTestBusy || p.launcher !== 'slurm' ? 'disabled' : ''} title="${p.launcher === 'slurm' ? 'sbatch --test-only on the machine: whether Slurm accepts it, and when it would start (nothing runs)' : 'runs without Slurm (the shell launcher)'}">Test with Slurm</button></div>
@@ -5244,8 +5251,69 @@ function previewHtml() {
     ${p.dropped && p.dropped.length ? `<div class="meta" style="color:var(--warn)">left out (shipyard sets them): ${p.dropped.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}
     ${(p.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${p.problems.slice(0, 5).map(probHtml).join('\n')}</div>` : ''}
     <div class="tabs">${tabs.map(([k, l]) => `<a class="${runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
-    ${runPrevTab === 'script' && pvMachines(p).length > 1 ? pvMachinesHtml(p) : runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
+    ${runPrevTab === 'script' && p.job ? jobHtml(p) : runPrevTab === 'script' && pvMachines(p).length > 1 ? pvMachinesHtml(p) : runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
 }
+// The job script as it is submitted, for the run picked on one of the study's machines, and how it comes about (like a
+// build's Commands): shipyard's own #SBATCH lines, the options of the layers (each in the colour of the one it is from;
+// hover: how it came about), the run's directory, the build's environment, the run environment, then the run's own
+// script with its placeholders (click: where its value comes from). Below: the layers, each option's history, the
+// placeholders, the files exactly as written.
+let jobFilled = false;
+function jobHtml(p) {
+  const j = p.job, L = j.layers, ph = j.placeholders;
+  const col = n => n === null || n === undefined ? '--muted' : xcol(n);
+  const badge = (n, short = true) => n === null || n === undefined ? `<span class="xn" style="--c:var(--muted)" title="shipyard itself">shipyard</span>`
+    : `<span class="xn" style="--c:var(${col(n)})" title="${esc(L[n].name + (L[n].table ? ' — ' + L[n].table : ''))}">${n}${short ? '' : ' ' + esc(L[n].name)}</span>`;
+  const toks = ts => ts.map(t => {
+    if (!('ph' in t)) return esc(t.t);
+    const x = ph[t.ph] || {};
+    return `<span class="tk ph" data-xph="${esc(t.ph)}" style="--c:var(${col(x.layer)})" title="${esc(`${t.raw} = ${t.value === '' ? '(empty)' : t.value}\n${x.source || ''}\n(click: where it comes from, under Placeholders)`)}">${esc(jobFilled ? t.value : t.raw)}</span>`;
+  }).join('');
+  const hist = o => `${o.name}:\n` + o.events.map(e => `  ${e.action === 'set' ? 'set' : e.action === 'same' ? 'again' : 'changed to'} ${e.text} (${e.layer === null ? 'shipyard' : e.layer + ' ' + L[e.layer].name})${e.why ? ': ' + e.why : ''}`).join('\n');
+  // (in the script: the badges and notes are drawn, not text: a copy of it is the script)
+  const pbadge = n => n === null || n === undefined ? `<span class="xn" style="--c:var(--muted)" data-d="shipyard" title="shipyard itself"></span>`
+    : `<span class="xn" style="--c:var(${col(n)})" data-d="${n}" title="${esc(L[n].name + (L[n].table ? ' — ' + L[n].table : ''))}"></span>`;
+  const line = (body, n) => `<span class="jl">${body}</span>${pbadge(n)}\n`;
+  const slurm = j.launcher === 'slurm', sb = slurm ? '#SBATCH ' : '# (#SBATCH) ';
+  let out = `<span class="jc">#!/bin/bash</span>\n<span class="jc"># shipyard: study ${esc(j.study || '')}, ${esc(p.pick.target)}${slurm ? `, a job array of ${j.ntasks} run${j.ntasks !== 1 ? 's' : ''}` : `, ${j.ntasks} run${j.ntasks !== 1 ? 's' : ''} one after another (no scheduler)`}</span>\n`;
+  out += j.own.map(o => line(`<span class="tk fixed" style="--c:var(--muted)" title="${esc(o.why)}">${sb}${esc(o.text)}</span>`, null)).join('');
+  out += j.sbatch.map(o => line(`<span class="tk" style="--c:var(${col(o.layer)})" title="${esc(hist(o))}">${sb}${toks(o.tokens)}</span>${o.events.length > 1 ? `<span class="jrep" title="${esc(hist(o))}" data-d="replaces ${esc(o.events.slice(0, -1).map(e => e.text.split('=').slice(1).join('=') || e.text).reverse().join(', '))}"></span>` : ''}`, o.layer)).join('');
+  out += `\n<span class="jc"># 1. this run, its own directory (task table: tasks/INDEX.sh, by the array index)</span>\n`;
+  out += line(`<span class="tk" style="--c:var(${col(L.findIndex(l => l.name.startsWith('this run')))})">cd ${esc(j.run_dir)}</span>`, L.findIndex(l => l.name.startsWith('this run')));
+  out += `<span class="jc"># 2. the environment of its build (its env.sh: modules, paths)</span>\n`;
+  const bl = L.findIndex(l => l.name.startsWith('the build'));
+  out += line(`<span class="tk" style="--c:var(${col(bl)})" title="the env.sh of the build (when submitted: of its snapshot)">source ${esc(j.env_sh)}</span>`, bl);
+  out += `<span class="jc"># 3. the run environment: machine, environment, the codes it needs, the code, the study</span>\n`;
+  out += j.env.length ? j.env.map(e => line(`<span class="tk" style="--c:var(${col(e.layer)})" title="${esc(e.why || (e.layer !== null ? 'from ' + L[e.layer].name : ''))}">${toks(e.tokens)}</span>`, e.layer)).join('') : '<span class="jc">#   (none)</span>\n';
+  if (j.requires.length) out += `<span class="jc">#   it stops if one of these is not set: ${esc(j.requires.join(' '))} (requires_run_env)</span>\n`;
+  out += `<span class="jc"># 4. the run's script: ${esc('job.sh')} in its directory, run there with: bash job.sh</span>\n<span class="jsep"></span>`;
+  out += `<span class="jscript">${toks(j.script).replace(/^(#SBATCH[^\n]*)$/gm, '<span class="jc" title="read into the #SBATCH lines of the job above; in the run\'s directory a comment">$1</span>')}</span>`;
+  const evh = (o) => o.events.map((e, i) => `<span class="xev${i < o.events.length - 1 ? ' old' : ''}"><code>${esc(e.text)}</code> ${badge(e.layer)}${e.why ? ` <span class="meta">(${esc(e.why)})</span>` : ''}${i && e.action === 'change' ? ' <b class="xchg">changed</b>' : ''}</span>`).join('<span class="xarr">→</span>');
+  const opts = `<table class="xtab"><tr><th>option</th><th>now</th><th>how it came about, layer by layer</th></tr>
+    ${j.own.map(o => `<tr><td class="mono">${esc(o.text.split('=')[0])}</td><td class="xwrap"><code>${esc(o.text.split('=').slice(1).join('='))}</code></td><td>${badge(null)} <span class="meta">${esc(o.why)}</span></td></tr>`).join('')}
+    ${j.sbatch.map(o => `<tr class="${o.events.length > 1 ? 'xchanged' : ''}"><td class="mono">${esc(o.name)}</td><td class="xwrap"><code class="xfin" style="--c:var(${col(o.layer)})">${esc(o.text.split('=').slice(1).join('=') || '(set)')}</code></td><td>${evh(o)}</td></tr>`).join('')}</table>
+    ${j.dropped.length ? `<p class="meta">Left out of the job script's #SBATCH lines (shipyard sets them): ${j.dropped.map(o => `<code>${esc(o)}</code>`).join(' ')}</p>` : ''}`;
+  const layers = `<table class="xtab"><tr><th></th><th>layer (a later one wins), why it applies</th><th>decides</th></tr>
+    ${L.map(l => `<tr class="${l.decides.length ? '' : 'xempty'}"><td>${badge(l.n)}</td><td><b>${esc(l.name)}</b>${l.table ? ` <span class="mono meta">${esc(l.table)}</span>` : ''}<div class="meta">${esc(l.why)}</div></td><td>${l.decides.map(d => `<span class="xdec">${esc(d)}</span>`).join(' ')}</td></tr>`).join('')}</table>`;
+  const phRow = ([n, x]) => `<tr data-xphrow="${esc(n)}"><td class="mono">{${esc(n)}}</td><td class="mono xwrap">${x.value === '' ? '<span class="meta">(empty)</span>' : esc(x.value)}</td><td>${badge(x.layer)} <span class="meta">${esc(x.source)}</span></td></tr>`;
+  const used = Object.entries(ph).filter(([, x]) => x.used), rest = Object.entries(ph).filter(([, x]) => !x.used);
+  const phs = `<table class="xtab"><tr><th>placeholder</th><th>value</th><th>from</th></tr>${used.map(phRow).join('')}</table>
+    ${rest.length ? `<details ${keepOpen('job-ph-more')}><summary class="meta">${rest.length} more, not used in it: ${rest.map(([n]) => esc(n)).join(', ')}</summary><table class="xtab">${rest.map(phRow).join('')}</table></details>` : ''}`;
+  const ms = pvMachines(p);
+  const machines = ms.length > 1 ? `<span class="seg">${ms.map(m => `<a class="${m.target === p.pick.target ? 'on' : ''}" ${m.script && m.target !== p.pick.target ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(m.launch_error || `the same point on ${m.target}`)}">${ico('machine')}${esc(m.target)}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
+  return `<div class="xpl">
+    <div class="row xhead">${machines}<span class="meta">${slurm ? 'what is submitted with sbatch, for this run' : 'what runs, for this run (no scheduler: the #SBATCH lines are comments)'}; each part in the colour of where it comes from (hover: how)</span>
+      <label class="meta" style="margin-left:auto;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-jfill ${jobFilled ? 'checked' : ''}>placeholders filled in</label></div>
+    <pre class="xtok jobscript">${out}</pre>
+    <div class="subhead">Order of precedence <span class="help">where the parts come from, the least specific first: a later one wins (the machine's options, then the environment's, the code's, the job script's, the study's own on the machine); then where the placeholders come from</span></div>${layers}
+    <div class="subhead">#SBATCH options <span class="help">how each came about: an option given again replaces the earlier one</span></div>${opts}
+    <div class="subhead">Placeholders <span class="help">their values for this run and where they come from</span></div>${phs}
+    <details ${keepOpen('job-files')}><summary class="meta">the files as shipyard writes them on the machine: the array's script, the run's task file, the run's job.sh</summary>
+      <p class="meta">${esc(j.jobdir)}/job.sh <span class="help">(the job array: one for the runs on ${esc(p.pick.target)} with the same build and options; submitted with sbatch)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.array_script || '')}</pre>
+      <p class="meta">${esc(j.jobdir)}/tasks/INDEX.sh <span class="help">(this run's: sourced by its task)</span></p><pre class="log" data-lang="sh">${esc(j.task || '')}</pre>
+      <p class="meta">${esc(j.run_dir)}/job.sh <span class="help">(the run's script)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.script || '')}</pre></details></div>`;
+}
+document.addEventListener('change', ev => { if (ev.target.matches && ev.target.matches('[data-jfill]')) { jobFilled = ev.target.checked; updatePreviewParts(); } });
 // The job script on each machine of the study (several): the same point, each as it runs there.
 const pvMachines = p => (p.machines || []).filter(m => m.script || m.launch_error);
 function pvMachinesHtml(p) {

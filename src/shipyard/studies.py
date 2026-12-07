@@ -637,13 +637,14 @@ class Study:
   def runtime_of(self, values: dict, lenient=False) -> dict:
     """What a run's values give at run time: {args (the flags, for {args}), env [export lines], lines {file: [(start,
     line)]}}: a line replaces the file's lines that begin with its start (its text up to the value), else is added."""
-    args, env, lines = [], [], {}
+    args, env, lines, env_from = [], [], {}, []
     for u in self.uses:
       if u["as"] not in RUNTIME_USES or u["value"] not in values:
         continue
       vt = value_text(values[u["value"]])
       if u["as"] == "env":
         env.append(f"export {u['text'].strip()}={shlex.quote(vt)}")
+        env_from.append(u["value"])
         continue
       t = self.fill(u["text"].replace("{}", vt), values, f"{u['value']} used as {u['as']}", lenient)
       if u["as"] == "flag":
@@ -651,7 +652,7 @@ class Study:
       else:
         start = self.fill(u["text"].split("{}")[0], values, f"{u['value']} used as a line", lenient).strip() if "{}" in u["text"] else ""
         lines.setdefault(u["file"], []).append((start, t))
-    return {"args": " ".join(args), "env": env, "lines": lines}
+    return {"args": " ".join(args), "env": env, "lines": lines, "env_from": env_from}
 
   def load_hooks(self, name):
     """The study's Python hooks (optional): point(p) -> p or None, check(p) -> problem or None,
@@ -818,6 +819,7 @@ class Study:
     head = self.fill("".join(lines[:i]), values, "job script (#SBATCH lines)", lenient)
     opts, dropped = sbatch_options(head)
     res = resources_of(opts)
+    added = []  # (options of the job script not in its #SBATCH lines: --ntasks of tasks per run)
     if self.tasks:  # (the study says how many: over the #SBATCH lines; Slurm is asked for them too)
       n = self.tasks_of({"nodes": res["nodes"], **values}, lenient)
       src = res["ntasks_from"]
@@ -828,6 +830,7 @@ class Study:
         res.update(ntasks=n, ntasks_from=f"tasks = {self.tasks}")
         if not any(o.split("=", 1)[0] == "--ntasks" for o in opts):
           opts = opts + [f"--ntasks={n}"]
+          added.append(f"--ntasks={n}")
     vals = {"nodes": res["nodes"], "ntasks": res["ntasks"], **values}
     for k, parts in (late or {}).items():
       vals[k] = " ".join(x for x in (self.fill(p, vals, k, lenient) for p in parts) if x.strip())
@@ -837,9 +840,10 @@ class Study:
     vals["profile"] = self.profile["command"] if on else ""
     if on:
       rt["env"] += self.profile["setup"]
+      rt["env_from"] += ["profile"] * len(self.profile["setup"])
     text = head + self.fill("".join(lines[i:]), vals, "job script", lenient)
     return {"text": text if text.endswith("\n") else text + "\n", "sbatch": opts, "dropped": dropped, "res": res,
-            "values": vals, "runtime": rt}
+            "values": vals, "runtime": rt, "added": added}
 
   def tasks_of(self, values: dict, lenient=False) -> int | None:
     """The number of tasks of a run (tasks = "{gpus} * 2"); None if it cannot be worked out yet (lenient)."""
@@ -949,6 +953,39 @@ def run_dir_name(target: str) -> str:
   return base + (f"@{variant_dir(env)}" if env else "")
 
 
+def own_options(study: Study, a: dict) -> list[tuple[str, str]]:
+  """[(option, why)] that shipyard sets in the job script of an array."""
+  limit = f"%{study.array_limit}" if study.array_limit else ""
+  return [(f"--job-name=shipyard:{study.name}", "its name in the queue (squeue): shipyard and the study"),
+          (f"--comment=study:{study.name}/{a['target']}/a{a['id']}", "how shipyard finds its jobs again: the study, the machine, the array"),
+          (f"--array=0-{a['ntasks'] - 1}{limit}", f"one task per run of the array ({a['ntasks']}: the runs on this machine with this build and these options)"
+           + (f"; at most {study.array_limit} at once (array limit)" if limit else "")),
+          (f"--output={a['jobdir']}/slurm-%a.out", "Slurm's own output of each task (what a run prints goes to its stdout and stderr)")]
+
+
+def ph_tokens(text: str, values: dict) -> list[dict]:
+  """A text in parts, for showing where each placeholder's value comes from: [{"t": text} | {"ph": name, "raw":
+  "{name[0]}", "value": its value}] ({{name}}: text)."""
+  out, at = [], 0
+  for m in STUDY_PH.finditer(str(text)):
+    if m.start() > at:
+      out.append({"t": text[at:m.start()]})
+    if m[1] is not None:
+      out.append({"t": "{" + m[1] + "}"})
+    else:
+      name, idx = m[2], m[3]
+      v = values.get(name)
+      if v is None:
+        out.append({"t": m[0]})
+      else:
+        ps = parts_of(v) if idx is not None else None
+        out.append({"ph": name, "raw": m[0], "value": value_text(v) if idx is None else (ps[int(idx)] if int(idx) < len(ps) else m[0])})
+    at = m.end()
+  if at < len(text):
+    out.append({"t": text[at:]})
+  return out
+
+
 def job_script(study: Study, a: dict) -> str:
   """The job script of an array (Slurm, or the shell launcher: then the #SBATCH lines are comments and it runs once
   per task). a: {id, jobdir, ntasks, target, sbatch: [options], env_sh, requires_run_env, launcher}."""
@@ -956,9 +993,7 @@ def job_script(study: Study, a: dict) -> str:
   jd = a["jobdir"]
   lines = ["#!/bin/bash", f"# shipyard: study {study.name}, {a['target']}, array {a['id']} ({a['ntasks']} runs)"]
   if a["launcher"] == "slurm":
-    limit = f"%{study.array_limit}" if study.array_limit else ""
-    lines += [f"#SBATCH --job-name=shipyard:{study.name}", f"#SBATCH --comment=study:{study.name}/{a['target']}/a{a['id']}",
-              f"#SBATCH --array=0-{a['ntasks'] - 1}{limit}", f"#SBATCH --output={jd}/slurm-%a.out"]
+    lines += [f"#SBATCH {o}" for o, _ in own_options(study, a)]
     lines += [f"#SBATCH {o}" for o in a["sbatch"]]
   req = "".join(f'[ -n "${{{v}+x}}" ] || missing="$missing {v}"\n' for v in a["requires_run_env"])
   lines.append(f"""

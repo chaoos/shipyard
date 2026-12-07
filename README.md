@@ -455,11 +455,17 @@ examples:
    which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
    *Check on the machines* looks for it in a run's environment on each machine (login node). The
    reports (`*.nsys-rep`, `*.ncu-rep`) are copied back with the outputs.
-8. **Preview and test:** any run's job script and files with the values filled in, the job array
-   shipyard submits, the node-hours, and *Test with Slurm*: `sbatch --test-only` on the machine
-   (whether Slurm accepts it and when it would start; nothing runs). With several machines, *job
-   script* shows it on each of them, for the same point: scheduler, `{launcher}`, sbatch options and
-   the script as it runs there (*Pick* one for its files, job array and test). *Changes to the source* (a
+8. **Preview and test:** any run's job script and files with the values filled in, the node-hours,
+   and *Test with Slurm*: `sbatch --test-only` on the machine (whether Slurm accepts it and when it
+   would start; nothing runs). *Job script* is the one view of what is submitted, for the run picked,
+   on each of the study's machines (switch above it), and how it comes about, like a build's
+   *Commands*: shipyard's own `#SBATCH` lines, then the options of the machine, its environment, the
+   codes, the job script and the study's own on the machine, each in the colour of where it comes
+   from (hover: how; *replaces* what an earlier one set); the run's directory, the build's `env.sh`,
+   the run environment line by line; then the run's own script with its placeholders (click one: its
+   value and where it comes from). Below: the layers in their order, each option's history, the
+   placeholders, and the files exactly as written on the machine (the array's script, the run's task
+   file, its `job.sh`). Copying the script leaves out the badges and notes. *Changes to the source* (a
    patch, a marker or a script on the source; also *Preview the change* beside one) tries them for the run
    picked on a throwaway copy of the code at the commit its build uses (a shared clone, in a
    temporary directory: the code's clone is not changed), here, not on the machine, and without the
