@@ -309,7 +309,9 @@ A cell opens its live log, scripts, fingerprint, warnings and history.
 - **Cleaning up:** directories a machine no longer builds stay until *Clean up…* or
   `shipyard prune MACHINE` lists them with sizes and removes the chosen ones.
 - **Remotes:** *⟳ Check remotes* (`shipyard remote`) asks each code's remote with `git ls-remote`,
-  on demand: commits on the remote (↓), not pushed (↑), local changes (✎). *Fetch* fetches that branch
+  on demand: commits on the remote (↓), not pushed (↑), local changes (✎). While it runs, each code's
+  badge says *checking…* until its remote has answered (a few codes at once; *checking remotes: 2 of
+  5…* beside the button), then what it found. *Fetch* fetches that branch
   only. git logs in as in your terminal; https logins fall back to `gh` or `glab` (hosts in
   `[forges]`).
 - **Security:** listens on 127.0.0.1, checks the `Host` header, takes JSON posts only, and needs the

@@ -888,11 +888,15 @@ const facts = (name, m) => Object.entries(m.facts || {}).map(([k, v]) => `<span 
 const tipOf = (desc, only) => esc((desc ? mdPlain(desc) + '\n' : '') + `(click: only ${only})`);
 const tw = g => g.leaves.length > 1 ? `<span class="tw" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
 
-// the remote of a code's variant (as last checked) and what is only in the clone; full: with words for the detail
-function remoteBadges(r, full) {
+// the remote of a code's variant (as last checked) and what is only in the clone; full: with words for the detail;
+// code: while its remote is being asked (Check remotes), checking… instead of what the last check said
+let remChecking = new Set(), remCheckTotal = 0;
+function remoteBadges(r, full, code) {
   if (!r || r.kind === 'none') return '';
   const o = esc(r.remote || 'origin'), at = r.remote_sha ? r.remote_sha.slice(0, 10) : '', out = [];
-  if (r.error) out.push(`<span class="rb err" title="${esc(r.error)}">${r.missing ? 'needs ' + esc(r.need) : r.login ? esc(r.need) + ': log in' : 'remote: error'}</span>`);
+  if (code && remChecking.has(code) && ['branch', 'tag'].includes(r.kind))
+    out.push(`<span class="rb none pulse" title="asking ${o} for ${esc(r.ref || r.branch || '')}${r.checked ? ` (last checked ${ago(r.checked)})` : ''}">checking…</span>`);
+  else if (r.error) out.push(`<span class="rb err" title="${esc(r.error)}">${r.missing ? 'needs ' + esc(r.need) : r.login ? esc(r.need) + ': log in' : 'remote: error'}</span>`);
   else if (r.kind === 'pinned') out.push(`<span class="rb none" title="built from the commit ${esc(r.branch)}: nothing on a remote to follow">pinned</span>`);
   else if (r.kind === 'detached') out.push(`<span class="rb none" title="the clone has no branch checked out: nothing on a remote to compare with">detached</span>`);
   else if (r.absent) out.push(`<span class="rb err" title="${o} has no ${r.kind} ${esc(r.ref)}">${esc(r.ref)} not on ${o}</span>`);
@@ -916,7 +920,7 @@ function remoteDetail(r) {
   const busy = pend.has(rk), list = (cs, sign) => cs && cs.length ? `<div class="rlist">${cs.map(x => `<div>${sign} <span class="mono">${esc(x.sha)}</span>${esc(x.subject)} <span class="meta">— ${esc(x.author || '')}${x.time ? ', ' + ago(x.time) : ''}</span></div>`).join('')}</div>` : '';
   let h = `<div class="meta remote">${r.kind === 'none' ? esc(r.why || 'no remote') : r.kind === 'pinned' ? 'a fixed commit' : r.kind === 'detached' ? 'no branch checked out'
       : `${r.kind === 'tag' ? 'tag' : 'remote'} <span class="mono">${src}</span>${r.remote_sha ? ` at <span class="mono">${r.remote_sha.slice(0, 10)}</span>` : ''}`}
-    ${remoteBadges(r, true)}${r.checked ? ` <span>(checked ${ago(r.checked)}${r.via ? ', logged in with ' + esc(r.via) : ''})</span>` : ''}
+    ${remoteBadges(r, true, sel.code)}${r.checked ? ` <span>(checked ${ago(r.checked)}${r.via ? ', logged in with ' + esc(r.via) : ''})</span>` : ''}
     ${['branch', 'tag'].includes(r.kind) ? `<button class="small${busy ? ' busy' : ''}" data-rcheck ${busy ? 'disabled' : ''} title="Ask ${esc(r.remote)} for ${esc(r.ref)} (git ls-remote: nothing changes here)">⟳ Check</button>` : ''}
     ${r.kind === 'branch' ? `<button class="small${busy ? ' busy' : ''}" data-rfetch ${busy ? 'disabled' : ''} title="git fetch ${src}: brings its commits into the clone (${src} moves; no pull, no merge: your branch and files stay)">Fetch</button>` : ''}</div>`;
   if (r.error) h += `<div class="banner err">${esc(r.error)}${r.missing ? `<div class="meta">Install ${esc(r.need)}, then log in once in a terminal:</div><pre>${esc(r.need)} auth login${r.host && !['github.com', 'gitlab.com'].includes(r.host) ? ' --hostname ' + esc(r.host) : ''}</pre>`
@@ -1003,10 +1007,10 @@ function renderMatrix() {
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
   const gHead = g => g.kind === 'machine'
     ? `<a class="focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${esc(g.key)}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
-    : `<a class="focus" data-focus="${esc(g.key)}" title="${tipOf(g.leaves[0].row.description, g.key)}">${esc(g.key)}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote)}</div>` : ''}`;
+    : `<a class="focus" data-focus="${esc(g.key)}" title="${tipOf(g.leaves[0].row.description, g.key)}">${esc(g.key)}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}`;
   const lHead = (g, l) => g.kind === 'machine'
     ? `<a class="focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">%${esc(l.env)}</a>${facts(l.key, l.m)}`
-    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote)}</div>`;
+    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>`;
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
@@ -1035,7 +1039,7 @@ function renderMatrix() {
     if (g.kind === 'code') {
       const r = l.row, any = Object.values(r.cells)[0], loc = any ? any.local : null;
       return (loc ? (loc.error ? `<div class="cellerr">${esc(loc.error)}</div>` : `<div class="meta mono">${shaText(loc)}</div>`) : '')
-        + `<div class="rbs">${remoteBadges(r.remote)}</div>`;
+        + `<div class="rbs">${remoteBadges(r.remote, false, r.code)}</div>`;
     }
     return `<div>${facts(l.key, l.m)}</div>`;
   }
@@ -1062,7 +1066,8 @@ function renderMatrix() {
   t.classList.toggle('compact', mv.compact);
   t.style.minWidth = mv.compact ? `${(twoCols ? 250 : 200) + 30 * flatCols.length}px` : `${(twoCols ? 340 : 260) + 190 * flatCols.length}px`;
   const stale = all.filter(c => c.state === 'stale' && (!filtering || pass(c)));
-  $('#rchecked').textContent = s.remotes_checked ? `remotes checked ${ago(s.remotes_checked)}` : '';
+  $('#rchecked').textContent = remChecking.size ? `checking remotes: ${remCheckTotal - remChecking.size} of ${remCheckTotal}…`
+    : s.remotes_checked ? `remotes checked ${ago(s.remotes_checked)}` : '';
   $('#build-stale').disabled = !stale.length;
   $('#build-stale').textContent = (filtering ? 'Update stale shown' : 'Update all stale') + (stale.length ? ` (${stale.length})` : '');
 }
@@ -1728,7 +1733,11 @@ document.addEventListener('click', async ev => {
     pend.set(key, {kind: 'call'}); renderDetail();
     try {
       if (fetch_) { await api('/api/remote/fetch', {code: s0.code, variant: s0.variant}); toast(`Fetched ${s0.code}`); }
-      else { const r = await api('/api/remotes/check', {codes: [s0.code]}); const bad = r.results.filter(x => x.error); if (bad.length) toast(bad[0].error, 8000); }
+      else {
+        remChecking.add(s0.code); renderDetail(); renderMatrix();
+        try { const r = await api('/api/remotes/check', {codes: [s0.code]}); const bad = r.results.filter(x => x.error); if (bad.length) toast(bad[0].error, 8000); }
+        finally { remChecking.delete(s0.code); }
+      }
     } catch (e) { toast(e.message, 8000); }
     pend.delete(key); await refresh(); await loadCell();
     return;
@@ -1785,18 +1794,38 @@ document.addEventListener('click', async ev => {
   }
 });
 
+// Check remotes: a request per code (a few at once), each code's badges "checking…" until its answer is in, then
+// what it says (the page refreshed as they come)
+let remRefreshing = null, remRefreshAgain = false;
+async function remRefresh() {  // (one refresh at a time: one more after it if asked meanwhile)
+  if (remRefreshing) { remRefreshAgain = true; return remRefreshing; }
+  remRefreshing = (async () => { do { remRefreshAgain = false; await refresh(); } while (remRefreshAgain); })();
+  try { await remRefreshing; } finally { remRefreshing = null; }
+}
 $('#check-remotes').onclick = async () => {
   const b = $('#check-remotes');
   if (b.classList.contains('busy')) return;
+  const codes = [...new Set((state.rows || []).filter(x => x.remote && ['branch', 'tag'].includes(x.remote.kind)).map(x => x.code))];
+  if (!codes.length) return toast('No code builds from a branch or tag of a remote', 5000);
   pulse(b, true);
-  try {
-    const r = await api('/api/remotes/check', {}), bad = r.results.filter(x => x.error);
-    await refresh();
-    const now = new Set(state.rows.filter(x => x.remote && (x.remote.behind || x.remote.moved)).map(x => x.code));
-    toast(bad.length ? `${bad.length} of ${r.results.length} remote(s) could not be checked: ${bad[0].codes.join(', ')}: ${bad[0].error}`
-      : !r.results.length ? 'No code builds from a branch or tag of a remote' : now.size ? `New commits on the remote of ${[...now].join(', ')}` : `${r.results.length} remote(s) checked: nothing new`, bad.length ? 10000 : 5000);
-    if (sel) await loadCell();
-  } catch (e) { toast(e.message, 8000); }
+  remChecking = new Set(codes); remCheckTotal = codes.length;
+  renderMatrix(); if (sel && cellData) renderDetail();
+  const results = [], queue = [...codes];
+  const worker = async () => {
+    for (let c; (c = queue.shift());) {
+      try { results.push(...(await api('/api/remotes/check', {codes: [c]})).results); }
+      catch (e) { results.push({codes: [c], error: e.message}); }
+      remChecking.delete(c);
+      await remRefresh();
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(6, codes.length)}, worker));
+  remChecking.clear(); remCheckTotal = 0;
+  await remRefresh();
+  const bad = results.filter(x => x.error), now = new Set(state.rows.filter(x => x.remote && (x.remote.behind || x.remote.moved)).map(x => x.code));
+  toast(bad.length ? `${bad.length} of ${results.length} remote(s) could not be checked: ${bad[0].codes.join(', ')}: ${bad[0].error}`
+    : now.size ? `New commits on the remote of ${[...now].join(', ')}` : `${codes.length} code(s) checked: nothing new`, bad.length ? 10000 : 5000);
+  if (sel) await loadCell();
   pulse(b, false);
 };
 
