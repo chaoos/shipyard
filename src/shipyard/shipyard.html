@@ -52,6 +52,7 @@ pre.log.lnum .ll::before { content: counter(ln); display: inline-block; min-widt
 .logopts { display: flex; justify-content: flex-end; gap: 14px; padding: 5px 12px 0; font-size: 12px; color: var(--muted); }
 .logopts label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
 .logopts input { margin: 0; }
+.logopts label.dis { opacity: .5; cursor: default; }
 pre .sy { color: var(--accent); }
 pre .e { color: var(--err); }
 /* ANSI colors in logs (compilers, cmake, ninja), readable in both themes */
@@ -713,25 +714,35 @@ const lnWidth = pre => {
   const last = pre && pre.lastElementChild;
   if (last && last.classList.contains('lc')) pre.style.setProperty('--lnw', String(+last.dataset.from + +last.dataset.n).length + 'ch');
 };
-const logOptsHtml = () => `<div class="logopts">
-  <label title="the number of each line (of this part of the log); not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label>
-  <label title="when each line was written; not copied with the text"><input type="checkbox" data-logopt="ts" ${logOpt.ts ? 'checked' : ''}>timestamps</label>
-  <label title="keep the newest lines in view; off: scroll freely"><input type="checkbox" id="autoscroll" ${autoScroll ? 'checked' : ''}>autoscroll</label></div>`;
+// the boxes of a log view (the same three in every one: a choice holds for all of them); ts: whether its lines have timestamps
+const logOptsHtml = (ts = true) => `<div class="logopts">
+  <label title="the number of each line; not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label>
+  <label title="${ts ? 'when each line was written; not copied with the text' : 'this log has no timestamps'}"${ts ? '' : ' class="dis"'}><input type="checkbox" data-logopt="ts" ${logOpt.ts ? 'checked' : ''} ${ts ? '' : 'disabled'}>timestamps</label>
+  <label title="keep the newest lines in view; off: scroll freely"><input type="checkbox" data-logopt="as" ${autoScroll ? 'checked' : ''}>autoscroll</label></div>`;
+// a log view: the text of a log (its colours, its timestamps) in blocks, with the boxes; from: the number of lines before it
+// (a tail); attrs: of its pre (an id, data-keep …, a max-height)
+function logView(text, attrs = '', from = 0) {
+  const keep = ansiState; ansiState = {};  // (its colours: its own)
+  const html = fmtLog(text.replace(/\n$/, '')); ansiState = keep;
+  const n = from + text.replace(/\n$/, '').split('\n').length;
+  return `<div class="logbox">${logOptsHtml(html.includes('class="ts"'))}<pre class="${logPreCls()}" data-logv style="--lnw:${String(n).length}ch" ${attrs}>${logChunks(html, from)}</pre></div>`;
+}
+const logFollow = root => { if (autoScroll) (root || document).querySelectorAll('pre[data-logv]').forEach(p => { p.scrollTop = p.scrollHeight; }); };
 document.addEventListener('change', ev => {
   const pv = ev.target.closest && ev.target.closest('[data-partver]');
   if (pv) { partVer[pv.dataset.partver] = +pv.value; renderDetail(); return; }
   const lo = ev.target.dataset && ev.target.dataset.logopt;
-  if (lo) {
-    logOpt[lo] = ev.target.checked;
-    try { localStorage.setItem('shipyard.logopts', JSON.stringify(logOpt)); } catch { }
-    const pre = $('#logpre'); if (pre) pre.className = logPreCls();
-    return;
+  if (!lo) return;
+  const on = ev.target.checked;
+  document.querySelectorAll(`[data-logopt="${lo}"]`).forEach(b => { b.checked = on; });  // (every log view shown)
+  if (lo === 'as') {
+    autoScroll = on;
+    try { localStorage.setItem('shipyard.autoscroll', on ? '1' : '0'); } catch { }
+    return logFollow();
   }
-  if (ev.target.id !== 'autoscroll') return;
-  autoScroll = ev.target.checked;
-  try { localStorage.setItem('shipyard.autoscroll', autoScroll ? '1' : '0'); } catch { }
-  const pre = $('#logpre');
-  if (pre && autoScroll) pre.scrollTop = pre.scrollHeight;
+  logOpt[lo] = on;
+  try { localStorage.setItem('shipyard.logopts', JSON.stringify(logOpt)); } catch { }
+  document.querySelectorAll('pre[data-logv]').forEach(p => { p.className = logPreCls(); });
 });
 let hashOpen = false, state = null, sel = null, tab = 'log', shownBuild = null, logOffset = 0, logBusy = false, cellData = null, popFor = null;
 // The log of the shown build, split at shipyard's markers into its phases: prep (checkout, clean, environment),
@@ -1357,7 +1368,7 @@ function renderDetail() {
     const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
       ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
     body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${failed}${verSel}${oldNote}
-      <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre">${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
+      <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre" data-logv>${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
       : '<p class="meta">Never built.</p>';
   }
   else if (['env', 'configure', 'build', 'install', 'test'].includes(tab)) {
@@ -3424,6 +3435,7 @@ function renderRunInnerKeep() {
   const logs = new Map([...v.querySelectorAll('[data-keep]')].map(e => [e.dataset.keep, {top: e.scrollTop, left: e.scrollLeft, end: e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 4}]));
   renderRunInner(v);
   v.querySelectorAll('[data-keep]').forEach(e => { const s = logs.get(e.dataset.keep); if (s) { e.scrollTop = s.end ? e.scrollHeight : s.top; e.scrollLeft = s.left; } });
+  logFollow(v);
   const wrap2 = v.querySelector('.wrap');
   if (wrap2) wrap2.scrollTop = wrapTop;
   if ($('#study-form') && !runPrev && !runPrevBusy) schedulePreview(50);
@@ -5553,7 +5565,8 @@ function buildsHtml() {
       <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
         ${logId ? `<button class="small${open ? ' on' : ''}" data-sblog="${esc(buildKey(b))}" data-bid="${logId}">Log</button>` : ''}
         <a class="small" href="${href}" target="_blank" title="The build view of ${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>
-      ${open ? `<tr><td colspan="${4 + cols.length}"><pre class="log" style="max-height:30vh" data-blog="${esc(buildKey(b))}">${esc(open.text || 'loading…')}</pre></td></tr>` : ''}`;
+      ${open ? `<tr><td colspan="${4 + cols.length}">${open.error ? `<div class="cellerr">${esc(open.text)}</div>` : !open.text ? '<p class="meta pulse">loading…</p>'
+        : `${open.from ? `<div class="meta">the last 80 lines of build ${open.id}'s log</div>` : ''}${logView(open.text, `style="max-height:30vh" data-blog="${esc(buildKey(b))}"`, open.from)}`}</td></tr>` : ''}`;
   };
   return head + `<table class="runs"><tr><th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
     + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${o.problems.slice(0, 4).map(esc).join('\n')}</div>` : '');
@@ -5577,13 +5590,21 @@ async function loadBuilds(build = null) {  // build: [[target, instance]] to bui
   if (busy) runBuilds.timer = setTimeout(() => { if ($('#study-form') && ['build', 'script', 'summary'].includes(runFormTab)) loadBuilds(); }, 4000);
 }
 async function loadBuildLog(k, id, show = true) {
-  try { const r = await api(`/api/build/${id}/log`); runBuilds.logs[k] = {id, text: (r.text || '').split('\n').slice(-80).join('\n')}; }
-  catch (e) { runBuilds.logs[k] = {id, text: e.message}; }
+  try {
+    const ls = (r => (r.text || '').replace(/\n$/, '').split('\n'))(await api(`/api/build/${id}/log`));
+    runBuilds.logs[k] = {id, text: ls.slice(-80).join('\n'), from: Math.max(0, ls.length - 80)};  // (its last 80 lines)
+  }
+  catch (e) { runBuilds.logs[k] = {id, text: e.message, error: true}; }
   if (show) updateBuildParts();
 }
 function updateBuildParts() {
-  const e = $('#sf-builds'); if (e) e.innerHTML = buildsHtml();
-  document.querySelectorAll('[data-blog]').forEach(x => { x.scrollTop = x.scrollHeight; });
+  const e = $('#sf-builds');
+  if (e) {  // (an open log stays where it was scrolled to; with autoscroll at its end)
+    const at = new Map([...e.querySelectorAll('[data-blog]')].map(x => [x.dataset.blog, [x.scrollTop, x.scrollLeft]]));
+    e.innerHTML = buildsHtml();
+    e.querySelectorAll('[data-blog]').forEach(x => { const s = at.get(x.dataset.blog); if (s) [x.scrollTop, x.scrollLeft] = s; });
+    logFollow(e);
+  }
   const p = $('#sf-progs'); if (p) p.innerHTML = progsHtml();
   const s = $('#sf-summary'); if (s && runFormTab === 'summary') s.innerHTML = summaryHtml();
   autoPrograms();
@@ -5718,8 +5739,8 @@ function runLogHtml(d) {
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error ? ' · ' + esc(x.error) : ''}</span>
       <span style="margin-left:auto" class="row">${x.state === 'completed' || RUN_FAILED.includes(x.state) ? `<button class="small" data-run="again1" title="Submit this run again: the new run replaces its data (the files copied back, its values in the results)">Run again</button>` : ''}<button class="small" data-run="closelog">✕</button></span></div>
     <div class="meta mono">${esc(x.run_dir || '')} · ${esc(r.instance || '')}</div>
-    ${L.error ? `<div class="banner err">${esc(L.error)}</div>` : runLog ? `<div class="tabs"><a class="on">stdout</a></div><pre class="log" style="max-height:40vh" data-keep="out:${x.id}">${esc(L.stdout || '(empty)')}</pre>
-      ${L.stderr ? `<div class="tabs"><a class="on">stderr</a></div><pre class="log" style="max-height:30vh" data-keep="err:${x.id}">${esc(L.stderr)}</pre>` : ''}` : '<p class="meta pulse">loading…</p>'}</div>`;
+    ${L.error ? `<div class="banner err">${esc(L.error)}</div>` : runLog ? `<div class="tabs"><a class="on">stdout</a></div>${L.stdout ? logView(L.stdout, `style="max-height:40vh" data-keep="out:${x.id}"`) : '<p class="meta">(empty)</p>'}
+      ${L.stderr ? `<div class="tabs"><a class="on">stderr</a></div>${logView(L.stderr, `style="max-height:30vh" data-keep="err:${x.id}"`)}` : ''}` : '<p class="meta pulse">loading…</p>'}</div>`;
 }
 $('#run-view').addEventListener('input', ev => {
   if (ev.target.id === 'sf-trytext') { runTry.text = ev.target.value; return; }
