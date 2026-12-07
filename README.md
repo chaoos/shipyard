@@ -302,6 +302,14 @@ examples:
    directory, after the build's environment and the run settings of machine and code (Configuration
    → *Running studies*, whose sbatch options come first: the script's win). Shipyard sets `--array`,
    `--job-name` and `--output` itself; its exit code is the run's.
+   *Tasks per run* (`tasks = "{gpus}"`, a number or arithmetic with the values: `{nodes} * 4`): the
+   number of tasks (MPI ranks) of a run, `{ntasks}`, the same on every machine, e.g. in a launch command
+   `mpirun -n {ntasks}` on one and `srun` on another; with Slurm shipyard asks for `--ntasks` unless the
+   script does (if the script's `#SBATCH` lines give another number, that is an error). A strong scaling
+   over GPUs fills in `{gpus}` (one task per GPU). Empty: from the `#SBATCH` lines, as Slurm counts:
+   `--ntasks`, `--nodes × --ntasks-per-node`, `--gpus` (or `--gpus-per-node × --nodes`) / `--gpus-per-task`,
+   or one per node with `--nodes` alone. When nothing gives it and the launch command, a rank wrapper or
+   the script uses `{ntasks}`, the runs are not submitted (the preview says why) — never a guess.
    *On each machine*: the study's own run settings on one machine (or `M%E`) when they differ there,
    e.g. its account: sbatch options (over the configuration's and the job script's; `--nodes`,
    `--ntasks`, `--time` stay the script's), env lines (after the configuration's) and `{launcher}`

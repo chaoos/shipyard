@@ -756,7 +756,7 @@ rm -rf "$d"
   def runs_of(self, s: Study, root_of=None) -> tuple[list[dict], list[str]]:
     """Every run of the study: [{variant, target, point, rep, instance, problem, res, node_hours}], problems."""
     points, problems = s.points()
-    out = []
+    out, launches = [], {}  # (launches: by (target, instance), what uses {ntasks} there)
     cfg = self.config()
     branch = any(u["as"] == "branch" for u in s.uses)
     for v in s.variants:
@@ -790,6 +790,12 @@ rm -rf "$d"
               inst = s.instance(v, p["values"], commit)
               cfg.check_cell(s.code, t, inst)
               res = self.run_resources(s, t, p["values"], tvars)
+              if res.get("ntasks_from") is None and (t, inst) not in launches:
+                launches[(t, inst)] = self.ntasks_user(s, t, inst)
+              if res.get("ntasks_from") is None and launches[(t, inst)]:
+                problem = (f"{launches[(t, inst)]} needs the number of tasks, and nothing gives it: set *tasks per run* "
+                           f"(Job script; tasks = \"{{{(s.scaling or {}).get('over') or 'nodes'}}}\" in study.toml), "
+                           f"or #SBATCH --ntasks (or --ntasks-per-node, or --gpus with --gpus-per-task)")
             except ValueError as e:
               problem = str(e)
           for rep in range(1, s.repeats + 1):
@@ -841,10 +847,33 @@ rm -rf "$d"
       if rid not in known:
         self.x("INSERT OR IGNORE INTO recipes (hash, data, created) VALUES (?, ?, ?)", (rid, json.dumps(rec), time.time()))
 
+  def ntasks_user(self, s: Study, target, inst) -> str | None:
+    """What of a run on target uses {ntasks} (its launch command, or the job script itself), as words; None."""
+    try:
+      layers = run_layers(self.config(), s.code, target, inst, [])
+    except Exception:
+      return None
+    merged, on = merge_run(layers), on_settings(s.on, target)
+    launcher = s.launcher or merged["launcher"] or "slurm"
+    srun = on["srun"] if on["srun"] is not None else merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
+    uses = lambda text: re.search(r"(?<!\$)\{ntasks\}", text or "")  # noqa: E731
+    script = s.script_text if isinstance(getattr(s, "script_text", None), str) else ""
+    if uses(srun) and re.search(r"(?<!\$)\{(launcher|srun)\}", script):
+      return f"the launch command on {target} ({srun})"
+    if uses(merged["rank_wrapper"]) and re.search(r"(?<!\$)\{(launcher|srun)\}", script):
+      return f"the rank wrapper on {target}"
+    if uses(script):
+      return "the job script ({ntasks})"
+    return None
+
   @staticmethod
   def run_resources(s: Study, target, values, tvars) -> dict:
     """{nodes, ntasks, time} of a point's job script (its #SBATCH lines; placeholders not known yet stay)."""
-    return s.script_of({**tvars, **values, "study": s.name, "target": target}, lenient=True)["res"]
+    vals = {**tvars, **values, "study": s.name, "target": target}
+    res = s.script_of(vals, lenient=True)["res"]
+    if s.tasks and not (res.get("ntasks_from") or "").startswith("tasks"):  # (tasks per run that does not work out: why)
+      s.tasks_of({"nodes": res["nodes"], **vals})
+    return res
 
   def resolve_run(self, s: Study, run: dict, root: str, snap: dict | None) -> dict:
     """How a run runs: {run_dir, run_env, launch, sbatch (options of its array), requires_run_env, launcher,

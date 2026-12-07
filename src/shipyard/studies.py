@@ -25,7 +25,7 @@ from .config import LAUNCHERS, RUN_KEYS, SCHEDULERS, Config, as_lines, run_table
 from .names import variant_dir
 from .params import instance_name, parse_value, value_text
 
-STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "hooks", "collect",
+STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
               "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
@@ -201,16 +201,30 @@ def merge_options(opts: list[str]) -> list[str]:
 
 
 def resources_of(opts: list[str]) -> dict:
-  """{nodes, ntasks, time} of sbatch options (what the node-hours are estimated from, and {nodes}, {ntasks})."""
+  """{nodes, ntasks, ntasks_from, time} of sbatch options (what the node-hours are estimated from, and {nodes},
+  {ntasks}). ntasks_from: what gives the number of tasks, as Slurm counts them; None: nothing does (then ntasks is
+  the nodes, a guess: with GPUs but no tasks per GPU, or no #SBATCH lines at all)."""
   d = {}
   for o in opts:
     k, _, v = o.partition("=")
     d[k] = v.strip("\"'")
   whole = lambda x: int(re.match(r"\d+", x)[0]) if x and re.match(r"\d+", x) else None  # noqa: E731
+  count = lambda x: int(re.search(r"(\d+)$", x)[1]) if x and re.search(r"(\d+)$", x) else None  # noqa: E731  (--gpus=a100:4)
   nodes = whole(d.get("--nodes")) or 1
-  tpn = whole(d.get("--ntasks-per-node"))
-  ntasks = whole(d.get("--ntasks")) or (nodes * tpn if tpn else nodes)
-  return {"nodes": nodes, "ntasks": ntasks, "time": d.get("--time")}
+  tpn, gpus, gpn, gpt = whole(d.get("--ntasks-per-node")), count(d.get("--gpus")), count(d.get("--gpus-per-node")), whole(d.get("--gpus-per-task"))
+  if whole(d.get("--ntasks")):
+    ntasks, src = whole(d["--ntasks"]), "--ntasks"
+  elif tpn:
+    ntasks, src = nodes * tpn, "--nodes × --ntasks-per-node"
+  elif gpt and gpus:
+    ntasks, src = max(1, gpus // gpt), "--gpus / --gpus-per-task"
+  elif gpt and gpn:
+    ntasks, src = max(1, nodes * gpn // gpt), "--nodes × --gpus-per-node / --gpus-per-task"
+  elif "--nodes" in d and not (gpus or gpn):
+    ntasks, src = nodes, "--nodes (one task per node)"
+  else:
+    ntasks, src = nodes, None
+  return {"nodes": nodes, "ntasks": ntasks, "ntasks_from": src, "time": d.get("--time")}
 
 
 def legacy_script(d: dict) -> str:
@@ -246,6 +260,11 @@ class Study:
       raise ValueError(f"{self.path}: title = a text (the name shown)")
     self.title = d.get("title", "").strip() or self.name  # (the name shown: any text, changed freely; name is its id)
     self.description = str(d.get("description", ""))
+    if not isinstance(d.get("tasks", ""), (str, int)) or isinstance(d.get("tasks"), bool):
+      raise ValueError(f"{self.path}: tasks = the number of tasks of a run (MPI ranks), e.g. \"{{gpus}}\" or \"{{nodes}} * 4\"")
+    self.tasks = str(d.get("tasks", "")).strip()
+    if self.tasks:
+      parse_expr(STUDY_PH.sub("1", self.tasks), "tasks")  # (checked: placeholders and arithmetic)
     self.code = d.get("code")
     if self.code not in cfg.codes:
       raise ValueError(f"{self.name}: code = {self.code!r} is not a code of the configuration (codes: {', '.join(cfg.codes)})")
@@ -791,6 +810,16 @@ class Study:
     head = self.fill("".join(lines[:i]), values, "job script (#SBATCH lines)", lenient)
     opts, dropped = sbatch_options(head)
     res = resources_of(opts)
+    if self.tasks:  # (the study says how many: over the #SBATCH lines; Slurm is asked for them too)
+      n = self.tasks_of({"nodes": res["nodes"], **values}, lenient)
+      src = res["ntasks_from"]
+      if n is not None and src and not src.startswith("--nodes (") and res["ntasks"] != n:
+        raise ValueError(f"tasks = {self.tasks} gives {n} tasks, the job script's #SBATCH lines {res['ntasks']} ({src}): "
+                         f"remove one of them, or make them agree")
+      if n is not None:
+        res.update(ntasks=n, ntasks_from=f"tasks = {self.tasks}")
+        if not any(o.split("=", 1)[0] == "--ntasks" for o in opts):
+          opts = opts + [f"--ntasks={n}"]
     vals = {"nodes": res["nodes"], "ntasks": res["ntasks"], **values}
     for k, parts in (late or {}).items():
       vals[k] = " ".join(x for x in (self.fill(p, vals, k, lenient) for p in parts) if x.strip())
@@ -803,6 +832,21 @@ class Study:
     text = head + self.fill("".join(lines[i:]), vals, "job script", lenient)
     return {"text": text if text.endswith("\n") else text + "\n", "sbatch": opts, "dropped": dropped, "res": res,
             "values": vals, "runtime": rt}
+
+  def tasks_of(self, values: dict, lenient=False) -> int | None:
+    """The number of tasks of a run (tasks = "{gpus} * 2"); None if it cannot be worked out yet (lenient)."""
+    text = self.fill(self.tasks, values, "tasks", lenient)
+    try:
+      if STUDY_PH.search(text):
+        raise ValueError(f"{text}: a value not known")
+      v = eval_expr(parse_expr(text, "tasks"), {})
+      if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v) or v < 1:
+        raise ValueError(f"{text} = {v}: not a whole number of 1 or more")
+    except (ValueError, ZeroDivisionError, TypeError) as e:
+      if lenient:
+        return None
+      raise ValueError(f"tasks = {self.tasks}: {e}") from None
+    return int(v)
 
   @staticmethod
   def node_hours(res: dict) -> float | None:
@@ -1452,7 +1496,7 @@ def write_if_changed(path: Path, text: str) -> bool:
 
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
-STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "script", "collect",
+STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "tasks", "script", "collect",
                "hooks", "results", "keep", "combine", "only", "leave_out", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
@@ -1508,6 +1552,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
     "build_target": " ".join(data["build_target"]) if isinstance(data.get("build_target"), list) else str(data.get("build_target", "")),
+    "tasks": str(data.get("tasks", "")),
     "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")) or data.get("launcher", ""),
     "on": [{"key": str(k), "sbatch": "\n".join(str(o) for o in (x or {}).get("sbatch", [])), "env": "\n".join(as_lines((x or {}).get("env"))),
             "srun": str((x or {}).get("launch", (x or {}).get("srun", "")))} for k, x in (data.get("on") or {}).items()],
@@ -1630,6 +1675,8 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if not t("warmup").isdigit() or int(t("warmup")) >= reps:
       raise ValueError(f"warm-up repeats: a number below the repeats ({reps}): those run first, the others after them")
     data["warmup"] = int(t("warmup"))
+  if t("tasks"):
+    data["tasks"] = int(t("tasks")) if t("tasks").isdigit() else t("tasks")
   bt = [x for x in re.split(r"[,\s]+", t("build_target")) if x]
   if bt:
     data["build_target"] = list(dict.fromkeys(bt))
