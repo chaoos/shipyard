@@ -3,6 +3,7 @@
 from __future__ import annotations
 import json
 
+from .buildsys import make_declared_targets
 from .clones import clone_refs
 from .hub import BaseHandler, NotFound
 from .logs import project_targets
@@ -60,7 +61,7 @@ class Handler(BaseHandler):
         found = project_targets(code["path"], r["commands"])
       except Exception as e:
         found = {"make": [], "cmake": [], "files": [], "error": str(e)}
-      preview["targets"] = {"configured": code.get("build_targets", []), **found}
+      preview["targets"] = {"configured": list(dict.fromkeys(code.get("build_targets", []) + make_declared_targets(code))), **found}
       ok = self.hub.built(*key)
       failed = [t["name"] for t in ((self.hub.tests_of(ok["id"]) or {}).get("failed_tests") or [])] if ok else []
       preview["listing"], preview["lists"] = self.hub.listing(*key), sorted(r["lists_sh"])
@@ -177,8 +178,8 @@ class Handler(BaseHandler):
       cfg = y.config()
       out["locations"] = y.study_locations()
       out["codes"] = {c: {"variants": {v: cfg.machines_of(c, v) for v in cfg.variants(c)},
-                          "build_targets": list(cfg.codes[c].get("build_targets", [])),
-                          "build_target": any(l.get("build_target") for l in [cfg.codes[c], *cfg.codes[c].get("variants", {}).values(),
+                          "build_targets": list(dict.fromkeys(cfg.codes[c].get("build_targets", []) + make_declared_targets(cfg.codes[c]))),
+                          "build_target": cfg.codes[c].get("build_system", "custom") != "custom" or any(l.get("build_target") for l in [cfg.codes[c], *cfg.codes[c].get("variants", {}).values(),
                                                                              *cfg.codes[c].get("on", {}).values()]),
                           **self.refs_of(cfg.codes[c]["path"]),
                           "targets_found": self.targets_found(c, cfg.codes[c])} for c in cfg.codes}

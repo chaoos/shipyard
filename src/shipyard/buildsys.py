@@ -419,7 +419,8 @@ def visible_presets(presets: dict) -> list[str]:
 SPEC = {
   "make": {
     "maps": {"variables": "variable", "environment": "environment"},
-    "lists": {"cflags": "CFLAGS", "cxxflags": "CXXFLAGS", "fflags": "FFLAGS", "cppflags": "CPPFLAGS", "ldflags": "LDFLAGS"},
+    "lists": {"cflags": "CFLAGS", "cxxflags": "CXXFLAGS", "fflags": "FFLAGS", "cppflags": "CPPFLAGS", "ldflags": "LDFLAGS",
+              "programs": None, "libraries": None, "headers": None},
     "scalars": {"dir": str, "file": str, "targets": list, "install_target": str, "test_target": str, "prefix_var": str,
                 "install": bool, "tests": bool},
   },
@@ -435,13 +436,35 @@ SPEC = {
     "scalars": {"backend": str, "install": bool, "tests": bool},
   },
 }
+# make with several Makefiles: [codes.C.make.dirs.DIR] (DIR: the -C directory, relative to the source), one make call
+# each, in the order they are first written; the top of [make] holds what every directory gets. A layer's directory
+# table wins over the top of that layer's [make]; a later (more specific) layer wins over an earlier one.
+MAKE_COPIES = {"programs": "bin", "libraries": "lib", "headers": "include"}  # (installed: copied into {prefix}/…)
+MAKE_DIR_KEYS = {"file", "targets", "variables", "environment", "unset", "reset", "install", "install_target", "prefix_var",
+                 "tests", "test_target", "skip", *SPEC["make"]["lists"]}
 MESON_BUILD_TYPES = {"Debug": "debug", "Release": "release", "RelWithDebInfo": "debugoptimized", "MinSizeRel": "minsize"}
 
 
 def check_system(system: str, t, where: str):
   """A [make], [autotools] or [meson] table: its keys and their types (ValueError: what is wrong, where)."""
   sp = SPEC[system]
-  keys = {*sp["maps"], *sp["lists"], *sp["scalars"], "unset", "reset"}
+  keys = {*sp["maps"], *sp["lists"], *sp["scalars"], "unset", "reset"} | ({"dirs"} if system == "make" else set())
+  if system == "make" and "dirs" in t:
+    if not isinstance(t["dirs"], dict) or not all(isinstance(x, dict) for x in t["dirs"].values()):
+      raise ValueError(f"{where}.dirs: tables [… .make.dirs.DIR], DIR the directory of a Makefile (make -C DIR)")
+    top = [k for k in ("dir", "file", "targets", *MAKE_COPIES) if k in t]
+    if top:
+      raise ValueError(f"{where}: {', '.join(top)} and dirs: with several directories, each says its own (in [… .make.dirs.DIR])")
+    for d, dt in t["dirs"].items():
+      if not d.strip() or d.startswith(("/", "~")) or ".." in d.split("/"):
+        raise ValueError(f"{where}.dirs: {d!r}: a directory in the source (e.g. main, devel/quda)")
+      bad = set(dt) - MAKE_DIR_KEYS
+      if bad:
+        raise ValueError(f"{where}.dirs.{d}: unknown key(s) {', '.join(sorted(bad))} (allowed: {', '.join(sorted(MAKE_DIR_KEYS))})")
+      if "skip" in dt and not isinstance(dt["skip"], bool):
+        raise ValueError(f"{where}.dirs.{d}.skip: true or false")
+      check_system("make", {k: v for k, v in dt.items() if k != "skip"}, f"{where}.dirs.{d}")
+    t = {k: v for k, v in t.items() if k != "dirs"}
   if not isinstance(t, dict):
     raise ValueError(f"{where}: a table ({', '.join(sorted(keys))})")
   bad = set(t) - keys
@@ -466,6 +489,10 @@ def check_system(system: str, t, where: str):
     if k in t and not (isinstance(t[k], typ) and (typ is not list or all(isinstance(x, str) for x in t[k]))
                        and (typ is not str or t[k].strip())):
       raise ValueError(f"{where}.{k}: " + {bool: "true or false", str: "a name", list: "a list of names"}[typ])
+  for k in MAKE_COPIES if system == "make" else ():
+    for x in t.get(k, []):
+      if x.startswith(("/", "~")) or ".." in x.split("/"):
+        raise ValueError(f"{where}.{k}: {x!r}: a file the build makes, relative to its directory")
   if system == "make" and "variables" in t and "environment" in t:
     both = set(t["variables"]) & set(t["environment"])
     if both:
@@ -477,6 +504,8 @@ def merge_system(system: str, tables: list[tuple[int, dict]], values: dict, list
   scan(state's scalars so far): what the project says (defaults: install, tests, make's prefix variable and targets).
   events as merge_cmake's: keys "variable NAME", "environment NAME", "enable NAME", "with NAME", "option NAME", a list
   (cflags), a scalar (dir, install)."""
+  if system == "make" and any("dirs" in t for _, t in tables):
+    return merge_make_dirs(tables, values, lists, table_of, scan)
   sp = SPEC[system]
   st = {"maps": {m: {} for m in sp["maps"]}, "lists": {k: [] for k in sp["lists"]}, "scalars": {}}
   ev: dict[str, list] = {}
@@ -531,42 +560,139 @@ def merge_system(system: str, tables: list[tuple[int, dict]], values: dict, list
   return st, ev, project
 
 
+def merge_make_dirs(tables: list[tuple[int, dict]], values: dict, lists: dict, table_of, scan) -> tuple[dict, dict, dict]:
+  """merge_system of make with [… .make.dirs.DIR]: each directory merged on its own (per layer: the top of [make],
+  then the directory's table), its events under "DIR: …"; state {"dirs": [(DIR, state)]}, in the order they are
+  first written (skip = true leaves one out)."""
+  top = sorted({k for _, t in tables for k in ("dir", "file", "targets", *MAKE_COPIES) if k in t})
+  if top:
+    raise ValueError(f"make: {', '.join(top)} at the top of [make], and dirs: with several directories, each says its own "
+                     "([… .make.dirs.DIR])")
+  order = list(dict.fromkeys(d for _, t in tables for d in t.get("dirs", {})))
+  out, ev, facts, names, found = [], {}, [], [], False
+  for d in order:
+    sub, skip = [], []
+    for n, t in tables:
+      head = {k: v for k, v in t.items() if k != "dirs"}
+      if head:
+        sub.append((n, head))
+      dt = t.get("dirs", {}).get(d)
+      if dt is not None:
+        if "skip" in dt:
+          skip.append((n, dt["skip"]))
+        sub.append((n, {k: v for k, v in dt.items() if k != "skip"}))
+    for n, on in skip:
+      ev.setdefault(f"{d}: skip", []).append({"layer": n, "action": "set", "value": on, "before": None,
+                                               "why": "left out: no make call in it" if on else "in again"})
+    if skip and skip[-1][1]:
+      continue
+    st, e, pj = merge_system("make", sub, values, lists, table_of, lambda given, d=d: scan({**given, "dir": d}))
+    st["scalars"]["dir"] = d
+    out.append((d, st))
+    ev.update({f"{d}: {k}": x for k, x in e.items()})
+    found = found or pj.get("found", False)
+    facts += [[f"{d}: {a}", b] for a, b in pj.get("facts", [])]
+    names += [dict(x, dir=d) for x in pj.get("names", [])]
+  return {"dirs": out}, ev, {"found": found, "path": scan({}).get("path", ""), "facts": facts, "defaults": {}, "warnings": {},
+                             "names": names, "dirs": order}
+
+
+def make_declared_targets(code: dict) -> list:
+  """The targets a code's [make] tables name (at the top or per directory, in any layer): what a study can build alone."""
+  layers = [code, *code.get("variants", {}).values(), *code.get("on", {}).values(),
+            *[l for t in code.get("by", {}).values() for l in t.values()]]
+  out = []
+  for l in layers:
+    m = l.get("make") or {}
+    out += m.get("targets", []) + [x for dt in (m.get("dirs") or {}).values() for x in dt.get("targets", [])]
+  return list(dict.fromkeys(out))
+
+
 def value_word(v) -> str:
   return ("ON" if v else "OFF") if isinstance(v, bool) else str(v)
 
 
+def make_commands(st: dict) -> dict:
+  """The commands of build system make: one make call ({"dirs": [(DIR, state)]}: one per directory, in order), each
+  token's key under "DIR: " then; install: make install where the Makefile has it, then the programs, libraries and
+  headers copied into {prefix}/bin, lib, include."""
+  out = {k: None for k in ("configure", "build", "build_target", "install", "test", "test_target", "list_targets", "list_tests")}
+  multi = "dirs" in st
+  dirs = st["dirs"] if multi else [(st["scalars"].get("dir") or "", st)]
+
+  def parts(d, s):  # (the environment, make and its options, the variables)
+    P = f"{d}: " if multi else ""
+    sc, maps = s["scalars"], s["maps"]
+    env = [(f"{var}={dq(' '.join(x for x, _ in s['lists'][k]))}", P + k) for k, var in SPEC["make"]["lists"].items()
+           if var and s["lists"][k]]
+    env += [(f"{k}={dq(value_word(v))}", f"{P}environment {k}") for k, v in maps["environment"].items()]
+    base = [("make", None)] + ([(f"-C {dq(d)}", None if multi else "dir")] if d else []) \
+        + ([(f"-f {dq(sc['file'])}", P + "file")] if sc.get("file") else [])
+    var = [(f"{k}={dq(value_word(v))}", f"{P}variable {k}") for k, v in maps["variables"].items()]
+    return P, env, base, var
+
+  def lines(cmds):  # (several commands, one after the other: the first that fails stops the step)
+    cmds = [c for c in cmds if c]
+    if not cmds:
+      return None
+    return {"text": "\n".join(c["text"] for c in cmds), "tokens": [t for c in cmds for t in c["tokens"]]}
+  jobs = [("-j {jobs}", None)]
+  build, inst, test, cases = [], [], [], []
+  copies = {k: [] for k in MAKE_COPIES}
+  for d, s in dirs:
+    P, env, base, var = parts(d, s)
+    sc = s["scalars"]
+    tg = sc.get("targets") or []
+    build.append(wrapped(env, base + jobs, var + [(" ".join(dq(x) for x in tg), P + "targets")] * bool(tg)))
+    if tg:
+      cases.append((d, tg, wrapped(env, base + jobs, var + [('"$t"', None)])))
+    if sc.get("install"):
+      pv = [(f"{sc['prefix_var']}={{prefix}}", P + "prefix_var")] if sc.get("prefix_var") else []
+      inst.append(wrapped(env, base, var + pv + [(dq(sc.get("install_target") or "install"), P + "install_target")]))
+    for k in MAKE_COPIES:
+      copies[k] += [(dq(f"{d}/{x}" if d else x), P + k) for x, _ in s["lists"][k]]
+    if sc.get("tests"):
+      test.append(wrapped(env, base, var + [(dq(sc.get("test_target") or "test"), P + "test_target")]))
+  for k, sub in MAKE_COPIES.items():
+    if copies[k]:
+      inst.append(wrapped([], [(f"mkdir -p {{prefix}}/{sub} && cp -v", None)], copies[k] + [(f"{{prefix}}/{sub}/", None)]))
+  out["build"], out["install"], out["test"] = lines(build), lines(inst), lines(test)
+  if not multi:
+    P, env, base, var = parts(*dirs[0])
+    out["build_target"] = wrapped(env, base + jobs, var + [("{build_target}", "build_target")])
+  elif cases:  # (a Build of some targets: each in the directory that names it)
+    known = ", ".join(x for _, tg, _ in cases for x in tg)
+    toks = [('for t in {build_target}; do\n  case "$t" in', None)]
+    for d, tg, c in cases:
+      toks += [("\n    " + "|".join(dq(x) for x in tg) + ")", f"{d}: targets"), ("\n      " + c["text"].replace("\n", "\n      ") + " || exit $? ;;", None)]
+    toks += [(f'\n    *) echo "[shipyard] $t: not a target of the directories of [make] ({known})" >&2; exit 1 ;;\n  esac\ndone', None)]
+    out["build_target"] = {"text": "".join(t for t, _ in toks), "tokens": toks}
+  return out
+
+
+def wrapped(env, head, rest, width=80):  # (make: one line if it fits, else a part per line after make and its options)
+  tokens = env + head + rest
+  flat = " ".join(t for t, _ in tokens)
+  if len(flat) <= width or not rest:
+    return {"text": flat, "tokens": tokens}
+  first = " ".join(t for t, _ in env + head)
+  ls = [first] if len(first) <= width else [t for t, _ in env] + [" ".join(t for t, _ in head)]
+  return {"text": " \\\n  ".join(ls + [t for t, _ in rest]), "tokens": tokens}
+
+
 def system_commands(system: str, st: dict, build_type: str | None) -> dict:
   """{command: {text, tokens [(text, key)]} or None} of build system make, autotools or meson (placeholders kept)."""
+  if system == "make":
+    return make_commands(st)
   sp, sc, maps = SPEC[system], st["scalars"], st["maps"]
 
   def one(tokens, sep=" "):
     return {"text": sep.join(t for t, _ in tokens), "tokens": tokens}
 
-  def wrapped(env, head, rest, width=80):  # (make: one line if it fits, else a part per line after make and its options)
-    tokens = env + head + rest
-    flat = " ".join(t for t, _ in tokens)
-    if len(flat) <= width or not rest:
-      return {"text": flat, "tokens": tokens}
-    first = " ".join(t for t, _ in env + head)
-    lines = [first] if len(first) <= width else [t for t, _ in env] + [" ".join(t for t, _ in head)]
-    return {"text": " \\\n  ".join(lines + [t for t, _ in rest]), "tokens": tokens}
   flags = [(f"{var}={dq(' '.join(x for x, _ in st['lists'][k]))}", k) for k, var in sp["lists"].items()
            if var and st["lists"][k]]
   out = {k: None for k in ("configure", "build", "build_target", "install", "test", "test_target", "list_targets", "list_tests")}
-  if system == "make":
-    env = flags + [(f"{k}={dq(value_word(v))}", f"environment {k}") for k, v in maps["environment"].items()]
-    base = [("make", None)] + ([(f"-C {dq(sc['dir'])}", "dir")] if sc.get("dir") else []) + ([(f"-f {dq(sc['file'])}", "file")] if sc.get("file") else [])
-    var = [(f"{k}={dq(value_word(v))}", f"variable {k}") for k, v in maps["variables"].items()]
-    jobs = [("-j {jobs}", None)]
-    out["build"] = wrapped(env, base + jobs, var + [(" ".join(dq(x) for x in sc.get("targets") or []), "targets")] * bool(sc.get("targets")))
-    out["build_target"] = wrapped(env, base + jobs, var + [("{build_target}", "build_target")])
-    if sc.get("install"):
-      pv = [(f"{sc['prefix_var']}={{prefix}}", "prefix_var")] if sc.get("prefix_var") else []
-      out["install"] = wrapped(env, base, var + pv + [(dq(sc.get("install_target") or "install"), "install_target")])
-    if sc.get("tests"):
-      tt = sc.get("test_target") or "test"
-      out["test"] = wrapped(env, base, var + [(dq(tt), "test_target")])
-  elif system == "autotools":
+  if system == "autotools":
     conf = []
     if sc.get("bootstrap"):
       conf.append(("[ -x {src}/configure ] || autoreconf -fi {src}\n", "bootstrap"))
@@ -655,6 +781,35 @@ def scan_make(path, given: dict) -> dict:
                   ["tests", f"make {test}" if test else "none"],
                   ["set with ?= (the environment may set them)", ", ".join(n for n, o in sorted(ops.items()) if "?=" in o) or "none"]]
   return out
+
+
+def make_dirs(path, limit=80) -> list:
+  """The directories of a clone with a Makefile (tracked; else found), each {name, targets, variables}: what the form
+  offers for [… .make.dirs.DIR]."""
+  import subprocess
+  from pathlib import Path
+  from .logs import make_targets
+  root = Path(str(path)).expanduser()
+  try:
+    files = subprocess.run(["git", "ls-files", "--", "Makefile", "*/Makefile", "makefile", "*/makefile", "GNUmakefile", "*/GNUmakefile"],
+                           cwd=root, capture_output=True, text=True, timeout=10).stdout.split()
+  except (OSError, subprocess.SubprocessError):
+    files = []
+  if not files and root.is_dir():
+    files = [str(f.relative_to(root)) for f in root.rglob("[Mm]akefile") if ".git" not in f.parts][:limit * 2]
+  out = {}
+  for f in sorted(files, key=lambda x: (x.count("/"), x)):
+    d = str(Path(f).parent)
+    if d in out or len(out) >= limit:
+      continue
+    try:
+      text = (root / f).read_text(errors="replace")
+    except OSError:
+      continue
+    out[d] = {"name": "" if d == "." else d, "file": Path(f).name,
+              "targets": [t for t in make_targets(text) if t not in ("all", "clean", "install", ".PHONY")][:40],
+              "variables": sorted({m[1] for m in MAKE_ASSIGN.finditer(text)})[:80]}
+  return list(out.values())
 
 
 AC_ARG = re.compile(r"AC_ARG_(ENABLE|WITH)\(\s*\[?([\w-]+)\]?\s*,\s*(?:\[?\s*AS_HELP_STRING\(\s*\[?[^],]*\]?\s*,\s*\[([^\]]*)\])?", re.S)

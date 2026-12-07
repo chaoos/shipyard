@@ -14,7 +14,7 @@ from .common import ACTIVE, HUB_DIR, MARK, log
 from .config import BY_DEFAULT, Config, PLACEHOLDER, as_lines, elements_of, expand_patterns, text_of
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
-from .buildsys import RESERVED, SPEC, scan_cmake, scan_project, visible_presets
+from .buildsys import RESERVED, SPEC, make_dirs, scan_cmake, scan_project, visible_presets
 from .names import base_of, dir_name, env_of, variant_dir
 from .params import base_variant, instance_dir
 
@@ -432,7 +432,8 @@ true""", timeout=60).decode("utf-8", "replace")
       for k in [x["map"]] + (["variables"] if system == "make" and x["map"] == "environment" else []):
         maps.setdefault(k, []).append(x)
     return {"system": system, "found": sc["found"], "path": sc["path"], "error": sc.get("error"),
-            "maps": {k: sorted(v, key=lambda o: o["name"].lower()) for k, v in maps.items()}}
+            "maps": {k: sorted(v, key=lambda o: o["name"].lower()) for k, v in maps.items()},
+            **({"dirs": make_dirs(c.get("path", ""))} if system == "make" else {})}
 
   def render_errors(self, cfg: Config) -> dict:
     """{(code, machine, variant): error} of the builds of a configuration that do not resolve."""

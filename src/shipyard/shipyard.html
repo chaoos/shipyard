@@ -190,6 +190,10 @@ button[data-cmd-open].on { background: var(--accent); color: var(--accent-fg); b
 details.bsys:not(.has):not(.on) { display: none; }
 details.bsys { border-left: 3px solid var(--line); padding-left: 10px; margin: 6px 0; }
 details.bsys.bad { border-left-color: var(--err); }
+.bsf { display: contents; }
+.bsf.hide { display: none; }
+.bs-dir { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; margin: 8px 0; }
+.bs-dir .bs-dirinfo { margin-top: 4px; }
 .bh-bar { display: none; grid-column: 1 / -1; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 .editor.is-generated .bh-bar { display: flex; }
 .editor.is-generated:not(.bh-all) .fields > .bh.empty { display: none; }
@@ -2133,9 +2137,12 @@ const BS = {
     ['unset', 'names', 'unset', {hint: 'variables (or environment) of the layers before that this one removes'}],
     ...FLAG_LISTS([['cflags', 'CFLAGS'], ['cxxflags', 'CXXFLAGS'], ['fflags', 'FFLAGS'], ['cppflags', 'CPPFLAGS'], ['ldflags', 'LDFLAGS']],
       v => `in the environment: the Makefile's ${v} += … adds to them (one that sets ${v} = … itself ignores them: use variables)`),
+    ['programs', 'list', 'programs', {ph: 'meson_new check2', hint: 'files the build makes (relative to the directory), copied into {prefix}/bin at install'}],
+    ['libraries', 'list', 'libraries', {ph: 'libfoo.a', hint: 'copied into {prefix}/lib at install'}],
+    ['headers', 'list', 'headers', {ph: 'include/foo.h', hint: 'copied into {prefix}/include at install'}],
     ['prefix_var', 'text', 'prefix variable', {ph: 'from the Makefile: PREFIX or prefix', hint: 'make install VAR={prefix}'}],
     ['install_target', 'text', 'install target', {ph: 'install'}], ['test_target', 'text', 'test target', {ph: 'from the Makefile: test or check'}],
-    ['install', 'tri', 'install step', {what: 'make install'}], ['tests', 'tri', 'tests', {what: 'make test'}]]},
+    ['install', 'tri', 'install step', {what: 'make install (default: if the Makefile has an install target; the files above are copied either way)'}], ['tests', 'tri', 'tests', {what: 'make test'}]]},
   autotools: {label: 'autotools', what: 'the arguments of configure (out of the source, in {build}); make builds, installs and checks', fields: [
     ['enable', 'map', 'enable', {add: true, ph: 'shared = true\nfast = false', hint: 'NAME = true / false / value: --enable-NAME, --disable-NAME, --enable-NAME=value'}],
     ['with', 'map', 'with', {add: true, ph: 'mpi = /opt/mpi\nblas = false', hint: 'NAME = value / true / false: --with-NAME=value, --with-NAME, --without-NAME'}],
@@ -2169,37 +2176,56 @@ function cmParseList(t) {
   for (const m of (t || '').matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g)) out.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2] !== undefined ? m[2] : m[3]);
   return out;
 }
+// make with several Makefiles: [… .make.dirs.DIR], a block per directory (its own fields; skip in a layer)
+const MAKE_TOP_ONLY = ['dir', 'file', 'targets', 'programs', 'libraries', 'headers'];  // (with directories: each says its own)
+const MAKE_DIR_FIELDS = () => BS.make.fields.filter(([k]) => k !== 'dir');
+function bsFieldsHtml(sys, fields, c, inherit, hide = []) {
+  const rs = new Set(c.reset || []);
+  const field = ([k, kind, label, o = {}]) => {
+    const ph = esc(inherit && ['text'].includes(kind) ? 'as before' : (o.ph || ''));
+    const hint = o.hint ? `<div class="hint">${o.hint}</div>` : '';
+    let body;
+    if (kind === 'map') {
+      const text = Object.entries(c[k] || {}).map(([n, v]) => `${n} = ${o.str ? v : cmShowVal(v)}`).join('\n');
+      body = `<label>${label}</label><div><textarea data-c="${k}" data-lang="toml" rows="${Math.min(20, Math.max(2, text.split('\n').length + 1))}" spellcheck="false" placeholder="${esc(o.ph || '')}">${esc(text)}</textarea>
+        ${o.add ? `<input type="text" class="mono bs-add" data-add="${k}" list="bs-${sys}-${k}" placeholder="+ one the project declares (type to search)" spellcheck="false">` : ''}${hint}</div>`;
+    } else if (kind === 'tri') {
+      body = `<label>${label}</label><div><select data-c="${k}">${[['', inherit ? 'as before' : 'as the project has it'], ['true', 'yes'], ['false', 'no']].map(([v, n]) =>
+        `<option value="${v}" ${String(c[k] ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select> <span class="hint">${o.what || ''}</span></div>`;
+    } else {
+      const val = kind === 'text' ? (c[k] || '') : kind === 'names' ? (c[k] || []).join(' ') : cmShowList(c[k]);
+      body = `<label>${label}</label><div><div class="row" style="flex-wrap:nowrap"><input type="text" class="mono" data-c="${k}" value="${esc(val)}" spellcheck="false" placeholder="${ph}" style="flex:1"${o.list ? ` list="bs-${sys}-${o.list}"` : ''}>
+        ${kind === 'list' && inherit ? `<label class="help" style="white-space:nowrap" title="drop what the layers before added to ${k}, then add these"><input type="checkbox" data-creset="${k}" ${rs.has(k) ? 'checked' : ''}>reset</label>` : ''}</div>${hint}</div>`;
+    }
+    return `<div class="bsf${hide.includes(k) && !(k in c) ? ' hide' : ''}" data-k="${k}">${body}</div>`;
+  };
+  return fields.map(field).join('');
+}
+const bsDirHtml = (name, c, inherit) => `<div class="bs-dir">
+  <div class="row"><b>directory</b><input type="text" class="mono" data-dirname value="${esc(name)}" placeholder="main" list="bs-make-dirs" spellcheck="false" style="max-width:260px" title="make -C DIR: relative to the source">
+    ${inherit ? `<label class="meta" title="no make call in this directory for the builds of this layer"><input type="checkbox" data-dirskip ${c.skip ? 'checked' : ''}> skip here</label>` : ''}
+    <span style="margin-left:auto"><button class="small" data-dirrm>Remove</button></span></div>
+  <div class="bs-dirinfo meta"></div>
+  <div class="fields">${bsFieldsHtml('make', MAKE_DIR_FIELDS(), c, inherit)}</div></div>`;
 function bsHtml(sys, l, inherit) {
   const spec = BS[sys];
   let c = {};
   try { c = l[sys] ? JSON.parse(l[sys]) : {}; } catch { c = {}; }
-  const has = Object.keys(c).length > 0, rs = new Set(c.reset || []);
-  const field = ([k, kind, label, o = {}]) => {
-    const ph = esc(inherit && ['text'].includes(kind) ? 'as before' : (o.ph || ''));
-    const hint = o.hint ? `<div class="hint">${o.hint}</div>` : '';
-    if (kind === 'map') {
-      const text = Object.entries(c[k] || {}).map(([n, v]) => `${n} = ${o.str ? v : cmShowVal(v)}`).join('\n');
-      return `<label>${label}</label><div><textarea data-c="${k}" data-lang="toml" rows="${Math.min(20, Math.max(2, text.split('\n').length + 1))}" spellcheck="false" placeholder="${esc(o.ph || '')}">${esc(text)}</textarea>
-        ${o.add ? `<input type="text" class="mono bs-add" data-add="${k}" list="bs-${sys}-${k}" placeholder="+ one the project declares (type to search)" spellcheck="false">` : ''}${hint}</div>`;
-    }
-    if (kind === 'tri') return `<label>${label}</label><div><select data-c="${k}">${[['', inherit ? 'as before' : 'as the project has it'], ['true', 'yes'], ['false', 'no']].map(([v, n]) =>
-      `<option value="${v}" ${String(c[k] ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select> <span class="hint">${o.what || ''}</span></div>`;
-    const val = kind === 'text' ? (c[k] || '') : kind === 'names' ? (c[k] || []).join(' ') : cmShowList(c[k]);
-    return `<label>${label}</label><div><div class="row" style="flex-wrap:nowrap"><input type="text" class="mono" data-c="${k}" value="${esc(val)}" spellcheck="false" placeholder="${ph}" style="flex:1"${o.list ? ` list="bs-${sys}-${o.list}"` : ''}>
-      ${kind === 'list' && inherit ? `<label class="help" style="white-space:nowrap" title="drop what the layers before added to ${k}, then add these"><input type="checkbox" data-creset="${k}" ${rs.has(k) ? 'checked' : ''}>reset</label>` : ''}</div>${hint}</div>`;
-  };
-  return `<details class="bsys${has ? ' has' : ''}" data-sys="${sys}" ${has ? 'open' : ''} style="grid-column:1/-1"><summary class="subhead" style="cursor:pointer">${spec.label} <span class="help">${inherit
+  const has = Object.keys(c).length > 0, dirs = c.dirs || {};
+  const dirsHtml = sys !== 'make' ? '' : `<div class="subhead">Directories <span class="help">several Makefiles: a make call in each, one after the other in this order; what is above goes to every one of them (in a layer, a directory's own settings win over it)</span></div>
+      <div class="bs-dirs">${Object.entries(dirs).map(([n, dc]) => bsDirHtml(n, dc, inherit)).join('')}</div>
+      <input type="text" class="mono" data-diradd list="bs-make-dirs" spellcheck="false" placeholder="+ directory with a Makefile (e.g. main): a make call of its own" style="max-width:420px">`;
+  return `<details class="bsys${has ? ' has' : ''}${Object.keys(dirs).length ? ' has-dirs' : ''}" data-sys="${sys}" ${has ? 'open' : ''} style="grid-column:1/-1"><summary class="subhead" style="cursor:pointer">${spec.label} <span class="help">${inherit
         ? 'added to those of the layers before: by name (these win), lists appended, removed with unset'
         : spec.what + '; the layers below add to them and change them'}</span></summary>
       <input type="hidden" data-f="${sys}" value="${esc(has ? JSON.stringify(c) : '')}">
-      <div class="fields">${spec.fields.map(field).join('')}</div><div class="verr bs-err" hidden></div></details>`;
+      <div class="fields">${bsFieldsHtml(sys, spec.fields, c, inherit, Object.keys(dirs).length ? MAKE_TOP_ONLY : [])}</div>${dirsHtml}<div class="verr bs-err" hidden></div></details>`;
 }
 const bsAll = (l, inherit) => Object.keys(BS).map(sys => bsHtml(sys, l, inherit)).join('');
-function bsSync(det) {  // the fields → the hidden JSON; errors under them
-  const sys = det.dataset.sys, own = e => e.closest('details.bsys') === det;
-  const get = k => [...det.querySelectorAll(`[data-c="${k}"]`)].find(own);
-  const out = {}, errs = [];
-  for (const [k, kind, label, o = {}] of BS[sys].fields) {
+function bsRead(fields, own, root, errs, where) {  // (the fields of a block → its table)
+  const out = {};
+  const get = k => [...root.querySelectorAll(`[data-c="${k}"]`)].find(own);
+  for (const [k, kind, label, o = {}] of fields) {
     const el = get(k);
     if (!el) continue;
     if (kind === 'map') {
@@ -2207,7 +2233,7 @@ function bsSync(det) {  // the fields → the hidden JSON; errors under them
       el.value.split('\n').forEach((line, i) => {
         if (!line.trim() || line.trim().startsWith('#')) return;
         const x = line.match(/^\s*("[^"]+"|[^=\s]+)\s*=\s*(.*)$/);
-        if (!x) return errs.push(`${label}, line ${i + 1}: NAME = value`);
+        if (!x) return errs.push(`${where}${label}, line ${i + 1}: NAME = value`);
         m[x[1].replace(/^"|"$/g, '')] = o.str ? x[2].trim().replace(/^"(.*)"$/, '$1') : cmParseVal(x[2]);
       });
       if (Object.keys(m).length) out[k] = m;
@@ -2215,15 +2241,73 @@ function bsSync(det) {  // the fields → the hidden JSON; errors under them
     else if (kind === 'text') { if (el.value.trim()) out[k] = el.value.trim(); }
     else { const a = cmParseList(el.value); if (a.length) out[k] = a; }
   }
-  const rs = [...det.querySelectorAll('[data-creset]')].filter(e => own(e) && e.checked).map(e => e.dataset.creset);
+  const rs = [...root.querySelectorAll('[data-creset]')].filter(e => own(e) && e.checked).map(e => e.dataset.creset);
   if (rs.length) out.reset = rs;
+  return out;
+}
+function bsSync(det) {  // the fields → the hidden JSON; errors under them
+  const sys = det.dataset.sys, errs = [];
+  const out = bsRead(BS[sys].fields, e => e.closest('details.bsys') === det && !e.closest('.bs-dir'), det, errs, '');
+  const blocks = [...det.querySelectorAll('.bs-dir')];
+  if (blocks.length) {
+    const dirs = {};
+    for (const b of blocks) {
+      const name = b.querySelector('[data-dirname]').value.trim().replace(/\/+$/, '');
+      const dc = bsRead(MAKE_DIR_FIELDS(), e => e.closest('.bs-dir') === b, b, errs, `${name || '(a directory)'}: `);
+      const sk = b.querySelector('[data-dirskip]');
+      if (sk && sk.checked) dc.skip = true;
+      if (!name) { if (Object.keys(dc).length) errs.push('a directory without its name'); continue; }
+      if (name in dirs) errs.push(`directory ${name} twice`);
+      dirs[name] = dc;
+    }
+    if (Object.keys(dirs).length) out.dirs = dirs;
+    const both = MAKE_TOP_ONLY.filter(k => k in out);
+    if (both.length) errs.push(`${both.join(', ')} above and directories: with several directories, each says its own`);
+  }
+  det.classList.toggle('has-dirs', blocks.length > 0);
+  for (const f of det.querySelectorAll(':scope > .fields > .bsf')) {  // (with directories, the top's own fields of one directory: hidden while empty)
+    const el = f.querySelector('[data-c]');
+    f.classList.toggle('hide', blocks.length > 0 && MAKE_TOP_ONLY.includes(f.dataset.k) && el && !el.value.trim());
+  }
   det.querySelector(`input[data-f="${sys}"]`).value = Object.keys(out).length ? JSON.stringify(out) : '';
   const er = det.querySelector('.bs-err');
   er.hidden = !errs.length; er.textContent = errs.join('; ');
   det.classList.toggle('bad', errs.length > 0);
 }
+function bsDirInfo(b) {  // (what the clone's Makefile in a directory has: its targets to add, its variables offered)
+  const d = cmProject[cfgSel && cfgSel.name + ':make'] || {}, name = b.querySelector('[data-dirname]').value.trim().replace(/\/+$/, '');
+  const m = (d.dirs || []).find(x => x.name === name), info = b.querySelector('.bs-dirinfo');
+  const i = (d.dirs || []).indexOf(m);
+  for (const inp of b.querySelectorAll('input.bs-add')) {
+    inp.setAttribute('list', m ? `bs-mkd-${i}` : 'bs-make-none');
+    inp.placeholder = m && m.variables.length ? `+ one of the ${m.variables.length} ${esc(name)}/${m.file} sets (type to search)` : '+ a name';
+  }
+  if (!name) { info.innerHTML = ''; return; }
+  info.innerHTML = !d.dirs ? '' : !m ? `<span class="cellerr">no Makefile in ${esc(name)} of the clone</span>`
+    : `${esc(name)}/${esc(m.file)}: ${m.targets.length ? 'targets ' + m.targets.slice(0, 24).map(t => `<code class="phchip" data-dirtarget="${esc(t)}" title="add ${esc(t)} to the targets">${esc(t)}</code>`).join(' ') : 'no targets found'}`;
+}
+document.addEventListener('click', ev => {
+  const rm = ev.target.closest('[data-dirrm]'), tg = ev.target.closest('[data-dirtarget]');
+  if (rm) { const det = rm.closest('details.bsys'); rm.closest('.bs-dir').remove(); bsSync(det); cfgDirty = true; return; }
+  if (tg) {
+    const inp = [...tg.closest('.bs-dir').querySelectorAll('[data-c="targets"]')].find(e => e.closest('.bs-dir') === tg.closest('.bs-dir'));
+    const have = cmParseList(inp.value);
+    if (!have.includes(tg.dataset.dirtarget)) { inp.value = [...have, tg.dataset.dirtarget].join(' '); inp.dispatchEvent(new Event('input', {bubbles: true})); }
+  }
+});
+function bsAddDir(inp) {
+  const name = inp.value.trim().replace(/\/+$/, ''), det = inp.closest('details.bsys');
+  if (!name) return;
+  if ([...det.querySelectorAll('[data-dirname]')].some(e => e.value.trim() === name)) { inp.value = ''; return toast(`${name} is there already`); }
+  det.querySelector('.bs-dirs').insertAdjacentHTML('beforeend', bsDirHtml(name, {}, !!det.closest('.sub')));
+  const b = [...det.querySelectorAll('.bs-dir')].pop();
+  inp.value = ''; bsDirInfo(b); bsSync(det); cfgDirty = true;
+  b.querySelector('[data-c="targets"]').focus();
+}
 for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
   if (ev.target.matches('input.bs-add')) { if (evn === 'change') bsAddName(ev.target); return; }
+  if (ev.target.matches('[data-diradd]')) { if (evn === 'change') bsAddDir(ev.target); return; }
+  if (ev.target.matches('[data-dirname]')) bsDirInfo(ev.target.closest('.bs-dir'));
   const det = ev.target.closest('details.bsys');
   if (det && !ev.target.matches('input[type=hidden]')) bsSync(det);
   if (ev.target.matches('select[data-f=build_system]')) { bsMode(); if (cfgSel && cfgSel.kind === 'codes') bsOffer(cfgSel.name); }
@@ -2241,8 +2325,12 @@ async function bsOffer(code) {
     let dl = $('#bs-lists');
     if (!dl) { ed.insertAdjacentHTML('beforeend', '<div id="bs-lists" hidden></div>'); dl = $('#bs-lists'); }
     dl.innerHTML = Object.entries(d.maps || {}).map(([k, xs]) => `<datalist id="bs-${esc(d.system)}-${esc(k)}">${xs.map(o => `<option value="${esc(o.name)}">${esc((o.help || '').slice(0, 90))}${o.type ? ` — ${esc(o.type)} ${esc(o.default ?? '')}` : ''}${o.src ? ` (${esc(o.src)})` : ''}</option>`).join('')}</datalist>`).join('')
-      + `<datalist id="bs-cmake-preset">${(d.presets || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
+      + `<datalist id="bs-cmake-preset">${(d.presets || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist>`
+      + (d.dirs ? `<datalist id="bs-make-dirs">${d.dirs.filter(x => x.name).map(x => `<option value="${esc(x.name)}">${esc(x.targets.slice(0, 8).join(' '))}</option>`).join('')}</datalist>`
+        + d.dirs.map((x, i) => `<datalist id="bs-mkd-${i}">${x.variables.map(n => `<option value="${esc(n)}">set in ${esc(x.name || '.')}/${esc(x.file)}</option>`).join('')}</datalist>`).join('') : '');
+    for (const b of ed.querySelectorAll('.bs-dir')) bsDirInfo(b);
     for (const i of ed.querySelectorAll('input.bs-add')) {
+      if (i.closest('.bs-dir')) continue;  // (a directory's: what its own Makefile sets, bsDirInfo)
       const xs = (d.maps || {})[i.dataset.add] || [];
       i.placeholder = i.closest('details.bsys').dataset.sys !== d.system ? '+ a name' : xs.length ? `+ one of the ${xs.length} the project declares (type to search)` : '+ a name (the project declares none we found)';
     }
@@ -2255,7 +2343,8 @@ function bsAddName(inp) {
   const d = cmProject[cfgSel && cfgSel.name + ':' + det.dataset.sys] || {};
   if (!name) return;
   const o = ((d.maps || {})[k] || []).find(x => x.name === name);
-  const ta = [...det.querySelectorAll(`textarea[data-c="${k}"]`)].find(e => e.closest('details.bsys') === det);
+  const scope = inp.closest('.bs-dir');
+  const ta = [...(scope || det).querySelectorAll(`textarea[data-c="${k}"]`)].find(e => e.closest('details.bsys') === det && e.closest('.bs-dir') === scope);
   if (new RegExp(`^\\s*"?${name.replace(/[.+]/g, '\\$&')}"?\\s*=`, 'm').test(ta.value)) { inp.value = ''; return toast(`${name} is there already`); }
   const bool = o && ['BOOL', 'boolean'].includes(o.type), empty = det.dataset.sys === 'make' || ['variables', 'environment'].includes(k);
   const def = !o || o.default === undefined || o.default === null || o.default === '' ? (bool ? 'false' : empty || (o && o.type) ? '""' : 'true')

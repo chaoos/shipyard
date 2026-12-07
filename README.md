@@ -112,7 +112,36 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
     and `?=` keep its own; one that sets `CFLAGS = …` itself ignores them (*explain* notes it: use
     `variables` then). `dir` (`-C`), `file` (`-f`), `targets` (replaced, not appended),
     `prefix_var` (`make install PREFIX={prefix}`; found in the Makefile: `PREFIX` or `prefix`),
-    `install_target`, `test_target` (default: the Makefile's `test` or `check`). No configure step.
+    `install_target`, `test_target` (default: the Makefile's `test` or `check`); `programs`,
+    `libraries`, `headers` (files the build makes, relative to its directory) are copied into
+    `{prefix}/bin`, `lib`, `include` at install, also without an install target. No configure step.
+    A long command is written a part per line.
+  - Several Makefiles: `[codes.C.make.dirs.DIR]`, one make call per directory (`make -C DIR`), one
+    after the other in the order they are first written; the top of `[make]` is what every directory
+    gets, a directory's table adds its own (`file`, `targets`, `variables`, flags, `programs`, its
+    install and test). In a layer, a directory's own settings win over the top of that layer's
+    `[make]`; a later layer wins over an earlier one; `skip = true` leaves a directory out
+    (`[codes.C.variants.V.make.dirs."devel/quda"] skip = true`). With directories, `dir`, `file`,
+    `targets` and the copied files belong to each directory, not the top. A Build of some targets
+    runs each in the directory whose `targets` name it, and studies offer those targets. E.g.
+    openQxD:
+
+    ```toml
+    [codes.openqxd.make]
+    variables = { QUDA_BUILD = "{quda.build}" }
+
+    [codes.openqxd.make.dirs.main]
+    variables = { USE_QUDA = "yes", PRIMME_HOME = "{primme.prefix}", PRIMME_INCLUDE = "{primme.prefix}/include" }
+    targets = ["meson_new"]
+    programs = ["meson_new"]
+
+    [codes.openqxd.make.dirs."devel/quda"]
+    targets = ["check2"]
+    programs = ["check2"]
+    ```
+
+    On the page: *Directories* in the make settings, each with the targets its Makefile has
+    (click to add) and the variables it sets.
   - `[autotools]`: `enable = { shared = true, fast = false }` (`--enable-shared --disable-fast`,
     a value: `--enable-x=value`), `with = { mpi = "/opt/mpi", blas = false }` (`--with-mpi=/opt/mpi
     --without-blas`), `variables` (`CC=mpicc` as arguments of configure), the flags (`fflags` is

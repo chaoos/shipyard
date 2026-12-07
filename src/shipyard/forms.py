@@ -42,20 +42,22 @@ ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", 
 def toml_table(path: list[str], data: dict) -> str:
   """[path] with its keys, then its tables ([path.vars], [path.on.M], [path.variants.V], ...)."""
   head = "[" + ".".join(toml_key(p) for p in path) + "]"
-  short = lambda k, v: k not in ("on", "variants", "by", "envs") and len(toml_value(v)) <= 90  # noqa: E731
+  short = lambda k, v: (k not in ("on", "variants", "by", "envs", "dirs") and not (isinstance(v, dict) and "dirs" in v)  # noqa: E731
+                        and len(toml_value(v)) <= 90)  # ([… .make.dirs.DIR]: a table each, in their order: the order of the make calls)
   plain = {k: v for k, v in data.items() if not isinstance(v, dict) or k == "needs" or short(k, v)}
   tables = {k: v for k, v in data.items() if k not in plain}
   lines = [f"{toml_key(k)} = {toml_value(plain[k], multiline=True)}"
            for k in sorted(plain, key=lambda k: (ORDER.index(k) if k in ORDER else len(ORDER), k))]
   # ([a.b.c] makes [a.b] too; a by table is written even if empty: it matches)
   out = ("\n".join([head] + lines) + "\n" if lines or len(path) == 2 or (len(path) == 5 and path[2] == "by")
-         or (len(path) == 4 and path[2] == "envs") else "")  # (an environment is there even if it adds nothing)
+         or (len(path) == 4 and path[2] == "envs") or (len(path) > 2 and path[-2] == "dirs")
+         else "")  # (an environment is there even if it adds nothing; a directory of make too: a make call)
   for k, v in tables.items():
     if k == "by":
       for var, t in v.items():
         for val, layer in t.items():
           out += ("\n" if out else "") + toml_table(path + ["by", var, val], layer)
-    elif k in ("on", "variants", "envs"):
+    elif k in ("on", "variants", "envs", "dirs"):
       for sub, layer in v.items():
         out += ("\n" if out else "") + toml_table(path + [k, sub], layer)
     elif v:
