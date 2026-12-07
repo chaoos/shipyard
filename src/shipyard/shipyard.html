@@ -14,6 +14,7 @@
   --accent-fg: #fff; --code: #f0f0ec;
   --ok: #1d7a3e; --ok-bg: #e2f3e7; --info: #3c5a99; --info-bg: #e5ecf9; --warn: #8a5a00; --warn-bg: #fbefd4;
   --err: #b42318; --err-bg: #fde5e2; --run: #6d3fc0; --run-bg: #efe7fb; --none: #6b6b70; --none-bg: #eeeeea;
+  --new: #e0a800;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -21,6 +22,7 @@
     --accent-fg: #0d0d0f; --code: #2a2a2e;
     --ok: #6fd28f; --ok-bg: #18301f; --info: #9fb6ec; --info-bg: #1d2840; --warn: #f0bf5a; --warn-bg: #3a2d10;
     --err: #ff8a7a; --err-bg: #3d1a16; --run: #c3a3f5; --run-bg: #2c2140; --none: #9a9aa2; --none-bg: #2a2a2e;
+    --new: #f5c518;
   }
 }
 :root[data-theme="dark"] {
@@ -28,6 +30,7 @@
     --accent-fg: #0d0d0f; --code: #2a2a2e;
     --ok: #6fd28f; --ok-bg: #18301f; --info: #9fb6ec; --info-bg: #1d2840; --warn: #f0bf5a; --warn-bg: #3a2d10;
     --err: #ff8a7a; --err-bg: #3d1a16; --run: #c3a3f5; --run-bg: #2c2140; --none: #9a9aa2; --none-bg: #2a2a2e;
+    --new: #f5c518;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -124,6 +127,8 @@ td.code .variant { color: var(--muted); font-weight: 400; }
 td.cell { cursor: pointer; }
 td.cell:hover { background: var(--code); }
 td.cell.sel { background: var(--code); box-shadow: inset 0 0 0 2px var(--accent); }
+/* a build finished there since it was last looked at (clicked): until it is */
+td.cell.new { box-shadow: inset 0 0 0 3px var(--new); }
 td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 .s-up-to-date, .s-done { background: var(--ok-bg); color: var(--ok); }
@@ -1044,6 +1049,27 @@ function remoteDetail(r) {
   return h;
 }
 
+// the builds finished since a cell was last looked at (clicked): the newest finished job each cell has been seen
+// with, in this browser. A cell met for the first time counts as seen; so does the one shown below the matrix
+const SEEN_KEY = 'shipyard.seen';
+let seen = null;
+try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || 'null'); } catch { }
+const seenKey = c => `${c.code}@${c.machine}:${c.variant}`;
+const lastDone = c => Math.max(0, ...[c.ok, c.last, c.partial].filter(b => b && b.finished).map(b => b.id));
+const isNew = c => !!seen && lastDone(c) > (seen[seenKey(c)] || 0);
+function syncSeen() {
+  const first = !seen;
+  if (first) seen = {};
+  let changed = first;
+  for (const r of state.rows || []) for (const c of Object.values(r.cells)) {
+    const k = seenKey(c), n = lastDone(c);
+    const look = sel && k === `${sel.code}@${sel.machine}:${sel.variant}`;
+    if ((!(k in seen) || look) && seen[k] !== n) { seen[k] = n; changed = true; }
+  }
+  if (changed) try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
+}
+const newTip = c => isNew(c) ? ` · new: build ${lastDone(c)} finished since you last looked (click)` : '';
+
 function cellHtml(c, dim) {
   const key = `${c.code}@${c.machine}:${c.variant}`;
   const ok = c.ok, act = c.active.length ? c.active[c.active.length - 1] : null;
@@ -1051,9 +1077,9 @@ function cellHtml(c, dim) {
   const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
   if (mv.compact) {
     const tip = `${c.code}@${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${ago(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.join(', ') : ''}${c.error ? ' · ' + c.error : ''}`;
-    return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}" ${data} title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : ''))}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
+    return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
   }
-  return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}" ${data}>
+  return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}" ${data}${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
     <div class="row">${badge(c.state)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
       <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
     ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
@@ -1075,8 +1101,9 @@ function groupCellHtml(cs, expand) {
   for (const c of cs) counts[c.state] = (counts[c.state] || 0) + 1;
   const tip = cs.map(c => `${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} (${c.code}): ${c.state}`).join('\n');
   const specs = esc(JSON.stringify(stale.map(c => ({code: c.code, machine: c.machine, variant: c.variant}))));
-  if (mv.compact) return `<td class="cell sqc sum" data-expand="${esc(expand)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : ''}</div></td>`;
-  return `<td class="cell sum" data-expand="${esc(expand)}" title="${esc(tip + '\n(click: expand)')}">
+  const nw = cs.some(isNew) ? ' new' : '';
+  if (mv.compact) return `<td class="cell sqc sum${nw}" data-expand="${esc(expand)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : ''}</div></td>`;
+  return `<td class="cell sum${nw}" data-expand="${esc(expand)}" title="${esc(tip + '\n(click: expand)')}">
     <div class="row"><span class="dots">${cs.map(c => `<span class="${cls(c.state)}">●</span>`).join('')}</span>
       <span class="badge ${cls(worst.state)}">${n === cs.length && cs.length > 1 ? 'all ' : n + ' '}${esc(worst.state)}</span>
       ${stale.length ? `<span style="margin-left:auto"><button class="small" data-build-many="${specs}" title="Update the stale ones">Update ${stale.length}</button></span>` : ''}</div>
@@ -1085,6 +1112,7 @@ function groupCellHtml(cs, expand) {
 
 function renderMatrix() {
   const s = state;
+  syncSeen();
   $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
   $('#banner').innerHTML = (s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '')
     + ((s.no_envs || []).length ? `<div class="banner">${s.no_envs.map(m => `<a href="#/config/machines/${esc(m)}">${esc(m)}</a>`).join(', ')}: no environment, so nothing is built there. A machine's env lines (modules, compilers …) belong to an environment: add one to it.</div>` : '');
