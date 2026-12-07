@@ -241,6 +241,10 @@ details.bsys.bad { border-left-color: var(--err); }
 details.bsys:not(.many) > details.bs-shared:not(.has) { display: none; }
 details.bsys.has-dirs .bs-nodirs { display: none; }
 details.bs-shared { margin-top: 10px; }
+details.bsys > summary, details.bs-shared > summary { list-style: none; }
+details.bsys > summary::-webkit-details-marker, details.bs-shared > summary::-webkit-details-marker { display: none; }
+details.bsys > summary::before, details.bs-shared > summary::before { content: '▸'; display: inline-block; width: 0.9em; margin-right: -4px; color: var(--muted); transition: transform .15s; }
+details.bsys[open] > summary::before, details.bs-shared[open] > summary::before { transform: rotate(90deg); }
 .sub details.bsys:not(.has):not(.shown) { display: none; }
 .lfadd-sys { display: none; width: 100%; gap: 4px 12px; flex-wrap: wrap; }
 .lfadd-sys.on { display: flex; }
