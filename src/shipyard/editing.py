@@ -113,7 +113,7 @@ class Editing:
     return f, rest
 
   def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False, data=None, renames=None,
-                  explain=None) -> dict:
+                  explain=None, dry=None) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<name>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written. Renaming it (or
@@ -180,6 +180,8 @@ class Editing:
       overrides[target] = text
       if explain is not None:  # (nothing written: how the commands of a build would come about with these settings)
         return self.explain_draft(cfg, overrides, new, explain)
+      if dry is not None:  # (nothing written: dry(cfg, overrides) on the configuration as it would be)
+        return dry(cfg, overrides)
       after = Config(cfg.path, overrides)
       overrides.update(templates)
       self.check_renders(cfg, after)  # (raises if the configuration would not be valid)

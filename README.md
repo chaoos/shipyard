@@ -24,6 +24,7 @@ shipyard update quda:debug@gpu7 -d # in the background (log -f, status or the pa
 shipyard configure quda@daint      # one stage alone: configure, build, install, test or clean
 shipyard show openqcd@mi300        # the env.sh and build.sh it would run (--resolve: ask for the root)
 shipyard explain kronos@daint       # how each command came about: layers, flags, values and why
+shipyard convert quda               # its cmake command as CMake settings per layer, checked on every build (--write)
 shipyard remote -v                 # new commits on the remotes? not pushed, uncommitted (--fetch)
 shipyard study plan strong-daint   # a study: its runs, the builds they need, node-hours, problems
 shipyard study submit strong-daint # builds what is missing, then submits the job arrays (--failed, --point)
@@ -103,6 +104,17 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   (options as `NAME = value` lines, flags separated by spaces, *reset* per list); it offers the
   options the project declares (`option()`, `set(… CACHE …)`) and those in CMake's caches of its
   builds, and its presets.
+- **Converting a code to `build_system = "cmake"`:** `shipyard convert kronos` (or *Convert to
+  CMake…* in the code's form) reads each build's configure command (one `cmake` call; the code's
+  own vars that are whole words in it, like `{backend}`, expanded) and gives each layer a `[cmake]`
+  table with what its builds need, taken from where it was written (`{backend}` of
+  `by.gpu.nvidia` into `[codes.C.by.gpu.nvidia.cmake]`; a layer no build has, as if a build had it);
+  the commands the generated ones replace word for word are removed, the others stay, install and
+  tests as they were (`install = false` where there was none). It then renders every build both
+  ways: written (`--write`, *Write it*) only if each comes out the same (the configure command with
+  the same options, compilers, flags and arguments, in another order; the others word for word; a
+  generated build target or listing where there was none is added). The old file stays as `.bak`;
+  comments are not kept. The builds configure again at their next update (the command's text changed).
 - **Why a command looks as it does:** `shipyard explain quda@daint [-c configure]` lists the build's
   layers in order (a later one wins: which table, which file, what each decided), the layers that
   do not apply and why (another var value, machine or variant), how each value came about (set,

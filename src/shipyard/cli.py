@@ -300,6 +300,37 @@ def explain_text(x: dict, only=None) -> str:
   return "\n".join(out)
 
 
+def cmd_convert(y: Yard, args):
+  from .convert import convert
+  r = convert(y, args.code, write=args.write)
+  if r["error"]:
+    print(f"{args.code}: not converted: {r['error']}")
+    return 1
+  print(f"# {args.code} with build_system = \"cmake\" (as it would be written):\n")
+  print(r["toml"])
+  for k, what in (("notes", "notes"), ("removed_vars", "vars no longer needed (removed)"), ("added", "added"), ("kept", "kept as written")):
+    if r[k]:
+      print(f"{what}:")
+      print("\n".join(f"  {x}" for x in r[k]))
+  print("\nevery build, its commands before and after:")
+  for b in r["builds"]:
+    if b["error"]:
+      print(f"  {b['machine']}:{b['variant']}: {b['error']}")
+      continue
+    bad = {k: v for k, v in b["commands"].items() if v not in ("same", "order")}
+    order = [k for k, v in b["commands"].items() if v == "order"]
+    print(f"  {b['machine']}:{b['variant']}: " + ("the same" if not bad else ", ".join(f"{k} {v}" for k, v in bad.items()))
+          + (f" ({', '.join(order)}: the same options, other order or form)" if order else "")
+          + ("; configures again at its next update (the text changed)" if b["reconfigure"] else ""))
+  if not r["ok"]:
+    print("\nnot the same everywhere: not written")
+    return 1
+  if r["written"]:
+    print(f"\nwritten: {r['written']} (before: {r['backup']})")
+  else:
+    print("\n(nothing written: --write writes it; the file is kept as .bak)")
+
+
 def cmd_explain(y: Yard, args):
   for spec in args.spec:
     for code, machine, variant in y.expand(spec):
@@ -981,6 +1012,11 @@ def main() -> int:
   p.add_argument("-c", "--command", choices=("configure", "build", "install", "test", "build_target", "test_target",
                                              "list_targets", "list_tests"), help="Only this command.")
   p.set_defaults(fn=cmd_explain)
+  p = sub.add_parser("convert", help="Convert a code whose configure command is a cmake call written by hand to "
+                     "build_system = \"cmake\" with [cmake] tables, checked on every build (the same commands before and after).")
+  p.add_argument("code")
+  p.add_argument("--write", action="store_true", help="Write it (if every build comes out the same); the old file is kept as .bak.")
+  p.set_defaults(fn=cmd_convert)
   p = sub.add_parser("log", help="The log of a build (id or code@machine:variant; default: the last build).")
   p.add_argument("build", nargs="?")
   p.add_argument("-f", "--follow", action="store_true", help="Follow it until it ends.")
