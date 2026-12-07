@@ -464,6 +464,16 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 #matrix th.envh { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 600; font-size: 12.5px; }
 .sub { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
 .sub .row b { font-size: 13px; }
+/* an environment of a machine, a variant of a code: closed, a line with its name (caret or the line: open) */
+.sub.coll > .row { cursor: pointer; }
+.sub.coll > .row .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; }
+.sub.coll:not(.closed) > .row .subtog { transform: rotate(90deg); }
+.sub.coll.closed > :not(.row) { display: none; }
+.sub.coll.closed { padding: 3px 12px; margin-top: 4px; }
+.sub.coll.closed > .row input[data-key] { padding-top: 2px; padding-bottom: 2px; }
+.sub > .row input.subname { flex: 0 1 auto; width: auto; min-width: 160px; max-width: 70%; field-sizing: content; }
+.sub.coll .subsum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub.coll:not(.closed) .subsum { display: none; }
 .sub > .row select, .sub > .row input { width: auto; flex: 0 1 220px; }
 .subhead { margin: 18px 0 4px; font-size: 13px; font-weight: 650; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .subhead select { width: auto; }
@@ -2495,6 +2505,24 @@ function renderCfgEditorKeep() {
   if (!cmdOpen && p) p.remove();
   const b = ed.querySelector('[data-cmd-open]'); if (b) b.classList.toggle('on', cmdOpen);
 }
+function subToggle(sub, open) {
+  if (open === !sub.classList.contains('closed')) return;
+  if (!open) {  // (its line: what it says now)
+    const own = f => [...sub.querySelectorAll(`[data-f="${f}"]`)].find(e => e.closest('.sub') === sub);
+    const s = sub.querySelector(':scope > .row .subsum');
+    const cur = own('current');
+    if (s) s.textContent = subSumOf({description: (own('description') || {}).value, branch: (own('branch') || {}).value, current: cur && cur.checked});
+  }
+  sub.classList.toggle('closed', !open);
+  const k = sub.querySelector(':scope > .row [data-key]'), key = subKey(sub.dataset.layer, k ? k.dataset.orig || k.value : '');
+  open ? subOpen.add(key) : subOpen.delete(key);
+}
+document.addEventListener('click', ev => {
+  const row = ev.target.closest('.sub.coll > .row');
+  if (!row || (ev.target.closest('input, button, select, label, textarea') && !ev.target.closest('[data-subtog]'))) return;
+  const sub = row.parentElement;
+  subToggle(sub, sub.classList.contains('closed'));
+});
 function xblock(ref) {  // the form's block of a layer ([kind, key, key2])
   const ed = $('#cfg-editor .editor');
   if (!ed || !ref) return null;
@@ -2507,6 +2535,7 @@ function xblock(ref) {  // the form's block of a layer ([kind, key, key2])
 function xgoto(ref) {
   const b = xblock(ref);
   if (!b) return toast(`Not in the form (yet): ${ref.join(' ')}`);
+  if (b.classList.contains('coll')) subToggle(b, true);
   const el = ref[0] === 'code' ? b.querySelector('[data-cpanel="build"] .fields') || b.querySelector('.fields') : b;
   const p = el.closest('[data-cpanel]'); if (p) cfgGoStep(p.dataset.cpanel, true);
   el.scrollIntoView({behavior: 'smooth', block: 'start'});
@@ -2998,12 +3027,19 @@ function syncSource(fields) {
   const br = [...fields.querySelectorAll('input[data-f=branch]')].find(e => e.closest('.fields') === fields);
   if (cb && br) { br.disabled = cb.checked; if (cb.checked) br.value = ''; }
 }
-const variantBlock = (v, l) => `<div class="sub" data-layer="variants"><div class="row"><b>variant</b><input type="text" data-key data-orig="${esc(v)}" value="${esc(v)}" style="width:180px" placeholder="debug" title="letters, digits, _, -, ., : and / (e.g. feature/x)">
+// (an environment, a variant: closed but for those opened before, in this machine or code; a new one open)
+const subOpen = new Set();
+const subKey = (layer, n) => `${cfgSel ? cfgSel.kind + '/' + cfgSel.name : ''}/${layer}/${n}`;
+const subCls = (layer, n) => `sub coll${n && !subOpen.has(subKey(layer, n)) ? ' closed' : ''}`;
+const subSumOf = l => (l.description || '').trim().split('\n')[0] || (l.current ? 'the current state of the code' : l.branch ? 'branch ' + l.branch : '');
+const subName = (n, ph) => `<input type="text" data-key data-orig="${esc(n)}" value="${esc(n)}" size="${Math.max(14, n.length + 1)}" class="subname" placeholder="${ph}"`;
+const subHead = l => `<a class="subtog" data-subtog title="open / close">▸</a>`;
+const variantBlock = (v, l) => `<div class="${subCls('variants', v)}" data-layer="variants"><div class="row">${subHead(l)}<b>variant</b>${subName(v, 'debug')} title="letters, digits, _, -, ., : and / (e.g. feature/x)"><span class="meta subsum">${esc(subSumOf(l))}</span>
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '', {hint: 'shown as a tooltip on the variant'})}${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
 // over its builds so far (stale: they were built without it, in other directories).
-const envBlock = (n, l, adopt) => `<div class="sub" data-layer="envs"><div class="row"><b>environment</b><input type="text" data-key data-orig="${esc(n)}" value="${esc(n)}" style="width:160px" placeholder="gnu" title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)">
+const envBlock = (n, l, adopt) => `<div class="${subCls('envs', n)}" data-layer="envs"><div class="row">${subHead(l)}<b>environment</b>${subName(n, 'gnu')} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="meta subsum">${esc(subSumOf(l))}</span>
   ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
@@ -3110,9 +3146,10 @@ function cfgGoStep(k, quiet) {
   if (k === 'summary') cfgSummary();
   if (!quiet) ed.querySelector('.csteps').scrollIntoView({block: 'nearest'});
 }
-function cfgStepMarks() {  // (a step with something wrong in it: ! on its tab)
+function cfgStepMarks() {  // (a step with something wrong in it: ! on its tab; an environment or variant: open)
   const ed = $('#cfg-editor .editor');
   if (!ed) return;
+  for (const s of ed.querySelectorAll('.sub.coll.closed')) if (s.querySelector('.invalid, details.bsys.bad')) subToggle(s, true);
   for (const a of ed.querySelectorAll('.csteps [data-cstep]')) {
     const p = ed.querySelector(`[data-cpanel="${a.dataset.cstep}"]`);
     a.classList.toggle('haserr', !!(p && p.querySelector('.invalid, details.bsys.bad')));
@@ -3519,6 +3556,7 @@ document.addEventListener('click', ev => {
       const none = box.querySelector('p.cellerr'); if (none) none.remove();
       box.insertAdjacentHTML('beforeend', envBlock('', {}, adopt));
     } else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
+    const nw = document.querySelector('#cfg-editor .sub.coll:last-child:has([data-key][data-orig=""])'); if (nw) nw.querySelector('[data-key]').focus();
     bsMode(); if (cfgSel && cfgSel.kind === 'codes') bsOffer(cfgSel.name);
     validateCfg();
     return;
