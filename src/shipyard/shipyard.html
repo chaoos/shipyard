@@ -41,6 +41,10 @@ pre .ts { color: var(--muted); user-select: none; }
 pre .ts::before { content: attr(data-ts); }  /* (drawn, not text: selecting and copying the log leaves the timestamps out) */
 pre.log.nots .ts { display: none; }
 pre.log { counter-reset: ln; }
+/* a log in blocks of lines the browser skips while out of view (style, layout, paint): long logs open, scroll and
+   toggle their line numbers and timestamps fast; each block counts its lines on from those before it */
+pre.log .lc { display: block; content-visibility: auto; contain-intrinsic-block-size: auto calc(var(--n) * 1.45em); width: max-content; min-width: 100%; }
+pre.log .lci { display: block; }  /* (its counter-reset: inside the block, which counts in a counter of its own) */
 pre.log .ll { counter-increment: ln; }
 pre.log.lnum .ll::before { content: counter(ln); display: inline-block; min-width: var(--lnw, 3ch); text-align: right; margin-right: 1.5ch; color: var(--muted); opacity: .75; user-select: none; }  /* (drawn too: not copied) */
 .logbox { background: var(--code); border-radius: 6px; }
@@ -683,7 +687,32 @@ let autoScroll = false, logOpt = {ts: true, ln: false};
 try { autoScroll = localStorage.getItem('shipyard.autoscroll') === '1'; } catch { }
 try { logOpt = {...logOpt, ...JSON.parse(localStorage.getItem('shipyard.logopts') || '{}')}; } catch { }
 const logPreCls = () => `log${logOpt.ts ? '' : ' nots'}${logOpt.ln ? ' lnum' : ''}`;
-const lnWidth = pre => { if (pre) pre.style.setProperty('--lnw', String(pre.childElementCount).length + 'ch'); };
+// the log in blocks of LOGCHUNK lines (html: lines of fmtLog, each ending with a newline), numbered on from `from`
+const LOGCHUNK = 250;
+const chunk = (lines, from) => `<span class="lc" data-from="${from}" data-n="${lines.length}" style="--n:${lines.length}"><span class="lci" style="counter-reset:ln ${from}">${lines.join('\n')}</span></span>`;
+function logChunks(html, from = 0) {
+  const lines = html.split('\n'); if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  let out = '';
+  for (let i = 0; i < lines.length; i += LOGCHUNK) out += chunk(lines.slice(i, i + LOGCHUNK), from + i);
+  return out;
+}
+function logAppend(pre, html) {  // (new lines: the last block filled up, then new ones)
+  const lines = html.split('\n'); if (lines[lines.length - 1] === '') lines.pop();
+  if (!lines.length) return;
+  const last = pre.lastElementChild && pre.lastElementChild.classList.contains('lc') ? pre.lastElementChild : null;
+  let from = last ? +last.dataset.from + +last.dataset.n : 0, i = 0;
+  if (last && +last.dataset.n < LOGCHUNK) {
+    i = LOGCHUNK - +last.dataset.n;
+    const n = +last.dataset.n + Math.min(i, lines.length);
+    last.firstElementChild.insertAdjacentHTML('beforeend', '\n' + lines.slice(0, i).join('\n'));
+    last.dataset.n = n; last.style.setProperty('--n', n); from = +last.dataset.from + n;
+  }
+  if (i < lines.length) pre.insertAdjacentHTML('beforeend', logChunks(lines.slice(i).join('\n'), from));
+}
+const lnWidth = pre => {
+  const last = pre && pre.lastElementChild;
+  if (last && last.classList.contains('lc')) pre.style.setProperty('--lnw', String(+last.dataset.from + +last.dataset.n).length + 'ch');
+};
 const logOptsHtml = () => `<div class="logopts">
   <label title="the number of each line (of this part of the log); not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label>
   <label title="when each line was written; not copied with the text"><input type="checkbox" data-logopt="ts" ${logOpt.ts ? 'checked' : ''}>timestamps</label>
@@ -1328,7 +1357,7 @@ function renderDetail() {
     const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
       ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
     body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${failed}${verSel}${oldNote}
-      <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre">${text || (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
+      <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre">${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
       : '<p class="meta">Never built.</p>';
   }
   else if (['env', 'configure', 'build', 'install', 'test'].includes(tab)) {
@@ -1688,7 +1717,7 @@ async function pollLog() {
       else {
         const pre = $('#logpre');
         if (pre && added[paneNow()]) {  // (only new text moves it: a finished log stays where it is scrolled to)
-          pre.insertAdjacentHTML('beforeend', added[paneNow()]);
+          logAppend(pre, added[paneNow()]);
           lnWidth(pre);
           if (autoScroll) pre.scrollTop = pre.scrollHeight;
         }
