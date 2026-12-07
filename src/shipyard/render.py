@@ -286,8 +286,22 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
       ph[n] = {"value": values.get(n, ""), "source": f"var {n} of {info[i]['name']} ({table})", "layer": i}
     else:
       ph[n] = {"value": values.get(n, ""), "source": BUILTIN.get(n) or ("of a code it needs" if "." in n else "shipyard"), "layer": None}
+  # every placeholder the build has (the codes form lists them): its value, where it is from, and what kind it is
+  flag_names = set(FLAG_PLACEHOLDERS.values())
+  available = {}
+  for n in values:
+    if n in raw_src:
+      i = raw_src[n]
+      table = (f"machines.{m}.envs.{toml_name(e)}.vars" if n in evars else f"machines.{m}.vars") if i == 0 else f"{info[i]['table']}.vars"
+      available[n] = {"value": str(values[n]), "source": f"var {n} of {info[i]['name']} ({table})", "layer": i, "group": "var", "table": table}
+    elif "." in n:
+      d, k = n.split(".", 1)
+      available[n] = {"value": str(values[n]), "source": f"the {k} of the build of {d} this one is built against (needs)", "layer": None, "group": "needs"}
+    else:
+      available[n] = {"value": str(values[n]), "source": BUILTIN.get(n) or "shipyard", "layer": None,
+                      "group": "flags" if n in flag_names else "build"}
   return {"build_system": build_system, "layers": layers, "inactive": inactive, "values": vals, "commands": commands,
-          "placeholders": ph}
+          "placeholders": ph, "available": available}
 
 
 def build_paths(root: str, target: str, code: str, variant: str) -> dict:

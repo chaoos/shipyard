@@ -608,6 +608,10 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .phc.part { padding-left: 18px; font-size: 12px; opacity: .85; }
 .phc { display: flex; gap: 8px; justify-content: space-between; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
 .phc:hover { background: var(--code); }
+.phc .phfrom + code { margin-right: auto; }
+/* the codes form with Commands open beside it: its placeholders under the form (the form keeps its width) */
+.editor.withcmd .sgrid { grid-template-columns: minmax(0, 1fr); }
+.editor.withcmd .sph { position: static; max-height: none; }
 .phc span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
 .ptable { margin-top: 6px; width: auto; }
 @media (max-width: 700px) { .srow.axes, .srow.extract, .srow.outfile { grid-template-columns: minmax(0, 1fr); } }
@@ -2444,25 +2448,26 @@ function cmdPanelRender() {
   b.scrollTop = keep;
 }
 async function cmdRefresh() {
-  if (!cmdOpen || !cfgSel || cfgSel.kind !== 'codes' || !$('#cmdpanel')) return;
+  if (!cfgSel || cfgSel.kind !== 'codes' || !($('#cmdpanel') || $('#cfg-ph'))) return;  // (Commands, or the placeholders' values)
   const seq = ++cmdSeq, st = $('#cmd-state');
   let body;
   try {
     body = cfgTab === 'toml' ? {raw: $('#cfg-raw').value} : (f => ({form: f, new_name: f.name}))(gatherForm());
-  } catch (e) { cmdData = {...(cmdData || {}), explain: null, error: e.message}; return cmdPanelRender(); }
+  } catch (e) { cmdData = {...(cmdData || {}), explain: null, error: e.message}; cfgPhRender(); return cmdPanelRender(); }
   if (st) st.textContent = 'updating…';
   try {
     const r = await api('/api/config/explain', {...body, name: cfgSel.name || '', machine: cmdWant.machine, variant: cmdWant.variant});
     if (seq !== cmdSeq) return;
     cmdData = r;
-    cmdPanelRender();
-  } catch (e) { if (seq === cmdSeq) { cmdData = {...(cmdData || {}), explain: null, error: e.message}; cmdPanelRender(); } }
+    cmdPanelRender(); cfgPhRender();
+  } catch (e) { if (seq === cmdSeq) { cmdData = {...(cmdData || {}), explain: null, error: e.message}; cmdPanelRender(); cfgPhRender(); } }
   const st2 = $('#cmd-state'); if (st2 && seq === cmdSeq) st2.textContent = '';
 }
 const cmdLater = () => { clearTimeout(cmdTimer); cmdTimer = setTimeout(cmdRefresh, 500); };
 for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
-  if (ev.target.id === 'cmd-target') { [cmdWant.machine, cmdWant.variant] = JSON.parse(ev.target.value); return cmdRefresh(); }
-  if (cmdOpen && ev.target.closest('#cfg-editor') && !ev.target.closest('#cmdpanel')) cmdLater();
+  if (ev.target.id === 'cmd-target' || ev.target.id === 'cph-target') { [cmdWant.machine, cmdWant.variant] = JSON.parse(ev.target.value); return cmdRefresh(); }
+  if ((cmdOpen || $('#cfg-ph')) && ev.target.closest('#cfg-editor') && !ev.target.closest('#cmdpanel, #cfg-ph')) cmdLater();
+  if (ev.target.closest('#cfg-editor [data-cpanel]')) cfgFlowsRender();
 });
 document.addEventListener('click', ev => {
   const t = ev.target;
@@ -3093,7 +3098,7 @@ function cfgStepsHtml(kind, isNew, parts) {
   const nav = (i, label) => `<button data-cstep="${S[i][0]}">${label}</button>`;
   const save = `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`;
   return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
-    + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || '', (typeof extra === 'function' ? extra() : extra) || '')}
+    + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, (kind === 'codes' ? `<div data-cflow="${k}"></div>` : '') + (k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || ''), (typeof extra === 'function' ? extra() : extra) || '')}
       <div class="row" style="margin-top:14px">${i ? nav(i - 1, '← ' + S[i - 1][1]) : ''}<span style="margin-left:auto"></span>${i + 1 < S.length ? nav(i + 1, S[i + 1][1] + ' →') : save}</div></div>`).join('');
 }
 function cfgGoStep(k, quiet) {
@@ -3205,8 +3210,81 @@ async function cfgSummary() {
   catch (e) { render({fail: e.message}); }
 }
 const FLAGS_HINT = 'KIND = flags, one line per kind (c, cxx, fortran, cuda, hip, ld), for every code built here before its own (a layer of a code drops them with reset): generated build systems put them into <code>-DCMAKE_CXX_FLAGS</code>, make\'s and configure\'s <code>CXXFLAGS=…</code>, meson\'s <code>-Dcpp_args</code>; commands written by hand use <code>{cflags}</code> <code>{cxxflags}</code> <code>{fflags}</code> <code>{cudaflags}</code> <code>{hipflags}</code> <code>{ldflags}</code>. Better than exporting CXXFLAGS in env (which a build system ignores once it is given flags)';
-const PH_HELP_CODE = `<p class="help">Placeholders: <code>{src}</code> <code>{build}</code> <code>{prefix}</code> <code>{jobs}</code> <code>{root}</code> <code>{machine}</code> <code>{env}</code> (its environment, if the machine has them) <code>{code}</code> <code>{variant}</code>,
-      every var (of the machine and the code), and <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of the codes it needs. <code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set, e.g. <code>{kokkos_arch|-DKokkos_ARCH_*=ON}</code>). <code>\${VAR}</code> stays a shell variable.</p>`;
+// The codes form's placeholders, beside it (as a study's): every one a build of it has, with its value in the build
+// Commands shows (/api/config/explain of the form as it is, not saved) and the step that defines it (⚙ the machine,
+// · shipyard); click: written where the cursor was. On top of each step: what it defines, and what it can use.
+let cfgLastField = null;
+const CPH_SPECIAL = ['study_cmake_args', 'study_make_args', 'build_target', 'test_target'];
+const CPH_STATIC = ['machine', 'env', 'code', 'variant', 'src', 'build', 'prefix', 'root', 'jobs', 'build_type', 'cmake_build_type',
+  'cflags', 'cxxflags', 'fflags', 'cudaflags', 'hipflags', 'ldflags', ...CPH_SPECIAL];
+const CPH_GROUPS = [['build', 'The build'], ['type', 'Build type'], ['var', 'Vars'], ['flags', 'Compiler flags (of the machine)'], ['needs', 'Codes it needs'],
+  ['special', 'Filled in for a study, or a Build of some targets']];
+const CPH_HELP = {machine: 'the machine', env: 'its environment (if the machine has them)', code: 'the code', variant: 'the variant (Variants: the other builds)',
+  src: "shipyard's checkout of the code for this build", build: 'the build directory', prefix: 'the install directory', root: "the machine's root directory",
+  jobs: 'parallel compile jobs (the machine or environment; default $(nproc))', build_type: 'the build type (Build)', cmake_build_type: '-DCMAKE_BUILD_TYPE=… of the build type, or nothing',
+  study_cmake_args: "a study's CMake flags (its build)", study_make_args: "a study's make variables (its build)", build_target: 'the targets of a Build of some targets', test_target: 'the test of a test run of some tests'};
+function cphFromOf(n, x) {
+  if (x.group === 'var') return x.layer === 0 ? 'machine' : /\.by\./.test(x.table) ? 'by' : /\.on\./.test(x.table) ? 'on' : /\.variants\./.test(x.table) ? 'variants' : 'env';
+  if (x.group === 'needs') return 'env';
+  if (x.group === 'flags') return 'machine';
+  return {code: 'code', variant: 'variants', machine: 'where', env: 'where', root: 'machine', jobs: 'machine', build_type: 'build', cmake_build_type: 'build'}[n] || 'shipyard';
+}
+function cphItems() {
+  const av = cmdData && cmdData.explain && cmdData.explain.available;
+  if (av) return Object.entries(av).map(([n, x]) => ({name: n, ...x, from: cphFromOf(n, x)}));
+  return CPH_STATIC.map(n => { const g = /flags$/.test(n) ? 'flags' : 'build'; return {name: n, group: g, from: cphFromOf(n, {group: g}), source: CPH_HELP[n] || ''}; });
+}
+const cphGroupOf = x => CPH_SPECIAL.includes(x.name) ? 'special' : ['build_type', 'cmake_build_type'].includes(x.name) ? 'type' : x.group;
+function cphFrom(k) {
+  if (k === 'machine') return '<span class="phfrom" title="from the machine (and its environment): Configuration → Machines">⚙</span>';
+  if (k === 'shipyard') return '<span class="phfrom" title="made by shipyard">·</span>';
+  const S = CFG_STEPS(!(cfgSel && cfgSel.name)).codes, i = S.findIndex(x => x[0] === k);
+  return `<a class="phfrom" data-cstep="${k}" title="defined in the step ${esc(i >= 0 ? S[i][1] : k)}">${i + 1}</a>`;
+}
+function cfgPhHtml() {
+  const d = cmdData, items = cphItems(), tg = (d && d.targets) || [], has = !!(d && d.explain);
+  const pick = tg.length ? `Values: of <select id="cph-target" style="max-width:100%">${tg.map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(m)}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>` : '';
+  const state = d && d.error && !(cfgSel && cfgSel.name) && !tg.length ? 'Values: once it has a name, a path and somewhere to be built.'
+    : d && d.error ? `<div class="cellerr">No values: ${esc(d.error)}</div>` : !d ? '<span class="pulse">working out the values…</span>' : !has && !tg.length ? 'Values: once it is built somewhere (Where).' : '';
+  const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by its value in env, the commands, the wrapper and vars. Click one to write it where the cursor is; the number is the step that defines it (⚙ the machine, · shipyard).
+    <ul><li><code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set)</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>${pick}${state}</div>`;
+  return head + CPH_GROUPS.map(([g, title]) => {
+    const xs = items.filter(x => cphGroupOf(x) === g);
+    return xs.length ? `<div class="phg"><b>${title}</b>${xs.map(x => `<div class="phc" data-ph="${esc(x.name)}" title="${esc((x.source || CPH_HELP[x.name] || '') + (x.value !== undefined ? '\n' + (x.value || '(empty)') : ''))}">${cphFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : x.value === '' ? '<i class="meta">empty</i>' : esc(x.value)}</span></div>`).join('')}</div>` : '';
+  }).join('');
+}
+function cfgPhRender() { const e = $('#cfg-ph'); if (e) e.innerHTML = cfgPhHtml(); cfgFlowsRender(); }
+// what a step defines and what it can use (its vars and needs as typed)
+const varNamesOf = text => (text || '').split('\n').map(l => (l.match(/^\s*([A-Za-z_][\w-]*)\s*=/) || [])[1]).filter(Boolean);
+function cfgFlowHtml(k) {
+  const P = s => `#cfg-editor [data-cpanel="${k}"] ${s}`;
+  const vars = [...new Set([...document.querySelectorAll(P('[data-f="vars"]'))].flatMap(e => varNamesOf(e.value)))];
+  const needs = [...new Set([...document.querySelectorAll(P('[data-f="needs"]'))].flatMap(e => e.value.split(/[,\s]+/).map(x => x.split(':')[0]).filter(Boolean)))];
+  const chips = ns => ns.map(n => phChip(n)).join(' '), m = t => `<span class="meta">${t}</span>`;
+  const row = (label, html) => `<b>${label}</b><span>${html}</span>`, all = m('every placeholder on the right');
+  const own = (more = '') => [chips(vars), chips(needs.flatMap(n => [n + '.prefix', n + '.src', n + '.build'])), more].filter(Boolean).join(' ');
+  const flows = {
+    code: [row('defines', chips(['code', 'src']) + ' ' + m('(shipyard checks the code out there for each build)')), row('can use', m('no placeholders'))],
+    where: [row('defines', chips(['machine', 'env']) + ' ' + m('and, from the machines checked: {root} {jobs}, their vars and compiler flags')), row('can use', m('no placeholders: it decides which builds there are'))],
+    env: [row('defines', own() || m('a var per line <code>name = value</code> of vars; <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of each code it needs')), row('can use', all + ' ' + m('(a var also the other vars)'))],
+    build: [row('defines', chips(['build_type', 'cmake_build_type'])), row('can use', all + ' ' + m('(a command for some targets or tests also <code>{build_target}</code>, <code>{test_target}</code>)'))],
+    by: [row('defines', own() ? own() + ' ' + m('(for those machines: over those of the code)') : m('the vars of its blocks, for those machines')), row('can use', all)],
+    on: [row('defines', own() ? own() + ' ' + m('(on that machine: over those of the code)') : m('the vars of its blocks, on that machine')), row('can use', all)],
+    variants: [row('defines', chips(['variant']) + ' ' + (own() ? own() + ' ' + m('(in that variant)') : m('and the vars of each variant'))), row('can use', all)],
+    run: [row('defines', m('no placeholders')), row('can use', m("a study run's: its values and those of its build (<code>{prefix}</code> …); the launcher also <code>{nodes}</code> <code>{ntasks}</code> of the job script's #SBATCH lines"))]};
+  const r = flows[k] || [];
+  return r.length ? `<div class="phflow">${r.join('')}</div>` : '';
+}
+function cfgFlowsRender() { document.querySelectorAll('#cfg-editor [data-cflow]').forEach(e => { e.innerHTML = cfgFlowHtml(e.dataset.cflow); }); }
+document.addEventListener('focusin', ev => {
+  const t = ev.target;
+  if (t.closest('#cfg-editor') && !t.closest('#cfg-ph, #cmdpanel') && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'))) cfgLastField = t;
+});
+document.addEventListener('mousedown', ev => { if (ev.target.closest('#cfg-editor [data-ph]') && !ev.target.closest('[data-cstep]')) ev.preventDefault(); });  // (the field keeps its cursor)
+document.addEventListener('click', ev => {
+  const p = ev.target.closest('#cfg-editor [data-ph]');
+  if (p && !ev.target.closest('[data-cstep]')) insertPlaceholder(p.dataset.ph, cfgLastField);
+});
 function renderCfgEditor() {
   const ed = $('#cfg-editor');
   if (!cfgData || !cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; cfgShown = null; return; }
@@ -3252,8 +3330,8 @@ function renderCfgEditor() {
       where: `<div class="fields">
       ${fld('machines', 'machines', '', {html: machineChecks('machines', f.machines), hint: 'where it is built (a machine: in each of its environments; M%E: in that one only); none checked: everywhere'})}
       ${envChecks(f.envs, false)}</div>`,
-      env: `<div class="fields">${lf.env}</div>${PH_HELP_CODE}`,
-      build: `<div class="fields">${lf.build}</div>${PH_HELP_CODE}`,
+      env: `<div class="fields">${lf.env}</div>`,
+      build: `<div class="fields">${lf.build}</div>`,
       by: `<div id="cfg-by">${Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => byBlock(v, val, l))).join('')}</div>`,
       on: `<div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>`,
       variants: `<div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>`,
@@ -3272,14 +3350,15 @@ function renderCfgEditor() {
     ${file}
     <div class="tabs"><a class="${cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a></div>
     ${cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
-    ${body}
+    ${kind === 'codes' && cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
     <div id="cfg-out"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
   ed.querySelectorAll('.fields').forEach(syncSource);
   bsMode();
   if (kind === 'codes' && name) bsOffer(name);
   validateCfg(); cfgStepMarks();
   if (cfgStep === 'summary') cfgSummary();
-  if (withCmd) { cmdData = null; cmdRefresh(); }
+  if (kind === 'codes' && cfgTab === 'form') cfgFlowsRender();
+  if (withCmd || (kind === 'codes' && cfgTab === 'form')) { cmdData = null; cfgPhRender(); cmdRefresh(); }
 }
 
 // A build type that no command uses: the configure fields get a red border and say so (as you type).
@@ -5786,10 +5865,10 @@ function insertIntoScript(text) {  // (at the cursor of the job script, else at 
   el.focus(); el.selectionStart = el.selectionEnd = s + text.length;
   el.dispatchEvent(new Event('input', {bubbles: true}));
 }
-function insertPlaceholder(name) {
-  const el = runLastField, text = `{${name}}`;
+function insertPlaceholder(name, el = runLastField) {
+  const text = `{${name}}`;
   if (!el || !document.body.contains(el)) {
-    try { navigator.clipboard.writeText(text); toast(`${text} copied: paste it into the job script or a file`); } catch { toast(text); }
+    try { navigator.clipboard.writeText(text); toast(`${text} copied: paste it where it goes`); } catch { toast(text); }
     return;
   }
   const s = el.selectionStart ?? el.value.length, e = el.selectionEnd ?? s;

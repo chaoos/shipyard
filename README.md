@@ -179,6 +179,9 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   value comes from, highlighted), and *Commands* in a code's form: the same for any of its builds,
   with the form as it is (not saved yet), updated as you type; a layer's table there jumps to its
   block, and *Write by hand…* copies a generated command into `on M%E` of that build to change it.
+  Beside the code's form, as beside a study's, every placeholder its builds have, with its value in one
+  of them (chosen there) and the step that defines it (⚙ the machine, · shipyard); a click writes it
+  where the cursor is. On top of each step: the placeholders it defines, and those it can use.
   It also shows what the project declares (options, install rules, tests, presets) and CMake's
   cache: `CMakeCache.txt` in the build directory, read after every configure (also of codes whose
   commands are written by hand, and with *Read again*): each option asked for, as asked or not
