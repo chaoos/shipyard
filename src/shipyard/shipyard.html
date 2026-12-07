@@ -6115,8 +6115,26 @@ async function refresh() {
   else if (sel && tab === 'log') pollLog();
   lastVersion = state.version;
 }
-refresh();
-setInterval(() => { if (!document.hidden) refresh(); }, 2500);
+// Updates: the server says when something changed (server-sent events, /api/events), and the page then fetches
+// it; a refresh asked for while one is under way runs once after it. Polled as well, slowly (clocks, a clone's
+// files) or, while the events do not come through, every 2.5 s. A hidden page neither listens nor polls.
+let refreshing = null, refreshAgain = false, events = null, eventsOk = false, lastRefresh = 0;
+function refreshSoon() {
+  if (refreshing) { refreshAgain = true; return; }
+  lastRefresh = Date.now();
+  refreshing = refresh().finally(() => { refreshing = null; if (refreshAgain) { refreshAgain = false; refreshSoon(); } });
+}
+function listen() {
+  if (events || document.hidden || typeof EventSource === 'undefined') return;
+  events = new EventSource('/api/events');
+  events.onmessage = () => { eventsOk = true; refreshSoon(); };
+  events.onerror = () => { eventsOk = false; };  // (it connects again by itself; polled meanwhile)
+}
+function unlisten() { if (events) { events.close(); events = null; eventsOk = false; } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) unlisten(); else { listen(); refreshSoon(); } });
+refreshSoon();
+listen();
+setInterval(() => { if (!document.hidden && Date.now() - lastRefresh >= (eventsOk ? 10000 : 2400)) refreshSoon(); }, 2500);
 </script>
 </body>
 </html>

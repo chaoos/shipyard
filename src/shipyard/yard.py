@@ -41,6 +41,7 @@ class Yard(Editing, Render, Remotes, Status, Jobs, Runs):
     self.live_counts: dict[int, list] = {}  # running build -> [warning lines, error lines] so far
     self.poll_errors: dict[str, str] = {}
     self.version = 0  # changes whenever something the page shows changed
+    self.version_cv = threading.Condition()  # (waited on by the page's event streams)
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
     self.commit_note = None  # what went wrong committing the last change of the configuration
     self._config, self.config_error = None, None
@@ -73,7 +74,15 @@ class Yard(Editing, Render, Remotes, Status, Jobs, Runs):
     return rows[0]
 
   def changed(self):
-    self.version += 1
+    with self.version_cv:
+      self.version += 1
+      self.version_cv.notify_all()
+
+  def wait_change(self, version, timeout: float) -> int:
+    """The version once it is not version any more, or after timeout (then maybe still version)."""
+    with self.version_cv:
+      self.version_cv.wait_for(lambda: self.version != version, timeout)
+      return self.version
 
   def setting(self, key, default=None):
     rows = self.q("SELECT value FROM settings WHERE key=?", (key,))

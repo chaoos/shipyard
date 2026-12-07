@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import json
+import time
 
 from .buildsys import make_declared_targets
 from .clones import clone_refs
@@ -36,6 +37,27 @@ class Handler(BaseHandler):
     out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=y.progress_of(b))
                      for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (int(arg.get("limit", 50)),))]
     self.send_json(out)
+
+  def get_events(self, arg):
+    """Server-sent events: the version whenever it changes (the page then fetches what it shows), at most about
+    four times a second; a comment every 15 seconds without one keeps the connection (and a proxy) open. The
+    first one comes at once: what changed while the page was not connected."""
+    y, version = self.hub, None
+    self.send_response(200)
+    self.send_header("Content-Type", "text/event-stream")
+    self.send_header("Cache-Control", "no-store")
+    self.send_header("X-Accel-Buffering", "no")  # (nginx: do not hold it back)
+    self.end_headers()
+    self.close_connection = True
+    while True:
+      v = y.wait_change(version, 15)
+      if v == version:
+        self.wfile.write(b": still here\n\n")
+      else:
+        time.sleep(0.25)  # (a burst of changes: one event)
+        version = y.version
+        self.wfile.write(f"data: {version}\n\n".encode())
+      self.wfile.flush()
 
   def get_build(self, arg, bid):
     b = self.hub.one("SELECT * FROM builds WHERE id=?", (int(bid),))
@@ -298,6 +320,7 @@ class Handler(BaseHandler):
 Handler.ROUTES = [
   ("GET", r"/", Handler.page),
   ("GET", r"/api/state", Handler.get_state),
+  ("GET", r"/api/events", Handler.get_events),
   ("GET", r"/api/build/(\d+)", Handler.get_build),
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),
   ("GET", r"/api/build/(\d+)/diagnostics", Handler.get_diagnostics),

@@ -290,6 +290,8 @@ clicked it has a yellow border (done or failed) until you click it (kept in the 
 The tabs *Builds* and *Runs* show what is running (▶) and queued (◷), and how many finished since you
 last looked (✓ done, ✕ failed): for builds, the cells with a yellow border; for runs, the studies marked in
 the list of studies until you open them.
+The page updates when something changes: the server tells it (server-sent events, `/api/events`; a proxy in
+between must pass them through unbuffered) and it fetches the new state. Without them it asks every 2.5 s.
 
 - **Filtering:** the CLI's spelling (`quda`, `@daint`, `@*%gnu`, `*`, `?`) and state chips (stale,
   failed, running, never built, remote ahead); click a name to filter to it. Below them a chip per
