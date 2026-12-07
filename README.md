@@ -94,12 +94,17 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `cmake --build {build} -j {jobs}` (and `--target {build_target}`), `cmake --install {build}`,
   `ctest --test-dir {build} -j {jobs} --output-on-failure` (and `-R {test_target}`), the lists of
   targets and tests. A command written by hand in any layer (`configure = "…"`) replaces the
-  generated one. The `[cmake]` tables are edited in the TOML for now (the page keeps them).
+  generated one. On the page: the code's *build system*, and *CMake* in each layer of its form
+  (options as `NAME = value` lines, flags separated by spaces, *reset* per list).
 - **Why a command looks as it does:** `shipyard explain quda@daint [-c configure]` lists the build's
   layers in order (a later one wins: which table, which file, what each decided), the layers that
   do not apply and why (another var value, machine or variant), how each value came about (set,
   changed, appended, reset, unset, layer by layer), and each command: generated or written where,
   each part with the key and layer it comes from, and every placeholder's value and source.
+  On the page: a build's *Commands* tab (the next build's commands, each part in the colour of its
+  layer, its history on hover), and *Commands* in a code's form: the same for any of its builds,
+  with the form as it is (not saved yet), updated as you type; a layer's table there jumps to its
+  block, and *Write by hand…* copies a generated command into `on M%E` of that build to change it.
 - **Parameter builds:** a code's *Build parameters* declare compile-time parameters with their
   defaults (`L = [8, 8, 8, 8]`, `NPROC = [1, 1, 1, 1]`, `GDR = 0`), usable as placeholders `{L}`
   (elements separated by spaces) and `{L0}`, `{L1}`, …; its *Generated files* (e.g. `include/global.h`

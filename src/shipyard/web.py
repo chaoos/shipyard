@@ -51,9 +51,9 @@ class Handler(BaseHandler):
     key = (arg["code"], arg["machine"], arg.get("variant", "default"))
     builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
     try:
-      r = self.hub.render(*key)
+      r = self.hub.render(*key, explain=True)
       preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "install_sh", "test_sh", "test_wrapper",
-                                          "wrapper", "needs", "recipe", "requires_env", "build_target", "test_target")}, None
+                                          "wrapper", "needs", "recipe", "requires_env", "build_target", "test_target", "explain")}, None
       code = self.hub.config().codes[key[0]]
       try:
         found = project_targets(code["path"], r["commands"])
@@ -119,6 +119,12 @@ class Handler(BaseHandler):
     r = self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"),
                              renames=(arg.get("form") or {}).get("renames"))
     self.send_json(dict(r, note=self.hub.commit_note))
+
+  def post_config_explain(self, arg):
+    """How the commands of a build of a code would come about with the form (or TOML) as it is, not saved."""
+    name = arg.get("name") or None
+    self.send_json(self.hub.save_entity("codes", name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("new_name"),
+                                        create=not name, explain={"machine": arg.get("machine"), "variant": arg.get("variant")}))
 
   def post_config_delete(self, arg, kind, name):
     r = self.hub.delete_entity(kind, name)
@@ -320,6 +326,7 @@ Handler.ROUTES = [
   ("GET", r"/api/instances", Handler.get_instances),
   ("GET", r"/api/config", Handler.get_config),
   ("POST", r"/api/config/commit", Handler.post_config_commit),
+  ("POST", r"/api/config/explain", Handler.post_config_explain),
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)/delete", Handler.post_config_delete),

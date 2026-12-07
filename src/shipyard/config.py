@@ -387,37 +387,44 @@ class Config:
     mfile, cfile = str(self.origin[("machines", m)]), str(self.origin[("codes", code)])
     mvars, evars = self.machines[m].get("vars", {}), (self.machines[m].get("envs") or {}).get(e, {}).get("vars", {}) if e else {}
     out = [{"name": f"machine {m}" + (f", environment {e}" if e else ""), "table": f"machines.{m}" + (f".envs.{toml_name(e)}" if e else ""),
-            "file": mfile, "why": "where it is built: its vars, wrapper, jobs and environment", "empty": False},
-           {"name": f"code {code}", "table": f"codes.{code}", "file": cfile, "why": "the code built", "empty": False}]
+            "file": mfile, "why": "where it is built: its vars, wrapper, jobs and environment", "empty": False,
+            "ref": ["machine", m, e]},
+           {"name": f"code {code}", "table": f"codes.{code}", "file": cfile, "why": "the code built", "empty": False,
+            "ref": ["code"]}]
     inactive = []
     chosen = {var: key for var, _, key, _ in self.by_layers(code, machine)}
     for var, val, key, _ in self.by_layers(code, machine):
       src = (f"environment {e} has vars.{var} = {text_of(evars[var])}" if var in evars
              else f"machine {m} has vars.{var} = {text_of(mvars[var])}" if var in mvars else f"machine {m} has no var {var}")
       out.append({"name": f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
-                  "why": src + (f" (no table of its own: {BY_DEFAULT})" if key == BY_DEFAULT and val is not None else ""), "empty": False})
+                  "why": src + (f" (no table of its own: {BY_DEFAULT})" if key == BY_DEFAULT and val is not None else ""), "empty": False,
+                  "ref": ["by", var, key]})
     for var, tables in c.get("by", {}).items():
       for key in tables:
         if key != chosen.get(var):
           inactive.append({"name": f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
-                           "why": f"not this one: {var} is {text_of(t.get('vars', {}).get(var, '(not set)'))} on {machine}"})
+                           "why": f"not this one: {var} is {text_of(t.get('vars', {}).get(var, '(not set)'))} on {machine}",
+                           "ref": ["by", var, key]})
     on = c.get("on", {})
     out.append({"name": f"on {m}", "table": f"codes.{code}.on.{toml_name(m)}", "file": cfile, "why": "this build's machine",
-                "empty": m not in on})
+                "empty": m not in on, "ref": ["on", m]})
     if machine != m:
       out.append({"name": f"on {machine}", "table": f"codes.{code}.on.{toml_name(machine)}", "file": cfile,
-                  "why": "this build's environment", "empty": machine not in on})
+                  "why": "this build's environment", "empty": machine not in on, "ref": ["on", machine]})
     else:
-      out.append({"name": "(no environment)", "table": "", "file": "", "why": "", "empty": True})
+      out.append({"name": "(no environment)", "table": "", "file": "", "why": "", "empty": True, "ref": None})
     for k in on:
       if k not in (m, machine):
-        inactive.append({"name": f"on {k}", "table": f"codes.{code}.on.{toml_name(k)}", "file": cfile, "why": f"another machine than {machine}"})
+        inactive.append({"name": f"on {k}", "table": f"codes.{code}.on.{toml_name(k)}", "file": cfile, "why": f"another machine than {machine}",
+                         "ref": ["on", k]})
     vs = c.get("variants", {})
     out.append({"name": f"variant {base}", "table": f"codes.{code}.variants.{toml_name(base)}" if base != "default" else "", "file": cfile,
-                "why": "this build's variant", "empty": base == "default" or base not in vs})
+                "why": "this build's variant", "empty": base == "default" or base not in vs,
+                "ref": ["variants", base] if base != "default" else None})
     for v in vs:
       if v != base:
-        inactive.append({"name": f"variant {v}", "table": f"codes.{code}.variants.{toml_name(v)}", "file": cfile, "why": f"another variant than {base}"})
+        inactive.append({"name": f"variant {v}", "table": f"codes.{code}.variants.{toml_name(v)}", "file": cfile, "why": f"another variant than {base}",
+                         "ref": ["variants", v]})
     return out, inactive
 
   def layer_names(self, code, machine, variant) -> list[str]:

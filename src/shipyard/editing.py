@@ -111,7 +111,8 @@ class Editing:
                        "inline table?): move it into a file of its own by hand")
     return f, rest
 
-  def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False, data=None, renames=None) -> dict:
+  def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False, data=None, renames=None,
+                  explain=None) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<name>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written. Renaming it (or
@@ -176,6 +177,8 @@ class Editing:
       if target.exists() and target not in overrides and not (not create and target == cfg.origin[(kind, name)]):
         raise ValueError(f"{target} exists already (and is not this {kind[:-1]}'s)")
       overrides[target] = text
+      if explain is not None:  # (nothing written: how the commands of a build would come about with these settings)
+        return self.explain_draft(cfg, overrides, new, explain)
       after = Config(cfg.path, overrides)
       overrides.update(templates)
       self.check_renders(cfg, after)  # (raises if the configuration would not be valid)
@@ -412,6 +415,28 @@ true""", timeout=60).decode("utf-8", "replace")
     log.info(f"pruned on {name}: " + ", ".join(i["dir"] if i.get("kind") == "snapshot" else f"{i['code']}" + (f":{i['variant']}" if i["dir"] else "")
                                                + (f" ({i['env']})" if i["env"] else "") for i in items))
     return items
+
+  def explain_draft(self, cfg: Config, overrides: dict, code: str, want: dict) -> dict:
+    """{targets [[machine, variant]], machine, variant, explain | error} of a code as a form would save it (want:
+    {machine, variant}; another build of the code if it has no such one). Under self.lock."""
+    try:
+      after = Config(cfg.path, overrides)
+    except ValueError as e:
+      return {"targets": [], "error": str(e)}
+    targets = [[m, v] for v in after.variants(code) for m in after.machines_of(code, v)]
+    if not targets:
+      return {"targets": [], "error": f"{code} is built nowhere (no machine, or none of its machines has an environment)"}
+    m, v = want.get("machine"), want.get("variant") or "default"
+    if [m, v] not in targets:
+      m, v = next(([a, b] for a, b in targets if a == m), None) or next(([a, b] for a, b in targets if b == v), None) or targets[0]
+    keep = self._config
+    self._config = after  # (render reads the configuration from here)
+    try:
+      return {"targets": targets, "machine": m, "variant": v, "explain": self.render(code, m, v, explain=True)["explain"]}
+    except ValueError as e:
+      return {"targets": targets, "machine": m, "variant": v, "error": str(e)}
+    finally:
+      self._config = keep
 
   def render_errors(self, cfg: Config) -> dict:
     """{(code, machine, variant): error} of the builds of a configuration that do not resolve."""
