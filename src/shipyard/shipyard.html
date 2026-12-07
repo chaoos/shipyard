@@ -414,6 +414,9 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .mbar .chip:hover { text-decoration: none; color: var(--fg); }
 .mbar .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .mbar .chip.zero:not(.on) { opacity: .5; }
+.mbar.mfilt { flex-direction: column; align-items: stretch; gap: 5px; }
+.mbar .mflabel { font-size: 11.5px; color: var(--muted); min-width: 82px; display: inline-flex; align-items: center; }
+.mbar .chip .nic { width: 11px; height: 11px; margin-right: 3px; color: inherit; }
 .mbar .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
 .mbar .seg a { padding: 2px 10px; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line); cursor: pointer; }
 .mbar .seg a:last-child { border-right: 0; }
@@ -585,6 +588,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
     <span style="margin-left:auto" class="row"><span class="meta" id="rchecked"></span><button id="check-remotes" title="Look whether the remotes of the codes' clones have new commits (git ls-remote: nothing in the clones changes; github and gitlab: gh or glab if git cannot log in)">⟳ Check remotes</button><button id="build-stale" title="Update every stale build (with the codes they need first)">Update all stale</button></span></h2>
   <div class="mbar"><input type="text" id="mq" spellcheck="false" placeholder="filter: quda  @daint  @*%gnu  quda:debug@mi300" title="code@machine%env:variant, each part may be left out; * and ?; several: separated by spaces or commas">
     <span id="mchips" class="chips"></span><span id="mopts" class="row" style="margin-left:auto"></span></div>
+  <div class="mbar mfilt" id="mfilt"></div>
   <div class="wrap"><table id="matrix"></table></div>
   <div id="detail"></div>
   <h2>Recent builds</h2>
@@ -866,8 +870,10 @@ const q = o => new URLSearchParams(o).toString();
 // a filter (the CLI's code@machine%env:variant, with * and ?, several separated by spaces or commas) and a state;
 // collapsed groups (a code's variants, a machine's environments: one summary cell each); compact (squares).
 const MV_KEY = 'shipyard.matrix';
-let mv = {q: '', st: 'all', rows: 'code', compact: false, collapsed: {}};
+let mv = {q: '', st: 'all', rows: 'code', compact: false, collapsed: {}, ms: [], cs: []};  // (ms, cs: the machines, codes picked)
 try { Object.assign(mv, JSON.parse(localStorage.getItem(MV_KEY) || '{}')); } catch { }
+if (!Array.isArray(mv.ms)) mv.ms = [];
+if (!Array.isArray(mv.cs)) mv.cs = [];
 function saveMv() { try { localStorage.setItem(MV_KEY, JSON.stringify(mv)); } catch { } }
 const ACTIVE_STATES = ['running', 'starting', 'queued'];
 const ST_CHIPS = [['stale', 'stale', c => c.state === 'stale'], ['failed', 'failed', c => ['failed', 'lost', 'skipped'].includes(c.state)],
@@ -1009,10 +1015,21 @@ function renderMatrix() {
   const {codes, machs} = matrixAxes(s);
   const all = s.rows.flatMap(r => Object.values(r.cells));
   const terms = mv.q.split(/[\s,]+/).filter(Boolean).flatMap(parseTerm);
-  const inQuery = all.filter(c => queryOk(c, terms));
+  const inQuery = all.filter(c => queryOk(c, terms) && (!mv.ms.length || mv.ms.includes(c.machine.split('%')[0])) && (!mv.cs.length || mv.cs.includes(c.code)));
   const chip = ST_CHIPS.find(x => x[0] === mv.st);
-  const pass = c => queryOk(c, terms) && (!chip || chip[2](c));
-  const filtering = terms.length || chip;
+  // the machines and codes picked (none: all of them); a name no longer there is dropped
+  const mOf = c => c.machine.split('%')[0];
+  mv.ms = mv.ms.filter(m => machs.some(g => g.key === m)); mv.cs = mv.cs.filter(c => codes.some(g => g.key === c));
+  const mOk = c => !mv.ms.length || mv.ms.includes(mOf(c)), cOk = c => !mv.cs.length || mv.cs.includes(c.code);
+  const base = c => queryOk(c, terms) && (!chip || chip[2](c));
+  const pass = c => base(c) && mOk(c) && cOk(c);
+  const filtering = terms.length || chip || mv.ms.length || mv.cs.length;
+  // the machines' and codes' chips: each counted with the other filters (not its own kind's)
+  const pick = (kind, name, n, on) => `<a class="chip${on ? ' on' : ''}${n ? '' : ' zero'}" data-mpick="${kind}" data-name="${esc(name)}" title="${on ? 'shown: click to leave out' : 'click: show it (with the others picked)'}">${ico(kind === 'ms' ? 'machine' : 'code')}${esc(name)} ${n}</a>`;
+  $('#mfilt').innerHTML = `<span class="chips"><span class="mflabel">${ico('machine')}machines</span><a class="chip${mv.ms.length ? '' : ' on'}" data-mpick="ms" data-name="">all</a>${
+      machs.map(g => pick('ms', g.key, all.filter(c => base(c) && cOk(c) && mOf(c) === g.key).length, mv.ms.includes(g.key))).join('')}</span>
+    <span class="chips"><span class="mflabel">${ico('code')}codes</span><a class="chip${mv.cs.length ? '' : ' on'}" data-mpick="cs" data-name="">all</a>${
+      codes.map(g => pick('cs', g.key, all.filter(c => base(c) && mOk(c) && c.code === g.key).length, mv.cs.includes(g.key))).join('')}</span>`;
   // the bar: the state chips (counted within the query), the layout, compact
   $('#mchips').innerHTML = `<a class="chip${!chip ? ' on' : ''}" data-mst="all">all ${inQuery.length}</a>`
     + ST_CHIPS.map(([k, l, f]) => { const n = inQuery.filter(f).length; return `<a class="chip${mv.st === k ? ' on' : ''}${n ? '' : ' zero'}" data-mst="${k}">${l} ${n}</a>`; }).join('')
@@ -1104,7 +1121,12 @@ document.addEventListener('click', ev => {
   const t = ev.target;
   const set = (k, v) => { mv[k] = v; saveMv(); renderMatrix(); };
   const a = t.closest('[data-mst]'); if (a) return set('st', a.dataset.mst === mv.st ? 'all' : a.dataset.mst);
-  if (t.closest('[data-mclear]')) { mv.st = 'all'; $('#mq').value = ''; return set('q', ''); }
+  if (t.closest('[data-mclear]')) { mv.st = 'all'; mv.ms = []; mv.cs = []; $('#mq').value = ''; return set('q', ''); }
+  const pk = t.closest('[data-mpick]');
+  if (pk) {  // (a machine or code: in or out of those shown; all: none picked)
+    const k = pk.dataset.mpick, n = pk.dataset.name;
+    return set(k, !n ? [] : mv[k].includes(n) ? mv[k].filter(x => x !== n) : [...mv[k], n]);
+  }
   const r = t.closest('[data-mrows]'); if (r) return set('rows', r.dataset.mrows);
   const cp = t.closest('[data-mcompact]'); if (cp) return set('compact', cp.dataset.mcompact === '1');
   const tg = t.closest('[data-toggle]');

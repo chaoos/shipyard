@@ -288,7 +288,9 @@ of the build. Without an install step, studies run the build directory (`{build}
 A cell opens its live log, scripts, fingerprint, warnings and history.
 
 - **Filtering:** the CLI's spelling (`quda`, `@daint`, `@*%gnu`, `*`, `?`) and state chips (stale,
-  failed, running, never built, remote ahead); click a name to filter to it. Codes' variants and
+  failed, running, never built, remote ahead); click a name to filter to it. Below them a chip per
+  machine and per code (with how many builds each has within the other filters): click some to see
+  only them (none: all), kept in the browser like the rest of the view. Codes' variants and
   machines' environments can be collapsed; *compact* shows a square per build. `description`s are
   tooltips on the names. The description of a machine, a code and a study is Markdown (several
   lines, `**bold**`, `` `code` ``, lists, tables, links), written in the form with a preview below
