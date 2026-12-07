@@ -454,12 +454,14 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .instlist { font-size: 12.5px; margin-top: 6px; }
 .srow { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 6px 0; }
 .srow.axes { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
-.vtab { display: grid; grid-template-columns: minmax(140px, 220px) minmax(110px, 170px) minmax(0, 1fr) 160px; column-gap: 10px; margin: 8px 0; }
+.vtab { display: grid; grid-template-columns: minmax(140px, 220px) minmax(110px, 170px) minmax(0, 1fr) 190px; column-gap: 10px; margin: 8px 0; }
 .vrow { display: contents; }
 .vrow > span { padding: 5px 0; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 6px; min-width: 0; }
 .vrow.vhead > span { border-top: 0; padding: 0 0 2px; font-size: 12px; }
 .vrow .vdesc { font-weight: 500; } .vrow .vdesc input { font-weight: normal; }
 .vrow input[type=text] { width: 100%; min-width: 0; }
+.vrow select.zipsel { width: auto; flex: none; font-size: 12.5px; padding: 2px 4px; color: var(--muted); }
+.vrow select.zipsel.on { color: var(--accent); border-color: var(--accent); font-weight: 600; }
 .vrow .vhint { grid-column: 2 / -1; margin: -2px 0 6px; font-size: 12.5px; color: var(--muted); }
 @media (max-width: 700px) { .vtab { grid-template-columns: minmax(0, 1fr); } .vrow .vhint { grid-column: 1; } .vrow.vhead { display: none; } }
 .srow.extract { display: grid; grid-template-columns: 120px 130px 120px minmax(0, 1fr) 120px 110px 96px 150px auto; gap: 8px; align-items: center; }
@@ -4385,14 +4387,26 @@ document.addEventListener('click', ev => { const b = ev.target.closest('[data-co
 const sselect = (key, value, opts) => `<select data-s="${key}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 const splitVals = t => (/[,\n]/.test(t || '') ? String(t).split(/[,\n]+/) : String(t || '').trim().split(/\s+/)).filter(x => x.trim());
 const axisValues = a => splitVals(a.values);
+// a value's group of paired values: '' (not paired: every combination), else its name (A, B …: the values of a group go
+// through their values together, the groups are crossed); true: the one group of before
+const zipOf = a => a.zip === true ? 'A' : String(a.zip || '').trim();
+function zipGroups(f) {  // ({A: [values …]} of the named ones)
+  const g = {};
+  for (const a of (f.axes || []).filter(a => a.name.trim() && zipOf(a))) (g[zipOf(a)] = g[zipOf(a)] || []).push(a);
+  return g;
+}
 function pointCount(f) {
   const named = (f.axes || []).filter(a => a.name.trim());
-  let prod = named.filter(a => !a.zip).reduce((n, a) => n * axisValues(a).length, 1);
+  let prod = named.filter(a => !zipOf(a)).reduce((n, a) => n * axisValues(a).length, 1);
   const sc = f.scaling || {};
   if (sc.kind) prod *= splitVals(sc.counts).length * splitVals(sc.size).length;
-  const zl = [...new Set(named.filter(a => a.zip).map(a => axisValues(a).length))];
-  if (zl.length > 1) return '<span class="cellerr">the paired values need as many values each</span>';
-  const n = prod * (zl.length ? zl[0] : 1), t = (f.targets || []).length, r = Math.max(1, parseInt(f.repeats) || 1);
+  const groups = Object.entries(zipGroups(f));
+  for (const [g, as] of groups) {
+    const ls = [...new Set(as.map(a => axisValues(a).length))];
+    if (ls.length > 1) return `<span class="cellerr">the paired values${groups.length > 1 ? ' ' + esc(g) : ''} need as many values each (${as.map(a => `${esc(a.name.trim())}: ${axisValues(a).length}`).join(', ')})</span>`;
+    prod *= ls[0];
+  }
+  const n = prod, t = (f.targets || []).length, r = Math.max(1, parseInt(f.repeats) || 1);
   const w = parseInt(f.warmup) || 0;
   return `${n} point${n !== 1 ? 's' : ''} × ${t} target${t !== 1 ? 's' : ''}${r > 1 ? ` × ${r} repeats` : ''} = <b>${n * t * r} runs</b>${w > 0 ? (w < r ? ` (${n * t * w} warm-up)` : ' <span class="bad">· the warm-up repeats must be fewer than the repeats</span>') : ''}`;
 }
@@ -4408,7 +4422,7 @@ function readStudyForm() {
   for (const k of ['variants', 'targets']) f[k] = [...root.querySelectorAll(`[data-sl="${k}"]:checked`)].map(x => x.value);
   const rows = k => [...root.querySelectorAll(`[data-srow="${k}"]`)];
   const val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? (e.type === 'checkbox' ? e.checked : e.value) : ''; };
-  f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip'), about: val(r, 'about')}));
+  f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip') || '', about: val(r, 'about')}));
   f.outputs = rows('outputs').map(r => ({name: val(r, 'name'), path: val(r, 'path'), about: val(r, 'about'), keep: val(r, 'keep')}));
   if (root.querySelector('[data-skeep]')) f.keep_std = Object.fromEntries([...root.querySelectorAll('[data-skeep]')].map(x => [x.dataset.skeep, x.checked]));
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || ''}));
@@ -4446,7 +4460,8 @@ function studyEditorHtml(isNew) {
   const axisRow = (a, i) => `<div class="vrow" data-srow="axes"><span class="vdesc"><input type="text" data-r="about" value="${esc(a.about || '')}" placeholder="what it is (optional)" spellcheck="false" title="what the value is: shown with it"></span>
     <span class="vname"><input type="text" data-r="name" value="${esc(a.name)}" placeholder="SOLVER" spellcheck="false" class="mono" title="a name: {NAME} is its value in the job script and the files"></span>
     <span class="vfield"><input type="text" data-r="values" value="${esc(a.values)}" placeholder="cg, gmres, bicgstab" spellcheck="false" class="mono" title="its values, separated by commas"></span>
-    <span class="vextra"><label class="meta" title="goes through its values together with the other paired ones (1st with 1st, 2nd with 2nd …) instead of every combination"><input type="checkbox" data-r="zip" ${a.zip ? 'checked' : ''}> paired</label>
+    <span class="vextra"><select data-r="zip" class="zipsel${zipOf(a) ? ' on' : ''}" title="Paired: goes through its values together with the others of its group (1st with 1st, 2nd with 2nd …) instead of every combination; the groups (A, B …) are crossed with each other and with the values not paired. E.g. v1, v2 in A and v3, v4 in B: each pair of v1, v2 with each pair of v3, v4">${
+      [...new Set(['', 'A', 'B', 'C', 'D', ...(f.axes || []).map(zipOf).filter(Boolean)])].map(g => `<option value="${esc(g)}" ${g === zipOf(a) ? 'selected' : ''}>${g ? 'paired ' + esc(g) : 'not paired'}</option>`).join('')}</select>
     <button class="small" data-srm="axes" data-i="${i}">Remove</button></span></div>`;
   const fileRow = (x, i) => `<div class="srow" data-srow="files" data-source="${esc(x.source || '')}"><div class="row"><input type="text" data-r="name" value="${esc(x.name)}" placeholder="input.txt" spellcheck="false" class="mono" style="max-width:260px" title="its name in the run's directory">
     <label class="meta" title="replace {NAME} by the run's values; off: written exactly as it is"><input type="checkbox" data-r="fill" ${x.fill !== false ? 'checked' : ''}> fill in placeholders</label>
@@ -4554,7 +4569,7 @@ function studyEditorHtml(isNew) {
     </div></details>`],
     ['patch', 'Patch', 'Patch: edits of the code', `Edits of the files of ${f.code ? `<code>${esc(f.code)}</code>` : 'the code'}, made here on the source the study builds (the commit of its builds) and applied to the checkout (<code>git apply</code>) before it is built, before the values used as markers or scripts change it: every build of the study has them. Choose a file, edit it, <i>Save edit</i>: each edit is listed with its diff, to edit again or remove. The study's <i>Save</i> keeps them (in its <code>patches/</code>).`,
       `<div id="sf-patch">${patchHtml()}</div>`],
-    ['varies', 'What varies', 'What varies between runs', 'Each run is one <i>point</i>: one value of everything that varies. Choose a scaling study and/or add values of your own; every combination is run. Each name becomes a placeholder, <code>{NAME}</code>, for the job script and the files.', `
+    ['varies', 'What varies', 'What varies between runs', 'Each run is one <i>point</i>: one value of everything that varies. Choose a scaling study and/or add values of your own; every combination is run, except that values <i>paired</i> in a group (A, B …) go through their values together (1st with 1st …), and the groups are crossed with the rest. Each name becomes a placeholder, <code>{NAME}</code>, for the job script and the files.', `
       ${scaling}
       <div class="subhead">Other values <span class="help">anything else to compare: e.g. <code>SOLVER</code> = <code>cg, gmres</code>, <code>BLOCK</code> = <code>8, 16, 32</code>, an input deck. Paired values go through their values together instead of every combination</span><button class="small" data-sadd="axes">+ Value</button><button class="small" data-sbranches title="A value BRANCH whose values are branches of the code: a build of each">+ Compare branches</button></div>
       ${(f.axes || []).length ? `<div class="vtab">${vhead}${(f.axes || []).map(axisRow).join('')}</div>` : ''}
@@ -4670,7 +4685,7 @@ function normForm(f) {
     on: (f.on || []).map(x => ({key: t(x.key).trim(), sbatch: t(x.sbatch).split('\n').map(o => o.trim()).filter(o => o && !o.startsWith('#')).join('\n'),
       env: t(x.env).split('\n').filter(l => l.trim()).join('\n'), srun: t(x.srun).trim()})).filter(x => x.key && (x.sbatch || x.env || x.srun)).sort((a, b) => a.key.localeCompare(b.key)),
     scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
-    axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: !!a.zip, about: t(a.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
+    axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: zipOf(a), about: t(a.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
     uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), ...(u.as === 'script' && useNames(u).length > 1 ? {values: useNames(u)} : {}), as: t(u.as) || 'flag',
       text: u.as === 'script' && !repo ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(), file: ['file', 'template'].includes(u.as) || repo ? t(u.file).trim() : '',
       lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : '', ...(u.as === 'patch' ? {text: '', patches: (u.patches || []).map(t)} : {})}; }),
@@ -4740,13 +4755,14 @@ function matchHtml(m, nth, title) {
     + `<input type="number" data-r="nth" min="0" step="1" value="${esc(n)}" title="n: 0 is the first one, 1 the second, …" ${v === 'nth' ? '' : 'hidden'}></span>`;
 }
 const matchOf = (sel, nth) => sel === 'nth' ? String(Math.max(0, parseInt(nth, 10) || 0)) : /^\d+$/.test(String(sel ?? '')) ? String(sel) : (sel || 'last');
+document.addEventListener('change', ev => { if (ev.target.matches && ev.target.matches('select.zipsel')) ev.target.classList.toggle('on', !!ev.target.value); });
 document.addEventListener('change', ev => {  // (n-th: its number field)
   if (ev.target.matches && ev.target.matches('.matchsel select[data-r="match"]')) {
     const n = ev.target.parentNode.querySelector('[data-r="nth"]');
     if (n) { n.hidden = ev.target.value !== 'nth'; if (!n.hidden) n.focus(); }
   }
 }, true);
-const axisText = a => `${a.name} = ${splitVals(a.values).join(', ')}${a.zip ? ' (paired)' : ''}`;
+const axisText = a => `${a.name} = ${splitVals(a.values).join(', ')}${zipOf(a) ? ` (paired ${zipOf(a)})` : ''}`;
 function changeHtml([k, a, b]) {
   const qq = v => v === '' ? '<span class="meta">(empty)</span>' : `<code>${esc(v)}</code>`;
   const byName = (xs, ys, show, txt) => {
@@ -4961,7 +4977,7 @@ Runs whose values differ only in the other parts would be the same. Use the othe
 function addRefValue(name, r) {
   runForm = readStudyForm(); runFormDirty = true;
   const ax = (runForm.axes || []).find(a => a.name.trim() === name);
-  if (!ax) runForm.axes = [...(runForm.axes || []), {name, values: r, zip: false}];
+  if (!ax) runForm.axes = [...(runForm.axes || []), {name, values: r, zip: ''}];
   else if (!axisValues(ax).map(x => x.trim()).includes(r)) ax.values = ax.values.trim() ? ax.values.replace(/[,\s]*$/, '') + ', ' + r : r;
   renderRunInnerKeep();
   setTimeout(() => { const i = $('#sf-ref-' + name.replace(/\W/g, '_')); if (i) i.focus(); }, 0);
@@ -5755,7 +5771,7 @@ $('#run-view').addEventListener('click', async ev => {
     const names = new Set((runForm.axes || []).map(a => a.name.trim())), refs = ((runMeta.codes || {})[runForm.code] || {}).refs || [];
     let n = 'BRANCH'; for (let i = 2; names.has(n); i++) n = 'BRANCH' + i;
     runForm.uses = (runForm.uses || []).filter(u => u.as !== 'branch');
-    runForm.axes = [...(runForm.axes || []), {name: n, values: refs.slice(0, 2).join(', '), zip: false}];
+    runForm.axes = [...(runForm.axes || []), {name: n, values: refs.slice(0, 2).join(', '), zip: ''}];
     runForm.uses.push({value: n, as: 'branch', text: '', file: '', lang: 'shell'});
     renderRunInnerKeep();
     const rows = document.querySelectorAll('[data-srow="axes"]'); if (rows.length) rows[rows.length - 1].querySelector('[data-r=values]').focus();
@@ -5768,7 +5784,7 @@ $('#run-view').addEventListener('click', async ev => {
     runForm = readStudyForm(); runFormDirty = true;
     const k = add.dataset.sadd;
     const firstFree = () => { const ns = [...(runForm.axes || []).map(a => a.name.trim()).filter(Boolean)]; return ns.find(n => !(runForm.uses || []).some(u => u.value === n)) || ns[0] || ''; };
-    runForm[k] = [...(runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: false, about: ''} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: '', keep: true}
+    runForm[k] = [...(runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: '', about: ''} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: '', keep: true}
       : k === 'uses' ? {value: firstFree(), as: 'flag', text: '', file: '', lang: 'shell'} : {name: '', file: '', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'}];
     renderRunInnerKeep();
     const rows = document.querySelectorAll(`[data-srow="${k}"]`); if (rows.length) rows[rows.length - 1].querySelector(k === 'axes' ? '[data-r=name]' : 'input').focus();

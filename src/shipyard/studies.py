@@ -109,6 +109,20 @@ def time_hours(t) -> float | None:
   return days * 24 + h + m / 60 + s / 3600
 
 
+def zip_groups(z, where="") -> dict[str, dict]:
+  """[zip] as {group: {name: values}}: its lists one group ("": the [zip] of old), each table a group of its own
+  ([zip.A])."""
+  out, plain = {}, {}
+  for k, v in (z or {}).items():
+    if isinstance(v, dict):
+      if not re.fullmatch(r"[\w-]+", str(k)):
+        raise ValueError(f"{where}: [zip.{k}]: a group's name: letters, digits, _ and -")
+      out[str(k)] = dict(v)
+    else:
+      plain[k] = v
+  return ({"": plain} if plain else {}) | out
+
+
 def parts_of(v) -> list[str]:
   """The parts of a value like 4x4x2 (or a list); a single value is one part."""
   if isinstance(v, (list, tuple)):
@@ -334,7 +348,11 @@ class Study:
       if not isinstance(d.get(k, {}), dict):
         raise ValueError(f"{self.name}: [{k}] must be a table")
     self.about = {str(k): str(v) for k, v in d.get("about", {}).items()}  # (what a value is: its description)
-    self.axes, self.zip = d.get("axes", {}), d.get("zip", {})
+    self.axes = d.get("axes", {})
+    # paired values: [zip] one group (NAME = [...]), or several ([zip.A], [zip.B]: a table each); each group goes
+    # through its values together, the groups are crossed with each other and with [axes]
+    self.zip_groups = zip_groups(d.get("zip", {}), self.name)
+    self.zip = {k: v for g in self.zip_groups.values() for k, v in g.items()}
     for k, vals in {**self.axes, **self.zip}.items():
       if not re.fullmatch(r"[A-Za-z_]\w*", k):
         raise ValueError(f"{self.name}: value {k!r}: a name (letters, digits, _; not first a digit)")
@@ -342,9 +360,10 @@ class Study:
         raise ValueError(f"{self.name}: {k}: its values")
     if set(self.axes) & set(self.zip):
       raise ValueError(f"{self.name}: {', '.join(set(self.axes) & set(self.zip))} twice")
-    if self.zip and len({len(v) for v in self.zip.values()}) > 1:
-      raise ValueError(f"{self.name}: the paired values go together: they need as many values each "
-                       f"({', '.join(f'{k}: {len(v)}' for k, v in self.zip.items())})")
+    for g, vs in self.zip_groups.items():
+      if len({len(v) for v in vs.values()}) > 1:
+        raise ValueError(f"{self.name}: the paired values{f' {g}' if g else ''} go together: they need as many values each "
+                         f"({', '.join(f'{k}: {len(v)}' for k, v in vs.items())})")
     self.scaling = sc = d.get("scaling", {})
     if sc:
       bad = set(sc) - {"kind", "over", "counts", "size"}
@@ -672,14 +691,15 @@ class Study:
 
   def points(self) -> tuple[list[dict], list[str]]:
     """([{"values", "key", "slug", "problem"}], problems): the scaling's counts and sizes, times the product of
-    [axes], times the rows of [zip]; then what the scaling works out, and the hooks."""
+    [axes], times the rows of each group of [zip]; then what the scaling works out, and the hooks."""
     lead = self.lead_axes()
     names = list(lead) + list(self.axes)
-    rows = list(zip(*self.zip.values())) if self.zip else [()]
+    groups = [[dict(zip(g, row)) for row in zip(*g.values())] for g in self.zip_groups.values() if g]
+    rows = [{k: v for part in parts for k, v in part.items()} for parts in itertools.product(*groups)]  # (each group's rows, crossed)
     out, problems = [], []
     for combo in itertools.product(*lead.values(), *self.axes.values()):
       for row in rows:
-        axes = dict(zip(names, combo)) | dict(zip(self.zip, row))
+        axes = dict(zip(names, combo)) | row
         p, problem = dict(axes), None
         try:
           self.derive(p)
@@ -1550,8 +1570,9 @@ def study_to_form(data: dict, d: Path) -> dict:
     "array_limit": str(data.get("array_limit", "") or ""),
     "scaling": {"kind": sc.get("kind", ""), "over": sc.get("over", "nodes"), "counts": list_text(sc.get("counts", [])),
                 "size": list_text(sc.get("size", []))},
-    "axes": [{"name": k, "values": list_text(v), "zip": False, "about": str(data.get("about", {}).get(k, ""))} for k, v in data.get("axes", {}).items()]
-            + [{"name": k, "values": list_text(v), "zip": True, "about": str(data.get("about", {}).get(k, ""))} for k, v in data.get("zip", {}).items()],
+    "axes": [{"name": k, "values": list_text(v), "zip": "", "about": str(data.get("about", {}).get(k, ""))} for k, v in data.get("axes", {}).items()]
+            + [{"name": k, "values": list_text(v), "zip": g or next(c for c in "ABCDEFGHIJ" if c not in zip_groups(data.get("zip", {}))),
+                "about": str(data.get("about", {}).get(k, ""))} for g, vs in zip_groups(data.get("zip", {})).items() for k, v in vs.items()],
     "script": read(data["script"]) if data.get("script") else legacy_script(data) if data.get("command") else "",
     "files": files,
     "profile": {"tool": (data.get("profile") or {}).get("tool", ""), "options": str((data.get("profile") or {}).get("options", "")),
@@ -1735,13 +1756,24 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     vals = parse_list(a.get("values"))
     if not vals:
       raise ValueError(f"{n}: its values")
-    (zipped if a.get("zip") else axes)[n] = vals
+    g = a.get("zip")
+    g = "A" if g is True else str(g or "").strip()  # (paired: the name of its group; true: the one group of old)
+    if g and not re.fullmatch(r"[\w-]+", g):
+      raise ValueError(f"{n}: paired in group {g!r}: a group's name is letters, digits, _ and -")
+    if g:
+      zipped.setdefault(g, {})[n] = vals
+    else:
+      axes[n] = vals
+  for g, vs in zipped.items():
+    if len({len(v) for v in vs.values()}) > 1:
+      raise ValueError(f"the paired values{f' {g}' if len(zipped) > 1 else ''} go together: they need as many values each "
+                       f"({', '.join(f'{k}: {len(v)}' for k, v in vs.items())})")
   if about:
     data["about"] = about
   if axes:
     data["axes"] = axes
-  if zipped:
-    data["zip"] = zipped
+  if zipped:  # (one group: [zip] as before; several: [zip.A], [zip.B])
+    data["zip"] = next(iter(zipped.values())) if len(zipped) == 1 else zipped
   rows, old_src = [], {x.get("name"): x.get("source") for x in old.get("files", [])} | dict(old.get("inputs", {}))
   for row in f.get("files") or []:
     n = t("name", row)
@@ -1903,7 +1935,12 @@ def study_toml(data: dict) -> str:
   lines = [f"{toml_key(k)} = {toml_value(data[k], multiline=True)}" for k in STUDY_ORDER if k in data]
   for t in ("scaling", "axes", "zip", "about", "profile"):
     if data.get(t):
-      lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in data[t].items()]
+      plain = {k: v for k, v in data[t].items() if not (t == "zip" and isinstance(v, dict))}
+      if plain:
+        lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in plain.items()]
+      for g, vs in data[t].items() if t == "zip" else ():  # ([zip.A]: a group of paired values)
+        if isinstance(vs, dict):
+          lines += ["", f"[zip.{toml_key(g)}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in vs.items()]
   for k, x in (data.get("on") or {}).items():  # (the study's run settings on a machine: [on."M"])
     lines += ["", f"[on.{toml_key(k)}]"] + [f"{toml_key(a)} = {toml_value(v, multiline=True)}" for a, v in x.items()]
   for t in ("use", "patch", "files", "output", "extract", "derive", "plot"):
