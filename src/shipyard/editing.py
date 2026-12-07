@@ -14,6 +14,7 @@ from .common import ACTIVE, HUB_DIR, MARK, log
 from .config import BY_DEFAULT, Config, PLACEHOLDER, as_lines, elements_of, expand_patterns, text_of
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
+from .buildsys import RESERVED, scan_cmake, visible_presets
 from .names import base_of, dir_name, env_of, variant_dir
 from .params import base_variant, instance_dir
 
@@ -432,11 +433,28 @@ true""", timeout=60).decode("utf-8", "replace")
     keep = self._config
     self._config = after  # (render reads the configuration from here)
     try:
-      return {"targets": targets, "machine": m, "variant": v, "explain": self.render(code, m, v, explain=True)["explain"]}
+      x = self.render(code, m, v, explain=True)["explain"]
+      return {"targets": targets, "machine": m, "variant": v, "explain": self.explain_cache(x, code, m, v)}
     except ValueError as e:
       return {"targets": targets, "machine": m, "variant": v, "error": str(e)}
     finally:
       self._config = keep
+
+  def cmake_project(self, code) -> dict:
+    """What the form's CMake fields offer for a code: the options its clone declares and those in CMake's caches of its
+    builds (not advanced ones), its configure presets."""
+    c = self.config().codes[code]
+    sc = scan_cmake(c.get("path", ""))
+    opts = {o["name"]: dict(o, src=o["at"]) for o in sc["options"]}
+    for row in self.q("SELECT machine, variant, entries FROM cmake_cache WHERE code=? ORDER BY at DESC", (code,)):
+      for e in json.loads(row["entries"]):
+        if (not e["advanced"] and e["type"] not in ("UNINITIALIZED", "INTERNAL") and e["name"] not in opts
+                and e["name"] not in RESERVED and e["name"] != "CMAKE_INSTALL_PREFIX"):
+          opts[e["name"]] = {"name": e["name"], "default": e["value"], "help": e["help"], "type": e["type"],
+                             "src": f"CMake's cache on {row['machine']}"}
+    return {"found": sc["found"], "path": sc["path"], "options": sorted(opts.values(), key=lambda o: o["name"].lower()),
+            "presets": visible_presets(sc["presets"]), "user_presets": sc["user_presets"], "install": sc["install"], "tests": sc["tests"],
+            "error": sc["error"]}
 
   def render_errors(self, cfg: Config) -> dict:
     """{(code, machine, variant): error} of the builds of a configuration that do not resolve."""

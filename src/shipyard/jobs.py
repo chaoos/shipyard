@@ -15,6 +15,7 @@ from .common import (ACTIVE, BAD, CONFIGURED, JOB_KINDS, KEEP_JOBS, KIND_LABEL, 
 from .logs import (COUNT_SH, parse_listing, PROGRESS_GREP, fingerprint_diff, fingerprint_sh, log_sections, missing_of, parse_progress,
                    parse_tests, scan_diagnostics, tests_text)
 from .machines import Machine
+from .buildsys import cache_compare, parse_cache
 from .names import base_of, on_branch, parse_spec, ref_name
 from .params import value_text
 
@@ -747,6 +748,8 @@ fi
     log.info(f"build {build_id}: {b['code']}@{b['machine']}:{b['variant']} {state}")
     if state == "done" and (b["kind"] or "build") in ("build", "compile", "configure"):  # (its targets and tests now)
       threading.Thread(target=self.list_after_build, args=(b["code"], b["machine"], b["variant"]), daemon=True).start()
+    if state in ("done", "failed") and (b["kind"] or "build") in ("build", "configure") and configured == "ran":  # (what CMake made of it)
+      threading.Thread(target=self.cache_after_build, args=(b["code"], b["machine"], b["variant"], build_id), daemon=True).start()
     self.wake.set()
 
   def diagnostics(self, build_id) -> dict | None:
@@ -880,6 +883,45 @@ fi
         self.list_names(code, machine, variant)
     except Exception as e:
       log.info(f"listing the targets of {code}@{machine}:{variant}: {e}")
+
+  def read_cmake_cache(self, code, machine, variant, build_id=None) -> dict:
+    """Read CMakeCache.txt in the build directory on the machine and keep its entries: {at, build, entries} (build: the
+    job whose configure wrote it, if known: else the last one that configured)."""
+    m = self.machine(machine)
+    r = self.render(code, machine, variant, self.root(m))
+    f = shlex.quote(r["values"]["build"] + "/CMakeCache.txt")
+    out = m.sh(f'if [ -f {f} ]; then head -c 20000000 {f}; else echo "{MARK}none"; fi\n', timeout=120).decode("utf-8", "replace")
+    if out.startswith(f"{MARK}none"):
+      raise ValueError(f"{code}@{machine}:{variant}: no CMakeCache.txt in its build directory (not configured with CMake yet)")
+    if build_id is None:
+      last = self.q("SELECT id FROM builds WHERE code=? AND machine=? AND variant=? AND configured='ran' ORDER BY id DESC LIMIT 1",
+                    (code, machine, variant))
+      build_id = last[0]["id"] if last else None
+    entries = parse_cache(out)
+    row = {"at": time.time(), "build": build_id, "entries": entries}
+    self.x("INSERT OR REPLACE INTO cmake_cache VALUES (?, ?, ?, ?, ?, ?)", (code, machine, variant, row["at"], build_id, json.dumps(entries)))
+    return row
+
+  def cache_after_build(self, code, machine, variant, build_id):
+    try:
+      self.read_cmake_cache(code, machine, variant, build_id)
+    except Exception as e:
+      log.info(f"reading the CMake cache of {code}@{machine}:{variant}: {e}")
+
+  def cmake_cache(self, code, machine, variant) -> dict | None:
+    rows = self.q("SELECT * FROM cmake_cache WHERE code=? AND machine=? AND variant=?", (code, machine, variant))
+    return {"at": rows[0]["at"], "build": rows[0]["build"], "entries": json.loads(rows[0]["entries"])} if rows else None
+
+  def explain_cache(self, x: dict, code, machine, variant, cache=None) -> dict:
+    """x (an explain) with "cache": what CMake's cache in the build directory says of the -D of its configure command."""
+    c = cache if cache is not None else self.cmake_cache(code, machine, variant)
+    conf = (x.get("commands") or {}).get("configure") or {}
+    if c and conf.get("text"):
+      preset = {v["key"][7:]: v["final"] for v in x.get("values", []) if v["key"].startswith("option ") and v["events"]
+                and v["events"][-1]["action"] == "preset"}
+      x["cache"] = {"at": c["at"], "build": c["build"], "compare": cache_compare(conf["text"], c["entries"], preset),
+                    "entries": c["entries"]}
+    return x
 
   def listing(self, code, machine, variant) -> dict | None:
     rows = self.q("SELECT * FROM listings WHERE code=? AND machine=? AND variant=?", (code, machine, variant))

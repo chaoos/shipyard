@@ -16,7 +16,7 @@ FLAGS = {"c_flags": "CMAKE_C_FLAGS", "cxx_flags": "CMAKE_CXX_FLAGS", "cuda_flags
          "hip_flags": "CMAKE_HIP_FLAGS", "fortran_flags": "CMAKE_Fortran_FLAGS", "linker_flags": "CMAKE_EXE_LINKER_FLAGS"}
 LISTS = (*FLAGS, "args")  # (appended; reset = [...] empties them)
 COMPILERS = ("C", "CXX", "CUDA", "HIP", "Fortran")
-CMAKE_KEYS = {"generator", "options", "unset", "compilers", "reset", "install", "tests", *LISTS}
+CMAKE_KEYS = {"generator", "preset", "options", "unset", "compilers", "reset", "install", "tests", *LISTS}
 NAME_TMPL = re.compile(r"(?:[A-Za-z0-9_.+-]|\{[A-Za-z_]\w*\})+")
 NAME = re.compile(r"[A-Za-z0-9_.+-]+")
 RESERVED = {"CMAKE_BUILD_TYPE": "build_type = \"Release\" (of the code, or of a layer)",
@@ -33,6 +33,8 @@ def check_cmake(t, where: str):
     raise ValueError(f"{where}: unknown key(s) {', '.join(sorted(bad))} (allowed: {', '.join(sorted(CMAKE_KEYS))})")
   if "generator" in t and not (isinstance(t["generator"], str) and t["generator"].strip()):
     raise ValueError(f"{where}.generator: the name of a CMake generator, e.g. \"Ninja\"")
+  if "preset" in t and not (isinstance(t["preset"], str) and t["preset"].strip()):
+    raise ValueError(f"{where}.preset: the name of a configure preset of the project's CMakePresets.json")
   opts = t.get("options", {})
   if not isinstance(opts, dict):
     raise ValueError(f"{where}.options: a table NAME = value (true/false: ON/OFF)")
@@ -99,20 +101,59 @@ def expand_name(tmpl: str, values: dict, lists: dict, where: str) -> tuple[list[
   return [(fill(None), ", ".join(f"{{{p}}} = {values.get(p, '')}" for p in phs))], None
 
 
-def merge_cmake(tables: list[tuple[int, dict]], values: dict, lists: dict, table_of) -> tuple[dict, dict]:
+def merge_cmake(tables: list[tuple[int, dict]], values: dict, lists: dict, table_of, project: dict | None = None) -> tuple[dict, dict]:
   """(state, events) of the [cmake] tables of a build's layers, least specific first: tables [(layer number, table)],
   table_of(n): its TOML table. events: {key: [{layer, action, value, before, why}]}, key "option NAME", "compiler
   LANG", a list (cxx_flags, args), generator, install, tests; action default, set, same, change, unset, append, reset,
-  expand (an option of a list var with no elements)."""
+  expand (an option of a list var with no elements), preset (set by the configure preset). project: scan_cmake of the
+  code's clone (install and tests by default if it has such rules; its presets)."""
   st = {"options": {"CMAKE_INSTALL_PREFIX": "{prefix}"}, "compilers": {}, "lists": {k: [] for k in LISTS},
-        "generator": None, "install": True, "tests": True}
+        "generator": None, "install": True, "tests": True, "preset": None, "from_preset": set(), "generator_preset": False}
   ev: dict[str, list] = {}
 
   def note(key, n, action, value=None, before=None, why=None):
     ev.setdefault(key, []).append({"layer": n, "action": action, "value": value, "before": before, "why": why})
-  note("option CMAKE_INSTALL_PREFIX", None, "default", "{prefix}", why="the cmake preset: the install directory shipyard keeps for this build")
-  note("install", None, "default", True, why="the cmake preset: an install step (cmake --install), unless install = false")
-  note("tests", None, "default", True, why="the cmake preset: a test step (ctest), unless tests = false")
+  note("option CMAKE_INSTALL_PREFIX", None, "default", "{prefix}", why="build system cmake: the install directory shipyard keeps for this build")
+  scanned = bool(project and project.get("found"))
+  if scanned:
+    st["install"], st["tests"] = bool(project["install"]), bool(project["tests"])
+    note("install", None, "default", st["install"], why=(f"the project has install() rules ({', '.join(project['install'][:2])})" if st["install"]
+                                                         else "the project has no install() rules (in its local clone): no install step") + "; install = true/false decides")
+    note("tests", None, "default", st["tests"], why=(f"the project has tests ({', '.join(project['tests'][:2])})" if st["tests"]
+                                                     else "the project has no tests (no enable_testing, include(CTest) or add_test in its local clone)") + "; tests = true/false decides")
+  else:
+    note("install", None, "default", True, why="build system cmake: an install step (cmake --install), unless install = false")
+    note("tests", None, "default", True, why="build system cmake: a test step (ctest), unless tests = false")
+  chosen = [(n, t["preset"]) for n, t in tables if "preset" in t]
+  for i, (n, name) in enumerate(chosen):
+    before = chosen[i - 1][1] if i else None
+    note("preset", n, "set" if before is None else "same" if before == name else "change", name, before)
+  if chosen:
+    n, name = chosen[-1]
+    w = f"{table_of(n)}.cmake.preset"
+    ps = (project or {}).get("presets") or {}
+    if name not in ps:
+      user = name in ((project or {}).get("user_presets") or [])
+      raise ValueError(f"{w}: {name}: " + ("only in CMakeUserPresets.json, which is not in shipyard's checkout (it is not committed): move it to CMakePresets.json" if user
+                       else f"not a configure preset of {(project or {}).get('path', 'the project')}/CMakePresets.json" + (f" (it has: {', '.join(visible_presets(ps))})" if visible_presets(ps) else " (it has none)")))
+    if ps[name].get("hidden"):
+      raise ValueError(f"{w}: {name} is a hidden preset (only for others to inherit from): choose one of {', '.join(visible_presets(ps)) or '(none)'}")
+    pr = resolve_preset(ps, name)
+    st["preset"] = name
+    via = f"preset {name}" + (f" (from {', '.join(pr['from'][1:])})" if len(pr["from"]) > 1 else "") + " in CMakePresets.json"
+    for k, v in pr["cacheVariables"].items():
+      if k == "CMAKE_INSTALL_PREFIX":  # (before the default: shipyard's install directory wins)
+        ev[f"option {k}"].insert(0, {"layer": None, "action": "preset", "value": v, "before": None,
+                                     "why": f"{via}; shipyard's install directory wins over it"})
+        continue
+      st["options"][k] = v
+      st["from_preset"].add(k)
+      note(f"option {k}", None, "preset", v, why=via)
+    if pr["generator"]:
+      st["generator"], st["generator_preset"] = pr["generator"], True
+      note("generator", None, "preset", pr["generator"], why=via)
+    if pr["environment"]:
+      note("preset environment", None, "preset", [f"{k}={v}" for k, v in pr["environment"].items()], why=f"{via}: set while configuring")
   for n, t in tables:
     w = f"{table_of(n)}.cmake"
     for k in t.get("reset", []):
@@ -121,6 +162,8 @@ def merge_cmake(tables: list[tuple[int, dict]], values: dict, lists: dict, table
     for tmpl in t.get("unset", []):
       names, _ = expand_name(tmpl, values, lists, f"{w}.unset")
       for name, how in names:
+        if name in st["from_preset"]:
+          raise ValueError(f"{w}.unset: {name} is set by the preset {st['preset']}: unset cannot remove it (set it to another value instead)")
         if name in st["options"]:
           note(f"option {name}", n, "unset", None, st["options"].pop(name), how and f"{tmpl}: {how}")
         else:
@@ -132,8 +175,10 @@ def merge_cmake(tables: list[tuple[int, dict]], values: dict, lists: dict, table
       for name, how in names:
         val, before = option_text(v), st["options"].get(name)
         action = "set" if name not in st["options"] else "same" if before == val else "change"
+        was_preset = name in st["from_preset"]
         st["options"][name] = val
-        note(f"option {name}", n, action, val, before, how and f"from {tmpl}: {how}")
+        st["from_preset"].discard(name)
+        note(f"option {name}", n, action, val, before, (how and f"from {tmpl}: {how}") or ("-D on the command line wins over the preset" if was_preset else None))
     for lang, comp in t.get("compilers", {}).items():
       before = st["compilers"].get(lang)
       st["compilers"][lang] = comp
@@ -144,7 +189,7 @@ def merge_cmake(tables: list[tuple[int, dict]], values: dict, lists: dict, table
         note(k, n, "append", list(t[k]), None)
     if "generator" in t:
       before = st["generator"]
-      st["generator"] = t["generator"]
+      st["generator"], st["generator_preset"] = t["generator"], False
       note("generator", n, "set" if before is None else "same" if before == t["generator"] else "change", t["generator"], before)
     for k in ("install", "tests"):
       if k in t:
@@ -157,22 +202,26 @@ def merge_cmake(tables: list[tuple[int, dict]], values: dict, lists: dict, table
 def decided_by(events: list) -> int | None:
   """The layer whose event made the value what it is (None: the preset's default)."""
   for e in reversed(events):
-    if e["action"] in ("set", "change", "same", "unset", "reset", "default"):
+    if e["action"] in ("set", "change", "same", "unset", "reset", "default", "preset"):
       return e["layer"]
   return events[-1]["layer"] if events else None
 
 
 def cmake_commands(st: dict, build_type: bool, study_args: bool) -> dict:
-  """{command: {text, tokens [(text, key)]} or None} of the cmake preset: configure, build, build_target, install,
+  """{command: {text, tokens [(text, key)]} or None} of build system cmake: configure, build, build_target, install,
   test, test_target, list_targets, list_tests (with placeholders: render fills them in)."""
   conf = [("cmake -S {src} -B {build}", None)]
-  if st["generator"]:
+  if st.get("preset"):
+    conf.append((f"--preset {dq(st['preset'])}", "preset"))
+  if st["generator"] and not st.get("generator_preset"):
     conf.append((f"-G {dq(st['generator'])}", "generator"))
   if build_type:
     conf.append(("{cmake_build_type}", "build_type"))
   for lang, c in st["compilers"].items():
     conf.append((f"-DCMAKE_{lang}_COMPILER={dq(c)}", f"compiler {lang}"))
   for name, v in st["options"].items():
+    if name in st.get("from_preset", ()):  # (the preset sets it)
+      continue
     conf.append((f"-D{name}={dq(v)}", f"option {name}"))
   for k, var in FLAGS.items():
     if st["lists"][k]:
@@ -192,3 +241,173 @@ def cmake_commands(st: dict, build_type: bool, study_args: bool) -> dict:
           "test_target": one(test + [("-R {test_target}", "test_target")]) if st["tests"] else None,
           "list_targets": one([("cmake --build {build} --target help", None)]),
           "list_tests": one([("ctest --test-dir {build} -N", None)]) if st["tests"] else None}
+
+
+# What the project says (its local clone, the working tree): the options it declares, whether it has install()
+# rules and tests, its configure presets (CMakePresets.json); and what CMake ended up with (CMakeCache.txt).
+OPTION = re.compile(r'^\s*(?:option|cmake_dependent_option)\s*\(\s*([A-Za-z_][\w.+-]*)\s+"((?:[^"\\]|\\.)*)"\s*([^\s)]*)', re.I | re.M)
+CACHE_SET = re.compile(r'^\s*set\s*\(\s*([A-Za-z_][\w.+-]*)\s+("(?:[^"\\]|\\.)*"|[^\s)]*)\s+CACHE\s+(\w+)\s+"((?:[^"\\]|\\.)*)"', re.I | re.M)
+INSTALL = re.compile(r"^\s*install\s*\(", re.I | re.M)
+TESTS = re.compile(r"^\s*(?:enable_testing\s*\(|include\s*\(\s*CTest\s*\)|add_test\s*\()", re.I | re.M)
+SCANNED: dict = {}
+
+
+def scan_cmake(path, max_age=60) -> dict:
+  """{found, path, files, options [{name, default, help, type, at}], install [file:line], tests [file:line], presets
+  {name: {...}} (CMakePresets.json, its configure presets), user_presets [names] (CMakeUserPresets.json: not in a
+  checkout), error} of a code's local clone (tracked CMake files; kept max_age seconds)."""
+  import json
+  import subprocess
+  import time
+  from pathlib import Path
+  hit = SCANNED.get(str(path))
+  if hit and time.time() - hit[0] < max_age:
+    return hit[1]
+  root = Path(str(path)).expanduser()
+  out = {"found": False, "path": str(root), "files": 0, "options": [], "install": [], "tests": [], "presets": {},
+         "user_presets": [], "error": None}
+  if (root / "CMakeLists.txt").is_file():
+    out["found"] = True
+    try:
+      names = subprocess.run(["git", "ls-files", "--", "CMakeLists.txt", "*/CMakeLists.txt", "*.cmake"], cwd=root,
+                             capture_output=True, text=True, timeout=20).stdout.splitlines() or ["CMakeLists.txt"]
+    except Exception:
+      names = ["CMakeLists.txt"]
+    seen = set()
+    for n in names[:3000]:
+      try:
+        t = (root / n).read_text(errors="replace")
+      except OSError:
+        continue
+      out["files"] += 1
+      line = lambda pos: f"{n}:{t.count(chr(10), 0, pos) + 1}"
+      for m in OPTION.finditer(t):
+        if m[1] not in seen:
+          seen.add(m[1])
+          out["options"].append({"name": m[1], "default": m[3] or "OFF", "help": m[2], "type": "BOOL", "at": line(m.start(1))})
+      for m in CACHE_SET.finditer(t):
+        if m[1] not in seen and "${" not in m[1]:
+          seen.add(m[1])
+          out["options"].append({"name": m[1], "default": m[2].strip('"'), "help": m[4], "type": m[3].upper(), "at": line(m.start(1))})
+      out["install"] += [line(m.start()) for m in INSTALL.finditer(t)][:3]
+      out["tests"] += [line(m.start()) for m in TESTS.finditer(t)][:3]
+    out["install"], out["tests"] = out["install"][:5], out["tests"][:5]
+    for f, key in (("CMakePresets.json", "presets"), ("CMakeUserPresets.json", "user_presets")):
+      try:
+        ps = configure_presets(root, f)
+      except (OSError, ValueError) as e:
+        if (root / f).exists():
+          out["error"] = f"{f}: {e}"
+        continue
+      out[key] = ps if key == "presets" else sorted(ps)
+  SCANNED[str(path)] = (time.time(), out)
+  return out
+
+
+def configure_presets(root, name="CMakePresets.json", depth=0) -> dict:
+  """{name: preset} of the configurePresets of a presets file (and of those it includes), as written."""
+  import json
+  data = json.loads((root / name).read_text())
+  out = {}
+  for inc in data.get("include", []) if depth < 5 else []:
+    out.update(configure_presets(root, inc, depth + 1))
+  for p in data.get("configurePresets", []):
+    if isinstance(p, dict) and p.get("name"):
+      out[p["name"]] = p
+  return out
+
+
+def resolve_preset(presets: dict, name: str, depth=0) -> dict:
+  """A configure preset with what it inherits: {cacheVariables {name: text}, generator, environment, from [names]}."""
+  p = presets[name]
+  out = {"cacheVariables": {}, "generator": None, "environment": {}, "from": [name]}
+  inh = p.get("inherits", [])
+  for parent in ([inh] if isinstance(inh, str) else inh) if depth < 10 else []:
+    if parent in presets:
+      r = resolve_preset(presets, parent, depth + 1)
+      for k in ("cacheVariables", "environment"):
+        out[k] = {**r[k], **out[k]}
+      out["generator"] = out["generator"] or r["generator"]
+      out["from"] += [x for x in r["from"] if x not in out["from"]]
+  for k, v in (p.get("cacheVariables") or {}).items():
+    if v is None:
+      continue
+    out["cacheVariables"][k] = option_text(v["value"] if isinstance(v, dict) else v)
+  out["environment"].update(p.get("environment") or {})
+  out["generator"] = p.get("generator") or out["generator"]
+  return out
+
+
+def parse_cache(text: str) -> list[dict]:
+  """The entries of a CMakeCache.txt: [{name, type, value, help, advanced}] (not INTERNAL or STATIC ones)."""
+  out, help_, adv = [], [], set()
+  for line in text.splitlines():
+    if line.startswith("//"):
+      help_.append(line[2:].strip())
+      continue
+    m = re.match(r"^([^#:][^:]*):([A-Z]+)=(.*)$", line)
+    if not m:
+      help_ = []
+      continue
+    name, typ, val = m[1].strip('"'), m[2], m[3]
+    if name.endswith("-ADVANCED") and typ == "INTERNAL":
+      adv.add(name[:-9])
+    elif typ not in ("INTERNAL", "STATIC"):
+      out.append({"name": name, "type": typ, "value": val, "help": " ".join(help_)})
+    help_ = []
+  for e in out:
+    e["advanced"] = e["name"] in adv
+  return out
+
+
+def cache_bool(v):
+  """A CMake truth value as ON/OFF (else as it is)."""
+  t = str(v).strip().upper()
+  return "ON" if t in ("ON", "TRUE", "YES", "Y", "1") else "OFF" if t in ("OFF", "FALSE", "NO", "N", "0", "") else str(v)
+
+
+def cache_compare(configure: str, entries: list[dict], preset: dict | None = None) -> list[dict]:
+  """[{name, asked, cached, type, state, why}] of each -DNAME[:TYPE]=VALUE of a configure command (its text, filled in)
+  against CMake's cache: same, differs, undeclared (UNINITIALIZED: the project does not declare it) or missing."""
+  import shlex
+  try:
+    words = shlex.split(configure.replace("\\\n", " "), comments=False)
+  except ValueError:
+    words = configure.split()
+  asked = {}
+  for i, w in enumerate(words):
+    if w == "-D" and i + 1 < len(words):
+      w = "-D" + words[i + 1]
+    m = re.match(r"^-D([^:=]+)(?::\w+)?=(.*)$", w, re.S)
+    if m:
+      asked[m[1]] = m[2]
+  for n, v in (preset or {}).items():  # (what the configure preset sets, unless a -D does)
+    asked.setdefault(n, v)
+  by = {e["name"]: e for e in entries}
+  out = []
+  for n, v in asked.items():
+    e = by.get(n)
+    if not e:
+      out.append({"name": n, "asked": v, "cached": None, "type": None, "state": "missing",
+                  "why": "not in the cache: it was written before this option was asked for (configure again)"})
+      continue
+    if "$" in v:
+      out.append({"name": n, "asked": v, "cached": e["value"], "type": e["type"], "state": "shell",
+                  "why": "a shell variable in the command: CMake got what the shell made of it"})
+      continue
+    boolish = e["type"] == "BOOL" or cache_bool(v) in ("ON", "OFF") and cache_bool(e["value"]) in ("ON", "OFF")
+    same = cache_bool(v) == cache_bool(e["value"]) if boolish else v == e["value"]
+    if e["type"] == "UNINITIALIZED":
+      out.append({"name": n, "asked": v, "cached": e["value"], "type": e["type"], "state": "undeclared",
+                  "why": "the project does not declare it (no option() or set(… CACHE …)): misspelt, not used, or only read with if()"})
+    elif same:
+      out.append({"name": n, "asked": v, "cached": e["value"], "type": e["type"], "state": "same", "why": None})
+    else:
+      out.append({"name": n, "asked": v, "cached": e["value"], "type": e["type"], "state": "differs",
+                  "why": "CMake has another value: the project sets it itself (FORCE), or the cache is older than the command (configure again)"})
+  return out
+
+
+def visible_presets(presets: dict) -> list[str]:
+  """The configure presets one can choose (not the hidden ones)."""
+  return sorted(n for n, p in presets.items() if not p.get("hidden"))

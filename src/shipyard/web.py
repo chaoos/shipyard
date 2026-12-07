@@ -52,6 +52,7 @@ class Handler(BaseHandler):
     builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
     try:
       r = self.hub.render(*key, explain=True)
+      self.hub.explain_cache(r["explain"], *key)
       preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "install_sh", "test_sh", "test_wrapper",
                                           "wrapper", "needs", "recipe", "requires_env", "build_target", "test_target", "explain")}, None
       code = self.hub.config().codes[key[0]]
@@ -119,6 +120,14 @@ class Handler(BaseHandler):
     r = self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"),
                              renames=(arg.get("form") or {}).get("renames"))
     self.send_json(dict(r, note=self.hub.commit_note))
+
+  def post_cmake_cache(self, arg):
+    """Read CMake's cache in a build's directory on the machine now."""
+    r = self.hub.read_cmake_cache(arg["code"], arg["machine"], arg.get("variant", "default"))
+    self.send_json({"at": r["at"], "build": r["build"], "entries": len(r["entries"])})
+
+  def get_cmake_project(self, arg):
+    self.send_json(self.hub.cmake_project(arg["code"]))
 
   def post_config_explain(self, arg):
     """How the commands of a build of a code would come about with the form (or TOML) as it is, not saved."""
@@ -327,6 +336,8 @@ Handler.ROUTES = [
   ("GET", r"/api/config", Handler.get_config),
   ("POST", r"/api/config/commit", Handler.post_config_commit),
   ("POST", r"/api/config/explain", Handler.post_config_explain),
+  ("POST", r"/api/cmake-cache", Handler.post_cmake_cache),
+  ("GET", r"/api/cmake-project", Handler.get_cmake_project),
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)/delete", Handler.post_config_delete),

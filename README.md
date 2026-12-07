@@ -87,7 +87,12 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   removes an option; `c_flags`, `cxx_flags`, `cuda_flags`, `hip_flags`, `fortran_flags`,
   `linker_flags` and `args` (more words for configure) are appended, `reset = ["cxx_flags"]` drops
   what the layers before added; `generator` (e.g. `"Ninja"`), `install` and `tests` (true/false)
-  are replaced. An option's name may name a var: `"Kokkos_ARCH_{kokkos_arch}" = true` gives one
+  are replaced; `preset = "NAME"` (replaced too) adds `--preset NAME`: a configure preset of the
+  project's `CMakePresets.json` (with what it inherits; not a hidden one, nor one only in
+  `CMakeUserPresets.json`, which a checkout does not have), the options here win over its
+  `cacheVariables`, shipyard's install directory over its. Without `install`/`tests`, the project
+  decides: an install step if its CMake files (tracked, in the local clone) have `install(` rules,
+  a test step if they have `enable_testing`, `include(CTest)` or `add_test`. An option's name may name a var: `"Kokkos_ARCH_{kokkos_arch}" = true` gives one
   option per element of the list (none for an empty one). `CMAKE_BUILD_TYPE`, the `CMAKE_*_FLAGS`
   and `CMAKE_*_COMPILER` are set through `build_type`, the flag lists and `compilers`.
   Generated: `cmake -S {src} -B {build} -G … {cmake_build_type} -DCMAKE_INSTALL_PREFIX={prefix} …`,
@@ -95,7 +100,9 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `ctest --test-dir {build} -j {jobs} --output-on-failure` (and `-R {test_target}`), the lists of
   targets and tests. A command written by hand in any layer (`configure = "…"`) replaces the
   generated one. On the page: the code's *build system*, and *CMake* in each layer of its form
-  (options as `NAME = value` lines, flags separated by spaces, *reset* per list).
+  (options as `NAME = value` lines, flags separated by spaces, *reset* per list); it offers the
+  options the project declares (`option()`, `set(… CACHE …)`) and those in CMake's caches of its
+  builds, and its presets.
 - **Why a command looks as it does:** `shipyard explain quda@daint [-c configure]` lists the build's
   layers in order (a later one wins: which table, which file, what each decided), the layers that
   do not apply and why (another var value, machine or variant), how each value came about (set,
@@ -105,6 +112,11 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   layer, its history on hover), and *Commands* in a code's form: the same for any of its builds,
   with the form as it is (not saved yet), updated as you type; a layer's table there jumps to its
   block, and *Write by hand…* copies a generated command into `on M%E` of that build to change it.
+  It also shows what the project declares (options, install rules, tests, presets) and CMake's
+  cache: `CMakeCache.txt` in the build directory, read after every configure (also of codes whose
+  commands are written by hand, and with *Read again*): each option asked for, as asked or not
+  (another value: the project forces its own, or the cache is older; *not declared*: misspelt or
+  unused), and all its entries.
 - **Parameter builds:** a code's *Build parameters* declare compile-time parameters with their
   defaults (`L = [8, 8, 8, 8]`, `NPROC = [1, 1, 1, 1]`, `GDR = 0`), usable as placeholders `{L}`
   (elements separated by spaces) and `{L0}`, `{L1}`, …; its *Generated files* (e.g. `include/global.h`

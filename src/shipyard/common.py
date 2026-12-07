@@ -48,6 +48,10 @@ CREATE TABLE IF NOT EXISTS remote_checks (  -- the last look at a branch or tag 
 CREATE TABLE IF NOT EXISTS listings (
   code TEXT, machine TEXT, variant TEXT, at REAL, targets TEXT, tests TEXT, error TEXT,
   PRIMARY KEY (code, machine, variant));
+-- CMake's cache in a build directory (CMakeCache.txt, its entries as JSON), as read after its last build or configure
+CREATE TABLE IF NOT EXISTS cmake_cache (
+  code TEXT, machine TEXT, variant TEXT, at REAL, build INTEGER, entries TEXT,
+  PRIMARY KEY (code, machine, variant));
 CREATE TABLE IF NOT EXISTS checks (
   code TEXT, machine TEXT, variant TEXT, build INTEGER, at REAL, fingerprint TEXT, diff TEXT,
   PRIMARY KEY (code, machine, variant));

@@ -178,6 +178,7 @@ table.xtab td.mono { word-break: break-all; min-width: 120px; }
 .xev.old code { text-decoration: line-through; opacity: .65; }
 .xarr { color: var(--muted); margin: 0 6px; }
 .xchg { color: var(--warn); font-weight: 600; font-size: 11.5px; }
+.xst { color: var(--c); font-weight: 600; font-size: 12px; }
 .xtable { font-size: 12px; word-break: break-all; }
 #cmdpanel { position: fixed; top: 56px; right: 0; bottom: 0; width: min(46vw, 720px); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -6px 0 18px rgba(0,0,0,.08); padding: 12px 14px; display: flex; flex-direction: column; z-index: 4; }
 #cmdpanel #cmd-body { overflow: auto; flex: 1; }
@@ -1141,7 +1142,7 @@ function renderDetail() {
     if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
   } else if (tab === 'why') {
     body = d.error ? `<div class="banner err">${esc(d.error)}</div>`
-      : d.preview && d.preview.explain ? `<p class="meta">How the commands of the next build come about, with the configuration as it is now (edit it under Config: the code's <b>Commands</b> shows them as you type)</p>` + explainHtml(d.preview.explain, {code: sel.code}) : '';
+      : d.preview && d.preview.explain ? `<p class="meta">How the commands of the next build come about, with the configuration as it is now (edit it under Config: the code's <b>Commands</b> shows them as you type)</p>` + explainHtml(d.preview.explain, {code: sel.code, cell: true}) : '';
   } else if (tab === 'warn') {
     body = b ? diagParts(b) : '<p class="meta">Never built.</p>';
   } else if (tab === 'next') {
@@ -1159,7 +1160,7 @@ function renderDetail() {
   }
   const deps = d.full && b && d.full.id === b.id && Object.keys(d.full.deps || {}).length
     ? `<div class="meta">built against ${Object.entries(d.full.deps).map(([k, v]) => `${esc(k)} (build ${v})`).join(', ')}</div>` : '';
-  const fo = document.activeElement && ['bt-target', 'ts-target'].includes(document.activeElement.id) ? document.activeElement : null;  // (typing a target: kept)
+  const fo = document.activeElement && ['bt-target', 'ts-target', 'xc-filter'].includes(document.activeElement.id) ? document.activeElement : null;  // (typing a target: kept)
   const foId = fo && fo.id;
   const foSel = fo ? [fo.selectionStart, fo.selectionEnd] : null;
   $('#detail').innerHTML = `<div class="detail">
@@ -1851,12 +1852,13 @@ const XCOL = ['--a7', '--a4', '--a5', '--a3', '--a6', '--a2', '--a1', '--a13'];
 const xcol = n => n === null || n === undefined ? '--muted' : XCOL[n % XCOL.length];
 const MAIN_CMDS = ['configure', 'build', 'install', 'test'];
 let xplFilled = false;
-let xMoreOpen = false;
-document.addEventListener('toggle', ev => { if (ev.target.matches && ev.target.matches('details.xmore')) xMoreOpen = ev.target.open; }, true);  // (the commands with the placeholders filled in, or as written)
+// (details kept open across the re-renders of the view: data-keep)
+const xOpen = new Set(), keepOpen = k => `data-keep="${k}" ${xOpen.has(k) ? 'open' : ''}`;
+document.addEventListener('toggle', ev => { const k = ev.target.dataset && ev.target.dataset.keep; if (k) ev.target.open ? xOpen.add(k) : xOpen.delete(k); }, true);  // (the commands with the placeholders filled in, or as written)
 const xval = (key, v) => v === null || v === undefined ? '(removed)' : key === 'install' || key === 'tests' ? (v ? 'yes' : 'no')
   : Array.isArray(v) ? (v.length ? v.join(' ') : '(empty)') : String(v);
 function xlayer(x, n, short) {  // a layer's number in its colour (hover: its name)
-  if (n === null || n === undefined) return `<span class="xn" style="--c:var(--muted)" title="the cmake preset's default">preset</span>`;
+  if (n === null || n === undefined) return `<span class="xn" style="--c:var(--muted)" title="the default of build system cmake">default</span>`;
   const l = x.layers[n];
   return `<span class="xn" style="--c:var(${xcol(n)})" title="${esc(l.name + (l.table ? ' — [' + l.table + ']' : ''))}">${n}${short ? '' : ' ' + esc(l.name)}</span>`;
 }
@@ -1872,6 +1874,7 @@ function xevent(x, key, e, last) {
     case 'append': return `<span class="xev">+ ${v(xval(key, e.value))} ${ly}</span>`;
     case 'reset': return `<span class="xev">${e.before && e.before.length ? `<s>${esc(e.before.join(' '))}</s> ` : ''}reset ${ly} <b class="xchg">dropped</b></span>`;
     case 'expand': return `<span class="xev">no option ${ly}${why}</span>`;
+    case 'preset': return `<span class="xev${old}">${v(xval(key, e.value))} <span class="xn" style="--c:var(--a14)" title="CMakePresets.json">CMakePresets</span>${why}</span>`;
   }
   return `<span class="xev">${esc(e.action)} ${ly}</span>`;
 }
@@ -1893,9 +1896,9 @@ function explainHtml(x, o = {}) {
   const cmds = Object.entries(x.commands).filter(([k, c]) => c.template || ['configure', 'build', 'install', 'test'].includes(k));
   const cmdHtml = ([k, c]) => {
     if (!c.template) return `<div class="xcmd"><div class="row"><b>${esc(k)}</b><span class="meta">not run: ${esc(c.why || '')}</span></div></div>`;
-    const src = c.source === 'generated' ? `generated by the cmake preset` : `written by hand in ${xref(x, x.layers[c.layer], o)} ${xlayer(x, c.layer)}`;
+    const src = c.source === 'generated' ? `generated (build system cmake)` : `written by hand in ${xref(x, x.layers[c.layer], o)} ${xlayer(x, c.layer)}`;
     const body = c.tokens
-      ? c.tokens.map(t => `<span class="tk${t.key ? '' : ' fixed'}" style="--c:var(${t.key ? xcol(t.layer) : '--muted'})" title="${esc(t.key ? xhist(x, t.key) : 'the cmake preset')}">${esc(xplFilled ? t.text : t.template)}</span>`)
+      ? c.tokens.map(t => `<span class="tk${t.key ? '' : ' fixed'}" style="--c:var(${t.key ? xcol(t.layer) : '--muted'})" title="${esc(t.key ? xhist(x, t.key) : 'build system cmake')}">${esc(xplFilled ? t.text : t.template)}</span>`)
           .join(k === 'configure' ? ' \\\n  ' : ' ')
       : xplFilled ? esc(c.text) : esc(c.template).replace(/(^|[^$])\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}/g, (all, pre, n) => {  // (each placeholder: where its value comes from)
           const p = x.placeholders[n];
@@ -1907,7 +1910,7 @@ function explainHtml(x, o = {}) {
       <span style="margin-left:auto" class="row">${cust}<button class="small" data-copy="${esc(c.text)}" title="Copy the command (placeholders filled in)">Copy</button></span></div>
       ${(w => w ? `<div class="meta">${esc(w)}</div>` : '')(c.source === 'generated' ? c.why : (c.why || '').split('; ').slice(1).join('; '))}
       <pre class="xtok">${body}</pre>
-      ${c.generated ? `<details class="xgen"><summary class="meta">instead of the generated one</summary><pre>${esc(c.generated)}</pre></details>` : ''}</div>`;
+      ${c.generated ? `<details class="xgen" ${keepOpen('gen-' + k)}><summary class="meta">instead of the generated one</summary><pre>${esc(c.generated)}</pre></details>` : ''}</div>`;
   };
   const lrow = l => `<tr class="${l.empty ? 'xempty' : ''}"><td>${xlayer(x, l.n, true)}</td><td><b>${esc(l.name)}</b>${l.empty && l.name !== '(no environment)' ? ' <span class="meta">(nothing set)</span>' : ''}<div class="meta">${esc(l.why || '')}</div><div>${xref(x, l, o)}</div></td><td>${(l.decides || []).map(d => `<span class="xdec">${esc(d)}</span>`).join(' ')}</td></tr>`;
   const layers = `<table class="xtab"><tr><th></th><th>layer (a later one wins), why it applies, its table</th><th>decides</th></tr>
@@ -1924,11 +1927,61 @@ function explainHtml(x, o = {}) {
     <div class="row xhead"><span>build system: <b>${esc(x.build_system)}</b> <span class="meta">${x.build_system === 'cmake' ? '— the commands are generated from the CMake settings of the layers below; one written by hand in a layer replaces the generated one' : '— the commands are as written in the layers (the most specific one wins)'}</span></span>
       <label class="meta" style="margin-left:auto;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-xfill ${xplFilled ? 'checked' : ''}>placeholders filled in</label></div>
     ${cmds.filter(([k]) => MAIN_CMDS.includes(k)).map(cmdHtml).join('')}
-    ${(more => more.length ? `<details class="xmore" ${xMoreOpen ? 'open' : ''}><summary class="meta">${more.length} more: ${more.map(([k]) => esc(k)).join(', ')}</summary>${more.map(cmdHtml).join('')}</details>` : '')(cmds.filter(([k]) => !MAIN_CMDS.includes(k)))}
+    ${(more => more.length ? `<details class="xmore" ${keepOpen('more')}><summary class="meta">${more.length} more: ${more.map(([k]) => esc(k)).join(', ')}</summary>${more.map(cmdHtml).join('')}</details>` : '')(cmds.filter(([k]) => !MAIN_CMDS.includes(k)))}
     <div class="subhead">Order of precedence <span class="help">the layers of this build, least specific first: a later one wins; the colour of each part above is that of its layer</span></div>${layers}
     <div class="subhead">How each value came about <span class="help">set, changed, appended, reset or removed, layer by layer; earlier values struck through</span></div>${values}
-    ${phs ? `<div class="subhead">Placeholders <span class="help">their values for this build and where they come from</span></div>${phs}` : ''}</div>`;
+    ${phs ? `<div class="subhead">Placeholders <span class="help">their values for this build and where they come from</span></div>${phs}` : ''}
+    ${xprojectHtml(x)}${xcacheHtml(x, o)}</div>`;
 }
+// what the project's clone says (scan_cmake): the defaults of install and tests come from it, presets from it
+function xprojectHtml(x) {
+  const p = x.project;
+  if (!p) return '';
+  const at = a => a.length ? a.map(f => `<code>${esc(f)}</code>`).join(' ') : '<span class="meta">none</span>';
+  return `<div class="subhead">The project <span class="help">what its local clone declares (<span class="mono">${esc(p.path)}</span>, the working tree): the defaults of install and tests come from it</span></div>
+    ${!p.found ? '<p class="cellerr">No CMakeLists.txt there.</p>' : `<table class="xtab">
+      <tr><td>CMake files</td><td>${p.files} (tracked), ${p.options} options declared (offered in the form's CMake fields)</td></tr>
+      <tr><td>install() rules</td><td>${at(p.install)}</td></tr><tr><td>tests</td><td>${at(p.tests)}</td></tr>
+      <tr><td>configure presets</td><td>${p.presets.length ? p.presets.map(n => `<code>${esc(n)}</code>`).join(' ') : '<span class="meta">none (CMakePresets.json)</span>'}${p.user_presets.length ? ` <span class="meta">· in CMakeUserPresets.json, not in a checkout: ${p.user_presets.map(esc).join(', ')}</span>` : ''}</td></tr></table>`}
+    ${p.error ? `<div class="cellerr">${esc(p.error)}</div>` : ''}`;
+}
+// what CMake made of the -D of the configure command (its cache in the build directory, after the last configure)
+let xCacheAll = false, xCacheFilter = '';
+const XSTATE = {same: ['as asked', '--ok'], differs: ['differs', '--warn'], undeclared: ['not declared', '--err'], missing: ['not in the cache', '--muted'], shell: ['from the shell', '--muted']};
+function xcacheHtml(x, o) {
+  const c = x.cache, read = o.cell ? `<button class="small" data-xcache title="Read CMakeCache.txt in the build directory on the machine now">${c ? 'Read again' : 'Read it'}</button>` : '';
+  if (!c) return x.build_system === 'cmake' || o.cell ? `<div class="subhead">CMake's cache <span class="help">what CMake made of the options: read after every configure</span>${read}</div><p class="meta">Not read yet (no configure of this build since${o.cell ? ', or read it now' : ''}).</p>` : '';
+  const bad = c.compare.filter(r => r.state !== 'same' && r.state !== 'shell');
+  const rows = c.compare.map(r => `<tr><td class="mono">${esc(r.name)}</td><td class="mono xwrap">${esc(r.asked)}</td><td class="mono xwrap">${r.cached === null ? '' : esc(r.cached)}${r.type ? ` <span class="meta">${esc(r.type)}</span>` : ''}</td>
+    <td><span class="xst" style="--c:var(${XSTATE[r.state][1]})">${XSTATE[r.state][0]}</span>${r.why ? `<div class="meta">${esc(r.why)}</div>` : ''}</td></tr>`).join('');
+  const f = xCacheFilter.toLowerCase();
+  const ents = c.entries.filter(e => (xCacheAll || !e.advanced) && (!f || (e.name + ' ' + e.help + ' ' + e.value).toLowerCase().includes(f)));
+  return `<div class="subhead">CMake's cache <span class="help">what CMake made of the options of the configure command (its -D and its preset), as its CMakeCache.txt says (after ${c.build ? `build ${c.build}'s configure` : 'the last configure'}, read ${ago(c.at)}; the commands above may be newer)</span>${read}</div>
+    ${bad.length ? `<p class="cellerr">${bad.length} not as asked: ${bad.map(r => esc(r.name)).join(', ')}</p>` : ''}
+    <table class="xtab"><tr><th>option</th><th>asked</th><th>in the cache</th><th></th></tr>${rows}</table>
+    <details class="xcacheall" ${keepOpen('cache')}><summary class="meta">all ${c.entries.length} entries of the cache</summary>
+      <div class="row" style="margin:6px 0"><input type="text" id="xc-filter" data-xcfilter placeholder="filter: name, value or help" value="${esc(xCacheFilter)}" style="flex:1">
+        <label class="meta"><input type="checkbox" data-xcadv ${xCacheAll ? 'checked' : ''}>also advanced ones</label></div>
+      <table class="xtab">${ents.slice(0, 400).map(e => `<tr><td class="mono">${esc(e.name)}${e.advanced ? ' <span class="meta">adv.</span>' : ''}</td><td class="mono xwrap">${esc(e.value)}</td><td class="meta">${esc(e.type)}</td><td class="meta">${esc(e.help)}</td></tr>`).join('')}</table>
+      ${ents.length > 400 ? `<p class="meta">${ents.length - 400} more: filter</p>` : ''}</details>`;
+}
+document.addEventListener('input', ev => {
+  if (!ev.target.matches('[data-xcfilter]')) return;
+  xCacheFilter = ev.target.value;
+  const det = ev.target.closest('details'), pos = ev.target.selectionStart;
+  if (ev.target.closest('#detail')) renderDetail(); else cmdPanelRender();
+  const n = document.querySelector('[data-xcfilter]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
+});
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-xcache]');
+  if (!b) return;
+  pulse(b, true);
+  try { await api('/api/cmake-cache', {code: sel.code, machine: sel.machine, variant: sel.variant}); await loadCell(); }
+  catch (e) { toast(e.message, 6000); } finally { pulse(b, false); }
+});
+document.addEventListener('change', ev => {
+  if (ev.target.matches('[data-xcadv]')) { xCacheAll = ev.target.checked; if (ev.target.closest('#detail')) renderDetail(); else cmdPanelRender(); }
+});
 document.addEventListener('change', ev => {
   if (!ev.target.matches('[data-xfill]')) return;
   xplFilled = ev.target.checked;
@@ -2066,7 +2119,10 @@ function cmakeHtml(l, inherit) {
         : 'options, compilers and flags the configure command is generated from; the layers below add to them and change them'}</span></summary>
       <input type="hidden" data-f="cmake" value="${esc(has ? JSON.stringify(c) : '')}">
       <div class="fields">
+        <label>preset</label><div><input type="text" class="mono" data-c="preset" list="cm-presets" value="${esc(c.preset || '')}" spellcheck="false" placeholder="${inherit ? 'as before' : 'none'}">
+          <div class="hint">a configure preset of the project's CMakePresets.json: <code>--preset NAME</code>; the options here win over its cacheVariables</div></div>
         <label>options</label><div><textarea data-c="options" data-lang="toml" rows="${Math.min(20, opts.split('\n').length + 1)}" spellcheck="false" placeholder="Kokkos_ENABLE_CUDA = true\nKokkos_ARCH_{kokkos_arch} = true\nGPU_TARGETS = {gpu_arch}">${esc(opts)}</textarea>
+          <input type="text" class="mono cm-add" list="cm-opts" placeholder="+ an option of the project (type to search)" spellcheck="false">
           <div class="hint">NAME = value, one per line: -DNAME=value (true/false: ON/OFF); {var} in a name: one option per element of a list var. Not CMAKE_BUILD_TYPE (build type), CMAKE_*_FLAGS (the flags below) or CMAKE_*_COMPILER (compilers)</div></div>
         <label>unset</label><div><input type="text" class="mono" data-c="unset" value="${esc((c.unset || []).join(' '))}" spellcheck="false" placeholder="${inherit ? 'Kokkos_ENABLE_OPENMP' : ''}"><div class="hint">options of the layers before that this one removes</div></div>
         <label>compilers</label><div><textarea data-c="compilers" data-lang="toml" rows="${Math.max(2, comp.split('\n').length + 1)}" spellcheck="false" placeholder="C = gcc\nCXX = g++">${esc(comp)}</textarea><div class="hint">LANG = compiler (C, CXX, CUDA, HIP, Fortran): -DCMAKE_LANG_COMPILER</div></div>
@@ -2098,6 +2154,7 @@ function cmakeSync(det) {  // the fields → the hidden JSON; errors under them
   const rs = [...det.querySelectorAll('[data-creset]')].filter(e => e.checked).map(e => e.dataset.creset);
   if (rs.length) out.reset = rs;
   if (get('generator').value.trim()) out.generator = get('generator').value.trim();
+  if (get('preset').value.trim()) out.preset = get('preset').value.trim();
   for (const k of ['install', 'tests']) if (get(k).value) out[k] = get(k).value === 'true';
   det.querySelector('input[data-f=cmake]').value = Object.keys(out).length ? JSON.stringify(out) : '';
   const er = det.querySelector('.cmk-err');
@@ -2106,9 +2163,40 @@ function cmakeSync(det) {  // the fields → the hidden JSON; errors under them
 }
 for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
   const det = ev.target.closest('details.cmk');
+  if (ev.target.matches('input.cm-add')) { if (evn === 'change') cmakeAddOption(ev.target); return; }
   if (det && !ev.target.matches('input[data-f=cmake]')) cmakeSync(det);
   if (ev.target.matches('select[data-f=build_system]')) cmakeMode();
 });
+// The options and presets the CMake fields offer: what the project's clone declares, what CMake's caches of its builds
+// have (/api/cmake-project), as the datalists cm-opts and cm-presets.
+let cmProject = {};
+async function cmakeOffer(code) {
+  if (!code) return;
+  const fill = d => {
+    const ed = $('#cfg-editor .editor');
+    if (!ed || !cfgSel || cfgSel.name !== code) return;
+    let dl = $('#cm-lists');
+    if (!dl) { ed.insertAdjacentHTML('beforeend', '<div id="cm-lists" hidden></div>'); dl = $('#cm-lists'); }
+    dl.innerHTML = `<datalist id="cm-opts">${d.options.map(o => `<option value="${esc(o.name)}">${esc((o.help || '').slice(0, 90))} — ${esc(o.type)} ${esc(o.default)} (${esc(o.src)})</option>`).join('')}</datalist>
+      <datalist id="cm-presets">${d.presets.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
+    for (const i of ed.querySelectorAll('input.cm-add')) i.placeholder = d.options.length ? `+ one of the ${d.options.length} options of the project (type to search)` : '+ an option (the project declares none we found)';
+  };
+  if (cmProject[code]) return fill(cmProject[code]);
+  try { cmProject[code] = await api(`/api/cmake-project?code=${encodeURIComponent(code)}`); fill(cmProject[code]); } catch (e) { /* (no suggestions) */ }
+}
+function cmakeAddOption(inp) {
+  const name = inp.value.trim(), d = cmProject[cfgSel && cfgSel.name] || {options: []};
+  if (!name) return;
+  const o = d.options.find(x => x.name === name);
+  const det = inp.closest('details.cmk'), ta = [...det.querySelectorAll('textarea[data-c=options]')].find(e => e.closest('details.cmk') === det);
+  if (new RegExp(`^\\s*"?${name.replace(/[.+]/g, '\\$&')}"?\\s*=`, 'm').test(ta.value)) { inp.value = ''; return toast(`${name} is there already`); }
+  const def = o ? (o.type === 'BOOL' ? (cache_on(o.default) ? 'true' : 'false') : cmShowVal(o.default)) : 'true';
+  ta.value = (ta.value.trim() ? ta.value.replace(/\n*$/, '\n') : '') + `${name} = ${def}`;
+  ta.dispatchEvent(new Event('input', {bubbles: true}));
+  inp.value = '';
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+const cache_on = v => ['ON', 'TRUE', 'YES', 'Y', '1'].includes(String(v).trim().toUpperCase());
 function cmakeMode() {  // the CMake fields: with build system cmake (or where a layer has some)
   const ed = $('#cfg-editor .editor'), s = ed && ed.querySelector('select[data-f=build_system]');
   if (ed) ed.classList.toggle('is-cmake', !!s && s.value === 'cmake');
@@ -2367,6 +2455,7 @@ function renderCfgEditor() {
     <div id="cfg-out"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
   ed.querySelectorAll('.fields').forEach(syncSource);
   cmakeMode();
+  if (kind === 'codes' && name) cmakeOffer(name);
   validateCfg();
   if (withCmd) { cmdData = null; cmdRefresh(); }
 }
