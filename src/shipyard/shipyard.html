@@ -474,6 +474,7 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .sub > .row input.subname { flex: 0 1 auto; width: auto; min-width: 160px; max-width: 70%; field-sizing: content; }
 .sub.coll .subsum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub.coll:not(.closed) .subsum { display: none; }
+.sub.coll.closed .bymatch { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub > .row select, .sub > .row input { width: auto; flex: 0 1 220px; }
 .subhead { margin: 18px 0 4px; font-size: 13px; font-weight: 650; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .subhead select { width: auto; }
@@ -2514,7 +2515,8 @@ function subToggle(sub, open) {
     if (s) s.textContent = subSumOf({description: (own('description') || {}).value, branch: (own('branch') || {}).value, current: cur && cur.checked});
   }
   sub.classList.toggle('closed', !open);
-  const k = sub.querySelector(':scope > .row [data-key]'), key = subKey(sub.dataset.layer, k ? k.dataset.orig || k.value : '');
+  const k = sub.querySelector(':scope > .row [data-key]'), k2 = sub.querySelector(':scope > .row [data-key2]');
+  const key = subKey(sub.dataset.layer, (k ? k.dataset.orig || k.value : '') + (k2 ? '=' + k2.value : ''));
   open ? subOpen.add(key) : subOpen.delete(key);
 }
 document.addEventListener('click', ev => {
@@ -3082,7 +3084,7 @@ function machineVarMap() {  // {var: Set of its values} of all machines (and the
   for (const m of ms) for (const [k, v] of Object.entries(machineVars(m))) (vars[k] = vars[k] || new Set()).add(String(v));
   return vars;
 }
-const byBlock = (v, val, l) => (vars => `<div class="sub" data-layer="by"><div class="row"><b>by</b>
+const byBlock = (v, val, l) => (vars => `<div class="${subCls('by', val ? `${v}=${val}` : '')}" data-layer="by"><div class="row">${subHead(l)}<b>by</b>
   ${comboHtml('cfg-byvar-' + (++comboSeq), v, Object.keys(vars).map(k => [k, 'vars of the machines']), 'gpu', false, {attrs: 'data-key', width: '140px', title: 'a var of the machines'})}
   <b>=</b>${comboHtml('cfg-byval-' + (++comboSeq), val, [...Object.entries(vars).flatMap(([k, s]) => [...s].map(x => [x, k])), ['default', 'the others']], 'nvidia', false,
     {attrs: 'data-key2', width: '160px', title: 'its value (default: for the machines without a table of their own)'})}
