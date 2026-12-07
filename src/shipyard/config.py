@@ -4,6 +4,7 @@ from __future__ import annotations
 import fnmatch
 import glob
 import hashlib
+import json
 import os
 import re
 import tomllib
@@ -22,12 +23,14 @@ MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "descri
 ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description", "run"}
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
               "requires_env", "build_type", "build_target", "install_target", "test_target",
-              "list_targets", "list_tests"}
+              "list_targets", "list_tests", "cmake"}
 # list_targets, list_tests: commands that print the targets and tests of a build, run in its build directory
 # (e.g. cmake --build {build} --target help, ctest --test-dir {build} -N); the page offers what they print
 # build_target, install_target: what a study that builds only some targets runs instead of build and install,
 # {build_target} the targets (e.g. make -j {jobs} {build_target}); build_targets: the names a study offers
-CODE_KEYS = LAYER_KEYS | {"path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
+# build_system = "cmake": configure, build, install, test, … generated from the [cmake] tables of the code's layers
+# (buildsys.py); "custom" (the default): written as commands
+CODE_KEYS = LAYER_KEYS | {"build_system", "path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
                          "params", "files", "run", "build_targets", "test_targets"}
 # test_target: a test run of some tests only, {test_target} the name or regex (shell-quoted; e.g.
 # ctest --test-dir {build} -R {test_target}); test_targets: the names (or regexes) offered
@@ -41,6 +44,7 @@ RUN_KEYS = {"env", "launch", "sbatch", "rank_wrapper", "requires_run_env", "sche
             "srun", "launcher"}  # (srun, launcher: the old names of launch, scheduler; still read)
 LAUNCHERS = ("slurm", "shell")  # (the scheduler inside: slurm, or shell = none, one run after another)
 SCHEDULERS = ("slurm", "none")
+BUILD_SYSTEMS = ("custom", "cmake")
 
 
 def run_table(r: dict | None, where: str = "run") -> dict:
@@ -104,6 +108,8 @@ TYPES = {  # key: (check, what it should be)
   "list_targets": (lambda v: isinstance(v, str), "shell lines that print the build targets (e.g. cmake --build {build} --target help)"),
   "list_tests": (lambda v: isinstance(v, str), "shell lines that print the tests (e.g. ctest --test-dir {build} -N)"),
   "scheduler": (lambda v: v in SCHEDULERS, " or ".join(SCHEDULERS)),
+  "build_system": (lambda v: v in BUILD_SYSTEMS, " or ".join(f'"{x}"' for x in BUILD_SYSTEMS)),
+  "cmake": (lambda v: isinstance(v, dict), "a table [... .cmake] (options, unset, compilers, *_flags, reset, generator, args, install, tests)"),
   "rank_wrapper": (lambda v: isinstance(v, str), "a string (a command between srun and the program, per rank)"),
   "sbatch": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of sbatch options"),
   "requires_run_env": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z_]\w*", x) for x in v),
@@ -202,6 +208,13 @@ class Config:
       for m in c.get("machines", []):
         if not known(m):
           raise ValueError(f"codes.{name}.machines: no machine {m!r}")
+    for name, c in self.codes.items():  # (the [cmake] tables of its layers: checked; only with build_system = "cmake")
+      for where, layer in self.code_tables(name):
+        if "cmake" in layer:
+          if c.get("build_system", "custom") != "cmake":
+            raise ValueError(f"{where}.cmake: only with build_system = \"cmake\" in [codes.{name}]")
+          from .buildsys import check_cmake  # (here: buildsys uses this module)
+          check_cmake(layer["cmake"], f"{where}.cmake")
     for name, c in self.codes.items():
       for layer in [c, *c.get("on", {}).values(), *c.get("variants", {}).values(),
                     *[l for t in c.get("by", {}).values() for l in t.values()]]:
@@ -358,6 +371,55 @@ class Config:
                          f"(there are: {', '.join(tables) or 'none'})")
     return out
 
+  def code_tables(self, code) -> list[tuple[str, dict]]:
+    """[(its TOML table, layer)] of every layer of a code: itself, by, on, variants."""
+    c = self.codes[code]
+    return [(f"codes.{code}", c), *[(f"codes.{code}.by.{var}.{val}", l) for var, t in c.get("by", {}).items() for val, l in t.items()],
+            *[(f"codes.{code}.on.{toml_name(m)}", l) for m, l in c.get("on", {}).items()],
+            *[(f"codes.{code}.variants.{toml_name(v)}", l) for v, l in c.get("variants", {}).items()]]
+
+  def layer_info(self, code, machine, variant) -> tuple[list[dict], list[dict]]:
+    """(the layers of a build as render takes them, least specific first: the machine (or M%E), then those of
+    layers(), each {name, table, file, why, empty}; the layers of the code that do not apply to it, and why not)."""
+    c, base = self.codes[code], base_variant(variant)
+    t = self.targets[machine]
+    m, e = t["_machine"], t["_env"]
+    mfile, cfile = str(self.origin[("machines", m)]), str(self.origin[("codes", code)])
+    mvars, evars = self.machines[m].get("vars", {}), (self.machines[m].get("envs") or {}).get(e, {}).get("vars", {}) if e else {}
+    out = [{"name": f"machine {m}" + (f", environment {e}" if e else ""), "table": f"machines.{m}" + (f".envs.{toml_name(e)}" if e else ""),
+            "file": mfile, "why": "where it is built: its vars, wrapper, jobs and environment", "empty": False},
+           {"name": f"code {code}", "table": f"codes.{code}", "file": cfile, "why": "the code built", "empty": False}]
+    inactive = []
+    chosen = {var: key for var, _, key, _ in self.by_layers(code, machine)}
+    for var, val, key, _ in self.by_layers(code, machine):
+      src = (f"environment {e} has vars.{var} = {text_of(evars[var])}" if var in evars
+             else f"machine {m} has vars.{var} = {text_of(mvars[var])}" if var in mvars else f"machine {m} has no var {var}")
+      out.append({"name": f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
+                  "why": src + (f" (no table of its own: {BY_DEFAULT})" if key == BY_DEFAULT and val is not None else ""), "empty": False})
+    for var, tables in c.get("by", {}).items():
+      for key in tables:
+        if key != chosen.get(var):
+          inactive.append({"name": f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
+                           "why": f"not this one: {var} is {text_of(t.get('vars', {}).get(var, '(not set)'))} on {machine}"})
+    on = c.get("on", {})
+    out.append({"name": f"on {m}", "table": f"codes.{code}.on.{toml_name(m)}", "file": cfile, "why": "this build's machine",
+                "empty": m not in on})
+    if machine != m:
+      out.append({"name": f"on {machine}", "table": f"codes.{code}.on.{toml_name(machine)}", "file": cfile,
+                  "why": "this build's environment", "empty": machine not in on})
+    else:
+      out.append({"name": "(no environment)", "table": "", "file": "", "why": "", "empty": True})
+    for k in on:
+      if k not in (m, machine):
+        inactive.append({"name": f"on {k}", "table": f"codes.{code}.on.{toml_name(k)}", "file": cfile, "why": f"another machine than {machine}"})
+    vs = c.get("variants", {})
+    out.append({"name": f"variant {base}", "table": f"codes.{code}.variants.{toml_name(base)}" if base != "default" else "", "file": cfile,
+                "why": "this build's variant", "empty": base == "default" or base not in vs})
+    for v in vs:
+      if v != base:
+        inactive.append({"name": f"variant {v}", "table": f"codes.{code}.variants.{toml_name(v)}", "file": cfile, "why": f"another variant than {base}"})
+    return out, inactive
+
   def layer_names(self, code, machine, variant) -> list[str]:
     """What the layers of a build are, as the page shows them."""
     c = self.codes[code]
@@ -386,6 +448,11 @@ class Config:
       if "needs" in layer:
         out = self.needs_of(layer)
     return {d: v or (variant if variant in self.variants(d) else "default") for d, v in out.items()}
+
+
+def toml_name(k: str) -> str:
+  """A key as a TOML table path writes it (quoted unless bare)."""
+  return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k)
 
 
 def text_of(v) -> str:

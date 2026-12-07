@@ -43,6 +43,10 @@ class Handler(BaseHandler):
     text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)), arg.get("part"))
     self.send_json({"text": text, "offset": offset, "state": state, "size": size})
 
+  def get_explain(self, arg):
+    """How the commands of a build come about (render(explain=True))."""
+    self.send_json(self.hub.render(arg["code"], arg["machine"], arg.get("variant", "default"), explain=True)["explain"])
+
   def get_cell(self, arg):
     key = (arg["code"], arg["machine"], arg.get("variant", "default"))
     builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
@@ -273,6 +277,7 @@ Handler.ROUTES = [
   ("GET", r"/api/build/(\d+)/diagnostics", Handler.get_diagnostics),
   ("GET", r"/api/preview", Handler.get_preview),
   ("GET", r"/api/cell", Handler.get_cell),
+  ("GET", r"/api/explain", Handler.get_explain),
   ("POST", r"/api/build", Handler.post_build),
   ("POST", r"/api/test", Handler.post_test),
   ("POST", r"/api/stage", Handler.post_stage),

@@ -1822,9 +1822,18 @@ function fld(label, key, value, o = {}) {
 const LAYER_FIELDS = [['env', 'env'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
                       ['test_target', 'test target'], ['list_targets', 'list targets'], ['list_tests', 'list tests'], ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'vars'],
                       ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
+// what the form does not edit yet, kept as it is: build_system, a layer's [cmake] table (edited in the TOML)
+function keptHtml(l) {
+  let c = null;
+  try { c = l.cmake ? JSON.parse(l.cmake) : null; } catch { c = null; }
+  const n = c ? Object.keys(c.options || {}).length : 0;
+  return (l.build_system ? `<input type="hidden" data-f="build_system" value="${esc(l.build_system)}">` : '')
+    + (l.cmake ? `<input type="hidden" data-f="cmake" value="${esc(l.cmake)}">` : '')
+    + (l.build_system === 'cmake' || c ? `<div class="meta" style="grid-column:1/-1">${l.build_system === 'cmake' ? 'build system: <b>cmake</b> (the commands are generated) · ' : ''}${c ? `cmake: ${n} option${n !== 1 ? 's' : ''}${Object.keys(c).filter(k => k !== 'options').map(k => ', ' + esc(k)).join('')}` : ''} — edited in the TOML for now; <code>shipyard explain</code> shows how the commands come about</div>` : '');
+}
 function layerFields(l, inherit) {
   const all = layerFieldsAll(l, inherit);
-  if (!inherit) return all;
+  if (!inherit) return all + keptHtml(l);
   const wrap = document.createElement('div');
   wrap.innerHTML = all;
   const out = [], kids = [...wrap.children];
@@ -1832,7 +1841,7 @@ function layerFields(l, inherit) {
     const key = kids[i + 1].querySelector('[data-f]').dataset.f, has = !!l[key] && String(l[key]).trim() !== '';
     out.push(`<div class="lf${has ? '' : ' off'}" data-lf="${key}">${kids[i].outerHTML}${kids[i + 1].outerHTML}</div>`);
   }
-  return out.join('') + `<div class="lfadd">${LAYER_FIELDS.map(([k, n]) => `<a data-lfadd="${k}" ${l[k] && String(l[k]).trim() ? 'hidden' : ''}>+ ${n}</a>`).join('')}</div>`;
+  return out.join('') + keptHtml(l) + `<div class="lfadd">${LAYER_FIELDS.map(([k, n]) => `<a data-lfadd="${k}" ${l[k] && String(l[k]).trim() ? 'hidden' : ''}>+ ${n}</a>`).join('')}</div>`;
 }
 document.addEventListener('click', ev => {
   const a = ev.target.closest('[data-lfadd]');

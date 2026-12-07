@@ -271,7 +271,8 @@ def to_form(kind: str, d: dict) -> dict:
             "test_on_build": bool(l.get("test_on_build")),
             "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
             "needs": needs_text(l.get("needs")) if "needs" in l else "",
-            "requires_env": ", ".join(l.get("requires_env", [])), "build_type": str(l.get("build_type", ""))}
+            "requires_env": ", ".join(l.get("requires_env", [])), "build_type": str(l.get("build_type", "")),
+            "cmake": json.dumps(l["cmake"]) if l.get("cmake") else ""}  # (the form keeps it as it is: edited in the TOML)
   if kind == "machines":
     return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
             "wrapper": d.get("wrapper", ""),
@@ -284,7 +285,7 @@ def to_form(kind: str, d: dict) -> dict:
   out = layer(d)
   out.update(run_form(d.get("run")), params=vars_text(d.get("params", {})), build_targets=" ".join(d.get("build_targets", [])),
              test_targets="\n".join(d.get("test_targets", [])))
-  out.update(path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
+  out.update(build_system=d.get("build_system", ""), path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
              current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
              envs=list(d["envs"]) if "envs" in d else None,
              on={m: layer(l) for m, l in d.get("on", {}).items()},
@@ -326,6 +327,11 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["needs"] = parse_needs(l["needs"])
     if text("build_type", l).strip():
       out["build_type"] = text("build_type", l).strip()
+    if text("cmake", l).strip():  # (kept as it was: the form does not edit it yet)
+      try:
+        out["cmake"] = json.loads(text("cmake", l))
+      except ValueError:
+        raise ValueError(f"{where}: cmake: not a table") from None
     req = [x for x in re.split(r"[,\s]+", text("requires_env", l)) if x]
     if req:
       bad = [x for x in req if not re.fullmatch(r"[A-Za-z_]\w*", x)]
@@ -385,6 +391,8 @@ def from_form(kind: str, f: dict, name: str) -> dict:
   for k in ("description", "path"):
     if text(k).strip():
       out[k] = text(k).strip()
+  if text("build_system").strip() and text("build_system").strip() != "custom":
+    out["build_system"] = text("build_system").strip()
   if f.get("current"):  # (also what untracked = true was)
     out["current"] = True
   elif text("branch").strip():

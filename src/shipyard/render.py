@@ -7,7 +7,8 @@ import re
 import shlex
 from pathlib import Path
 
-from .config import PLACEHOLDER, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
+from .buildsys import PH, cmake_commands, decided_by, merge_cmake
+from .config import PLACEHOLDER, toml_name, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
 from .logs import detect_build_type
 from .names import base_of, env_of, variant_dir
 from .params import instance_dir, param_values, recipe_id, resolve_params, split_instance
@@ -141,6 +142,98 @@ def prepare_body(rec: list) -> str:
   return "\n".join(out)
 
 
+CMD_KEYS = ("configure", "build", "install", "test", "test_wrapper", "build_target", "install_target", "test_target",
+            "list_targets", "list_tests", "test_on_build")
+EXPLAINED = ("configure", "build", "install", "test", "build_target", "test_target", "list_targets", "list_tests")
+BUILTIN = {"src": "shipyard's checkout of the code for this build", "build": "the build directory of this build",
+           "prefix": "the install directory of this build", "root": "the machine's root directory (root)",
+           "jobs": "jobs of the machine or environment (default: $(nproc))", "machine": "the machine", "env": "the environment",
+           "code": "the code", "variant": "the variant", "build_type": "build_type (below)",
+           "cmake_build_type": "-DCMAKE_BUILD_TYPE= of build_type", "study_cmake_args": "a study's CMake flags (its parameter build)",
+           "study_make_args": "a study's make variables (its parameter build)", "build_target": "the targets of a Build of some targets",
+           "test_target": "the test (name or regex) of a test run of some tests"}
+
+
+def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, bt_events, gen, cmd, cmd_src, bodies,
+                  values, lists, raw_src, where, study_cmake, study_make) -> dict:
+  """How a build's commands came about (render(explain=True)): {build_system, layers [{n, name, table, file, why,
+  empty, decides}], inactive, values [{key, final, layer, events}], commands {name: {source, layer, template, text,
+  generated, tokens, why}}, placeholders {name: {value, source}}}."""
+  m, e = cfg.targets[machine]["_machine"], cfg.targets[machine]["_env"]
+  evars = (cfg.machines[m].get("envs") or {}).get(e, {}).get("vars", {}) if e else {}
+  vals = []
+  for key, evs in cm_events.items():
+    final = next((x["value"] for x in reversed(evs) if x["action"] != "expand"), None)
+    if key in ("install", "tests"):
+      final = evs[-1]["value"]
+    elif key.startswith(("option ", "compiler ")) and evs[-1]["action"] == "unset":
+      final = None
+    elif not key.startswith(("option ", "compiler ", "generator")):  # (a list: what is in it now)
+      acc = []
+      for x in evs:
+        acc = [] if x["action"] == "reset" else acc + list(x["value"] or [])
+      final = acc
+    vals.append({"key": key, "final": final, "layer": decided_by(evs), "events": evs,
+                 "changed": sum(1 for x in evs if x["action"] in ("change", "unset", "reset")) > 0})
+  if bt_events:
+    vals.append({"key": "build_type", "final": bt_events[-1]["value"], "layer": bt_events[-1]["layer"], "events": bt_events,
+                 "changed": any(x["action"] == "change" for x in bt_events)})
+  decides = {}
+  for v in vals:
+    for x in v["events"]:
+      if x["layer"] is not None:
+        decides.setdefault(x["layer"], []).append(v["key"])
+  for k, src in cmd_src.items():
+    if isinstance(src, int):
+      decides.setdefault(src, []).append(f"{k} (written by hand)")
+  layers = [dict(x, n=i, decides=list(dict.fromkeys(decides.get(i, [])))) for i, x in enumerate(info)]
+
+  def fill(t):
+    from .config import substitute
+    return substitute(t, values, where, lists)
+  commands, used = {}, set()
+  for k in EXPLAINED:
+    tpl, src = cmd.get(k), cmd_src.get(k)
+    c = {"source": None, "layer": None, "template": tpl, "text": None, "generated": None, "tokens": None, "why": None}
+    if tpl is not None and str(tpl).strip():
+      used |= set(PH.findall(str(tpl)))
+      c["text"] = bodies[k] if k in bodies else fill(str(tpl).strip("\n"))
+      if src == "generated":
+        c["source"] = "generated"
+        c["tokens"] = [{"template": t, "text": fill(t), "key": key,
+                        "layer": next((v["layer"] for v in vals if v["key"] == key), None) if key else None} for t, key in gen[k]["tokens"]]
+      else:
+        c["source"], c["layer"] = "layer", src
+        c["why"] = f"written in {info[src]['table']}.{k}"
+        if gen and gen.get(k):
+          c["generated"] = gen[k]["text"]
+      if k == "configure" and study_cmake and "{study_cmake_args}" not in str(tpl):
+        c["why"] = (c["why"] + "; " if c["why"] else "") + "the study's CMake flags added at the end of its cmake call"
+      if k in ("build", "install", "test") and study_make and "{study_make_args}" not in str(tpl):
+        c["why"] = (c["why"] + "; " if c["why"] else "") + "the study's make variables in MAKEFLAGS"
+    elif build_system == "cmake" and k in ("install", "install_target", "test", "test_target", "list_tests"):
+      key = "install" if k == "install" else "tests"
+      ev = next((v for v in vals if v["key"] == key), None)
+      n = ev["layer"] if ev else None
+      c["why"] = f"{key} = false in {info[n]['table']}.cmake" if n is not None else f"no {k}"
+    else:
+      c["why"] = f"no {k} command in any layer" + (" (codes." + code + "." + k + ")" if build_system == "custom" else "")
+    commands[k] = c
+  for t in (gen or {}).values():
+    if t:
+      used |= set(PH.findall(t["text"]))
+  ph = {}
+  for n in sorted(used):
+    if n in raw_src:
+      i = raw_src[n]
+      table = (f"machines.{m}.envs.{toml_name(e)}.vars" if n in evars else f"machines.{m}.vars") if i == 0 else f"{info[i]['table']}.vars"
+      ph[n] = {"value": values.get(n, ""), "source": f"var {n} of {info[i]['name']} ({table})", "layer": i}
+    else:
+      ph[n] = {"value": values.get(n, ""), "source": BUILTIN.get(n) or ("of a code it needs" if "." in n else "shipyard"), "layer": None}
+  return {"build_system": build_system, "layers": layers, "inactive": inactive, "values": vals, "commands": commands,
+          "placeholders": ph}
+
+
 def build_paths(root: str, target: str, code: str, variant: str) -> dict:
   """{src, build, prefix} of a build on the machine: <root>[/envs/ENV]/{src,build,install}/CODE/VARIANT, a
   parameter build under params/ (CODE/VARIANT/p-HASH)."""
@@ -158,10 +251,12 @@ class Render:
   """Yard: rendering a build."""
 
   # rendering a build
-  def render(self, code, machine, variant, root=None, build_id=None, targets=None, test=None) -> dict:
+  def render(self, code, machine, variant, root=None, build_id=None, targets=None, test=None, explain=False) -> dict:
     """env.sh, build.sh, wrapper, paths and needs of a build, resolved (root: on the machine). targets: a Build of
     only these (the code's build_target command; a study's build_target in its recipe does the same). test: a
-    test run of only this test, a name or regex (the code's test_target command, {test_target} it shell-quoted)."""
+    test run of only this test, a name or regex (the code's test_target command, {test_target} it shell-quoted).
+    explain: also how each command came about ("explain": the layers and why they apply, every value's history,
+    each command's source and parts, the placeholders it uses)."""
     cfg = self.config()
     cfg.check_cell(code, machine, variant)
     mc = cfg.targets[machine]
@@ -199,20 +294,22 @@ class Render:
       for k, val in {**paths(d, dv), "variant": dv}.items():
         values[f"{d}.{k}"] = val
     layers = [mc] + cfg.layers(code, machine, variant)
-    raw = {}
-    for layer in layers:
+    raw, raw_src = {}, {}  # (raw_src: the layer each var comes from)
+    for i, layer in enumerate(layers):
       raw.update({k: text_of(v) for k, v in layer.get("vars", {}).items()})
+      raw_src.update({k: i for k in layer.get("vars", {})})
     # build_type (the most specific layer that sets it; formerly a var of that name): {build_type},
     # and {cmake_build_type}, -DCMAKE_BUILD_TYPE=... or nothing
-    build_type = None
-    for layer in layers:  # (the most specific layer wins, whichever way it sets it)
+    build_type, bt_events = None, []
+    for i, layer in enumerate(layers):  # (the most specific layer wins, whichever way it sets it)
       lv = layer.get("vars", {})
       if "build_type" in layer and "build_type" in lv:
         raise ValueError(f"{code}: build_type is set, and also as vars.build_type in the same table: keep build_type")
-      if "build_type" in lv:
-        build_type = text_of(lv["build_type"])
-      if "build_type" in layer and layer is not mc:
-        build_type = layer["build_type"]
+      for how, v in (("vars.build_type", lv.get("build_type")), ("build_type", layer.get("build_type") if layer is not mc else None)):
+        if v is not None:
+          bt_events.append({"layer": i, "action": "set" if build_type is None else "same" if build_type == text_of(v) else "change",
+                            "value": text_of(v), "before": build_type, "why": how})
+          build_type = text_of(v)
     raw.pop("build_type", None)
     lists = {}  # (for {name|pattern}: the elements of each var, the most specific layer's)
     for layer in layers:
@@ -234,22 +331,27 @@ class Render:
     values.update(pvals)
     where = f"{code}@{machine}:{variant}"
     requires = list(dict.fromkeys(v for layer in layers[1:] for v in layer.get("requires_env", [])))  # (they add up)
-    build, configure, wrapper = None, None, ""
-    install = test = test_wrapper = None
-    build_t = install_t = test_t = list_t = list_ts = None
-    test_on_build = False
-    for layer in layers:
-      if layer is not mc:
-        build_t, install_t = layer.get("build_target", build_t), layer.get("install_target", install_t)
-        test_t = layer.get("test_target", test_t)
-        list_t, list_ts = layer.get("list_targets", list_t), layer.get("list_tests", list_ts)
-      build = layer.get("build", build) if layer is not mc else None
-      configure = layer.get("configure", configure) if layer is not mc else None
+    build_system = cfg.codes[code].get("build_system", "custom")
+    info = inactive = None
+    gen, cm_events = None, {}
+    if build_system == "cmake":  # (the commands generated from the [cmake] tables of its layers: the defaults)
+      info, inactive = cfg.layer_info(code, machine, variant)
+      cm_state, cm_events = merge_cmake([(i, l["cmake"]) for i, l in enumerate(layers) if l is not mc and l.get("cmake")],
+                                        values, lists, lambda n: info[n]["table"])
+      gen = cmake_commands(cm_state, bool(build_type), bool(cmake_args))
+    cmd = {k: None for k in CMD_KEYS}
+    cmd["test_on_build"], cmd_src, wrapper = False, {}, ""
+    for k, g in (gen or {}).items():
+      cmd[k], cmd_src[k] = (g["text"] if g else None), "generated"
+    for i, layer in enumerate(layers):  # (a command written in a layer: over the generated one, and the layers before)
       wrapper = text_of(layer.get("wrapper", wrapper))
       if layer is not mc:
-        install, test = layer.get("install", install), layer.get("test", test)
-        test_wrapper = layer.get("test_wrapper", test_wrapper)
-        test_on_build = layer.get("test_on_build", test_on_build)
+        for k in CMD_KEYS:
+          if k in layer:
+            cmd[k], cmd_src[k] = layer[k], i
+    configure, build, install, test, test_wrapper = (cmd[k] for k in ("configure", "build", "install", "test", "test_wrapper"))
+    build_t, install_t, test_t = cmd["build_target"], cmd["install_target"], cmd["test_target"]
+    list_t, list_ts, test_on_build = cmd["list_targets"], cmd["list_tests"], cmd["test_on_build"]
     if not build:
       raise ValueError(f"{where}: no build command (codes.{code}.build)")
     if test_only:  # (a test run of some tests)
@@ -323,7 +425,14 @@ class Render:
     test_sh = script("tests", test_body) if test_body.strip() else None
     lists_sh = {k: script(f"list of the {k}", substitute(str(t).strip("\n"), values, f"{where} list_{k}", lists))
                 for k, t in (("targets", list_t), ("tests", list_ts)) if t and str(t).strip()}
-    return {"env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
+    out_explain = None
+    if explain:
+      if info is None:
+        info, inactive = cfg.layer_info(code, machine, variant)
+      bodies = {"configure": configure_body, "build": build_body, "install": install_body, "test": test_body}
+      out_explain = explain_build(cfg, code, machine, build_system, info, inactive, cm_events, bt_events, gen, cmd, cmd_src,
+                                  bodies, values, lists, raw_src, where, bool(cmake_args), bool(make_args))
+    return {"explain": out_explain, "env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
             "layers": cfg.layer_names(code, machine, variant),
             "build_target": bool(build_t), "targets": targets or None, "commands": commands, "test_target": bool(test_t),

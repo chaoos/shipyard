@@ -23,6 +23,7 @@ shipyard update openqcd@daint      # what is needed: quda@daint first if it is s
 shipyard update quda:debug@gpu7 -d # in the background (log -f, status or the page follow it)
 shipyard configure quda@daint      # one stage alone: configure, build, install, test or clean
 shipyard show openqcd@mi300        # the env.sh and build.sh it would run (--resolve: ask for the root)
+shipyard explain kronos@daint       # how each command came about: layers, flags, values and why
 shipyard remote -v                 # new commits on the remotes? not pushed, uncommitted (--fetch)
 shipyard study plan strong-daint   # a study: its runs, the builds they need, node-hours, problems
 shipyard study submit strong-daint # builds what is missing, then submits the job arrays (--failed, --point)
@@ -78,6 +79,27 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `ON`/`OFF`. `{name|pattern}` repeats the pattern per element (`*`), and gives nothing for an empty
   or unset var: `{kokkos_arch|-DKokkos_ARCH_*=ON}`. `{build_type}`, `{cmake_build_type}`
   (`-DCMAKE_BUILD_TYPE=…` or nothing): with `build_type` set, a configure command must use one.
+- **CMake codes** (`build_system = "cmake"` on the code): the commands are generated from
+  `[cmake]` tables on the code and its layers (`[codes.C.cmake]`, `[codes.C.by.gpu.nvidia.cmake]`,
+  `[codes.C.on."M%E".cmake]`, `[codes.C.variants.V.cmake]`), merged from general to specific:
+  `options` (`Kokkos_ENABLE_CUDA = true`, true/false become ON/OFF) and `compilers`
+  (`{ CXX = "amdclang++" }`) per name, the later layer wins; `unset = ["Kokkos_ENABLE_OPENMP"]`
+  removes an option; `c_flags`, `cxx_flags`, `cuda_flags`, `hip_flags`, `fortran_flags`,
+  `linker_flags` and `args` (more words for configure) are appended, `reset = ["cxx_flags"]` drops
+  what the layers before added; `generator` (e.g. `"Ninja"`), `install` and `tests` (true/false)
+  are replaced. An option's name may name a var: `"Kokkos_ARCH_{kokkos_arch}" = true` gives one
+  option per element of the list (none for an empty one). `CMAKE_BUILD_TYPE`, the `CMAKE_*_FLAGS`
+  and `CMAKE_*_COMPILER` are set through `build_type`, the flag lists and `compilers`.
+  Generated: `cmake -S {src} -B {build} -G … {cmake_build_type} -DCMAKE_INSTALL_PREFIX={prefix} …`,
+  `cmake --build {build} -j {jobs}` (and `--target {build_target}`), `cmake --install {build}`,
+  `ctest --test-dir {build} -j {jobs} --output-on-failure` (and `-R {test_target}`), the lists of
+  targets and tests. A command written by hand in any layer (`configure = "…"`) replaces the
+  generated one. The `[cmake]` tables are edited in the TOML for now (the page keeps them).
+- **Why a command looks as it does:** `shipyard explain quda@daint [-c configure]` lists the build's
+  layers in order (a later one wins: which table, which file, what each decided), the layers that
+  do not apply and why (another var value, machine or variant), how each value came about (set,
+  changed, appended, reset, unset, layer by layer), and each command: generated or written where,
+  each part with the key and layer it comes from, and every placeholder's value and source.
 - **Parameter builds:** a code's *Build parameters* declare compile-time parameters with their
   defaults (`L = [8, 8, 8, 8]`, `NPROC = [1, 1, 1, 1]`, `GDR = 0`), usable as placeholders `{L}`
   (elements separated by spaces) and `{L0}`, `{L1}`, …; its *Generated files* (e.g. `include/global.h`
