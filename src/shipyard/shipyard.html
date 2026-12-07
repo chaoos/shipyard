@@ -190,6 +190,14 @@ button[data-cmd-open].on { background: var(--accent); color: var(--accent-fg); b
 details.bsys:not(.has):not(.on) { display: none; }
 details.bsys { border-left: 3px solid var(--line); padding-left: 10px; margin: 6px 0; }
 details.bsys.bad { border-left-color: var(--err); }
+.bh-bar { display: none; grid-column: 1 / -1; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.editor.is-generated .bh-bar { display: flex; }
+.editor.is-generated:not(.bh-all) .fields > .bh.empty { display: none; }
+.editor.is-generated .fields > label.bh:not(.empty)::after, .editor.is-generated .bh-set > label::after { content: 'by hand'; display: block; font-size: 11px; color: var(--warn); }
+.lfadd-bh { display: contents; }
+.lfadd-bh > .help { display: none; }
+.editor.is-generated .lfadd-bh { display: flex; gap: 4px 12px; flex-wrap: wrap; width: 100%; }
+.editor.is-generated .lfadd-bh > .help { display: inline; }
 .editor details.bsys.has:not(.on) > summary::after { content: ' — not used: the build system is another'; color: var(--warn); font-size: 12px; }
 .flash { animation: flash 1.2s ease-out; }
 @keyframes flash { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 3px transparent; } }
@@ -2104,7 +2112,7 @@ function xcustomise(cmd) {
 // The settings of a build system in a layer ([… .cmake], [… .make], [… .autotools], [… .meson]): fields of their own
 // (BS: per system, [key, kind, label, options]; kind map: NAME = value lines, names: words, list: words (appended;
 // reset), words: a list that is replaced, text, tri: as before / yes / no), kept as JSON in a hidden data-f=SYSTEM.
-const FLAG_LISTS = (pairs, via) => pairs.map(([k, n]) => [k, 'list', n, {hint: via}]);
+const FLAG_LISTS = (pairs, via) => pairs.map(([k, n, v]) => [k, 'list', n, {hint: via(v || n)}]);
 const BS = {
   cmake: {label: 'CMake', what: 'options, compilers and flags the configure command is generated from', fields: [
     ['preset', 'text', 'preset', {list: 'preset', ph: 'none', hint: "a configure preset of the project's CMakePresets.json: <code>--preset NAME</code>; the options here win over its cacheVariables"}],
@@ -2112,7 +2120,7 @@ const BS = {
       hint: 'NAME = value, one per line: -DNAME=value (true/false: ON/OFF); {var} in a name: one option per element of a list var. Not CMAKE_BUILD_TYPE (build type), CMAKE_*_FLAGS (the flags below) or CMAKE_*_COMPILER (compilers)'}],
     ['unset', 'names', 'unset', {ph: 'Kokkos_ENABLE_OPENMP', hint: 'options of the layers before that this one removes'}],
     ['compilers', 'map', 'compilers', {str: true, ph: 'C = gcc\nCXX = g++', hint: 'LANG = compiler (C, CXX, CUDA, HIP, Fortran): -DCMAKE_LANG_COMPILER'}],
-    ...FLAG_LISTS([['c_flags', 'C flags'], ['cxx_flags', 'C++ flags'], ['cuda_flags', 'CUDA flags'], ['hip_flags', 'HIP flags'], ['fortran_flags', 'Fortran flags'], ['linker_flags', 'linker flags']], '-DCMAKE_…_FLAGS'),
+    ...FLAG_LISTS([['c_flags', 'C flags', 'C'], ['cxx_flags', 'C++ flags', 'CXX'], ['cuda_flags', 'CUDA flags', 'CUDA'], ['hip_flags', 'HIP flags', 'HIP'], ['fortran_flags', 'Fortran flags', 'Fortran'], ['linker_flags', 'linker flags', 'EXE_LINKER']], v => `-DCMAKE_${v}_FLAGS`),
     ['args', 'list', 'more arguments', {ph: '--log-level=VERBOSE'}],
     ['generator', 'text', 'generator', {ph: "CMake's default (e.g. Ninja)"}],
     ['install', 'tri', 'install step', {what: 'cmake --install {build}'}], ['tests', 'tri', 'tests', {what: 'ctest --test-dir {build}'}]]},
@@ -2124,7 +2132,7 @@ const BS = {
     ['environment', 'map', 'environment', {add: true, ph: 'GPU_ARCH = {gpu_arch}', hint: 'NAME = value in the environment of make: only where the Makefile leaves it to it (NAME ?= …, or not set)'}],
     ['unset', 'names', 'unset', {hint: 'variables (or environment) of the layers before that this one removes'}],
     ...FLAG_LISTS([['cflags', 'CFLAGS'], ['cxxflags', 'CXXFLAGS'], ['fflags', 'FFLAGS'], ['cppflags', 'CPPFLAGS'], ['ldflags', 'LDFLAGS']],
-      "in the environment: the Makefile's CFLAGS += … adds to them (one that sets CFLAGS = … itself ignores them: use variables)"),
+      v => `in the environment: the Makefile's ${v} += … adds to them (one that sets ${v} = … itself ignores them: use variables)`),
     ['prefix_var', 'text', 'prefix variable', {ph: 'from the Makefile: PREFIX or prefix', hint: 'make install VAR={prefix}'}],
     ['install_target', 'text', 'install target', {ph: 'install'}], ['test_target', 'text', 'test target', {ph: 'from the Makefile: test or check'}],
     ['install', 'tri', 'install step', {what: 'make install'}], ['tests', 'tri', 'tests', {what: 'make test'}]]},
@@ -2133,14 +2141,14 @@ const BS = {
     ['with', 'map', 'with', {add: true, ph: 'mpi = /opt/mpi\nblas = false', hint: 'NAME = value / true / false: --with-NAME=value, --with-NAME, --without-NAME'}],
     ['variables', 'map', 'variables', {ph: 'CC = mpicc', hint: 'NAME = value as arguments of configure (CC, CXX, FC, …: configure keeps them)'}],
     ['unset', 'names', 'unset'],
-    ...FLAG_LISTS([['cflags', 'CFLAGS'], ['cxxflags', 'CXXFLAGS'], ['fflags', 'FCFLAGS'], ['cppflags', 'CPPFLAGS'], ['ldflags', 'LDFLAGS']], 'CFLAGS="…" as an argument of configure'),
+    ...FLAG_LISTS([['cflags', 'CFLAGS'], ['cxxflags', 'CXXFLAGS'], ['fflags', 'FCFLAGS'], ['cppflags', 'CPPFLAGS'], ['ldflags', 'LDFLAGS']], v => `${v}="…" as an argument of configure`),
     ['args', 'list', 'more arguments', {ph: '--disable-silent-rules'}],
     ['bootstrap', 'tri', 'autoreconf', {what: 'autoreconf -fi first, if the source has no configure script (default: if the repository has none)'}],
     ['install', 'tri', 'install step', {what: 'make install'}], ['tests', 'tri', 'tests', {what: 'make check'}]]},
   meson: {label: 'meson', what: 'the options of meson setup; meson compile, install and test', fields: [
     ['options', 'map', 'options', {add: true, ph: 'fast = true\nblock = 8', hint: 'NAME = value, one per line: -DNAME=value (the build type: --buildtype from build type)'}],
     ['unset', 'names', 'unset'],
-    ...FLAG_LISTS([['c_args', 'c_args'], ['cpp_args', 'cpp_args'], ['fortran_args', 'fortran_args'], ['c_link_args', 'c_link_args'], ['cpp_link_args', 'cpp_link_args']], '-Dc_args="…"'),
+    ...FLAG_LISTS([['c_args', 'c_args'], ['cpp_args', 'cpp_args'], ['fortran_args', 'fortran_args'], ['c_link_args', 'c_link_args'], ['cpp_link_args', 'cpp_link_args']], v => `-D${v}="…"`),
     ['args', 'list', 'more arguments', {ph: '--wrap-mode=nodownload'}],
     ['backend', 'text', 'backend', {ph: 'ninja'}],
     ['install', 'tri', 'install step', {what: 'meson install'}], ['tests', 'tri', 'tests', {what: 'meson test'}]]},
@@ -2261,16 +2269,48 @@ const cache_on = v => ['ON', 'TRUE', 'YES', 'Y', '1'].includes(String(v).trim().
 function bsMode() {  // the fields of the build system chosen (and of others a layer has some of)
   const ed = $('#cfg-editor .editor'), s = ed && ed.querySelector('select[data-f=build_system]');
   if (!ed) return;
-  const sys = s ? s.value : 'custom';
-  for (const d of ed.querySelectorAll('details.bsys')) d.classList.toggle('on', d.dataset.sys === sys);
-  ed.classList.toggle('is-generated', sys !== 'custom');
+  const sys = s ? s.value : 'custom', gen = sys !== 'custom';
+  for (const d of ed.querySelectorAll('details.bsys')) {
+    const on = d.dataset.sys === sys;
+    if (on && !d.classList.contains('on') && !d.closest('.sub')) d.open = true;  // (the code's own: open when chosen)
+    d.classList.toggle('on', on);
+  }
+  ed.classList.toggle('is-generated', gen);
+  if (!s) return;
+  // build type: in the settings of cmake and meson (-DCMAKE_BUILD_TYPE, --buildtype); else where it was
+  const bt = [...ed.querySelectorAll('[data-bh="build_type"]')], home = ed.querySelector('[data-bt-home]');
+  const box = ['cmake', 'meson'].includes(sys) && [...ed.querySelectorAll(`details.bsys[data-sys="${sys}"]`)].find(d => !d.closest('.sub'));
+  if (bt.length === 2 && home) {
+    if (box) { box.querySelector('.fields').prepend(...bt); bt.forEach(e => e.classList.remove('bh')); }
+    else if (bt[0].previousElementSibling !== home) { home.after(...bt); bt.forEach(e => e.classList.add('bh')); }
+  }
+  // the commands written by hand: with a generated build system, the empty ones hidden (each one there replaces the generated one)
+  const set = [];
+  for (const k of BH_KEYS) {
+    const f = [...ed.querySelectorAll(`.fields > [data-bh="${k}"]`)];
+    const inp = f.length && f[1].querySelector(`[data-f="${k}"]`), has = !!(inp && inp.value.trim());
+    f.forEach(e => e.classList.toggle('empty', !has));
+    if (has) set.push(k);
+  }
+  if (!box) {
+    const b = bt.length ? bt[1].querySelector('[data-f="build_type"]') : null, has = !!(b && b.value.trim());
+    bt.forEach(e => e.classList.toggle('empty', !has));
+  }
+  for (const f of ed.querySelectorAll('.sub .lf')) f.classList.toggle('bh-set', BH_KEYS.includes(f.dataset.lf) && !f.classList.contains('off'));
+  const bar = ed.querySelector('.bh-bar'), all = ed.classList.contains('bh-all');
+  if (bar) bar.innerHTML = `<b>Commands written by hand</b> <span class="help">${set.length ? `${set.map(k => `<code>${k}</code>`).join(' ')}: replace${set.length === 1 ? 's' : ''} the generated one${set.length === 1 ? '' : 's'}; the others are generated` : `none: every command is generated from the ${esc((BS[sys] || {label: sys}).label)} settings above`}</span>
+    <a data-bh-all>${all ? 'hide the empty ones' : `write one by hand${['make', 'autotools'].includes(sys) ? ' (or the build type)' : ''}…`}</a>`;
 }
+document.addEventListener('click', ev => {
+  if (!ev.target.closest('[data-bh-all]')) return;
+  $('#cfg-editor .editor').classList.toggle('bh-all'); bsMode();
+});
 
 const BS_NAMES = [['custom', 'custom: the commands as written below'], ['cmake', 'cmake: generated from the CMake settings'], ['make', 'make: make with variables, flags and targets'],
                   ['autotools', 'autotools: configure (and autoreconf), then make'], ['meson', 'meson: meson setup with options, then meson compile']];
 const buildSystemFld = l => fld('build system', 'build_system', '', {html: `<select data-f="build_system">${BS_NAMES
       .map(([v, n]) => `<option value="${v}" ${(l.build_system || 'custom') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`,
-      hint: 'generated: a command written below (or in a layer) replaces the generated one; <b>Commands</b> (above) shows each command and where every part of it comes from'});
+      hint: 'generated: its settings follow right here; a command written by hand (further down, or in a layer) replaces the generated one; <b>Commands</b> (above) shows each command and where every part of it comes from'});
 
 function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
@@ -2288,17 +2328,29 @@ function fld(label, key, value, o = {}) {
 const LAYER_FIELDS = [['env', 'env'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
                       ['test_target', 'test target'], ['list_targets', 'list targets'], ['list_tests', 'list tests'], ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'vars'],
                       ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
+const BH_KEYS = ['configure', 'build', 'install', 'build_target', 'install_target', 'test', 'test_target', 'list_targets', 'list_tests'];
 function layerFields(l, inherit) {
   const all = layerFieldsAll(l, inherit);
-  if (!inherit) return buildSystemFld(l) + all + bsAll(l, false);
   const wrap = document.createElement('div');
   wrap.innerHTML = all;
+  if (!inherit) {  // (the build system's settings right under its choice; the commands written by hand, which replace the generated ones, together)
+    const kids = [...wrap.children];
+    for (let i = 0; i < kids.length; i += 2) {
+      const key = kids[i + 1].querySelector('[data-f]').dataset.f;
+      if (BH_KEYS.includes(key) || key === 'build_type') for (const e of [kids[i], kids[i + 1]]) { e.classList.add('bh'); e.dataset.bh = key; }
+      if (key === BH_KEYS[0]) kids[i].insertAdjacentHTML('beforebegin', '<div class="bh-bar"></div>');
+      if (key === 'build_type') kids[i].insertAdjacentHTML('beforebegin', '<span data-bt-home hidden></span>');
+    }
+    return buildSystemFld(l) + bsAll(l, false) + wrap.innerHTML;
+  }
   const out = [], kids = [...wrap.children];
   for (let i = 0; i < kids.length; i += 2) {  // (label, field)
     const key = kids[i + 1].querySelector('[data-f]').dataset.f, has = !!l[key] && String(l[key]).trim() !== '';
     out.push(`<div class="lf${has ? '' : ' off'}" data-lf="${key}">${kids[i].outerHTML}${kids[i + 1].outerHTML}</div>`);
   }
-  return out.join('') + bsAll(l, true) + `<div class="lfadd">${LAYER_FIELDS.map(([k, n]) => `<a data-lfadd="${k}" ${l[k] && String(l[k]).trim() ? 'hidden' : ''}>+ ${n}</a>`).join('')}</div>`;
+  const add = ([k, n]) => `<a data-lfadd="${k}" ${l[k] && String(l[k]).trim() ? 'hidden' : ''}>+ ${n}</a>`;
+  return bsAll(l, true) + out.join('') + `<div class="lfadd">${LAYER_FIELDS.filter(([k]) => !BH_KEYS.includes(k)).map(add).join('')}
+    <span class="lfadd-bh"><span class="help">by hand (replaces the generated one):</span> ${LAYER_FIELDS.filter(([k]) => BH_KEYS.includes(k)).map(add).join('')}</span></div>`;
 }
 document.addEventListener('click', ev => {
   const a = ev.target.closest('[data-lfadd]');
@@ -2306,6 +2358,7 @@ document.addEventListener('click', ev => {
   const sub = a.closest('.fields'), f = sub.querySelector(`.lf[data-lf="${a.dataset.lfadd}"]`);
   f.classList.remove('off'); a.hidden = true;
   const input = f.querySelector('[data-f]'); if (input) input.focus();
+  bsMode();
 });
 function layerFieldsAll(l, inherit) {
   const over = inherit ? ' (empty: as for the code)' : '';
