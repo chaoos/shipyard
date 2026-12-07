@@ -133,6 +133,9 @@ td.sqc.rbh .sq { box-shadow: 0 0 0 2px var(--info); }
 button .ic { width: 14px; height: 14px; vertical-align: -2px; margin-right: 5px; }
 button .sm { margin-left: 6px; font-size: 12px; font-weight: 700; }
 button .sm.ok { color: var(--ok); } button .sm.bad { color: var(--err); } button .sm.old { color: var(--warn); } button .sm.part { color: var(--ok); }
+#study-form input.ferr, #study-form textarea.ferr, #study-form input.ferr:focus, #study-form textarea.ferr:focus { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); outline-color: var(--err); }
+.fielderr { color: var(--err); font-size: 12.5px; } .fielderr:empty { display: none; }
+#study-form .stabs .haserr::after { content: ' !'; color: var(--err); font-weight: 700; }
 .partchip { font-size: 12px; color: var(--muted); border: 1px dashed var(--muted); border-radius: 10px; padding: 1px 8px; margin-left: 6px; }
 button .sm.run { color: var(--run); animation: skel .8s ease-in-out infinite alternate; }
 button.primary .sm, button.primary .ic { color: inherit; }
@@ -2292,6 +2295,7 @@ function renderRunInnerKeep() {
   const wrap2 = v.querySelector('.wrap');
   if (wrap2) wrap2.scrollTop = wrapTop;
   if ($('#study-form') && !runPrev && !runPrevBusy) schedulePreview(50);
+  markFields();
 }
 function renderRunInner(v) {
   if (runNew) return v.innerHTML = studyEditorHtml(true);
@@ -3314,6 +3318,31 @@ function sfld(label, key, value, o = {}) {
     : `<input type="text" data-s="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}${o.list ? ` list="${o.list}"` : ''}>`;
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
 }
+// The fields a problem names (*tasks per run*): a link to it, and the field marked while the preview has the problem
+const FIELD_LINKS = {'tasks per run': ['script', 'tasks']};
+const probHtml = text => esc(text).replace(/\*([^*]+)\*/g, (m, n) => FIELD_LINKS[n] ? `<a data-sffield="${FIELD_LINKS[n][1]}" data-sftab="${FIELD_LINKS[n][0]}" title="Go to the field">${n}</a>` : m);
+function fieldProblems() {  // ({field: the first problem naming it} of the preview)
+  const p = runPrev, out = {};
+  if (!p) return out;
+  for (const x of [p.error, ...(p.problems || []), ...(p.runs || []).map(r => r.problem)]) {
+    if (!x) continue;
+    for (const [n, [, key]] of Object.entries(FIELD_LINKS)) if (x.includes(`*${n}*`) && !out[key]) out[key] = x;
+  }
+  return out;
+}
+function markFields() {
+  const root = $('#study-form');
+  if (!root) return;
+  const probs = fieldProblems();
+  for (const [, [tab, key]] of Object.entries(FIELD_LINKS)) {
+    const el = root.querySelector(`[data-s="${key}"]`), msg = probs[key];
+    if (el) { el.classList.toggle('ferr', !!msg); el.setAttribute('aria-invalid', msg ? 'true' : 'false'); }
+    const box = root.querySelector(`[data-ferr="${key}"]`);
+    if (box) box.innerHTML = msg ? '⚠ ' + esc(msg.replace(/\*([^*]+)\*/g, '$1')) : '';
+    const tb = root.querySelector(`.stabs [data-sftab="${tab}"]`);
+    if (tb) tb.classList.toggle('haserr', Object.entries(FIELD_LINKS).some(([, [t, k]]) => t === tab && probs[k]));
+  }
+}
 // what tasks per run could be: one per GPU of the scaling, else from the #SBATCH lines
 const tasksHint = f => { const o = ((f.scaling || {}).over || '').trim(); return o && o !== 'nodes' && o !== 'ntasks' ? `{${o}}  (empty: from the #SBATCH lines)` : 'empty: from the #SBATCH lines'; };
 // a path with a button that copies it (also where the clipboard API is not allowed: plain http)
@@ -3525,7 +3554,7 @@ function studyEditorHtml(isNew) {
       <li><code>{launcher}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm; its value on each machine: beside, under Placeholders), <code>{prefix}</code> where the build is installed.</li>
       <li>What it prints goes to <code>stdout</code> and <code>stderr</code> of the run; its exit code says whether the run worked (0).</li></ul>`,
       `<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
-      <div class="fields" style="margin-top:8px">${sfld('tasks per run', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: `the number of tasks (MPI ranks) of a run: <code>{ntasks}</code> in the launch command (<code>mpirun -n {ntasks}</code>) and the script, and <code>--ntasks</code> for Slurm unless the script sets it. A number, or with the values: <code>{gpus}</code> (one per GPU), <code>{nodes} * 4</code>. Empty: from the <code>#SBATCH</code> lines (<code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--gpus</code> with <code>--gpus-per-task</code>)`})}</div>
+      <div class="fields" style="margin-top:8px">${sfld('tasks per run', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: `<div class="fielderr" data-ferr="tasks"></div>the number of tasks (MPI ranks) of a run: <code>{ntasks}</code> in the launch command (<code>mpirun -n {ntasks}</code>) and the script, and <code>--ntasks</code> for Slurm unless the script sets it. A number, or with the values: <code>{gpus}</code> (one per GPU), <code>{nodes} * 4</code>. Empty: from the <code>#SBATCH</code> lines (<code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--gpus</code> with <code>--gpus-per-task</code>)`})}</div>
       ${onHtml(f)}
       <div id="sf-progs">${progsHtml()}</div>
       ${profileHtml(f)}`,
@@ -3864,7 +3893,7 @@ function summaryHtml(f = readStudyForm()) {
   if (runProf.out && runProf.out.results && runProf.out.results.some(r => !r.ok)) missing.push(['script', `${runProf.out.tool} on ${runProf.out.results.filter(r => !r.ok).map(r => r.target).join(', ')}`]);
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w]) => `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
-    : probs.length ? `<div class="banner err">${probs.slice(0, 6).map(esc).join('\n')}${probs.length > 6 ? `\n… and ${probs.length - 6} more` : ''}</div>`
+    : probs.length ? `<div class="banner err">${probs.slice(0, 6).map(probHtml).join('\n')}${probs.length > 6 ? `\n… and ${probs.length - 6} more` : ''}</div>`
     : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${runTest ? ` · Slurm test: ${esc(runTest.ok ? 'accepted' : runTest.ok === false ? 'refused' : runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
   const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (≤ ${fmtH(p.node_hours)} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(p.pick.target)}</span>` : '<span class="meta">see the preview</span>';
@@ -4056,7 +4085,7 @@ function placeholdersHtml(f = runForm) {
 function previewHtml() {
   const p = runPrev;
   if (!p) return `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : 'Shown as soon as the form gives a run.'}</p>`;
-  if (p.error && !p.script) return `<div class="banner err">${esc(p.error)}</div>`;
+  if (p.error && !p.script) return `<div class="banner err">${probHtml(p.error)}</div>`;
   const opts = (p.runs || []).filter(r => r.target);
   const key = r => [r.target, r.slug, r.rep].map(x => encodeURIComponent(x)).join(' '), cur = key(p.pick);  // (not \0: an attribute cannot hold it)
   const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ...(p.build ? [['build', 'the build (compile-time values)']] : []), ...((p.build && p.build.edits) || runSrc.out || runSrc.busy ? [['source', 'changes to the source']] : []), ['array', 'job array (what is submitted)']];
@@ -4068,7 +4097,7 @@ function previewHtml() {
     ${t ? `<div class="banner ${t.ok ? 'info' : 'err'}" style="margin:8px 0 0">${t.ok === null ? '' : t.ok ? '✓ ' : '✗ '}${esc(t.text)}</div>` : ''}
     <div class="meta" style="margin-top:6px">${esc(p.launcher === 'slurm' ? 'Slurm' : 'without Slurm (one after another)')} · ${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, <span title="${esc(p.res.ntasks_from ? 'from ' + p.res.ntasks_from : 'nothing gives the number of tasks: set tasks per run (Job script)')}">${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.ntasks_from ? '' : ' <span class="bad">(a guess)</span>'}</span>${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` · ≤ ${fmtH(p.node_hours)} node-hours` : ' · no --time: node-hours unknown'} · in <span class="mono">${esc(p.run_dir)}</span></div>
     ${p.dropped && p.dropped.length ? `<div class="meta" style="color:var(--warn)">left out (shipyard sets them): ${p.dropped.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}
-    ${(p.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${p.problems.slice(0, 5).map(esc).join('\n')}</div>` : ''}
+    ${(p.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${p.problems.slice(0, 5).map(probHtml).join('\n')}</div>` : ''}
     <div class="tabs">${tabs.map(([k, l]) => `<a class="${runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
     ${runPrevTab === 'script' && pvMachines(p).length > 1 ? pvMachinesHtml(p) : runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
 }
@@ -4335,6 +4364,7 @@ function updatePreviewParts() {
     e.innerHTML = srcCheckHtml(inp ? inp.value : e.dataset.srcfile);
   });
   for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', () => placeholdersHtml(readStudyForm())], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml]]) { const e = $(id); if (e) e.innerHTML = fn(); }
+  markFields();
 }
 function schedulePreview(ms = 700) {
   clearTimeout(runPrevTimer);
@@ -4653,7 +4683,12 @@ $('#run-view').addEventListener('click', async ev => {
     return loadRun(true);
   }
   const sft = t.closest('[data-sftab]');
-  if (sft && $('#study-form')) return showFormTab(sft.dataset.sftab);
+  if (sft && $('#study-form')) {
+    showFormTab(sft.dataset.sftab);
+    const fe = sft.dataset.sffield && $(`#study-form [data-s="${sft.dataset.sffield}"]`);
+    if (fe) { fe.scrollIntoView({block: 'center'}); fe.focus(); }
+    return;
+  }
   if (t.closest('[data-ssrcprev]') && $('#study-form')) {
     runPrevTab = 'source'; showFormTab('preview');
     return sourcePreview();

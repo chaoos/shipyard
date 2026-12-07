@@ -794,7 +794,7 @@ rm -rf "$d"
                 launches[(t, inst)] = self.ntasks_user(s, t, inst)
               if res.get("ntasks_from") is None and launches[(t, inst)]:
                 problem = (f"{launches[(t, inst)]} needs the number of tasks, and nothing gives it: set *tasks per run* "
-                           f"(Job script; tasks = \"{{{(s.scaling or {}).get('over') or 'nodes'}}}\" in study.toml), "
+                           f"(e.g. {{{(s.scaling or {}).get('over') or 'nodes'}}}), "
                            f"or #SBATCH --ntasks (or --ntasks-per-node, or --gpus with --gpus-per-task)")
             except ValueError as e:
               problem = str(e)

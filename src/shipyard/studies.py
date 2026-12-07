@@ -814,7 +814,7 @@ class Study:
       n = self.tasks_of({"nodes": res["nodes"], **values}, lenient)
       src = res["ntasks_from"]
       if n is not None and src and not src.startswith("--nodes (") and res["ntasks"] != n:
-        raise ValueError(f"tasks = {self.tasks} gives {n} tasks, the job script's #SBATCH lines {res['ntasks']} ({src}): "
+        raise ValueError(f"*tasks per run* ({self.tasks}) gives {n} tasks, the job script's #SBATCH lines {res['ntasks']} ({src}): "
                          f"remove one of them, or make them agree")
       if n is not None:
         res.update(ntasks=n, ntasks_from=f"tasks = {self.tasks}")
@@ -835,7 +835,7 @@ class Study:
 
   def tasks_of(self, values: dict, lenient=False) -> int | None:
     """The number of tasks of a run (tasks = "{gpus} * 2"); None if it cannot be worked out yet (lenient)."""
-    text = self.fill(self.tasks, values, "tasks", lenient)
+    text = self.fill(self.tasks, values, "*tasks per run*", lenient)
     try:
       if STUDY_PH.search(text):
         raise ValueError(f"{text}: a value not known")
@@ -845,7 +845,7 @@ class Study:
     except (ValueError, ZeroDivisionError, TypeError) as e:
       if lenient:
         return None
-      raise ValueError(f"tasks = {self.tasks}: {e}") from None
+      raise ValueError(f"*tasks per run* ({self.tasks}): {e}") from None
     return int(v)
 
   @staticmethod
