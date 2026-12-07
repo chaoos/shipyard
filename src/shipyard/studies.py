@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .config import LAUNCHERS, RUN_KEYS, SCHEDULERS, Config, as_lines, run_table
 from .names import variant_dir
-from .params import instance_name, parse_value, value_text
+from .params import instance_name, value_text
 
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
@@ -327,7 +327,10 @@ class Study:
     self.results_dir = self.dir / res  # the results: results.csv (the table) and files/ (the files kept whole)
     self.results = self.results_dir / "results.csv"
     self.array_limit = int(d.get("array_limit", 0) or 0)
-    for k in ("axes", "zip", "scaling", "params", "resources", "run", "inputs", "about"):
+    if "params" in d:
+      raise ValueError(f"{self.name}: [params] (values of the code's build parameters) is gone: vary what is compiled in with a patch "
+                       "(tab Patch: {NAME} in the lines it adds), a marker, a script, a CMake flag or a make variable")
+    for k in ("axes", "zip", "scaling", "resources", "run", "inputs", "about"):
       if not isinstance(d.get(k, {}), dict):
         raise ValueError(f"{self.name}: [{k}] must be a table")
     self.about = {str(k): str(v) for k, v in d.get("about", {}).items()}  # (what a value is: its description)
@@ -442,7 +445,6 @@ class Study:
       glob_pat = re.sub(r"\{[^{}]*\}", "*", pat)
       if glob_pat not in ALWAYS_COLLECT + self.collect:
         self.collect.append(glob_pat)
-    self.declared = cfg.codes[self.code].get("params", {})
     self.hooks = self.load_hooks(d.get("hooks"))
     self.recipes = {}  # (the recipes of the instances worked out: runs.py keeps them)
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: runs.py looks)
@@ -740,20 +742,6 @@ class Study:
     return s if len(s) <= 80 else s[:60] + "-" + hashlib.sha1(s.encode()).hexdigest()[:10]
 
   # what a point needs and how it runs
-  def params_of(self, p: dict) -> dict:
-    """The compile-time parameters of a point: the point's values named like a declared parameter, then [params]
-    (values, or text with the point's placeholders)."""
-    if not self.declared:
-      if self.data.get("params"):
-        raise ValueError(f"[params]: {self.code} declares no parameters ([codes.{self.code}.params])")
-      return {}
-    out = {k: p[k] for k in self.declared if k in p}
-    for k, v in self.data.get("params", {}).items():
-      if k not in self.declared:
-        raise ValueError(f"[params]: {k} is not a parameter of {self.code} (declared: {', '.join(self.declared)})")
-      out[k] = self.fill(v, p, f"build parameter {k}") if isinstance(v, str) else v
-    return {k: parse_value(v, self.declared[k], f"build parameter {k}") for k, v in out.items()}
-
   def ref_of(self, values: dict) -> str | None:
     """The branch, tag or commit of the code a point's build is of (a value used as the branch), or None: the
     variant's."""
@@ -766,15 +754,15 @@ class Study:
     return ref
 
   def instance(self, variant: str, p: dict, commit: str | None) -> str:
-    """The build a point runs: a parameter build of the variant (the code has parameters, the study changes the
-    build: +RECIPE, or a value is the branch: #COMMIT, always), else the variant."""
+    """The build a point runs: an instance of the variant (the study changes the build: +RECIPE, or a value is the
+    branch: #COMMIT, always), else the variant."""
     rid, rec = self.recipe(p)
     ref = self.ref_of(p)
-    if not self.declared and not rid and not ref:
+    if not rid and not ref:
       return variant
     if rid:
       self.recipes[rid] = rec
-    return instance_name(variant, self.params_of(p), self.declared, commit if self.commit == "pin" or ref else None, rid)
+    return instance_name(variant, commit if self.commit == "pin" or ref else None, rid)
 
   @staticmethod
   def fill(text, values: dict, where: str, lenient=False) -> str:
@@ -1463,7 +1451,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   metrics = list(dict.fromkeys([e["name"] for e in study.extract] + [x["name"] for x in getattr(study, "derive_cols", [])]
                                + [k for r in runs for k in r["metrics"]]))
   prof = ["profiled"] if study.profile else []
-  head = ["target", *axes, *derived, "repeat", *prof, "state", "build", "commit", "params", "fingerprint", "job", "nodes",
+  head = ["target", *axes, *derived, "repeat", *prof, "state", "build", "commit", "fingerprint", "job", "nodes",
           "elapsed_s", "node_hours", *metrics]
   buf = io.StringIO()
   w = csv.writer(buf, lineterminator="\n")
@@ -1472,7 +1460,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
     v, m = r["values"], r["metrics"]
     w.writerow([r["target"], *[value_text(v.get(k, "")) for k in axes + derived], r["rep"],
                 *(["yes" if study.profiled(r["rep"]) else "no"] if prof else []), r["state"], r["build"] or "",
-                r["commit"] or "", r["params"] or "", r["fingerprint"] or "", r["job"] or "", r["nnodes"] or "",
+                r["commit"] or "", r["fingerprint"] or "", r["job"] or "", r["nnodes"] or "",
                 "" if r["elapsed"] is None else round(r["elapsed"]),
                 "" if r["node_hours"] is None else f"{r['node_hours']:.4f}",
                 *[json.dumps(m[k]) if isinstance(m.get(k), list) else m.get(k, "") for k in metrics]])
@@ -1564,7 +1552,6 @@ def study_to_form(data: dict, d: Path) -> dict:
                 "size": list_text(sc.get("size", []))},
     "axes": [{"name": k, "values": list_text(v), "zip": False, "about": str(data.get("about", {}).get(k, ""))} for k, v in data.get("axes", {}).items()]
             + [{"name": k, "values": list_text(v), "zip": True, "about": str(data.get("about", {}).get(k, ""))} for k, v in data.get("zip", {}).items()],
-    "params": {k: value_text(v) for k, v in data.get("params", {}).items()},
     "script": read(data["script"]) if data.get("script") else legacy_script(data) if data.get("command") else "",
     "files": files,
     "profile": {"tool": (data.get("profile") or {}).get("tool", ""), "options": str((data.get("profile") or {}).get("options", "")),
@@ -1755,9 +1742,6 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     data["axes"] = axes
   if zipped:
     data["zip"] = zipped
-  params = {k: str(v).strip() for k, v in (f.get("params") or {}).items() if str(v or "").strip()}
-  if params:
-    data["params"] = params
   rows, old_src = [], {x.get("name"): x.get("source") for x in old.get("files", [])} | dict(old.get("inputs", {}))
   for row in f.get("files") or []:
     n = t("name", row)
@@ -1917,7 +1901,7 @@ def study_sources(data: dict) -> set[str]:
 def study_toml(data: dict) -> str:
   from .forms import toml_key, toml_value
   lines = [f"{toml_key(k)} = {toml_value(data[k], multiline=True)}" for k in STUDY_ORDER if k in data]
-  for t in ("scaling", "axes", "zip", "about", "params", "profile"):
+  for t in ("scaling", "axes", "zip", "about", "profile"):
     if data.get(t):
       lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in data[t].items()]
   for k, x in (data.get("on") or {}).items():  # (the study's run settings on a machine: [on."M"])

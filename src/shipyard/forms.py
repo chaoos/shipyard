@@ -283,7 +283,7 @@ def to_form(kind: str, d: dict) -> dict:
                          **run_form(l.get("run"))}
                      for e, l in (d.get("envs") or {}).items()}}
   out = layer(d)
-  out.update(run_form(d.get("run")), params=vars_text(d.get("params", {})), build_targets=" ".join(d.get("build_targets", [])),
+  out.update(run_form(d.get("run")), build_targets=" ".join(d.get("build_targets", [])),
              test_targets="\n".join(d.get("test_targets", [])))
   out.update(build_system=d.get("build_system", ""), path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", ""),
              current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
@@ -414,13 +414,6 @@ def from_form(kind: str, f: dict, name: str) -> dict:
   tt = [x.strip() for x in text("test_targets").splitlines() if x.strip()]
   if tt:  # (the tests offered to run alone: names or regexes, one per line)
     out["test_targets"] = list(dict.fromkeys(tt))
-  if "params" in f:
-    ps = parse_vars(f.get("params", ""), f"{where} parameters")
-    for k, v in ps.items():
-      if isinstance(v, dict) or (isinstance(v, list) and (not v or any(isinstance(x, (list, dict)) for x in v))):
-        raise ValueError(f"{where} parameters: {k}: a value or a list of values (its default)")
-    if ps:
-      out["params"] = ps
   if "run_env" in f:
     r = run_from_form(f, where)
     if r:

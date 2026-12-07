@@ -80,7 +80,7 @@ def clone_refs(path: str, limit=300, kinds=False) -> list:
 
 
 def pinned_snapshot(path: str, commit: str) -> dict:
-  """A commit as it is (a parameter build pinned to it): also one of shipyard's own commits of uncommitted
+  """A commit as it is (a study build pinned to it): also one of shipyard's own commits of uncommitted
   changes (kept under refs/shipyard/snapshots/)."""
   root = Path(path).expanduser()
   try:

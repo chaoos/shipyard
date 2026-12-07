@@ -199,7 +199,7 @@ def status_text(c) -> str:
   if c.get("tests"):
     what += f", {tests_text(c['tests'])}"
   if c.get("instances"):
-    what += f", +{c['instances']} parameter build{'s' if c['instances'] > 1 else ''}"
+    what += f", +{c['instances']} study build{'s' if c['instances'] > 1 else ''}"
   if ok and ok.get("warnings"):
     what += f", {ok['warnings']} warnings" + (f" ({ok['warnings_new']} new)" if ok.get("warnings_new") else "")
   if c["state"] in BAD and c["last"] and c["last"].get("errors"):
@@ -600,14 +600,14 @@ def cmd_prune(y: Yard, args):
   items = y.orphans(args.machine, args.days)
   if not items:
     print(f"Nothing to clean up on {args.machine}: every directory there belongs to a code and variant built there "
-          f"(and parameter builds and snapshots were used in the last {args.days} days).")
+          f"(and study builds and snapshots were used in the last {args.days} days).")
     return
   print(f"On {args.machine}, of codes and variants it no longer builds (renamed, removed, or not on it any more), and "
-        f"parameter builds and snapshots no study used for {args.days} days:")
+        f"study builds and snapshots no study used for {args.days} days:")
   for i in items:
     kind = i.get("kind")
     what = (f"snapshot of build {i['build']}" if kind == "snapshot"
-            else f"{i['code']}:{i['variant'] or i['dir'] + ' (unknown parameter build)'}" + (f" in {i['env']}" if i["env"] else "")
+            else f"{i['code']}:{i['variant'] or i['dir'] + ' (unknown study build)'}" + (f" in {i['env']}" if i["env"] else "")
             if kind == "params" else f"{i['code']} (the whole code)" if i["whole"]
             else f"{i['code']}:{i['variant']}" + (f" in {i['env']}" if i["env"] else ""))
     last = f", last build {i['last']['id']}, {ago(i['last']['finished'])}" if i["last"] else ""
@@ -1026,7 +1026,7 @@ def main() -> int:
                      "(renamed, removed, or not on it any more), after showing them.")
   p.add_argument("machine")
   p.add_argument("-y", "--yes", action="store_true", help="Without asking.")
-  p.add_argument("--days", type=int, default=30, help="Parameter builds and snapshots no study used for this long "
+  p.add_argument("--days", type=int, default=30, help="Study builds and snapshots no study used for this long "
                  "(default 30) go too.")
   p.set_defaults(fn=cmd_prune)
   p = sub.add_parser("renamed", help="After renaming a code, variant or machine in the configuration by hand: its builds "

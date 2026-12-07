@@ -38,15 +38,7 @@ class Editing:
         text = cfg.read(f)
         out[kind][name] = {"form": to_form(kind, d), "file": str(f), "alone": alone,
                            "raw": text if alone else entity_text(text, kind, name)[0]}
-        if kind == "codes":  # (the files a parameter build gets: the templates' texts, edited on the page)
-          rows = []
-          for dest, src in d.get("files", {}).items():
-            try:
-              t = (cfg.dir / Path(src).expanduser()).read_text()
-            except OSError as e:
-              t = f"(cannot read {src}: {e})"
-            rows.append({"path": dest, "source": src, "text": t})
-          out[kind][name]["form"]["files"] = rows
+        if kind == "codes":
           out[kind][name]["refs"] = clone_refs(d.get("path", ""), kinds=True)  # (for its branch field)
           try:
             out[kind][name]["build_types"] = project_build_types(d.get("path", ""))
@@ -76,26 +68,6 @@ class Editing:
         out += [f"codes.{c}.on.{m}" for m in d.get("on", {}) if base_of(m) == name]
     return out
 
-  @staticmethod
-  def files_from_form(cfg: Config, code: str, rows) -> tuple[dict, dict]:
-    """({path in the checkout: template file}, {template file: its text}) of the form's generated files; a new
-    one's template goes to templates/CODE/PATH next to the configuration."""
-    files, texts = {}, {}
-    for row in rows or []:
-      dest = str(row.get("path") or "").strip()
-      if not dest:
-        if str(row.get("text") or "").strip():
-          raise ValueError(f"codes.{code}: a generated file without a path")
-        continue
-      if dest.startswith(("/", "~")) or ".." in Path(dest).parts:
-        raise ValueError(f"codes.{code}: generated file {dest!r}: a path inside the checkout (e.g. include/global.h)")
-      if dest in files:
-        raise ValueError(f"codes.{code}: generated file {dest} twice")
-      src = str(row.get("source") or "").strip() or f"templates/{code}/{dest}"
-      files[dest] = src
-      texts[cfg.dir / Path(src).expanduser()] = str(row.get("text") or "")
-    return files, texts
-
   def without(self, cfg: Config, kind, name) -> tuple[Path, str | None]:
     """(the file the machine or code is in, its text without it; None: remove the file)."""
     f = cfg.origin[(kind, name)]
@@ -121,7 +93,6 @@ class Editing:
     moves its builds to the new name (rename_history)."""
     if kind not in ("machines", "codes"):
       raise NotFound(kind)
-    templates = {}
     with self.lock:
       cfg = self.config()
       if raw is not None:
@@ -140,15 +111,10 @@ class Editing:
         if data is None:
           form = form or {}
           data = from_form(kind, form, new)
-          if kind == "codes" and "files" in form:
-            data_files, templates = self.files_from_form(cfg, new, form["files"])
-            if data_files:
-              data["files"] = data_files
           if not create and (kind, name) in cfg.origin:  # (what the form does not show stays: edit it as TOML)
             old = getattr(cfg, kind)[name]
-            for k, shown in (("params", "params"), ("files", "files"), ("run", "run_env")):
-              if k in old and shown not in form and (kind == "codes" or k == "run"):
-                data[k] = old[k]
+            if "run" in old and "run_env" not in form:
+              data["run"] = old["run"]
             if kind == "machines":
               back = {n: o for o, n in (renames or {}).items()}
               for e, el in data.get("envs", {}).items():
@@ -181,7 +147,6 @@ class Editing:
       if explain is not None:  # (nothing written: how the commands of a build would come about with these settings)
         return self.explain_draft(cfg, overrides, new, explain)
       after = Config(cfg.path, overrides)
-      overrides.update(templates)
       self.check_renders(cfg, after)  # (raises if the configuration would not be valid)
       self.write_config(overrides, f"shipyard: {'add' if create else 'edit'} {kind[:-1]} {new}"
                         + (f" (was {name})" if not create and new != name else ""))
@@ -219,7 +184,7 @@ class Editing:
       n = self.one(f"SELECT COUNT(*) AS n FROM builds WHERE {where}", args)["n"]
       mark = "" if kind == "machines" else ", renamed_from=COALESCE(renamed_from, code || ':' || variant)"
       self.x(f"UPDATE builds SET {col}=?{mark} WHERE {where}", [new, *args])
-      if kind == "variants":  # (its parameter builds: VARIANT[...]: in directories of the old name too)
+      if kind == "variants":  # (its study builds: VARIANT[...]: in directories of the old name too)
         n += self.one("SELECT COUNT(*) AS n FROM builds WHERE code=? AND substr(variant, 1, ?)=?", (code, len(old) + 1, old + "["))["n"]
         self.x(f"UPDATE builds SET variant=? || substr(variant, ?){mark} WHERE code=? AND substr(variant, 1, ?)=?",
                (new, len(old) + 1, code, len(old) + 1, old + "["))
@@ -265,7 +230,7 @@ class Editing:
     """What is left on machine name of codes and variants no longer built there (renamed, removed, no longer
     on it, or in an environment it no longer has): [{code, dir, variant, env, whole, paths, kb}]; whole: the
     code is not built there at all (its repository goes too, and its directories in every environment).
-    Also parameter builds (kind params) and snapshots (kind snapshot) no study has used for days."""
+    Also study builds (kind params) and snapshots (kind snapshot) no study has used for days."""
     cfg, m = self.config(), self.machine(name)
     root = self.root(m)
     keep = {(variant_dir(env_of(t) or ""), c, variant_dir(v)) for c in cfg.codes for v in cfg.variants(c)
@@ -279,11 +244,11 @@ for d in snapshots/b*; do [ -d "$d" ] && echo "snap $d"; done
 true""", timeout=60).decode("utf-8", "replace")
     found: dict = {}  # (env or "", code, dir; None: the whole code) -> paths
     stale = self.stale_instances(name, days)
-    known = {}  # (env dir, code, variant dir/p-HASH) -> instance, of the parameter builds the database knows
+    known = {}  # (env dir, code, variant dir/p-HASH) -> instance, of the study builds the database knows
     for r in self.q("SELECT DISTINCT code, machine, variant FROM builds WHERE variant LIKE '%[%'"):
       if base_of(r["machine"]) == name:
         known[(variant_dir(env_of(r["machine"]) or ""), r["code"], f"{variant_dir(base_variant(r['variant']))}/{instance_dir(r['variant'])}")] = r
-    pfound: dict = {}  # (env dir, code, variant dir/p-HASH) -> paths, of parameter builds that may go
+    pfound: dict = {}  # (env dir, code, variant dir/p-HASH) -> paths, of study builds that may go
     snaps = []
     name_ok, dir_ok = re.compile(r"[\w-]+").fullmatch, re.compile(r"[\w.+=-]+").fullmatch
     for line in out.splitlines():
@@ -409,7 +374,7 @@ true""", timeout=60).decode("utf-8", "replace")
                   f"rmdir {p}src/{c} {p}build/{c} {p}install/{c} 2>/dev/null"]
     lines.append("rmdir envs/*/src envs/*/build envs/*/install envs/* envs 2>/dev/null")  # (an environment left empty)
     m.sh("\n".join(lines) + "\ntrue\n", timeout=600)
-    for i in items:  # (a parameter build that is gone: built again when a study needs it)
+    for i in items:  # (a study build that is gone: built again when a study needs it)
       if i.get("kind") == "params" and i["variant"]:
         self.x("UPDATE builds SET state='pruned' WHERE machine=? AND variant=? AND state='done'",
                (name + (f"%{i['env']}" if i["env"] else ""), i["variant"]))

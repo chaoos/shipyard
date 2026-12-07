@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS studies (name TEXT PRIMARY KEY, path TEXT, pins TEXT,
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY, study TEXT NOT NULL, target TEXT NOT NULL, pkey TEXT NOT NULL, rep INTEGER NOT NULL,
   slug TEXT, point TEXT,   -- point: JSON of its values
-  variant TEXT,            -- the build it runs: a parameter build (VARIANT[...]) or the variant
+  variant TEXT,            -- the build it runs: a study build (VARIANT[...]) or the variant
   build INTEGER, state TEXT,  -- waiting (for its build), submitting, pending, running, completed, failed, timeout, oom, ...
   reason TEXT, est_start TEXT, array INTEGER, task INTEGER, job TEXT, run_dir TEXT, run_env TEXT, attempt INTEGER,
   queued REAL, submitted REAL, started REAL, finished REAL, exit_code TEXT, nodelist TEXT, nnodes INTEGER,

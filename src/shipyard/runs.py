@@ -25,7 +25,7 @@ from .hub import EOF, NotFound, git, TIMESTAMPER, job_script as detached_script,
 from .common import ACTIVE, BAD, MARK, log
 from .config import Config, text_of
 from .names import base_of
-from .params import param_values, recipe_id, split_instance, value_text
+from .params import recipe_id, split_instance, value_text
 from .render import build_paths, prepare_body, recipe_text, script_label, template_dest
 from .studies import (ALWAYS_COLLECT, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
@@ -540,9 +540,7 @@ class Runs:
       code = s.code
       names = [n for u in s.uses if u["as"] in ("cmake", "make", "template", "script", "branch")
                for n in (u.get("values") or [u["value"]])]
-      names += [m for x in s.data.get("params", {}).values() for m in re.findall(r"\{(\w+)", str(x))]
       names += [m for x in s.patches for m in patch_names(x["diff"])]  # (values in the patches: compile time)
-      names += [k for k in s.declared if any(k in r["point"]["values"] for r in runs[:1])]
       names = list(dict.fromkeys(names))
       builds = {}
       for run in runs:
@@ -595,8 +593,8 @@ class Runs:
     _, ps, _ = split_instance(inst)
     ph = "prefix" if install else "build"
     places = []
-    if ps is not None:  # (the run's parameter build, then the variant's own: the parameter build may not be built yet)
-      places.append({"ph": ph, "path": build_paths(root, target, code, inst)[ph], "of": "this run's parameter build"})
+    if ps is not None:  # (the run's study build, then the variant's own: the study build may not be built yet)
+      places.append({"ph": ph, "path": build_paths(root, target, code, inst)[ph], "of": "this run's study build"})
     places.append({"ph": ph, "path": build_paths(root, target, code, variant)[ph], "of": f"the build of {variant}"})
     q = shlex.quote
     script = "".join(f'echo "@@ {i}"; if [ -d {q(p["path"])} ]; then echo "DIR $(find {q(p["path"])} -type f 2> /dev/null | head -100000 | wc -l)"; '
@@ -898,7 +896,7 @@ rm -rf "$d"
     srun = on["srun"] if on["srun"] is not None else merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
     values["launcher"] = values["srun"] = ""  # (filled with the job script: {nodes}, {ntasks} of its #SBATCH lines, e.g. mpirun -n {ntasks}; {srun}: its old name)
     for k in p["values"]:
-      if k in values and k not in r["params"] and k not in param_values(r["params"]):
+      if k in values:
         raise ValueError(f"the value {k} has the name of one of shipyard's placeholders ({{{k}}}): rename it")
     values.update({k: value_text(x) for k, x in p["values"].items()})
     launch = [srun, merged["rank_wrapper"]]
@@ -999,10 +997,9 @@ rm -rf "$d"
     return dict(out)
 
   def render_params(self, s: Study, inst) -> str:
-    _, ps, commit = split_instance(inst or "")
+    commit = split_instance(inst or "")[2]
     rid = recipe_id(inst or "")
-    parts = [f"{k}={v}" for k, v in (ps or {}).items()] + ([recipe_text(self.recipe_data(rid))] if rid else [])
-    return ", ".join(parts) + (f" @ {commit}" if commit else "")
+    return (recipe_text(self.recipe_data(rid)) if rid else "") + (f" @ {commit}" if commit else "")
 
   @staticmethod
   def run_brief(r) -> dict:
@@ -1065,7 +1062,7 @@ rm -rf "$d"
   def submit_study(self, name, mode="both", repin=False, only=None, runs_=None, on=None) -> dict:
     """Submit the runs that were never submitted (missing), those that failed (failed), or both; again: the
     finished ones (completed too), whose data the new run replaces (what was copied back, their row in the
-    results: gone until it is done). Their builds are requested (the parameter builds, with the codes they need)
+    results: gone until it is done). Their builds are requested (the study builds, with the codes they need)
     and each group goes in once its build is done. only: [slugs] (default: all points); runs_: [{target, slug,
     rep}] (only these); on: [targets or machines] (default: all; e.g. not again on a machine added later)."""
     if mode not in ("both", "missing", "failed", "again"):
@@ -1340,7 +1337,7 @@ echo "shell$!" """)
       env_sh = env_sh.replace(old, replace[old])
     env_sh = f"# shipyard: snapshot of build {build_id} ({b['code']}@{b['machine']}:{b['variant']})\n" + env_sh
     manifest = {"build": build_id, "code": b["code"], "machine": b["machine"], "variant": b["variant"], "sha": b["sha"],
-                "branch": b["branch"], "dirty": bool(b["dirty"]), "params": split_instance(b["variant"])[1],
+                "branch": b["branch"], "dirty": bool(b["dirty"]),
                 "fingerprint": hashlib.sha1((b["fingerprint"] or "").encode()).hexdigest()[:12],
                 "deps": deps, "created": time.time(), "prefix_of": paths["prefix"]}
     q = shlex.quote
@@ -1552,9 +1549,8 @@ fi
       if r["build"] and b is None:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
       b = b or {}
-      _, ps, _ = split_instance(r["variant"] or "")
       out.append({"target": r["target"], "values": json.loads(r["point"] or "{}"), "rep": r["rep"], "state": r["state"],
-                  "build": r["build"], "commit": b.get("sha"), "params": " ".join(f"{k}={v}" for k, v in (ps or {}).items()),
+                  "build": r["build"], "commit": b.get("sha"),
                   "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
                   "job": r["job"], "nnodes": r["nnodes"], "elapsed": r["elapsed"], "node_hours": r["node_hours"],
                   "metrics": metrics})
@@ -1745,24 +1741,24 @@ fi
             for r in self.q("SELECT * FROM runs WHERE study=? ORDER BY target, slug, rep", (name,))]
 
   def instances(self, code, machine, variant) -> list[dict]:
-    """The parameter builds of a variant on a target (for its cell): parameters, commit, last build, studies, last use."""
+    """The studies' builds of a variant on a target (for its cell): commit, last build, studies, last use."""
     rows = self.q("SELECT variant, MAX(id) AS last FROM builds WHERE code=? AND machine=? AND substr(variant, 1, ?)=? "
                   "GROUP BY variant ORDER BY last DESC", (code, machine, len(variant) + 1, variant + "["))
     out = []
     for r in rows:
-      _, ps, commit = split_instance(r["variant"])
+      commit = split_instance(r["variant"])[2]
       b = self.one("SELECT * FROM builds WHERE id=?", (r["last"],))
       if b["state"] == "pruned":  # (its directories are gone)
         continue
       used = self.q("SELECT study, MAX(COALESCE(submitted, queued)) AS at FROM runs WHERE variant=? AND target=? GROUP BY study",
                     (r["variant"], machine))
-      out.append({"variant": r["variant"], "params": ps, "commit": commit, "build": b["id"], "state": b["state"],
+      out.append({"variant": r["variant"], "recipe": recipe_id(r["variant"]), "commit": commit, "build": b["id"], "state": b["state"],
                   "finished": b["finished"], "studies": [u["study"] for u in used],
                   "last_used": max([u["at"] or 0 for u in used] + [b["queued"] or 0])})
     return out
 
   def stale_instances(self, name, days) -> set[str]:
-    """(prune) The parameter builds on machine name no study has used for days (their directories may go)."""
+    """(prune) The study builds on machine name no study has used for days (their directories may go)."""
     cutoff = time.time() - days * 86400
     out = set()
     for r in self.q("SELECT DISTINCT code, machine, variant FROM builds WHERE variant LIKE '%[%'"):

@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from .names import VARIANT_RE, VARIANT_RULE, base_of
-from .params import PARAM_NAME, base_variant, recipe_id, resolve_params, split_instance
+from .params import base_variant, recipe_id, split_instance
 
 
 # --- Configuration ----------------------------------------------------------------------------------
@@ -31,7 +31,7 @@ LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "t
 # build_system = "cmake" (or "make", "autotools", "meson"): configure, build, install, test, … generated from the
 # [cmake] ([make], …) tables of the code's layers (buildsys.py); "custom" (the default): written as commands
 CODE_KEYS = LAYER_KEYS | {"build_system", "path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
-                         "params", "files", "run", "build_targets", "test_targets"}
+                         "run", "build_targets", "test_targets"}
 # test_target: a test run of some tests only, {test_target} the name or regex (shell-quoted; e.g.
 # ctest --test-dir {build} -R {test_target}); test_targets: the names (or regexes) offered
 VARIANT_KEYS = LAYER_KEYS | {"machines", "envs", "branch", "current", "description"}
@@ -86,14 +86,6 @@ TYPES = {  # key: (check, what it should be)
   "by": (lambda v: isinstance(v, dict) and all(isinstance(x, dict) and all(isinstance(y, dict) for y in x.values())
                                                for x in v.values()), "tables [codes.C.by.VAR.VALUE]"),
   "variants": (lambda v: isinstance(v, dict), "tables [codes.C.variants.VARIANT]"),
-  # compile-time parameters of a code (parameter builds, for studies): name = default value (a value or a list)
-  "params": (lambda v: isinstance(v, dict) and all(PARAM_NAME.fullmatch(k) and (isinstance(x, SCALAR) or isinstance(x, list) and x
-                                                    and all(isinstance(y, SCALAR) for y in x)) for k, x in v.items()),
-             "a table of parameters with their default values (NAME = value or [values])"),
-  # files rendered into a parameter build's checkout before it is configured: path in the checkout = template file
-  # (relative to the configuration's directory), with the placeholders of the build and {NAME}, {NAME0}, ... of its parameters
-  "files": (lambda v: isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
-            "a table \"path in the checkout\" = \"template file\""),
   "run": (lambda v: isinstance(v, dict), "a table [... .run] (scheduler, launch, env, sbatch, rank_wrapper, requires_run_env, parallel)"),
   "launch": (lambda v: isinstance(v, str), "a string (the launch command, {launcher}: e.g. srun --cpu-bind=socket, mpirun -n {ntasks})"),
   "srun": (lambda v: isinstance(v, str), "a string (the launch command: its new name is launch)"),
@@ -181,8 +173,6 @@ class Config:
         raise ValueError(f"codes.{name}: path (the local clone) is missing")
       self.check_keys(c.get("run", {}), RUN_KEYS, f"codes.{name}.run")
       run_table(c.get("run"), f"codes.{name}.run")
-      if c.get("files") and not c.get("params"):
-        raise ValueError(f"codes.{name}.files: only parameter builds render files: declare [codes.{name}.params]")
       for where, layer in [(f"codes.{name}", c), *[(f"codes.{name}.variants.{v}", l) for v, l in c.get("variants", {}).items()]]:
         if layer.get("branch") and layer.get("current"):
           raise ValueError(f"{where}: branch or current = true (the current state of the clone), not both")
@@ -343,13 +333,11 @@ class Config:
       if machine in self.machines:
         raise ValueError(f"{machine} builds in its environments: {', '.join(self.target_names(machine))}")
       raise ValueError(f"No machine {machine!r} (machines: {', '.join(self.targets) or 'none'})")
-    base, params, commit = split_instance(variant)
+    base, inst, commit = split_instance(variant)
     if base not in self.variants(code):
       raise ValueError(f"{code} has no variant {base!r} (variants: {', '.join(self.variants(code))})")
-    if params is not None and (params or not (recipe_id(variant) or commit)):  # (VARIANT[]#COMMIT: a branch of a study)
-      if not self.codes[code].get("params"):
-        raise ValueError(f"{code} has no compile-time parameters ([codes.{code}.params]): no parameter builds")
-      resolve_params(self.codes[code]["params"], params, f"{code}:{variant}")
+    if inst is not None and not (recipe_id(variant) or commit):  # (VARIANT[]#COMMIT: a branch of a study)
+      raise ValueError(f"{code}:{variant}: a study's build of a variant is VARIANT[+HASH], VARIANT[]#COMMIT or both")
     if machine not in self.machines_of(code, variant):
       raise ValueError(f"{code}:{variant} is not built on {machine}")
 
@@ -455,7 +443,7 @@ class Config:
 
   def needs(self, code, machine, variant) -> dict:
     """{code: variant} it is built against: the same variant if that code has it, else default."""
-    out, variant = {}, base_variant(variant)  # (a parameter build: against the builds of its variant's needs)
+    out, variant = {}, base_variant(variant)  # (a study build: against the builds of its variant's needs)
     for layer in self.layers(code, machine, variant):
       if "needs" in layer:
         out = self.needs_of(layer)

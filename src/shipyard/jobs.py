@@ -17,11 +17,6 @@ from .logs import (COUNT_SH, parse_listing, PROGRESS_GREP, fingerprint_diff, fin
 from .machines import Machine
 from .buildsys import cache_compare, parse_cache
 from .names import base_of, on_branch, parse_spec, ref_name
-from .params import value_text
-
-
-def params_text(r) -> str:
-  return ", ".join(f"{k}={value_text(v)}" for k, v in (r.get("params") or {}).items())
 
 
 class Jobs:
@@ -456,9 +451,6 @@ fi
 if [ -f {src}/.gitmodules ]; then git -C {src} submodule update -q --init --recursive; fi
 echo "[shipyard] source: {v['src']}"
 """)
-      for i, dest in enumerate(r.get("files") or {}):  # (a parameter build: its files, rendered with its parameters)
-        cmd.append(f'mkdir -p "$(dirname {src}/{q(dest)})"; cp "$d/file{i}" {src}/{q(dest)}; '
-                   f'echo "[shipyard] rendered {dest} (parameters: {params_text(r)})"\n')
       if r.get("prepare_sh"):  # (a study's changes to the source: its files of the code filled in, its scripts)
         cmd.append('echo "[shipyard] the study\'s changes to the source"\nbash -l "$d/prepare.sh" "$d/env.sh" < /dev/null || exit $?\n')
     if clean:
@@ -495,8 +487,7 @@ export CLICOLOR_FORCE=1 CMAKE_COLOR_DIAGNOSTICS=ON FORCE_COLOR=1
     if test:
       cmd.append(self.test_step(r))
     cmd.append("exit 0\n")
-    files = {**{f"file{i}": text for i, text in enumerate((r.get("files") or {}).values()) if checkout},
-             "env.sh": r["env_sh"], "build.sh": r["build_sh"], "configure.sh": r["configure_sh"] or "",
+    files = {"env.sh": r["env_sh"], "build.sh": r["build_sh"], "configure.sh": r["configure_sh"] or "",
              "install.sh": r["install_sh"] or "", "test.sh": r["test_sh"] or "",
              "fingerprint.sh": fingerprint_sh(r["requires_env"]), "cmd.sh": "".join(cmd),
              **({"prepare.sh": r["prepare_sh"]} if checkout and r.get("prepare_sh") else {})}

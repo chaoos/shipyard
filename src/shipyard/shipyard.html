@@ -841,7 +841,7 @@ function cellHtml(c, dim) {
     ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
     ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
     ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${ago(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
-    ${c.instances ? `<div class="meta" title="builds of this variant with parameters of studies: in its detail">+${c.instances} parameter build${c.instances > 1 ? 's' : ''}</div>` : ''}
+    ${c.instances ? `<div class="meta" title="builds of this variant for studies (their changes to the build, a pinned commit): in its detail">+${c.instances} study build${c.instances > 1 ? 's' : ''}</div>` : ''}
     ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
     ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">${c.last.target ? kindOf(c.last) : 'build'} ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
     ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
@@ -1686,7 +1686,7 @@ $('#build-stale').onclick = async () => {
 
 function setHash() {
   if (view !== 'builds') return;
-  // (code:variant@machine: one reading; a parameter build, default[+…]#…: #/build/ID)
+  // (code:variant@machine: one reading; a study's build, default[+…]#…: #/build/ID)
   const h = sel && shownBuild !== null && !/^[\w.\/:-]+$/.test(sel.variant) ? `#/build/${shownBuild}`
     : sel ? `#${sel.code}${sel.variant !== 'default' ? ':' + sel.variant : ''}@${sel.machine.replace('%', '%25')}` : ' ';
   history.replaceState(null, '', h === ' ' ? location.pathname : h);
@@ -2315,7 +2315,7 @@ const buildSystemFld = l => fld('build system', 'build_system', '', {html: `<sel
 function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
   const rows = Math.min(24, String(value || '').split('\n').length + 1);  // (as high as its content, a list over lines too)
-  const lang = o.lang || ({vars: 'toml', params: 'toml', run_sbatch: 'text'}[key] || 'sh');
+  const lang = o.lang || ({vars: 'toml', run_sbatch: 'text'}[key] || 'sh');
   const input = o.area ? `<textarea data-f="${key}" data-lang="${lang}" class="${o.area === 'big' ? 'big' : ''}" rows="${rows}" spellcheck="false"${ph}>${esc(value)}</textarea>`
     : o.html ? o.html
     : o.combo ? comboHtml(`cfg-${key}-${++comboSeq}`, value ?? '', o.combo, o.ph || '', !!o.multi, {attrs: `data-f="${key}"`, full: true, cls: o.mono ? 'mono' : ''})
@@ -2340,6 +2340,9 @@ function layerFields(l, inherit) {
       if (BH_KEYS.includes(key) || key === 'build_type') for (const e of [kids[i], kids[i + 1]]) { e.classList.add('bh'); e.dataset.bh = key; }
       if (key === BH_KEYS[0]) kids[i].insertAdjacentHTML('beforebegin', '<div class="bh-bar"></div>');
       if (key === 'build_type') kids[i].insertAdjacentHTML('beforebegin', '<span data-bt-home hidden></span>');
+      if (key === 'list_tests') kids[i + 1].insertAdjacentHTML('afterend',  // (the code's own: what a study offers to build or test alone)
+        fld('targets', 'build_targets', l.build_targets || '', {mono: true, ph: 'check2 meson_new', hint: 'the targets a study can build alone (its step Build offers them), with the build target command'})
+        + fld('tests', 'test_targets', l.test_targets || '', {area: true, mono: true, ph: 'invert_test\ndslash_.*', hint: 'tests (names or regexes, one per line) offered first to run alone, with the test target command'}));
     }
     return buildSystemFld(l) + bsAll(l, false) + wrap.innerHTML;
   }
@@ -2490,9 +2493,6 @@ const runFields = (l, what) => fld('scheduler', 'run_launcher', '', {html: `<sel
   + fld('runs at once', 'run_parallel', l.run_parallel || '', {mono: true, ph: what ? 'as set before (default 1)' : '1', hint: 'without a scheduler: how many runs at once on the machine, of all studies (1: one after another, nothing else running beside a timed run). With Slurm, Slurm decides: whole nodes for each job with <code>--exclusive</code> in the sbatch options'});
 const hasRun = l => ['run_env', 'run_srun', 'run_rank_wrapper', 'run_sbatch', 'run_requires_run_env', 'run_launcher', 'run_parallel'].some(k => (l[k] || '').trim());
 const runDetails = (l, what) => `<details class="rundet"${hasRun(l) ? ' open' : ''}><summary class="subhead" style="cursor:pointer">Running studies <span class="help">how programs built here are started: scheduler, launcher (mpirun, srun …), sbatch options, environment</span></summary><div class="fields">${runFields(l, what)}</div></details>`;
-const fileBlock = x => `<div class="sub" data-layer="files" data-source="${esc(x.source || '')}"><div class="row"><b>file</b><input type="text" data-key value="${esc(x.path || '')}" placeholder="include/global.h" style="max-width:320px" class="mono" title="the path in the checkout">
-  <span class="meta">${x.source ? 'template ' + esc(x.source) : ''}</span><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
-  <textarea data-f="text" data-lang="${langOf(x.dest || x.name || '')}" rows="${Math.min(24, (x.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="#define L0 {L0}\n#define NPROC0 {NPROC0}" style="margin-top:6px">${esc(x.text || '')}</textarea></div>`;
 const EMPTY_LAYER = {env: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 
 function renderCfgEditor() {
@@ -2549,12 +2549,6 @@ function renderCfgEditor() {
     <div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>
     <div class="subhead">Variants <span class="help">other builds of the same code (e.g. debug), as rows of their own</span><button class="small" data-cfg-add="variants">+ Add</button></div>
     <div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>
-    <div class="subhead">Build parameters <span class="help">compile-time parameters studies can set (e.g. the local lattice): each set of values is a build of its own. Name = default, one per line; {NAME} in configure, build and the files below ({NAME0}, {NAME1}, … per element of a list)</span></div>
-    <div class="fields">${fld('parameters', 'params', f.params || '', {area: true, ph: 'L = [8, 8, 8, 8]\nNPROC = [1, 1, 1, 1]\nGDR = 0'})}
-      ${fld('targets', 'build_targets', f.build_targets || '', {mono: true, ph: 'check2 meson_new', hint: 'the targets a study can build alone (its step Build offers them), with build target above'})}
-      ${fld('tests', 'test_targets', f.test_targets || '', {area: true, mono: true, ph: 'invert_test\ndslash_.*', hint: 'tests (names or regexes, one per line) offered first to run alone, with test target above'})}</div>
-    <div class="subhead">Generated files <span class="help">written into the checkout of a parameter build before it is configured, with its placeholders (e.g. a header with the lattice size)</span><button class="small" data-cfg-add="files">+ File</button></div>
-    <div id="cfg-files">${(f.files || []).map(fileBlock).join('')}</div>
     ${runDetails(f, 'of the machine and environment')}`;
   }
   const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
@@ -2641,8 +2635,6 @@ function gatherForm() {
   }
   if (cfgSel.kind === 'codes') {
     f.on = {}; f.variants = {}; f.by = {};
-    f.files = [...ed.querySelectorAll('.sub[data-layer=files]')].map(b => ({path: b.querySelector('[data-key]').value.trim(),
-      text: b.querySelector('textarea[data-f=text]').value, source: b.dataset.source || ''}));
     for (const b of ed.querySelectorAll('.sub[data-layer=by]')) {
       const v = b.querySelector('[data-key]').value.trim(), val = b.querySelector('[data-key2]').value.trim();
       if (!v || !val) throw new Error('Each "by" table needs a var and a value (or default)');
@@ -2738,8 +2730,7 @@ document.addEventListener('click', ev => {
       const box = $('#cfg-envs'), adopt = box.dataset.had === '0' && !box.querySelector('[data-adopt]');
       const none = box.querySelector('p.cellerr'); if (none) none.remove();
       box.insertAdjacentHTML('beforeend', envBlock('', {}, adopt));
-    } else if (add.dataset.cfgAdd === 'files') $('#cfg-files').insertAdjacentHTML('beforeend', fileBlock({}));
-    else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
+    } else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
     validateCfg();
     return;
   }
@@ -2749,7 +2740,7 @@ document.addEventListener('click', ev => {
 window.addEventListener('beforeunload', ev => { if ((view === 'config' && cfgDirty) || (view === 'run' && runFormDirty)) { ev.preventDefault(); ev.returnValue = ''; } });
 
 // --- run: studies ---------------------------------------------------------------------------------------
-// A study (its study.toml): its points × targets × repeats, the parameter builds they need, their jobs and results.
+// A study (its study.toml): its points × targets × repeats, the builds they need, their jobs and results.
 let runSel = null, runData = null, runList = null, runTab = 'runs', runPick = null, runLog = null, runAt = 0, runRepin = false;
 let runShown = null, runNew = false, runMeta = {locations: [], codes: {}, machines: {}};
 let runForm = null, runFormFor, runFormInfo = {}, runFormDirty = false, runFormErr = null, runLoc = '';  // (the study's form)
@@ -2761,8 +2752,8 @@ const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
 const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
 function instancesHtml(list) {
   if (!list || !list.length) return '';
-  return `<details class="meta"><summary>${list.length} parameter build${list.length > 1 ? 's' : ''} (of studies)</summary><div class="instlist">${list.map(i =>
-    `<div>${badge(i.state)}<span class="mono">${esc(Object.entries(i.params || {}).map(([k, v]) => `${k}=${v}`).join(', '))}${i.commit ? ' @ ' + esc(i.commit) : ''}</span>
+  return `<details class="meta"><summary>${list.length} build${list.length > 1 ? 's' : ''} of studies</summary><div class="instlist">${list.map(i =>
+    `<div>${badge(i.state)}<span class="mono">${i.recipe ? '+' + esc(i.recipe) : ''}${i.commit ? ' @ ' + esc(i.commit) : ''}</span>
       <span>build ${i.build}${i.finished ? ' · ' + ago(i.finished) : ''}</span>${i.studies.length ? `<span>studies: ${i.studies.map(n => `<a href="#/runs/${esc(n)}">${esc(n)}</a>`).join(', ')}</span>` : ''}
       <span>last used ${ago(i.last_used)}</span></div>`).join('')}</div></details>`;
 }
@@ -2848,7 +2839,7 @@ function renderRunInner(v) {
   const pins = Object.entries(d.pins).map(([k, p]) => `${esc(d.code)}:${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on Build or Run)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ');
   let body = '';
   if (runTab === 'runs') body = runsTable(d);
-  else if (runTab === 'builds') body = `<table class="runs"><tr><th>target</th><th>parameters</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.map(b => {
+  else if (runTab === 'builds') body = `<table class="runs"><tr><th>target</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.map(b => {
     const id = ((b.active || [])[0] || b.last || {}).id;  // (its log, scripts, diagnostics: in the Builds view)
     return `<tr><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
       <td>${id ? `<a href="#/build/${id}" title="Build ${id} in the Builds view: its log, scripts and diagnostics">build ${id} →</a>` : ''}</td></tr>`;
@@ -2865,7 +2856,7 @@ function renderRunInner(v) {
         ${btn('missing', 'Run' + (nNew ? ` ${nNew}` : ''), 'Submit the runs never submitted' + sel + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !nNew, true)}
         ${btn('failed', 'Rerun failed' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
         ${btn('again', 'Run again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished runs' + (sel || ' (all: tick points to choose)') + ', completed ones too: each new run replaces its data (the files copied back, its values in the results). One run: its details (click it)', !nDone)}
-        ${d.commit === 'pin' ? `<label class="meta" title="Pin the commit of the clone as it is now (new parameter builds)"><input type="checkbox" id="run-repin" ${runRepin ? 'checked' : ''}> re-pin</label>` : ''}
+        ${d.commit === 'pin' ? `<label class="meta" title="Pin the commit of the clone as it is now (new builds of the study)"><input type="checkbox" id="run-repin" ${runRepin ? 'checked' : ''}> re-pin</label>` : ''}
         ${btn('cancel', 'Cancel', 'Cancel the runs under way' + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
         ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
     ${d.description ? `<div class="meta">${esc(d.description)}</div>` : ''}
@@ -3731,7 +3722,7 @@ let runBuilds = {busy: false, out: null, sent: null, logs: {}, timer: null};
 const STUDY_DEFAULTS = () => {
   const f = {name: '', title: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', warmup: '', launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '', tasks: '',
-    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', options: '', setup: '', runs: 'first'}, params: {}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
+    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', options: '', setup: '', runs: 'first'}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
 };
@@ -3746,7 +3737,7 @@ const valueSlots = f => {
   return [...(sc.kind ? [['over', over], ['grid', over + '_grid']] : []), ...(f.axes || []).map((a, i) => ['axis' + i, (a.name || '').trim()])];
 };
 // a value renamed (a → b): what refers to it follows: the uses (their value, text, arguments), the job script, the
-// files, the output paths, the build parameters, profiling ({a}, {a[0]}, and $a, ${a} in a script on the source)
+// files, the output paths, profiling ({a}, {a[0]}, and $a, ${a} in a script on the source)
 function renameValue(f, a, b) {
   const q = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const ph = x => typeof x === 'string' ? x.replace(new RegExp(`\\{${q}(\\[\\d+\\])?\\}`, 'g'), (m, i) => `{${b}${i || ''}}`) : x;
@@ -3761,7 +3752,6 @@ function renameValue(f, a, b) {
   if (f._tmpl !== undefined) f._tmpl = ph(f._tmpl);
   for (const x of f.files || []) { x.text = ph(x.text); x.name = ph(x.name); }
   for (const o of f.outputs || []) o.path = ph(o.path);
-  for (const k of Object.keys(f.params || {})) f.params[k] = ph(f.params[k]);
   if (f.profile) f.profile.options = ph(f.profile.options);
 }
 function scriptTemplate(f) {
@@ -3902,7 +3892,7 @@ function pointCount(f) {
 function readStudyForm() {
   const root = $('#study-form');
   if (!root || !runForm) return runForm;
-  const f = {...runForm, params: {}, scaling: {...(runForm.scaling || {})}, profile: {...(runForm.profile || {})}};
+  const f = {...runForm, scaling: {...(runForm.scaling || {})}, profile: {...(runForm.profile || {})}};
   for (const el of root.querySelectorAll('[data-s]')) {
     if (el.type === 'radio' && !el.checked) continue;
     const [a, b] = el.dataset.s.split('.'), v = el.type === 'checkbox' ? el.checked : el.value;
@@ -3932,7 +3922,7 @@ function studyEditorHtml(isNew) {
       <div class="hint">* is the study's id (a number: 1, 2, …). Kept in the configuration (${esc(runMeta.config_path || 'shipyard.toml')}).</div></div></div>
     <p><button class="primary" data-rglob>Use it</button></p></div>`;
   if (isNew && !L.some(l => l.pattern === runLoc)) runLoc = L[0].pattern;
-  const c = codes[f.code] || {variants: {}, params: {}}, vs = Object.keys(c.variants);
+  const c = codes[f.code] || {variants: {}}, vs = Object.keys(c.variants);
   const chosen = f.variants.filter(v => vs.includes(v));
   const built = new Set(chosen.flatMap(v => c.variants[v] || []));
   const checks = (k, items) => items.length ? `<div class="checkrow">${items.map(([v, l, on, title]) => `<label class="meta" title="${esc(title || '')}"><input type="checkbox" data-sl="${k}" value="${esc(v)}" ${on ? 'checked' : ''}> <span>${l}</span></label>`).join('')}</div>` : '';
@@ -3946,7 +3936,6 @@ function studyEditorHtml(isNew) {
   for (const t of f.targets) if (!tItems.some(x => x[0] === t)) tItems.push([t, `<span class="cellerr">${esc(t)} (not built there)</span>`, true]);
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const names = new Set([...(f.axes || []).map(a => a.name.trim()), ...(sc.kind ? [over, over + '_grid', 'size', 'local_size'] : [])].filter(Boolean));
-  const params = Object.entries(c.params || {});
   const axisRow = (a, i) => `<div class="vrow" data-srow="axes"><span class="vdesc"><input type="text" data-r="about" value="${esc(a.about || '')}" placeholder="what it is (optional)" spellcheck="false" title="what the value is: shown with it"></span>
     <span class="vname"><input type="text" data-r="name" value="${esc(a.name)}" placeholder="SOLVER" spellcheck="false" class="mono" title="a name: {NAME} is its value in the job script and the files"></span>
     <span class="vfield"><input type="text" data-r="values" value="${esc(a.values)}" placeholder="cg, gmres, bicgstab" spellcheck="false" class="mono" title="its values, separated by commas"></span>
@@ -4071,9 +4060,6 @@ function studyEditorHtml(isNew) {
     ['repeats', 'Repeats', 'Repeats of each point', `How many times each point runs (for the noise of the measurements), and whether the first of them only warm up. <code>{repeat}</code> is the repeat of a run: 1, 2, …`,
       `<div class="fields">${sfld('repeats', 'repeats', f.repeats, {mono: true, ph: '1', hint: 'runs of each point; <code>summary.csv</code> combines them (Post-process)'})}${sfld('warm-up repeats', 'warmup', f.warmup, {mono: true, ph: '0', hint: 'the first repeats of each point only warm up (e.g. tune, writing what the others use): they run first, the other repeats of the point start once they completed (Slurm: an array per repeat), and they are left out of <code>summary.csv</code>'})}</div>
       <div class="meta" id="sf-rcount" style="margin:8px 0 4px">${pointCount(f)}</div>${(f.profile || {}).tool && (f.profile.runs || 'first') === 'first' ? `<p class="meta">Profiling (Job script) profiles repeat 1 only${+f.warmup > 0 ? ': a warm-up repeat' : ''}.</p>` : ''}`],
-    ...(params.length ? [['params', 'Build parameters', 'Build parameters', `${esc(f.code)} is compiled with parameters: a run needs a build with its values (shipyard makes one per combination). Empty: a value of the point with the same name, else the default. A placeholder takes a value of the point, e.g. <code>{local_size}</code>.`,
-      `<div class="fields">${params.map(([k, d]) => sfld(esc(k), 'params.' + k, (f.params || {})[k] || '', {mono: true,
-        ph: names.has(k) ? `the point's ${k}` : `${valText(d)} (default)`, hint: names.has(k) ? `empty: the point's value of ${esc(k)}` : ''})).join('')}</div>`]] : []),
     ['build', 'Build', 'Build', `The builds the runs need, on each machine: ${runBuildsIntro(f)}. Build them now to see that they compile (and what they install) before you submit: building goes on while you edit the other tabs. A study submitted later uses these builds (a build is named by its compile-time values and its commit); one whose values you change is simply no longer used.`,
       `${buildTargetHtml(f)}<div id="sf-builds">${buildsHtml()}</div>`],
     ['files', 'Input', 'Input files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
@@ -4128,7 +4114,7 @@ function studyEditorHtml(isNew) {
 // The placeholders a study's form has, and the tab that defines each (from): the panel beside the form and the
 // "defines / can use" of each tab come from this (with the values of the previewed run, once there is one).
 const TAB_NUM = {};  // (tab: its number, as shown)
-const TAB_NAME = {where: 'What runs where', varies: 'What varies', repeats: 'Repeats', patch: 'Patch', params: 'Build parameters', build: 'Build', script: 'Job script', files: 'Input', preview: 'Preview and test', outputs: 'Output', summary: 'Summary', config: 'the configuration'};
+const TAB_NAME = {where: 'What runs where', varies: 'What varies', repeats: 'Repeats', patch: 'Patch', build: 'Build', script: 'Job script', files: 'Input', preview: 'Preview and test', outputs: 'Output', summary: 'Summary', config: 'the configuration'};
 function phCatalog(f) {
   const sc = (f && f.scaling) || {}, over = (sc.over || 'nodes').trim() || 'nodes', out = [];
   const add = (group, from, names) => names.forEach(n => { if (n && !out.some(x => x.name === n)) out.push({name: n, group, from}); });
@@ -4142,7 +4128,7 @@ function phCatalog(f) {
   add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'instance']);
   add('build', 'where', ['prefix', 'src', 'build', 'root', 'code', 'variant', 'machine', 'env']);
   const p = runPrev;
-  for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : 'where', [x.name]);  // (machine vars, build parameters, …)
+  for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : 'where', [x.name]);  // (machine vars, …)
   const vals = Object.fromEntries(((p && p.placeholders) || []).map(x => [x.name, x.value]));
   return out.map(x => ({...x, value: vals[x.name]}));
 }
@@ -4158,7 +4144,6 @@ function phFlowHtml(key, f) {
     where: [row('defines', chips(of('where')) + ' <span class="meta">(of the run and its build)</span>'), row('can use', '<span class="meta">no placeholders: it decides what the others have</span>')],
     varies: [row('defines', chips(of('varies')) + (values.length ? '' : ' <span class="meta">and a placeholder for each value you add</span>')),
              row('can use', '<span class="meta">in the text of a use: <code>{}</code>, its value; a flag or a line of a file also any value of the run; a compile-time use only its own value (a script: the values it sets, chosen in its first field)</span>')],
-    params: [row('defines', `<span class="meta">the code's build parameters, for its build commands and generated files (Configuration → code)</span>`), row('can use', chips(values) || '<span class="meta">the values of What varies</span>')],
     script: [row('defines', chips(of('script')) + ' <span class="meta">({nodes} and {ntasks} from its #SBATCH lines, unless a value has the name; {profile} from Profiling)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
     files: [row('defines', '<span class="meta">no placeholders: files in the run\'s directory</span>'), row('can use', '<span class="meta">every placeholder on the right (with <i>fill in placeholders</i>)</span>')],
     preview: [row('shows', '<span class="meta">every placeholder with the value of the run chosen</span>')],
@@ -4182,7 +4167,6 @@ function normForm(f) {
     uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), ...(u.as === 'script' && useNames(u).length > 1 ? {values: useNames(u)} : {}), as: t(u.as) || 'flag',
       text: u.as === 'script' && !repo ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(), file: ['file', 'template'].includes(u.as) || repo ? t(u.file).trim() : '',
       lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : '', ...(u.as === 'patch' ? {text: '', patches: (u.patches || []).map(t)} : {})}; }),
-    params: Object.fromEntries(Object.entries(f.params || {}).filter(([, v]) => t(v) !== '').map(([k, v]) => [k, t(v)])),
     script: t(f.script).replace(/\s+$/, ''), files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false})),
     extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key) || e.how === 'file').map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
       regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '',
@@ -4193,7 +4177,7 @@ function normForm(f) {
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
 const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
-  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', params: 'params', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
+  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!runFormOrig || runNew) return [];
@@ -4208,7 +4192,7 @@ function updateFormTabs() {  // (the marks of the changed tabs, and the summary,
   const f = readStudyForm();
   if (runFormTab === 'summary') { const e = $('#sf-summary'); if (e) e.innerHTML = summaryHtml(f); }
   const ph = $('#sf-ph'); if (ph) ph.innerHTML = placeholdersHtml(f);
-  for (const k of ['varies', 'params']) { const e = $('#sf-flow-' + k); if (e) e.innerHTML = phFlowHtml(k, f); }
+  for (const k of ['varies']) { const e = $('#sf-flow-' + k); if (e) e.innerHTML = phFlowHtml(k, f); }
 }
 // a line diff (the longest common subsequence: the texts are short)
 function lineDiff(a, b) {
@@ -4236,7 +4220,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
 const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', on: 'run settings per machine', build_target: 'targets built',
-  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', params: 'build parameters', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
+  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
 const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match ?? 'last') !== 'last' && e.how !== 'file' ? ` (${/^\d+$/.test(String(e.match)) ? 'number ' + e.match + ' from 0' : e.match})` : ''}`;
@@ -4280,7 +4264,6 @@ function changeHtml([k, a, b]) {
   else if (k === 'files') body = byName(a, b, x => `<code>${esc(x.name)}</code>`, true);
   else if (k === 'outputs') body = byName(a, b, x => `<code>${esc(x.name === x.path ? x.path : x.name + ': ' + x.path)}</code>`);
   else if (k === 'extract') body = byName(a, b, x => `<code>${esc(exText(x))}</code>`);
-  else if (k === 'params') body = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(p => a[p] !== b[p]).map(p => `<div><code>${esc(p)}</code>: ${qq(a[p] || '')} → ${qq(b[p] || '')}</div>`).join('');
   else body = `${qq(a)} → ${qq(b)}`;
   return `<tr><th><a data-sftab="${FORM_TAB[k]}" title="Go to it">${LABELS[k]}</a></th><td>${body}</td></tr>`;
 }
@@ -4332,7 +4315,6 @@ function valuePlaces(f) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes', k = n => n.replace(/\W/g, '');
   const names = [...(sc.kind ? [[over, 'scaling'], [over + '_grid', 'scaling'], ['size', 'scaling'], ['local_size', 'scaling']] : []),
     ...(f.axes || []).map(a => [a.name.trim(), (a.about || '').trim() || 'yours']).filter(([n]) => n)];
-  const declared = Object.keys(((runMeta.codes || {})[f.code] || {}).params || {});
   return names.map(([n, what]) => {  // (a place with warn: chosen, but not used there)
     const re = new RegExp(`\\{${k(n)}(\\[\\d+\\])?\\}`), places = [];
     const lines = (tab, label, text) => String(text || '').split('\n').forEach((l, i) => { if (re.test(l)) places.push({tab, label: `${label}, line ${i + 1}`, line: l.trim()}); });
@@ -4340,12 +4322,10 @@ function valuePlaces(f) {
       if (useRefs(u).includes(n)) places.push({tab: 'varies', label: (USE_KIND[u.as] || USE_KIND.flag)[2], line: useText(u)});
       else if (useNames(u).includes(n)) places.push({tab: 'varies', label: `chosen in a ${(USE_KIND[u.as] || USE_KIND.flag)[2]}, but not in its ${u.as === 'script' && u.src === 'repo' ? 'arguments' : 'text'}`, line: useText(u), warn: true});
     }
-    if (declared.includes(n)) places.push({tab: 'params', label: 'build parameter of the code (by its name)', line: ''});
     for (const p of f.patches || []) for (const l of ptAdded(p.diff)) if (re.test(l)) places.push({tab: 'patch', label: `patch of ${p.file} (compile time)`, line: l.trim()});
     lines('script', 'job script', f.script);
     for (const x of f.files || []) if (x.fill !== false) lines('files', `input file ${x.name || '(no name)'}`, x.text);
     for (const o of f.outputs || []) if (re.test(o.path || '')) places.push({tab: 'outputs', label: `output file ${o.name || o.path}`, line: o.path});
-    for (const [pk, pv] of Object.entries(f.params || {})) if (re.test(String(pv || ''))) places.push({tab: 'params', label: `build parameter ${pk}`, line: `${pk} = ${pv}`});
     lines('script', 'profiling options', (f.profile || {}).options);
     lines('script', 'profiling setup', (f.profile || {}).setup);
     if (new RegExp(`["']${k(n)}["']`).test(String(f.hooks || ''))) places.push({tab: 'where', label: 'hooks', line: ''});
@@ -4363,10 +4343,9 @@ function valuePlacesHtml(f) {
 function unusedValues(f) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const texts = [f.script, ...(f.files || []).filter(x => x.fill !== false).map(x => x.text), ...(f.uses || []).flatMap(u => [u.text, u.file]),
-    ...(f.outputs || []).map(o => o.path), ...Object.values(f.params || {}), (f.profile || {}).options, (f.profile || {}).setup,
+    ...(f.outputs || []).map(o => o.path), (f.profile || {}).options, (f.profile || {}).setup,
     ...(f.patches || []).flatMap(p => ptAdded(p.diff))].map(t => String(t || '')).join('\n');
-  const declared = Object.keys(((runMeta.codes || {})[f.code] || {}).params || {});
-  const used = n => (f.uses || []).some(u => useRefs(u).includes(n)) || declared.includes(n)
+  const used = n => (f.uses || []).some(u => useRefs(u).includes(n))
     || new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(texts)
     || new RegExp(`["']${n.replace(/\W/g, '')}["']`).test(String(f.hooks || ''));  // (hooks: p["NAME"])
   const out = [];  // [name, what, its partner (the same thing another way)]
@@ -4381,15 +4360,14 @@ function partlyUsedValues(f) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const names = [...(sc.kind ? [over, over + '_grid', 'size', 'local_size'] : []), ...(f.axes || []).map(a => a.name.trim()).filter(Boolean)];
   const texts = [f.script, ...(f.files || []).filter(x => x.fill !== false).map(x => x.text), ...(f.uses || []).flatMap(u => [u.text, u.file]),
-    ...(f.outputs || []).map(o => o.path), ...Object.values(f.params || {}), (f.profile || {}).options, (f.profile || {}).setup,
+    ...(f.outputs || []).map(o => o.path), (f.profile || {}).options, (f.profile || {}).setup,
     ...(f.patches || []).flatMap(p => ptAdded(p.diff))].map(t => String(t || '')).join('\n');
-  const declared = Object.keys(((runMeta.codes || {})[f.code] || {}).params || {});
   const nparts = n => {  // (the most parts its values have: as typed, else the preview's runs)
     const ax = (f.axes || []).find(a => a.name.trim() === n);
     const vals = ax ? axisValues(ax) : ((runPrev && runPrev.runs) || []).map(r => r.values && r.values[n]).filter(v => v !== undefined && v !== null).map(valText);
     return Math.max(0, ...vals.map(v => String(v).trim().split('x').length));
   };
-  const wholeUse = n => declared.includes(n) || (f.uses || []).some(u => {
+  const wholeUse = n => (f.uses || []).some(u => {
     if (!useNames(u).includes(n)) return false;
     const textual = ['flag', 'file', 'cmake', 'make'].includes(u.as) || (u.as === 'script' && u.src === 'repo');
     if (!textual) return true;  // (env, template, branch, a script written here: the whole value)
@@ -4429,7 +4407,6 @@ function summaryHtml(f = readStudyForm()) {
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
   const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (≤ ${fmtH(p.node_hours)} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(p.pick.target)}</span>` : '<span class="meta">see the preview</span>';
   const sb = n.script.split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => l.replace(/^#SBATCH\s+/, ''));
-  const params = Object.entries(n.params);
   const study = `<table class="kv">
     ${row('name', 'where', n.name ? `<code>${esc(n.name)}</code>${n.description ? ` · ${esc(n.description)}` : ''}` : none)}
     ${runNew ? row('in', 'where', `<code>${esc(((runMeta.locations || []).find(l => l.pattern === runLoc) || {}).dir || '')}/${esc(n.name || 'NAME')}</code>`) : ''}
@@ -4440,7 +4417,6 @@ function summaryHtml(f = readStudyForm()) {
     ${row('used as', 'varies', n.uses.length ? n.uses.map(u => `<code>${esc(useText(u))}</code>${USE_KIND[u.as] && USE_KIND[u.as][1] === 'build' ? ' <span class="pill build">a build per value</span>' : ''}`).join('<br>') : '<span class="meta">only as placeholders</span>')}
     ${row('runs', 'varies', pointCount(f) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
     ${row('builds', 'build', (o => !o || o.error || !o.builds ? '<span class="meta">see <a data-sftab="build">Build</a></span>' : (bs => `${bs.filter(b => b.state === 'up to date').length} of ${bs.length} built` + [['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed']].map(([s, l]) => (k => k ? `, ${k} ${l}` : '')(bs.filter(b => b.state === s).length)).join('') + (runBuilds.sent !== JSON.stringify(f) ? ' <span class="meta">(before your last changes)</span>' : ''))(o.builds))(runBuilds.out))}
-    ${Object.keys(c.params || {}).length ? row('build parameters', 'params', params.length ? params.map(([k, v]) => `<code>${esc(k)} = ${esc(v)}</code>`).join(' ') : '<span class="meta">the defaults (and the values of the same name)</span>') : ''}
     ${row('job script', 'script', `${sb.length ? sb.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>'}<div>${res}</div>`)}
     ${n.profile.tool ? row('profiling', 'script', `<code>${esc(profText(n.profile))}</code>${runProf.out && runProf.out.results ? ' · ' + runProf.out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(r.target)}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
     ${row('input files', 'files', n.files.length ? n.files.map(x => `<code>${esc(x.name)}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
@@ -4602,7 +4578,7 @@ function phEach(name) {
 }
 function placeholdersHtml(f = runForm) {
   const p = runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
-  const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script, the files and the build parameters. Click one to write it where the cursor is; the number is the tab that defines it.
+  const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script and the files. Click one to write it where the cursor is; the number is the tab that defines it.
     <ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
     ${has ? `Values: of ${esc(p.pick.slug)} on ${esc(p.pick.target)}.` : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
   return head + PH_GROUPS.map(([g, title]) => {
@@ -4927,7 +4903,7 @@ function buildInfo(b) {
     : b.error ? `<span class="bad">${esc(b.error)}</span>` : '<span class="meta">not built yet</span>';
 }
 // the builds the form's runs need (tab Build): their state, Build (all, or one), a log each
-const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && USE_KIND[u.as][1] === 'build') || Object.keys(f.params || {}).some(k => (f.params[k] || '').trim())
+const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && USE_KIND[u.as][1] === 'build')
   ? 'one per combination of the values used at compile time (and per commit, for branches)' : 'no value is used at compile time, so one build per machine';
 const buildKey = b => b.target + '\u0000' + b.variant;
 const BUILD_BUSY = ['queued', 'starting', 'running'];
@@ -4950,7 +4926,7 @@ function buildsHtml() {
     return `<tr><td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${badge(b.state)} ${info}</td><td class="num">${b.runs}</td>
       <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
         ${logId ? `<button class="small${open ? ' on' : ''}" data-sblog="${esc(buildKey(b))}" data-bid="${logId}">Log</button>` : ''}
-        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its parameter builds are listed in its detail">build view ↗</a></td></tr>
+        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>
       ${open ? `<tr><td colspan="${4 + cols.length}"><pre class="log" style="max-height:30vh" data-blog="${esc(buildKey(b))}">${esc(open.text || 'loading…')}</pre></td></tr>` : ''}`;
   };
   return head + `<table class="runs"><tr><th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`

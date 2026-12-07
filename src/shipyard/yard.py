@@ -143,7 +143,7 @@ class Yard(Editing, Render, Remotes, Status, Jobs, Runs):
 
   def snapshot(self, code, variant="default", fresh=False) -> dict:
     """{sha, base, branch, dirty, subject} of what is built of the code's variant now (from its local clone), or {error}.
-    A parameter build with a pinned commit: that commit, always."""
+    A study build with a pinned commit: that commit, always."""
     c, source = self.config().codes[code], self.source_of(code, variant)
     pin = split_instance(variant)[2]
     if pin:

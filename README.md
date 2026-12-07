@@ -140,14 +140,11 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   commands are written by hand, and with *Read again*): each option asked for, as asked or not
   (another value: the project forces its own, or the cache is older; *not declared*: misspelt or
   unused), and all its entries.
-- **Parameter builds:** a code's *Build parameters* declare compile-time parameters with their
-  defaults (`L = [8, 8, 8, 8]`, `NPROC = [1, 1, 1, 1]`, `GDR = 0`), usable as placeholders `{L}`
-  (elements separated by spaces) and `{L0}`, `{L1}`, …; its *Generated files* (e.g. `include/global.h`
-  with `#define L0 {L0}`) are written into the checkout before configuring (`[codes.C.params]`,
-  `[codes.C.files]`, templates under `templates/C/`).
-  Studies ask for builds with other values: *instances* `default[L=8x8x8x8,NPROC=2x1x1x1]#COMMIT`,
-  in `<root>/params/{src,build,install}/C/V/p-HASH`, built like any other build and listed in their
-  variant's cell (`+3 parameter builds`), not as rows of the matrix.
+- **Study builds:** a study that changes what is compiled (its patches, CMake flags, make variables,
+  markers, scripts on the source: e.g. the local lattice in `include/global.h`, see *Patch* under
+  Studies) or pins a commit gets builds of its own: *instances* `default[+HASH]#COMMIT`, in
+  `<root>/params/{src,build,install}/C/V/p-HASH`, built like any other build and listed in their
+  variant's cell (`+3 study builds`), not as rows of the matrix.
 - **Running studies** (of machines, environments and codes; `[… .run]`): the *scheduler* (`scheduler =
   "slurm"`, job arrays, or `"none"`: one run after the other on the whole machine, every study's
   runs share it, so nothing runs beside a timed run; *runs at once* (`parallel`, default 1) allows more),
@@ -181,7 +178,7 @@ It is pushed over ssh into `<root>/repos/C.git` and checked out per environment 
 
 Per environment, `<root>/envs/E/{src,build,install}/C/V`; the build directory is kept, so rebuilds
 are incremental, and `{prefix}` is the install directory: shipyard chooses it (one per build, and per
-parameter build of a study), so the install step copies into it (`mkdir -p {prefix}/bin; cp app
+build of a study), so the install step copies into it (`mkdir -p {prefix}/bin; cp app
 {prefix}/bin/`, `cmake --install {build} --prefix {prefix}`, `make install PREFIX={prefix}`; also
 `$SHIPYARD_PREFIX`). Studies run what is there; an install step that leaves it empty is a warning
 of the build. Without an install step, studies run the build directory (`{build}`). The resolved
@@ -292,7 +289,7 @@ examples:
    - *Strong scaling* (the same problem on more resources) or *weak scaling* (the problem grows with
      them): the scaled resource (`nodes`, `ntasks`, `gpus`, `threads`, any name; renaming it, or one
      of your values, renames what uses it: the uses, `{nodes}`, `{nodes_grid[0]}`, `$nodes` in the
-     job script, files, output paths and build parameters), how many
+     job script, files and output paths), how many
      (`1, 2, 4, 8`, or grids `1x1x1, 2x1x1, 2x2x1` for a problem split per direction), and the
      problem size: the whole problem (strong) or per one of the resource (weak), one or several
      (a curve each). Shipyard works out the other: `{size}` and `{local_size}`
@@ -331,8 +328,8 @@ examples:
        when the study is first submitted (`commit = pin`) or as it is at each submit (`follow`); the
        results table has the commit of each run;
      - neither: a placeholder `{NAME}`, wherever you write it.
-     The study's changes to a build are kept by their hash: its parameter build is
-     `VARIANT[+HASH]` (with the code's own build parameters, if it has any), shared by every study
+     The study's changes to a build are kept by their hash: its build is
+     `VARIANT[+HASH]`, shared by every study
      that changes the build the same way. A compile-time use takes only its own value (another
      would make a build of every point).
    - A table shows the points with every value they have, and how many builds they need.
@@ -342,10 +339,7 @@ examples:
    `--dependency=aftercorr`, so each point waits only for its own warm-up; one that fails cancels the
    runs waiting for it, *Rerun failed* runs both; the shell launcher just runs them first), and they
    are left out of `summary.csv` (still in `results.csv`).
-5. **Build parameters** (if the code has compile-time parameters: Configuration → code → *Build
-   parameters*, *Generated files*): a point's value of the same name, a placeholder (`{local_size}`),
-   a value, or the default. Each set of values is a build of its own.
-6. **Build** (after *Build parameters*): the builds the runs need on each machine, one per combination of
+5. **Build:** the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log
    each and a link to the build view. *Build only* (if the code has `build_target`): the targets to
@@ -354,10 +348,10 @@ examples:
    codes it needs, while you go on editing; the study need not be saved. Submitting later uses
    these builds (a build is named by its compile-time values and its commit). Once the build of the
    run picked in the preview is done, *Job script* shows its programs by itself.
-7. **Input:** input files the program reads, written into the run's directory, with
+6. **Input:** input files the program reads, written into the run's directory, with
    the placeholders filled in (or exactly as written). The Summary warns of an input file nothing names (the job
    script, a use's text, another input file).
-8. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
+7. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
    partition) and the commands, e.g. `{launcher} {prefix}/bin/app input.txt`. *Programs in the build*
    looks on the machine what the build of the run picked has in `{prefix}` (without an install
    step: `{build}`); a click writes `{prefix}/bin/app` into the script. It runs in the run's own
@@ -393,7 +387,7 @@ examples:
    which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
    *Check on the machines* looks for it in a run's environment on each machine (login node). The
    reports (`*.nsys-rep`, `*.ncu-rep`) are copied back with the outputs.
-9. **Preview and test:** any run's job script and files with the values filled in, the job array
+8. **Preview and test:** any run's job script and files with the values filled in, the job array
    shipyard submits, the node-hours, and *Test with Slurm*: `sbatch --test-only` on the machine
    (whether Slurm accepts it and when it would start; nothing runs). With several machines, *job
    script* shows it on each of them, for the same point: scheduler, `{launcher}`, sbatch options and
@@ -402,7 +396,7 @@ examples:
    picked on a throwaway copy of the code at the commit its build uses (a shared clone, in a
    temporary directory: the code's clone is not changed), here, not on the machine, and without the
    build's environment: a marker's file before and after, a script's output and its `git diff`.
-10. **Output:** the files each run writes that you want (they don't exist yet): a name, what
+9. **Output:** the files each run writes that you want (they don't exist yet): a name, what
    is in it, and its path relative to the run's own directory (where its job script runs, one per
    run: `<root>/studies/NAME/runs/MACHINE/POINT/rN`): `out/timings.json`, with wildcards
    (`out/*.json`, `**/*.csv`) and the run's values (`out_{N}.json`). Not an absolute path: a file
@@ -412,7 +406,7 @@ examples:
    (`files/MACHINE/POINT/rN/…`, hard links where it can), its path a column of `results.csv`
    (`keep = [...]` in study.toml). The values are taken from these files afterwards, in the study's
    *Post-process* tab. The results folder (default `results`) is chosen here too.
-11. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
+10. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning
    lists the study's placeholders that nothing uses (its values, the scaling's: no use in *What
@@ -425,7 +419,7 @@ examples:
    script written in the form no `$NAME`) is a warning there and beside the use; such a value
    counts as not used. *Where each value is used* lists, for each of the study's values (its own and
    the scaling's), every place that uses it: the uses in *What varies*, the lines of the job
-   script and input files, output paths, build parameters, profiling and hooks (each a link to
+   script and input files, output paths, profiling and hooks (each a link to
    its tab), or that it is not used.
 
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
@@ -434,7 +428,7 @@ of yours has the name), `{launcher}`, the run's `{study}`, `{target}`, `{repeat}
 `{run_dir}`, and the build's `{prefix}`, `{src}`, … and machine vars. `{NAME[0]}` is the first part of
 a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 
-- **Submitting** (`shipyard study submit`, *Submit* on the page) requests the parameter builds each
+- **Submitting** (`shipyard study submit`, *Submit* on the page) requests the builds each
   point needs (with the codes they need), and, once a build is done, freezes it into a snapshot
   (`<root>/snapshots/b<id>`, with an `env.sh` pointing at its dependencies' snapshots) so that later
   builds don't change what queued jobs run. Then one Slurm array per target, build and set of
@@ -506,7 +500,7 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   *Run* only submits runs never submitted, so a machine added later runs alone; *Run again* on it
   leaves the others as they are; *Delete* removes a study with
   its results (not while runs are under way). Every change is checked as a whole before it is saved.
-- **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the parameter builds and
+- **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the study builds and
   snapshots no study has used for that many days.
 
 ## ssh

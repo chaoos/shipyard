@@ -12,7 +12,7 @@ from .buildsys import (SPEC, scan_cmake, scan_project, visible_presets, PH, cmak
 from .config import PLACEHOLDER, toml_name, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
 from .logs import detect_build_type
 from .names import base_of, env_of, variant_dir
-from .params import instance_dir, param_values, recipe_id, resolve_params, split_instance
+from .params import instance_dir, recipe_id, split_instance
 
 # fills a file of the code (a study's value used as a template): python3 - SRC DEST MARKER VALUE
 FILL_PY = """import sys
@@ -150,8 +150,8 @@ BUILTIN = {"src": "shipyard's checkout of the code for this build", "build": "th
            "prefix": "the install directory of this build", "root": "the machine's root directory (root)",
            "jobs": "jobs of the machine or environment (default: $(nproc))", "machine": "the machine", "env": "the environment",
            "code": "the code", "variant": "the variant", "build_type": "build_type (below)",
-           "cmake_build_type": "-DCMAKE_BUILD_TYPE= of build_type", "study_cmake_args": "a study's CMake flags (its parameter build)",
-           "study_make_args": "a study's make variables (its parameter build)", "build_target": "the targets of a Build of some targets",
+           "cmake_build_type": "-DCMAKE_BUILD_TYPE= of build_type", "study_cmake_args": "a study's CMake flags (its build)",
+           "study_make_args": "a study's make variables (its build)", "build_target": "the targets of a Build of some targets",
            "test_target": "the test (name or regex) of a test run of some tests"}
 
 
@@ -238,8 +238,8 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
 
 
 def build_paths(root: str, target: str, code: str, variant: str) -> dict:
-  """{src, build, prefix} of a build on the machine: <root>[/envs/ENV]/{src,build,install}/CODE/VARIANT, a
-  parameter build under params/ (CODE/VARIANT/p-HASH)."""
+  """{src, build, prefix} of a build on the machine: <root>[/envs/ENV]/{src,build,install}/CODE/VARIANT, an
+  instance (a study's build) under params/ (CODE/VARIANT/p-HASH)."""
   top = f"{root}/envs/{variant_dir(env_of(target))}" if env_of(target) else root  # (each environment: directories of its own)
   b, ps, _ = split_instance(variant)
   if ps is not None:
@@ -265,22 +265,17 @@ class Render:
     mc = cfg.targets[machine]
     root = root or self.root(self.machine(machine), resolve=False) or self.machine(machine).root_expr
 
-    base, given, _ = split_instance(variant)  # (a parameter build: an instance of its base variant)
+    base = split_instance(variant)[0]  # (a study's build: an instance of its base variant)
 
     def paths(c, v):
       return build_paths(root, machine, c, v)
     values = {"machine": base_of(machine), "env": env_of(machine) or "", "code": code, "variant": base, "root": root,
               "jobs": text_of(mc.get("jobs", "$(nproc)")), **paths(code, variant)}
-    params = resolve_params(cfg.codes[code].get("params", {}), given, f"{code}:{variant}") if given is not None else {}
-    pvals = param_values(params)
     rid = recipe_id(variant)
     rec = self.recipe_data(rid) if rid else []  # (a study's changes to the build)
     cmake_args = " ".join(x["arg"] for x in rec if x["as"] == "cmake")
     make_args = " ".join(x["arg"] for x in rec if x["as"] == "make")
     values["study_cmake_args"], values["study_make_args"] = cmake_args, make_args
-    for k in pvals:
-      if k in values:
-        raise ValueError(f"codes.{code}.params: {k} would hide the built-in {{{k}}}")
     needs = cfg.needs(code, machine, variant)
     order, seen = [], set()
 
@@ -324,14 +319,12 @@ class Render:
     test_only = test  # (test is the test command below)
     values["test_target"] = shlex.quote(test_only) if test_only else ""
     for k in raw:
-      if k in values or k in pvals:
-        raise ValueError(f"{code}: vars.{k} would hide the built-in {{{k}}}" if k in values
-                         else f"{code}: vars.{k} has the name of a parameter (codes.{code}.params)")
+      if k in values:
+        raise ValueError(f"{code}: vars.{k} would hide the built-in {{{k}}}")
     for _ in range(5):  # vars may use other placeholders (also other vars)
       raw = {k: PLACEHOLDER.sub(lambda m: {**values, **raw}.get(m[1], m[0]), expand_patterns(v, lists, f"{code} vars.{k}"))
              for k, v in raw.items()}
     values.update(raw)
-    values.update(pvals)
     where = f"{code}@{machine}:{variant}"
     requires = list(dict.fromkeys(v for layer in layers[1:] for v in layer.get("requires_env", [])))  # (they add up)
     build_system = cfg.codes[code].get("build_system", "custom")
@@ -406,18 +399,6 @@ class Render:
       build_body = line + build_body
       install_body = line + install_body if install_body.strip() else install_body
       test_body = line + test_body if test_body.strip() else test_body
-    files = {}  # (a parameter build: files rendered into its checkout; placeholders it does not know stay as they are)
-    if given is not None:
-      here = cfg.dir  # (not the code's own file: the page moves codes into codes/)
-      for dest, tmpl in cfg.codes[code].get("files", {}).items():
-        f = (here / Path(tmpl).expanduser())
-        if Path(dest).is_absolute() or ".." in Path(dest).parts:
-          raise ValueError(f"codes.{code}.files: {dest!r}: a path inside the checkout")
-        try:
-          text = f.read_text()
-        except OSError as e:
-          raise ValueError(f"codes.{code}.files.{dest}: {e}") from None
-        files[dest] = PLACEHOLDER.sub(lambda m: values.get(m[1], m[0]), text)
     label = f"{where}" + (f" (build {build_id})" if build_id else "")
     env_sh = (f"# shipyard: environment of {label}\n# source it to use or rebuild the build by hand"
               + (f"; run inside: {wrapper}" if wrapper else "") + f"\n{env_body}\n"
@@ -460,14 +441,13 @@ class Render:
             # (without a configure step as before, so that existing builds stay up to date)
             "install_sh": install_sh, "test_sh": test_sh, "test_wrapper": test_wrapper, "test_on_build": bool(test_on_build),
             # (without a configure or install step as before, so that existing builds stay up to date; tests change nothing)
-            "files": files, "params": params, "order": order, "variant": variant,
+            "order": order, "variant": variant,
             "prepare_sh": prepare_sh, "study_recipe": rec,
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body
                                   + ("\0install\0" + install_body if install_sh else "")
-                                  + "".join(f"\0file\0{k}\0{hashlib.sha1(v.encode()).hexdigest()}" for k, v in sorted(files.items()))
                                   + (f"\0prepare\0{prep}" if prep else ""),  # (its body: the script's header names the build)
                                   wrapper),
-            "configure_key": recipe_hash(env_body, configure_body + "".join(f"\0{k}\0{v}" for k, v in sorted(files.items()))
+            "configure_key": recipe_hash(env_body, configure_body
                                          + (f"\0prepare\0{prep}" if prep else ""),
                                          wrapper) if configure_sh else None}
 
