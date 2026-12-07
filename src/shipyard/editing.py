@@ -85,12 +85,13 @@ class Editing:
     return f, rest
 
   def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False, data=None, renames=None,
-                  explain=None) -> dict:
+                  explain=None, dry=False) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<name>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written. Renaming it (or
     variants of a code, environments of a machine: renames {old: new}; "": the machine without environments)
-    moves its builds to the new name (rename_history)."""
+    moves its builds to the new name (rename_history). dry: nothing written, the TOML it would write, where, and
+    what would be wrong with the configuration then (error: None if nothing)."""
     if kind not in ("machines", "codes"):
       raise NotFound(kind)
     with self.lock:
@@ -144,6 +145,13 @@ class Editing:
       if target.exists() and target not in overrides and not (not create and target == cfg.origin[(kind, name)]):
         raise ValueError(f"{target} exists already (and is not this {kind[:-1]}'s)")
       overrides[target] = text
+      if dry:
+        try:
+          self.check_renders(cfg, Config(cfg.path, overrides))
+          err = None
+        except Exception as e:  # (any problem of the configuration with it: shown, not raised)
+          err = str(e)
+        return {"toml": text, "file": str(target), "error": err}
       if explain is not None:  # (nothing written: how the commands of a build would come about with these settings)
         return self.explain_draft(cfg, overrides, new, explain)
       after = Config(cfg.path, overrides)

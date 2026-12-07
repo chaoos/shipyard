@@ -266,7 +266,11 @@ A cell opens its live log, scripts, fingerprint, warnings and history.
   machines' environments can be collapsed; *compact* shows a square per build. `description`s are
   tooltips on the names.
 - **Configuration:** add, change, rename and delete machines and codes, as a form or as TOML (which
-  keeps comments). Each is kept in its own `machines/NAME.toml` or `codes/NAME.toml`; every change is
+  keeps comments). The form goes in steps, as a study's: a machine's *Machine* (host, root),
+  *Builds* (wrapper, jobs, vars), *Environments*, *Running*; a code's *Code* (path, commit), *Where*,
+  *Environment*, *Build* (the build system and its settings, the commands, tests), *Per machine* (by
+  property, on a machine), *Variants*, *Running*; each ends with a *Summary*: what it will be, what is
+  still missing, and the TOML it is saved as (checked against the whole configuration). Each is kept in its own `machines/NAME.toml` or `codes/NAME.toml`; every change is
   checked against the whole configuration first, and can be committed to git. A machine's *Test*
   checks ssh, the root, `git`, and that each environment loads.
 - **Renaming** a code, variant, machine or environment takes its builds along; the next build of a

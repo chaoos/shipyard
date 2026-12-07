@@ -135,7 +135,7 @@ button .sm { margin-left: 6px; font-size: 12px; font-weight: 700; }
 button .sm.ok { color: var(--ok); } button .sm.bad { color: var(--err); } button .sm.old { color: var(--warn); } button .sm.part { color: var(--ok); }
 #study-form input.ferr, #study-form textarea.ferr, #study-form input.ferr:focus, #study-form textarea.ferr:focus { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); outline-color: var(--err); }
 .fielderr { color: var(--err); font-size: 12.5px; } .fielderr:empty { display: none; }
-#study-form .stabs .haserr::after { content: ' !'; color: var(--err); font-weight: 700; }
+.csteps .haserr::after, #study-form .stabs .haserr::after { content: ' !'; color: var(--err); font-weight: 700; }
 .partchip { font-size: 12px; color: var(--muted); border: 1px dashed var(--muted); border-radius: 10px; padding: 1px 8px; margin-left: 6px; }
 button .sm.run { color: var(--run); animation: skel .8s ease-in-out infinite alternate; }
 button.primary .sm, button.primary .ic { color: inherit; }
@@ -2096,7 +2096,8 @@ function xblock(ref) {  // the form's block of a layer ([kind, key, key2])
 function xgoto(ref) {
   const b = xblock(ref);
   if (!b) return toast(`Not in the form (yet): ${ref.join(' ')}`);
-  const el = ref[0] === 'code' ? b.querySelector('.fields') : b;
+  const el = ref[0] === 'code' ? b.querySelector('[data-cpanel="build"] .fields') || b.querySelector('.fields') : b;
+  const p = el.closest('[data-cpanel]'); if (p) cfgGoStep(p.dataset.cpanel, true);
   el.scrollIntoView({behavior: 'smooth', block: 'start'});
   el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
 }
@@ -2433,6 +2434,7 @@ function fld(label, key, value, o = {}) {
 const LAYER_FIELDS = [['env', 'env'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
                       ['test_target', 'test target'], ['list_targets', 'list targets'], ['list_tests', 'list tests'], ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'vars'],
                       ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
+const CODE_ENV_KEYS = ['env', 'wrapper', 'vars', 'needs', 'requires_env'];  // (the code's own: in its step Environment)
 const BH_KEYS = ['configure', 'build', 'install', 'build_target', 'install_target', 'test', 'test_target', 'list_targets', 'list_tests'];
 function layerFields(l, inherit) {
   const all = layerFieldsAll(l, inherit);
@@ -2449,7 +2451,9 @@ function layerFields(l, inherit) {
         fld('targets', 'build_targets', l.build_targets || '', {mono: true, ph: 'check2 meson_new', hint: 'the targets a study can build alone (its step Build offers them), with the build target command'})
         + fld('tests', 'test_targets', l.test_targets || '', {area: true, mono: true, ph: 'invert_test\ndslash_.*', hint: 'tests (names or regexes, one per line) offered first to run alone, with the test target command'}));
     }
-    return buildSystemFld(l) + bsAll(l, false) + wrap.innerHTML;
+    const env = kids.filter((e, i) => CODE_ENV_KEYS.includes(kids[i - i % 2 + 1].querySelector('[data-f]').dataset.f));
+    const envHtml = env.map(e => e.outerHTML).join(''); env.forEach(e => e.remove());
+    return {env: envHtml, build: buildSystemFld(l) + bsAll(l, false) + wrap.innerHTML};  // (the code's own: the steps Environment and Build)
   }
   const out = [], kids = [...wrap.children];
   for (let i = 0; i < kids.length; i += 2) {  // (label, field)
@@ -2610,6 +2614,144 @@ const hasRun = l => ['run_env', 'run_srun', 'run_rank_wrapper', 'run_sbatch', 'r
 const runDetails = (l, what) => `<details class="rundet"${hasRun(l) ? ' open' : ''}><summary class="subhead" style="cursor:pointer">Running studies <span class="help">how programs built here are started: scheduler, launcher (mpirun, srun …), sbatch options, environment</span></summary><div class="fields">${runFields(l, what)}</div></details>`;
 const EMPTY_LAYER = {env: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 
+// The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
+// page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
+let cfgStep = '', cfgStepOf = '';
+const CFG_STEPS = isNew => ({
+  machines: [['machine', 'Machine', 'The machine', 'Where it is: its ssh host (empty: this computer) and the directory there that shipyard keeps everything in.'],
+    ['builds', 'Builds', 'What every build there shares', 'A command prefix every build runs inside (a uenv, or srun … to build on a compute node), parallel compile jobs, builds at once, and vars the codes use as <code>{name}</code>.'],
+    ['envs', 'Environments', 'Environments', 'Compilers, modules …: every code is built in each (code@machine%gnu), against what it needs built in the same one; the settings of the steps before are common to all. A machine needs at least one: without, nothing is built there.',
+      '<button class="small" data-cfg-add="envs">+ Add</button>'],
+    ['run', 'Running', 'Running studies', 'How the programs built here are started by studies: scheduler, launcher (srun, mpirun …), sbatch options, environment. Optional: an environment, a code and a study add to it.'],
+    ['summary', 'Summary', 'Summary', isNew ? 'The machine as it will be added, what is still missing, and its TOML.' : 'The machine as it will be saved, what is wrong, and its TOML.']],
+  codes: [['code', 'Code', 'The code', 'Its name and where it comes from: the local clone, and which commit of it is built.'],
+    ['where', 'Where', 'Where it is built', 'The machines (and their environments) it is built on.'],
+    ['env', 'Environment', 'Its environment', 'Shell lines that set up the environment, a command prefix, vars, the codes it is built against, and the variables the environment must set: for every build of it (the steps Per machine and Variants add to them).'],
+    ['build', 'Build', 'Build and test', 'How it is built, installed and tested: a build system the commands are generated from (CMake, make, autotools, meson), or the commands as you write them (custom). <b>Commands</b> (above) shows each command as it comes out.'],
+    ['layers', 'Per machine', 'Per machine', 'Settings for some machines only: by a property of theirs (a var of the machine: gpu = nvidia), or for one machine. They add to those of the code, or change them. Optional.'],
+    ['variants', 'Variants', 'Variants', 'Other builds of the same code (e.g. debug), as rows of their own: each changes some settings. Optional.',
+      '<button class="small" data-cfg-add="variants">+ Add</button>'],
+    ['run', 'Running', 'Running studies', 'How studies start its programs: scheduler, launcher, sbatch options, environment, over those of the machine and environment. Optional.'],
+    ['summary', 'Summary', 'Summary', isNew ? 'The code as it will be added, what is still missing, and its TOML.' : 'The code as it will be saved, what is wrong, and its TOML.']]});
+function cfgStepsHtml(kind, isNew, parts) {
+  const S = CFG_STEPS(isNew)[kind];
+  if (!S.some(x => x[0] === cfgStep)) cfgStep = S[0][0];
+  const nav = (i, label) => `<button data-cstep="${S[i][0]}">${label}</button>`;
+  const save = `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`;
+  return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
+    + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || '', extra || '')}
+      <div class="row" style="margin-top:14px">${i ? nav(i - 1, '← ' + S[i - 1][1]) : ''}<span style="margin-left:auto"></span>${i + 1 < S.length ? nav(i + 1, S[i + 1][1] + ' →') : save}</div></div>`).join('');
+}
+function cfgGoStep(k, quiet) {
+  const ed = $('#cfg-editor .editor');
+  if (!ed || !ed.querySelector(`[data-cpanel="${k}"]`)) return;
+  cfgStep = k;
+  ed.querySelectorAll('[data-cpanel]').forEach(x => { x.hidden = x.dataset.cpanel !== k; });
+  ed.querySelectorAll('.csteps [data-cstep]').forEach(x => x.classList.toggle('on', x.dataset.cstep === k));
+  if (k === 'summary') cfgSummary();
+  if (!quiet) ed.querySelector('.csteps').scrollIntoView({block: 'nearest'});
+}
+function cfgStepMarks() {  // (a step with something wrong in it: ! on its tab)
+  const ed = $('#cfg-editor .editor');
+  if (!ed) return;
+  for (const a of ed.querySelectorAll('.csteps [data-cstep]')) {
+    const p = ed.querySelector(`[data-cpanel="${a.dataset.cstep}"]`);
+    a.classList.toggle('haserr', !!(p && p.querySelector('.invalid, details.bsys.bad')));
+  }
+}
+document.addEventListener('click', ev => {
+  const a = ev.target.closest('[data-cstep]');
+  if (a && a.closest('#cfg-editor')) { ev.preventDefault(); cfgGoStep(a.dataset.cstep); }
+});
+for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
+  const p = ev.target.closest && ev.target.closest('#cfg-editor [data-cpanel]');
+  if (!p) return;
+  const ed = p.closest('.editor');
+  if (cfgSel && cfgSel.name) { const d = ed.querySelector(`.csteps [data-cstep="${p.dataset.cpanel}"] .dot`); if (d) d.hidden = false; }
+  cfgStepMarks();
+});
+// The Summary: what the form says (step by step), what is missing, and the TOML it is saved as (the server's: and
+// whether the configuration would still be valid with it).
+let cfgSumSeq = 0;
+const sumVal = (v, lines = 6) => { const t = String(v ?? '').trim(); if (!t) return ''; const ls = t.split('\n');
+  return `<code>${esc(ls.slice(0, lines).join('\n'))}</code>${ls.length > lines ? ` <span class="meta">… ${ls.length - lines} more lines</span>` : ''}`; };
+const isSet = v => Array.isArray(v) ? v.length > 0 : typeof v === 'boolean' ? v : !!(v && String(v).trim());
+function bsSummary(sys, json) {  // (a build system's settings in a line: options A=1 B; preset x; directory main: …)
+  let c; try { c = JSON.parse(json); } catch { return ''; }
+  const F = Object.fromEntries(BS[sys].fields.map(x => [x[0], x[2]]));
+  const one = (k, v) => k === 'reset' ? `reset ${esc(v.join(', '))}` : k === 'skip' ? 'skipped here'
+    : Array.isArray(v) ? `${F[k] || k} <code>${esc(v.join(' '))}</code>`
+    : typeof v === 'object' ? `${F[k] || k} <code>${esc(Object.entries(v).map(([n, x]) => `${n}=${typeof x === 'string' ? x : JSON.stringify(x)}`).join(' '))}</code>`
+    : typeof v === 'boolean' ? `${F[k] || k}: ${v ? 'yes' : 'no'}` : `${F[k] || k} <code>${esc(v)}</code>`;
+  return [Object.entries(c).filter(([k]) => k !== 'dirs').map(([k, v]) => one(k, v)).join('; '),
+    ...Object.entries(c.dirs || {}).map(([d, dc]) => `<div>directory <code>${esc(d)}</code>: ${Object.entries(dc).map(([k, v]) => one(k, v)).join('; ') || 'as above'}</div>`)].filter(Boolean).join('');
+}
+const RUN_NAMES = {run_launcher: 'scheduler', run_srun: 'launcher', run_env: 'run env', run_rank_wrapper: 'rank wrapper', run_sbatch: 'sbatch options', run_requires_run_env: 'requires', run_parallel: 'runs at once'};
+function layerSummary(l) {  // (what a layer (by, on, variant, environment) sets)
+  const names = {...Object.fromEntries(LAYER_FIELDS), ...RUN_NAMES, branch: 'branch', current: 'current state', machines: 'machines', envs: 'environments', jobs: 'jobs'};
+  const out = [];
+  for (const [k, v] of Object.entries(l)) {
+    if (!isSet(v) || k === 'description') continue;
+    if (BS[k]) out.push(`<div><b>${BS[k].label}</b>: ${bsSummary(k, v)}</div>`);
+    else out.push(`<div>${esc(names[k] || k)} ${typeof v === 'boolean' ? '' : sumVal(Array.isArray(v) ? v.join(', ') : v, 3)}</div>`);
+  }
+  return out.join('') || '<span class="meta">nothing yet</span>';
+}
+async function cfgSummary() {
+  const box = $('#cfg-summary');
+  if (!box || !cfgSel) return;
+  const {kind, name} = cfgSel, isNew = !name, seq = ++cfgSumSeq;
+  let f;
+  try { f = gatherForm(); } catch (e) { box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
+  const row = (label, st, v) => `<tr><th><a data-cstep="${st}" title="Go to it">${label}</a></th><td>${v || '<span class="meta">—</span>'}</td></tr>`;
+  const missing = [], warn = [];
+  if (!(f.name || '').trim()) missing.push(['a name', kind === 'machines' ? 'machine' : 'code']);
+  let rows = '';
+  const run = Object.keys(RUN_NAMES).filter(k => isSet(f[k])).map(k => `<div>${RUN_NAMES[k]} ${sumVal(f[k], 3)}</div>`).join('');
+  if (kind === 'machines') {
+    const envs = Object.entries(f.envs || {});
+    if (!envs.length) warn.push(['no environment: nothing is built there', 'envs']);
+    rows = row('name', 'machine', sumVal(f.name)) + (isSet(f.description) ? row('description', 'machine', esc(f.description)) : '')
+      + row('host', 'machine', isSet(f.host) ? sumVal(f.host) : 'this computer') + row('root', 'machine', isSet(f.root) ? sumVal(f.root) : '<span class="meta">~/shipyard</span>')
+      + row('builds', 'builds', ['wrapper', 'jobs', 'max_builds', 'vars'].filter(k => isSet(f[k])).map(k => `<div>${k.replace('_', ' ')} ${sumVal(f[k], 4)}</div>`).join(''))
+      + row('environments', 'envs', envs.map(([n, l]) => `<div><b>${esc(n)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary({...l, description: ''}).replace(/^<span class="meta">nothing yet<\/span>$/, '')}</div>`).join(''))
+      + row('running studies', 'run', run || '<span class="meta">as by default (Slurm, srun)</span>');
+  } else {
+    if (!isSet(f.path)) missing.push(['the path of its local clone', 'code']);
+    const sys = f.build_system || 'custom', gen = sys !== 'custom';
+    const hand = BH_KEYS.filter(k => isSet(f[k]));
+    if (!gen && !isSet(f.build)) warn.push(['no build command (custom): a build does nothing', 'build']);
+    rows = row('name', 'code', sumVal(f.name)) + (isSet(f.description) ? row('description', 'code', esc(f.description)) : '')
+      + row('path', 'code', sumVal(f.path))
+      + row('commit', 'code', f.current ? 'the current state of the clone (uncommitted changes too)' : isSet(f.branch) ? `the commit of ${sumVal(f.branch)}` : 'what is checked out')
+      + row('where', 'where', (isSet(f.machines) ? f.machines.map(esc).join(', ') : 'every machine') + (isSet(f.envs) ? ` <span class="meta">in</span> ${f.envs.map(esc).join(', ')}` : ''))
+      + row('environment', 'env', CODE_ENV_KEYS.filter(k => isSet(f[k])).map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])} ${sumVal(f[k], 4)}</div>`).join(''))
+      + row('build system', 'build', `<b>${esc(gen ? BS[sys].label : 'custom')}</b>${gen && isSet(f[sys]) ? ': ' + bsSummary(sys, f[sys]) : gen ? ' <span class="meta">(as the project has it)</span>' : ''}${isSet(f.build_type) ? `<div>build type ${sumVal(f.build_type)}</div>` : ''}`)
+      + row(gen ? 'by hand' : 'commands', 'build', hand.map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])}${gen ? ' <span class="meta">(replaces the generated one)</span>' : ''} ${sumVal(f[k], 4)}</div>`).join('') || (gen ? '<span class="meta">none: all generated</span>' : ''))
+      + (isSet(f.build_targets) || isSet(f.test_targets) ? row('targets, tests', 'build', [f.build_targets, f.test_targets].filter(isSet).map(x => sumVal(x, 3)).join(' ')) : '')
+      + (isSet(f.test_wrapper) || f.test_on_build ? row('tests', 'build', `${isSet(f.test_wrapper) ? 'in ' + sumVal(f.test_wrapper) : ''}${f.test_on_build ? ' after every build' : ''}`) : '')
+      + row('per machine', 'layers', [...Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => `<div><b>by ${esc(v)} = ${esc(val)}</b>${layerSummary(l)}</div>`)),
+          ...Object.entries(f.on || {}).map(([m, l]) => `<div><b>on ${esc(m)}</b>${layerSummary(l)}</div>`)].join(''))
+      + row('variants', 'variants', Object.entries(f.variants || {}).map(([v, l]) => `<div><b>${esc(v)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary({...l, description: ''})}</div>`).join(''))
+      + row('running studies', 'run', run || '<span class="meta">as for the machine</span>');
+  }
+  const head = () => missing.length ? `<div class="banner err">Still missing: ${missing.map(([w, st]) => `<a data-cstep="${st}">${esc(w)}</a>`).join(', ')}</div>` : '';
+  const warns = warn.map(([w, st]) => `<div class="banner warn"><a data-cstep="${st}">${esc(w)}</a></div>`).join('');
+  const render = d => {
+    if (seq !== cfgSumSeq || !$('#cfg-summary')) return;
+    const ok = !missing.length && d && !d.error && !d.fail;
+    $('#cfg-summary').innerHTML = head() + (d && (d.error || d.fail) ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
+      + warns + (ok ? `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>` : '')
+      + `<table class="kv">${rows}</table>`
+      + (d && d.toml ? `<div class="subhead">As TOML <span class="help">what ${isNew ? 'Add' : 'Save'} writes${d.file ? ` into <code>${esc(d.file)}</code>` : ''}${isNew ? '' : ' (without the comments the file has)'}</span></div><pre data-lang="toml">${esc(d.toml)}</pre>`
+        : !d ? '<p class="meta pulse">checking…</p>' : '');
+  };
+  render(null);
+  try { render(await api(`/api/config-draft/${kind}`, {form: f, name: (f.name || '').trim() || 'NAME', orig: name || ''})); }
+  catch (e) { render({fail: e.message}); }
+}
+const PH_HELP_CODE = `<p class="help">Placeholders: <code>{src}</code> <code>{build}</code> <code>{prefix}</code> <code>{jobs}</code> <code>{root}</code> <code>{machine}</code> <code>{env}</code> (its environment, if the machine has them) <code>{code}</code> <code>{variant}</code>,
+      every var (of the machine and the code), and <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of the codes it needs. <code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set, e.g. <code>{kokkos_arch|-DKokkos_ARCH_*=ON}</code>). <code>\${VAR}</code> stays a shell variable.</p>`;
 function renderCfgEditor() {
   const ed = $('#cfg-editor');
   if (!cfgData || !cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; cfgShown = null; return; }
@@ -2618,6 +2760,7 @@ function renderCfgEditor() {
   const key = `${kind}/${name}/${cfgTab}`;
   if (cfgShown === key) return;  // (keeps what is being typed)
   cfgShown = key; cfgDirty = false; cfgOut = '';
+  if (cfgStepOf !== kind + '/' + name) { cfgStep = ''; cfgStepOf = kind + '/' + name; }
   const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
     : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
   const file = e ? (e.alone ? `<div class="meta">file <code>${esc(e.file)}</code></div>`
@@ -2630,41 +2773,39 @@ function renderCfgEditor() {
     body = `<p class="help">The ${kind.slice(0, -1)} as TOML: comments stay. The tables must all be <code>[${kind}.NAME…]</code> of one ${kind.slice(0, -1)} (renaming it here renames it).</p>
       <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>`;
   } else if (kind === 'machines') {
-    body = `<div class="fields">
+    body = cfgStepsHtml(kind, isNew, {machine: `<div class="fields">
       ${fld('name', 'name', name || '', {mono: true, ph: 'daint', hint: 'letters, digits, _ and -; used in code@machine'})}
       ${fld('description', 'description', f.description)}
       ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this machine', hint: 'ssh host, as in ~/.ssh/config', combo: ((cfgData || {}).ssh_hosts || []).map(h => [h, '~/.ssh/config'])})}
       ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there'})}
+    </div>`, builds: `<div class="fields">
       ${fld('wrapper', 'wrapper', f.wrapper, {mono: true, ph: 'uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix every build runs inside (e.g. a uenv, or srun … to build on a compute node)'})}
       ${fld('jobs', 'jobs', f.jobs, {mono: true, ph: '$(nproc)', hint: '{jobs}: parallel compile jobs'})}
       ${fld('max_builds', 'max_builds', f.max_builds, {mono: true, ph: '1', hint: 'builds at the same time on this machine'})}
       ${fld('vars', 'vars', f.vars, {area: true, ph: 'gpu_arch = sm_90', hint: 'name = value, one per line: {name} in env, build and wrapper (a code can override them)'})}
-    </div>
-    <div class="subhead">Environments <span class="help">compilers, modules …: the codes are built in each (code@${esc(name || 'machine')}%gnu), against what they need built in the same one; the settings above are common to all. A machine needs at least one: without, nothing is built there</span>
-      <button class="small" data-cfg-add="envs">+ Add</button></div>
-    <div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${Object.entries(f.envs || {}).map(([n, l]) => envBlock(n, l)).join('') || (isNew ? envBlock('default', {}) : '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>')}</div>
-    ${runDetails(f, '')}`;
+    </div>`,
+      envs: `<div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${Object.entries(f.envs || {}).map(([n, l]) => envBlock(n, l)).join('') || (isNew ? envBlock('default', {}) : '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>')}</div>`,
+      run: `<div class="fields">${runFields(f, '')}</div>`});
   } else {
-    body = `<div class="fields">
+    const lf = layerFields(f, false);
+    body = cfgStepsHtml(kind, isNew, {code: `<div class="fields">
       ${fld('name', 'name', name || '', {mono: true, ph: 'quda'})}
       ${fld('description', 'description', f.description)}
       ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone the code comes from'})}
-      ${sourceFields(f, false)}
+      ${sourceFields(f, false)}</div>`,
+      where: `<div class="fields">
       ${fld('machines', 'machines', '', {html: machineChecks('machines', f.machines), hint: 'where it is built (a machine: in each of its environments; M%E: in that one only); none checked: everywhere'})}
-      ${envChecks(f.envs, false)}
-      ${layerFields(f, false)}
-    </div>
-    <p class="help">Placeholders: <code>{src}</code> <code>{build}</code> <code>{prefix}</code> <code>{jobs}</code> <code>{root}</code> <code>{machine}</code> <code>{env}</code> (its environment, if the machine has them) <code>{code}</code> <code>{variant}</code>,
-      every var (of the machine and the code), and <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of the codes it needs. <code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set, e.g. <code>{kokkos_arch|-DKokkos_ARCH_*=ON}</code>). <code>\${VAR}</code> stays a shell variable.</p>
-    <div class="subhead">By machine property <span class="help">settings for the machines whose var has a value, e.g. gpu = nvidia (set the vars on the machines; default: the other machines)</span>
+      ${envChecks(f.envs, false)}</div>`,
+      env: `<div class="fields">${lf.env}</div>${PH_HELP_CODE}`,
+      build: `<div class="fields">${lf.build}</div>${PH_HELP_CODE}`,
+      layers: `<div class="subhead">By machine property <span class="help">settings for the machines whose var has a value, e.g. gpu = nvidia (set the vars on the machines; default: the other machines)</span>
       <button class="small" data-cfg-add="by">+ Add</button></div>
     <div id="cfg-by">${Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => byBlock(v, val, l))).join('')}</div>
     <div class="subhead">On a machine <span class="help">settings for one machine only (after those by property)</span>
       <select id="cfg-add-on">${onChoices().map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button></div>
-    <div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>
-    <div class="subhead">Variants <span class="help">other builds of the same code (e.g. debug), as rows of their own</span><button class="small" data-cfg-add="variants">+ Add</button></div>
-    <div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>
-    ${runDetails(f, 'of the machine and environment')}`;
+    <div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>`,
+      variants: `<div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>`,
+      run: `<div class="fields">${runFields(f, 'of the machine and environment')}</div>`});
   }
   const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
   const withCmd = cmdOpen && kind === 'codes';
@@ -2684,7 +2825,8 @@ function renderCfgEditor() {
   ed.querySelectorAll('.fields').forEach(syncSource);
   bsMode();
   if (kind === 'codes' && name) bsOffer(name);
-  validateCfg();
+  validateCfg(); cfgStepMarks();
+  if (cfgStep === 'summary') cfgSummary();
   if (withCmd) { cmdData = null; cmdRefresh(); }
 }
 

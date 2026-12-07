@@ -136,6 +136,12 @@ class Handler(BaseHandler):
     self.send_json(self.hub.save_entity("codes", name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("new_name"),
                                         create=not name, explain={"machine": arg.get("machine"), "variant": arg.get("variant")}))
 
+  def post_config_draft(self, arg, kind):
+    """The TOML the form would be saved as, and what would be wrong then (nothing written): the form's Summary."""
+    name = arg.get("orig") or None
+    self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), new_name=arg.get("name"), create=not name,
+                                        renames=(arg.get("form") or {}).get("renames"), dry=True))
+
   def post_config_delete(self, arg, kind, name):
     r = self.hub.delete_entity(kind, name)
     self.send_json(dict(r, note=self.hub.commit_note))
@@ -338,6 +344,7 @@ Handler.ROUTES = [
   ("POST", r"/api/config/explain", Handler.post_config_explain),
   ("POST", r"/api/cmake-cache", Handler.post_cmake_cache),
   ("GET", r"/api/project-names", Handler.get_project_names),
+  ("POST", r"/api/config-draft/(machines|codes)", Handler.post_config_draft),
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)/delete", Handler.post_config_delete),
