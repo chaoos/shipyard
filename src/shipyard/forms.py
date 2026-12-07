@@ -272,7 +272,7 @@ def to_form(kind: str, d: dict) -> dict:
             "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
             "needs": needs_text(l.get("needs")) if "needs" in l else "",
             "requires_env": ", ".join(l.get("requires_env", [])), "build_type": str(l.get("build_type", "")),
-            "cmake": json.dumps(l["cmake"]) if l.get("cmake") else ""}  # (the page's CMake fields)
+            **{k: json.dumps(l[k]) if l.get(k) else "" for k in ("cmake", "make", "autotools", "meson")}}  # (the page's fields of a build system)
   if kind == "machines":
     return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", ""),
             "wrapper": d.get("wrapper", ""),
@@ -327,13 +327,14 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["needs"] = parse_needs(l["needs"])
     if text("build_type", l).strip():
       out["build_type"] = text("build_type", l).strip()
-    if text("cmake", l).strip():  # (the page's CMake fields, as JSON)
-      try:
-        cm = json.loads(text("cmake", l))
-      except ValueError:
-        raise ValueError(f"{where}: cmake: not a table") from None
-      if cm:
-        out["cmake"] = cm
+    for sysk in ("cmake", "make", "autotools", "meson"):  # (the page's fields of a build system, as JSON)
+      if text(sysk, l).strip():
+        try:
+          cm = json.loads(text(sysk, l))
+        except ValueError:
+          raise ValueError(f"{where}: {sysk}: not a table") from None
+        if cm:
+          out[sysk] = cm
     req = [x for x in re.split(r"[,\s]+", text("requires_env", l)) if x]
     if req:
       bad = [x for x in req if not re.fullmatch(r"[A-Za-z_]\w*", x)]

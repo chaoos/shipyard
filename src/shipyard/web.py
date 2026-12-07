@@ -126,8 +126,8 @@ class Handler(BaseHandler):
     r = self.hub.read_cmake_cache(arg["code"], arg["machine"], arg.get("variant", "default"))
     self.send_json({"at": r["at"], "build": r["build"], "entries": len(r["entries"])})
 
-  def get_cmake_project(self, arg):
-    self.send_json(self.hub.cmake_project(arg["code"]))
+  def get_project_names(self, arg):
+    self.send_json(self.hub.project_names(arg["code"], arg.get("system")))
 
   def post_config_convert(self, arg):
     """A code converted to build_system = "cmake" (checked on every build); write: written, if every build comes out the same."""
@@ -343,7 +343,7 @@ Handler.ROUTES = [
   ("POST", r"/api/config/explain", Handler.post_config_explain),
   ("POST", r"/api/config/convert", Handler.post_config_convert),
   ("POST", r"/api/cmake-cache", Handler.post_cmake_cache),
-  ("GET", r"/api/cmake-project", Handler.get_cmake_project),
+  ("GET", r"/api/project-names", Handler.get_project_names),
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)/delete", Handler.post_config_delete),

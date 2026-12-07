@@ -23,13 +23,13 @@ MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "descri
 ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description", "run"}
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
               "requires_env", "build_type", "build_target", "install_target", "test_target",
-              "list_targets", "list_tests", "cmake"}
+              "list_targets", "list_tests", "cmake", "make", "autotools", "meson"}
 # list_targets, list_tests: commands that print the targets and tests of a build, run in its build directory
 # (e.g. cmake --build {build} --target help, ctest --test-dir {build} -N); the page offers what they print
 # build_target, install_target: what a study that builds only some targets runs instead of build and install,
 # {build_target} the targets (e.g. make -j {jobs} {build_target}); build_targets: the names a study offers
-# build_system = "cmake": configure, build, install, test, … generated from the [cmake] tables of the code's layers
-# (buildsys.py); "custom" (the default): written as commands
+# build_system = "cmake" (or "make", "autotools", "meson"): configure, build, install, test, … generated from the
+# [cmake] ([make], …) tables of the code's layers (buildsys.py); "custom" (the default): written as commands
 CODE_KEYS = LAYER_KEYS | {"build_system", "path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
                          "params", "files", "run", "build_targets", "test_targets"}
 # test_target: a test run of some tests only, {test_target} the name or regex (shell-quoted; e.g.
@@ -44,7 +44,8 @@ RUN_KEYS = {"env", "launch", "sbatch", "rank_wrapper", "requires_run_env", "sche
             "srun", "launcher"}  # (srun, launcher: the old names of launch, scheduler; still read)
 LAUNCHERS = ("slurm", "shell")  # (the scheduler inside: slurm, or shell = none, one run after another)
 SCHEDULERS = ("slurm", "none")
-BUILD_SYSTEMS = ("custom", "cmake")
+BUILD_SYSTEMS = ("custom", "cmake", "make", "autotools", "meson")
+SYSTEM_TABLES = ("cmake", "make", "autotools", "meson")
 
 
 def run_table(r: dict | None, where: str = "run") -> dict:
@@ -110,6 +111,9 @@ TYPES = {  # key: (check, what it should be)
   "scheduler": (lambda v: v in SCHEDULERS, " or ".join(SCHEDULERS)),
   "build_system": (lambda v: v in BUILD_SYSTEMS, " or ".join(f'"{x}"' for x in BUILD_SYSTEMS)),
   "cmake": (lambda v: isinstance(v, dict), "a table [... .cmake] (options, unset, compilers, *_flags, reset, generator, args, install, tests)"),
+  "make": (lambda v: isinstance(v, dict), "a table [... .make] (variables, environment, cflags, …, targets, dir, install, tests)"),
+  "autotools": (lambda v: isinstance(v, dict), "a table [... .autotools] (enable, with, variables, cflags, …, args, install, tests)"),
+  "meson": (lambda v: isinstance(v, dict), "a table [... .meson] (options, c_args, …, args, backend, install, tests)"),
   "rank_wrapper": (lambda v: isinstance(v, str), "a string (a command between srun and the program, per rank)"),
   "sbatch": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of sbatch options"),
   "requires_run_env": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z_]\w*", x) for x in v),
@@ -208,13 +212,14 @@ class Config:
       for m in c.get("machines", []):
         if not known(m):
           raise ValueError(f"codes.{name}.machines: no machine {m!r}")
-    for name, c in self.codes.items():  # (the [cmake] tables of its layers: checked; only with build_system = "cmake")
+    for name, c in self.codes.items():  # (the [cmake], [make], … tables of its layers: checked; only with that build_system)
       for where, layer in self.code_tables(name):
-        if "cmake" in layer:
-          if c.get("build_system", "custom") != "cmake":
-            raise ValueError(f"{where}.cmake: only with build_system = \"cmake\" in [codes.{name}]")
-          from .buildsys import check_cmake  # (here: buildsys uses this module)
-          check_cmake(layer["cmake"], f"{where}.cmake")
+        for sysk in SYSTEM_TABLES:
+          if sysk in layer:
+            if c.get("build_system", "custom") != sysk:
+              raise ValueError(f"{where}.{sysk}: only with build_system = \"{sysk}\" in [codes.{name}]")
+            from .buildsys import check_cmake, check_system  # (here: buildsys uses this module)
+            (check_cmake if sysk == "cmake" else lambda t, w: check_system(sysk, t, w))(layer[sysk], f"{where}.{sysk}")
     for name, c in self.codes.items():
       for layer in [c, *c.get("on", {}).values(), *c.get("variants", {}).values(),
                     *[l for t in c.get("by", {}).values() for l in t.values()]]:

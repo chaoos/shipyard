@@ -241,9 +241,10 @@ def explain_text(x: dict, only=None) -> str:
   """How a build's commands came about (render(explain=True)), as text."""
   out, L = [], x["layers"]
   name = lambda n: "default" if n is None else f"{n} {L[n]['name']}"  # noqa: E731
-  show = lambda v: "–" if v is None else ("ON" if v is True else "OFF" if v is False else " ".join(map(str, v)) if isinstance(v, list) else str(v))  # noqa: E731
-  out.append(f"build system: {x['build_system']}" + (" (the commands are generated from the [cmake] tables)" if x["build_system"] == "cmake" else
-                                                      " (the commands are written in the layers)"))
+  on, off = ("ON", "OFF") if x["build_system"] == "cmake" else ("true", "false")
+  show = lambda v: "–" if v is None else (on if v is True else off if v is False else " ".join(map(str, v)) if isinstance(v, list) else str(v))  # noqa: E731
+  out.append(f"build system: {x['build_system']}" + (" (the commands are written in the layers)" if x["build_system"] == "custom" else
+                                                      f" (the commands are generated from the [{x['build_system']}] tables; one written in a layer wins)"))
   out.append("\nlayers, in order (a later one wins):")
   for l in L:
     if l["empty"] and not l["table"]:
@@ -256,7 +257,10 @@ def explain_text(x: dict, only=None) -> str:
   for l in x["inactive"]:
     out.append(f"  – {l['name']:<34} {l['why']}")
   pj = x.get("project")
-  if pj:
+  if pj and "facts" in pj:
+    out.append(f"\nthe project (its local clone {pj['path']}):")
+    out += [f"  {a:<34} {b}" for a, b in pj["facts"]]
+  elif pj:
     out.append(f"\nthe project (its local clone {pj['path']}): " + (f"{pj['files']} CMake files, {pj['options']} options declared"
                + f"; install() rules: {', '.join(pj['install']) or 'none'}; tests: {', '.join(pj['tests']) or 'none'}"
                + f"; configure presets: {', '.join(pj['presets']) or 'none'}" if pj["found"] else "no CMakeLists.txt there")
@@ -271,7 +275,7 @@ def explain_text(x: dict, only=None) -> str:
         step = {"default": f"{val} (default)", "set": f"{val} ({name(e['layer'])})",
                 "same": f"{val} again ({name(e['layer'])})", "change": f"→ {val} ({name(e['layer'])}, was {show(e['before'])})",
                 "unset": f"removed ({name(e['layer'])})", "append": f"+ {val} ({name(e['layer'])})",
-                "reset": f"reset ({name(e['layer'])}, dropped {show(e['before'])})", "expand": f"none ({name(e['layer'])})", "preset": f"{val} (the configure preset)"}[act]
+                "reset": f"reset ({name(e['layer'])}, dropped {show(e['before'])})", "expand": f"none ({name(e['layer'])})", "preset": f"{val} (the configure preset)", "note": "note"}[act]
         steps.append(step + (f" [{e['why']}]" if e.get("why") else ""))
       mark = "  changed" if v["changed"] else ""
       final = ("yes" if v["final"] else "no") if v["key"] in ("install", "tests") else show(v["final"])
@@ -280,7 +284,7 @@ def explain_text(x: dict, only=None) -> str:
   for k, c in x["commands"].items():
     if only and k != only:
       continue
-    src = ("generated (build system cmake)" if c["source"] == "generated" else c["why"] if c["source"] == "layer" else c["why"])
+    src = (f"generated (build system {x['build_system']})" if c["source"] == "generated" else c["why"] if c["source"] == "layer" else c["why"])
     out.append(f"\n{k}: {src}")
     if c["text"]:
       out += ["  " + ln for ln in c["text"].splitlines()]

@@ -104,6 +104,29 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   (options as `NAME = value` lines, flags separated by spaces, *reset* per list); it offers the
   options the project declares (`option()`, `set(… CACHE …)`) and those in CMake's caches of its
   builds, and its presets.
+- **make, autotools and meson codes** (`build_system = "make"`, `"autotools"`, `"meson"`): likewise
+  from `[make]`, `[autotools]`, `[meson]` tables on the code and its layers (maps per name, the later
+  layer wins, `unset` removes; flag lists appended, `reset` drops; the rest replaced).
+  - `[make]`: `variables` go on the command line (`make OPT=-O3`: over the Makefile's own
+    assignments), `environment` and the flags (`cflags`, `cxxflags`, `fflags`, `cppflags`,
+    `ldflags`) into make's environment (`CFLAGS="…" make …`), so that a Makefile's `CFLAGS += …`
+    and `?=` keep its own; one that sets `CFLAGS = …` itself ignores them (*explain* notes it: use
+    `variables` then). `dir` (`-C`), `file` (`-f`), `targets` (replaced, not appended),
+    `prefix_var` (`make install PREFIX={prefix}`; found in the Makefile: `PREFIX` or `prefix`),
+    `install_target`, `test_target` (default: the Makefile's `test` or `check`). No configure step.
+  - `[autotools]`: `enable = { shared = true, fast = false }` (`--enable-shared --disable-fast`,
+    a value: `--enable-x=value`), `with = { mpi = "/opt/mpi", blas = false }` (`--with-mpi=/opt/mpi
+    --without-blas`), `variables` (`CC=mpicc` as arguments of configure), the flags (`fflags` is
+    `FCFLAGS`) and `args`. configure runs in `{build}` (out of the source) with
+    `--prefix={prefix}`; `bootstrap` (`autoreconf -fi` first if the source has no configure script;
+    default: if the repository has none); then `make`, `make install`, `make check`.
+  - `[meson]`: `options` (`-Dname=value`), `c_args`, `cpp_args`, `fortran_args`, `c_link_args`,
+    `cpp_link_args`, `args`, `backend`; `build_type` becomes `--buildtype` (Release: `release`,
+    RelWithDebInfo: `debugoptimized`, …); `meson setup` (with `--reconfigure` once configured),
+    `meson compile`, `meson install`, `meson test`.
+  Without `install`/`tests`, the project decides (an install target or `install : true`, a test
+  target or `test()`). The form offers the names the project declares: the variables its Makefiles
+  assign, configure's `--enable`/`--with`, meson's options.
 - **Converting a code to `build_system = "cmake"`:** `shipyard convert kronos` (or *Convert to
   CMake…* in the code's form) reads each build's configure command (one `cmake` call; the code's
   own vars that are whole words in it, like `{backend}`, expanded) and gives each layer a `[cmake]`

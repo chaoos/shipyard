@@ -411,3 +411,300 @@ def cache_compare(configure: str, entries: list[dict], preset: dict | None = Non
 def visible_presets(presets: dict) -> list[str]:
   """The configure presets one can choose (not the hidden ones)."""
   return sorted(n for n, p in presets.items() if not p.get("hidden"))
+
+
+# ---- make, autotools, meson: the same idea as cmake, one table per layer ([codes.C.make], [… .autotools], [… .meson])
+# maps: merged per name (the later layer wins; unset = [...] removes a name from any of them); lists: appended (reset);
+# scalars: replaced. {var} in a map's names: one entry per element of a list var.
+SPEC = {
+  "make": {
+    "maps": {"variables": "variable", "environment": "environment"},
+    "lists": {"cflags": "CFLAGS", "cxxflags": "CXXFLAGS", "fflags": "FFLAGS", "cppflags": "CPPFLAGS", "ldflags": "LDFLAGS"},
+    "scalars": {"dir": str, "file": str, "targets": list, "install_target": str, "test_target": str, "prefix_var": str,
+                "install": bool, "tests": bool},
+  },
+  "autotools": {
+    "maps": {"enable": "enable", "with": "with", "variables": "variable"},
+    "lists": {"cflags": "CFLAGS", "cxxflags": "CXXFLAGS", "fflags": "FCFLAGS", "cppflags": "CPPFLAGS", "ldflags": "LDFLAGS", "args": None},
+    "scalars": {"bootstrap": bool, "install": bool, "tests": bool},
+  },
+  "meson": {
+    "maps": {"options": "option"},
+    "lists": {"c_args": "c_args", "cpp_args": "cpp_args", "fortran_args": "fortran_args", "c_link_args": "c_link_args",
+              "cpp_link_args": "cpp_link_args", "args": None},
+    "scalars": {"backend": str, "install": bool, "tests": bool},
+  },
+}
+MESON_BUILD_TYPES = {"Debug": "debug", "Release": "release", "RelWithDebInfo": "debugoptimized", "MinSizeRel": "minsize"}
+
+
+def check_system(system: str, t, where: str):
+  """A [make], [autotools] or [meson] table: its keys and their types (ValueError: what is wrong, where)."""
+  sp = SPEC[system]
+  keys = {*sp["maps"], *sp["lists"], *sp["scalars"], "unset", "reset"}
+  if not isinstance(t, dict):
+    raise ValueError(f"{where}: a table ({', '.join(sorted(keys))})")
+  bad = set(t) - keys
+  if bad:
+    raise ValueError(f"{where}: unknown key(s) {', '.join(sorted(bad))} (allowed: {', '.join(sorted(keys))})")
+  for m in sp["maps"]:
+    v = t.get(m, {})
+    if not isinstance(v, dict):
+      raise ValueError(f"{where}.{m}: a table NAME = value")
+    for k, x in v.items():
+      if not NAME_TMPL.fullmatch(k):
+        raise ValueError(f"{where}.{m}: {k!r}: a name (letters, digits, _ . + -; {{var}} for a machine var)")
+      if not isinstance(x, (bool, int, float, str)):
+        raise ValueError(f"{where}.{m}.{k}: a value (true/false, a number or a string), not {x!r}")
+  for k in ("unset", "reset", *sp["lists"]):
+    if k in t and not (isinstance(t[k], list) and all(isinstance(x, str) for x in t[k])):
+      raise ValueError(f"{where}.{k}: a list of strings")
+  for k in t.get("reset", []):
+    if k not in sp["lists"]:
+      raise ValueError(f"{where}.reset: {k!r}: one of {', '.join(sp['lists'])} (the lists that are appended)")
+  for k, typ in sp["scalars"].items():
+    if k in t and not (isinstance(t[k], typ) and (typ is not list or all(isinstance(x, str) for x in t[k]))
+                       and (typ is not str or t[k].strip())):
+      raise ValueError(f"{where}.{k}: " + {bool: "true or false", str: "a name", list: "a list of names"}[typ])
+  if system == "make" and "variables" in t and "environment" in t:
+    both = set(t["variables"]) & set(t["environment"])
+    if both:
+      raise ValueError(f"{where}: {', '.join(sorted(both))} both in variables and environment")
+
+
+def merge_system(system: str, tables: list[tuple[int, dict]], values: dict, lists: dict, table_of, scan) -> tuple[dict, dict, dict]:
+  """(state, events, project) of the [make] / [autotools] / [meson] tables of a build's layers, least specific first.
+  scan(state's scalars so far): what the project says (defaults: install, tests, make's prefix variable and targets).
+  events as merge_cmake's: keys "variable NAME", "environment NAME", "enable NAME", "with NAME", "option NAME", a list
+  (cflags), a scalar (dir, install)."""
+  sp = SPEC[system]
+  st = {"maps": {m: {} for m in sp["maps"]}, "lists": {k: [] for k in sp["lists"]}, "scalars": {}}
+  ev: dict[str, list] = {}
+
+  def note(key, n, action, value=None, before=None, why=None):
+    ev.setdefault(key, []).append({"layer": n, "action": action, "value": value, "before": before, "why": why})
+  given = {}
+  for _, t in tables:  # (the scalars as the layers set them: where the project's files are)
+    given.update({k: t[k] for k in sp["scalars"] if k in t})
+  project = scan(given)
+  for k, (v, why) in project.get("defaults", {}).items():
+    st["scalars"][k] = v
+    note(k, None, "default", v, why=why)
+  for n, t in tables:
+    w = f"{table_of(n)}.{system}"
+    for k in t.get("reset", []):
+      note(k, n, "reset", [], [x for x, _ in st["lists"][k]], "reset: what the layers before added is dropped")
+      st["lists"][k] = []
+    for tmpl in t.get("unset", []):
+      names, _ = expand_name(tmpl, values, lists, f"{w}.unset")
+      for name, how in names:
+        hit = [m for m in sp["maps"] if name in st["maps"][m]]
+        for m in hit:
+          note(f"{sp['maps'][m]} {name}", n, "unset", None, st["maps"][m].pop(name), how and f"{tmpl}: {how}")
+        if not hit:
+          note(f"{next(iter(sp['maps'].values()))} {name}", n, "unset", None, None, "was not set before")
+    for m, label in sp["maps"].items():
+      for tmpl, v in t.get(m, {}).items():
+        names, var = expand_name(tmpl, values, lists, f"{w}.{m}")
+        if not names:
+          note(f"{label} {tmpl}", n, "expand", None, None, f"none: {{{var}}} has no values here")
+        for name, how in names:
+          for other, ol in sp["maps"].items():  # (make: a name is a variable or in the environment, not both)
+            if other != m and name in st["maps"][other]:
+              note(f"{ol} {name}", n, "unset", None, st["maps"][other].pop(name), f"now in {m}")
+          before = st["maps"][m].get(name)
+          action = "set" if before is None else "same" if before == v else "change"
+          st["maps"][m][name] = v
+          note(f"{label} {name}", n, action, v, before, how and f"from {tmpl}: {how}")
+    for k in sp["lists"]:
+      if k in t:
+        st["lists"][k] += [(x, n) for x in t[k]]
+        note(k, n, "append", list(t[k]), None)
+    for k in sp["scalars"]:
+      if k in t:
+        before = st["scalars"].get(k)
+        st["scalars"][k] = t[k]
+        note(k, n, "set" if before is None else "same" if before == t[k] else "change", t[k], before)
+  for k, why in project.get("warnings", {}).items():  # (e.g. a Makefile that sets CFLAGS = … itself: the environment's is lost)
+    if k in ev or st["lists"].get(k) or any(k.split(" ", 1)[-1] in st["maps"][m] for m in sp["maps"]):
+      note(k, None, "note", None, None, why)
+  return st, ev, project
+
+
+def value_word(v) -> str:
+  return ("ON" if v else "OFF") if isinstance(v, bool) else str(v)
+
+
+def system_commands(system: str, st: dict, build_type: str | None) -> dict:
+  """{command: {text, tokens [(text, key)]} or None} of build system make, autotools or meson (placeholders kept)."""
+  sp, sc, maps = SPEC[system], st["scalars"], st["maps"]
+
+  def one(tokens, sep=" "):
+    return {"text": sep.join(t for t, _ in tokens), "tokens": tokens}
+  flags = [(f"{var}={dq(' '.join(x for x, _ in st['lists'][k]))}", k) for k, var in sp["lists"].items()
+           if var and st["lists"][k]]
+  out = {k: None for k in ("configure", "build", "build_target", "install", "test", "test_target", "list_targets", "list_tests")}
+  if system == "make":
+    env = flags + [(f"{k}={dq(value_word(v))}", f"environment {k}") for k, v in maps["environment"].items()]
+    base = [("make", None)] + ([(f"-C {dq(sc['dir'])}", "dir")] if sc.get("dir") else []) + ([(f"-f {dq(sc['file'])}", "file")] if sc.get("file") else [])
+    var = [(f"{k}={dq(value_word(v))}", f"variable {k}") for k, v in maps["variables"].items()]
+    out["build"] = one(env + base + [("-j {jobs}", None)] + var + [(" ".join(dq(x) for x in sc.get("targets") or []), "targets")] * bool(sc.get("targets")))
+    out["build_target"] = one(env + base + [("-j {jobs}", None)] + var + [("{build_target}", "build_target")])
+    if sc.get("install"):
+      pv = [(f"{sc['prefix_var']}={{prefix}}", "prefix_var")] if sc.get("prefix_var") else []
+      out["install"] = one(env + base + var + pv + [(dq(sc.get("install_target") or "install"), "install_target")])
+    if sc.get("tests"):
+      tt = sc.get("test_target") or "test"
+      out["test"] = one(env + base + var + [(dq(tt), "test_target")])
+  elif system == "autotools":
+    conf = []
+    if sc.get("bootstrap"):
+      conf.append(("[ -x {src}/configure ] || autoreconf -fi {src}\n", "bootstrap"))
+    conf += [("mkdir -p {build} && cd {build} && {src}/configure --prefix={prefix}", None)]
+    for k, v in maps["enable"].items():
+      conf.append((f"--{'enable' if v not in (False, 'no') else 'disable'}-{k}" + (f"={dq(str(v))}" if not isinstance(v, bool) and v not in ("yes", "no") else ""), f"enable {k}"))
+    for k, v in maps["with"].items():
+      conf.append((f"--{'with' if v is not False else 'without'}-{k}" + (f"={dq(value_word(v))}" if not isinstance(v, bool) else ""), f"with {k}"))
+    conf += [(dq(a), "args") for a, _ in st["lists"]["args"]]
+    conf += [(f"{k}={dq(value_word(v))}", f"variable {k}") for k, v in maps["variables"].items()] + flags
+    out["configure"] = {"text": " \\\n  ".join(t for t, _ in conf).replace("\n \\\n  ", "\n"), "tokens": conf}
+    out["build"] = one([("make -C {build} -j {jobs}", None)])
+    out["build_target"] = one([("make -C {build} -j {jobs}", None), ("{build_target}", "build_target")])
+    if sc.get("install"):
+      out["install"] = one([("make -C {build} install", "install")])
+    if sc.get("tests"):
+      out["test"] = one([("make -C {build} -j {jobs} check", "tests")])
+      out["test_target"] = one([("make -C {build} -j {jobs} check", "tests"), ("TESTS={test_target}", "test_target")])
+  elif system == "meson":
+    conf = [("meson setup $([ -f {build}/meson-private/coredata.dat ] && echo --reconfigure) {build} {src} --prefix={prefix}", None)]
+    if build_type:
+      conf.append((f"--buildtype={dq(MESON_BUILD_TYPES.get(build_type, build_type))}", "build_type"))
+    if sc.get("backend"):
+      conf.append((f"--backend={dq(sc['backend'])}", "backend"))
+    conf += [(f"-D{k}={dq(str(v).lower() if isinstance(v, bool) else str(v))}", f"option {k}") for k, v in maps["options"].items()]
+    conf += [(f"-D{var}={dq(' '.join(x for x, _ in st['lists'][k]))}", k) for k, var in sp["lists"].items() if var and st["lists"][k]]
+    conf += [(dq(a), "args") for a, _ in st["lists"]["args"]]
+    out["configure"] = one(conf, " \\\n  ")
+    out["build"] = one([("meson compile -C {build} -j {jobs}", None)])
+    out["build_target"] = one([("meson compile -C {build} -j {jobs}", None), ("{build_target}", "build_target")])
+    if sc.get("install"):
+      out["install"] = one([("meson install -C {build}", "install")])
+    if sc.get("tests"):
+      out["test"] = one([("meson test -C {build} --print-errorlogs", "tests")])
+      out["test_target"] = one([("meson test -C {build} --print-errorlogs", "tests"), ("{test_target}", "test_target")])
+      out["list_tests"] = one([("meson test -C {build} --list", "tests")])
+  return out
+
+
+# ---- what the project says (its local clone, the working tree), per build system
+MAKE_ASSIGN = re.compile(r"^\s*(?:override\s+|export\s+)?([A-Za-z_]\w*)\s*(\?=|::?=|\+=|!=|=)", re.M)
+
+
+def scan_make(path, given: dict) -> dict:
+  """{found, path, facts [[label, text]], defaults {key: (value, why)}, warnings {event key: why}, names [{name, ...}]}
+  of a Makefile (dir, file as the layers give them)."""
+  from pathlib import Path
+  from .logs import make_targets
+  root = Path(str(path)).expanduser() / (given.get("dir") or ".")
+  names = [given["file"]] if given.get("file") else ["GNUmakefile", "makefile", "Makefile"]
+  f = next((root / n for n in names if (root / n).is_file()), None)
+  out = {"found": bool(f), "path": str(root), "facts": [], "defaults": {}, "warnings": {}, "names": []}
+  if not f:
+    out["facts"].append(["Makefile", f"none in {root}"])
+    out["defaults"] = {"install": (True, "build system make: an install step (no Makefile found to read)"),
+                       "tests": (False, "build system make: no test step (no Makefile found to read)"),
+                       "prefix_var": ("PREFIX", "build system make: PREFIX={prefix} for make install (no Makefile found to read)")}
+    return out
+  text = f.read_text(errors="replace")
+  targets = make_targets(text)
+  ops = {}
+  for m in MAKE_ASSIGN.finditer(text):
+    ops.setdefault(m[1], set()).add(m[2])
+  rel = f.relative_to(Path(str(path)).expanduser()) if str(f).startswith(str(Path(str(path)).expanduser())) else f
+  prefix = "PREFIX" if re.search(r"\$[({]PREFIX[)}]", text) else "prefix" if re.search(r"\$[({]prefix[)}]", text) else None
+  has_install = "install" in targets
+  test = "test" if "test" in targets else "check" if "check" in targets else None
+  d = out["defaults"]
+  d["install"] = (has_install, f"{rel} has {'an' if has_install else 'no'} install target")
+  d["tests"] = (bool(test), f"{rel} has a {test} target" if test else f"{rel} has no test or check target")
+  if test:
+    d["test_target"] = (test, f"{rel} has a {test} target")
+  if prefix:
+    d["prefix_var"] = (prefix, f"{rel} installs to $({prefix}): {prefix}={{prefix}} for make install")
+  elif has_install:
+    out["warnings"]["install"] = f"{rel} uses neither $(PREFIX) nor $(prefix): make install may not go to shipyard's install directory (set prefix_var)"
+  for k, var in SPEC["make"]["lists"].items():
+    o = ops.get(var, set())
+    if o & {"=", ":=", "::="} and not o & {"?="}:
+      out["warnings"][k] = (f"{rel} sets {var} itself ({'/'.join(sorted(o))}): the environment's {var} is lost; "
+                            f"put it in variables ({var} = \"…\" on the command line) instead")
+  for name, o in sorted(ops.items()):
+    out["names"].append({"name": name, "help": f"{'/'.join(sorted(o))} in {rel}", "map": "environment" if o == {"?="} else "variables"})
+  out["facts"] = [["Makefile", str(rel)], ["targets", ", ".join(targets[:20]) + (" …" if len(targets) > 20 else "") or "none found"],
+                  ["install", f"$({prefix})" if prefix else ("an install target, without $(PREFIX)" if has_install else "no install target")],
+                  ["tests", f"make {test}" if test else "none"],
+                  ["set with ?= (the environment may set them)", ", ".join(n for n, o in sorted(ops.items()) if "?=" in o) or "none"]]
+  return out
+
+
+AC_ARG = re.compile(r"AC_ARG_(ENABLE|WITH)\(\s*\[?([\w-]+)\]?\s*,\s*(?:\[?\s*AS_HELP_STRING\(\s*\[?[^],]*\]?\s*,\s*\[([^\]]*)\])?", re.S)
+
+
+def scan_autotools(path, given: dict) -> dict:
+  from pathlib import Path
+  root = Path(str(path)).expanduser()
+  ac = next((root / n for n in ("configure.ac", "configure.in") if (root / n).is_file()), None)
+  has_conf = (root / "configure").is_file()
+  out = {"found": bool(ac or has_conf), "path": str(root), "facts": [], "defaults": {}, "warnings": {}, "names": []}
+  text = ac.read_text(errors="replace") if ac else ""
+  for m in AC_ARG.finditer(text):
+    out["names"].append({"name": m[2], "help": (m[3] or "").strip(), "map": m[1].lower()})
+  am = "\n".join(p.read_text(errors="replace") for p in root.rglob("Makefile.am") if ".git" not in p.parts) if ac else ""
+  tests = bool(re.search(r"^\s*(TESTS|check_PROGRAMS|check_SCRIPTS)\s*\+?=", am, re.M))
+  out["defaults"] = {"bootstrap": (not has_conf, "the project has no configure script: autoreconf -fi makes it" if not has_conf
+                                   else "the project has its configure script"),
+                     "install": (True, "build system autotools: make install"),
+                     "tests": (tests, "Makefile.am has TESTS or check_PROGRAMS: make check" if tests else "no TESTS or check_PROGRAMS in Makefile.am")}
+  out["facts"] = [["configure.ac", str(ac.relative_to(root)) if ac else "none"], ["configure", "in the repository" if has_conf else "not there (made by autoreconf -fi)"],
+                  ["options", ", ".join(("--enable-" if x["map"] == "enable" else "--with-") + x["name"] for x in out["names"][:30]) or "none found"],
+                  ["tests", "make check" if tests else "none found"]]
+  return out
+
+
+MESON_OPT = re.compile(r"option\(\s*'([\w-]+)'\s*,([^)]*)\)", re.S)
+
+
+def scan_meson(path, given: dict) -> dict:
+  from pathlib import Path
+  root = Path(str(path)).expanduser()
+  out = {"found": (root / "meson.build").is_file(), "path": str(root), "facts": [], "defaults": {}, "warnings": {}, "names": []}
+  of = next((root / n for n in ("meson.options", "meson_options.txt") if (root / n).is_file()), None)
+  for m in MESON_OPT.finditer(of.read_text(errors="replace") if of else ""):
+    typ = re.search(r"type\s*:\s*'(\w+)'", m[2])
+    val = re.search(r"value\s*:\s*('[^']*'|\w+|\[[^\]]*\])", m[2])
+    desc = re.search(r"description\s*:\s*'([^']*)'", m[2])
+    out["names"].append({"name": m[1], "help": desc[1] if desc else "", "map": "options", "type": typ[1] if typ else "",
+                         "default": val[1].strip("'") if val and not val[1].startswith("[") else None})
+  builds = "\n".join(p.read_text(errors="replace") for p in root.rglob("meson.build") if ".git" not in p.parts) if out["found"] else ""
+  inst, tests = bool(re.search(r"install\s*:\s*true", builds)), bool(re.search(r"\btest\s*\(", builds))
+  out["defaults"] = {"install": (inst, "meson.build installs something (install : true)" if inst else "nothing in meson.build has install : true"),
+                     "tests": (tests, "meson.build has test()" if tests else "no test() in meson.build")}
+  out["facts"] = [["meson.build", "found" if out["found"] else "none"], ["options", ", ".join(x["name"] for x in out["names"][:30]) or "none"],
+                  ["install", "yes" if inst else "nothing installed"], ["tests", "test()" if tests else "none"]]
+  return out
+
+
+SCANS = {"make": scan_make, "autotools": scan_autotools, "meson": scan_meson}
+
+
+def scan_project(system: str, path, given: dict, max_age=60) -> dict:
+  """SCANS[system] of a code's clone (kept max_age seconds)."""
+  import json
+  import time
+  key = (system, str(path), json.dumps({k: given.get(k) for k in ("dir", "file")}))
+  hit = SCANNED.get(key)
+  if hit and time.time() - hit[0] < max_age:
+    return hit[1]
+  out = SCANS[system](path, given)
+  SCANNED[key] = (time.time(), out)
+  return out

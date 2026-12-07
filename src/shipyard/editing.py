@@ -14,7 +14,7 @@ from .common import ACTIVE, HUB_DIR, MARK, log
 from .config import BY_DEFAULT, Config, PLACEHOLDER, as_lines, elements_of, expand_patterns, text_of
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
-from .buildsys import RESERVED, scan_cmake, visible_presets
+from .buildsys import RESERVED, SPEC, scan_cmake, scan_project, visible_presets
 from .names import base_of, dir_name, env_of, variant_dir
 from .params import base_variant, instance_dir
 
@@ -442,21 +442,34 @@ true""", timeout=60).decode("utf-8", "replace")
     finally:
       self._config = keep
 
-  def cmake_project(self, code) -> dict:
-    """What the form's CMake fields offer for a code: the options its clone declares and those in CMake's caches of its
-    builds (not advanced ones), its configure presets."""
+  def project_names(self, code, system=None) -> dict:
+    """What the form's build-system fields offer for a code: {system, maps: {field: [{name, help, default, type, src}]}};
+    cmake: the options its clone declares and those in CMake's caches of its builds (not advanced ones), its configure
+    presets; make: the variables its Makefiles assign (?= ones also for the environment); autotools: configure's
+    --enable and --with; meson: its options."""
     c = self.config().codes[code]
-    sc = scan_cmake(c.get("path", ""))
-    opts = {o["name"]: dict(o, src=o["at"]) for o in sc["options"]}
-    for row in self.q("SELECT machine, variant, entries FROM cmake_cache WHERE code=? ORDER BY at DESC", (code,)):
-      for e in json.loads(row["entries"]):
-        if (not e["advanced"] and e["type"] not in ("UNINITIALIZED", "INTERNAL") and e["name"] not in opts
-                and e["name"] not in RESERVED and e["name"] != "CMAKE_INSTALL_PREFIX"):
-          opts[e["name"]] = {"name": e["name"], "default": e["value"], "help": e["help"], "type": e["type"],
-                             "src": f"CMake's cache on {row['machine']}"}
-    return {"found": sc["found"], "path": sc["path"], "options": sorted(opts.values(), key=lambda o: o["name"].lower()),
-            "presets": visible_presets(sc["presets"]), "user_presets": sc["user_presets"], "install": sc["install"], "tests": sc["tests"],
-            "error": sc["error"]}
+    system = system or c.get("build_system") or "custom"
+    if system == "cmake":
+      sc = scan_cmake(c.get("path", ""))
+      opts = {o["name"]: dict(o, src=o["at"]) for o in sc["options"]}
+      for row in self.q("SELECT machine, variant, entries FROM cmake_cache WHERE code=? ORDER BY at DESC", (code,)):
+        for e in json.loads(row["entries"]):
+          if (not e["advanced"] and e["type"] not in ("UNINITIALIZED", "INTERNAL") and e["name"] not in opts
+                  and e["name"] not in RESERVED and e["name"] != "CMAKE_INSTALL_PREFIX"):
+            opts[e["name"]] = {"name": e["name"], "default": e["value"], "help": e["help"], "type": e["type"],
+                               "src": f"CMake's cache on {row['machine']}"}
+      return {"system": system, "found": sc["found"], "path": sc["path"],
+              "maps": {"options": sorted(opts.values(), key=lambda o: o["name"].lower())},
+              "presets": visible_presets(sc["presets"]), "error": sc["error"]}
+    if system not in SPEC:
+      return {"system": system, "found": False, "maps": {}}
+    sc = scan_project(system, c.get("path", ""), c.get(system) or {})
+    maps = {}
+    for x in sc["names"]:
+      for k in [x["map"]] + (["variables"] if system == "make" and x["map"] == "environment" else []):
+        maps.setdefault(k, []).append(x)
+    return {"system": system, "found": sc["found"], "path": sc["path"], "error": sc.get("error"),
+            "maps": {k: sorted(v, key=lambda o: o["name"].lower()) for k, v in maps.items()}}
 
   def render_errors(self, cfg: Config) -> dict:
     """{(code, machine, variant): error} of the builds of a configuration that do not resolve."""

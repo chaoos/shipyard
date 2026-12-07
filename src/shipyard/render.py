@@ -7,7 +7,8 @@ import re
 import shlex
 from pathlib import Path
 
-from .buildsys import scan_cmake, visible_presets, PH, cmake_commands, decided_by, merge_cmake
+from .buildsys import (SPEC, scan_cmake, scan_project, visible_presets, PH, cmake_commands, decided_by, merge_cmake, merge_system,
+                       system_commands)
 from .config import PLACEHOLDER, toml_name, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
 from .logs import detect_build_type
 from .names import base_of, env_of, variant_dir
@@ -163,12 +164,11 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
   evars = (cfg.machines[m].get("envs") or {}).get(e, {}).get("vars", {}) if e else {}
   vals = []
   for key, evs in cm_events.items():
-    final = next((x["value"] for x in reversed(evs) if x["action"] != "expand"), None)
-    if key in ("install", "tests"):
-      final = evs[-1]["value"]
-    elif key.startswith(("option ", "compiler ")) and evs[-1]["action"] == "unset":
+    real = [x for x in evs if x["action"] not in ("expand", "note")]
+    final = real[-1]["value"] if real else None
+    if real and real[-1]["action"] == "unset":
       final = None
-    elif not key.startswith(("option ", "compiler ", "generator", "preset")):  # (a list: what is in it now)
+    elif any(x["action"] in ("append", "reset") for x in evs):  # (a list: what is in it now)
       acc = []
       for x in evs:
         acc = [] if x["action"] == "reset" else acc + list(x["value"] or [])
@@ -211,13 +211,16 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
         c["why"] = (c["why"] + "; " if c["why"] else "") + "the study's CMake flags added at the end of its cmake call"
       if k in ("build", "install", "test") and study_make and "{study_make_args}" not in str(tpl):
         c["why"] = (c["why"] + "; " if c["why"] else "") + "the study's make variables in MAKEFLAGS"
-    elif build_system == "cmake" and k in ("install", "install_target", "test", "test_target", "list_tests"):
+    elif build_system != "custom" and k in ("install", "install_target", "test", "test_target", "list_tests") and gen is not None and gen.get(k) is None \
+        and any(v["key"] == ("install" if k == "install" else "tests") and not v["final"] for v in vals):
       key = "install" if k == "install" else "tests"
       ev = next((v for v in vals if v["key"] == key), None)
       n = ev["layer"] if ev else None
-      c["why"] = f"{key} = false in {info[n]['table']}.cmake" if n is not None else (ev["events"][-1]["why"] if ev else f"no {k}")
+      last = [x for x in ev["events"] if x["action"] != "note"][-1] if ev else None
+      c["why"] = f"{key} = false in {info[n]['table']}.{build_system}" if n is not None else (last["why"] if last else f"no {k}")
     else:
-      c["why"] = f"no {k} command in any layer" + (" (codes." + code + "." + k + ")" if build_system == "custom" else "")
+      c["why"] = (f"no {k} command in any layer" + (" (codes." + code + "." + k + ")" if build_system == "custom" else "")
+                  if build_system in ("custom", "cmake") else f"build system {build_system} has no {k} step (written in a layer: it runs)")
     commands[k] = c
   for t in (gen or {}).values():
     if t:
@@ -340,6 +343,12 @@ class Render:
       cm_state, cm_events = merge_cmake([(i, l["cmake"]) for i, l in enumerate(layers) if l is not mc and l.get("cmake")],
                                         values, lists, lambda n: info[n]["table"], project)
       gen = cmake_commands(cm_state, bool(build_type), bool(cmake_args))
+    elif build_system in SPEC:  # (make, autotools, meson: likewise, from [make], [autotools], [meson])
+      info, inactive = cfg.layer_info(code, machine, variant)
+      path = cfg.codes[code]["path"]
+      st, cm_events, project = merge_system(build_system, [(i, l[build_system]) for i, l in enumerate(layers) if l is not mc and l.get(build_system)],
+                                            values, lists, lambda n: info[n]["table"], lambda given: scan_project(build_system, path, given))
+      gen = system_commands(build_system, st, build_type or None)
     cmd = {k: None for k in CMD_KEYS}
     cmd["test_on_build"], cmd_src, wrapper = False, {}, ""
     for k, g in (gen or {}).items():
@@ -377,7 +386,8 @@ class Render:
     env_lines = list(dict.fromkeys(env_lines))  # the same line once
     env_body = substitute("\n".join(env_lines), values, f"{where} env", lists)
     templates = str(build) + str(configure or "") + str(install or "") + str(test or "") + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
-    uses_build_type = "{build_type}" in templates or "{cmake_build_type}" in templates
+    uses_build_type = ("{build_type}" in templates or "{cmake_build_type}" in templates
+                       or any(cmd_src.get(k) == "generated" and any(key == "build_type" for _, key in g["tokens"]) for k, g in (gen or {}).items() if g))
     build_body = substitute(str(build).strip("\n"), values, f"{where} build", lists)
     configure_body = substitute(str(configure or "").strip("\n"), values, f"{where} configure", lists)
     install_body = substitute(str(install or "").strip("\n"), values, f"{where} install", lists)
@@ -433,9 +443,11 @@ class Render:
       bodies = {"configure": configure_body, "build": build_body, "install": install_body, "test": test_body}
       out_explain = explain_build(cfg, code, machine, build_system, info, inactive, cm_events, bt_events, gen, cmd, cmd_src,
                                   bodies, values, lists, raw_src, where, bool(cmake_args), bool(make_args))
-      if project:
+      if project and build_system == "cmake":
         out_explain["project"] = {k: project[k] for k in ("found", "path", "files", "install", "tests", "error")} | {
           "options": len(project["options"]), "presets": visible_presets(project["presets"]), "user_presets": project["user_presets"]}
+      elif project:
+        out_explain["project"] = {"found": project["found"], "path": project["path"], "facts": project["facts"], "error": None}
     return {"explain": out_explain, "env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
             "layers": cfg.layer_names(code, machine, variant),

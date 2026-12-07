@@ -187,9 +187,10 @@ table.xtab td.mono { word-break: break-all; min-width: 120px; }
 body:has(#cmdpanel) main { max-width: none; margin-right: min(46vw, 720px); }
 @media (max-width: 900px) { #cmdpanel { width: 100vw; } body:has(#cmdpanel) main { margin-right: 0; } }
 button[data-cmd-open].on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-.editor:not(.is-cmake) details.cmk:not(.has) { display: none; }
-details.cmk { border-left: 3px solid var(--line); padding-left: 10px; margin: 6px 0; }
-details.cmk.bad { border-left-color: var(--err); }
+details.bsys:not(.has):not(.on) { display: none; }
+details.bsys { border-left: 3px solid var(--line); padding-left: 10px; margin: 6px 0; }
+details.bsys.bad { border-left-color: var(--err); }
+.editor details.bsys.has:not(.on) > summary::after { content: ' — not used: the build system is another'; color: var(--warn); font-size: 12px; }
 .flash { animation: flash 1.2s ease-out; }
 @keyframes flash { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 3px transparent; } }
 .bt { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: var(--info-bg); color: var(--info); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
@@ -1875,6 +1876,7 @@ function xevent(x, key, e, last) {
     case 'append': return `<span class="xev">+ ${v(xval(key, e.value))} ${ly}</span>`;
     case 'reset': return `<span class="xev">${e.before && e.before.length ? `<s>${esc(e.before.join(' '))}</s> ` : ''}reset ${ly} <b class="xchg">dropped</b></span>`;
     case 'expand': return `<span class="xev">no option ${ly}${why}</span>`;
+    case 'note': return `<span class="xev"><span class="xst" style="--c:var(--warn)">note</span> ${esc(e.why || e.value || '')}</span>`;
     case 'preset': return `<span class="xev${old}">${v(xval(key, e.value))} <span class="xn" style="--c:var(--a14)" title="CMakePresets.json">CMakePresets</span>${why}</span>`;
   }
   return `<span class="xev">${esc(e.action)} ${ly}</span>`;
@@ -1911,9 +1913,9 @@ function explainHtml(x, o = {}) {
   const cmds = Object.entries(x.commands).filter(([k, c]) => c.template || ['configure', 'build', 'install', 'test'].includes(k));
   const cmdHtml = ([k, c]) => {
     if (!c.template) return `<div class="xcmd"><div class="row"><b>${esc(k)}</b><span class="meta">not run: ${esc(c.why || '')}</span></div></div>`;
-    const src = c.source === 'generated' ? `generated (build system cmake)` : `written by hand in ${xref(x, x.layers[c.layer], o)} ${xlayer(x, c.layer)}`;
+    const src = c.source === 'generated' ? `generated (build system ${esc(x.build_system)})` : `written by hand in ${xref(x, x.layers[c.layer], o)} ${xlayer(x, c.layer)}`;
     const body = c.tokens
-      ? c.tokens.map(t => `<span class="tk${t.key ? '' : ' fixed'}" style="--c:var(${t.key ? xcol(t.layer) : '--muted'})" title="${esc(t.key ? xhist(x, t.key) : 'build system cmake')}">${xph(x, t.template, t.text)}</span>`)
+      ? c.tokens.map(t => `<span class="tk${t.key ? '' : ' fixed'}" style="--c:var(${t.key ? xcol(t.layer) : '--muted'})" title="${esc(t.key ? xhist(x, t.key) : 'build system ' + x.build_system)}">${xph(x, t.template, t.text)}</span>`)
           .join(k === 'configure' ? ' \\\n  ' : ' ')
       : xph(x, c.template, c.text);
     const cust = o.form && c.source === 'generated' && o.target
@@ -1936,7 +1938,7 @@ function explainHtml(x, o = {}) {
   const phs = ph.length ? `<table class="xtab"><tr><th>placeholder</th><th>value</th><th>from</th></tr>${ph.map(([n, p]) => `<tr><td class="mono">{${esc(n)}}</td>
     <td class="mono xwrap">${p.value === '' ? '<span class="meta">(empty)</span>' : esc(p.value)}</td><td>${p.layer !== null && p.layer !== undefined ? xlayer(x, p.layer, true) + ' ' : ''}<span class="meta">${esc(p.source)}</span></td></tr>`).join('')}</table>` : '';
   return `<div class="xpl">
-    <div class="row xhead"><span>build system: <b>${esc(x.build_system)}</b> <span class="meta">${x.build_system === 'cmake' ? '— the commands are generated from the CMake settings of the layers below; one written by hand in a layer replaces the generated one' : '— the commands are as written in the layers (the most specific one wins)'}</span></span>
+    <div class="row xhead"><span>build system: <b>${esc(x.build_system)}</b> <span class="meta">${x.build_system !== 'custom' ? `— the commands are generated from the ${esc((BS[x.build_system] || {label: x.build_system}).label)} settings of the layers below; one written by hand in a layer replaces the generated one` : '— the commands are as written in the layers (the most specific one wins)'}</span></span>
       <label class="meta" style="margin-left:auto;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-xfill ${xplFilled ? 'checked' : ''}>placeholders filled in</label></div>
     ${cmds.filter(([k]) => MAIN_CMDS.includes(k)).map(cmdHtml).join('')}
     ${(more => more.length ? `<details class="xmore" ${keepOpen('more')}><summary class="meta">${more.length} more: ${more.map(([k]) => esc(k)).join(', ')}</summary>${more.map(cmdHtml).join('')}</details>` : '')(cmds.filter(([k]) => !MAIN_CMDS.includes(k)))}
@@ -1950,6 +1952,10 @@ function xprojectHtml(x) {
   const p = x.project;
   if (!p) return '';
   const at = a => a.length ? a.map(f => `<code>${esc(f)}</code>`).join(' ') : '<span class="meta">none</span>';
+  if (p.facts) return `<div class="subhead">The project <span class="help">what its local clone has (<span class="mono">${esc(p.path)}</span>, the working tree): the defaults of the steps come from it</span></div>
+    ${!p.found ? `<p class="cellerr">Not found there (${esc(x.build_system)}).</p>` : ''}
+    ${p.facts.length ? `<table class="xtab">${p.facts.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="xwrap">${esc(v)}</td></tr>`).join('')}</table>` : ''}
+    ${p.error ? `<div class="cellerr">${esc(p.error)}</div>` : ''}`;
   return `<div class="subhead">The project <span class="help">what its local clone declares (<span class="mono">${esc(p.path)}</span>, the working tree): the defaults of install and tests come from it</span></div>
     ${!p.found ? '<p class="cellerr">No CMakeLists.txt there.</p>' : `<table class="xtab">
       <tr><td>CMake files</td><td>${p.files} (tracked), ${p.options} options declared (offered in the form's CMake fields)</td></tr>
@@ -1962,7 +1968,7 @@ let xCacheAll = false, xCacheFilter = '';
 const XSTATE = {same: ['as asked', '--ok'], differs: ['differs', '--warn'], undeclared: ['not declared', '--err'], missing: ['not in the cache', '--muted'], shell: ['from the shell', '--muted']};
 function xcacheHtml(x, o) {
   const c = x.cache, read = o.cell ? `<button class="small" data-xcache title="Read CMakeCache.txt in the build directory on the machine now">${c ? 'Read again' : 'Read it'}</button>` : '';
-  if (!c) return x.build_system === 'cmake' || o.cell ? `<div class="subhead">CMake's cache <span class="help">what CMake made of the options: read after every configure</span>${read}</div><p class="meta">Not read yet (no configure of this build since${o.cell ? ', or read it now' : ''}).</p>` : '';
+  if (!c) return x.build_system === 'cmake' || (o.cell && x.build_system === 'custom') ? `<div class="subhead">CMake's cache <span class="help">what CMake made of the options: read after every configure</span>${read}</div><p class="meta">Not read yet (no configure of this build since${o.cell ? ', or read it now' : ''}).</p>` : '';
   const bad = c.compare.filter(r => r.state !== 'same' && r.state !== 'shell');
   const rows = c.compare.map(r => `<tr><td class="mono">${esc(r.name)}</td><td class="mono xwrap">${esc(r.asked)}</td><td class="mono xwrap">${r.cached === null ? '' : esc(r.cached)}${r.type ? ` <span class="meta">${esc(r.type)}</span>` : ''}</td>
     <td><span class="xst" style="--c:var(${XSTATE[r.state][1]})">${XSTATE[r.state][0]}</span>${r.why ? `<div class="meta">${esc(r.why)}</div>` : ''}</td></tr>`).join('');
@@ -2095,9 +2101,50 @@ function xcustomise(cmd) {
   toast(`The generated ${cmd} command is now in “on ${d.machine}”: change it there (Save to keep it)`, 6000);
 }
 
-// The CMake settings of a layer ([… .cmake]): fields of their own, kept as JSON in a hidden data-f="cmake" (forms.py).
-const CM_LISTS = [['c_flags', 'C flags'], ['cxx_flags', 'C++ flags'], ['cuda_flags', 'CUDA flags'], ['hip_flags', 'HIP flags'], ['fortran_flags', 'Fortran flags'],
-                  ['linker_flags', 'linker flags'], ['args', 'more arguments']];
+// The settings of a build system in a layer ([… .cmake], [… .make], [… .autotools], [… .meson]): fields of their own
+// (BS: per system, [key, kind, label, options]; kind map: NAME = value lines, names: words, list: words (appended;
+// reset), words: a list that is replaced, text, tri: as before / yes / no), kept as JSON in a hidden data-f=SYSTEM.
+const FLAG_LISTS = (pairs, via) => pairs.map(([k, n]) => [k, 'list', n, {hint: via}]);
+const BS = {
+  cmake: {label: 'CMake', what: 'options, compilers and flags the configure command is generated from', fields: [
+    ['preset', 'text', 'preset', {list: 'preset', ph: 'none', hint: "a configure preset of the project's CMakePresets.json: <code>--preset NAME</code>; the options here win over its cacheVariables"}],
+    ['options', 'map', 'options', {add: true, ph: 'Kokkos_ENABLE_CUDA = true\nKokkos_ARCH_{kokkos_arch} = true\nGPU_TARGETS = {gpu_arch}',
+      hint: 'NAME = value, one per line: -DNAME=value (true/false: ON/OFF); {var} in a name: one option per element of a list var. Not CMAKE_BUILD_TYPE (build type), CMAKE_*_FLAGS (the flags below) or CMAKE_*_COMPILER (compilers)'}],
+    ['unset', 'names', 'unset', {ph: 'Kokkos_ENABLE_OPENMP', hint: 'options of the layers before that this one removes'}],
+    ['compilers', 'map', 'compilers', {str: true, ph: 'C = gcc\nCXX = g++', hint: 'LANG = compiler (C, CXX, CUDA, HIP, Fortran): -DCMAKE_LANG_COMPILER'}],
+    ...FLAG_LISTS([['c_flags', 'C flags'], ['cxx_flags', 'C++ flags'], ['cuda_flags', 'CUDA flags'], ['hip_flags', 'HIP flags'], ['fortran_flags', 'Fortran flags'], ['linker_flags', 'linker flags']], '-DCMAKE_…_FLAGS'),
+    ['args', 'list', 'more arguments', {ph: '--log-level=VERBOSE'}],
+    ['generator', 'text', 'generator', {ph: "CMake's default (e.g. Ninja)"}],
+    ['install', 'tri', 'install step', {what: 'cmake --install {build}'}], ['tests', 'tri', 'tests', {what: 'ctest --test-dir {build}'}]]},
+  make: {label: 'make', what: 'what make is called with (build, install, test); no configure step', fields: [
+    ['dir', 'text', 'directory', {ph: '(the source)', hint: 'make -C DIR, relative to the source'}],
+    ['file', 'text', 'makefile', {ph: 'Makefile', hint: 'make -f FILE'}],
+    ['targets', 'words', 'targets', {ph: 'lib', hint: "what make builds (empty: the Makefile's first target); a later layer's replace these"}],
+    ['variables', 'map', 'variables', {add: true, ph: 'OPT = -O3\nCC = mpicc', hint: "NAME = value on the command line (make NAME=value): over the Makefile's own assignments of NAME"}],
+    ['environment', 'map', 'environment', {add: true, ph: 'GPU_ARCH = {gpu_arch}', hint: 'NAME = value in the environment of make: only where the Makefile leaves it to it (NAME ?= …, or not set)'}],
+    ['unset', 'names', 'unset', {hint: 'variables (or environment) of the layers before that this one removes'}],
+    ...FLAG_LISTS([['cflags', 'CFLAGS'], ['cxxflags', 'CXXFLAGS'], ['fflags', 'FFLAGS'], ['cppflags', 'CPPFLAGS'], ['ldflags', 'LDFLAGS']],
+      "in the environment: the Makefile's CFLAGS += … adds to them (one that sets CFLAGS = … itself ignores them: use variables)"),
+    ['prefix_var', 'text', 'prefix variable', {ph: 'from the Makefile: PREFIX or prefix', hint: 'make install VAR={prefix}'}],
+    ['install_target', 'text', 'install target', {ph: 'install'}], ['test_target', 'text', 'test target', {ph: 'from the Makefile: test or check'}],
+    ['install', 'tri', 'install step', {what: 'make install'}], ['tests', 'tri', 'tests', {what: 'make test'}]]},
+  autotools: {label: 'autotools', what: 'the arguments of configure (out of the source, in {build}); make builds, installs and checks', fields: [
+    ['enable', 'map', 'enable', {add: true, ph: 'shared = true\nfast = false', hint: 'NAME = true / false / value: --enable-NAME, --disable-NAME, --enable-NAME=value'}],
+    ['with', 'map', 'with', {add: true, ph: 'mpi = /opt/mpi\nblas = false', hint: 'NAME = value / true / false: --with-NAME=value, --with-NAME, --without-NAME'}],
+    ['variables', 'map', 'variables', {ph: 'CC = mpicc', hint: 'NAME = value as arguments of configure (CC, CXX, FC, …: configure keeps them)'}],
+    ['unset', 'names', 'unset'],
+    ...FLAG_LISTS([['cflags', 'CFLAGS'], ['cxxflags', 'CXXFLAGS'], ['fflags', 'FCFLAGS'], ['cppflags', 'CPPFLAGS'], ['ldflags', 'LDFLAGS']], 'CFLAGS="…" as an argument of configure'),
+    ['args', 'list', 'more arguments', {ph: '--disable-silent-rules'}],
+    ['bootstrap', 'tri', 'autoreconf', {what: 'autoreconf -fi first, if the source has no configure script (default: if the repository has none)'}],
+    ['install', 'tri', 'install step', {what: 'make install'}], ['tests', 'tri', 'tests', {what: 'make check'}]]},
+  meson: {label: 'meson', what: 'the options of meson setup; meson compile, install and test', fields: [
+    ['options', 'map', 'options', {add: true, ph: 'fast = true\nblock = 8', hint: 'NAME = value, one per line: -DNAME=value (the build type: --buildtype from build type)'}],
+    ['unset', 'names', 'unset'],
+    ...FLAG_LISTS([['c_args', 'c_args'], ['cpp_args', 'cpp_args'], ['fortran_args', 'fortran_args'], ['c_link_args', 'c_link_args'], ['cpp_link_args', 'cpp_link_args']], '-Dc_args="…"'),
+    ['args', 'list', 'more arguments', {ph: '--wrap-mode=nodownload'}],
+    ['backend', 'text', 'backend', {ph: 'ninja'}],
+    ['install', 'tri', 'install step', {what: 'meson install'}], ['tests', 'tri', 'tests', {what: 'meson test'}]]},
+};
 const cmShowVal = v => typeof v === 'boolean' || typeof v === 'number' ? String(v)
   : /^(true|false|-?\d+(\.\d+)?)$/.test(v) || /^\s|\s$|^"/.test(v) || v === '' ? JSON.stringify(v) : v;
 const cmShowList = a => (a || []).map(x => /\s|^$/.test(x) ? JSON.stringify(x) : x).join(' ');
@@ -2114,109 +2161,116 @@ function cmParseList(t) {
   for (const m of (t || '').matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g)) out.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2] !== undefined ? m[2] : m[3]);
   return out;
 }
-function cmakeHtml(l, inherit) {
+function bsHtml(sys, l, inherit) {
+  const spec = BS[sys];
   let c = {};
-  try { c = l.cmake ? JSON.parse(l.cmake) : {}; } catch { c = {}; }
-  const has = Object.keys(c).length > 0;
-  const opts = Object.entries(c.options || {}).map(([k, v]) => `${k} = ${cmShowVal(v)}`).join('\n');
-  const comp = Object.entries(c.compilers || {}).map(([k, v]) => `${k} = ${v}`).join('\n');
-  const tri = (k, what) => `<select data-c="${k}">${[['', inherit ? 'as before' : `yes (default)`], ['true', 'yes'], ['false', 'no']].map(([v, n]) =>
-    `<option value="${v}" ${String(c[k] ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select> <span class="hint">${what}</span>`;
-  const rs = new Set(c.reset || []);
-  const lists = CM_LISTS.map(([k, n]) => `<label>${n}</label><div class="row" style="flex-wrap:nowrap"><input type="text" class="mono" data-c="${k}" value="${esc(cmShowList(c[k]))}" spellcheck="false"
-      placeholder="${k === 'args' ? '--log-level=VERBOSE' : k === 'cxx_flags' ? '-O3 -march=native' : ''}" style="flex:1">
-      ${inherit ? `<label class="help" style="white-space:nowrap" title="drop what the layers before added to ${k}, then add these"><input type="checkbox" data-creset="${k}" ${rs.has(k) ? 'checked' : ''}>reset</label>` : ''}</div>`).join('');
-  return `<details class="cmk${has ? ' has' : ''}" ${has ? 'open' : ''} style="grid-column:1/-1"><summary class="subhead" style="cursor:pointer">CMake <span class="help">${inherit
-        ? 'added to those of the layers before: options and compilers by name (these win), flags appended, removed with unset'
-        : 'options, compilers and flags the configure command is generated from; the layers below add to them and change them'}</span></summary>
-      <input type="hidden" data-f="cmake" value="${esc(has ? JSON.stringify(c) : '')}">
-      <div class="fields">
-        <label>preset</label><div><input type="text" class="mono" data-c="preset" list="cm-presets" value="${esc(c.preset || '')}" spellcheck="false" placeholder="${inherit ? 'as before' : 'none'}">
-          <div class="hint">a configure preset of the project's CMakePresets.json: <code>--preset NAME</code>; the options here win over its cacheVariables</div></div>
-        <label>options</label><div><textarea data-c="options" data-lang="toml" rows="${Math.min(20, opts.split('\n').length + 1)}" spellcheck="false" placeholder="Kokkos_ENABLE_CUDA = true\nKokkos_ARCH_{kokkos_arch} = true\nGPU_TARGETS = {gpu_arch}">${esc(opts)}</textarea>
-          <input type="text" class="mono cm-add" list="cm-opts" placeholder="+ an option of the project (type to search)" spellcheck="false">
-          <div class="hint">NAME = value, one per line: -DNAME=value (true/false: ON/OFF); {var} in a name: one option per element of a list var. Not CMAKE_BUILD_TYPE (build type), CMAKE_*_FLAGS (the flags below) or CMAKE_*_COMPILER (compilers)</div></div>
-        <label>unset</label><div><input type="text" class="mono" data-c="unset" value="${esc((c.unset || []).join(' '))}" spellcheck="false" placeholder="${inherit ? 'Kokkos_ENABLE_OPENMP' : ''}"><div class="hint">options of the layers before that this one removes</div></div>
-        <label>compilers</label><div><textarea data-c="compilers" data-lang="toml" rows="${Math.max(2, comp.split('\n').length + 1)}" spellcheck="false" placeholder="C = gcc\nCXX = g++">${esc(comp)}</textarea><div class="hint">LANG = compiler (C, CXX, CUDA, HIP, Fortran): -DCMAKE_LANG_COMPILER</div></div>
-        ${lists}
-        <label>generator</label><div><input type="text" class="mono" data-c="generator" value="${esc(c.generator || '')}" spellcheck="false" placeholder="${inherit ? 'as before' : "CMake's default"} (e.g. Ninja)"></div>
-        <label>install step</label><div>${tri('install', 'cmake --install {build}')}</div>
-        <label>tests</label><div>${tri('tests', 'ctest --test-dir {build}')}</div>
-      </div><div class="verr cmk-err" hidden></div></details>`;
-}
-function cmakeSync(det) {  // the fields → the hidden JSON; errors under them
-  const get = k => [...det.querySelectorAll(`[data-c="${k}"]`)].find(e => e.closest('details.cmk') === det);
-  const out = {}, errs = [];
-  const lines = (k, what) => {
-    const o = {};
-    (get(k).value || '').split('\n').forEach((line, i) => {
-      if (!line.trim() || line.trim().startsWith('#')) return;
-      const m = line.match(/^\s*("[^"]+"|[^=\s]+)\s*=\s*(.*)$/);
-      if (!m) return errs.push(`${what}, line ${i + 1}: NAME = value`);
-      o[m[1].replace(/^"|"$/g, '')] = k === 'options' ? cmParseVal(m[2]) : m[2].trim().replace(/^"(.*)"$/, '$1');
-    });
-    return o;
+  try { c = l[sys] ? JSON.parse(l[sys]) : {}; } catch { c = {}; }
+  const has = Object.keys(c).length > 0, rs = new Set(c.reset || []);
+  const field = ([k, kind, label, o = {}]) => {
+    const ph = esc(inherit && ['text'].includes(kind) ? 'as before' : (o.ph || ''));
+    const hint = o.hint ? `<div class="hint">${o.hint}</div>` : '';
+    if (kind === 'map') {
+      const text = Object.entries(c[k] || {}).map(([n, v]) => `${n} = ${o.str ? v : cmShowVal(v)}`).join('\n');
+      return `<label>${label}</label><div><textarea data-c="${k}" data-lang="toml" rows="${Math.min(20, Math.max(2, text.split('\n').length + 1))}" spellcheck="false" placeholder="${esc(o.ph || '')}">${esc(text)}</textarea>
+        ${o.add ? `<input type="text" class="mono bs-add" data-add="${k}" list="bs-${sys}-${k}" placeholder="+ one the project declares (type to search)" spellcheck="false">` : ''}${hint}</div>`;
+    }
+    if (kind === 'tri') return `<label>${label}</label><div><select data-c="${k}">${[['', inherit ? 'as before' : 'as the project has it'], ['true', 'yes'], ['false', 'no']].map(([v, n]) =>
+      `<option value="${v}" ${String(c[k] ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select> <span class="hint">${o.what || ''}</span></div>`;
+    const val = kind === 'text' ? (c[k] || '') : kind === 'names' ? (c[k] || []).join(' ') : cmShowList(c[k]);
+    return `<label>${label}</label><div><div class="row" style="flex-wrap:nowrap"><input type="text" class="mono" data-c="${k}" value="${esc(val)}" spellcheck="false" placeholder="${ph}" style="flex:1"${o.list ? ` list="bs-${sys}-${o.list}"` : ''}>
+      ${kind === 'list' && inherit ? `<label class="help" style="white-space:nowrap" title="drop what the layers before added to ${k}, then add these"><input type="checkbox" data-creset="${k}" ${rs.has(k) ? 'checked' : ''}>reset</label>` : ''}</div>${hint}</div>`;
   };
-  const o = lines('options', 'options'), cp = lines('compilers', 'compilers');
-  if (Object.keys(o).length) out.options = o;
-  const un = cmParseList(get('unset').value);
-  if (un.length) out.unset = un;
-  if (Object.keys(cp).length) out.compilers = cp;
-  for (const [k] of CM_LISTS) { const a = cmParseList(get(k).value); if (a.length) out[k] = a; }
-  const rs = [...det.querySelectorAll('[data-creset]')].filter(e => e.checked).map(e => e.dataset.creset);
+  return `<details class="bsys${has ? ' has' : ''}" data-sys="${sys}" ${has ? 'open' : ''} style="grid-column:1/-1"><summary class="subhead" style="cursor:pointer">${spec.label} <span class="help">${inherit
+        ? 'added to those of the layers before: by name (these win), lists appended, removed with unset'
+        : spec.what + '; the layers below add to them and change them'}</span></summary>
+      <input type="hidden" data-f="${sys}" value="${esc(has ? JSON.stringify(c) : '')}">
+      <div class="fields">${spec.fields.map(field).join('')}</div><div class="verr bs-err" hidden></div></details>`;
+}
+const bsAll = (l, inherit) => Object.keys(BS).map(sys => bsHtml(sys, l, inherit)).join('');
+function bsSync(det) {  // the fields → the hidden JSON; errors under them
+  const sys = det.dataset.sys, own = e => e.closest('details.bsys') === det;
+  const get = k => [...det.querySelectorAll(`[data-c="${k}"]`)].find(own);
+  const out = {}, errs = [];
+  for (const [k, kind, label, o = {}] of BS[sys].fields) {
+    const el = get(k);
+    if (!el) continue;
+    if (kind === 'map') {
+      const m = {};
+      el.value.split('\n').forEach((line, i) => {
+        if (!line.trim() || line.trim().startsWith('#')) return;
+        const x = line.match(/^\s*("[^"]+"|[^=\s]+)\s*=\s*(.*)$/);
+        if (!x) return errs.push(`${label}, line ${i + 1}: NAME = value`);
+        m[x[1].replace(/^"|"$/g, '')] = o.str ? x[2].trim().replace(/^"(.*)"$/, '$1') : cmParseVal(x[2]);
+      });
+      if (Object.keys(m).length) out[k] = m;
+    } else if (kind === 'tri') { if (el.value) out[k] = el.value === 'true'; }
+    else if (kind === 'text') { if (el.value.trim()) out[k] = el.value.trim(); }
+    else { const a = cmParseList(el.value); if (a.length) out[k] = a; }
+  }
+  const rs = [...det.querySelectorAll('[data-creset]')].filter(e => own(e) && e.checked).map(e => e.dataset.creset);
   if (rs.length) out.reset = rs;
-  if (get('generator').value.trim()) out.generator = get('generator').value.trim();
-  if (get('preset').value.trim()) out.preset = get('preset').value.trim();
-  for (const k of ['install', 'tests']) if (get(k).value) out[k] = get(k).value === 'true';
-  det.querySelector('input[data-f=cmake]').value = Object.keys(out).length ? JSON.stringify(out) : '';
-  const er = det.querySelector('.cmk-err');
+  det.querySelector(`input[data-f="${sys}"]`).value = Object.keys(out).length ? JSON.stringify(out) : '';
+  const er = det.querySelector('.bs-err');
   er.hidden = !errs.length; er.textContent = errs.join('; ');
   det.classList.toggle('bad', errs.length > 0);
 }
 for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
-  const det = ev.target.closest('details.cmk');
-  if (ev.target.matches('input.cm-add')) { if (evn === 'change') cmakeAddOption(ev.target); return; }
-  if (det && !ev.target.matches('input[data-f=cmake]')) cmakeSync(det);
-  if (ev.target.matches('select[data-f=build_system]')) cmakeMode();
+  if (ev.target.matches('input.bs-add')) { if (evn === 'change') bsAddName(ev.target); return; }
+  const det = ev.target.closest('details.bsys');
+  if (det && !ev.target.matches('input[type=hidden]')) bsSync(det);
+  if (ev.target.matches('select[data-f=build_system]')) { bsMode(); if (cfgSel && cfgSel.kind === 'codes') bsOffer(cfgSel.name); }
 });
-// The options and presets the CMake fields offer: what the project's clone declares, what CMake's caches of its builds
-// have (/api/cmake-project), as the datalists cm-opts and cm-presets.
+// What the fields offer: the names the project declares (CMake options, a Makefile's variables, configure's --enable
+// and --with, meson's options) and, for CMake, those in the caches of its builds and its presets (/api/project-names).
 let cmProject = {};
-async function cmakeOffer(code) {
+async function bsOffer(code) {
   if (!code) return;
+  const sel = $('#cfg-editor .editor select[data-f=build_system]'), system = sel ? sel.value : '', key = code + ':' + system;
+  if (system === 'custom') return;
   const fill = d => {
     const ed = $('#cfg-editor .editor');
     if (!ed || !cfgSel || cfgSel.name !== code) return;
-    let dl = $('#cm-lists');
-    if (!dl) { ed.insertAdjacentHTML('beforeend', '<div id="cm-lists" hidden></div>'); dl = $('#cm-lists'); }
-    dl.innerHTML = `<datalist id="cm-opts">${d.options.map(o => `<option value="${esc(o.name)}">${esc((o.help || '').slice(0, 90))} — ${esc(o.type)} ${esc(o.default)} (${esc(o.src)})</option>`).join('')}</datalist>
-      <datalist id="cm-presets">${d.presets.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
-    for (const i of ed.querySelectorAll('input.cm-add')) i.placeholder = d.options.length ? `+ one of the ${d.options.length} options of the project (type to search)` : '+ an option (the project declares none we found)';
+    let dl = $('#bs-lists');
+    if (!dl) { ed.insertAdjacentHTML('beforeend', '<div id="bs-lists" hidden></div>'); dl = $('#bs-lists'); }
+    dl.innerHTML = Object.entries(d.maps || {}).map(([k, xs]) => `<datalist id="bs-${esc(d.system)}-${esc(k)}">${xs.map(o => `<option value="${esc(o.name)}">${esc((o.help || '').slice(0, 90))}${o.type ? ` — ${esc(o.type)} ${esc(o.default ?? '')}` : ''}${o.src ? ` (${esc(o.src)})` : ''}</option>`).join('')}</datalist>`).join('')
+      + `<datalist id="bs-cmake-preset">${(d.presets || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
+    for (const i of ed.querySelectorAll('input.bs-add')) {
+      const xs = (d.maps || {})[i.dataset.add] || [];
+      i.placeholder = i.closest('details.bsys').dataset.sys !== d.system ? '+ a name' : xs.length ? `+ one of the ${xs.length} the project declares (type to search)` : '+ a name (the project declares none we found)';
+    }
   };
-  if (cmProject[code]) return fill(cmProject[code]);
-  try { cmProject[code] = await api(`/api/cmake-project?code=${encodeURIComponent(code)}`); fill(cmProject[code]); } catch (e) { /* (no suggestions) */ }
+  if (cmProject[key]) return fill(cmProject[key]);
+  try { cmProject[key] = await api(`/api/project-names?code=${encodeURIComponent(code)}&system=${encodeURIComponent(system)}`); fill(cmProject[key]); } catch (e) { /* (no suggestions) */ }
 }
-function cmakeAddOption(inp) {
-  const name = inp.value.trim(), d = cmProject[cfgSel && cfgSel.name] || {options: []};
+function bsAddName(inp) {
+  const name = inp.value.trim(), det = inp.closest('details.bsys'), k = inp.dataset.add;
+  const d = cmProject[cfgSel && cfgSel.name + ':' + det.dataset.sys] || {};
   if (!name) return;
-  const o = d.options.find(x => x.name === name);
-  const det = inp.closest('details.cmk'), ta = [...det.querySelectorAll('textarea[data-c=options]')].find(e => e.closest('details.cmk') === det);
+  const o = ((d.maps || {})[k] || []).find(x => x.name === name);
+  const ta = [...det.querySelectorAll(`textarea[data-c="${k}"]`)].find(e => e.closest('details.bsys') === det);
   if (new RegExp(`^\\s*"?${name.replace(/[.+]/g, '\\$&')}"?\\s*=`, 'm').test(ta.value)) { inp.value = ''; return toast(`${name} is there already`); }
-  const def = o ? (o.type === 'BOOL' ? (cache_on(o.default) ? 'true' : 'false') : cmShowVal(o.default)) : 'true';
+  const bool = o && ['BOOL', 'boolean'].includes(o.type), empty = det.dataset.sys === 'make' || ['variables', 'environment'].includes(k);
+  const def = !o || o.default === undefined || o.default === null || o.default === '' ? (bool ? 'false' : empty || (o && o.type) ? '""' : 'true')
+    : bool ? (cache_on(o.default) ? 'true' : 'false') : ['integer'].includes(o.type) ? String(o.default) : cmShowVal(o.default);
   ta.value = (ta.value.trim() ? ta.value.replace(/\n*$/, '\n') : '') + `${name} = ${def}`;
   ta.dispatchEvent(new Event('input', {bubbles: true}));
   inp.value = '';
   ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 const cache_on = v => ['ON', 'TRUE', 'YES', 'Y', '1'].includes(String(v).trim().toUpperCase());
-function cmakeMode() {  // the CMake fields: with build system cmake (or where a layer has some)
+function bsMode() {  // the fields of the build system chosen (and of others a layer has some of)
   const ed = $('#cfg-editor .editor'), s = ed && ed.querySelector('select[data-f=build_system]');
-  if (ed) ed.classList.toggle('is-cmake', !!s && s.value === 'cmake');
+  if (!ed) return;
+  const sys = s ? s.value : 'custom';
+  for (const d of ed.querySelectorAll('details.bsys')) d.classList.toggle('on', d.dataset.sys === sys);
+  ed.classList.toggle('is-generated', sys !== 'custom');
 }
 
-const buildSystemFld = l => fld('build system', 'build_system', '', {html: `<select data-f="build_system">${[['custom', 'custom: the commands as written below'], ['cmake', 'cmake: the commands generated from the CMake settings (a command written below replaces the generated one)']]
+const BS_NAMES = [['custom', 'custom: the commands as written below'], ['cmake', 'cmake: generated from the CMake settings'], ['make', 'make: make with variables, flags and targets'],
+                  ['autotools', 'autotools: configure (and autoreconf), then make'], ['meson', 'meson: meson setup with options, then meson compile']];
+const buildSystemFld = l => fld('build system', 'build_system', '', {html: `<select data-f="build_system">${BS_NAMES
       .map(([v, n]) => `<option value="${v}" ${(l.build_system || 'custom') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`,
-      hint: 'with cmake: <b>Commands</b> (above) shows each command and where every part of it comes from'});
+      hint: 'generated: a command written below (or in a layer) replaces the generated one; <b>Commands</b> (above) shows each command and where every part of it comes from'});
 
 function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
@@ -2236,7 +2290,7 @@ const LAYER_FIELDS = [['env', 'env'], ['configure', 'configure'], ['build', 'bui
                       ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
 function layerFields(l, inherit) {
   const all = layerFieldsAll(l, inherit);
-  if (!inherit) return buildSystemFld(l) + all + cmakeHtml(l, false);
+  if (!inherit) return buildSystemFld(l) + all + bsAll(l, false);
   const wrap = document.createElement('div');
   wrap.innerHTML = all;
   const out = [], kids = [...wrap.children];
@@ -2244,7 +2298,7 @@ function layerFields(l, inherit) {
     const key = kids[i + 1].querySelector('[data-f]').dataset.f, has = !!l[key] && String(l[key]).trim() !== '';
     out.push(`<div class="lf${has ? '' : ' off'}" data-lf="${key}">${kids[i].outerHTML}${kids[i + 1].outerHTML}</div>`);
   }
-  return out.join('') + cmakeHtml(l, true) + `<div class="lfadd">${LAYER_FIELDS.map(([k, n]) => `<a data-lfadd="${k}" ${l[k] && String(l[k]).trim() ? 'hidden' : ''}>+ ${n}</a>`).join('')}</div>`;
+  return out.join('') + bsAll(l, true) + `<div class="lfadd">${LAYER_FIELDS.map(([k, n]) => `<a data-lfadd="${k}" ${l[k] && String(l[k]).trim() ? 'hidden' : ''}>+ ${n}</a>`).join('')}</div>`;
 }
 document.addEventListener('click', ev => {
   const a = ev.target.closest('[data-lfadd]');
@@ -2467,8 +2521,8 @@ function renderCfgEditor() {
     ${body}
     <div id="cfg-out"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
   ed.querySelectorAll('.fields').forEach(syncSource);
-  cmakeMode();
-  if (kind === 'codes' && name) cmakeOffer(name);
+  bsMode();
+  if (kind === 'codes' && name) bsOffer(name);
   validateCfg();
   if (withCmd) { cmdData = null; cmdRefresh(); }
 }
@@ -2480,7 +2534,7 @@ function validateCfg() {
   if (!ed || !cfgSel || cfgSel.kind !== 'codes' || cfgTab !== 'form') return;
   const fields = [...ed.querySelectorAll('[data-f]')];
   const bsys = ed.querySelector('select[data-f=build_system]');
-  if (bsys && bsys.value === 'cmake' && !fields.some(e => e.dataset.f === 'configure' && e.value.trim())) {  // (the generated configure has {cmake_build_type})
+  if (bsys && bsys.value !== 'custom' && !fields.some(e => e.dataset.f === 'configure' && e.value.trim())) {  // (the generated configure has {cmake_build_type})
     for (const c of fields.filter(e => e.dataset.f === 'configure')) { c.classList.remove('invalid'); const m = c.parentElement.querySelector('.verr'); if (m) m.remove(); }
     return;
   }
@@ -2518,8 +2572,8 @@ function gatherLayer(root) {
 
 function gatherForm() {
   const ed = $('#cfg-editor .editor');
-  const bad = ed.querySelector('details.cmk.bad .cmk-err');
-  if (bad) throw new Error('CMake: ' + bad.textContent);
+  const bad = ed.querySelector('details.bsys.bad .bs-err');
+  if (bad) throw new Error(BS[bad.closest('details.bsys').dataset.sys].label + ': ' + bad.textContent);
   const f = gatherLayer(ed);
   if (cfgSel.kind === 'machines') {
     f.envs = {};
