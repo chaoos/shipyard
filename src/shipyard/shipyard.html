@@ -398,9 +398,11 @@ input[type=text]:disabled { opacity: .45; cursor: not-allowed; }
 textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; min-height: 60px; resize: vertical; }
 /* code editors (textarea[data-lang]: highlighted text behind a transparent textarea, line numbers that follow
    wrapped lines) and views (pre[data-lang]) */
-.ced { position: relative; border: 1px solid var(--line); border-radius: 6px; background: var(--code); max-height: 70vh; overflow: auto; }
+.ced { position: relative; border: 1px solid var(--line); border-radius: 6px; background: var(--code); max-height: 70vh; overflow: auto; resize: vertical; min-height: 3.5em; }
+.ced.sized { max-height: none; }  /* (enlarged by hand, with the corner: as tall as it was pulled) */
 .ced:focus-within { border-color: var(--accent); }
-.ced-in { position: relative; }
+.ced-in { position: relative; display: flex; flex-direction: column; min-height: 100%; }
+.ced-in > .ced-hl { flex: 1 0 auto; }
 .ced-hl, .ced .ced-ta, pre.cview { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 4; letter-spacing: 0; }
 .ced-hl, .ced .ced-ta { margin: 0; padding: 6px 10px 6px 50px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; border: 0; border-radius: 0; }
 .ced-hl { background: linear-gradient(to right, var(--line) 0 40px, transparent 40px); min-height: 3em; overflow: visible; }
@@ -2218,6 +2220,37 @@ function hlLines(text, lang) {  // the HTML of a text's lines (one .l each, with
   return lines.map((l, i) => `<span class="l" data-n="${i + 1}">${l[0] || ''}</span>`).join('');
 }
 const langOf = name => /\.py$/.test(name || '') ? 'py' : /\.(sh|bash|sbatch)$/.test(name || '') ? 'sh' : /\.toml$/.test(name || '') ? 'toml' : 'text';
+// An editor enlarged (or made smaller) by its corner, as a textarea: its height kept, by which field it is, while
+// the page is open (a form drawn again: as it was)
+const cedSizes = new Map();
+function cedKey(ta) {
+  const a = ['id', 'data-f', 'data-s', 'data-c'].find(k => ta.hasAttribute(k));
+  if (a) return `${a}=${ta.getAttribute(a)}`;
+  const r = ta.getAttribute('data-r') || '';
+  return `r=${r}#${[...document.querySelectorAll(`textarea[data-r="${CSS.escape(r)}"]`)].indexOf(ta)}`;
+}
+const cedObserver = new ResizeObserver(es => {
+  for (const e of es) {
+    const w = e.target, ta = w.querySelector('.ced-ta');
+    if (ta && w.classList.contains('sized') && w.style.height && w.isConnected) cedSizes.set(cedKey(ta), w.style.height);
+  }
+});
+document.addEventListener('pointerdown', e => {  // (the corner: from the height it has, beyond 70vh too)
+  const w = e.target.closest && e.target.closest('.ced');
+  if (!w || e.button !== 0) return;
+  const r = w.getBoundingClientRect();
+  if (e.clientX < r.right - 20 || e.clientY < r.bottom - 20) return;
+  if (!w.classList.contains('sized')) { w.style.height = r.height + 'px'; w.classList.add('sized'); }
+}, true);
+document.addEventListener('dblclick', e => {  // (a double click on the corner: back to as tall as its text)
+  const w = e.target.closest && e.target.closest('.ced');
+  if (!w) return;
+  const r = w.getBoundingClientRect();
+  if (e.clientX < r.right - 20 || e.clientY < r.bottom - 20) return;
+  w.classList.remove('sized'); w.style.height = '';
+  const ta = w.querySelector('.ced-ta');
+  if (ta) cedSizes.delete(cedKey(ta));
+}, true);
 function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data-lang]: a view
   for (const ta of root.querySelectorAll('textarea[data-lang]:not(.ced-ta)')) {
     const w = document.createElement('div'), inner = document.createElement('div'), hl = document.createElement('pre');
@@ -2225,6 +2258,9 @@ function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data-lang]:
     ta.classList.add('ced-ta'); ta.setAttribute('wrap', 'soft');
     ta.replaceWith(w); w.append(inner); inner.append(hl, ta);
     hl.innerHTML = hlLines(ta.value, ta.dataset.lang);
+    const h = cedSizes.get(cedKey(ta));
+    if (h) { w.classList.add('sized'); w.style.height = h; }
+    cedObserver.observe(w);
   }
   for (const pre of root.querySelectorAll('pre[data-lang]:not(.cview)')) {
     pre.classList.add('cview');

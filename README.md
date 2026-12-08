@@ -295,6 +295,9 @@ last looked (✓ done, ✕ failed): for builds, the cells with a yellow border; 
 the list of studies until you open them.
 The page updates when something changes: the server tells it (server-sent events, `/api/events`; a proxy in
 between must pass them through unbuffered) and it fetches the new state. Without them it asks every 2.5 s.
+Every text box, the script editors too (job script, input files, scripts, TOML), can be made taller or
+smaller by its corner, as a textarea; it keeps that height while the page is open, and a double click on the
+corner makes it as tall as its text again.
 
 - **Filtering:** the CLI's spelling (`quda`, `@daint`, `@*%gnu`, `*`, `?`) and state chips (stale,
   failed, running, never built, remote ahead); click a name to filter to it. Below them a chip per
