@@ -319,7 +319,7 @@ input.poff:not(.on) { color: var(--muted); }
 .matchsel select { flex: 1; min-width: 0; }
 .matchsel input[data-r="nth"] { width: 54px; flex: none; }
 .ppfile { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ppfile > select { width: 100%; min-width: 0; }
+.ppfile .matchsel[hidden] { display: none; }
 .matchsel input[data-r="filesnth"] { width: 54px; flex: none; }
 .combo { position: relative; display: inline-flex; align-items: stretch; }
 .combo.full { display: flex; width: 100%; }
@@ -3960,17 +3960,27 @@ $('#run-view').addEventListener('change', ev => {
 });
 // the files a value can be read from: stdout, stderr, each output file whose path names one file per run (out.json,
 // out_{N}.json) and each file a path with wildcards (bench_out/*.csv) or a directory captured in the finished runs
-// (NAME: its path in the run's directory); and the wildcard path itself (NAME: bench_out/*.csv): a value is read
-// from the first, the last, the n-th or all of the files it matches (FILES_PICK, beside it)
+// (NAME: its path in the run's directory); or, as a value's file, any path typed with wildcards (bench_out/*.csv) or
+// an output with them: the value is read from the first, the last, the n-th or all of the files it matches
+// (FILES_PICK, beside it)
 const ppMany = o => { const p = (o.path || '').trim(), files = ((runPost.captured || {})[(o.name || '').trim() || p] || []).map(x => x.name);
   return /[*?[]/.test(p.replace(/\{[^{}]*\}/g, '')) || files.some(f => f !== p && !/\{/.test(p)); };  // (wildcards, or a directory)
 // a value's file is a pattern: an output with wildcards or a directory, or a path with wildcards (as saved before)
 const ppIsPattern = v => !!v && ((runPost.outputs || []).some(o => ((o.name || '').trim() || o.path.trim()) === v && ppMany(o))
   || !(runPost.outputs || []).some(o => ((o.name || '').trim() || o.path.trim()) === v) && /[*?[]/.test(v));
+function ppFileOpts() {  // (the suggestions for a value's file: [value, group, hint])
+  const opts = [['stdout', 'the run', 'what it prints'], ['stderr', 'the run', 'its errors']], cap = runPost.captured || {};
+  for (const o of runPost.outputs || []) {
+    const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim();
+    if (!opts.some(([v]) => v === n)) opts.push([n, 'output files (Settings → Output)', ppMany(o) ? `${p}: by pattern` : n === p ? '' : p]);
+    if (ppMany(o)) for (const x of cap[n] || []) if (!opts.some(([v]) => v === x.name)) opts.push([x.name, `the files ${n} captured`, '']);
+  }
+  return opts;
+}
 const FILES_PICK = [['first', 'first file'], ['last', 'last file'], ['nth', 'n-th file'], ['all', 'all files']];
-function ppFilesPick(files) {
+function ppFilesPick(files, hidden) {
   const s = String(files ?? 'all'), num = /^\d+$/.test(s), v = num ? 'nth' : FILES_PICK.some(([x]) => x === s) ? s : 'all';
-  return `<span class="matchsel"><select data-r="files" title="which of the files the pattern matches (in order of their names) the value is read from">${FILES_PICK.map(([x, l]) => `<option value="${x}" ${x === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+  return `<span class="matchsel"${hidden ? ' hidden' : ''}><select data-r="files" title="which of the files the pattern matches (in order of their names) the value is read from">${FILES_PICK.map(([x, l]) => `<option value="${x}" ${x === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`
     + `<input type="number" data-r="filesnth" min="0" step="1" value="${esc(num ? s : '0')}" title="n: 0 is the first file, 1 the second, …" ${v === 'nth' ? '' : 'hidden'}></span>`;
 }
 function ppFileSelect(cur, attr, title) {
@@ -3981,6 +3991,7 @@ function ppFileSelect(cur, attr, title) {
     if (!opts.some(([v]) => v === n)) opts.push([n, `${n}: ${p} (by pattern)`]);
     for (const f of files) if (!opts.some(([v]) => v === f)) opts.push([f, `${n}: ${f}`]);
   }
+  for (const e of (runPost.form || {}).extract || []) if (e.file && !opts.some(([v]) => v === e.file)) opts.push([e.file, e.file]);  // (a pattern typed)
   cur = cur || 'stdout';
   if (!opts.some(([v]) => v === cur)) opts.push([cur, cur]);  // (as saved before, or a path with wildcards: shown as it is)
   return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(([v, l, off]) => `<option value="${esc(v)}" ${off ? 'disabled' : v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
@@ -3995,7 +4006,7 @@ function postHtml() {
     const how = PP_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
     const pick = ppIsPattern(e.file);
     return `<div class="srow extract" data-pprow="extract" data-files="${esc(e.files ?? 'all')}"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
-      <span class="ppfile${pick ? ' pick' : ''}">${ppFileSelect(e.file, 'data-r="file"', "the file of the run it is in: stdout, stderr, an output file, an output's path with wildcards (bench_out/*.csv: which of the files it matches, beside), or one of the files it captured in the finished runs")}${pick ? ppFilesPick(e.files) : ''}</span>
+      <span class="ppfile">${comboHtml('pp-file-' + i, e.file || 'stdout', ppFileOpts, 'stdout, out.json, bench_out/*.csv', false, {attrs: 'data-r="file"', full: true, paths: true, title: "the file of the run it is in: stdout, stderr, an output file, one of the files an output captured, or a path in the run's directory, with wildcards (bench_out/*.csv: which of the files it matches, below) and the run's values ({N}); a file no output captures is copied back too, from the runs after saving"})}${ppFilesPick(e.files, !pick)}</span>
       <select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>
       ${how === 'csv' ? comboHtml('pp-col-' + i, detail || '', () => ppColumns(i), PP_HOW[how][1], false, {attrs: 'data-r="detail"', full: true, title: PP_HOW[how][2] + ' (▾: the columns of the file, in the run shown below)', paths: true, none: 'no columns to list: the file is not in the run shown below (or not a CSV); type the column name or number'})
         : `<input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">`}
@@ -4099,8 +4110,8 @@ function readPost() {
   if (!ed || !runPost || !runPost.form) return runPost && runPost.form;
   const rows = k => [...ed.querySelectorAll(`[data-pprow="${k}"]`)], val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? e.value : ''; };
   const extract = rows('extract').map(r => { const how = val(r, 'how') || 'regex', d = val(r, 'detail');
-    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(),
-      files: r.querySelector('[data-r="files"]') ? (val(r, 'files') === 'nth' ? String(Math.max(0, parseInt(val(r, 'filesnth'), 10) || 0)) : val(r, 'files')) : 'all',
+    return {name: val(r, 'name').trim(), file: val(r, 'file').trim() || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(),
+      files: ppIsPattern(val(r, 'file').trim()) ? (val(r, 'files') === 'nth' ? String(Math.max(0, parseInt(val(r, 'filesnth'), 10) || 0)) : val(r, 'files')) : 'all',
       group: how === 'regex' && val(r, 'group') !== (rxGroups(d).length ? '1' : '0') ? val(r, 'group') : ''}; });
   const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim()}));
   const c = ed.querySelector('[data-ppcombine]');
@@ -4159,6 +4170,7 @@ $('#run-view').addEventListener('input', ev => {
   if (!runPost || !t.closest('#pp')) return;
   if (t.id === 'pp-sample') { runPost.sample = t.value; runPost.run = 'sample'; runPost.shown = null; return schedulePostPreview(); }  // (other text: to its match)
   if (t.closest('#pp-editor')) {
+    if (t.matches('[data-r=file]')) { const m = t.closest('.ppfile').querySelector('.matchsel'); if (m) m.hidden = !ppIsPattern(t.value.trim()); }
     const gsel = t.matches('[data-r=detail]') && t.closest('[data-pprow]').querySelector('[data-r=group]');
     if (gsel) { const i = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(t.closest('[data-pprow]')), was = (runPost.form.extract[i] || {}).group; gsel.innerHTML = ppGroupOpts(t.value, was); }
     ppFocus(t); runPost.form = readPost(); runPost.pending = true; updatePostLive(); schedulePostPreview();
@@ -4168,7 +4180,7 @@ function ppFocus(t) {  // (the value whose row is being written: the file view s
   const row = t.closest('[data-pprow="extract"]');
   if (!row) return;
   runPost.focus = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(row);
-  const fsel = row.querySelector('[data-r="file"]'), file = fsel ? fsel.value || 'stdout' : null;
+  const fsel = row.querySelector('[data-r="file"]'), file = fsel ? fsel.value.trim() || 'stdout' : null;
   if (file && file !== (runPost.file || 'stdout') && runPost.run !== 'sample' && runPost.sample === '') {  // (pasted: the file is what the text is)
     runPost.file = file; runPost.rel = null; const ps = $('#pp-file'); if (ps) ps.value = file;
     schedulePostPreview(50);
@@ -4193,7 +4205,7 @@ $('#run-view').addEventListener('change', ev => {
     names.forEach(n => t.checked ? left.delete(n) : left.add(n));
     f.leave_out = [...left]; updatePostLive(); return schedulePostPreview(100);
   }
-  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); runPost.pending = true; if (t.matches('[data-r=how], [data-r=file]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
+  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); runPost.pending = true; if (t.matches('[data-r=how]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
 });
 $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;
