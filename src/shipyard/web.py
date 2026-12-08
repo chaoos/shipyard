@@ -293,7 +293,7 @@ class Handler(BaseHandler):
 
   def post_study_process(self, arg, name):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),
-                                            bool(arg.get("all")), arg.get("rel") or None))
+                                            bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None))
 
   def get_study_captured(self, arg, name):
     self.send_json(self.hub.captured_files(name))

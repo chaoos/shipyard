@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, ANY_PH, csv_cells, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
@@ -1805,10 +1805,11 @@ fi
       summary.unlink()
     return write_if_changed(s.results, results_csv(s, out))
 
-  def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None) -> dict:
+  def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None, heads=None) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
     back files (the first 200), or on a sample (text: as the file): {runs: [{id, target, slug, rep, state, values,
-    metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes}. every:
+    metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes,
+    columns: {each file of heads (those CSV values read): {rel, run, cols: [[name, first value]]}}}. every:
     all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
     too long)."""
     s = self.study(name)
@@ -1881,10 +1882,22 @@ fi
             for i, m in enumerate(ms):
               shown["spans"].append({"name": e["name"], "s": m.start(), "e": m.end(), "used": i in used,
                                      "g": list(m.span(g)) if g else None})
+      columns = {}
+      for h in (heads or [])[:20] if pick else []:  # (the columns a CSV value can read: of the file it reads, in the run shown)
+        local, values = Path(pick["local"]), json.loads(pick["point"] or "{}")
+        found = run_files(local, file_pattern(s.output_paths.get(str(h), str(h)), values))
+        if found:
+          try:
+            with open(found[0], errors="replace") as fh:
+              cols = csv_columns(fh.read(65536))
+          except OSError:
+            continue
+          columns[str(h)] = {"rel": str(found[0].relative_to(local)), "run": pick["id"], "cols": cols[:500]}
       summary = None
       if combine and out and not every:
         summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}) for x in out if x["in"]], combine))))
-      return {"runs": out, "total": total, "file": shown, "summary": summary, "axes": s.axis_names(), "warmup": s.warmup}
+      return {"runs": out, "total": total, "file": shown, "summary": summary, "axes": s.axis_names(), "warmup": s.warmup,
+              "columns": columns}
     try:
       return run_limited(work, 6)
     finally:

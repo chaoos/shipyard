@@ -1749,6 +1749,25 @@ def regex_group(e: dict, rx: re.Pattern):
   return g if g is not None else 1 if rx.groups else 0
 
 
+def csv_columns(text: str) -> list:
+  """A CSV text's columns, as a CSV value reads them: [(its name (with no header row: its number), the first row's
+  value)], for the page to offer them."""
+  lines = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")][:2]
+  if not lines:
+    return []
+  try:
+    dialect = csv.Sniffer().sniff(lines[0], delimiters=",;\t |")
+  except csv.Error:
+    dialect = csv.excel
+  rows = [[c.strip() for c in r] for r in csv.reader(lines, dialect)]
+  try:  # (no header row: every cell of the first is a number)
+    [float(c) for c in rows[0]]
+    return [(str(i), c) for i, c in enumerate(rows[0])]
+  except ValueError:
+    first = rows[1] if len(rows) > 1 else []
+    return [(h, first[i] if i < len(first) else "") for i, h in enumerate(rows[0]) if h]
+
+
 def csv_cells(e: dict, text: str) -> tuple:
   """Where a value's CSV column is in a text, as extract_from reads it: (its header cell (start, end) or None,
   [(start, end) of each value cell, row by row]), for the page to mark them."""

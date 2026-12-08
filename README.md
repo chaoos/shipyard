@@ -581,15 +581,17 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   points × targets with their state and metrics, their output, the results table and its settings;
   *Post-process* takes the values from the finished runs' copied-back files: text patterns (a
   regular expression, its first `( )` the value, or the one chosen: `group`, a number, a name or 0 for
-  the whole match), CSV columns, JSON keys (in stdout, stderr or an output
+  the whole match), CSV columns (by name or number; ▾ lists those of the file in the run shown, each with
+  its first value), JSON keys (in stdout, stderr or an output
   file; the last, first, the n-th (from 0: `match = 2`) or all if found several times), derived columns (`gflops = flops / elapsed
   / 1e9`: numbers, the values, `elapsed_s`, `node_hours`, `repeat`, + - * / // % **, `x[0]`, `abs`,
   `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`), each with an
   optional unit (`unit = "GB/s"`: in the tables, and in the plots' axis labels, `bw [GB/s]`), and the
   repeats of each point combined (mean with its standard deviation, median, min or max:
   `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs (or pasted output): a run's file
-  with each match marked (the `( )` and the match used in their own colours), a table of every run's
-  values (what is not found, and why), the summary. A pattern that takes too long is stopped (6 s).
+  with each match marked (the `( )` and the match used in their own colours; a CSV column faint, the
+  row(s) taken strong), a table of every run's values (what is not found, and why; a value with no name
+  yet as `<unnamed>`: *Save* asks for one), the summary. A pattern that takes too long is stopped (6 s).
   Which runs are in the results: those matching `only` (each a part of the run's name
   `MACHINE/POINT/rN`, e.g. `SOLVER=cg`, or a pattern with `*` `?`; none: all), less those unticked in
   the table (`leave_out`); the others stay in `runs/`. *Results* shows them, with *Download

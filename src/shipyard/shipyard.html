@@ -329,6 +329,8 @@ input.poff:not(.on) { color: var(--muted); }
 .combo-pop .co { padding: 3px 10px 3px 16px; font: 12.5px var(--mono, monospace); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .combo-pop .co.hi { background: var(--accent); color: var(--accent-fg); }
 .combo-pop .co b { font-weight: 700; text-decoration: underline; }
+.combo-pop .cg.path { text-transform: none; letter-spacing: 0; font-family: var(--mono, monospace); }
+.combo-pop .co .chint { color: var(--muted); margin-left: 8px; } .combo-pop .co.hi .chint { color: inherit; opacity: .75; }
 .combo-pop .cmore, .combo-pop .cnone { padding: 4px 10px; font-size: 12px; color: var(--muted); }
 .mem.low { color: var(--err); font-weight: 600; }
 .prog .pbar { height: 9px; }
@@ -1700,9 +1702,10 @@ function listHtml(p, kind) {
 const comboOpts = {};
 let combo = null;  // {id, hi}: the open list
 // o: attrs (more attributes of the field, e.g. data-s="build_target"), cls (its class), full (as wide as its place),
-// width (of the field), title, pick (value, field) => …: what a pick does instead of filling the field (e.g. add a value).
+// width (of the field), title, pick (value, field) => …: what a pick does instead of filling the field (e.g. add a value),
+// none: what the list says when it has nothing to offer, paths: its group headings are file names (kept as written).
 function comboHtml(id, val, opts, ph, multi = false, o = {}) {
-  comboOpts[id] = {opts, multi, pick: o.pick};
+  comboOpts[id] = {opts, multi, pick: o.pick, none: o.none, paths: o.paths};
   return `<span class="combo${o.full ? ' full' : ''}"><input type="text" id="${id}" ${o.attrs || ''} class="${o.cls || 'mono'}" value="${esc(val)}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false"${o.title ? ` title="${esc(o.title)}"` : ''}${o.width ? ` style="width:${o.width}"` : ''}>`
     + (n => `<button class="combo-btn" data-combo-btn="${id}" tabindex="-1" title="${n} suggestions" ${n ? '' : 'disabled'}>▾</button>`)(typeof opts === 'function' ? 1 : opts.length)
     + `<div class="combo-pop" data-combo-pop="${id}" hidden></div></span>`;
@@ -1729,12 +1732,14 @@ function comboRender() {
   combo.hi = Math.min(combo.hi, hits.length - 1);
   const mark = x => { const i = q ? x.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(x) : esc(x.slice(0, i)) + '<b>' + esc(x.slice(i, i + q.length)) + '</b>' + esc(x.slice(i + q.length)); };
   let html = '', group = null;
-  hits.forEach(([x, g], i) => {
-    if (g !== group && !q) { group = g; html += `<div class="cg">${esc(g)}</div>`; }
-    html += `<div class="co${i === combo.hi ? ' hi' : ''}" data-combo-i="${i}" title="${esc(x)} (${esc(g)})">${mark(x)}</div>`;
+  hits.forEach(([x, g, hint], i) => {  // (hint: shown faint after it, e.g. a column's first value)
+    if (g !== group && !q) { group = g; html += `<div class="cg${comboOpts[combo.id].paths ? ' path' : ''}">${esc(g)}</div>`; }
+    html += `<div class="co${i === combo.hi ? ' hi' : ''}" data-combo-i="${i}" title="${esc(x)} (${esc(g)})">${mark(x)}${hint ? ` <span class="chint">${esc(hint)}</span>` : ''}</div>`;
   });
   if (all.length > hits.length) html += `<div class="cmore">${all.length - hits.length} more: type to narrow</div>`;
-  if (!hits.length) html += `<div class="cnone">no suggestion matches${q ? ` <code>${esc(q)}</code>` : ''}: Enter takes the text as it is</div>`;
+  const none = comboOpts[combo.id].none;
+  if (!hits.length && none && !comboList(combo.id).length) html += `<div class="cnone">${esc(none)}</div>`;
+  else if (!hits.length) html += `<div class="cnone">no suggestion matches${q ? ` <code>${esc(q)}</code>` : ''}: Enter takes the text as it is</div>`;
   pop.innerHTML = html; pop.hidden = false; inp.setAttribute('aria-expanded', 'true'); combo.pop = pop;
   const h = pop.querySelector('.co.hi');
   if (h) h.scrollIntoView({block: 'nearest'});
@@ -3973,7 +3978,8 @@ function postHtml() {
     return `<div class="srow extract" data-pprow="extract" data-files="${esc(e.files || 'all')}"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
       ${ppFileSelect(e.file, 'data-r="file"', "the file of the run it is in: stdout, stderr, an output file, or one of the files an output's path with wildcards captured in the finished runs")}
       <select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>
-      <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">
+      ${how === 'csv' ? comboHtml('pp-col-' + i, detail || '', () => ppColumns(i), PP_HOW[how][1], false, {attrs: 'data-r="detail"', full: true, title: PP_HOW[how][2] + ' (▾: the columns of the file, in the run shown below)', paths: true, none: 'no columns to list: the file is not in the run shown below (or not a CSV); type the column name or number'})
+        : `<input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">`}
       ${how === 'regex' ? `<select data-r="group" title="which part of the match is the value: one of the pattern's ( ) (the first, if you choose none), or the whole match">${ppGroupOpts(detail, e.group)}</select>` : '<span></span>'}
       <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([k, l]) => opt(k, e.type || 'float', l)).join('')}</select>
       ${comboHtml('pp-unit-' + i, e.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "its unit (e.g. s, GB/s, GFlop/s): shown in the tables and the plots' axis labels (bw [GB/s]); pick one or type any"})}
@@ -4021,6 +4027,13 @@ function ppHighlight(text, spans, focus) {  // (the matches marked: the part in 
     html += `<mark class="pm${used ? ' used' : ''}${g ? ' grp' : ''}${other ? ' other' : ''}" data-pn="${esc(inM.map(s => s.name).join(' '))}" title="${esc([...new Set(inM.map(s => s.name + (s.used ? ' (used)' : '')))].join(', '))}">${seg}</mark>`;
   }
   return html;
+}
+// the columns a CSV value can pick: of the file it reads, in the run the live view shows (or the pasted text)
+function ppColumns(i) {
+  const e = ((readPost() || runPost.form).extract || [])[i], c = e && runPost.out && (runPost.out.columns || {})[e.file || 'stdout'];
+  if (!c) return [];
+  const from = `${c.rel}${c.run ? `, run ${c.run}` : ' (pasted)'}`;
+  return c.cols.map(([n, v]) => [n, from, v ? `e.g. ${v}` : '']);
 }
 function ppLiveHtml() {
   const o = runPost && runPost.out;
@@ -4079,9 +4092,10 @@ async function loadPostPreview() {
   const seq = ++runPost.seq, sampleMode = runPost.sample !== '' || runPost.run === 'sample';
   runPost.busy = true;
   const nm = ppNames(runPost.form);
+  const heads = [...new Set(runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
   const post = {extract: runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: runPost.form.derive.filter(x => x.name && x.expr), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null}); }
+  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== runPost.seq) return;  // (a newer one is under way)
   runPost.busy = false; runPost.pending = false;
