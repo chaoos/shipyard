@@ -3120,8 +3120,8 @@ const envBlock = (n, l, adopt, id = ++envSeq) => `<div class="${subCls('envs', n
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
     ${fld('build vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: BUILD_VARS_HINT + " With the machine's (these win); a code can override them, and choose its settings by them (By property)"})}
-    ${fld('env', 'env', l.env || '', {area: true, ph: 'module load PrgEnv-gnu', hint: 'shell lines that enter this environment (before those of the codes)'})}
     ${fld('wrapper', 'wrapper', l.wrapper || '', {mono: true, ph: "empty: the machine's", hint: "instead of the machine's wrapper"})}
+    ${fld('env', 'env', l.env || '', {area: true, ph: 'module load PrgEnv-gnu', hint: 'shell lines that enter this environment (before those of the codes)'})}
     ${fld('jobs', 'jobs', l.jobs || '', {mono: true, ph: "empty: the machine's"})}
     ${fld('flags', 'flags', l.flags || '', {area: true, lang: 'text', ph: 'cxx = -Wno-error=unused-parameter', hint: "after those of the machine; " + FLAGS_HINT})}</div></div>`;
 // The same environment in Run environments: how runs start in it ([machines.M.envs.E.run]); its name is the build
