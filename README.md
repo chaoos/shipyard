@@ -70,7 +70,7 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   some targets) and configure, and with *List*.
 - **Layers**, from general to specific: machine, environment, code, `[codes.C.by.VAR.VALUE]` (for the
   machines or environments whose var VAR has that value, e.g. the Kokkos backend by
-  `vars = { gpu = "nvidia" }`; `default` for the rest), `[codes.C.on.M]` or `[codes.C.on."M%E"]`,
+  `vars = { gpu = "nvidia" }`; `unset` for those that do not set the var at all, `default` for the rest), `[codes.C.on.M]` or `[codes.C.on."M%E"]`,
   `[codes.C.variants.V]` (another build of the same code, e.g. debug). `env` lines add up (including
   those of the codes it needs), `vars` are merged, `configure`, `build`, `wrapper` and `needs` are
   replaced.

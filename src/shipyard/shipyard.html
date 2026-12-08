@@ -3118,19 +3118,20 @@ function varsOf(text) {
   }
   return out;
 }
-function byMatches(v, val) {  // the machines (environments) a by table is for
+function byMatches(v, val) {  // the machines (environments) a by table is for (unset: those without the var)
   const ms = Object.keys(cfgData.machines).flatMap(targetsOf);
+  if (val === 'unset') return ms.filter(m => machineVars(m)[v] === undefined);
   if (val === 'default') {
     const own = new Set([...document.querySelectorAll('#cfg-by .sub')].filter(b => b.querySelector('[data-key]').value.trim() === v)
       .map(b => b.querySelector('[data-key2]').value.trim()));
-    return ms.filter(m => !own.has(machineVars(m)[v]));
+    return ms.filter(m => machineVars(m)[v] === undefined ? !own.has('unset') : !own.has(machineVars(m)[v]));
   }
   return ms.filter(m => machineVars(m)[v] === val);
 }
 function byMatchText(v, val) {
   if (!v || !val) return '';
   const ms = byMatches(v, val);
-  return ms.length ? `for ${ms.map(esc).join(', ')}` : `<span class="cellerr">no machine has ${esc(v)} = ${esc(val)}</span>`;
+  return ms.length ? `for ${ms.map(esc).join(', ')}` : `<span class="cellerr">${val === 'unset' ? `every machine sets ${esc(v)}` : val === 'default' ? 'no other machine' : `no machine has ${esc(v)} = ${esc(val)}`}</span>`;
 }
 function machineVarMap() {  // {var: Set of its values} of all machines (and their environments)
   const vars = {}, ms = Object.keys((cfgData || {}).machines || {}).flatMap(targetsOf);
@@ -3139,8 +3140,8 @@ function machineVarMap() {  // {var: Set of its values} of all machines (and the
 }
 const byBlock = (v, val, l) => (vars => `<div class="${subCls('by', val ? `${v}=${val}` : '')}" data-layer="by"><div class="row">${subHead(l)}<b>by</b>
   ${comboHtml('cfg-byvar-' + (++comboSeq), v, Object.keys(vars).map(k => [k, 'vars of the machines']), 'gpu', false, {attrs: 'data-key', width: '140px', title: 'a var of the machines'})}
-  <b>=</b>${comboHtml('cfg-byval-' + (++comboSeq), val, [...Object.entries(vars).flatMap(([k, s]) => [...s].map(x => [x, k])), ['default', 'the others']], 'nvidia', false,
-    {attrs: 'data-key2', width: '160px', title: 'its value (default: for the machines without a table of their own)'})}
+  <b>=</b>${comboHtml('cfg-byval-' + (++comboSeq), val, [...Object.entries(vars).flatMap(([k, s]) => [...s].map(x => [x, k])), ['unset', 'the machines that do not set it'], ['default', 'the others']], 'nvidia', false,
+    {attrs: 'data-key2', width: '160px', title: 'its value; unset: for the machines (environments) that do not set the var at all; default: for the machines without a table of their own'})}
   <span class="meta bymatch">${byMatchText(v, val)}</span>
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${layerFields(l, true)}</div></div>`)(machineVarMap());
@@ -3187,7 +3188,7 @@ const CFG_STEPS = isNew => ({
     ['where', 'Where', 'Where it is built', 'The machines (and their environments) it is built on.'],
     ['env', 'Environment', 'Its environment', 'Shell lines that set up the environment, a command prefix, vars, the codes it is built against, and the variables the environment must set: for every build of it (the steps By property, On a machine and Variants add to them).'],
     ['build', 'Build', 'Build and test', 'How it is built, installed and tested: a build system the commands are generated from (CMake, make, autotools, meson), or the commands as you write them (custom). <b>Commands</b> (above) shows each command as it comes out.'],
-    ['by', 'By property', 'By machine property', 'Settings for the machines whose var has a value, e.g. <code>gpu = nvidia</code> (set the vars on the machines; <code>default</code>: the other machines). They add to those of the code, or change them. Optional.',
+    ['by', 'By property', 'By machine property', 'Settings for the machines whose var has a value, e.g. <code>gpu = nvidia</code> (set the vars on the machines; <code>unset</code>: the machines that do not set the var at all; <code>default</code>: the other machines). They add to those of the code, or change them. Optional.',
       '<button class="small" data-cfg-add="by">+ Add</button>'],
     ['on', 'On a machine', 'On a machine', 'Settings for one machine only (a machine, or M%E: one of its environments), after those by property. They add to those of the code, or change them. Optional.',
       () => `<select id="cfg-add-on">${onChoices().map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button>`],

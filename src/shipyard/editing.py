@@ -11,7 +11,7 @@ from pathlib import Path
 from .clones import clone_refs
 from .hub import EOF, NotFound, git
 from .common import ACTIVE, HUB_DIR, MARK, log
-from .config import BY_DEFAULT, Config, PLACEHOLDER, as_lines, elements_of, expand_patterns, text_of
+from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, as_lines, elements_of, expand_patterns, text_of
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
 from .buildsys import RESERVED, SPEC, make_dirs, scan_cmake, scan_project, visible_presets
@@ -492,7 +492,7 @@ true""", timeout=60).decode("utf-8", "replace")
     return {"project": project_build_types(cfg.codes[code]["path"], rev), "standard": STANDARD_BUILD_TYPES,
             "set": r["build_type"], "detected": r["build_type_detected"],
             "scope": self.build_type_layer(cfg, code, machine, variant), "unused": r["build_type_unused"],
-            "by": [{"scope": f"by:{var}:{key}", "label": f"{var} = {key}" + ("" if key != BY_DEFAULT else " (default)")}
+            "by": [{"scope": f"by:{var}:{key}", "label": f"{var} not set" if key == BY_UNSET else f"{var} = {key}" + ("" if key != BY_DEFAULT else " (default)")}
                    for var, _, key, _ in cfg.by_layers(code, machine)],
             "variants": variant != "default"}
 

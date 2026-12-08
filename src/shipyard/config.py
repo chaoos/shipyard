@@ -65,6 +65,7 @@ def run_table(r: dict | None, where: str = "run") -> dict:
     r["srun"] = r.pop("launch")
   return r
 BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR has no table of its own
+BY_UNSET = "unset"  # [codes.C.by.VAR.unset]: for the machines (environments) that do not set VAR at all
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
   **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "branch", "configure", "build", "install", "test", "test_wrapper",
@@ -353,16 +354,18 @@ class Config:
 
   def by_layers(self, code, machine) -> list[tuple]:
     """[(var, the machine's value, table key, layer)] of codes.C.by: for each var it chooses by, the
-    table of the machine's value of that var (or the default table)."""
+    table of the machine's value of that var (or the default table); a machine without the var: the unset table
+    (or the default table)."""
     c, out = self.codes[code], []
     mvars = self.targets[machine].get("vars", {})
     for var, tables in c.get("by", {}).items():
       if var not in mvars:
-        if BY_DEFAULT in tables:
-          out.append((var, None, BY_DEFAULT, tables[BY_DEFAULT]))
+        key = next((k for k in (BY_UNSET, BY_DEFAULT) if k in tables), None)
+        if key:
+          out.append((var, None, key, tables[key]))
           continue
         raise ValueError(f"codes.{code}.by.{var}: machine {machine} has no var {var} (add it to machines.{machine}.vars, "
-                         f"or a [codes.{code}.by.{var}.{BY_DEFAULT}] table)")
+                         f"or a [codes.{code}.by.{var}.{BY_UNSET}] or [codes.{code}.by.{var}.{BY_DEFAULT}] table)")
       val = text_of(mvars[var])
       if val in tables:
         out.append((var, val, val, tables[val]))
@@ -399,13 +402,13 @@ class Config:
     for var, val, key, _ in self.by_layers(code, machine):
       src = (f"environment {e} has vars.{var} = {text_of(evars[var])}" if var in evars
              else f"machine {m} has vars.{var} = {text_of(mvars[var])}" if var in mvars else f"machine {m} has no var {var}")
-      out.append({"name": f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
+      out.append({"name": f"by {var} unset" if key == BY_UNSET else f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
                   "why": src + (f" (no table of its own: {BY_DEFAULT})" if key == BY_DEFAULT and val is not None else ""), "empty": False,
                   "ref": ["by", var, key]})
     for var, tables in c.get("by", {}).items():
       for key in tables:
         if key != chosen.get(var):
-          inactive.append({"name": f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
+          inactive.append({"name": f"by {var} unset" if key == BY_UNSET else f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
                            "why": f"not this one: {var} is {text_of(t.get('vars', {}).get(var, '(not set)'))} on {machine}",
                            "ref": ["by", var, key]})
     on = c.get("on", {})
@@ -433,7 +436,7 @@ class Config:
   def layer_names(self, code, machine, variant) -> list[str]:
     """What the layers of a build are, as the page shows them."""
     c = self.codes[code]
-    names = ["code"] + [f"by {var}={val if val is not None else '(none)'}" + (" (default)" if key == BY_DEFAULT else "")
+    names = ["code"] + [f"by {var} unset" if key == BY_UNSET else f"by {var}={val if val is not None else '(none)'}" + (" (default)" if key == BY_DEFAULT else "")
                         for var, val, key, _ in self.by_layers(code, machine)]
     for m in dict.fromkeys((base_of(machine), machine)):
       if m in c.get("on", {}):

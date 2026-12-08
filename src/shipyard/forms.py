@@ -5,7 +5,7 @@ import json
 import re
 import tomllib
 
-from .config import BY_DEFAULT, as_lines
+from .config import BY_DEFAULT, BY_UNSET, as_lines
 from .names import VARIANT_RE, VARIANT_RULE
 
 
@@ -500,7 +500,7 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       raise ValueError(f"{where}: by {var!r}: the name of a machine var (letters, digits, _)")
     for val, l in t.items():
       if not str(val).strip():
-        raise ValueError(f"{where}: by {var}: a value (or {BY_DEFAULT}) for each table")
+        raise ValueError(f"{where}: by {var}: a value (or {BY_UNSET}: not set, or {BY_DEFAULT}: the others) for each table")
       by.setdefault(var, {})[str(val).strip()] = layer(l, f"{where}.by.{var}.{val}")  # (an empty one counts: it matches)
   if by:
     out["by"] = by

@@ -325,7 +325,7 @@ def var_sources(cfg, code, machine, variant, raw_src: dict) -> dict:
   m, e = t["_machine"], t["_env"]
   evars = ((cfg.machines[m].get("envs") or {}).get(e) or {}).get("vars", {}) if e else {}
   base = split_instance(variant)[0]
-  names = ["", *[f"by {var}={key}" for var, _, key, _ in cfg.by_layers(code, machine)], f"on {base_of(machine)}", f"on {machine}",
+  names = ["", *[f"by {var} unset" if key == "unset" else f"by {var}={key}" for var, _, key, _ in cfg.by_layers(code, machine)], f"on {base_of(machine)}", f"on {machine}",
            f"variant {base}"]  # (as cfg.layers(): code, by …, on M, on M%E, variant)
   out = {}
   for k, i in raw_src.items():
