@@ -51,6 +51,10 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `flags` (after the machine's), `description`. Every machine needs at least one; without one nothing is built there. A code is
   built in each environment as the target `M%E` (Spack's spelling: `quda@daint%gnu:debug`;
   `quda@daint` is all of daint's). `needs` stay within the environment.
+- **A broken environment** stops a build before anything is configured: a line of env.sh (the env lines of
+  the machine, environment and code) that fails, e.g. a command not found (a missing `\` in a
+  `module load` over several lines) or a module that does not load, is shown with its line number and what
+  it printed. Lines of a script it sources are left to that script.
 - **`[codes.C]`:** `path` (the local clone), `configure`, `build`, `install`, `test`, `test_wrapper`,
   `test_on_build`, `env`, `vars`, `needs` (`["quda"]` or `{quda = "debug"}`), `build_type`,
   `requires_env` (variables the environment must set, e.g. `["MPI_HOME", "GCC"]`; checked after

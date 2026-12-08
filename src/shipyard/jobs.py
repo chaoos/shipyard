@@ -470,10 +470,11 @@ echo "[shipyard] source: {v['src']}"
       cmd.append(f"""mkdir -p {build_dir} {prefix}
 {f'cp {scripts} {build_dir}/' + chr(10) + copies if checkout else ''}
 set +e
-bash -l "$d/fingerprint.sh" "$d/env.sh" > "$d/fingerprint" 2> /dev/null < /dev/null
+rm -f "$d/env_errors" "$d/env_errors.stderr"
+bash -l "$d/fingerprint.sh" "$d/env.sh" "$d/env_errors" > "$d/fingerprint" 2> /dev/null < /dev/null
 echo "[shipyard] modules: $(grep -m1 '^modules' "$d/fingerprint" | cut -c9- | grep . || echo '(no module command)')"
 echo "[shipyard] build directory: {v['build']}"
-{self.requires_step(r)}# Colored output although it goes to a file (the page shows the colors; env.sh may switch it off again):
+{self.env_step()}{self.requires_step(r)}# Colored output although it goes to a file (the page shows the colors; env.sh may switch it off again):
 # ninja, make and cmake (CLICOLOR_FORCE), compiler diagnostics in cmake projects (CMAKE_COLOR_DIAGNOSTICS,
 # cmake 3.24+, set when configuring), and other tools (FORCE_COLOR).
 export CLICOLOR_FORCE=1 CMAKE_COLOR_DIAGNOSTICS=ON FORCE_COLOR=1
@@ -538,6 +539,20 @@ if [ -e {src}/.git ]; then
   if [ -f {src}/.gitmodules ]; then git -C {src} submodule foreach -q --recursive git clean -q -ffdx; fi
 fi
 echo "[shipyard] clean: done{' (the install prefix too)' if prefix else ' (the install prefix stays)'}"
+"""
+
+  @staticmethod
+  def env_step() -> str:
+    """Shell of the job: stop before anything is configured or built if a line of env.sh failed (a command not
+    found, a module that does not load …), with the line and what it printed."""
+    return """if [ -s "$d/env_errors" ]; then
+  echo env > "$d/phase"
+  echo "[shipyard] the environment (env.sh) failed:"
+  head -n 5 "$d/env_errors" | sed 's/^/[shipyard]   /'
+  if [ -s "$d/env_errors.stderr" ]; then echo "[shipyard] it printed:"; tail -n 20 "$d/env_errors.stderr"; fi
+  echo "[shipyard] fix the env lines of the machine, its environment or the code (Commands: env.sh)"
+  exit 3
+fi
 """
 
   @staticmethod
@@ -711,10 +726,11 @@ fi
     try:
       out = m.sh(f'cat {d}/phase {d}/configured 2>/dev/null; echo "test_exit=$(cat {d}/test_exit 2>/dev/null)"; '
                  f'echo "config_state=$(cat {d}/config_state 2>/dev/null || echo "?")"; '
-                 f'echo "{MARK}"; cat {d}/missing 2>/dev/null; echo "{MARK}"; '
+                 f'echo "{MARK}"; cat {d}/missing 2>/dev/null; echo "{MARK}"; head -n 1 {d}/env_errors 2>/dev/null; echo "{MARK}"; '
                  f'cat {d}/fingerprint 2>/dev/null; echo "{MARK}"; cat {d}/log 2>/dev/null; true', timeout=300)
-      head, missing, fp, text = out.split(MARK.encode() + b"\n", 3)
+      head, missing, env_err, fp, text = out.split(MARK.encode() + b"\n", 4)
       missing = missing.decode().split()
+      env_err = env_err.decode("utf-8", "replace").strip()
       (self.logs / f"{build_id}.log").write_bytes(text)  # (as it is: offsets stay those of the log on the machine)
       self.x("UPDATE builds SET sections=? WHERE id=?", (json.dumps(log_sections(text)), build_id))
       fp = fp.decode("utf-8", "replace")
@@ -726,12 +742,13 @@ fi
       test_exit = next((int(w[10:]) for w in words if w.startswith("test_exit=") and w[10:].lstrip("-").isdigit()), None)
     except Exception as e:
       log.warning(f"build {build_id}: could not fetch its log: {e}")
-      fp, phase, configured, missing, text, test_exit, config_state = "", None, None, [], b"", None, None
+      fp, phase, configured, missing, text, test_exit, config_state, env_err = "", None, None, [], b"", None, None, ""
     tests = parse_tests(text, test_exit) if test_exit is not None else None
     cancelled = b["error"] == "cancelling"
     state = "lost" if rc is None else "done" if rc == 0 else "cancelled" if cancelled else "failed"
     error = (f"No heartbeat for a while (killed? the machine rebooted?): see {b['jobdir']}" if rc is None
              else None if rc == 0 else "cancelled" if cancelled
+             else f"the environment (env.sh) failed on {b['machine']}: {env_err}" if phase == "env" and env_err
              else f"environment variables not set on {b['machine']}: {', '.join(missing)}" if phase == "env"
              else f"configure step failed: exit code {rc}" if phase == "configure"
              else "not configured: Configure first (or Update)" if phase == "unconfigured"

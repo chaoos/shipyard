@@ -25,9 +25,21 @@ true
 
 def fingerprint_sh(requires=()) -> str:
   """Prints the fingerprint of the environment that env.sh ($1) loads, and of each required variable
-  whether it is set (required NAME=value, or missing NAME)."""
+  whether it is set (required NAME=value, or missing NAME). With $2: each of env.sh's own lines that fails (not
+  those of the scripts it sources) into $2 (line N: its text (exit code)), what env.sh prints on stderr into $2.stderr."""
   req = "".join(f'if [ -n "${{{v}}}" ]; then echo "required {v}=${{{v}}}"; else echo "missing {v}"; fi\n' for v in requires)
-  return f'source "$1" > /dev/null 2>&1 || echo "env: loading failed (exit code $?)"\n{FINGERPRINT}{req}'
+  return (ENV_CHECK + 'source "$1" > /dev/null 2> "${2:-/dev/null}${2:+.stderr}"\n'
+          'shipyard_rc=$?\ntrap - ERR\n'
+          '[ "$shipyard_rc" = 0 ] || echo "env: loading failed (exit code $shipyard_rc)"\n'
+          f'{FINGERPRINT}{req}')
+
+
+# (fingerprint.sh, before it sources env.sh: a line of env.sh itself that fails, not one of a script it sources, into
+# $2: the line it begins on and the whole command (bash numbers a command over several lines by its last))
+ENV_CHECK = r"""shipyard_env=$1 shipyard_errs=$2
+shipyard_line() { awk -v n="$1" '{ if (p ~ /\\$/) c = c " " $0; else { c = $0; s = NR } p = $0 } NR == n { print s ": " c; exit }' "$shipyard_env" | sed 's/\\ / /g; s/[[:space:]][[:space:]]*/ /g; s/ $//'; }
+trap 'shipyard_rc=$?; if [ -n "$shipyard_errs" ] && [ "${BASH_SOURCE[0]}" = "$shipyard_env" ]; then echo "line $(shipyard_line $LINENO) (exit code $shipyard_rc$([ "$shipyard_rc" = 127 ] && echo ": command not found"))" >> "$shipyard_errs"; fi' ERR
+"""
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;:?]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[()][A-Za-z0-9]")
