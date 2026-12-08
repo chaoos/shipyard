@@ -391,7 +391,12 @@ examples:
      name (`{nodes}`, and `{nodes_grid}`: the grid, `2x2x1`, or the count alone). The parts of a
      value like `2x3x4` (a grid, a size `64x64x32`, a value of your own) are `{NAME[0]}`,
      `{NAME[1]}`, … counted from 0, wherever placeholders are filled in (`--px {nodes_grid[0]}`);
-     the placeholders panel lists them under the value.
+     the placeholders panel lists them under the value. A placeholder can also be arithmetic of
+     values and their parts, worked out for each run: `{nodes_grid[0] * node_ranks[0]}`,
+     `{size[3] / nodes_grid[3]}`, `{max(nodes, 2)}` (`+ - * / // % **`, `( )`, min, max, round …).
+     E.g. the grid of the MPI ranks when each machine puts a different number of ranks on a node:
+     a run var `node_ranks = "1x1x2x2"` in each run environment (how one node's ranks split), and
+     `--rx {nodes_grid[0] * node_ranks[0]}` … in the job script.
    - Other values: a description (optional: what it is, shown with it), a name and its values
      (`SOLVER`: `cg, gmres`); every combination is a point. Values *paired* in a group (*paired A*,
      *paired B* …) go through their values together (1st with 1st …), and the groups are crossed
@@ -529,7 +534,7 @@ previewed run (click one to insert it; each tab says which it defines and which 
 of yours has the name), `{launcher}`, the run's `{study}`, `{target}`, `{repeat}`, `{point}`,
 `{run_dir}`, the build's `{prefix}`, `{src}`, …, the machine's `{machine}`, `{root}`, flags, the build vars and the
 run vars (each with where it is set). `{NAME[0]}` is the first part of
-a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
+a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 
 - **Submitting** (`shipyard study submit`, *Submit* on the page) requests the builds each
   point needs (with the codes they need), and, once a build is done, freezes it into a snapshot

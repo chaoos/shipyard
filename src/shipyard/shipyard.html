@@ -2175,7 +2175,7 @@ const HL_KW = {
   sh: new Set('if then else elif fi for while until do done case esac in function return exit export source local set unset shift break continue select time readonly declare trap eval exec'.split(' ')),
   py: new Set('def class return if elif else for while in not and or is None True False import from as with try except finally raise pass break continue lambda yield global nonlocal assert del async await'.split(' ')),
   toml: new Set(['true', 'false'])};
-const HL_PH = /\{\{?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?\}\}?/y;
+const HL_PH = /\{\{?(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?|(?=[\w \t\[\]().,+\-*/%]*[A-Za-z_])[\w \t\[\]().,+\-*/%]*[-+*/%][\w \t\[\]().,+\-*/%]*)\}\}?/y;  // ({name}, {name[0]}, {a[0] * b[0]})
 const HL_RULES = {  // [class, sticky regex, where: 'line' (at a line's start), 'word' (not after a word character)]
   sh: [['hb', /[ \t]*#SBATCH[^\n]*/y, 'line'], ['hc', /#[^\n]*/y, 'space'], ['hs', /'[^']*'?/y], ['dq', /"(?:\\[\s\S]|[^"\\])*"?/y],
        ['hv', /\$\{[^}\n]*\}?|\$[A-Za-z_]\w*|\$[0-9@#?*$!-]/y], ['hp', HL_PH], ['w', /[A-Za-z_][\w-]*/y, 'word'], ['hn', /\d+(?:\.\d+)?\b/y, 'word']],
@@ -5579,7 +5579,7 @@ function phEach(name) {
 function placeholdersHtml(f = runForm) {
   const p = runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script and the files. Click one to write it where the cursor is; the number is the tab that defines it.
-    <ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
+    <ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{nodes_grid[0] * node_ranks[0]}</code>, <code>{size[3] / nodes_grid[3]}</code>, <code>{max(nodes, 2)}</code>: arithmetic of values and their parts (<code>+ - * / // % **</code>, <code>( )</code>, min, max, round …), worked out for each run; e.g. the grid of the ranks, with a run var <code>node_ranks</code> of each run environment (how one node's ranks split: <code>1x1x2x2</code>)</li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
     ${has ? `Values: of ${esc(p.pick.slug)} on ${esc(p.pick.target)}.` : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
   return head + PH_GROUPS.map(([g, title]) => {
     const items = cat.filter(x => x.group === g);

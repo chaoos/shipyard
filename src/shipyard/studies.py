@@ -69,6 +69,12 @@ NAME_RE = re.compile(r"[\w][\w.-]*")
 # {name}, {code.name}, {name[0]} (a part of 4x4x2), and {{name}}: {name} as it is; never ${VAR} (the shell's)
 STUDY_PH = re.compile(r"(?<!\$)\{\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?)\}\}"
                       r"|(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[(\d+)\])?\}")
+# {nodes_grid[0] * node_ranks[0]}: arithmetic of values (their parts, numbers; + - * / // % **, ( ), min() …) in
+# one placeholder; {{…}} writes it as it is. Only names, numbers, those signs inside (not ${…}, {a,b}, {1..3}, awk's)
+EXPR_IN = r"[\w \t\[\]().,+\-*/%]*[-+*/%][\w \t\[\]().,+\-*/%]*"
+# a placeholder of either kind: groups 1, 2 an expression ({{…}}, {…}), then STUDY_PH's 3, 4, 5
+ANY_PH = re.compile(rf"(?<!\$)\{{\{{({EXPR_IN})\}}\}}|(?<![$\{{])\{{({EXPR_IN})\}}(?!\}})|" + STUDY_PH.pattern)
+EXPR_NAME = re.compile(r"\b([A-Za-z_]\w*)(?:\[(\d+)\])?(?!\s*\(|\w)")
 SCALING_KINDS = ("strong", "weak")
 RUN_SCRIPT = "job.sh"  # (the job script of a run, in its directory)
 RESERVED_FILES = {RUN_SCRIPT, "stdout", "stderr", "shipyard-run.txt", "shipyard.exit", "shipyard.started", "shipyard.cancel"}
@@ -289,7 +295,7 @@ class Study:
       raise ValueError(f"{self.path}: tasks = the number of tasks of a run (MPI ranks), e.g. \"{{gpus}}\" or \"{{nodes}} * 4\"")
     self.tasks = str(d.get("tasks", "")).strip()
     if self.tasks:
-      parse_expr(STUDY_PH.sub("1", self.tasks), "tasks")  # (checked: placeholders and arithmetic)
+      parse_expr(ANY_PH.sub("1", self.tasks), "tasks")  # (checked: placeholders and arithmetic)
     self.code = d.get("code")
     if self.code not in cfg.codes:
       raise ValueError(f"{self.name}: code = {self.code!r} is not a code of the configuration (codes: {', '.join(cfg.codes)})")
@@ -798,12 +804,17 @@ class Study:
 
   @staticmethod
   def fill(text, values: dict, where: str, lenient=False) -> str:
-    """The placeholders in text: {name}, {name[i]} (the i-th part of 4x4x2, from 0), {{name}} for {name} itself.
-    lenient: unknown ones stay."""
+    """The placeholders in text: {name}, {name[i]} (the i-th part of 4x4x2, from 0), {a[0] * b[0]} (arithmetic of
+    them), {{name}} for {name} itself. lenient: unknown ones stay."""
     def one(m):
-      if m[1] is not None:
+      if m[1] is not None:  # ({{a * b}}: as it is)
         return "{" + m[1] + "}"
-      name, idx = m[2], m[3]
+      if m[2] is not None:
+        v = expr_value(m[2], values, where, lenient)
+        return m[0] if v is None else v
+      if m[3] is not None:
+        return "{" + m[3] + "}"
+      name, idx = m[4], m[5]
       if name not in values:
         if lenient:
           return m[0]
@@ -818,7 +829,7 @@ class Study:
           return m[0]
         raise ValueError(f"{where}: {{{name}[{idx}]}}: {value_text(v)} has {len(ps)} part(s), counted from 0")
       return ps[int(idx)]
-    return STUDY_PH.sub(one, str(text))
+    return ANY_PH.sub(one, str(text))
 
   def script_of(self, values: dict, lenient=False, late: dict | None = None) -> dict:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
@@ -860,7 +871,7 @@ class Study:
     """The number of tasks of a run (tasks = "{gpus} * 2"); None if it cannot be worked out yet (lenient)."""
     text = self.fill(self.tasks, values, "*tasks per run*", lenient)
     try:
-      if STUDY_PH.search(text):
+      if ANY_PH.search(text):
         raise ValueError(f"{text}: a value not known")
       v = eval_expr(parse_expr(text, "tasks"), {})
       if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v) or v < 1:
@@ -981,13 +992,20 @@ def ph_tokens(text: str, values: dict) -> list[dict]:
   """A text in parts, for showing where each placeholder's value comes from: [{"t": text} | {"ph": name, "raw":
   "{name[0]}", "value": its value}] ({{name}}: text)."""
   out, at = [], 0
-  for m in STUDY_PH.finditer(str(text)):
+  for m in ANY_PH.finditer(str(text)):
     if m.start() > at:
       out.append({"t": text[at:m.start()]})
-    if m[1] is not None:
-      out.append({"t": "{" + m[1] + "}"})
+    if m[1] is not None or m[3] is not None:
+      out.append({"t": "{" + (m[1] if m[1] is not None else m[3]) + "}"})
+    elif m[2] is not None:
+      try:
+        v = expr_value(m[2], values, "", True)
+      except ValueError:
+        v = None
+      names = [n for n, _ in EXPR_NAME.findall(m[2]) if n in values]
+      out.append({"ph": names[0], "names": list(dict.fromkeys(names)), "raw": m[0], "value": v} if v is not None and names else {"t": m[0]})
     else:
-      name, idx = m[2], m[3]
+      name, idx = m[4], m[5]
       v = values.get(name)
       if v is None:
         out.append({"t": m[0]})
@@ -998,6 +1016,40 @@ def ph_tokens(text: str, values: dict) -> list[dict]:
   if at < len(text):
     out.append({"t": text[at:]})
   return out
+
+
+def expr_value(expr: str, values: dict, where: str, lenient=False) -> str | None:
+  """{a[0] * b[0]}: its value, as a text (a whole number without .0). None: not one (no value of the run in it: e.g.
+  {x-y} of a text), or (lenient) one that cannot be worked out yet."""
+  names = EXPR_NAME.findall(expr)
+  if not any(n in values for n, _ in names) and not any(i for _, i in names):
+    return None
+
+  def num(m):
+    name, idx = m[1], m[2]
+    if name in DERIVE_FUNCS and not idx:
+      return m[0]
+    if name not in values:
+      raise ValueError(f"unknown placeholder {{{name}}}")
+    v = values[name]
+    if idx is not None:
+      ps = parts_of(v)
+      if int(idx) >= len(ps):
+        raise ValueError(f"{name}[{idx}]: {value_text(v)} has {len(ps)} part(s), counted from 0")
+      v = ps[int(idx)]
+    try:
+      return f"({number(v, name)})"
+    except ValueError:
+      raise ValueError(f"{name}{f'[{idx}]' if idx else ''} = {value_text(v)!r}: not a number") from None
+  try:
+    v = eval_expr(parse_expr(EXPR_NAME.sub(num, expr), "expression"), {})
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+      raise ValueError("not a number")
+  except (ValueError, TypeError, OverflowError) as e:
+    if lenient:
+      return None
+    raise ValueError(f"{where}: {{{expr.strip()}}}: {e}") from None
+  return str(int(v)) if float(v).is_integer() else repr(v)
 
 
 def job_script(study: Study, a: dict) -> str:

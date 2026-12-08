@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, ANY_PH, EXPR_NAME, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
@@ -877,7 +877,8 @@ rm -rf "$d"
     merged, on = merge_run(layers), on_settings(s.on, target)
     launcher = s.launcher or merged["launcher"] or "slurm"
     srun = on["srun"] if on["srun"] is not None else merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
-    uses = lambda text: re.search(r"(?<!\$)\{ntasks\}", text or "")  # noqa: E731
+    uses = lambda text: any(m[4] == "ntasks" or (m[2] and "ntasks" in (n for n, _ in EXPR_NAME.findall(m[2])))  # noqa: E731
+                            for m in ANY_PH.finditer(text or ""))  # ({ntasks}, {ntasks / 4})
     script = s.script_text if isinstance(getattr(s, "script_text", None), str) else ""
     if uses(srun) and re.search(r"(?<!\$)\{(launcher|srun)\}", script):
       return f"the launch command on {target} ({srun})"
@@ -1074,9 +1075,9 @@ rm -rf "$d"
     used = set()
     for e in [*(x for o in opts for x in o["tokens"]), *(x for e in env_lines for x in e["tokens"])]:
       if "ph" in e:
-        used.add(e["ph"])
+        used.update(e.get("names") or [e["ph"]])  # (an expression: each value in it)
     script = ph_tokens(s.script_text, values)
-    used |= {e["ph"] for e in script if "ph" in e}
+    used |= {n for e in script if "ph" in e for n in e.get("names") or [e["ph"]]}
     ph = {}
     for k, v in values.items():
       if k in run_vals:
