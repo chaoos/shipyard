@@ -545,10 +545,10 @@ echo "[shipyard] clean: done{' (the install prefix too)' if prefix else ' (the i
   def env_step() -> str:
     """Shell of the job: stop before anything is configured or built if a line of env.sh failed (a command not
     found, a module that does not load …), with the line and what it printed."""
-    return """if [ -s "$d/env_errors" ]; then
+    return r"""if [ -s "$d/env_errors" ]; then
   echo env > "$d/phase"
   echo "[shipyard] the environment (env.sh) failed:"
-  head -n 5 "$d/env_errors" | sed 's/^/[shipyard]   /'
+  head -n 5 "$d/env_errors" | sed 's/^line \([0-9]*\): /env.sh:\1: error: /'  # (as an error: Warnings & errors lists it)
   if [ -s "$d/env_errors.stderr" ]; then echo "[shipyard] it printed:"; tail -n 20 "$d/env_errors.stderr"; fi
   echo "[shipyard] fix the env lines of the machine, its environment or the code (Commands: env.sh)"
   exit 3
@@ -566,6 +566,7 @@ if [ -n "$missing" ] || [ ! -s "$d/fingerprint" ]; then
   echo env > "$d/phase"
   echo "${{missing:-{' '.join(r['requires_env'])}}}" > "$d/missing"
   echo "[shipyard] environment variables not set: ${{missing:-(could not check: {' '.join(r['requires_env'])})}}"
+  echo "error: environment variables not set (requires_env): ${{missing:-{' '.join(r['requires_env'])} (could not check)}}"
   echo "[shipyard] {r['values']['code']} requires them (requires_env): set them in the env of the machine or of the code"
   exit 3
 fi

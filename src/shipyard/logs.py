@@ -251,6 +251,7 @@ DIAG_RES = [
   re.compile(r"^(?P<file>\S[^(]*?)\((?P<line>\d+)\):\s+(?P<kind>warning|error)(?:\s*#(?P<code>[\w-]+))?:?\s*(?P<msg>.*)$", re.I),
   re.compile(r"^(?:(?P<file>[^\s:]+):\s+)?(?P<kind>warning|error):\s+(?P<msg>.*)$"),
 ]
+PREP_FATAL_RE = re.compile(r"^(?P<kind>fatal):\s+(?P<msg>.*)$")  # (git, in the preparation: checkout, worktree, submodules)
 CMAKE_WARNING_RE = re.compile(r"^CMake (?:Deprecation |Dev )?Warning\b")
 FLAG_RE = re.compile(r"\[(-W[\w=+-]+|#[\w-]+-D)\]\s*$")
 # on the machine, while a build runs: how many warning and error lines its log has so far
@@ -275,20 +276,21 @@ def scan_diagnostics(data: bytes) -> dict:
     if CMAKE_WARNING_RE.match(line):
       cmake += 1
       continue
-    for rx in DIAG_RES:
+    for rx in DIAG_RES + ([PREP_FATAL_RE] if phase == "prep" else []):
       m = rx.match(line)
       if m:
-        kind = "error" if "error" in m["kind"].lower() else "warning"
+        kind = "error" if "error" in m["kind"].lower() or m["kind"] == "fatal" else "warning"
         msg = m["msg"].strip()
         flag = FLAG_RE.search(msg)
         code = m.groupdict().get("code")
-        key = (kind, m["file"] or "", m.groupdict().get("line") or "", msg, phase)
+        file = m.groupdict().get("file") or ""
+        key = (kind, file, m.groupdict().get("line") or "", msg, phase)
         if kind == "warning":
           total += 1
         if key in items:
           items[key]["n"] += 1
         elif len(items) < MAX_DIAGNOSTICS:
-          items[key] = {"kind": kind, "file": m["file"] or "", "line": int(m.groupdict().get("line") or 0) or None,
+          items[key] = {"kind": kind, "file": file, "line": int(m.groupdict().get("line") or 0) or None,
                         "col": int(m.groupdict().get("col") or 0) or None, "msg": msg[:500],
                         "flag": flag[1] if flag else (f"#{code}" if code else None), "n": 1, "phase": phase}
         break
