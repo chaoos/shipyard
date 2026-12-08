@@ -529,8 +529,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .vrow select.zipsel.on { color: var(--accent); border-color: var(--accent); font-weight: 600; }
 .vrow .vhint { grid-column: 2 / -1; margin: -2px 0 6px; font-size: 12.5px; color: var(--muted); }
 @media (max-width: 700px) { .vtab { grid-template-columns: minmax(0, 1fr); } .vrow .vhint { grid-column: 1; } .vrow.vhead { display: none; } }
-.ppfilecell { display: flex; flex-direction: column; gap: 4px; min-width: 0; } .ppfilecell select { width: 100%; }
-.srow.extract { display: grid; grid-template-columns: 120px 150px 120px minmax(0, 1fr) 120px 110px 96px 150px auto; gap: 8px; align-items: center; }
+.srow.extract { display: grid; grid-template-columns: 120px 220px 120px minmax(0, 1fr) 120px 110px 96px 150px auto; gap: 8px; align-items: center; }
 .runs td.nf { color: var(--err); text-align: center; }
 .srow.use .row { gap: 8px; }
 .srow.use select { width: auto; }
@@ -3891,6 +3890,7 @@ async function loadPost() {
     const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', files: e.files || 'all'})),
                   derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || []};
     Object.assign(runPost, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
+    try { runPost.captured = (await api(`/api/study/${encodeURIComponent(name)}/captured`)).files || {}; } catch (e) { runPost.captured = {}; }
     runPlot = {name, plots: JSON.parse(JSON.stringify(f.plots || [])), orig: JSON.stringify(f.plots || []), out: null, seq: 0, pick: null, cache: []};
   } catch (e) { runPost.error = e.message; }
   runPost.busy = false;
@@ -3944,20 +3944,17 @@ $('#run-view').addEventListener('click', ev => {
   if (!ev.target.closest('[data-omremote]')) return;
   runOutM.remote = !runOutM.remote; runOutM.out = null; loadOutMatches();
 });
-// an output file whose path matches several files (a wildcard, or a value of the run not known here): which one a value reads
-const ppIsSet = name => { const o = ((runPost && runPost.outputs) || []).find(x => ((x.name || '').trim() || x.path.trim()) === name); return !!o && /[*?[]|\{/.test(o.path); };
-const PP_FILES = [['all', 'all files', 'every file it matches, in order of their names: their values one after another (which one: “if several”)'],
-  ['first', 'first (by name)', 'the first of the files it matches, in order of their names'], ['last', 'last (by name)', 'the last of the files it matches, in order of their names'],
-  ['newest', 'newest', 'the file it matches that was written last']];
-function ppFilesSelect(e) {
-  if (!ppIsSet(e.file)) return '';
-  const cur = e.files || 'all';
-  return `<select data-r="files" title="the path matches several files: which the value is read from\n${esc(PP_FILES.map(([, l, h]) => `${l}: ${h}`).join('\n'))}">${PP_FILES.map(([k, l]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-}
+// the files a value can be read from: stdout, stderr, each output file (its path: a pattern reads all it matches) and
+// each file its path captured in the finished runs (NAME: its path in the run's directory)
 function ppFileSelect(cur, attr, title) {
-  const opts = ['stdout', 'stderr', ...(runPost.outputs || []).map(o => (o.name || '').trim() || o.path.trim())];
-  cur = cur || 'stdout'; if (!opts.includes(cur)) opts.push(cur);
-  return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+  const opts = [['stdout', 'stdout'], ['stderr', 'stderr']], cap = runPost.captured || {};
+  for (const o of runPost.outputs || []) {
+    const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim(), files = (cap[n] || []).map(x => x.name);
+    if (!(files.length === 1 && files[0] === p)) opts.push([n, n === p ? n : `${n}: ${p}`]);
+    for (const f of files) if (!opts.some(([v]) => v === f)) opts.push([f, `${n}: ${f}`]);
+  }
+  cur = cur || 'stdout'; if (!opts.some(([v]) => v === cur)) opts.push([cur, cur]);
+  return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 }
 function postHtml() {
   if (runSel && !runNew && (!runPost || runPost.name !== runSel)) setTimeout(loadPost, 0);  // (another study: its own)
@@ -3967,8 +3964,8 @@ function postHtml() {
   const opt = (v, cur, l) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
   const exRow = (e, i) => {
     const how = PP_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
-    return `<div class="srow extract" data-pprow="extract"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
-      <span class="ppfilecell">${ppFileSelect(e.file, 'data-r="file"', 'the file of the run it is in')}${ppFilesSelect(e)}</span>
+    return `<div class="srow extract" data-pprow="extract" data-files="${esc(e.files || 'all')}"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
+      ${ppFileSelect(e.file, 'data-r="file"', "the file of the run it is in: stdout, stderr, an output file (its path: a pattern reads every file it matches, in order of their names) or one of the files it captured")}
       <select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>
       <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">
       ${how === 'regex' ? `<select data-r="group" title="which part of the match is the value: one of the pattern's ( ) (the first, if you choose none), or the whole match">${ppGroupOpts(detail, e.group)}</select>` : '<span></span>'}
@@ -4056,7 +4053,7 @@ function readPost() {
   if (!ed || !runPost || !runPost.form) return runPost && runPost.form;
   const rows = k => [...ed.querySelectorAll(`[data-pprow="${k}"]`)], val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? e.value : ''; };
   const extract = rows('extract').map(r => { const how = val(r, 'how') || 'regex', d = val(r, 'detail');
-    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(), files: val(r, 'files') || 'all',
+    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(), files: r.dataset.files || 'all',
       group: how === 'regex' && val(r, 'group') !== (rxGroups(d).length ? '1' : '0') ? val(r, 'group') : ''}; });
   const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim()}));
   const c = ed.querySelector('[data-ppcombine]');
@@ -4148,7 +4145,7 @@ $('#run-view').addEventListener('change', ev => {
     names.forEach(n => t.checked ? left.delete(n) : left.add(n));
     f.leave_out = [...left]; updatePostLive(); return schedulePostPreview(100);
   }
-  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); runPost.pending = true; if (t.matches('[data-r=how], [data-r=file]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
+  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); runPost.pending = true; if (t.matches('[data-r=how]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
 });
 $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;

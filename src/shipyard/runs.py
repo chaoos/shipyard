@@ -1914,6 +1914,29 @@ fi
                                  key=lambda x: x["name"])[:500]
     return out
 
+  def captured_files(self, name) -> dict:
+    """The files each output file's path captured in the study's finished runs (copied back): {files: {output: [{name,
+    runs: in how many}]}, runs: how many runs were looked at}. For Post-process: a value is read from one of them."""
+    s = self.study(name)
+    rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY id DESC LIMIT 1000",
+                  (name, *FINAL))
+    seen = {o["name"]: {} for o in s.outputs}
+    n = 0
+    for r in rows:
+      local = self.local_run_dir(s, r)
+      if not local.is_dir():
+        continue
+      n += 1
+      values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
+      have = [f.relative_to(local).as_posix() for f in local.rglob("*") if f.is_file()]
+      for o in s.outputs:
+        pat = file_pattern(o["path"], values)
+        rx = glob_re(pat)
+        for f in have:
+          if path_matches(rx, f, pat):
+            seen[o["name"]][f] = seen[o["name"]].get(f, 0) + 1
+    return {"runs": n, "files": {k: [{"name": f, "runs": c} for f, c in sorted(v.items())][:300] for k, v in seen.items()}}
+
   def save_post(self, name, post) -> dict:
     """The study's post-processing (values taken, derived columns, repeats combined) saved; the results anew."""
     form = self.study_form(name)["form"]

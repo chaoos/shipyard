@@ -295,6 +295,9 @@ class Handler(BaseHandler):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),
                                             bool(arg.get("all")), arg.get("rel") or None))
 
+  def get_study_captured(self, arg, name):
+    self.send_json(self.hub.captured_files(name))
+
   def post_study_outputs(self, arg, name):
     self.send_json(self.hub.output_matches(name, arg.get("outputs") or [], bool(arg.get("remote"))))
 
@@ -366,6 +369,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/build", Handler.post_study_build_runs),
   ("POST", r"/api/study/([\w.-]+)/process", Handler.post_study_process),
   ("POST", r"/api/study/([\w.-]+)/outputs", Handler.post_study_outputs),
+  ("GET", r"/api/study/([\w.-]+)/captured", Handler.get_study_captured),
   ("POST", r"/api/study/([\w.-]+)/post", Handler.post_study_post_save),
   ("POST", r"/api/study/([\w.-]+)/plots", Handler.post_study_plots),
   ("GET", r"/api/study/([\w.-]+)/download/(results\.csv|summary\.csv)", Handler.get_study_download),
