@@ -3958,7 +3958,7 @@ function ppFileSelect(cur, attr, title) {
   for (const o of runPost.outputs || []) {
     const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim(), files = (cap[n] || []).map(x => x.name);
     const many = /[*?[]/.test(p.replace(/\{[^{}]*\}/g, '')) || files.some(f => f !== p && !/\{/.test(p));  // (wildcards, or a directory)
-    if (!many) { opts.push([n, n === p ? n : `${n}: ${p}`]); continue; }
+    if (!many) { if (!opts.some(([v]) => v === n)) opts.push([n, n === p ? n : `${n}: ${p}`]); continue; }  // (a file another output's path captured already: listed once)
     for (const f of files) if (!opts.some(([v]) => v === f)) opts.push([f, `${n}: ${f}`]);
     if (!files.length) opts.push(['', `${n}: ${p} (no file captured yet: once a run has finished)`, true]);
     legacy[n] = `${n}: ${p} (every file it matches)`;
