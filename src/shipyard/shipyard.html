@@ -106,6 +106,10 @@ th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: le
 tr:last-child td { border-bottom: none; }
 th { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 th .host { font-weight: 400; }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--fg); }
+th.sort-asc::after, th.sort-desc::after { content: ' ▲'; font-size: 9px; color: var(--accent); }
+th.sort-desc::after { content: ' ▼'; }
 /* the matrix: the code column fixed, the machines' columns equal (and at least 190px: else it scrolls) */
 #matrix { table-layout: fixed; }
 #matrix th:first-child, td.code { width: 260px; }
@@ -1190,9 +1194,9 @@ function cellHtml(c, dim) {
   const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
   if (mv.compact) {
     const tip = `${c.code}@${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${ago(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.join(', ') : ''}${c.error ? ' · ' + c.error : ''}`;
-    return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
+    return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}" title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
   }
-  return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}" ${data}${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
+  return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}"${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
     <div class="row">${badge(c.state)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
       <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
     ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
@@ -1215,8 +1219,8 @@ function groupCellHtml(cs, expand) {
   const tip = cs.map(c => `${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} (${c.code}): ${c.state}`).join('\n');
   const specs = esc(JSON.stringify(stale.map(c => ({code: c.code, machine: c.machine, variant: c.variant}))));
   const nw = cs.some(isNew) ? ' new' : '';
-  if (mv.compact) return `<td class="cell sqc sum${nw}" data-expand="${esc(expand)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : ''}</div></td>`;
-  return `<td class="cell sum${nw}" data-expand="${esc(expand)}" title="${esc(tip + '\n(click: expand)')}">
+  if (mv.compact) return `<td class="cell sqc sum${nw}" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : ''}</div></td>`;
+  return `<td class="cell sum${nw}" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip + '\n(click: expand)')}">
     <div class="row"><span class="dots">${cs.map(c => `<span class="${cls(c.state)}">●</span>`).join('')}</span>
       <span class="badge ${cls(worst.state)}">${n === cs.length && cs.length > 1 ? 'all ' : n + ' '}${esc(worst.state)}</span>
       ${stale.length ? `<span style="margin-left:auto"><button class="small" data-build-many="${specs}" title="Update the stale ones">Update ${stale.length}</button></span>` : ''}</div>
@@ -1294,7 +1298,7 @@ function renderMatrix() {
       body = `<a class="name focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${ico('machine')}${esc(g.key)}</a>
         <div class="meta">${esc(g.m.host || 'this machine')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     }
-    return `<td class="code grp" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
+    return `<td class="code grp" data-sort="${esc(g.key)}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
   };
   // what a variant or environment shows: the clone (commit, remote) or the environment's facts
   function leafInfo(g, l) {
@@ -1305,7 +1309,7 @@ function renderMatrix() {
     }
     return `<div>${facts(l.key, l.m)}</div>`;
   }
-  const lCell = (g, l) => `<td class="code leaf">${g.kind === 'code'
+  const lCell = (g, l) => `<td class="code leaf" data-sort="${esc(g.kind === 'code' ? l.variant : l.env)}">${g.kind === 'code'
     ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
     : `<a class="variant focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">${ico('env')}%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
   for (const g of rows) {
@@ -1661,7 +1665,7 @@ function diagView(b, part) {
   return `<div class="diag"><div class="meta">${nw} distinct warnings${nn ? `, ${nn} new since the last successful job that ran this part` : ''}, ${ne} errors${cm}</div>
     <div class="flags">${diagFlag ? '<a data-dflag="">all</a>' : ''}${ne ? chip('error', 'errors', ne) : ''}${nn ? chip('new', 'new', nn) : ''}
       ${Object.entries(flags).sort((a, c) => c[1] - a[1]).map(([f, n]) => chip(f, f, n)).join('')}</div>
-    <table>${items.slice(0, 500).map(x => `<tr class="${x.kind}"><td>${x.kind === 'error' ? '<span class="wn err">error</span>' : x.new ? '<span class="wn">new</span>' : ''}</td>
+    <table><tr><th></th><th>where · message</th></tr>${items.slice(0, 500).map(x => `<tr class="${x.kind}"><td>${x.kind === 'error' ? '<span class="wn err">error</span>' : x.new ? '<span class="wn">new</span>' : ''}</td>
       <td><div class="loc">${esc(x.file)}${x.line ? ':' + x.line : ''}${x.col ? ':' + x.col : ''}${x.n > 1 ? ` · ×${x.n}` : ''}</div><div class="msg">${esc(x.msg)}</div></td></tr>`).join('')}</table>
     ${items.length > 500 ? `<p class="meta">… and ${items.length - 500} more (shipyard warnings ${b.id} -p ${part})</p>` : ''}</div>`;
 }
@@ -2305,6 +2309,110 @@ new MutationObserver(muts => {
     if (n.matches('textarea[data-lang], pre[data-lang]') || n.querySelector('textarea[data-lang], pre[data-lang]')) codeEnhance(n.parentNode || n);
   }
 }).observe(document.body, {childList: true, subtree: true});
+// Every table with a header row sorts: a click on a column's header sorts its rows by it, again the other way, a
+// third time back as they came. Kept (per table, by its headers; in this browser) while the page renders it anew.
+// Rows a cell spans (rowspan) move together; empty cells last; numbers, sizes (kB, MB) and times (3m 4s, 2h ago)
+// by their value, text by its numbers too (r2 before r10). A cell's data-sort, if any, is its value; rows in a tfoot
+// stay last; data-nosort on a table: not sorted.
+let tableSorts = {};  // key (the table's headers) → {col: the header, dir: 1 | -1}
+try { tableSorts = JSON.parse(localStorage.getItem('shipyard.sorts') || '{}'); } catch { }
+const sortColl = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
+const SORT_UNIT = {b: 1, kb: 1024, kib: 1024, mb: 1024 ** 2, mib: 1024 ** 2, gb: 1024 ** 3, gib: 1024 ** 3, tb: 1024 ** 4, tib: 1024 ** 4};
+function sortVal(td) {
+  if (!td) return null;
+  const ds = td.dataset.sort;
+  if (ds !== undefined) return ds === '' ? null : isNaN(+ds) ? ds : +ds;
+  const t = td.textContent.replace(/\s+/g, ' ').trim();
+  if (!t || t === '—' || t === '-') { const cb = td.querySelector('input[type=checkbox]'); return cb ? (cb.checked ? 0 : 1) : null; }
+  let m = /^([-+]?(?:\d[\d,']*(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)\s*(%|[kmgt]i?b|b)?$/i.exec(t);
+  if (m) return parseFloat(m[1].replace(/[,']/g, '')) * (m[2] && m[2] !== '%' ? SORT_UNIT[m[2].toLowerCase()] : 1);
+  m = /^(?:(\d+)d ?)?(?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+(?:\.\d+)?)s)?(?: ago)?$/.exec(t);
+  if (m && (m[1] || m[2] || m[3] || m[4])) return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);
+  return t;
+}
+function sortCmp(a, b, dir) {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;  // (empty last, either way)
+  const na = typeof a === 'number', nb = typeof b === 'number';
+  if (na !== nb) return (na ? -1 : 1) * dir;
+  return (na ? a - b : sortColl.compare(a, b)) * dir;
+}
+function tableHead(table) {  // the leading rows of header cells only (a key/value table, th then td, has none)
+  const rows = [...table.rows];
+  let n = 0;
+  while (n < rows.length && rows[n].cells.length && [...rows[n].cells].every(c => c.tagName === 'TH')) n++;
+  if (!n || rows.length - n < 2) return null;
+  const grid = [], leaves = [];  // (the column each header starts at; a leaf: none under it)
+  for (let r = 0; r < n; r++) {
+    let c = 0;
+    for (const th of rows[r].cells) {
+      while ((grid[r] || [])[c]) c++;
+      const rs = th.rowSpan || 1, cs = th.colSpan || 1;
+      for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) (grid[r + i] = grid[r + i] || [])[c + j] = th;
+      if (r + rs >= n) leaves.push({th, col: c, name: th.textContent.replace(/\s+/g, ' ').trim() || `#${c}`});
+      c += cs;
+    }
+  }
+  leaves.sort((a, b) => a.col - b.col);
+  return {n, leaves, key: (table.id ? table.id + ':' : '') + leaves.map(l => l.name).join('|')};
+}
+function bodyGroups(table, n) {  // (a row and those its cells span)
+  const groups = [];
+  let left = 0;
+  for (const tr of [...table.rows].slice(n)) {
+    if (tr.parentNode.tagName === 'TFOOT') continue;  // (a total: stays last)
+    const span = Math.max(1, ...[...tr.cells].map(c => c.rowSpan || 1)) - 1;
+    if (left > 0) { groups[groups.length - 1].push(tr); left = Math.max(left - 1, span); }
+    else { groups.push([tr]); left = span; }
+  }
+  return groups;
+}
+function cellAt(tr, col) {
+  let c = 0;
+  for (const td of tr.cells) { if (col < c + (td.colSpan || 1)) return td; c += td.colSpan || 1; }
+  return null;
+}
+function sortTable(table, h) {
+  const st = tableSorts[h.key], leaf = st && h.leaves.find(l => l.name === st.col);
+  for (const l of h.leaves) { l.th.classList.toggle('sort-asc', l === leaf && st.dir > 0); l.th.classList.toggle('sort-desc', l === leaf && st.dir < 0); }
+  const head = table.rows[0], want = leaf ? `${leaf.col}:${st.dir}` : '';
+  if ((head.dataset.sorted || '') === want) return;
+  head.dataset.sorted = want;
+  const groups = bodyGroups(table, h.n);
+  groups.forEach((g, i) => { if (g[0].dataset.sortoi === undefined) g[0].dataset.sortoi = i; });  // (as it came)
+  const vals = new Map(groups.map(g => [g, leaf ? sortVal(cellAt(g[0], leaf.col)) : null]));
+  const order = [...groups].sort((a, b) => (leaf ? sortCmp(vals.get(a), vals.get(b), st.dir) : 0) || a[0].dataset.sortoi - b[0].dataset.sortoi);
+  if (order.every((g, i) => g === groups[i])) return;
+  for (const g of order) for (const tr of g) tr.parentNode.appendChild(tr);
+}
+function sortTables(root = document) {
+  for (const table of root.querySelectorAll('table:not([data-nosort])')) {
+    const head = table.rows[0];
+    if (!head || head.dataset.sortkey === '') continue;  // (looked at: not sortable)
+    const h = tableHead(table);
+    if (!h) { head.dataset.sortkey = ''; continue; }
+    if (head.dataset.sortkey === undefined) {
+      head.dataset.sortkey = h.key;
+      for (const l of h.leaves) { l.th.classList.add('sortable'); if (!l.th.title) l.th.title = 'sort by it (again: the other way, a third time: as it came)'; }
+    }
+    if (tableSorts[h.key] || head.dataset.sorted) sortTable(table, h);
+  }
+}
+let sortQueued = false;
+new MutationObserver(() => { if (!sortQueued) { sortQueued = true; queueMicrotask(() => { sortQueued = false; sortTables(); }); } })
+  .observe(document.body, {childList: true, subtree: true});
+document.addEventListener('click', ev => {
+  const th = ev.target.closest && ev.target.closest('th.sortable');
+  if (!th) return;
+  for (let e = ev.target; e && e !== th; e = e.parentElement)  // (its links, boxes and toggles: theirs)
+    if (/^(A|BUTTON|INPUT|SELECT|TEXTAREA|LABEL|SUMMARY)$/.test(e.tagName) || Object.keys(e.dataset).length) return;
+  const table = th.closest('table'), h = tableHead(table), leaf = h && h.leaves.find(l => l.th === th);
+  if (!leaf) return;
+  const st = tableSorts[h.key];
+  if (st && st.col === leaf.name && st.dir < 0) delete tableSorts[h.key];
+  else tableSorts[h.key] = {col: leaf.name, dir: st && st.col === leaf.name ? -1 : 1};
+  try { localStorage.setItem('shipyard.sorts', JSON.stringify(tableSorts)); } catch { }
+  for (const t of document.querySelectorAll('table:not([data-nosort])')) { const h2 = t.rows[0] && t.rows[0].dataset.sortkey === h.key && tableHead(t); if (h2) sortTable(t, h2); }
+});
 for (const ev of ['input', 'change']) document.addEventListener(ev, e => {
   const ta = e.target;
   if (ta.classList && ta.classList.contains('ced-ta')) ta.previousElementSibling.innerHTML = hlLines(ta.value, ta.dataset.lang);
@@ -2476,7 +2584,7 @@ function xcacheHtml(x, o) {
     <details class="xcacheall" ${keepOpen('cache')}><summary class="meta">all ${c.entries.length} entries of the cache</summary>
       <div class="row" style="margin:6px 0"><input type="text" id="xc-filter" data-xcfilter placeholder="filter: name, value or help" value="${esc(xCacheFilter)}" style="flex:1">
         <label class="meta"><input type="checkbox" data-xcadv ${xCacheAll ? 'checked' : ''}>also advanced ones</label></div>
-      <table class="xtab">${ents.slice(0, 400).map(e => `<tr><td class="mono">${esc(e.name)}${e.advanced ? ' <span class="meta">adv.</span>' : ''}</td><td class="mono xwrap">${esc(e.value)}</td><td class="meta">${esc(e.type)}</td><td class="meta">${esc(e.help)}</td></tr>`).join('')}</table>
+      <table class="xtab"><tr><th>name</th><th>value</th><th>type</th><th>help</th></tr>${ents.slice(0, 400).map(e => `<tr><td class="mono">${esc(e.name)}${e.advanced ? ' <span class="meta">adv.</span>' : ''}</td><td class="mono xwrap">${esc(e.value)}</td><td class="meta">${esc(e.type)}</td><td class="meta">${esc(e.help)}</td></tr>`).join('')}</table>
       ${ents.length > 400 ? `<p class="meta">${ents.length - 400} more: filter</p>` : ''}</details>`;
 }
 document.addEventListener('input', ev => {
@@ -3643,11 +3751,11 @@ async function cfgAction(what) {
       if (!r.items.length) return cfgShowOut(`<p class="help">Nothing to clean up on ${esc(name)}: every directory there belongs to a code and variant built there.</p>`);
       const total = r.items.reduce((a, i) => a + i.kb, 0);
       cfgShowOut(`<p class="help">On ${esc(name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
-        <table class="orphans">${r.items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
+        <table class="orphans"><tr><th></th><th>code, variant</th><th class="num">size</th><th>last build</th></tr>${r.items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
           <td><b>${esc(i.code)}</b>${i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
             <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
           <td class="num">${fmtMem(i.kb)}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${ago(i.last.finished)}` : ''}</td></tr>`).join('')}
-          <tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td></td></tr></table>
+          <tfoot><tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td></td></tr></tfoot></table>
         <button class="primary" data-cfg="prune">Remove selected</button>`);
       cfgOrphans = r.items;
     } else if (what === 'prune') {
@@ -4717,7 +4825,7 @@ function plotCardHtml(p, i) {
   const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor${n === 'nruns' ? '' : ` (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})`}"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
   const pick = runPlot.pick && runPlot.pick.i === i && d.lines[runPlot.pick.li] && d.lines[runPlot.pick.li].pts[runPlot.pick.pi];
   const pickHtml = pick ? `<div class="plotpick"><div class="row"><b>${esc(d.lines[runPlot.pick.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(d.lines[runPlot.pick.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
-    <table class="runs">${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${esc(r.name)}" title="Leave this run out of the results (Post-process → Runs: unticked there; saved with Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
+    <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${esc(r.name)}" title="Leave this run out of the results (Post-process → Runs: unticked there; saved with Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
   return `<div class="plotcard" data-plot="${i}">
     <div class="row"><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
       <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span>
