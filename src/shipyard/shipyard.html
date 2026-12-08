@@ -3960,9 +3960,9 @@ $('#run-view').addEventListener('change', ev => {
 });
 // the files a value can be read from: stdout, stderr, each output file whose path names one file per run (out.json,
 // out_{N}.json) and each file a path with wildcards (bench_out/*.csv) or a directory captured in the finished runs
-// (NAME: its path in the run's directory); or, as a value's file, any path typed with wildcards (bench_out/*.csv) or
-// an output with them: the value is read from the first, the last, the n-th or all of the files it matches
-// (FILES_PICK, beside it)
+// (NAME: its path in the run's directory); or, as a value's file, any path typed with wildcards (bench_out/*.csv):
+// the value is read from the first, the last, the n-th or all of the files it matches (FILES_PICK, below it; also
+// for an output with wildcards named as the file, as saved before)
 const ppMany = o => { const p = (o.path || '').trim(), files = ((runPost.captured || {})[(o.name || '').trim() || p] || []).map(x => x.name);
   return /[*?[]/.test(p.replace(/\{[^{}]*\}/g, '')) || files.some(f => f !== p && !/\{/.test(p)); };  // (wildcards, or a directory)
 // a value's file is a pattern: an output with wildcards or a directory, or a path with wildcards (as saved before)
@@ -3972,8 +3972,8 @@ function ppFileOpts() {  // (the suggestions for a value's file: [value, group, 
   const opts = [['stdout', 'the run', 'what it prints'], ['stderr', 'the run', 'its errors']], cap = runPost.captured || {};
   for (const o of runPost.outputs || []) {
     const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim();
-    if (!opts.some(([v]) => v === n)) opts.push([n, 'output files (Settings → Output)', ppMany(o) ? `${p}: by pattern` : n === p ? '' : p]);
-    if (ppMany(o)) for (const x of cap[n] || []) if (!opts.some(([v]) => v === x.name)) opts.push([x.name, `the files ${n} captured`, '']);
+    if (!ppMany(o)) { if (!opts.some(([v]) => v === n)) opts.push([n, 'output files (Settings → Output)', n === p ? '' : p]); continue; }
+    for (const x of cap[n] || []) if (!opts.some(([v]) => v === x.name)) opts.push([x.name, `the files ${n} captured`, '']);
   }
   return opts;
 }
@@ -3988,7 +3988,6 @@ function ppFileSelect(cur, attr, title) {
   for (const o of runPost.outputs || []) {
     const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim(), files = (cap[n] || []).map(x => x.name);
     if (!ppMany(o)) { if (!opts.some(([v]) => v === n)) opts.push([n, n === p ? n : `${n}: ${p}`]); continue; }  // (a file another output's path captured already: listed once)
-    if (!opts.some(([v]) => v === n)) opts.push([n, `${n}: ${p} (by pattern)`]);
     for (const f of files) if (!opts.some(([v]) => v === f)) opts.push([f, `${n}: ${f}`]);
   }
   for (const e of (runPost.form || {}).extract || []) if (e.file && !opts.some(([v]) => v === e.file)) opts.push([e.file, e.file]);  // (a pattern typed)
