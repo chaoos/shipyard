@@ -453,6 +453,16 @@ examples:
    `--dependency=aftercorr`, so each point waits only for its own warm-up; one that fails cancels the
    runs waiting for it, *Rerun failed* runs both; the shell launcher just runs them first), and they
    are left out of `summary.csv` (still in `results.csv`).
+   Each repeat runs in a directory of its own (`…/POINT/rN`, emptied when it is submitted). What runs
+   pass on to each other (a tune cache) goes into `{shared_dir}`: by default the directory the repeats
+   of a point share on its machine, a new one for each build
+   (`<root>/studies/NAME/shared/TARGET/b<build>/POINT`), e.g.
+   `export KTUNE_CACHE_FILE={shared_dir}/ktune_cache.dat` in the job script, with `warmup = 1` (the
+   first repeat writes it, the others read it; without warm-up repeats the page warns). `[shared]`
+   `scope = "point" | "target" | "study"` (who shares it: the repeats of a point, the points of a
+   machine, the study's runs there) and `per_build = false` (one for every build). The job makes it
+   (`$SHIPYARD_SHARED_DIR`, also in `shipyard.env.sh`); shipyard never empties it and does not copy it
+   back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones.
 5. **Build:** the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log

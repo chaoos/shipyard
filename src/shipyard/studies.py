@@ -27,7 +27,7 @@ from .params import instance_name, value_text
 
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
-              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on"}  # (command, resources, run, inputs: studies written before the job script)
+              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on", "shared"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit"}
@@ -79,6 +79,7 @@ ANY_PH = re.compile(rf"(?<!\$)\{{\{{({EXPR_IN})\}}\}}|(?<![$\{{])\{{({EXPR_IN})\
 EXPR_NAME = re.compile(r"\b([A-Za-z_]\w*)(?:\[(\d+)\])?(?!\s*\(|\w)")
 SCALING_KINDS = ("strong", "weak")
 RUN_SCRIPT = "job.sh"  # (the job script of a run, in its directory)
+SHARED_SCOPES = ("point", "target", "study")  # ({shared_dir}: the repeats of a point on a machine; its points; the study's runs there)
 ENV_FILE = "shipyard.env.sh"  # (in a run's directory: its environment, to source by hand on the machine)
 RESERVED_FILES = {RUN_SCRIPT, "stdout", "stderr", "shipyard-run.txt", "shipyard.exit", "shipyard.started", "shipyard.cancel", ENV_FILE}
 # sbatch options of the job script that shipyard sets itself (an array per group of runs): left out
@@ -345,6 +346,12 @@ class Study:
     if not isinstance(self.warmup, int) or isinstance(self.warmup, bool) or not 0 <= self.warmup < self.repeats:
       raise ValueError(f"{self.name}: warmup = the first repeats of each point that only warm up (tuning): 0 to "
                        f"{self.repeats - 1} (fewer than repeats = {self.repeats})")
+    sh = d.get("shared", {})  # ([shared]: {shared_dir}, a directory runs share: who, and whether a new one per build)
+    if not isinstance(sh, dict) or set(sh) - {"scope", "per_build"} or sh.get("scope", "point") not in SHARED_SCOPES \
+        or not isinstance(sh.get("per_build", True), bool):
+      raise ValueError(f"{self.name}: [shared] scope = {' | '.join(repr(x) for x in SHARED_SCOPES)} (who shares "
+                       "{shared_dir}; default point), per_build = true | false (a new one for each build; default true)")
+    self.shared = {"scope": sh.get("scope", "point"), "per_build": sh.get("per_build", True)}
     if "scheduler" in d and "launcher" in d:
       raise ValueError(f"{self.name}: scheduler and launcher (its old name): only scheduler")
     if "scheduler" in d and d["scheduler"] not in SCHEDULERS:
@@ -1241,6 +1248,7 @@ def job_script(study: Study, a: dict) -> str:
 task=${{SLURM_ARRAY_TASK_ID:-${{SHIPYARD_TASK:-0}}}}
 source {q(jd)}/tasks/$task.sh
 mkdir -p "$RUN_DIR" && cd "$RUN_DIR" || exit 2
+[ -z "${{SHIPYARD_SHARED_DIR:-}}" ] || mkdir -p "$SHIPYARD_SHARED_DIR" || exit 2
 [ -e shipyard.cancel ] && {{ echo "cancelled $(date +%s)" > shipyard.exit; exit 0; }}
 rm -f shipyard.exit
 echo "$(date +%s) $(hostname)" > shipyard.started
@@ -1294,6 +1302,8 @@ def env_file(run_id, study: str, target: str, slug: str, rep, rr: dict, env_sh: 
   lines += ["", "# 1. the build's environment (of its snapshot, as the job had it)", f"source {q(env_sh)}",
             "# 2. the run environment: the machine's, its environment's, the codes', the study's (this point's)"]
   lines += list(rr.get("run_env") or []) or [":"]
+  if rr.get("shared_used"):
+    lines += ["# the directory the study's runs share ({shared_dir})", f"export SHIPYARD_SHARED_DIR={q(rr['shared_dir'])}"]
   lines += ["# 3. what the job ran (not run here): in its directory, its job script", f"SHIPYARD_RUN_DIR={q(rr['run_dir'])}",
             f"SHIPYARD_LAUNCH={q(rr['launch'])}", ""]
   return "\n".join(lines)
@@ -1303,7 +1313,8 @@ def task_file(run: dict) -> str:
   """tasks/INDEX.sh: what a run of an array has of its own: its directory, its run environment (the run tables
   and the study's, with its values), the launch."""
   env = "\n".join("  " + l for l in run["run_env"]) or "  :"
-  return (f"RUN_DIR={shlex.quote(run['run_dir'])}\n"
+  shared = f"export SHIPYARD_SHARED_DIR={shlex.quote(run['shared_dir'])}\n" if run.get("shared_used") else ""
+  return (f"RUN_DIR={shlex.quote(run['run_dir'])}\n{shared}"
           f"shipyard_run_env() {{\n{env}\n}}\n"
           f"SHIPYARD_LAUNCH={shlex.quote(run['launch'])}\n")
 
@@ -1993,6 +2004,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "variants": variants if isinstance(variants, list) else [variants], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
+    "shared": {"scope": str((data.get("shared") or {}).get("scope", "point")), "per_build": (data.get("shared") or {}).get("per_build", True) is not False},
     "build_target": " ".join(data["build_target"]) if isinstance(data.get("build_target"), list) else str(data.get("build_target", "")),
     "tasks": str(data.get("tasks", "")),
     "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")) or data.get("launcher", ""),
@@ -2123,6 +2135,16 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if not t("warmup").isdigit() or int(t("warmup")) >= reps:
       raise ValueError(f"warm-up repeats: a number below the repeats ({reps}): those run first, the others after them")
     data["warmup"] = int(t("warmup"))
+  sh = f.get("shared") if isinstance(f.get("shared"), dict) else {}
+  shared = {}
+  if str(sh.get("scope") or "point") != "point":
+    if sh["scope"] not in SHARED_SCOPES:
+      raise ValueError(f"shared directory: who shares it: {', '.join(SHARED_SCOPES)}")
+    shared["scope"] = sh["scope"]
+  if sh.get("per_build", True) is False:
+    shared["per_build"] = False
+  if shared:
+    data["shared"] = shared
   if t("tasks"):
     data["tasks"] = int(t("tasks")) if t("tasks").isdigit() else t("tasks")
   bt = [x for x in re.split(r"[,\s]+", t("build_target")) if x]
@@ -2390,7 +2412,7 @@ def study_sources(data: dict) -> set[str]:
 def study_toml(data: dict) -> str:
   from .forms import toml_key, toml_value
   lines = [f"{toml_key(k)} = {toml_value(data[k], multiline=True)}" for k in STUDY_ORDER if k in data]
-  for t in ("scaling", "axes", "zip", "computed", "about", "profile"):
+  for t in ("scaling", "axes", "zip", "computed", "about", "profile", "shared"):
     if data.get(t):
       plain = {k: v for k, v in data[t].items() if not (t == "zip" and isinstance(v, dict))}
       if plain:

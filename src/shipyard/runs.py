@@ -898,6 +898,20 @@ rm -rf "$d"
       s.tasks_of({"nodes": res["nodes"], **vals})
     return res
 
+  def shared_dir(self, s: Study, study_dir, target, inst, slug, build=None) -> str:
+    """{shared_dir}: the directory on the machine that runs of the study share ([shared]: by scope, the repeats of a
+    point, the points of a target, the study's runs there; per_build: a new one for each build). build: the run's
+    build (None: the last done build of its instance, for the page; none yet: bNEW)."""
+    sh = s.shared
+    if sh["per_build"] and build is None:
+      b = self.q("SELECT id FROM builds WHERE code=? AND machine=? AND variant=? AND state='done' ORDER BY id DESC LIMIT 1",
+                 (s.code, target, inst or ""))
+      build = b[0]["id"] if b else "NEW"
+    bpart = [f"b{build}"] if sh["per_build"] else []
+    parts = {"point": [run_dir_name(target), *bpart, slug], "target": [run_dir_name(target), *bpart],
+             "study": bpart}[sh["scope"]]
+    return "/".join([f"{study_dir}/shared", *parts])
+
   def resolve_run(self, s: Study, run: dict, root: str, snap: dict | None, explain=False) -> dict:
     """How a run runs: {run_dir, run_env, launch, sbatch (options of its array), requires_run_env, launcher,
     files {name: text} (with the job script), script, dropped, values, groups}. snap: the snapshot's paths (None: the
@@ -911,8 +925,9 @@ rm -rf "$d"
     values = {k: x for k, x in v.items() if k not in ("jobs",)}
     if snap:  # (what the job runs: the snapshot)
       values.update(snap)
+    shared_dir = self.shared_dir(s, study_dir, t, inst, p["slug"], run.get("build"))
     run_vals = {"study": s.name, "study_dir": study_dir, "target": t, "repeat": str(run["rep"]), "point": p["slug"],
-                "run_dir": run_dir, "instance": inst}
+                "run_dir": run_dir, "shared_dir": shared_dir, "instance": inst}
     values.update(run_vals)
     layers = run_layers(cfg, s.code, t, inst, r["order"])
     merged = merge_run(layers)
@@ -960,7 +975,9 @@ rm -rf "$d"
               "vars": {k: r["var_src"][k] for k in r["var_src"] if k not in rv},
               "runvars": {k: run_layer_name(merged["vars_src"][k]) for k in rv},
               "computed": [k for k in s.computed if k in values]}
-    out = {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
+    shared_used = any(shared_dir in x for x in [sc["text"], *files.values(), *run_env])  # (only then made, and exported)
+    out = {"run_dir": run_dir, "shared_dir": shared_dir, "shared_used": shared_used,
+           "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
            "parallel": merged["parallel"] or 1,
            "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
            "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
@@ -1072,7 +1089,9 @@ rm -rf "$d"
     res = sc["res"]
     run_desc = {"study": "the study's name", "study_dir": "the study's directory on the machine", "target": "the machine (and environment) of the run",
                 "repeat": "the repeat of the point (1, 2 …)", "point": "the point's name (its directory)",
-                "run_dir": "the run's own directory: it runs there, its files are there", "instance": "the build the study runs (its variant, commit, parameters)"}
+                "run_dir": "the run's own directory: it runs there, its files are there",
+                "shared_dir": "a directory runs share (a tune cache …): [shared] scope, by default the repeats of the point on this machine, a new one per build; made by the job, never emptied by shipyard, not copied back",
+                "instance": "the build the study runs (its variant, commit, parameters)"}
     scaling = (s.scaling or {}).get("over")
     used = set()
     for e in [*(x for o in opts for x in o["tokens"]), *(x for e in env_lines for x in e["tokens"])]:
@@ -1138,7 +1157,7 @@ rm -rf "$d"
           self.x("UPDATE runs SET error=? WHERE id=?", (why, r["id"]))
           rows[k] = {**r, "error": why}
     builds, memo, hours, checked = {}, {}, defaultdict(float), set()
-    out_runs = []
+    out_runs, shared_used = [], False
     for run in runs:
       t, p = run["target"], run["point"]
       row = rows.get((t, p["key"], run["rep"]))
@@ -1161,6 +1180,7 @@ rm -rf "$d"
         checked.add((t, run["variant"]))
         try:
           rr = self.resolve_run(s, run, self.root(self.machine(t), resolve=False) or self.machine(t).root_expr, None)
+          shared_used = shared_used or rr["shared_used"]
           text = "\n".join(rr["run_env"]) + "\n" + rr["env_sh"]
           for var in rr["requires_run_env"]:
             if not re.search(rf"(^|\s){re.escape(var)}=", text, re.M):
@@ -1184,6 +1204,13 @@ rm -rf "$d"
           pins[v if ref is None else f"{v}@{ref}"] = {"sha": sha, "pinned": pinned}
         except ValueError as e:
           pins[v if ref is None else f"{v}@{ref}"] = {"error": str(e)}
+    warnings = []  # (what may go wrong, but need not: shown, nothing refused)
+    if shared_used and s.shared["scope"] == "point" and s.repeats > 1 and not s.warmup:
+      warnings.append("{shared_dir}: the repeats of a point share it, and without warm-up repeats they may run at the same "
+                      "time (writing the same files at once): warmup = 1 runs the first repeat before the others")
+    if shared_used and s.shared["scope"] != "point":
+      warnings.append(f"{{shared_dir}}: [shared] scope = \"{s.shared['scope']}\": runs of different points share it and may "
+                      "run at the same time (writing the same files at once)")
     groups = {(r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
     return {"name": s.name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
@@ -1192,7 +1219,8 @@ rm -rf "$d"
             "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()],
             "axes": {**s.lead_axes(), **s.axes, **s.zip}, "zip": s.zip_groups, "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
-            "problems": list(dict.fromkeys(problems)), "definition": s.path.read_text(),
+            "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
+            "definition": s.path.read_text(),
             "metrics": [e["name"] for e in s.extract], "counts": self.counts(out_runs),
             "units": {e["name"]: e["unit"] for e in [*s.extract, *s.derive_cols] if e.get("unit")}}
 
@@ -1416,7 +1444,7 @@ rm -rf "$d"
       snap = {k: v for k, v in snap.items() if k != "_replace"}
       shapes, resolved = defaultdict(list), []
       for row in rows:
-        run = {"target": target, "instance": inst, "rep": row["rep"],
+        run = {"target": target, "instance": inst, "rep": row["rep"], "build": build_id,
                "point": {"slug": row["slug"], "values": json.loads(row["point"])}}
         run["res"] = {}
         rr = self.resolve_run(s, run, root, snap)
@@ -1527,7 +1555,8 @@ echo "shell$!" """)
     for i, (row, rr) in enumerate(items):
       self.x("UPDATE runs SET state='pending', array=?, task=?, job=?, run_dir=?, run_env=?, submitted=?, computed=? WHERE id=?",
              (aid, i, f"{job}_{i}" if launcher == "slurm" else job, rr["run_dir"],
-              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True}), time.time(),
+              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True,
+                         **({"shared_dir": rr["shared_dir"]} if rr["shared_used"] else {})}), time.time(),
               json.dumps({k: rr["values"][k] for k in rr["groups"]["computed"]}) if rr["groups"]["computed"] else None, row["id"]))
     self._run_poll_at = {**getattr(self, "_run_poll_at", {}), m.name: 0}  # (look soon)
     log.info(f"study {s.name}: array {aid} ({len(items)} runs on {target}) submitted: {job}" + (f" ({after})" if after else ""))
@@ -1942,6 +1971,45 @@ fi
                                  key=lambda x: x["name"])[:500]
     return out
 
+  def study_shared(self, name, delete=None) -> dict:
+    """The study's shared directories ({shared_dir}) on each of its machines, with their sizes: {machines: [{machine,
+    dir, dirs: [{path (in it), kb, depth}], error}]}. delete: {machine, paths}: those removed first (and then listed
+    anew); not while the study has runs under way on that machine."""
+    s = self.study(name)
+    q, machines = shlex.quote, list(dict.fromkeys(base_of(t) for ts in s.targets.values() for t in ts))
+    if delete:
+      mname, paths = str(delete.get("machine") or ""), [str(p) for p in delete.get("paths") or []]
+      if mname not in machines:
+        raise ValueError(f"{mname}: not a machine of the study")
+      bad = [p for p in paths if not p or p.startswith(("/", "-")) or ".." in Path(p).parts or p in (".", "./")]
+      if bad or not paths:
+        raise ValueError(f"not a shared directory of the study: {', '.join(bad) or '(none)'}")
+      busy = [r for r in self.q(f"SELECT target FROM runs WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))})",
+                                (name, *UNDER_WAY)) if base_of(r["target"]) == mname]
+      if busy:
+        raise ValueError(f"{name} has {len(busy)} run(s) under way on {mname}: they may use it (cancel them, or wait)")
+      m = self.machine(mname)
+      d = f"{self.root(m)}/studies/{s.name}/shared"
+      m.sh(f"cd {q(d)} && rm -rf -- {' '.join(q(p) for p in paths)}", timeout=600)
+      log.info(f"study {name}: shared directories removed on {mname}: {', '.join(paths)}")
+    out = []
+    for mname in machines:
+      e = {"machine": mname, "dirs": []}
+      try:
+        m = self.machine(mname)
+        e["dir"] = d = f"{self.root(m)}/studies/{s.name}/shared"
+        text = m.sh(f"cd {q(d)} 2>/dev/null || exit 0; du -k --max-depth=3 . 2>/dev/null | head -3000", timeout=120).decode("utf-8", "replace")
+        for ln in text.splitlines():
+          kb, _, p = ln.partition("\t")
+          p = p.removeprefix("./")
+          if kb.isdigit() and p and p != ".":
+            e["dirs"].append({"path": p, "kb": int(kb), "depth": p.count("/") + 1})
+        e["dirs"].sort(key=lambda x: x["path"])
+      except Exception as x:  # (a machine not reachable: said, the others listed)
+        e["error"] = str(x)
+      out.append(e)
+    return {"machines": out}
+
   def captured_files(self, name) -> dict:
     """The files each output file's path captured in the study's finished runs (copied back): {files: {output: [{name,
     runs: in how many}]}, runs: how many runs were looked at}. For Post-process: a value is read from one of them."""
@@ -2044,7 +2112,7 @@ fi
     if not r["run_dir"] or r["array"] is None:
       return None
     q, rj = shlex.quote, json.loads(r["run_env"] or "{}")
-    out = {"uenv": uenv_start(rj.get("sbatch")), "file": bool(rj.get("env_file"))}
+    out = {"uenv": uenv_start(rj.get("sbatch")), "file": bool(rj.get("env_file")), "shared_dir": rj.get("shared_dir")}
     if out["file"]:
       return {**out, "lines": [f"source {q(r['run_dir'] + '/' + ENV_FILE)}"]}
     a = next(iter(self.q("SELECT jobdir, build FROM arrays WHERE id=?", (r["array"],))), None)

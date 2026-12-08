@@ -295,6 +295,9 @@ class Handler(BaseHandler):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),
                                             bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None))
 
+  def post_study_shared(self, arg, name):
+    self.send_json(self.hub.study_shared(name, arg.get("delete") or None))
+
   def get_study_captured(self, arg, name):
     self.send_json(self.hub.captured_files(name))
 
@@ -365,6 +368,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/form", Handler.post_study_form),
   ("POST", r"/api/study/([\w.-]+)/delete", Handler.post_study_delete),
   ("POST", r"/api/study/([\w.-]+)/submit", Handler.post_study_submit),
+  ("POST", r"/api/study/([\w.-]+)/shared", Handler.post_study_shared),
   ("POST", r"/api/study/([\w.-]+)/cancel", Handler.post_study_cancel),
   ("POST", r"/api/study/([\w.-]+)/build", Handler.post_study_build_runs),
   ("POST", r"/api/study/([\w.-]+)/process", Handler.post_study_process),

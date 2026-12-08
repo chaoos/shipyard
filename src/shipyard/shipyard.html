@@ -3841,6 +3841,7 @@ function renderRunInner(v) {
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
     <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(esc).join('\n')}</div>` : ''}
+    ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${d.warnings.map(esc).join('\n')}</div>` : ''}
     <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
       ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}
       ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a data-run="clearbuilds">all</a></span>` : ''}</div>
@@ -4789,7 +4790,7 @@ let runBuilds = {busy: false, out: null, sent: null, timer: null};
 // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', title: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
-    commit: 'pin', repeats: '1', warmup: '', launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '', tasks: '',
+    commit: 'pin', repeats: '1', warmup: '', shared: {scope: 'point', per_build: true}, launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '', tasks: '',
     scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', options: '', setup: '', runs: 'first'}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
@@ -4851,7 +4852,7 @@ const PH_HELP = {launcher: 'the launch command of the machine and code (Configur
   size: 'the whole problem (a grid, 64x64x32: its parts are {size[0]}, {size[1]}, …)', local_size: 'the problem per one of the scaled resource (a grid: {local_size[0]}, …)',
   nodes_grid: 'how the nodes are split per direction, 2x3x4 (a count alone: the count); its parts: {nodes_grid[0]}, {nodes_grid[1]}, …',
   study: 'the name of the study', study_dir: "the study's directory on the machine", target: 'the machine (and environment)',
-  repeat: 'which repeat (1, 2, …)', point: 'the values of the run in a word (also its directory name)', run_dir: "the run's own directory (it runs there)",
+  repeat: 'which repeat (1, 2, …)', point: 'the values of the run in a word (also its directory name)', run_dir: "the run's own directory (it runs there)", shared_dir: 'a directory runs share, e.g. a tune cache (Repeats: shared by the repeats of a point, by default; a new one per build)',
   instance: 'the build it runs', prefix: 'where the build is installed ({prefix}/bin/…)', src: "the build's source", build: "the build's build directory",
   root: "shipyard's directory on the machine", code: 'the code', machine: 'the machine', env: 'the environment', variant: 'the variant'};
 const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['computed', 'Computed'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build'], ['machine', 'Machine'], ['vars', 'Build vars'], ['runvars', 'Run vars']];
@@ -5161,6 +5162,12 @@ function studyEditorHtml(isNew) {
       <div id="sf-points">${pointsHtml()}</div>`],
     ['repeats', 'Repeats', 'Repeats of each point', `How many times each point runs (for the noise of the measurements), and whether the first of them only warm up. <code>{repeat}</code> is the repeat of a run: 1, 2, …`,
       `<div class="fields">${sfld('repeats', 'repeats', f.repeats, {mono: true, ph: '1', hint: 'runs of each point; <code>summary.csv</code> combines them (Post-process)'})}${sfld('warm-up repeats', 'warmup', f.warmup, {mono: true, ph: '0', hint: 'the first repeats of each point only warm up (e.g. tune, writing what the others use): they run first, the other repeats of the point start once they completed (Slurm: an array per repeat), and they are left out of <code>summary.csv</code>'})}</div>
+      ${(sh => sfld('shared directory', '', '', {html: `<div class="row"><code>{shared_dir}</code> <span class="meta">shared by</span>
+        <select data-s="shared.scope" style="width:auto">${[['point', 'the repeats of a point'], ['target', 'the points of a machine'], ['study', "all the study's runs on a machine"]].map(([v, l]) => `<option value="${v}" ${sh.scope === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <label class="meta"><input type="checkbox" data-s="shared.per_build" ${sh.per_build !== false ? 'checked' : ''}> a new one for each build</label>
+        ${isNew ? '' : `<button class="small${runShared.busy ? ' busy' : ''}" data-shlist title="List the study's shared directories on its machines (ssh), with their sizes: to delete old ones">On the machines…</button>`}</div>
+        <div id="sf-shared" class="notform">${sharedHtml()}</div>`,
+        hint: 'a directory on the machine for what runs pass on to each other, e.g. a tune cache: <code>export KTUNE_CACHE_FILE={shared_dir}/ktune_cache.dat</code> in the job script. The job makes it; shipyard never empties it and does not copy it back. With repeats: warm-up repeats write it first, the others read it. A new one for each build: a rebuild never reads what an old build wrote'}))(f.shared || {})}
       <div class="meta" id="sf-rcount" style="margin:8px 0 4px">${pointCount(f)}</div>${(f.profile || {}).tool && (f.profile.runs || 'first') === 'first' ? `<p class="meta">Profiling (Job script) profiles repeat 1 only${+f.warmup > 0 ? ': a warm-up repeat' : ''}.</p>` : ''}`],
     ['build', 'Build', 'Build', `The builds the runs need, on each machine: ${runBuildsIntro(f)}. Build them now to see that they compile (and what they install) before you submit: building goes on while you edit the other tabs. A study submitted later uses these builds (a build is named by its compile-time values and its commit); one whose values you change is simply no longer used.`,
       `${buildTargetHtml(f)}<div id="sf-builds">${buildsHtml()}</div>`],
@@ -5230,7 +5237,7 @@ function phCatalog(f) {
   add('launch', 'script', ['nodes', 'ntasks', 'profile']);
   add('run', 'repeats', ['repeat']);
   add('run', 'varies', ['point']);
-  add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'instance']);
+  add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'shared_dir', 'instance']);
   add('build', 'where', ['prefix', 'src', 'build', 'code', 'variant']);
   add('machine', 'where', ['machine', 'env', 'root']);
   const p = runPrev;
@@ -5612,6 +5619,26 @@ const PROFILERS = {
   ncu: ['NVIDIA Nsight Compute (ncu): each kernel in detail (much slower)', '--set full --export profile.%q{SLURM_PROCID} --force-overwrite', 'module load nsight-compute', '*.ncu-rep'],
   custom: ['another tool (perf, VTune, rocprof, …): its whole command', 'perf record -o perf.data --', 'module load perf', '']};
 let runProf = {busy: false, out: null};
+let runShared = {busy: false, out: null, study: null};  // (the study's shared directories on its machines: Repeats)
+function sharedHtml() {
+  const o = runShared.study === runSel ? runShared.out : null;
+  if (!o) return '';
+  if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
+  const kb = k => fmtBytes(k * 1024);
+  return o.machines.map(m => `<div style="margin-top:6px"><b>${esc(m.machine)}</b> <span class="meta mono">${esc(m.dir || '')}</span>
+    ${m.error ? `<div class="bad">${esc(m.error)}</div>` : !m.dirs.length ? '<div class="meta">none yet</div>'
+      : `<div class="mono" style="font-size:12.5px">${m.dirs.map(d => `<label style="display:block;padding-left:${(d.depth - 1) * 18}px"><input type="checkbox" data-shsel="${esc(m.machine)}" value="${esc(d.path)}"> ${esc(d.path.split('/').pop())} <span class="meta">${kb(d.kb)}</span></label>`).join('')}</div>
+      <button class="small" data-shdel="${esc(m.machine)}" title="Delete the directories ticked on ${esc(m.machine)} (a directory with all in it)">Delete ticked</button>`}</div>`).join('');
+}
+async function sharedLoad(del) {
+  runShared = {busy: true, out: runShared.study === runSel ? runShared.out : null, study: runSel};
+  const b = $('[data-shlist]'); if (b) b.classList.add('busy');
+  try { runShared.out = await api(`/api/study/${encodeURIComponent(runSel)}/shared`, del ? {delete: del} : {}); }
+  catch (e) { runShared.out = {...(runShared.out || {machines: []}), error: e.message}; }
+  runShared.busy = false;
+  const b2 = $('[data-shlist]'); if (b2) b2.classList.remove('busy');
+  const o = $('#sf-shared'); if (o) o.innerHTML = sharedHtml();
+}
 function profileHtml(f) {
   const pr = f.profile || {}, tool = PROFILERS[pr.tool] ? pr.tool : '', T = PROFILERS[tool];
   const missing = tool && !(f.script || '').includes('{profile}');
@@ -6296,6 +6323,7 @@ function runSourceHtml(r, src) {
   return `<div class="runsrc" style="margin-top:6px"><div class="meta">Its environment, as its job had it before the launch: source it on ${m} (a login node, or your own allocation; it runs nothing)${src.file ? '' : ' (a run from before <code>shipyard.env.sh</code>: its task file and its build\'s env.sh)'}</div>
     ${src.uenv ? `<div class="row" style="margin:3px 0"><span class="meta">1. it ran in a uenv: start it first</span> <code>${esc(src.uenv)}</code> <button class="small" data-copy="${esc(src.uenv)}" title="Copy: run it first (it opens a shell in the uenv)">Copy</button></div>` : ''}
     <div class="row" style="margin:3px 0;align-items:flex-start">${src.uenv ? '<span class="meta">2.</span> ' : ''}<pre class="log" data-lang="sh" style="margin:0;padding:4px 8px;flex:1;white-space:pre-wrap;word-break:break-all">${esc(text)}</pre><button class="small" data-copy="${esc(text)}" title="Copy, to paste into your shell on ${m}">Copy</button></div>
+    ${src.shared_dir ? `<div class="meta">its shared directory (<code>{shared_dir}</code>, <code>$SHIPYARD_SHARED_DIR</code>): ${pathCopy(src.shared_dir, 'the shared directory')}</div>` : ''}
     <div class="meta">then e.g. <code>ldd</code> the program; <code>$SHIPYARD_LAUNCH</code> is what the job ran in its directory (<code>bash job.sh</code>: the launch is in its <code>job.sh</code>)</div></div>`;
 }
 function runLogFilesHtml(x, L) {
@@ -6344,7 +6372,7 @@ $('#run-view').addEventListener('change', ev => {
     return loadPreview();
   }
   if (t.id === 'sf-tryfile') { runTry.file = t.value; return; }
-  if (t.matches('[data-omrun]')) return;  // (the Output tab's run looked at: not the form)
+  if (t.matches('[data-omrun], [data-shsel]')) return;  // (the Output tab's run looked at, shared directories ticked: not the form)
   if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; runForm = readStudyForm(); return renderRunInnerKeep(); }
   if (t.closest('#study-form')) {
     runFormDirty = true;
@@ -6438,6 +6466,14 @@ $('#run-view').addEventListener('click', async ev => {
   if (t.closest('[data-stest]')) return testScript();
   if (t.closest('[data-stry]')) return tryExtract();
   if (t.closest('[data-sprof]')) return profCheck();
+  if (t.closest('[data-shlist]')) return sharedLoad();
+  const shd = t.closest('[data-shdel]');
+  if (shd) {
+    const m = shd.dataset.shdel, paths = [...document.querySelectorAll('[data-shsel]:checked')].filter(x => x.dataset.shsel === m).map(x => x.value);
+    if (!paths.length) return toast('Tick the directories to delete first');
+    if (!confirm(`Delete on ${m}, with all in them:\n${paths.join('\n')}\n\nRuns that read them (a tune cache …) then start without.`)) return;
+    return sharedLoad({machine: m, paths});
+  }
   if (t.closest('[data-sprofput]')) {
     runForm = readStudyForm(); runFormDirty = true;
     const sc = runForm.script || '';
