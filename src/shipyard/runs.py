@@ -1808,7 +1808,8 @@ fi
     q = shlex.quote
     jobs = sorted({r["array_job"] for r in rs if r["launcher"] == "slurm" and r["array_job"]})
     runners = {r["array"]: r["jobdir"] for r in rs if r["launcher"] == "shell"}
-    parts = []
+    # (times as dates, whatever the login sets: SLURM_TIME_FORMAT=relative gives "Tomorr 08:30", "22:00:28")
+    parts = ["export SLURM_TIME_FORMAT=standard"]
     if jobs:
       ids = ",".join(jobs)
       parts.append(f"squeue --me -h -r -j {ids} -o '%i|%T|%r|%S|%N' 2>/dev/null; true")
