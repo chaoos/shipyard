@@ -1255,8 +1255,9 @@ rm -rf "$d"
       self.x("INSERT INTO studies (name, path, pins, created) VALUES (?, ?, '{}', ?) ON CONFLICT(name) DO UPDATE SET "
              "path=excluded.path", (name, str(s.path), time.time()))
 
-  def build_runs(self, name, repin=False, only=None, on=None) -> dict:
-    """Build what the study's runs need (only: [slugs]; default: all; on: [targets or machines]) that is not up to date and not under way, with
+  def build_runs(self, name, repin=False, only=None, on=None, builds=None) -> dict:
+    """Build what the study's runs need (only: [slugs]; default: all; on: [targets or machines]; builds: [[target,
+    instance]], only these) that is not up to date and not under way, with
     the codes they need, without submitting the runs: their commits are pinned first (as submitting does), so the
     runs submitted later use these builds. {builds: ids asked for, total: builds the runs need, problems}."""
     s = self.study(name)
@@ -1264,7 +1265,8 @@ rm -rf "$d"
       self.pin_study(s, repin)
       runs, problems = self.runs_of(s)
       want = sorted({(s.code, r["target"], r["instance"]) for r in runs
-                     if r["instance"] and not r["problem"] and (not only or r["point"]["slug"] in only) and on_target(r["target"], on)})
+                     if r["instance"] and not r["problem"] and (not only or r["point"]["slug"] in only) and on_target(r["target"], on)
+                     and (not builds or [r["target"], r["instance"]] in builds)})
       memo = {}
       todo = [k for k in want if self.cell(*k, memo)["state"] not in ("up to date", "running", "starting", "queued")]
       ids = self.request(todo) if todo else []

@@ -288,7 +288,8 @@ class Handler(BaseHandler):
                                          arg.get("runs") or None, arg.get("on") or None))
 
   def post_study_build_runs(self, arg, name):
-    self.send_json(self.hub.build_runs(name, bool(arg.get("repin")), arg.get("points") or None, arg.get("on") or None))
+    self.send_json(self.hub.build_runs(name, bool(arg.get("repin")), arg.get("points") or None, arg.get("on") or None,
+                                       [list(x) for x in arg.get("builds") or []] or None))
 
   def post_study_process(self, arg, name):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),

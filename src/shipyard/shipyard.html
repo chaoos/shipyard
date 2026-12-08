@@ -2103,7 +2103,7 @@ function fromHash() {
     }).catch(e => toast(`build ${id}: ${e.message}`, 6000));
   } else if (rm) {
     view = 'run';
-    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runPick = null; runPoints.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
+    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
   } else if (c) {
     view = 'config';
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
@@ -3675,6 +3675,9 @@ let runSel = null, runData = null, runList = null, runTab = 'runs', runPick = nu
 let runShown = null, runNew = false, runMeta = {locations: [], codes: {}, machines: {}};
 let runForm = null, runFormFor, runFormInfo = {}, runFormDirty = false, runFormErr = null, runLoc = '';  // (the study's form)
 const runPoints = new Set();  // (the points the actions are limited to; none: all)
+const runBuildSel = new Set();  // (the builds Build is limited to, ticked in the tab Builds: target and instance; none: what the runs need)
+const bselKey = b => b.target + ' ' + b.variant;  // (not \0: an attribute cannot hold it)
+const needsBuild = b => !['up to date', 'running', 'starting', 'queued', 'error'].includes(b.state);
 let runOn = '';  // (the target the actions are limited to, e.g. a machine added later; '': all)
 const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!runOn || r.target === runOn);  // (a run the actions are for)
 const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
@@ -3765,17 +3768,19 @@ function renderRunInner(v) {
   const nFailed = d.runs.filter(r => r.run && RUN_FAILED.includes(r.run.state) && runIn(r)).length;
   const nDone = d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r)).length;
   const needed = new Set(d.runs.filter(r => r.instance && !r.problem && runIn(r)).map(r => r.target + '\u0000' + r.instance));
-  const toBuild = d.builds.filter(b => needed.has(b.target + '\u0000' + b.variant) && !['up to date', 'running', 'starting', 'queued'].includes(b.state) && b.state !== 'error').length;
+  for (const k of [...runBuildSel]) if (!d.builds.some(b => bselKey(b) === k)) runBuildSel.delete(k);  // (no longer the study's)
+  const chosenB = d.builds.filter(b => runBuildSel.has(bselKey(b)));
+  const toBuild = (chosenB.length ? chosenB : d.builds.filter(b => needed.has(buildKey(b)))).filter(needsBuild).length;
   const building = d.builds.filter(b => (b.active || []).length).length;
   const btn = (act, label, title, dis, primary) => `<button data-run="${act}" class="${primary ? 'primary' : ''}${runBusy.has(act) ? ' busy' : ''}" ${dis || runBusy.has(act) ? 'disabled' : ''} title="${esc(title)}">${label}</button>`;
   const pins = Object.entries(d.pins).map(([k, p]) => `${esc(d.code)}:${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on Build or Run)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ');
   let body = '';
   if (runTab === 'runs') body = runsTable(d);
-  else if (runTab === 'builds') body = `<table class="runs"><tr><th>target</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.map(b => {
+  else if (runTab === 'builds') body = `<table class="runs"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(needsBuild).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(needsBuild).length)}</th><th>target</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.map(b => {
     const id = ((b.active || [])[0] || b.last || {}).id;  // (its log, scripts, diagnostics: in the Builds view)
-    return `<tr><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
+    return `<tr><td>${b.state === 'error' ? '' : `<input type="checkbox" data-bsel="${esc(bselKey(b))}" ${runBuildSel.has(bselKey(b)) ? 'checked' : ''} title="Build: only the builds ticked here${needsBuild(b) ? '' : ` (this one is ${esc(b.state)}: Build leaves it)`}">`}</td><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
       <td>${id ? `<a href="#/build/${id}" title="Build ${id} in the Builds view: its log, scripts and diagnostics">build ${id} →</a>` : ''}</td></tr>`;
-  }).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table>`;
+  }).join('') || '<tr><td colspan="6" class="meta">none</td></tr>'}</table>`;
   else if (runTab === 'results') body = resultsTable(d);
   else if (runTab === 'process') body = postHtml();
   else if (runTab === 'plot') body = plotTabHtml();
@@ -3784,7 +3789,7 @@ function renderRunInner(v) {
     <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${countChips(d.counts)}
       <span style="margin-left:auto" class="row">
         ${targetsOf.length > 1 ? `<label class="meta" title="What Build, Run, Rerun failed, Run again and Cancel act on: every machine, or one (e.g. one added later, without running the others again)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, t])].map(([v, l]) => `<option value="${esc(v)}" ${v === runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
-        ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them` : building ? 'Builds are under way (tab Builds)' : 'Everything the runs need is built', !toBuild)}
+        ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? (chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`) : building ? 'Builds are under way (tab Builds)' : chosenB.length ? 'The chosen builds are built (or under way)' : 'Everything the runs need is built', !toBuild)}
         ${btn('missing', 'Run' + (nNew ? ` ${nNew}` : ''), 'Submit the runs never submitted' + sel + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !nNew, true)}
         ${btn('failed', 'Rerun failed' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
         ${btn('again', 'Run again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished runs' + (sel || ' (all: tick points to choose)') + ', completed ones too: each new run replaces its data (the files copied back, its values in the results). One run: its details (click it)', !nDone)}
@@ -3797,7 +3802,8 @@ function renderRunInner(v) {
     <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(esc).join('\n')}</div>` : ''}
     <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
-      ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}</div>
+      ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}
+      ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a data-run="clearbuilds">all</a></span>` : ''}</div>
     ${body === null ? studyEditorHtml(false) : runTab === 'process' ? `<div id="pp">${body}</div>` : runTab === 'plot' ? `<div id="pl">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
     ${runPick ? runLogHtml(d) : ''}</div>`;
 }
@@ -6181,6 +6187,12 @@ $('#run-view').addEventListener('change', ev => {
     return schedulePreview();
   }
   if (t.dataset.pt !== undefined) { t.checked ? runPoints.add(t.dataset.pt) : runPoints.delete(t.dataset.pt); renderRun(); }
+  else if (t.dataset.bsel !== undefined) { t.checked ? runBuildSel.add(t.dataset.bsel) : runBuildSel.delete(t.dataset.bsel); renderRun(); }
+  else if (t.hasAttribute('data-bsel-all')) {
+    for (const b of (runData && runData.builds || []).filter(needsBuild)) t.checked ? runBuildSel.add(bselKey(b)) : runBuildSel.delete(bselKey(b));
+    if (!t.checked) runBuildSel.clear();
+    renderRun();
+  }
   else if (t.id === 'run-repin') runRepin = t.checked;
   else if (t.id === 'run-on') { runOn = t.value; renderRun(); }
 });
@@ -6307,6 +6319,7 @@ $('#run-view').addEventListener('click', async ev => {
   const act = b.dataset.run, points = [...runPoints], on = runOn ? [runOn] : null, onText = runOn ? ` on ${runOn}` : '';
   if (act === 'closelog') { runPick = null; runLog = null; return renderRun(); }
   if (act === 'clearpts') { runPoints.clear(); return renderRun(); }
+  if (act === 'clearbuilds') { runBuildSel.clear(); return renderRun(); }
   if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
   const one = act === 'again1' && runData && (runData.runs.find(x => x.run && x.run.id === runPick) || null);
   if (act === 'again' && !confirm(`Run again the ${b.textContent.replace(/\D/g, '')} finished runs${points.length ? ' of the chosen points' : ` of ${studyTitle()} (every point)`}${onText}? Each new run replaces the data of the old one: the files copied back and its values in the results (results.csv, summary.csv) are gone until it is done.`)) return;
@@ -6314,7 +6327,8 @@ $('#run-view').addEventListener('click', async ev => {
   runBusy.add(act); renderRun();
   try {
     if (act === 'build') {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/build`, {repin: runRepin, points, on});
+      const chosen = runData ? runData.builds.filter(b => runBuildSel.has(bselKey(b))).map(b => [b.target, b.variant]) : [];
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/build`, chosen.length ? {repin: runRepin, builds: chosen} : {repin: runRepin, points, on});
       toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
       runRepin = false; runTab = 'builds';
     } else if (act === 'missing' || act === 'failed' || act === 'again' || act === 'again1') {

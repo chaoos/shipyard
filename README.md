@@ -594,7 +594,7 @@ a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shel
   with the data in it (`python3 STUDY-NAME.py` writes a PDF and a PNG). *Save* writes `[[plot]]`
   into study.toml; nothing is written to the results;
   *Build* builds what the runs (or the points chosen) need without running them (tab *Builds*: their
-  state, progress, errors, and a link to each in the Builds view, `#/build/ID`: its log, scripts, diagnostics), so you can check them first; *Run* submits (and builds what
+  state, progress, errors, and a link to each in the Builds view, `#/build/ID`: its log, scripts, diagnostics; tick some there and *Build* builds only those), so you can check them first; *Run* submits (and builds what
   is still missing first), using those builds;
   *Run*, *Rerun failed*, *Run again* (the finished runs, completed ones too: each new run replaces the
   data of the old one, its files copied back and its values in the results; one run: *Run again* in
