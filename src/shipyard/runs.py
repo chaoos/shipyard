@@ -2282,12 +2282,12 @@ fi
     return [one(x) for x in rels] if isinstance(rels, list) else one(rels)
 
   # actions
-  def cancel_study(self, name, slugs=None, on=None, trial=False) -> int:
+  def cancel_study(self, name, slugs=None, on=None, trial=False, ids=None) -> int:
     """Cancel the study's runs that are under way (only those of the points slugs): waiting ones at once, submitted
     ones with scancel (Slurm) or by the shell launcher (not started: skipped; the running one: the whole array)."""
     rows = self.q("SELECT runs.*, arrays.launcher, arrays.jobdir FROM runs LEFT JOIN arrays ON arrays.id = runs.array "
                   f"WHERE runs.study=? AND runs.state IN ({','.join('?' * len(UNDER_WAY))})", (name + (TRIAL if trial else ""), *UNDER_WAY))
-    rows = [r for r in rows if (not slugs or r["slug"] in slugs) and on_target(r["target"], on)]
+    rows = [r for r in rows if (not slugs or r["slug"] in slugs) and on_target(r["target"], on) and (not ids or r["id"] in ids)]
     by_machine = defaultdict(list)
     n = 0
     for r in rows:

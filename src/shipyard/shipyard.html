@@ -3932,14 +3932,14 @@ function renderRunList() {
 }
 function renderRunInnerKeep() {
   const v = $('#run-view');
-  const wrap = v.querySelector('.wrap'), wrapTop = wrap ? wrap.scrollTop : 0;
+  const wrap = v.querySelector('.wrap'), wrapTop = wrap ? wrap.scrollTop : 0, wrapLeft = wrap ? wrap.scrollLeft : 0;  // (the table: where it was scrolled to, both ways)
   // (the logs shown stay where they were scrolled to; one scrolled to its end follows it as it grows)
   const logs = new Map([...v.querySelectorAll('[data-keep]')].map(e => [e.dataset.keep, {top: e.scrollTop, left: e.scrollLeft, end: e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 4}]));
   renderRunInner(v);
   v.querySelectorAll('[data-keep]').forEach(e => { const s = logs.get(e.dataset.keep); if (s) { e.scrollTop = s.end ? e.scrollHeight : s.top; e.scrollLeft = s.left; } });
   logFollow(v);
   const wrap2 = v.querySelector('.wrap');
-  if (wrap2) wrap2.scrollTop = wrapTop;
+  if (wrap2) { wrap2.scrollTop = wrapTop; wrap2.scrollLeft = wrapLeft; }
   if ($('#study-form') && !runPrev && !runPrevBusy) schedulePreview(50);
   markFields();
 }
@@ -6495,7 +6495,10 @@ function runLogHtml(d) {
   const x = r.run, L = runLog || {};
   return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${d.repeats > 1 ? ' · rep ' + r.rep : ''}</b>${badge(x.state)}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
-      <span style="margin-left:auto" class="row">${x.state === 'completed' || RUN_FAILED.includes(x.state) ? `<button class="small" data-run="again1" title="Submit this ${d.trial ? 'trial ' : ''}run again: the new run replaces its data (the files copied back, its values in the results)">${d.trial ? 'Try again' : 'Run again'}</button>` : ''}${UNDER_WAY.includes(x.state) ? '' : `<button class="small" data-run="reset1" title="Back to new, as if never submitted: its directory on the machine, its files copied back, its row in the results and its state go (asks first)">Reset</button>`}<button class="small" data-run="closelog">✕</button></span></div>
+      <span style="margin-left:auto" class="row">${(busy => `<button class="small" data-run="cancel1" ${busy ? '' : 'disabled'} title="${busy ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
+        <button class="small" data-run="again1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : `Submit this ${d.trial ? 'trial ' : ''}run again: the new run replaces its data (the files copied back, its values in the results)`}">${d.trial ? 'Try again' : 'Run again'}</button>
+        <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : d.trial ? 'Delete the trial data of this run: its directory on the machine, its files copied back, its row in the trial results and its state (asks first); the point is new again in the trials' : 'Back to new, as if never submitted: its directory on the machine, its files copied back, its row in the results and its state go (asks first)'}">${d.trial ? 'Delete trial data' : 'Reset'}</button>`)(UNDER_WAY.includes(x.state))}
+        <button class="small" data-run="closelog">✕</button></span></div>
     <div class="meta mono">${esc(x.run_dir || '')} · ${esc(r.instance || '')}</div>
     ${runSourceHtml(r, L.source)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${esc(x.error).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
@@ -6749,7 +6752,7 @@ $('#run-view').addEventListener('click', async ev => {
   if (act === 'clearbuilds') { runBuildSel.clear(); return renderRun(); }
   const trial = !!(runData && runData.trial), tw = trial ? 'trial ' : '';
   if (act === 'cancel' && !confirm(`Cancel the ${tw}runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
-  const one = (act === 'again1' || act === 'reset1') && runData && (runData.runs.find(x => x.run && x.run.id === runPick) || null);
+  const one = ['again1', 'reset1', 'cancel1'].includes(act) && runData && (runData.runs.find(x => x.run && x.run.id === runPick) || null);
   if (act === 'again' && trial && !confirm(`Try again the ${b.textContent.replace(/\D/g, '')} finished trial runs${points.length ? ' of the chosen points' : ''}${onText}? Each new one replaces the old one.`)) return;
   if (!trial && ['missing', 'failed', 'again'].includes(act)) {  // (the real runs: what goes in, the trials, the shared data)
     const d = runData, want = {missing: x => !x, failed: x => x && RUN_FAILED.includes(x.state), again: x => x && (x.state === 'completed' || RUN_FAILED.includes(x.state))}[act];
@@ -6758,12 +6761,20 @@ $('#run-view').addEventListener('click', async ev => {
     if (!(await askStart(d, act, runs, d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length))) return;
   }
   if (act === 'again1' && (!one || !confirm(`${trial ? 'Try' : 'Run'} ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`))) return;
+  if (act === 'cancel1') {
+    if (!one || !confirm(`Cancel the ${tw}run ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''}?`)) return;
+    runBusy.add(act); renderRun();
+    try { toast(`${(await api(`/api/study/${encodeURIComponent(runSel)}/cancel`, {ids: [one.run.id], trial})).cancelled} ${tw}run cancelled`); }
+    catch (e) { toast(e.message, 6000); }
+    finally { runBusy.delete(act); await loadRun(true); }
+    return;
+  }
   if (act === 'reset1') {
-    if (!one || !confirm(`Reset ${trial ? 'the trial run ' : ''}${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} to new? It cannot be undone. Deleted: its directory on ${one.target.split('%')[0]} (${one.run.run_dir || 'none'}), its files copied back, its row in the ${trial ? 'trial ' : ''}results and its state (log, values). The shared directory stays.`)) return;
+    if (!one || !confirm(`${trial ? 'Delete the trial data of the trial run' : 'Reset'} ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''}${trial ? '' : ' to new'}? It cannot be undone. Deleted: its directory on ${one.target.split('%')[0]} (${one.run.run_dir || 'none'}), its files copied back, its row in the ${trial ? 'trial ' : ''}results and its state (log, values). The shared directory stays.`)) return;
     runBusy.add(act); renderRun();
     try {
       const r = await api(`/api/run/${one.run.id}/reset`, {});
-      toast(r.error ? `Reset, but ${r.error}` : `${one.target} · ${one.slug} reset: new`, r.error ? 10000 : 3000);
+      toast(r.error ? `${trial ? 'Deleted' : 'Reset'}, but ${r.error}` : `${one.target} · ${one.slug}: ${trial ? 'its trial data deleted' : 'reset: new'}`, r.error ? 10000 : 3000);
       runPick = null; runLog = null; runLogTab = null;
       if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
       if (runPlot) { runPlot.out = null; runPlot.cache = []; }

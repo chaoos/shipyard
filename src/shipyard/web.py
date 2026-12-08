@@ -312,7 +312,8 @@ class Handler(BaseHandler):
     self.send_json(self.hub.save_post(name, arg.get("post") or {}))
 
   def post_study_cancel(self, arg, name):
-    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None, bool(arg.get("trial")))})
+    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None, bool(arg.get("trial")),
+                                                       [int(x) for x in arg.get("ids") or []] or None)})
 
   def post_study_trials(self, arg, name):
     self.send_json(self.hub.study_trials(name, bool(arg.get("delete"))))
