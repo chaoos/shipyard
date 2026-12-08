@@ -538,7 +538,12 @@ examples:
    (copied back after every run). In Post-process, a value is read from stdout, stderr, an output file
    whose path names one file per run (`run.log`, `out_{N}.json`), or one of the files a path with
    wildcards (or a directory) captured in the finished runs, listed by the output's name and the
-   file's (`bench: bench_out/schur_4.csv`); not from the wildcard path itself. A file a value reads is
+   file's (`bench: bench_out/schur_4.csv`), or by the pattern itself (`bench: bench_out/*.csv (by
+   pattern)`): then a second select says which of the files it matches, in order of their names,
+   the value is read from: the first, the last, the n-th (from 0) or all (`files = "first"`,
+   `"last"`, `2` or `"all"` in study.toml; *if several* then picks among the values of those
+   files). A run with fewer files has the problem *matches 2 files, so there is no number 2*, and
+   the file shown below says which files a value reads when it is not one of them. A file a value reads is
    copied back even when no output captures it (no longer made an output of its own: the Output tab
    names it, with the values reading it; it is not in `results/`). Not an absolute path: a file
    written elsewhere (`$SCRATCH`) is copied into the run's directory at the end of the job script

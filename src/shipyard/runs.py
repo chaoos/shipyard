@@ -1886,17 +1886,21 @@ fi
         shown = {"run": pick["id"], "name": name_of, "pattern": pat, "files": [str(f.relative_to(local)) for f in found][:200]}
         if found:  # (the one asked for; else the one the first value of the file reads, or the first)
           ex1 = next((e for e in extract if (e.get("file") or "stdout") == name_of), {})
-          f0 = next((f for f in found if str(f.relative_to(local)) == rel), None) or pick_files(found, ex1.get("files", "all"))[0]
+          f0 = next((f for f in found if str(f.relative_to(local)) == rel), None) or (pick_files(found, ex1.get("files", "all")) or found)[0]
           shown["used"] = [str(f.relative_to(local)) for f in pick_files(found, ex1.get("files", "all"))] if ex1 else []
           text = f0.read_text(errors="replace")
-          shown.update(rel=str(f0.relative_to(local)), size=len(text), text=text[:300000], spans=[])
+          shown.update(rel=str(f0.relative_to(local)), size=len(text), text=text[:300000], spans=[], reads={})
           for e in extract:
             if (e.get("file") or "stdout") != name_of:
               continue
+            mine = pick_files(found, e.get("files", "all"))
+            shown["reads"][e["name"]] = [str(f.relative_to(local)) for f in mine]
+            reads = f0 in mine  # (a file of the pattern it does not read: all faint)
             if e.get("how") == "csv":  # (its column: the header cell, and each value; those used)
               hspan, cells = csv_cells(e, shown["text"])
               mt = e.get("match", "last")
               used = {mt} if isinstance(mt, int) else {"first": {0}, "last": {len(cells) - 1}}.get(mt, set(range(len(cells))))
+              used = used if reads else set()
               if hspan:
                 shown["spans"].append({"name": e["name"], "s": hspan[0], "e": hspan[1], "used": False, "g": None, "head": True})
               for k, (a, b) in enumerate(cells[:5000]):  # (the column faint, the value(s) taken strong)
@@ -1909,6 +1913,7 @@ fi
             ms = [m for m in itertools.islice(rx.finditer(shown["text"]), 500) if m.group(g) is not None]
             mt = e.get("match", "last")
             used = {mt} if isinstance(mt, int) else {"first": {0}, "last": {len(ms) - 1}}.get(mt, set(range(len(ms))))
+            used = used if reads else set()
             for i, m in enumerate(ms):
               shown["spans"].append({"name": e["name"], "s": m.start(), "e": m.end(), "used": i in used,
                                      "g": list(m.span(g)) if g else None})

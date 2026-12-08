@@ -318,6 +318,9 @@ input.poff:not(.on) { color: var(--muted); }
 .matchsel { display: flex; gap: 4px; align-items: center; min-width: 0; }
 .matchsel select { flex: 1; min-width: 0; }
 .matchsel input[data-r="nth"] { width: 54px; flex: none; }
+.ppfile { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ppfile > select { width: 100%; min-width: 0; }
+.matchsel input[data-r="filesnth"] { width: 54px; flex: none; }
 .combo { position: relative; display: inline-flex; align-items: stretch; }
 .combo.full { display: flex; width: 100%; }
 .combo.full input { flex: 1; min-width: 0; }
@@ -3957,20 +3960,29 @@ $('#run-view').addEventListener('change', ev => {
 });
 // the files a value can be read from: stdout, stderr, each output file whose path names one file per run (out.json,
 // out_{N}.json) and each file a path with wildcards (bench_out/*.csv) or a directory captured in the finished runs
-// (NAME: its path in the run's directory); not the wildcard path itself: which of its files a value is read from
-// would not be clear
+// (NAME: its path in the run's directory); and the wildcard path itself (NAME: bench_out/*.csv): a value is read
+// from the first, the last, the n-th or all of the files it matches (FILES_PICK, beside it)
+const ppMany = o => { const p = (o.path || '').trim(), files = ((runPost.captured || {})[(o.name || '').trim() || p] || []).map(x => x.name);
+  return /[*?[]/.test(p.replace(/\{[^{}]*\}/g, '')) || files.some(f => f !== p && !/\{/.test(p)); };  // (wildcards, or a directory)
+// a value's file is a pattern: an output with wildcards or a directory, or a path with wildcards (as saved before)
+const ppIsPattern = v => !!v && ((runPost.outputs || []).some(o => ((o.name || '').trim() || o.path.trim()) === v && ppMany(o))
+  || !(runPost.outputs || []).some(o => ((o.name || '').trim() || o.path.trim()) === v) && /[*?[]/.test(v));
+const FILES_PICK = [['first', 'first file'], ['last', 'last file'], ['nth', 'n-th file'], ['all', 'all files']];
+function ppFilesPick(files) {
+  const s = String(files ?? 'all'), num = /^\d+$/.test(s), v = num ? 'nth' : FILES_PICK.some(([x]) => x === s) ? s : 'all';
+  return `<span class="matchsel"><select data-r="files" title="which of the files the pattern matches (in order of their names) the value is read from">${FILES_PICK.map(([x, l]) => `<option value="${x}" ${x === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+    + `<input type="number" data-r="filesnth" min="0" step="1" value="${esc(num ? s : '0')}" title="n: 0 is the first file, 1 the second, …" ${v === 'nth' ? '' : 'hidden'}></span>`;
+}
 function ppFileSelect(cur, attr, title) {
-  const opts = [['stdout', 'stdout'], ['stderr', 'stderr']], cap = runPost.captured || {}, legacy = {};
+  const opts = [['stdout', 'stdout'], ['stderr', 'stderr']], cap = runPost.captured || {};
   for (const o of runPost.outputs || []) {
     const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim(), files = (cap[n] || []).map(x => x.name);
-    const many = /[*?[]/.test(p.replace(/\{[^{}]*\}/g, '')) || files.some(f => f !== p && !/\{/.test(p));  // (wildcards, or a directory)
-    if (!many) { if (!opts.some(([v]) => v === n)) opts.push([n, n === p ? n : `${n}: ${p}`]); continue; }  // (a file another output's path captured already: listed once)
+    if (!ppMany(o)) { if (!opts.some(([v]) => v === n)) opts.push([n, n === p ? n : `${n}: ${p}`]); continue; }  // (a file another output's path captured already: listed once)
+    if (!opts.some(([v]) => v === n)) opts.push([n, `${n}: ${p} (by pattern)`]);
     for (const f of files) if (!opts.some(([v]) => v === f)) opts.push([f, `${n}: ${f}`]);
-    if (!files.length) opts.push(['', `${n}: ${p} (no file captured yet: once a run has finished)`, true]);
-    legacy[n] = `${n}: ${p} (every file it matches)`;
   }
   cur = cur || 'stdout';
-  if (!opts.some(([v]) => v === cur)) opts.push([cur, legacy[cur] || cur]);  // (as saved before: shown as it is)
+  if (!opts.some(([v]) => v === cur)) opts.push([cur, cur]);  // (as saved before, or a path with wildcards: shown as it is)
   return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(([v, l, off]) => `<option value="${esc(v)}" ${off ? 'disabled' : v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 }
 function postHtml() {
@@ -3981,8 +3993,9 @@ function postHtml() {
   const opt = (v, cur, l) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
   const exRow = (e, i) => {
     const how = PP_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
-    return `<div class="srow extract" data-pprow="extract" data-files="${esc(e.files || 'all')}"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
-      ${ppFileSelect(e.file, 'data-r="file"', "the file of the run it is in: stdout, stderr, an output file, or one of the files an output's path with wildcards captured in the finished runs")}
+    const pick = ppIsPattern(e.file);
+    return `<div class="srow extract" data-pprow="extract" data-files="${esc(e.files ?? 'all')}"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
+      <span class="ppfile${pick ? ' pick' : ''}">${ppFileSelect(e.file, 'data-r="file"', "the file of the run it is in: stdout, stderr, an output file, an output's path with wildcards (bench_out/*.csv: which of the files it matches, beside), or one of the files it captured in the finished runs")}${pick ? ppFilesPick(e.files) : ''}</span>
       <select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>
       ${how === 'csv' ? comboHtml('pp-col-' + i, detail || '', () => ppColumns(i), PP_HOW[how][1], false, {attrs: 'data-r="detail"', full: true, title: PP_HOW[how][2] + ' (▾: the columns of the file, in the run shown below)', paths: true, none: 'no columns to list: the file is not in the run shown below (or not a CSV); type the column name or number'})
         : `<input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">`}
@@ -4062,9 +4075,10 @@ function ppLiveHtml() {
   const inRuns = runs.filter(isIn), real = runs.filter(r => r.id), unticked = (f.leave_out || []).length;
   const counts = vals.map(v => [v, inRuns.filter(r => r.metrics[v.n] !== undefined).length]);
   const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (runPost.file || 'stdout')).map(v => {
-    const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`;
+    const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`, rd = (fs.reads || {})[n];
+    if (rd && !rd.includes(fs.rel)) return `<span class="meta">${c}: not read from this file: ${rd.length ? `it reads ${rd.slice(0, 3).map(x => `<code>${esc(x)}</code>`).join(', ')}${rd.length > 3 ? ` and ${rd.length - 3} more` : ''}` : `<span class="bad">there is no file number ${esc(e.files)}</span> (${fs.files.length} match, from 0)`}</span>`;
     if (e.how === 'csv') { const cs = sp.filter(x => !x.head), rows = cs.length, used = cs.filter(x => x.used).length, at = cs.findIndex(x => x.used) + 1;
-      const which = used === rows ? 'all used' : used === 1 ? `row ${at} used` : used ? `${used} used` : `<span class="bad">none used</span> (there is no row ${+e.match + 1})`;
+      const which = used === rows ? 'all used' : used === 1 ? `row ${at} used` : used ? `${used} used` : `<span class="bad">none used</span>${/^\d+$/.test(String(e.match)) ? ` (there is no row ${+e.match + 1})` : ''}`;
       return `<span class="${rows ? 'meta' : 'bad'}">${c}: ${rows ? `column ${esc(e.column)}, ${rows} row${rows > 1 ? 's' : ''}${rows > 1 || !used ? `: ${which}` : ''}` : sp.length ? 'the column is empty' : `no column ${esc(e.column)}`}</span>`; }
     return e.how && e.how !== 'regex' ? `<span class="meta">${c}: ${esc(PP_HOW[e.how][0])}</span>` : `<span class="${sp.length ? 'meta' : 'bad'}">${c}: ${sp.length ? `${sp.length}${sp.length >= 500 ? '+' : ''} match${sp.length > 1 ? 'es' : ''}` : 'no match'}</span>`;
   }).join(' · ') : '';
@@ -4085,7 +4099,8 @@ function readPost() {
   if (!ed || !runPost || !runPost.form) return runPost && runPost.form;
   const rows = k => [...ed.querySelectorAll(`[data-pprow="${k}"]`)], val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? e.value : ''; };
   const extract = rows('extract').map(r => { const how = val(r, 'how') || 'regex', d = val(r, 'detail');
-    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(), files: r.dataset.files || 'all',
+    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(),
+      files: r.querySelector('[data-r="files"]') ? (val(r, 'files') === 'nth' ? String(Math.max(0, parseInt(val(r, 'filesnth'), 10) || 0)) : val(r, 'files')) : 'all',
       group: how === 'regex' && val(r, 'group') !== (rxGroups(d).length ? '1' : '0') ? val(r, 'group') : ''}; });
   const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim()}));
   const c = ed.querySelector('[data-ppcombine]');
@@ -4178,7 +4193,7 @@ $('#run-view').addEventListener('change', ev => {
     names.forEach(n => t.checked ? left.delete(n) : left.add(n));
     f.leave_out = [...left]; updatePostLive(); return schedulePostPreview(100);
   }
-  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); runPost.pending = true; if (t.matches('[data-r=how]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
+  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); runPost.pending = true; if (t.matches('[data-r=how], [data-r=file]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
 });
 $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;
@@ -5338,7 +5353,7 @@ const LABELS = {name: 'name', description: 'description', code: 'code', variants
   scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
-const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.match ?? 'last') !== 'last' && e.how !== 'file' ? ` (${/^\d+$/.test(String(e.match)) ? 'number ' + e.match + ' from 0' : e.match})` : ''}`;
+const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column, json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.files ?? 'all') !== 'all' ? ` (${/^\d+$/.test(String(e.files)) ? 'file number ' + e.files + ' from 0' : e.files + ' file'})` : ''}${(e.match ?? 'last') !== 'last' && e.how !== 'file' ? ` (${/^\d+$/.test(String(e.match)) ? 'number ' + e.match + ' from 0' : e.match})` : ''}`;
 // Which one of a value found several times: last, first, the n-th (from 0; match = n in study.toml), or all.
 // The form has a select (data-r=match: last, first, nth, all) and the n beside it (data-r=nth), shown for n-th.
 const MATCHES = [['last', 'last'], ['first', 'first'], ['nth', 'n-th'], ['all', 'all (a list)']];
@@ -5347,6 +5362,12 @@ function matchHtml(m, nth, title) {
   return `<span class="matchsel"><select data-r="match" title="${esc(title)}">${MATCHES.map(([x, l]) => `<option value="${x}" ${x === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`
     + `<input type="number" data-r="nth" min="0" step="1" value="${esc(n)}" title="n: 0 is the first one, 1 the second, …" ${v === 'nth' ? '' : 'hidden'}></span>`;
 }
+document.addEventListener('change', ev => {  // (the n-th file: its number field)
+  if (ev.target.matches && ev.target.matches('.matchsel select[data-r="files"]')) {
+    const n = ev.target.parentNode.querySelector('[data-r="filesnth"]');
+    if (n) { n.hidden = ev.target.value !== 'nth'; if (!n.hidden) n.focus(); }
+  }
+}, true);
 const matchOf = (sel, nth) => sel === 'nth' ? String(Math.max(0, parseInt(nth, 10) || 0)) : /^\d+$/.test(String(sel ?? '')) ? String(sel) : (sel || 'last');
 document.addEventListener('change', ev => { if (ev.target.matches && ev.target.matches('select.zipsel')) ev.target.classList.toggle('on', !!ev.target.value); });
 document.addEventListener('change', ev => {  // (n-th: its number field)

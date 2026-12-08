@@ -1386,8 +1386,10 @@ def check_extract(rows, where: str) -> list[dict]:
       raise ValueError(f"{where}: {e['name']}: type = float, int or str")
     if "unit" in e and (not isinstance(e["unit"], str) or "\n" in e["unit"]):
       raise ValueError(f"{where}: {e['name']}: unit = a text (e.g. \"s\", \"GB/s\")")
-    if e.get("files", "all") not in EXTRACT_FILES:
-      raise ValueError(f"{where}: {e['name']}: files = {', '.join(EXTRACT_FILES)} (a pattern that matches several files: which)")
+    fs = e.get("files", "all")
+    if fs not in EXTRACT_FILES and not (isinstance(fs, int) and not isinstance(fs, bool) and fs >= 0):
+      raise ValueError(f"{where}: {e['name']}: files = {', '.join(EXTRACT_FILES)} or a number n (the n-th, from 0; "
+                       "a pattern that matches several files: which)")
     m = e.get("match", "last")
     if m not in ("first", "last", "all") and not (isinstance(m, int) and not isinstance(m, bool) and m >= 0):
       raise ValueError(f"{where}: {e['name']}: match = first, last (default), all, or a number n (the n-th, from 0)")
@@ -1723,9 +1725,11 @@ def run_files(run_dir: Path, pat: str) -> list[Path]:
   return sorted(f for f in run_dir.rglob("*") if f.is_file() and path_matches(rx, f.relative_to(run_dir).as_posix(), pat))
 
 
-def pick_files(files: list[Path], how: str) -> list[Path]:
+def pick_files(files: list[Path], how) -> list[Path]:
   """Of the files a pattern matched, those a value is read from: all (in order of their names), the first, the
-  last (by name), the newest (last changed)."""
+  last (by name), the n-th (a number, from 0; none if there are fewer), the newest (last changed)."""
+  if isinstance(how, int) and not isinstance(how, bool) or str(how).isdigit():
+    return files[int(how):int(how) + 1]
   if how == "first":
     return files[:1]
   if how == "last":
@@ -1743,9 +1747,11 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
   for e in study.extract:
     f = e.get("file") or "stdout"
     pat, how = file_pattern(outputs.get(f, f), values), e.get("how", "regex")
-    files = pick_files(run_files(run_dir, pat), e.get("files", "all"))
+    found_files = run_files(run_dir, pat)
+    files = pick_files(found_files, e.get("files", "all"))
     if not files:
-      problems.append(f"{e['name']}: no file {pat}")
+      problems.append(f"{e['name']}: " + (f"{pat} matches {len(found_files)} file{'s' if len(found_files) != 1 else ''}, so there is "
+                                          f"no number {e.get('files')} (from 0)" if found_files else f"no file {pat}"))
       continue
     if how == "file":  # (kept whole, each file it matches: its path in the run's directory; several: a list)
       rels = [str(x.relative_to(run_dir)) for x in files]
@@ -2031,7 +2037,7 @@ def study_to_form(data: dict, d: Path) -> dict:
               "file": str(u.get("file", "")), "lang": u.get("lang", "python" if str(u.get("file", "")).endswith(".py") else "shell"),
               "src": "repo" if u.get("as") == "script" and u.get("file") else "here",
               "patches": [str(x) for x in u.get("patches") or []]} for u in data.get("use", [])],
-    "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "files": e.get("files", "all"), "how": e.get("how", "regex"),
+    "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "files": str(e.get("files", "all")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
                  "unit": str(e.get("unit", ""))}
@@ -2091,10 +2097,11 @@ def extract_from_form(rows: list) -> list[dict]:
       if not (m in ("first", "all") or m.isdigit()):
         raise ValueError(f"{item['name']}: which one: first, last, all, or a number (from 0), not {m!r}")
       item["match"] = int(m) if m.isdigit() else m
-    if t("files", e) and t("files", e) != "all":
-      if t("files", e) not in EXTRACT_FILES:
-        raise ValueError(f"{item['name']}: which file: {', '.join(EXTRACT_FILES)}, not {t('files', e)!r}")
-      item["files"] = t("files", e)
+    fs = str(e.get("files") if e.get("files") is not None else "").strip()  # (0: the first file; not empty)
+    if fs and fs != "all":
+      if fs not in EXTRACT_FILES and not fs.isdigit():
+        raise ValueError(f"{item['name']}: which file: {', '.join(EXTRACT_FILES)} or a number (from 0), not {fs!r}")
+      item["files"] = int(fs) if fs.isdigit() else fs
     if what and t("unit", e):
       item["unit"] = t("unit", e)
     if what == "regex" and t("group", e):
