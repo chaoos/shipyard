@@ -775,15 +775,19 @@ const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
 const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
 const isWarm = (d, rep) => rep <= (d.warmup || 0);
 // which repeats Plot, Results and Post-process use (a study with warm-up repeats): the others (default), the warm-up
-// ones, or both; a view of the study's runs (summary.csv and results.csv stay as they are)
-let runReps = {warm: false, rep: true};
-const repsOk = (rep, warmup) => !warmup ? true : rep <= warmup ? runReps.warm : runReps.rep;
-const repsArg = () => runReps.warm ? (runReps.rep ? 'both' : 'warmup') : 'repeats';
-const repsText = () => runReps.warm ? (runReps.rep ? 'warm-up and repeat runs' : 'only the warm-up runs') : 'without the warm-up runs';
+// ones, or both. The study's show_repeats (saved with the plots: Plot → Save); summary.csv and results.csv stay as they are
+const REPS_OF = {repeats: {warm: false, rep: true}, warmup: {warm: true, rep: false}, both: {warm: true, rep: true}};
+let runReps = null;  // (as ticked, not saved yet; null: as saved)
+const savedReps = () => (runData && runData.name === runSel && runData.show_repeats) || 'repeats';
+const repsNow = () => runReps || REPS_OF[savedReps()] || REPS_OF.repeats;
+const repsOk = (rep, warmup) => !warmup ? true : rep <= warmup ? repsNow().warm : repsNow().rep;
+const repsArg = () => repsNow().warm ? (repsNow().rep ? 'both' : 'warmup') : 'repeats';
+const repsDirty = () => repsArg() !== savedReps();
+const repsText = () => repsNow().warm ? (repsNow().rep ? 'warm-up and repeat runs' : 'only the warm-up runs') : 'without the warm-up runs';
 function repsHtml(warmup) {  // (the two boxes; none without warm-up repeats)
   if (!warmup) return '';
-  const box = (k, l, t) => `<label title="${esc(t)}"><input type="checkbox" data-reps="${k}" ${runReps[k] ? 'checked' : ''}> ${l}</label>`;
-  return `<span class="row meta" style="gap:10px" title="the runs Plot, Results and Post-process use (the same for the three; summary.csv and results.csv stay as they are)">${box('warm', 'warm-up runs', `the warm-up repeats (the first ${warmup} of each point)`)}${box('rep', 'repeat runs', 'the repeats after the warm-up')}</span>`;
+  const box = (k, l, t) => `<label title="${esc(t)}"><input type="checkbox" data-reps="${k}" ${repsNow()[k] ? 'checked' : ''}> ${l}</label>`;
+  return `<span class="row meta" style="gap:10px" title="the runs Plot, Results and Post-process use (the same for the three; summary.csv and results.csv stay as they are)">${box('warm', 'warm-up runs', `the warm-up repeats (the first ${warmup} of each point)`)}${box('rep', 'repeat runs', 'the repeats after the warm-up')}${repsDirty() ? `<span class="meta" title="saved with the plots (show_repeats in study.toml)">${runTab === 'plot' ? 'not saved yet' : 'not saved yet: Save in Plot'}</span>` : ''}</span>`;
 }
 const warmBadge = (d, rep) => isWarm(d, rep) ? ` <span class="badge warm" title="${esc(WARM_TIP)}">warm-up</span>` : '';
 const ACTIVE = ['queued', 'starting', 'running'];
@@ -2157,7 +2161,7 @@ function fromHash() {
     }).catch(e => toast(`build ${id}: ${e.message}`, 6000));
   } else if (rm) {
     view = 'run';
-    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runResTarget = ''; runReps = {warm: false, rep: true}; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
+    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runResTarget = ''; runReps = null; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
   } else if (c) {
     view = 'config';
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
@@ -4543,7 +4547,7 @@ const PLOT_TPL = [['strong', 'strong scaling'], ['weak', 'weak scaling'], ['thro
 const plotNum = v => typeof v === 'number' && isFinite(v);
 const plotCmp = (a, b) => plotNum(a) && plotNum(b) ? a - b : String(a).localeCompare(String(b), undefined, {numeric: true});
 const plotDark = () => { const c = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); return /^#/.test(c) && parseInt(c.slice(1, 3), 16) < 0x80; };
-const plotDirty = () => !!(runPlot && runPlot.orig !== undefined && JSON.stringify(runPlot.plots) !== runPlot.orig);
+const plotDirty = () => !!(runPlot && runPlot.orig !== undefined && JSON.stringify(runPlot.plots) !== runPlot.orig) || repsDirty();
 // A run's value of a name: a value of its point, a derived column, a value taken, its machine, time, nodes, repeat.
 function plotField(r, k) {
   if (k === 'machine') return r.target;
@@ -5039,12 +5043,16 @@ $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;
   if (!runPlot || !t.closest('#pl')) return;
   if (t.closest('[data-plrefresh]')) return loadPlotData();
-  if (t.closest('[data-plrevert]')) { runPlot.plots = JSON.parse(runPlot.orig); runPlot.pick = null; return rerenderPlot(); }
+  if (t.closest('[data-plrevert]')) { runPlot.plots = JSON.parse(runPlot.orig); runPlot.pick = null; runReps = null; return rerenderPlot(); }
   if (t.closest('[data-plsave]')) {
     const bad = runPlot.plots.find(p => !String(p.name || '').trim());
     if (bad) return toast('Each plot needs a name', 6000);
     runPlot.saving = true; updatePlotHead();
-    try { await api(`/api/study/${encodeURIComponent(runSel)}/plots`, {plots: runPlot.plots}); runPlot.orig = JSON.stringify(runPlot.plots); toast('Plots saved'); runFormFor = undefined; }
+    try {
+      const shown = repsArg();
+      await api(`/api/study/${encodeURIComponent(runSel)}/plots`, {plots: runPlot.plots, show_repeats: shown});
+      runPlot.orig = JSON.stringify(runPlot.plots); if (runData) runData.show_repeats = shown; runReps = null; toast('Plots saved'); runFormFor = undefined;
+    }
     catch (e) { toast(e.message, 8000); }
     runPlot.saving = false; return updatePlotHead();
   }
@@ -6724,8 +6732,9 @@ $('#run-view').addEventListener('change', ev => {
   const t = ev.target;
   if (t.matches('[data-resfilter]')) { runResTarget = t.value; return renderRun(); }
   if (t.matches('[data-reps]')) {  // (warm-up and/or repeat runs: at least one)
-    runReps[t.dataset.reps] = t.checked;
+    runReps = {...repsNow(), [t.dataset.reps]: t.checked};
     if (!runReps.warm && !runReps.rep) runReps[t.dataset.reps === 'warm' ? 'rep' : 'warm'] = true;
+    if (!repsDirty()) runReps = null;
     if (runTab === 'process') return loadPostPreview();
     return runTab === 'plot' ? rerenderPlot() : renderRun();
   }

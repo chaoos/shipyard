@@ -28,7 +28,8 @@ from .params import instance_name, value_text
 
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
-              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on", "shared"}  # (command, resources, run, inputs: studies written before the job script)
+              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on", "shared",
+              "show_repeats"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit"}
@@ -477,6 +478,10 @@ class Study:
     self.keep = list(dict.fromkeys(keep))
     self.derive_cols = check_derive(d.get("derive", []), self.name)
     self.plots = check_plots(d.get("plot", []), self.name)
+    self.show_repeats = d.get("show_repeats", "repeats")  # (the runs Plot, Results and Post-process use: SHOW_REPEATS)
+    if self.show_repeats not in SHOW_REPEATS:
+      raise ValueError(f"{self.name}: show_repeats = {' | '.join(repr(x) for x in SHOW_REPEATS)} (the runs the plots, results and "
+                       "Post-process of the page use: without the warm-up repeats, only those, or both)")
     self.combine = str(d.get("combine", "") or "")
     self.only, self.leave_out = d.get("only", []), d.get("leave_out", [])
     for k in ("only", "leave_out"):
@@ -1552,6 +1557,9 @@ def check_derive(rows, where: str) -> list[dict]:
   return out
 
 
+SHOW_REPEATS = ("repeats", "warmup", "both")  # (show_repeats: the default first)
+
+
 def check_plots(rows, where: str) -> list[dict]:
   """[[plot]]: the study's plots (tab Plot): a name, x, y (one or more), and how they look (PLOT_KEYS); a plot written
   by the page, kept as it is (only what would not draw is wrong)."""
@@ -1973,7 +1981,7 @@ def write_if_changed(path: Path, text: str) -> bool:
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
 STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "tasks", "script", "collect",
-               "hooks", "results", "keep", "combine", "only", "leave_out", "array_limit"]
+               "hooks", "results", "keep", "combine", "only", "leave_out", "show_repeats", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
 
@@ -2070,7 +2078,7 @@ def study_to_form(data: dict, d: Path) -> dict:
                 for e in data.get("extract", []) if e.get("how") != "file"],
     "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", ""))} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
-    "plots": [dict(p) for p in data.get("plot", [])],
+    "plots": [dict(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
     "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],
     "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else ""} for x in data.get("patch", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
@@ -2369,6 +2377,11 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   plots = plots_from_form(f.get("plots") or [])
   if plots:
     data["plot"] = plots
+  shown = str(f.get("show_repeats") or "repeats")
+  if shown not in SHOW_REPEATS:
+    raise ValueError(f"the runs shown: {', '.join(SHOW_REPEATS)}")
+  if shown != "repeats":
+    data["show_repeats"] = shown
   patches = []
   for x in f.get("patches") or []:
     if not isinstance(x, dict) or not str(x.get("diff") or "").strip():

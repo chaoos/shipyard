@@ -1347,7 +1347,7 @@ rm -rf "$d"
             "per_run": {f"{r['target']} {r['slug']}": r["node_hours"] for r in every if r["rep"] == 1},
             "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
-            "warmup": s.warmup,
+            "warmup": s.warmup, "show_repeats": s.show_repeats,
             "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()],
             "axes": {**s.lead_axes(), **s.axes, **s.zip}, "zip": s.zip_groups, "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
@@ -2266,10 +2266,13 @@ fi
                 only=str(post.get("only") or ""), leave_out=list(post.get("leave_out") or []))
     return self.save_study(name, form)
 
-  def save_plots(self, name, plots) -> dict:
-    """The study's plots (tab Plot) saved into its study.toml (the results stay as they are)."""
+  def save_plots(self, name, plots, show_repeats=None) -> dict:
+    """The study's plots (tab Plot) saved into its study.toml, with show_repeats if given (the runs the plots, results and
+    Post-process use; the results stay as they are)."""
     form = self.study_form(name)["form"]
     form["plots"] = list(plots or [])
+    if show_repeats is not None:
+      form["show_repeats"] = show_repeats
     return self.save_study(name, form, results=False)
 
   def keep_files(self, s: Study, local: Path, under: str, rels, keep: set):
