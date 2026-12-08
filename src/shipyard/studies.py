@@ -149,10 +149,21 @@ def size_value(xs: list):
   return xs[0] if len(xs) == 1 else "x".join(value_text(x) for x in xs)
 
 
+GRID_RE = re.compile(r"\s*[^\sx,]+(?:\s*x\s*[^\sx,]+)*\s*")  # (2x2x1: no x at an end, none doubled)
+
+
+def grid_parts(v, where: str, what: str) -> list[str]:
+  """The parts of a grid of the scaling (2x2x1); x1x2 (an x too many), 2xx2: an error."""
+  if not isinstance(v, (list, tuple, int, float)) and not GRID_RE.fullmatch(str(v)):
+    raise ValueError(f"{where}: {value_text(v)!r}: {what}")
+  return parts_of(v)
+
+
 def counts_of(v, where: str) -> list[int]:
   """A count of the scaled resource: a whole number, or a grid (2x2x1: 4, split per direction)."""
+  what = "a whole number (4) or a grid (2x2x1)"
   try:
-    out = [int(x) for x in parts_of(v)]
+    out = [int(x) for x in grid_parts(v, where, what)]
   except ValueError:
     out = []
   if not out or any(x < 1 for x in out):
@@ -381,7 +392,7 @@ class Study:
       for c in sc["counts"]:
         counts_of(c, f"{self.name}: scaling: {over}")
       for x in sc["size"]:
-        [number(y, f"{self.name}: scaling: size") for y in parts_of(x)]
+        [number(y, f"{self.name}: scaling: size") for y in grid_parts(x, f"{self.name}: scaling: size", "a number or a grid (256x256x256)")]
       clash = {over, f"{over}_grid", "size", "local_size"} & (set(self.axes) | set(self.zip))
       if clash:
         raise ValueError(f"{self.name}: {', '.join(sorted(clash))}: a name the scaling gives already (rename the value)")
@@ -733,7 +744,7 @@ class Study:
     p[over] = count
     p[f"{over}_grid"] = "x".join(map(str, grid))  # (always: a count alone is a grid of one)
     given = "size" if strong else "local_size"
-    s = [number(x, given) for x in parts_of(p[given])]
+    s = [number(x, given) for x in grid_parts(p[given], given, "a number or a grid (256x256x256)")]
     p[given] = size_value(s)
     if len(s) == 1:
       n = s[0]

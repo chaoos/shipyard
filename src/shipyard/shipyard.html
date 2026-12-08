@@ -524,6 +524,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .vrow.vhead > span { border-top: 0; padding: 0 0 2px; font-size: 12px; }
 .vrow .vdesc { font-weight: 500; } .vrow .vdesc input { font-weight: normal; }
 .vrow input[type=text] { width: 100%; min-width: 0; }
+.vrow .vfield:has([data-scbad]) { flex-wrap: wrap; } .vrow [data-scbad] { flex-basis: 100%; margin-top: 0 !important; font-size: 12.5px; } .vrow [data-scbad]:empty { display: none; }
 .vrow select.zipsel { width: auto; flex: none; font-size: 12.5px; padding: 2px 4px; color: var(--muted); }
 .vrow select.zipsel.on { color: var(--accent); border-color: var(--accent); font-weight: 600; }
 .vrow .vhint { grid-column: 2 / -1; margin: -2px 0 6px; font-size: 12.5px; color: var(--muted); }
@@ -4849,6 +4850,16 @@ document.addEventListener('click', ev => { const b = ev.target.closest('[data-co
 const sselect = (key, value, opts) => `<select data-s="${key}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 const splitVals = t => (/[,\n]/.test(t || '') ? String(t).split(/[,\n]+/) : String(t || '').trim().split(/\s+/)).filter(x => x.trim());
 const axisValues = a => splitVals(a.values);
+// the counts or sizes of the scaling that do not read (as the server checks them): x1x2x2x2 (an x too many), 2xx2, 1x0, 4a
+const NUM_RE = '\\d+(?:\\.\\d*)?(?:e[+-]?\\d+)?';
+const scalingBad = (text, k) => splitVals(text).map(x => x.trim()).filter(x =>
+  !(k === 'counts' ? /^0*[1-9]\d*(?:\s*x\s*0*[1-9]\d*)*$/i : new RegExp(`^${NUM_RE}(?:\\s*x\\s*${NUM_RE})*$`, 'i')).test(x));
+const scalingBadText = (bad, k) => bad.length ? `${bad.map(x => `<code>${esc(x)}</code>`).join(', ')}: ${k === 'counts' ? 'not a whole number (4) or a grid (2x2x1)' : 'not a number or a grid (256x256x256)'}${bad.some(x => /^x|x$|xx/i.test(x)) ? ' (an x too many)' : ''}` : '';
+function markScaling(inp) {  // (the field red, and what does not read below it)
+  const k = inp.dataset.s.split('.')[1], bad = scalingBad(inp.value, k), m = inp.closest('.vrow') && inp.closest('.vrow').querySelector(`[data-scbad="${k}"]`);
+  inp.classList.toggle('invalid', bad.length > 0);
+  if (m) m.innerHTML = scalingBadText(bad, k);
+}
 // a value's group of paired values: '' (not paired: every combination), else its name (A, B …: the values of a group go
 // through their values together, the groups are crossed); true: the one group of before
 const zipOf = a => a.zip === true ? 'A' : String(a.zip || '').trim();
@@ -5003,12 +5014,12 @@ function studyEditorHtml(isNew) {
       ${vhead}
       ${vrow('scaled resource', '<span class="meta">its name: the placeholder below</span>', comboHtml('sf-over', sc.over || 'nodes', [...['nodes', 'ntasks', 'gpus', 'threads'].map(x => [x, 'usual']), ...(f.axes || []).map(a => a.name.trim()).filter(n => n && !['nodes', 'ntasks', 'gpus', 'threads'].includes(n)).map(n => [n, 'values of the study'])], 'nodes', false, {attrs: 'data-s="scaling.over"', width: '160px'}),
         `what grows from run to run: <code>nodes</code>, <code>ntasks</code>, <code>gpus</code>, <code>threads</code> …; use its placeholder in the job script, e.g. <code>#SBATCH --nodes={nodes}</code>`)}
-      ${vrow(`how many ${esc(over)}`, `${phChip(over)} ${phChip(over + '_grid')}`, `<input type="text" data-s="scaling.counts" value="${esc(sc.counts || '')}" placeholder="1, 2, 4, 8, 16" spellcheck="false" class="mono">`,
+      ${vrow(`how many ${esc(over)}`, `${phChip(over)} ${phChip(over + '_grid')}`, `<input type="text" data-s="scaling.counts" value="${esc(sc.counts || '')}" placeholder="1, 2, 4, 8, 16" spellcheck="false" class="mono${scalingBad(sc.counts, 'counts').length ? ' invalid' : ''}"><div class="err-inline" style="margin-top:4px" data-scbad="counts">${scalingBadText(scalingBad(sc.counts, 'counts'), 'counts')}</div>`,
         `one run each (times the other values). A problem split per direction: grids like <code>1x1x1, 2x1x1, 2x2x1</code>; then <code>{${esc(over)}}</code> is the product and <code>{${esc(over)}_grid}</code> the grid (a count alone: the count)`)}
       ${sc.kind === 'strong'
-        ? vrow('problem size (the whole)', `${phChip('size')} ${phChip('local_size')}`, `<input type="text" data-s="scaling.size" value="${esc(sc.size || '')}" placeholder="1000000  or  256x256x256" spellcheck="false" class="mono">`,
+        ? vrow('problem size (the whole)', `${phChip('size')} ${phChip('local_size')}`, `<input type="text" data-s="scaling.size" value="${esc(sc.size || '')}" placeholder="1000000  or  256x256x256" spellcheck="false" class="mono${scalingBad(sc.size, 'size').length ? ' invalid' : ''}"><div class="err-inline" style="margin-top:4px" data-scbad="size">${scalingBadText(scalingBad(sc.size, 'size'), 'size')}</div>`,
           `the same in every run (several: a curve each): <code>{size}</code>. Shipyard works out the part of each one of ${esc(over)}: <code>{local_size}</code> = size / ${esc(over)} (per direction for grids; it must divide)`)
-        : vrow(`size per one of ${esc(over)}`, `${phChip('local_size')} ${phChip('size')}`, `<input type="text" data-s="scaling.size" value="${esc(sc.size || '')}" placeholder="100000  or  64x64x64" spellcheck="false" class="mono">`,
+        : vrow(`size per one of ${esc(over)}`, `${phChip('local_size')} ${phChip('size')}`, `<input type="text" data-s="scaling.size" value="${esc(sc.size || '')}" placeholder="100000  or  64x64x64" spellcheck="false" class="mono${scalingBad(sc.size, 'size').length ? ' invalid' : ''}"><div class="err-inline" style="margin-top:4px" data-scbad="size">${scalingBadText(scalingBad(sc.size, 'size'), 'size')}</div>`,
           `the same in every run (several: a curve each): <code>{local_size}</code>. Shipyard works out the whole problem: <code>{size}</code> = local size × ${esc(over)} (per direction for grids)`)}
     </div>` : ''}`;
   const sections = [
@@ -5382,6 +5393,7 @@ function summaryHtml(f = readStudyForm()) {
   if (!n.targets.length) missing.push(['where', 'a machine to run on']);
   if (n.scaling.kind && !splitVals(n.scaling.counts).length) missing.push(['varies', `how many ${n.scaling.over} (the scaling)`]);
   if (n.scaling.kind && !splitVals(n.scaling.size).length) missing.push(['varies', 'the problem size (the scaling)']);
+  for (const k of ['counts', 'size']) if (n.scaling.kind && scalingBad(n.scaling[k], k).length) missing.push(['varies', `${k === 'counts' ? 'how many ' + n.scaling.over : 'the problem size'} (the scaling) that reads, not ${scalingBad(n.scaling[k], k).join(', ')}`]);
   if (!n.script.trim()) missing.push(['script', 'a job script']);
   if (n.uses.some(u => u.as === 'flag') && !n.script.includes('{args}')) missing.push(['script', '{args} in the job script (where the flags go)']);
   for (const x of ((p && p.source_files) || []).filter(x => !x.ok)) missing.push(['varies', `${x.file} in the code's repository (at ${x.sha.slice(0, 10)})`]);
@@ -6169,6 +6181,7 @@ $('#run-view').addEventListener('input', ev => {
   if (ev.target.id === 'sf-tryfile') { runTry.file = ev.target.value; return; }
   if (ev.target.closest('.notform')) return;
   if (!ev.target.closest('#study-form')) return;
+  if (/^scaling\.(counts|size)$/.test(ev.target.dataset.s || '')) markScaling(ev.target);
   if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
   for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
   const up = ev.target.closest('[data-upatches]');
