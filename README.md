@@ -463,7 +463,9 @@ examples:
    `scope = "point" | "target" | "study"` (who shares it: the repeats of a point, the points of a
    machine, the study's runs there) and `per_build = false` (one for every build). The job makes it
    (`$SHIPYARD_SHARED_DIR`, also in `shipyard.env.sh`); shipyard never empties it and does not copy it
-   back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones.
+   back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones. A run's details
+   (click it) show the files of its shared directory too, after its own, marked *shared* (the text
+   ones can be opened; read from the machine, as they are now).
 5. **Build:** the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log

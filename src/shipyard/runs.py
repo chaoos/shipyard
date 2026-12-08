@@ -2366,7 +2366,49 @@ fi
     log.info(f"study {r['study']}: run {r['id']} ({r['target']} {r['slug']} r{r['rep']}) reset" + (f"; {error}" if error else ""))
     return {"run": r["id"], "study": s.name, "trial": s.trial, "error": error}
 
+  SHARED_TAB = "@shared/"  # (a file of the run's shared directory, as run_log names it)
+
   def run_log(self, run_id, nbytes=20000, file=None) -> dict:
+    """run_files_log, and the files of the run's shared directory ({shared_dir}, on the machine: shared with other
+    runs, never copied back): shared {dir, files [{name, size, text}], error}; file @shared/PATH: the end of that one."""
+    shared = file[len(self.SHARED_TAB):] if file and file.startswith(self.SHARED_TAB) else None
+    if shared is not None and (not shared or shared.startswith("/") or ".." in Path(shared).parts):
+      raise ValueError(f"not a file of the shared directory: {shared}")
+    out = self.run_files_log(run_id, nbytes, None if shared is not None else file)
+    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
+    sd = json.loads(r["run_env"] or "{}").get("shared_dir")
+    if not sd:
+      if shared is not None:
+        raise NotFound(f"run {run_id} has no shared directory")
+      return out
+    m, q = self.machine(r["target"]), shlex.quote
+    cache = getattr(self, "_shared_ls", {})
+    hit = cache.get((r["target"], sd))
+    if hit and time.time() - hit[0] < 30:  # (the page asks every few seconds)
+      out["shared"] = hit[1]
+    else:
+      e = {"dir": sd, "files": []}
+      try:  # (each file: size, whether it is text; at most 300, 4 levels down)
+        text = m.sh(f"cd {q(sd)} 2>/dev/null || exit 0\nfind . -maxdepth 4 -type f 2>/dev/null | head -300 | while IFS= read -r f; do "
+                    "z=$(stat -c %s \"$f\" 2>/dev/null); t=0; [ \"${z:-0}\" -gt 0 ] && grep -Iq . \"$f\" 2>/dev/null && t=1; "
+                    "printf '%s\\t%s\\t%s\\n' \"$z\" \"$t\" \"${f#./}\"; done\ntrue\n", timeout=60).decode("utf-8", "replace")
+        for ln in text.splitlines():
+          z, t, name = (ln.split("\t", 2) + ["", ""])[:3]
+          if name and z.isdigit():
+            e["files"].append({"name": name, "size": int(z), "text": t == "1"})
+        e["files"].sort(key=lambda f: f["name"])
+      except Exception as x:  # (the machine not reached: said)
+        e["error"] = str(x)
+      cache[(r["target"], sd)] = (time.time(), e)
+      self._shared_ls = cache
+      out["shared"] = e
+    if shared is not None:
+      data = m.sh(f"tail -c {int(nbytes)} {q(sd + '/' + shared)} 2>/dev/null; true", timeout=60)
+      size = next((f["size"] for f in out["shared"]["files"] if f["name"] == shared), len(data))
+      out.update(file=self.SHARED_TAB + shared, text=data.decode("utf-8", "replace"), cut=size > nbytes)
+    return out
+
+  def run_files_log(self, run_id, nbytes=20000, file=None) -> dict:
     """The end of a run's stdout and stderr, the other text files it wrote (files: name, size) and, with file, the end
     of that one: what was collected once it ended, else from its machine."""
     r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))

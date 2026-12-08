@@ -913,7 +913,7 @@ def cmd_study_log(y: Yard, args):
   r = find_run(y, args.study, args.point, args.target, args.rep, args.trial)
   shown = {"stdout": "", "stderr": ""}
   while True:
-    out = y.run_log(r["id"], args.bytes)
+    out = y.run_files_log(r["id"], args.bytes)
     for k in ("stdout", "stderr"):
       text = out[k]
       if text != shown[k]:
