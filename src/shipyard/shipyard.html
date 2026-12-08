@@ -6495,7 +6495,7 @@ function runLogHtml(d) {
   const x = r.run, L = runLog || {};
   return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${d.repeats > 1 ? ' · rep ' + r.rep : ''}</b>${badge(x.state)}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
-      <span style="margin-left:auto" class="row">${x.state === 'completed' || RUN_FAILED.includes(x.state) ? `<button class="small" data-run="again1" title="Submit this ${d.trial ? 'trial ' : ''}run again: the new run replaces its data (the files copied back, its values in the results)">${d.trial ? 'Try again' : 'Run again'}</button>` : ''}<button class="small" data-run="closelog">✕</button></span></div>
+      <span style="margin-left:auto" class="row">${x.state === 'completed' || RUN_FAILED.includes(x.state) ? `<button class="small" data-run="again1" title="Submit this ${d.trial ? 'trial ' : ''}run again: the new run replaces its data (the files copied back, its values in the results)">${d.trial ? 'Try again' : 'Run again'}</button>` : ''}${UNDER_WAY.includes(x.state) ? '' : `<button class="small" data-run="reset1" title="Back to new, as if never submitted: its directory on the machine, its files copied back, its row in the results and its state go (asks first)">Reset</button>`}<button class="small" data-run="closelog">✕</button></span></div>
     <div class="meta mono">${esc(x.run_dir || '')} · ${esc(r.instance || '')}</div>
     ${runSourceHtml(r, L.source)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${esc(x.error).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
@@ -6749,7 +6749,7 @@ $('#run-view').addEventListener('click', async ev => {
   if (act === 'clearbuilds') { runBuildSel.clear(); return renderRun(); }
   const trial = !!(runData && runData.trial), tw = trial ? 'trial ' : '';
   if (act === 'cancel' && !confirm(`Cancel the ${tw}runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
-  const one = act === 'again1' && runData && (runData.runs.find(x => x.run && x.run.id === runPick) || null);
+  const one = (act === 'again1' || act === 'reset1') && runData && (runData.runs.find(x => x.run && x.run.id === runPick) || null);
   if (act === 'again' && trial && !confirm(`Try again the ${b.textContent.replace(/\D/g, '')} finished trial runs${points.length ? ' of the chosen points' : ''}${onText}? Each new one replaces the old one.`)) return;
   if (!trial && ['missing', 'failed', 'again'].includes(act)) {  // (the real runs: what goes in, the trials, the shared data)
     const d = runData, want = {missing: x => !x, failed: x => x && RUN_FAILED.includes(x.state), again: x => x && (x.state === 'completed' || RUN_FAILED.includes(x.state))}[act];
@@ -6758,6 +6758,19 @@ $('#run-view').addEventListener('click', async ev => {
     if (!(await askStart(d, act, runs, d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length))) return;
   }
   if (act === 'again1' && (!one || !confirm(`${trial ? 'Try' : 'Run'} ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`))) return;
+  if (act === 'reset1') {
+    if (!one || !confirm(`Reset ${trial ? 'the trial run ' : ''}${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} to new? It cannot be undone. Deleted: its directory on ${one.target.split('%')[0]} (${one.run.run_dir || 'none'}), its files copied back, its row in the ${trial ? 'trial ' : ''}results and its state (log, values). The shared directory stays.`)) return;
+    runBusy.add(act); renderRun();
+    try {
+      const r = await api(`/api/run/${one.run.id}/reset`, {});
+      toast(r.error ? `Reset, but ${r.error}` : `${one.target} · ${one.slug} reset: new`, r.error ? 10000 : 3000);
+      runPick = null; runLog = null; runLogTab = null;
+      if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
+      if (runPlot) { runPlot.out = null; runPlot.cache = []; }
+    } catch (e) { toast(e.message, 8000); }
+    finally { runBusy.delete(act); await loadRun(true); }
+    return;
+  }
   if (act === 'try') {
     const x = await askTry(runData);
     if (!x) return;

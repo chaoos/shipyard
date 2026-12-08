@@ -928,6 +928,13 @@ def cmd_study_log(y: Yard, args):
   print(paint(f"--- {r['target']} {r['slug']} r{r['rep']}: {run_text(y.run_brief(y.one('SELECT * FROM runs WHERE id=?', (r['id'],))))}", "done"))
 
 
+def cmd_study_reset(y: Yard, args):
+  r = find_run(y, args.study, args.point, args.target, args.rep, args.trial)
+  out = y.reset_run(r["id"])
+  print(f"{args.study}: {r['target']} {r['slug']} r{r['rep']} reset (new)" + (paint(f"; {out['error']}", "failed") if out["error"] else ""))
+  return 1 if out["error"] else 0
+
+
 def add_study_parser(sub):
   p = sub.add_parser("study", help="Studies: runs of a code over parameters (shipyard study -h).")
   ss = p.add_subparsers(dest="scmd", required=True)
@@ -998,6 +1005,14 @@ def add_study_parser(sub):
   q.add_argument("--bytes", type=int, default=20000, help="How much of the end (default 20000).")
   q.add_argument("--trial", action="store_true", help="A trial run.")
   q.set_defaults(fn=cmd_study_log)
+  q = ss.add_parser("reset", help="A run back to new: its directory on the machine, its files copied back, its row in the "
+                    "results and its state removed (not while it is under way).")
+  q.add_argument("study")
+  q.add_argument("point", help="Its point as status names it (or the run's id).")
+  q.add_argument("--target", help="The machine or MACHINE%%ENV (if it runs on several).")
+  q.add_argument("--rep", type=int, help="The repeat (if there are several).")
+  q.add_argument("--trial", action="store_true", help="A trial run.")
+  q.set_defaults(fn=cmd_study_reset)
   q = ss.add_parser("drive")  # (internal: submit -d)
   q.add_argument("study")
   q.set_defaults(fn=cmd_study_drive)

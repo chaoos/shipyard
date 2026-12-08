@@ -321,6 +321,9 @@ class Handler(BaseHandler):
     self.hub.poll_runs(name)
     self.send_json({})
 
+  def post_run_reset(self, arg, rid):
+    self.send_json(self.hub.reset_run(int(rid)))
+
   def get_run_log(self, arg, rid):
     self.send_json(self.hub.run_log(int(rid), int(arg.get("bytes", 20000)), arg.get("file") or None))
 
@@ -384,6 +387,7 @@ Handler.ROUTES = [
   ("GET", r"/api/study/([\w.-]+)/download/(results\.csv|summary\.csv)", Handler.get_study_download),
   ("POST", r"/api/study/([\w.-]+)/poll", Handler.post_study_poll),
   ("GET", r"/api/run/(\d+)/log", Handler.get_run_log),
+  ("POST", r"/api/run/(\d+)/reset", Handler.post_run_reset),
   ("GET", r"/api/instances", Handler.get_instances),
   ("GET", r"/api/config", Handler.get_config),
   ("POST", r"/api/config/commit", Handler.post_config_commit),

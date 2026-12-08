@@ -2335,6 +2335,37 @@ fi
     return {**out, "lines": [f"source {q(jobdir)}/tasks/{int(r['task'])}.sh", f"source {q(root)}/snapshots/b{a['build']}/env.sh",
                              "shipyard_run_env"]}
 
+  def reset_run(self, run_id) -> dict:
+    """A run back to new, as if never submitted: its directory on the machine, its files copied back, its row in the
+    results (and the files kept there) and its state gone. Not while it is under way; the shared directory
+    ({shared_dir}, of other runs too) stays. {run, study, trial, error: its directory on the machine not removed}."""
+    r = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),))
+    if r["state"] in UNDER_WAY:
+      raise ValueError(f"run {run_id} is {r['state']}: cancel it first")
+    s = self.study(r["study"])
+    error = None
+    if r["run_dir"]:
+      try:
+        m = self.machine(r["target"])
+        if not r["run_dir"].startswith(f"{self.root(m)}/studies/{s.name}/"):
+          raise ValueError(f"{r['run_dir']}: not in the study's directory there")
+        d = shlex.quote(r["run_dir"])  # (and its point's directory, if that is empty now)
+        m.sh(f"rm -rf -- {d} && rmdir -- \"$(dirname -- {d})\" 2>/dev/null; true", timeout=300)
+      except Exception as e:  # (not reached: it stays there, said; reset anyway)
+        error = f"its directory on {base_of(r['target'])} stays ({r['run_dir']}): {e}"
+    local = self.local_run_dir(s, r)
+    shutil.rmtree(local, ignore_errors=True)
+    for d in (local.parent, local.parent.parent):  # (the point's and the machine's directories, if empty now)
+      with contextlib.suppress(OSError):
+        d.rmdir()
+    self.x("DELETE FROM runs WHERE id=? AND state NOT IN (" + ",".join("?" * len(UNDER_WAY)) + ")", (r["id"], *UNDER_WAY))
+    try:
+      self.write_results(s)
+    except Exception as e:
+      log.warning(f"study {s.name}: results not rewritten: {e}")
+    log.info(f"study {r['study']}: run {r['id']} ({r['target']} {r['slug']} r{r['rep']}) reset" + (f"; {error}" if error else ""))
+    return {"run": r["id"], "study": s.name, "trial": s.trial, "error": error}
+
   def run_log(self, run_id, nbytes=20000, file=None) -> dict:
     """The end of a run's stdout and stderr, the other text files it wrote (files: name, size) and, with file, the end
     of that one: what was collected once it ended, else from its machine."""

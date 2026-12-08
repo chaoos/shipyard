@@ -671,7 +671,9 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   its details; `shipyard study submit --again`), *Cancel*, for all points or the chosen ones (each run
   starts in an empty directory on the machine), and on all machines or one (*on*, `--on MACHINE`):
   *Run* only submits runs never submitted, so a machine added later runs alone; *Run again* on it
-  leaves the others as they are; *Delete* removes a study with
+  leaves the others as they are; *Reset* (a run's details; `shipyard study reset NAME POINT`) brings one run back
+  to new, as if never submitted: its directory on the machine, its files copied back, its row in the results and
+  its state go, after asking (not while it is under way; a trial run too; the shared directory stays); *Delete* removes a study with
   its results (not while runs are under way). Every change is checked as a whole before it is saved.
 - **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the study builds and
   snapshots no study has used for that many days.
