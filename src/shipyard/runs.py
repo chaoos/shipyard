@@ -31,7 +31,7 @@ from .studies import (ALWAYS_COLLECT, patch_names, source_path, regex_group, run
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
-from .config import run_table
+from .config import PLACEHOLDER, run_table
 
 UNDER_WAY = ("waiting", "submitting", "pending", "running")
 SLURM_STATES = {"COMPLETED": "completed", "FAILED": "failed", "TIMEOUT": "timeout", "OUT_OF_MEMORY": "oom",
@@ -130,6 +130,14 @@ def warmup_arrays(warmup: int, items: list) -> list:
 def on_target(target, on) -> bool:
   """Whether a run's target (MACHINE or MACHINE%ENV) is one of on (targets or machines; none: all)."""
   return not on or target in on or base_of(target) in on
+
+
+def run_layer_name(where: str) -> str:
+  """A run layer (machines.M.run, machines.M.envs.E.run, codes.C.run) as the page names it."""
+  parts = where.split(".")
+  if parts[0] == "machines":
+    return f"environment {'.'.join(parts[3:-1])} of machine {parts[1]}" if len(parts) > 3 and parts[2] == "envs" else f"machine {parts[1]}"
+  return f"code {parts[1]}" if len(parts) > 1 else where
 
 
 class Runs:
@@ -363,11 +371,11 @@ class Runs:
       out["node_hours"] = s.node_hours(rr["res"])
       shown = set()
       ph = []
-      def add(group, keys):
+      def add(group, keys, src=None):
         for k in keys:
           if k in rr["values"] and k not in shown:
             shown.add(k)
-            ph.append({"name": k, "value": value_text(rr["values"][k]), "group": group})
+            ph.append({"name": k, "value": value_text(rr["values"][k]), "group": group, **({"where": src[k]} if src else {})})
       lead = list(s.lead_axes())
       over = (s.scaling or {}).get("over")
       add("scaling", [over, f"{over}_grid", "size", "local_size"] if over else [])
@@ -376,6 +384,8 @@ class Runs:
       add("run", rr["groups"]["run"])
       add("build", sorted(rr["groups"]["build"]))
       add("machine", sorted(rr["groups"]["machine"]))
+      add("vars", sorted(rr["groups"]["vars"]), rr["groups"]["vars"])
+      add("runvars", sorted(rr["groups"]["runvars"]), rr["groups"]["runvars"])
       out["placeholders"] = ph
       return out
 
@@ -672,7 +682,9 @@ class Runs:
             root = self.root(m, resolve=False) or m.root_expr
             r = self.render(s.code, t, v, root)
             vals = {k: x for k, x in r["values"].items()}
-            env = [s.fill(line, vals, "run env", lenient=True) for line in merge_run(run_layers(cfg, s.code, t, v, r["order"]))["env"]]
+            mr = merge_run(run_layers(cfg, s.code, t, v, r["order"]))
+            vals.update({k: text_of(x) for k, x in mr["vars"].items()})
+            env = [s.fill(line, vals, "run env", lenient=True) for line in mr["env"]]
             body = "\n".join([r["env_sh"], *env, *pr["setup"]])
             exe = shlex.quote(pr["exe"])
             text = m.sh(f"""d=$(mktemp -d) || exit 0
@@ -783,6 +795,10 @@ rm -rf "$d"
         return c, (err if ref is not None else None) or missing[c]
       for t in s.targets[v]:
         tvars = {k: text_of(x) for k, x in cfg.targets[t].get("vars", {}).items()}
+        try:  # (and its run vars: the job script's #SBATCH lines may use them)
+          tvars.update({k: text_of(x) for k, x in merge_run(run_layers(cfg, s.code, t, v, []))["vars"].items()})
+        except ValueError:
+          pass
         for p in points:
           problem, inst, res, commit = p["problem"], None, {}, None
           if not problem:
@@ -902,10 +918,21 @@ rm -rf "$d"
     launcher = s.launcher or merged["launcher"] or "slurm"
     srun = on["srun"] if on["srun"] is not None else merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
     values["launcher"] = values["srun"] = ""  # (filled with the job script: {nodes}, {ntasks} of its #SBATCH lines, e.g. mpirun -n {ntasks}; {srun}: its old name)
+    # run vars ([... .run] vars of the machine, environment, codes): over a build var of the name, not over shipyard's own
+    rv = {k: text_of(x) for k, x in merged["vars"].items()}
+    own = (set(values) - set(r["var_src"])) | {"nodes", "ntasks", "args", "profile"}
+    for k in rv:
+      if k in own:
+        raise ValueError(f"{merged['vars_src'][k]}.vars: {k} is the name of one of shipyard's placeholders ({{{k}}}): rename it")
+    for _ in range(5):  # (they may use the build's placeholders, the run's, and each other)
+      rv = {k: PLACEHOLDER.sub(lambda m: str({**values, **rv}.get(m[1], m[0])), v) for k, v in rv.items()}
+    values.update(rv)
     for k in p["values"]:
       if k in values:
         raise ValueError(f"the value {k} has the name of one of shipyard's placeholders ({{{k}}}): rename it")
     values.update({k: value_text(x) for k, x in p["values"].items()})
+    for k in rv:  # (and the point's values)
+      values[k] = PLACEHOLDER.sub(lambda m: values[m[1]] if m[1] in p["values"] else m[0], values[k])
     launch = [srun, merged["rank_wrapper"]]
     sc = s.script_of(values, late={"launcher": launch, "srun": launch})
     values = sc["values"]
@@ -925,8 +952,11 @@ rm -rf "$d"
     req = merged["requires_run_env"] + [v for v in s.data.get("run", {}).get("requires_run_env", [])
                                         if v not in merged["requires_run_env"]]
     groups = {"run": list(run_vals), "launch": ["launcher", "nodes", "ntasks", "args"], "point": list(p["values"]),
-              "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args") and k not in r["machine_keys"]],
-              "machine": [k for k in r["machine_keys"] if k in r["values"] and k != "jobs"]}
+              "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args") and k not in r["machine_keys"]
+                        and k not in r["var_src"]],
+              "machine": [k for k in r["machine_keys"] if k in r["values"] and k != "jobs" and k not in r["var_src"]],
+              "vars": {k: r["var_src"][k] for k in r["var_src"] if k not in rv},
+              "runvars": {k: run_layer_name(merged["vars_src"][k]) for k in rv}}
     out = {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
            "parallel": merged["parallel"] or 1,
            "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
@@ -1066,6 +1096,11 @@ rm -rf "$d"
         src, n = "the values used as flags (Values: used as a flag)", pl
       elif k == "profile":
         src, n = "the profiler's command (Profile), in the repeats it profiles" + ("" if v else ": not this one"), js
+      elif k in merged["vars"]:
+        w = merged["vars_src"][k]
+        src, n = f"a run var of {run_layer_name(w)} ({w}.vars)", next((c for (wh, _), c in zip(layers, cl) if wh == w), None)
+      elif k in r["var_src"]:
+        src, n = f"a build var of {r['var_src'][k]}", bl
       elif k in r["values"]:
         src, n = BUILTIN.get(k) or ("of a code it needs" if "." in k else "a var of its build (vars of the machine, environment or code)"), bl
         if not snap and k in ("prefix", "build"):

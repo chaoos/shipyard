@@ -933,10 +933,13 @@ def on_settings(on: dict, target: str) -> dict:
 
 def merge_run(layers: list[tuple[str, dict]]) -> dict:
   """The run settings of the layers: env lines and sbatch options add up, srun, rank_wrapper and launcher are
-  replaced, requires_run_env adds up."""
-  out = {"env": [], "sbatch": [], "srun": None, "rank_wrapper": "", "launcher": None, "parallel": None, "requires_run_env": []}
+  replaced, requires_run_env adds up; vars: the more specific layer's win (vars_src: the layer each is from)."""
+  out = {"env": [], "sbatch": [], "srun": None, "rank_wrapper": "", "launcher": None, "parallel": None, "requires_run_env": [],
+         "vars": {}, "vars_src": {}}
   for where, layer in layers:
     layer = run_table(layer, where or "run")  # (scheduler, launch: as launcher, srun)
+    out["vars"].update(layer.get("vars", {}))
+    out["vars_src"].update({k: where for k in layer.get("vars", {})})
     out["env"] += as_lines(layer.get("env"))
     out["sbatch"] += list(layer.get("sbatch", []))
     out["requires_run_env"] += [v for v in layer.get("requires_run_env", []) if v not in out["requires_run_env"]]

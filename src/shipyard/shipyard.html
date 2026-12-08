@@ -634,6 +634,8 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .phg > b { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .phc.part { padding-left: 18px; font-size: 12px; opacity: .85; }
 .phc { display: flex; gap: 8px; justify-content: space-between; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+.phc.withsrc { flex-wrap: wrap; row-gap: 0; }
+.phc .phwhere { flex-basis: 100%; max-width: none; padding-left: 23px; font-size: 11px; white-space: normal; }
 .phc:hover { background: var(--code); }
 .phc .phfrom + code { margin-right: auto; }
 /* the codes form with Commands open beside it: its placeholders under the form (the form keeps its width) */
@@ -2955,7 +2957,7 @@ const buildSystemFld = l => fld('build system', 'build_system', '', {html: `<sel
 function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
   const rows = Math.min(24, String(value || '').split('\n').length + 1);  // (as high as its content, a list over lines too)
-  const lang = o.lang || ({vars: 'toml', run_sbatch: 'text'}[key] || 'sh');
+  const lang = o.lang || ({vars: 'toml', run_vars: 'toml', run_sbatch: 'text'}[key] || 'sh');
   const input = o.md ? `<textarea data-f="${key}" class="mdta" data-md rows="${Math.max(3, rows)}" spellcheck="true"${ph}>${esc(value)}</textarea><div class="mdprev md">${mdHtml(value)}</div>`
     : o.area ? `<textarea data-f="${key}" data-lang="${lang}" class="${o.area === 'big' ? 'big' : ''}" rows="${rows}" spellcheck="false"${ph}>${esc(value)}</textarea>`
     : o.html ? o.html
@@ -2967,7 +2969,7 @@ function fld(label, key, value, o = {}) {
 // In the tables of a machine, a property or a variant only the settings they have are shown, with links to
 // add the others (a table usually changes one or two things).
 const LAYER_FIELDS = [['env', 'env'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
-                      ['test_target', 'test target'], ['list_targets', 'list targets'], ['list_tests', 'list tests'], ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'vars'],
+                      ['test_target', 'test target'], ['list_targets', 'list targets'], ['list_tests', 'list tests'], ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'build vars'],
                       ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
 const CODE_ENV_KEYS = ['env', 'wrapper', 'vars', 'needs', 'requires_env'];  // (the code's own: in its step Environment)
 const BH_KEYS = ['configure', 'build', 'install', 'build_target', 'install_target', 'test', 'test_target', 'list_targets', 'list_tests'];
@@ -3044,7 +3046,7 @@ function layerFieldsAll(l, inherit) {
           hint: 'command prefix the tests run inside (e.g. on a node with GPUs)' + over})
     + fld('test on build', 'test_on_build', '', {html: `<div class="checks"><label><input type="checkbox" data-f="test_on_build" ${l.test_on_build ? 'checked' : ''}>run the tests after every build</label></div>`})
     + fld('wrapper', 'wrapper', l.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix the build runs inside' + over})
-    + fld('vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: 'name = value, one per line: {name} in env, build and wrapper; a list ["-DA=ON", "-DB=ON"] (also over several lines) becomes the elements separated by spaces' + (inherit ? '; added to those of the code' : '')})
+    + fld('build vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: BUILD_VARS_HINT + (inherit ? ' Added to those of the machine and the code; of the same name: these win (the most specific table)' : ' Over those of the machine of the same name; a table below (by, on, variant) can override them')})
     + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', multi: true, combo: Object.entries((cfgData || {}).codes || {}).filter(([c]) => !(cfgSel && cfgSel.kind === 'codes' && cfgSel.name === c))
         .flatMap(([c, x]) => [[c, 'codes'], ...Object.keys((x.form || {}).variants || {}).map(v => [`${c}:${v}`, 'variants of codes'])]), hint: 'codes it is built against: {quda.prefix}, …' + over})
     + fld('build type', 'build_type', l.build_type, {mono: true, ph: inherit ? '' : 'Release',
@@ -3099,7 +3101,7 @@ const envBlock = (n, l, adopt) => `<div class="${subCls('envs', n)}" data-layer=
     ${fld('env', 'env', l.env || '', {area: true, ph: 'module load PrgEnv-gnu', hint: 'shell lines that enter this environment (before those of the codes)'})}
     ${fld('wrapper', 'wrapper', l.wrapper || '', {mono: true, ph: "empty: the machine's", hint: "instead of the machine's wrapper"})}
     ${fld('jobs', 'jobs', l.jobs || '', {mono: true, ph: "empty: the machine's"})}
-    ${fld('vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: "name = value, one per line: with the machine's (these win); codes can choose by them (By machine property)"})}
+    ${fld('build vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: BUILD_VARS_HINT + " With the machine's (these win); a code can override them, and choose its settings by them (By property)"})}
     ${fld('flags', 'flags', l.flags || '', {area: true, lang: 'text', ph: 'cxx = -Wno-error=unused-parameter', hint: "after those of the machine; " + FLAGS_HINT})}</div>
   ${runDetails(l, "of the machine")}</div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
@@ -3147,6 +3149,17 @@ document.addEventListener('input', ev => {
     for (const b of document.querySelectorAll('#cfg-by .sub'))
       b.querySelector('.bymatch').innerHTML = byMatchText(b.querySelector('[data-key]').value.trim(), b.querySelector('[data-key2]').value.trim());
 });
+// vars: the user's own placeholders. Build vars ([… ] vars): {name} in the build's settings and, through the build,
+// in its runs; run vars ([… .run] vars): only in running (job script, input files, run settings)
+const VARS_LIST = 'a list <code>["-DA=ON", "-DB=ON"]</code> (also over several lines) becomes its elements separated by spaces';
+const BUILD_VARS_HINT = 'Build vars: your own placeholders. <code>name = value</code>, one per line; then <code>{name}</code> is replaced by the value '
+  + 'in the build settings (env lines, configure, build, install and test commands, wrappers, other vars) and in the runs of its builds '
+  + '(a study\'s job script, input files and run settings). The value may use other placeholders (<code>{root}</code>, another var); ' + VARS_LIST
+  + '. In the placeholders lists: under Build vars, with where each comes from.';
+const RUN_VARS_HINT = 'Run vars: your own placeholders for running only. <code>name = value</code>, one per line; then <code>{name}</code> is replaced by the value '
+  + 'in a study\'s job script, its input files and the run settings (launcher, run env, rank wrapper, sbatch options), not in the build: changing one rebuilds nothing. '
+  + 'The value may use the build\'s placeholders (<code>{prefix}</code>, a build var) and the run\'s (<code>{run_dir}</code>, <code>{study_dir}</code>, a value of the study). '
+  + 'Machine → environment → code: the more specific wins; over a build var of the same name. In the study\'s placeholders list: under Run vars, with where each comes from.';
 // How the binaries run (studies): [... .run], layered machine → environment → codes it needs → code → study.
 const runFields = (l, what) => fld('scheduler', 'run_launcher', '', {html: `<select data-f="run_launcher">${[['', what ? 'as set before (default: Slurm)' : 'Slurm (default)'], ['slurm', 'Slurm job arrays'], ['shell', 'none: one run after another (a workstation)']].map(([v, n]) => `<option value="${v}" ${v === (l.run_launcher || '') ? 'selected' : ''}>${n}</option>`).join('')}</select>`, hint: 'how the runs are queued; how each is started is the launcher below'})
   + fld('launcher', 'run_srun', l.run_srun || '', {mono: true, ph: what ? 'as set before (default: srun with Slurm, none without)' : 'srun with Slurm, none without', hint: 'the launch command, {launcher} in the job script (the most specific one wins): e.g. <code>srun --cpu-bind=cores</code>, or <code>mpirun -n {ntasks}</code> ({nodes}, {ntasks}: of the job script\'s #SBATCH lines)'})
@@ -3154,9 +3167,10 @@ const runFields = (l, what) => fld('scheduler', 'run_launcher', '', {html: `<sel
   + fld('rank wrapper', 'run_rank_wrapper', l.run_rank_wrapper || '', {mono: true, ph: 'e.g. ./select_gpu.sh', hint: 'a command between the launcher and the program'})
   + fld('sbatch options', 'run_sbatch', l.run_sbatch || '', {area: true, ph: '--account=s1234\n--partition=normal', hint: 'one per line (they add up)'})
   + fld('requires', 'run_requires_run_env', l.run_requires_run_env || '', {mono: true, ph: 'MPICH_GPU_SUPPORT_ENABLED', hint: 'environment variables the run settings must set (checked when a study is planned)'})
-  + fld('runs at once', 'run_parallel', l.run_parallel || '', {mono: true, ph: what ? 'as set before (default 1)' : '1', hint: 'without a scheduler: how many runs at once on the machine, of all studies (1: one after another, nothing else running beside a timed run). With Slurm, Slurm decides: whole nodes for each job with <code>--exclusive</code> in the sbatch options'});
-const hasRun = l => ['run_env', 'run_srun', 'run_rank_wrapper', 'run_sbatch', 'run_requires_run_env', 'run_launcher', 'run_parallel'].some(k => (l[k] || '').trim());
-const runDetails = (l, what) => `<details class="rundet"${hasRun(l) ? ' open' : ''}><summary class="subhead" style="cursor:pointer">Running studies <span class="help">how programs built here are started: scheduler, launcher (mpirun, srun …), sbatch options, environment</span></summary><div class="fields">${runFields(l, what)}</div></details>`;
+  + fld('runs at once', 'run_parallel', l.run_parallel || '', {mono: true, ph: what ? 'as set before (default 1)' : '1', hint: 'without a scheduler: how many runs at once on the machine, of all studies (1: one after another, nothing else running beside a timed run). With Slurm, Slurm decides: whole nodes for each job with <code>--exclusive</code> in the sbatch options'})
+  + fld('run vars', 'run_vars', l.run_vars || '', {area: true, ph: 'ranks_per_gpu = 1\ninput_dir = {root}/inputs', hint: RUN_VARS_HINT + (what ? ` (these over those ${what})` : '')});
+const hasRun = l => ['run_env', 'run_srun', 'run_rank_wrapper', 'run_sbatch', 'run_requires_run_env', 'run_launcher', 'run_parallel', 'run_vars'].some(k => (l[k] || '').trim());
+const runDetails = (l, what) => `<details class="rundet"${hasRun(l) ? ' open' : ''}><summary class="subhead" style="cursor:pointer">Running studies <span class="help">how programs built here are started: scheduler, launcher (mpirun, srun …), sbatch options, environment, run vars</span></summary><div class="fields">${runFields(l, what)}</div></details>`;
 const EMPTY_LAYER = {env: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
@@ -3235,7 +3249,7 @@ function bsSummary(sys, json) {  // (a build system's settings in a line: option
   return [Object.entries(c).filter(([k]) => k !== 'dirs').map(([k, v]) => one(k, v)).join('; '),
     ...Object.entries(c.dirs || {}).map(([d, dc]) => `<div>directory <code>${esc(d)}</code>: ${Object.entries(dc).map(([k, v]) => one(k, v)).join('; ') || 'as above'}</div>`)].filter(Boolean).join('');
 }
-const RUN_NAMES = {run_launcher: 'scheduler', run_srun: 'launcher', run_env: 'run env', run_rank_wrapper: 'rank wrapper', run_sbatch: 'sbatch options', run_requires_run_env: 'requires', run_parallel: 'runs at once'};
+const RUN_NAMES = {run_launcher: 'scheduler', run_srun: 'launcher', run_env: 'run env', run_rank_wrapper: 'rank wrapper', run_sbatch: 'sbatch options', run_requires_run_env: 'requires', run_parallel: 'runs at once', run_vars: 'run vars'};
 function layerSummary(l) {  // (what a layer (by, on, variant, environment) sets)
   const names = {...Object.fromEntries(LAYER_FIELDS), ...RUN_NAMES, branch: 'branch', current: 'current state', machines: 'machines', envs: 'environments', jobs: 'jobs'};
   const out = [];
@@ -3307,7 +3321,7 @@ let cfgLastField = null;
 const CPH_SPECIAL = ['study_cmake_args', 'study_make_args', 'build_target', 'test_target'];
 const CPH_STATIC = ['machine', 'env', 'code', 'variant', 'src', 'build', 'prefix', 'root', 'jobs', 'build_type', 'cmake_build_type',
   'cflags', 'cxxflags', 'fflags', 'cudaflags', 'hipflags', 'ldflags', ...CPH_SPECIAL];
-const CPH_GROUPS = [['build', 'The build'], ['type', 'Build type'], ['var', 'Vars'], ['flags', 'Compiler flags (of the machine)'], ['needs', 'Codes it needs'],
+const CPH_GROUPS = [['build', 'The build'], ['type', 'Build type'], ['var', 'Build vars'], ['flags', 'Compiler flags (of the machine)'], ['needs', 'Codes it needs'],
   ['special', 'Filled in for a study, or a Build of some targets']];
 const CPH_HELP = {machine: 'the machine', env: 'its environment (if the machine has them)', code: 'the code', variant: 'the variant (Variants: the other builds)',
   src: "shipyard's checkout of the code for this build", build: 'the build directory', prefix: 'the install directory', root: "the machine's root directory",
@@ -3340,8 +3354,14 @@ function cfgPhHtml() {
     <ul><li><code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set)</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>${pick}${state}</div>`;
   return head + CPH_GROUPS.map(([g, title]) => {
     const xs = items.filter(x => cphGroupOf(x) === g);
-    return xs.length ? `<div class="phg"><b>${title}</b>${xs.map(x => `<div class="phc" data-ph="${esc(x.name)}" title="${esc((x.source || CPH_HELP[x.name] || '') + (x.value !== undefined ? '\n' + (x.value || '(empty)') : ''))}">${cphFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : x.value === '' ? '<i class="meta">empty</i>' : esc(x.value)}</span></div>`).join('')}</div>` : '';
+    const where = x => x.group === 'var' ? cphVarWhere(x) : x.group === 'needs' ? (x.source || '').replace(/ this one is built against \(needs\)$/, '') : '';
+    return xs.length ? `<div class="phg"><b>${title}</b>${xs.map(x => `<div class="phc${where(x) ? ' withsrc' : ''}" data-ph="${esc(x.name)}" title="${esc((x.source || CPH_HELP[x.name] || '') + (x.value !== undefined ? '\n' + (x.value || '(empty)') : ''))}">${cphFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : x.value === '' ? '<i class="meta">empty</i>' : esc(x.value)}</span>${where(x) ? `<span class="phwhere">${esc(where(x))}</span>` : ''}</div>`).join('')}</div>` : '';
   }).join('');
+}
+// where a build var is set: "machine daint, environment gnu", "by gpu=nvidia", "variant debug" (of the explain's source)
+function cphVarWhere(x) {
+  const m = /^var \S+ of (.*?)(?: \(([^()]*)\))?$/.exec(x.source || '');
+  return m ? 'from ' + m[1] : '';
 }
 function cfgPhRender() { const e = $('#cfg-ph'); if (e) e.innerHTML = cfgPhHtml(); cfgFlowsRender(); }
 // what a step defines and what it can use (its vars and needs as typed)
@@ -3405,7 +3425,7 @@ function renderCfgEditor() {
       ${fld('wrapper', 'wrapper', f.wrapper, {mono: true, ph: 'uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix every build runs inside (e.g. a uenv, or srun … to build on a compute node)'})}
       ${fld('jobs', 'jobs', f.jobs, {mono: true, ph: '$(nproc)', hint: '{jobs}: parallel compile jobs'})}
       ${fld('max_builds', 'max_builds', f.max_builds, {mono: true, ph: '1', hint: 'builds at the same time on this machine'})}
-      ${fld('vars', 'vars', f.vars, {area: true, ph: 'gpu_arch = sm_90', hint: 'name = value, one per line: {name} in env, build and wrapper (a code can override them)'})}
+      ${fld('build vars', 'vars', f.vars, {area: true, ph: 'gpu_arch = sm_90', hint: BUILD_VARS_HINT + ' An environment adds its own (they win); a code can override them, and choose its settings by them (By property)'})}
       ${fld('flags', 'flags', f.flags || '', {area: true, lang: 'text', ph: 'cxx = -O3 -march=native\nld = -L/opt/lib', hint: FLAGS_HINT + '; an environment adds its own'})}
     </div>`,
       envs: `<div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${Object.entries(f.envs || {}).map(([n, l]) => envBlock(n, l)).join('') || (isNew ? envBlock('default', {}) : '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>')}</div>`,
@@ -4668,7 +4688,7 @@ const PH_HELP = {launcher: 'the launch command of the machine and code (Configur
   repeat: 'which repeat (1, 2, …)', point: 'the values of the run in a word (also its directory name)', run_dir: "the run's own directory (it runs there)",
   instance: 'the build it runs', prefix: 'where the build is installed ({prefix}/bin/…)', src: "the build's source", build: "the build's build directory",
   root: "shipyard's directory on the machine", code: 'the code', machine: 'the machine', env: 'the environment', variant: 'the variant'};
-const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build'], ['machine', 'Machine']];
+const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build'], ['machine', 'Machine'], ['vars', 'Build vars'], ['runvars', 'Run vars']];
 // how a value gets into the runs ([[use]]): [kind, when, label, default text ({name}: the value's name), help]
 const USE_KINDS = [
   ['flag', 'run', 'command-line flag', '--{name} {}', 'the argument(s), <code>{}</code> the value: all flags go to <code>{args}</code> of the job script, e.g. <code>{launcher} {prefix}/bin/app {args}</code>'],
@@ -5026,9 +5046,9 @@ function phCatalog(f) {
   add('build', 'where', ['prefix', 'src', 'build', 'code', 'variant']);
   add('machine', 'where', ['machine', 'env', 'root']);
   const p = runPrev;
-  for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : 'where', [x.name]);  // (machine vars, …)
-  const vals = Object.fromEntries(((p && p.placeholders) || []).map(x => [x.name, x.value]));
-  return out.map(x => ({...x, value: vals[x.name]}));
+  for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : x.group === 'vars' || x.group === 'runvars' ? 'config' : 'where', [x.name]);  // (vars, …)
+  const vals = Object.fromEntries(((p && p.placeholders) || []).map(x => [x.name, x]));
+  return out.map(x => ({...x, value: (vals[x.name] || {}).value, where: (vals[x.name] || {}).where}));
 }
 const phChip = n => `<code class="phchip" data-ph="${esc(n)}" title="${esc(PH_HELP[n] || 'click: write it where the cursor is')}">{${esc(n)}}</code>`;
 const phFrom = k => k === 'config' ? '<span class="phfrom" title="from the configuration of the machine and code (Configuration → Running studies)">⚙</span>'
@@ -5485,7 +5505,7 @@ function placeholdersHtml(f = runForm) {
     const items = cat.filter(x => x.group === g);
     if (!items.length) return '';
     const parts = x => /^\d+(\.\d+)?(x\d+(\.\d+)?)+$/.test(String(x.value ?? '')) ? String(x.value).split('x') : [];  // (a grid, 2x3x4: its parts too)
-    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] || ((f.axes || []).find(a => a.name.trim() === x.name) || {}).about ? (PH_HELP[x.name] || (f.axes || []).find(a => a.name.trim() === x.name).about) + '\n' : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span></div>${phEach(x.name)}`
+    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc${x.where ? ' withsrc' : ''}" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] || ((f.axes || []).find(a => a.name.trim() === x.name) || {}).about ? (PH_HELP[x.name] || (f.axes || []).find(a => a.name.trim() === x.name).about) + '\n' : '') + (x.where ? `${g === 'runvars' ? 'a run var' : 'a build var'} of ${x.where}\n` : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span>${x.where ? `<span class="phwhere">from ${esc(x.where)}</span>` : ''}</div>${phEach(x.name)}`
       + parts(x).map((v, i) => `<div class="phc part" data-ph="${esc(x.name)}[${i}]" title="part ${i + 1} of ${esc(x.name)} (counted from 0)">${phFrom(x.from)}<code>{${esc(x.name)}[${i}]}</code><span class="mono">${esc(v)}</span></div>`).join('')).join('')}</div>`;
   }).join('');
 }

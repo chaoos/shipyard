@@ -293,7 +293,8 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
     if n in raw_src:
       i = raw_src[n]
       table = (f"machines.{m}.envs.{toml_name(e)}.vars" if n in evars else f"machines.{m}.vars") if i == 0 else f"{info[i]['table']}.vars"
-      available[n] = {"value": str(values[n]), "source": f"var {n} of {info[i]['name']} ({table})", "layer": i, "group": "var", "table": table}
+      name = (f"environment {e} of machine {m}" if n in evars else f"machine {m}") if i == 0 else info[i]["name"]
+      available[n] = {"value": str(values[n]), "source": f"var {n} of {name} ({table})", "layer": i, "group": "var", "table": table}
     elif "." in n:
       d, k = n.split(".", 1)
       available[n] = {"value": str(values[n]), "source": f"the {k} of the build of {d} this one is built against (needs)", "layer": None, "group": "needs"}
@@ -315,6 +316,25 @@ def build_paths(root: str, target: str, code: str, variant: str) -> dict:
             "prefix": f"{top}/params/install/{code}/{d}"}
   d = variant_dir(variant)
   return {"src": f"{top}/src/{code}/{d}", "build": f"{top}/build/{code}/{d}", "prefix": f"{top}/install/{code}/{d}"}
+
+
+def var_sources(cfg, code, machine, variant, raw_src: dict) -> dict:
+  """{var: where it is set} of a build's vars: the machine, its environment, or a layer of the code (code, by …,
+  on …, variant …): the most specific that sets it."""
+  t = cfg.targets[machine]
+  m, e = t["_machine"], t["_env"]
+  evars = ((cfg.machines[m].get("envs") or {}).get(e) or {}).get("vars", {}) if e else {}
+  base = split_instance(variant)[0]
+  names = ["", *[f"by {var}={key}" for var, _, key, _ in cfg.by_layers(code, machine)], f"on {base_of(machine)}", f"on {machine}",
+           f"variant {base}"]  # (as cfg.layers(): code, by …, on M, on M%E, variant)
+  out = {}
+  for k, i in raw_src.items():
+    if i == 0:
+      out[k] = f"environment {e} of machine {m}" if k in evars else f"machine {m}"
+    else:
+      n = names[i - 1] if i - 1 < len(names) else ""
+      out[k] = f"code {code}" + (f", {n}" if n else "")
+  return out
 
 
 class Render:
@@ -508,6 +528,7 @@ class Render:
     return {"explain": out_explain, "env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
             "machine_keys": ["machine", "env", "root", "jobs", *FLAG_PLACEHOLDERS.values(), *(k for k, i in raw_src.items() if i == 0)],
+            "var_src": var_sources(cfg, code, machine, variant, raw_src),
             "layers": cfg.layer_names(code, machine, variant),
             "build_target": bool(build_t), "targets": targets or None, "commands": commands, "test_target": bool(test_t),
             "lists_sh": lists_sh,

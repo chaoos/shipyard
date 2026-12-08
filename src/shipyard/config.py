@@ -41,8 +41,9 @@ ON_KEYS = LAYER_KEYS | {"envs"}
 # [machines.M.run], [machines.M.envs.E.run], [codes.C.run]: how its binaries run (studies), layered like env lines:
 # machine, environment, the codes it needs, the code, the study. env lines add up, sbatch options add up, srun,
 # rank_wrapper and launcher are replaced. launcher: slurm (default) or shell (a workstation: runs one after another;
-# parallel: how many at once on the machine, of all studies: 1 by default).
-RUN_KEYS = {"env", "launch", "sbatch", "rank_wrapper", "requires_run_env", "scheduler", "parallel",
+# parallel: how many at once on the machine, of all studies: 1 by default). vars: run vars, placeholders of the
+# job script, the study's input files and the run settings (not of the build); the more specific layer's win.
+RUN_KEYS = {"env", "launch", "sbatch", "rank_wrapper", "requires_run_env", "scheduler", "parallel", "vars",
             "srun", "launcher"}  # (srun, launcher: the old names of launch, scheduler; still read)
 LAUNCHERS = ("slurm", "shell")  # (the scheduler inside: slurm, or shell = none, one run after another)
 SCHEDULERS = ("slurm", "none")
@@ -88,7 +89,7 @@ TYPES = {  # key: (check, what it should be)
   "by": (lambda v: isinstance(v, dict) and all(isinstance(x, dict) and all(isinstance(y, dict) for y in x.values())
                                                for x in v.values()), "tables [codes.C.by.VAR.VALUE]"),
   "variants": (lambda v: isinstance(v, dict), "tables [codes.C.variants.VARIANT]"),
-  "run": (lambda v: isinstance(v, dict), "a table [... .run] (scheduler, launch, env, sbatch, rank_wrapper, requires_run_env, parallel)"),
+  "run": (lambda v: isinstance(v, dict), "a table [... .run] (scheduler, launch, env, sbatch, rank_wrapper, requires_run_env, parallel, vars)"),
   "launch": (lambda v: isinstance(v, str), "a string (the launch command, {launcher}: e.g. srun --cpu-bind=socket, mpirun -n {ntasks})"),
   "srun": (lambda v: isinstance(v, str), "a string (the launch command: its new name is launch)"),
   "build_target": (lambda v: isinstance(v, str) and "{build_target}" in v,

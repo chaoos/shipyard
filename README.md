@@ -74,6 +74,14 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `[codes.C.variants.V]` (another build of the same code, e.g. debug). `env` lines add up (including
   those of the codes it needs), `vars` are merged, `configure`, `build`, `wrapper` and `needs` are
   replaced.
+- **Vars** are your own placeholders: `vars = { gpu_arch = "sm_90" }` makes `{gpu_arch}` mean `sm_90`.
+  *Build vars* (`vars` of a machine, environment or code layer) are replaced in the build's settings
+  (env lines, the commands, wrappers, other vars) and, through the build, in its runs (a study's job
+  script, input files, run settings); a code chooses its `by` tables by the machine's. A value may
+  use other placeholders (`{root}`, another var); a list becomes its elements separated by spaces.
+  *Run vars* (`vars` of `[… .run]`, below) are only for running: the job script, input files and run
+  settings, not the build, so changing one rebuilds nothing. The placeholders lists of the codes
+  form and the study form show each var with where it is set.
 - **Flags of a machine or environment** (`flags = { cxx = ["-Wno-error=unused-parameter"] }`; kinds
   `c`, `cxx`, `fortran`, `cuda`, `hip`, `ld`; those of the machine, then the environment's): for every
   code built there, before the code's own. A generated build system puts them into its flag lists as
@@ -206,12 +214,15 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   the *launcher*, the launch command a job script gets as `{launcher}` (`launch = "…"`: default `srun` with
   Slurm, none without; e.g. `mpirun -n {ntasks}`, with `{nodes}` and `{ntasks}` of the job script's
   `#SBATCH` lines; plus a rank wrapper; `{srun}`, its old name, still works), env lines before a run,
-  sbatch options that come before the job script's own (`--account=s1234`) and variables the run must
-  have. (Their old names, `launcher = "slurm" | "shell"` and `srun`, are still read; a study's
+  sbatch options that come before the job script's own (`--account=s1234`), variables the run must
+  have, and run vars (`vars = { ranks_per_gpu = 2, input = "{root}/inputs" }`: placeholders of the
+  job script, input files and run settings; they may use the build's and the run's placeholders, win
+  over a build var of the same name, and may not have the name of one of shipyard's). (Their old names, `launcher = "slurm" | "shell"` and `srun`, are still read; a study's
   `launcher` likewise, now `scheduler`.)
   With Slurm, Slurm places the jobs: `--exclusive` in the sbatch options gives each one whole nodes,
   so no other job shares them. Machine, environment, the codes it
-  needs, then the code: env lines and sbatch options add up, the others are replaced.
+  needs, then the code: env lines and sbatch options add up, run vars are merged (the more specific
+  wins), the others are replaced.
 - **`studies = ["~/studies/*/study.toml"]`:** where the studies are (set from the page the first
   time; relative to the configuration).
 - **Names** of variants and environments may contain `/` and `:` (`[codes.C.variants."feature/x"]`);
@@ -511,7 +522,8 @@ examples:
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
 previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
 of yours has the name), `{launcher}`, the run's `{study}`, `{target}`, `{repeat}`, `{point}`,
-`{run_dir}`, and the build's `{prefix}`, `{src}`, … and machine vars. `{NAME[0]}` is the first part of
+`{run_dir}`, the build's `{prefix}`, `{src}`, …, the machine's `{machine}`, `{root}`, flags, the build vars and the
+run vars (each with where it is set). `{NAME[0]}` is the first part of
 a value like `64x64x32`, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 
 - **Submitting** (`shipyard study submit`, *Submit* on the page) requests the builds each
