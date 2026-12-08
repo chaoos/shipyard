@@ -4668,7 +4668,7 @@ const PH_HELP = {launcher: 'the launch command of the machine and code (Configur
   repeat: 'which repeat (1, 2, …)', point: 'the values of the run in a word (also its directory name)', run_dir: "the run's own directory (it runs there)",
   instance: 'the build it runs', prefix: 'where the build is installed ({prefix}/bin/…)', src: "the build's source", build: "the build's build directory",
   root: "shipyard's directory on the machine", code: 'the code', machine: 'the machine', env: 'the environment', variant: 'the variant'};
-const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build and machine']];
+const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build'], ['machine', 'Machine']];
 // how a value gets into the runs ([[use]]): [kind, when, label, default text ({name}: the value's name), help]
 const USE_KINDS = [
   ['flag', 'run', 'command-line flag', '--{name} {}', 'the argument(s), <code>{}</code> the value: all flags go to <code>{args}</code> of the job script, e.g. <code>{launcher} {prefix}/bin/app {args}</code>'],
@@ -5023,7 +5023,8 @@ function phCatalog(f) {
   add('run', 'repeats', ['repeat']);
   add('run', 'varies', ['point']);
   add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'instance']);
-  add('build', 'where', ['prefix', 'src', 'build', 'root', 'code', 'variant', 'machine', 'env']);
+  add('build', 'where', ['prefix', 'src', 'build', 'code', 'variant']);
+  add('machine', 'where', ['machine', 'env', 'root']);
   const p = runPrev;
   for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : 'where', [x.name]);  // (machine vars, …)
   const vals = Object.fromEntries(((p && p.placeholders) || []).map(x => [x.name, x.value]));

@@ -507,6 +507,7 @@ class Render:
         out_explain["project"] = {"found": project["found"], "path": project["path"], "facts": project["facts"], "error": None}
     return {"explain": out_explain, "env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
             "values": values, "requires_env": requires, "build_type": build_type or None,
+            "machine_keys": ["machine", "env", "root", "jobs", *FLAG_PLACEHOLDERS.values(), *(k for k, i in raw_src.items() if i == 0)],
             "layers": cfg.layer_names(code, machine, variant),
             "build_target": bool(build_t), "targets": targets or None, "commands": commands, "test_target": bool(test_t),
             "lists_sh": lists_sh,

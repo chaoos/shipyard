@@ -375,6 +375,7 @@ class Runs:
       add("launch", rr["groups"]["launch"])
       add("run", rr["groups"]["run"])
       add("build", sorted(rr["groups"]["build"]))
+      add("machine", sorted(rr["groups"]["machine"]))
       out["placeholders"] = ph
       return out
 
@@ -924,7 +925,8 @@ rm -rf "$d"
     req = merged["requires_run_env"] + [v for v in s.data.get("run", {}).get("requires_run_env", [])
                                         if v not in merged["requires_run_env"]]
     groups = {"run": list(run_vals), "launch": ["launcher", "nodes", "ntasks", "args"], "point": list(p["values"]),
-              "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args")]}
+              "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args") and k not in r["machine_keys"]],
+              "machine": [k for k in r["machine_keys"] if k in r["values"] and k != "jobs"]}
     out = {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
            "parallel": merged["parallel"] or 1,
            "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
