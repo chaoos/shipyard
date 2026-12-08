@@ -1905,19 +1905,22 @@ fi
       if tmp:
         tmp.cleanup()
 
-  def output_matches(self, name, outputs, remote=False) -> dict:
-    """What the output files' paths (as typed: [{name, path}]) match in the study's last finished run: in its files
-    copied back, or (remote) in its directory on the machine (what a path copies back once it is saved).
-    {run: {id, name}, where, matches: {name: [{name, size}]}, errors: {name: why}, big: the size warned about}."""
+  def output_matches(self, name, outputs, remote=False, run_id=None) -> dict:
+    """What the output files' paths (as typed: [{name, path}]) match in a run of the study (run_id; default: the last
+    finished): in its files copied back, or (remote) in its directory on the machine (what a path copies back once it
+    is saved; a running run's too). {run: {id, name, state}, runs: those that can be picked (the last 200), where,
+    matches: {name: [{name, size}]}, errors: {name: why}, big: the size warned about}."""
     s = self.study(name)
-    rows = [r for r in self.q("SELECT * FROM runs WHERE study=? AND state IN ('completed', 'failed', 'timeout') "
-                              "ORDER BY COALESCE(finished, 0) DESC, id DESC LIMIT 50", (name,))]
-    rows = [r for r in rows if remote and r["run_dir"] or self.local_run_dir(s, r).is_dir()]
-    out = {"run": None, "where": "on the machine" if remote else "copied back", "matches": {}, "errors": {}, "big": BIG_FILE}
+    states = ("completed", "failed", "timeout", "cancelled") + (("running",) if remote else ())
+    rows = [r for r in self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(states))}) "
+                              "ORDER BY COALESCE(finished, started, 0) DESC, id DESC LIMIT 200", (name, *states))]
+    rows = [r for r in rows if remote and r["run_dir"] or not remote and self.local_run_dir(s, r).is_dir()]
+    out = {"run": None, "runs": [{"id": r["id"], "name": run_name(r["target"], r["slug"], r["rep"]), "state": r["state"]} for r in rows],
+           "where": "on the machine" if remote else "copied back", "matches": {}, "errors": {}, "big": BIG_FILE}
     if not rows:
       return out
-    r = rows[0]
-    out["run"] = {"id": r["id"], "name": run_name(r["target"], r["slug"], r["rep"])}
+    r = next((x for x in rows if run_id is not None and str(x["id"]) == str(run_id)), rows[0])
+    out["run"] = {"id": r["id"], "name": run_name(r["target"], r["slug"], r["rep"]), "state": r["state"], "last": r is rows[0]}
     values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
     if remote:
       text = self.machine(r["target"]).sh(f"cd {shlex.quote(r['run_dir'])} 2>/dev/null && find . -type f -printf '%s\\t%P\\n' 2>/dev/null | head -20000; true",

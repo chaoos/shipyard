@@ -522,8 +522,9 @@ examples:
    as bash has them (`bench_out/*.csv`: `*` and `?` within a directory; `**/*.csv`: in any
    directory; `*`: every file the run writes), a directory (`bench_out`: all of it) and the run's
    values (`out_{N}.json`). Shipyard's own files (`job.sh`, `shipyard.*`) and hidden ones are not
-   taken. Under each path the page shows what it matches in the last finished run (its files
-   copied back, or *look on the machine*: its directory there), and marks files of 100 MB or more
+   taken. Under each path the page shows what it matches in a run (the last finished, or the one
+   picked: its files copied back, or *look on the machine*: its directory there, also of a running
+   run), and marks files of 100 MB or more
    (copied back after every run). In Post-process, a value is read from stdout, stderr, an output file
    whose path names one file per run (`run.log`, `out_{N}.json`), or one of the files a path with
    wildcards (or a directory) captured in the finished runs, listed by the output's name and the

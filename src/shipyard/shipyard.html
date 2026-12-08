@@ -3903,8 +3903,8 @@ async function loadPost() {
   if (runSel === name && runTab === 'plot') { renderRunInnerKeep(); loadPlotData(); }
 }
 // the Output tab: what each output file's path matches in the study's last finished run (copied back, or on the machine)
-let runOutM = {key: null, out: null, busy: false, remote: false, timer: null, err: null, study: null};
-const outKey = f => JSON.stringify([runSel, runOutM.remote, (f.outputs || []).map(o => [o.name, o.path])]);
+let runOutM = {key: null, out: null, busy: false, remote: false, timer: null, err: null, study: null, run: null};  // (run: the one picked; null: the last finished)
+const outKey = f => JSON.stringify([runSel, runOutM.remote, runOutM.run, (f.outputs || []).map(o => [o.name, o.path])]);
 function scheduleOutMatches(ms = 400) {
   clearTimeout(runOutM.timer);
   runOutM.timer = setTimeout(loadOutMatches, ms);
@@ -3913,10 +3913,10 @@ async function loadOutMatches() {
   const f = readStudyForm();
   if (!f || runNew || !runSel || runFormTab !== 'outputs' || !(f.outputs || []).length) return;
   if (runOutM.study === runSel && outKey(f) === runOutM.key && (runOutM.out || runOutM.busy)) return;
-  if (runOutM.study !== runSel) Object.assign(runOutM, {study: runSel, out: null, remote: false, key: outKey(f)});
+  if (runOutM.study !== runSel) Object.assign(runOutM, {study: runSel, out: null, remote: false, run: null, key: outKey(f)});
   runOutM.key = outKey(f); runOutM.busy = true; runOutM.err = null; updateOutMatches();
   const key = runOutM.key;
-  try { const o = await api(`/api/study/${encodeURIComponent(runSel)}/outputs`, {outputs: f.outputs, remote: runOutM.remote}); if (runOutM.key === key) runOutM.out = o; }
+  try { const o = await api(`/api/study/${encodeURIComponent(runSel)}/outputs`, {outputs: f.outputs, remote: runOutM.remote, run: runOutM.run}); if (runOutM.key === key) runOutM.out = o; }
   catch (e) { if (runOutM.key === key) { runOutM.out = null; runOutM.err = e.message; } }
   if (runOutM.key === key) { runOutM.busy = false; updateOutMatches(); }
 }
@@ -3930,7 +3930,8 @@ function outMatchHead() {
   if (runOutM.err) return `<span class="bad">${esc(runOutM.err)}</span>`;
   if (!o) return runOutM.busy ? '<span class="pulse">looking for the files…</span>' : '';
   if (!o.run) return `no finished run ${runOutM.remote ? 'with a directory on its machine' : 'with its files copied back'} yet: once one has finished, what each path matches is shown here`;
-  return `what each path matches in run <code>${esc(o.run.name)}</code> (the last finished), ${runOutM.remote ? '<b>in its directory on the machine</b>' : '<b>in its files copied back</b>'}${runOutM.busy ? ' <span class="pulse">…</span>' : ''}
+  const pick = (o.runs || []).length > 1 ? `<select data-omrun class="mono notform" style="width:auto;max-width:60%" title="the run whose files are looked at">${o.runs.map((r, i) => `<option value="${r.id}" ${r.id === o.run.id ? 'selected' : ''}>run ${r.id}: ${esc(r.name)} (${esc(r.state)}${i ? '' : ', the last'})</option>`).join('')}</select>` : `<code>${esc(o.run.name)}</code>${o.run.last ? ' (the last finished)' : ''}`;
+  return `what each path matches in run ${pick}, ${runOutM.remote ? '<b>in its directory on the machine</b>' : '<b>in its files copied back</b>'}${runOutM.busy ? ' <span class="pulse">…</span>' : ''}
     <button class="small" data-omremote title="${runOutM.remote ? 'what was copied back of it (a path changed after the run: only once it runs again)' : "list the run's directory on the machine (ssh): what a new path would copy back"}">${runOutM.remote ? 'show the files copied back' : 'look on the machine'}</button>`;
 }
 function outMatchHtml(o) {
@@ -3947,7 +3948,11 @@ function outMatchHtml(o) {
 }
 $('#run-view').addEventListener('click', ev => {
   if (!ev.target.closest('[data-omremote]')) return;
-  runOutM.remote = !runOutM.remote; runOutM.out = null; loadOutMatches();
+  runOutM.remote = !runOutM.remote; runOutM.out = null; loadOutMatches();  // (the run picked stays, if it is there too)
+});
+$('#run-view').addEventListener('change', ev => {
+  if (!ev.target.matches('[data-omrun]')) return;
+  runOutM.run = ev.target.value || null; loadOutMatches();
 });
 // the files a value can be read from: stdout, stderr, each output file whose path names one file per run (out.json,
 // out_{N}.json) and each file a path with wildcards (bench_out/*.csv) or a directory captured in the finished runs
@@ -6339,6 +6344,7 @@ $('#run-view').addEventListener('change', ev => {
     return loadPreview();
   }
   if (t.id === 'sf-tryfile') { runTry.file = t.value; return; }
+  if (t.matches('[data-omrun]')) return;  // (the Output tab's run looked at: not the form)
   if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; runForm = readStudyForm(); return renderRunInnerKeep(); }
   if (t.closest('#study-form')) {
     runFormDirty = true;

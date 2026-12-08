@@ -299,7 +299,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.captured_files(name))
 
   def post_study_outputs(self, arg, name):
-    self.send_json(self.hub.output_matches(name, arg.get("outputs") or [], bool(arg.get("remote"))))
+    self.send_json(self.hub.output_matches(name, arg.get("outputs") or [], bool(arg.get("remote")), arg.get("run")))
 
   def post_study_plots(self, arg, name):
     self.send_json(self.hub.save_plots(name, arg.get("plots") or []))
