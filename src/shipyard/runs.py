@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, ANY_PH, EXPR_NAME, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, ANY_PH, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
@@ -380,6 +380,7 @@ class Runs:
       over = (s.scaling or {}).get("over")
       add("scaling", [over, f"{over}_grid", "size", "local_size"] if over else [])
       add("point", [k for k in rr["groups"]["point"] if k not in lead])
+      add("computed", rr["groups"]["computed"], {k: f"= {s.computed[k]}" for k in rr["groups"]["computed"]})
       add("launch", rr["groups"]["launch"])
       add("run", rr["groups"]["run"])
       add("build", sorted(rr["groups"]["build"]))
@@ -957,7 +958,8 @@ rm -rf "$d"
                         and k not in r["var_src"]],
               "machine": [k for k in r["machine_keys"] if k in r["values"] and k != "jobs" and k not in r["var_src"]],
               "vars": {k: r["var_src"][k] for k in r["var_src"] if k not in rv},
-              "runvars": {k: run_layer_name(merged["vars_src"][k]) for k in rv}}
+              "runvars": {k: run_layer_name(merged["vars_src"][k]) for k in rv},
+              "computed": [k for k in s.computed if k in values]}
     out = {"run_dir": run_dir, "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
            "parallel": merged["parallel"] or 1,
            "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
@@ -1078,6 +1080,9 @@ rm -rf "$d"
         used.update(e.get("names") or [e["ph"]])  # (an expression: each value in it)
     script = ph_tokens(s.script_text, values)
     used |= {n for e in script if "ph" in e for n in e.get("names") or [e["ph"]]}
+    for k in reversed(list(s.computed)):  # (a computed value used: the values it is worked out of too)
+      if k in used:
+        used |= set(calc_names(s.computed[k]))
     ph = {}
     for k, v in values.items():
       if k in run_vals:
@@ -1087,6 +1092,8 @@ rm -rf "$d"
         src = ("varies (What varies)" if k in s.axes else "varies, paired with others (What varies)" if k in s.zip
                else "the scaling: worked out of the problem size" if scaling and k in (scaling, f"{scaling}_grid", "size", "local_size")
                else "a value of the study, worked out for this point")
+      elif k in s.computed:
+        src, n = f"computed (What varies): {k} = {s.computed[k]}", pl
       elif k == "nodes":
         src, n = "--nodes of the job script's #SBATCH lines (1 without)", js
       elif k == "ntasks":
@@ -1517,9 +1524,10 @@ echo "shell$!" """)
       raise RuntimeError(f"sbatch said: {' '.join(out)[-300:] or 'nothing'}")
     self.x("UPDATE arrays SET job=?, jobdir=?, script=? WHERE id=?", (job, jobdir, script, aid))
     for i, (row, rr) in enumerate(items):
-      self.x("UPDATE runs SET state='pending', array=?, task=?, job=?, run_dir=?, run_env=?, submitted=? WHERE id=?",
+      self.x("UPDATE runs SET state='pending', array=?, task=?, job=?, run_dir=?, run_env=?, submitted=?, computed=? WHERE id=?",
              (aid, i, f"{job}_{i}" if launcher == "slurm" else job, rr["run_dir"],
-              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"]}), time.time(), row["id"]))
+              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"]}), time.time(),
+              json.dumps({k: rr["values"][k] for k in rr["groups"]["computed"]}) if rr["groups"]["computed"] else None, row["id"]))
     self._run_poll_at = {**getattr(self, "_run_poll_at", {}), m.name: 0}  # (look soon)
     log.info(f"study {s.name}: array {aid} ({len(items)} runs on {target}) submitted: {job}" + (f" ({after})" if after else ""))
     return job
@@ -1767,12 +1775,12 @@ fi
           if rels:
             metrics[name] = self.keep_files(s, local, under, rels[0] if len(rels) == 1 else rels, keep)
       if s.derive_cols:  # (the derived columns: of the values taken and the run's)
-        metrics.update(derive_values(s.derive_cols, row_env(json.loads(r["point"] or "{}"), metrics, dict(r)))[0])
+        metrics.update(derive_values(s.derive_cols, row_env({**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, metrics, dict(r)))[0])
       b = builds.get(r["build"])
       if r["build"] and b is None:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
       b = b or {}
-      out.append({"target": r["target"], "values": json.loads(r["point"] or "{}"), "rep": r["rep"], "state": r["state"],
+      out.append({"target": r["target"], "values": {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, "rep": r["rep"], "state": r["state"],
                   "build": r["build"], "commit": b.get("sha"),
                   "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
                   "job": r["job"], "nnodes": r["nnodes"], "elapsed": r["elapsed"], "node_hours": r["node_hours"],
@@ -1827,6 +1835,7 @@ fi
       for r in rows:
         values, local = json.loads(r["point"] or "{}"), Path(r["local"])
         metrics, problems = extract_metrics(stub, local, values) if local.is_dir() else ({}, ["its files are not copied back"])
+        values = {**values, **json.loads(r.get("computed") or "{}")}  # (and the computed values, for the derived columns)
         derived, more = derive_values(derive, row_env(values, metrics, r))
         out.append({"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": r["rep"], "state": r["state"],
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,

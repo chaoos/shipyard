@@ -2175,7 +2175,7 @@ const HL_KW = {
   sh: new Set('if then else elif fi for while until do done case esac in function return exit export source local set unset shift break continue select time readonly declare trap eval exec'.split(' ')),
   py: new Set('def class return if elif else for while in not and or is None True False import from as with try except finally raise pass break continue lambda yield global nonlocal assert del async await'.split(' ')),
   toml: new Set(['true', 'false'])};
-const HL_PH = /\{\{?(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?|(?=[\w \t\[\]().,+\-*/%]*[A-Za-z_])[\w \t\[\]().,+\-*/%]*[-+*/%][\w \t\[\]().,+\-*/%]*)\}\}?/y;  // ({name}, {name[0]}, {a[0] * b[0]})
+const HL_PH = /\{\{?(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?|(?=[\w \t\[\]().,+\-*/%]*[A-Za-z_])[\w \t\[\]().,+\-*/%]*[-+*/%(][\w \t\[\]().,+\-*/%]*)\}\}?/y;  // ({name}, {name[0]}, {a[0] * b[0]})
 const HL_RULES = {  // [class, sticky regex, where: 'line' (at a line's start), 'word' (not after a word character)]
   sh: [['hb', /[ \t]*#SBATCH[^\n]*/y, 'line'], ['hc', /#[^\n]*/y, 'space'], ['hs', /'[^']*'?/y], ['dq', /"(?:\\[\s\S]|[^"\\])*"?/y],
        ['hv', /\$\{[^}\n]*\}?|\$[A-Za-z_]\w*|\$[0-9@#?*$!-]/y], ['hp', HL_PH], ['w', /[A-Za-z_][\w-]*/y, 'word'], ['hn', /\d+(?:\.\d+)?\b/y, 'word']],
@@ -4757,7 +4757,7 @@ const PH_HELP = {launcher: 'the launch command of the machine and code (Configur
   repeat: 'which repeat (1, 2, …)', point: 'the values of the run in a word (also its directory name)', run_dir: "the run's own directory (it runs there)",
   instance: 'the build it runs', prefix: 'where the build is installed ({prefix}/bin/…)', src: "the build's source", build: "the build's build directory",
   root: "shipyard's directory on the machine", code: 'the code', machine: 'the machine', env: 'the environment', variant: 'the variant'};
-const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build'], ['machine', 'Machine'], ['vars', 'Build vars'], ['runvars', 'Run vars']];
+const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['computed', 'Computed'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build'], ['machine', 'Machine'], ['vars', 'Build vars'], ['runvars', 'Run vars']];
 // how a value gets into the runs ([[use]]): [kind, when, label, default text ({name}: the value's name), help]
 const USE_KINDS = [
   ['flag', 'run', 'command-line flag', '--{name} {}', 'the argument(s), <code>{}</code> the value: all flags go to <code>{args}</code> of the job script, e.g. <code>{launcher} {prefix}/bin/app {args}</code>'],
@@ -4896,6 +4896,7 @@ function readStudyForm() {
   const rows = k => [...root.querySelectorAll(`[data-srow="${k}"]`)];
   const val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? (e.type === 'checkbox' ? e.checked : e.value) : ''; };
   f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip') || '', about: val(r, 'about')}));
+  f.computed = rows('computed').map(r => ({name: val(r, 'name'), expr: val(r, 'expr'), about: val(r, 'about')}));
   f.outputs = rows('outputs').map(r => ({name: val(r, 'name'), path: val(r, 'path'), about: val(r, 'about'), keep: val(r, 'keep')}));
   if (root.querySelector('[data-skeep]')) f.keep_std = Object.fromEntries([...root.querySelectorAll('[data-skeep]')].map(x => [x.dataset.skeep, x.checked]));
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || ''}));
@@ -4936,6 +4937,11 @@ function studyEditorHtml(isNew) {
     <span class="vextra"><select data-r="zip" class="zipsel${zipOf(a) ? ' on' : ''}" title="Paired: goes through its values together with the others of its group (1st with 1st, 2nd with 2nd …) instead of every combination; the groups (A, B …) are crossed with each other and with the values not paired. E.g. v1, v2 in A and v3, v4 in B: each pair of v1, v2 with each pair of v3, v4">${
       [...new Set(['', 'A', 'B', 'C', 'D', ...(f.axes || []).map(zipOf).filter(Boolean)])].map(g => `<option value="${esc(g)}" ${g === zipOf(a) ? 'selected' : ''}>${g ? 'paired ' + esc(g) : 'not paired'}</option>`).join('')}</select>
     <button class="small" data-srm="axes" data-i="${i}">Remove</button></span></div>`;
+  const computedRow = (c, i) => `<div class="vrow" data-srow="computed"><span class="vdesc"><input type="text" data-r="about" value="${esc(c.about || '')}" placeholder="what it is (optional)" spellcheck="false" title="what the value is: shown with it"></span>
+    <span class="vname"><input type="text" data-r="name" value="${esc(c.name)}" placeholder="ranks_grid" spellcheck="false" class="mono" title="a name: {NAME} is its value in the job script and the files"></span>
+    <span class="vfield"><input type="text" data-r="expr" value="${esc(c.expr)}" placeholder="nodes_grid * node_ranks" spellcheck="false" class="mono" title="how it is worked out: values, numbers, grids (2x2x1), + - * / // % **, ( ), x[0], prod, sum, len, mean, min, max, abs, round, sqrt …"></span>
+    <span class="vextra"><span data-cval="${esc(c.name.trim())}">${computedValHtml(c.name.trim())}</span>
+    <button class="small" data-srm="computed" data-i="${i}">Remove</button></span></div>`;
   const fileRow = (x, i) => `<div class="srow fcoll${!x.name || sfFileShown.has(sfFileKey(x.name)) ? '' : ' closed'}" data-srow="files" data-source="${esc(x.source || '')}"><div class="row"><a class="subtog" title="open / close: its text">▸</a><input type="text" data-r="name" value="${esc(x.name)}" placeholder="input.txt" spellcheck="false" class="mono" style="max-width:260px" title="its name in the run's directory">
     <label class="meta" title="replace {NAME} by the run's values; off: written exactly as it is"><input type="checkbox" data-r="fill" ${x.fill !== false ? 'checked' : ''}> fill in placeholders</label>
     <span class="meta fsum">${sfFileSum(x.text)}</span>
@@ -5008,6 +5014,7 @@ function studyEditorHtml(isNew) {
   const save = `<button class="primary" data-ssave>${isNew ? 'Create' : 'Save'}</button>`;
   const radio = (v, label, help) => `<label class="choice${(sc.kind || '') === v ? ' on' : ''}"><input type="radio" name="sf-kind" data-s="scaling.kind" value="${v}" ${(sc.kind || '') === v ? 'checked' : ''}><b>${label}</b><span>${help}</span></label>`;
   const vhead = `<div class="vrow vhead meta"><span>description</span><span>name</span><span>values</span><span></span></div>`;
+  const chead = `<div class="vrow vhead meta"><span>description</span><span>name</span><span>worked out as</span><span>this run</span></div>`;
   const vrow = (desc, name, field, hint, extra = '') => `<div class="vrow"><span class="vdesc">${desc}</span><span class="vname">${name}</span><span class="vfield">${field}</span><span class="vextra">${extra}</span>${hint ? `<div class="hint vhint">${hint}</div>` : ''}</div>`;
   const scaling = `<div class="choices">${radio('', 'No scaling', 'only the values below')}${radio('strong', 'Strong scaling', 'the same problem on more and more resources: the time should drop')}${radio('weak', 'Weak scaling', 'the problem grows with the resources: the time should stay the same')}</div>
     ${sc.kind ? `<div class="vtab">
@@ -5047,6 +5054,8 @@ function studyEditorHtml(isNew) {
       ${scaling}
       <div class="subhead">Other values <span class="help">anything else to compare: e.g. <code>SOLVER</code> = <code>cg, gmres</code>, <code>BLOCK</code> = <code>8, 16, 32</code>, an input deck. Paired values go through their values together instead of every combination</span><button class="small" data-sadd="axes">+ Value</button><button class="small" data-sbranches title="A value BRANCH whose values are branches of the code: a build of each">+ Compare branches</button></div>
       ${(f.axes || []).length ? `<div class="vtab">${vhead}${(f.axes || []).map(axisRow).join('')}</div>` : ''}
+      <div class="subhead">Computed values <span class="help">worked out for each run from the others, e.g. <code>ranks_grid</code> = <code>nodes_grid * node_ranks</code> (with a run var <code>node_ranks</code> of each run environment: how one node's ranks split), <code>local_lattice</code> = <code>size / ranks_grid</code>. Grids go part by part: <code>2x3x4 * 3</code> = <code>6x9x12</code>, <code>2x3x4 * 5x6x7</code> = <code>10x18x28</code>; <code>/</code> must divide (<code>//</code> rounds down); <code>prod(g)</code>, <code>sum</code>, <code>min</code>, <code>max</code>, <code>g[0]</code>. Each is a placeholder, <code>{NAME}</code>, and a column of the results</span><button class="small" data-sadd="computed">+ Computed value</button></div>
+      ${(f.computed || []).length ? `<div class="vtab">${chead}${(f.computed || []).map(computedRow).join('')}</div>` : ''}
       <div class="subhead">How each value gets into the runs <span class="help">a value can be used several ways (e.g. a CMake flag and a flag of the program). Values used at compile time make a build for each of their values; the rest share one build. A value used no way is a placeholder: <code>{NAME}</code> wherever you write it (job script, files, build parameters)</span><button class="small" data-sadd="uses" ${valueNames.length ? '' : 'disabled title="add a value first"'}>+ Use</button></div>
       ${(f.uses || []).map(useRow).join('')}
       ${valueNames.length ? `<div class="meta" style="margin:4px 0">${usesSummary}</div>` : ''}
@@ -5116,6 +5125,7 @@ function phCatalog(f) {
   const add = (group, from, names) => names.forEach(n => { if (n && !out.some(x => x.name === n)) out.push({name: n, group, from}); });
   if (sc.kind) add('scaling', 'varies', [over, over + '_grid', 'size', 'local_size']);
   add('point', 'varies', ((f && f.axes) || []).map(a => a.name.trim()));
+  add('computed', 'varies', ((f && f.computed) || []).map(c => c.name.trim()));
   add('launch', 'varies', ['args']);
   add('launch', 'config', ['launcher']);
   add('launch', 'script', ['nodes', 'ntasks', 'profile']);
@@ -5127,7 +5137,8 @@ function phCatalog(f) {
   const p = runPrev;
   for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : x.group === 'vars' || x.group === 'runvars' ? 'config' : 'where', [x.name]);  // (vars, …)
   const vals = Object.fromEntries(((p && p.placeholders) || []).map(x => [x.name, x]));
-  return out.map(x => ({...x, value: (vals[x.name] || {}).value, where: (vals[x.name] || {}).where}));
+  const exprOf = Object.fromEntries(((f && f.computed) || []).map(c => [c.name.trim(), '= ' + String(c.expr || '').trim()]));  // (as typed: before the preview)
+  return out.map(x => ({...x, value: (vals[x.name] || {}).value, where: x.group === 'computed' ? exprOf[x.name] : (vals[x.name] || {}).where}));
 }
 const phChip = n => `<code class="phchip" data-ph="${esc(n)}" title="${esc(PH_HELP[n] || 'click: write it where the cursor is')}">{${esc(n)}}</code>`;
 const phFrom = k => k === 'config' ? '<span class="phfrom" title="from the configuration of the machine and code (Configuration → Runs)">⚙</span>'
@@ -5160,7 +5171,8 @@ function normForm(f) {
     on: (f.on || []).map(x => ({key: t(x.key).trim(), sbatch: t(x.sbatch).split('\n').map(o => o.trim()).filter(o => o && !o.startsWith('#')).join('\n'),
       env: t(x.env).split('\n').filter(l => l.trim()).join('\n'), srun: t(x.srun).trim()})).filter(x => x.key && (x.sbatch || x.env || x.srun)).sort((a, b) => a.key.localeCompare(b.key)),
     scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
-    axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: zipOf(a), about: t(a.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
+    axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: zipOf(a), about: t(a.about).trim()})),
+    computed: (f.computed || []).filter(c => t(c.name).trim() || t(c.expr).trim()).map(c => ({name: t(c.name).trim(), expr: t(c.expr).trim(), about: t(c.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
     uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), ...(u.as === 'script' && useNames(u).length > 1 ? {values: useNames(u)} : {}), as: t(u.as) || 'flag',
       text: u.as === 'script' && !repo ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(), file: ['file', 'template'].includes(u.as) || repo ? t(u.file).trim() : '',
       lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : '', ...(u.as === 'patch' ? {text: '', patches: (u.patches || []).map(t)} : {})}; }),
@@ -5174,7 +5186,7 @@ function normForm(f) {
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
 const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
-  scaling: 'varies', axes: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
+  scaling: 'varies', axes: 'varies', computed: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!runFormOrig || runNew) return [];
@@ -5579,13 +5591,13 @@ function phEach(name) {
 function placeholdersHtml(f = runForm) {
   const p = runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script and the files. Click one to write it where the cursor is; the number is the tab that defines it.
-    <ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{nodes_grid[0] * node_ranks[0]}</code>, <code>{size[3] / nodes_grid[3]}</code>, <code>{max(nodes, 2)}</code>: arithmetic of values and their parts (<code>+ - * / // % **</code>, <code>( )</code>, min, max, round …), worked out for each run; e.g. the grid of the ranks, with a run var <code>node_ranks</code> of each run environment (how one node's ranks split: <code>1x1x2x2</code>)</li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
+    <ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{nodes_grid[0] * node_ranks[0]}</code>, <code>{size[3] / nodes_grid[3]}</code>, <code>{max(nodes, 2)}</code>: arithmetic of values and their parts (<code>+ - * / // % **</code>, <code>( )</code>, prod, sum, min, max, round …), worked out for each run; grids part by part (<code>{nodes_grid * node_ranks}</code>: <code>1x1x2x2 * 1x2x2x2</code> = <code>1x2x4x4</code>). To name one: a computed value (What varies)</li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
     ${has ? `Values: of ${esc(p.pick.slug)} on ${esc(p.pick.target)}.` : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
   return head + PH_GROUPS.map(([g, title]) => {
     const items = cat.filter(x => x.group === g);
     if (!items.length) return '';
     const parts = x => /^\d+(\.\d+)?(x\d+(\.\d+)?)+$/.test(String(x.value ?? '')) ? String(x.value).split('x') : [];  // (a grid, 2x3x4: its parts too)
-    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc${x.where ? ' withsrc' : ''}" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] || ((f.axes || []).find(a => a.name.trim() === x.name) || {}).about ? (PH_HELP[x.name] || (f.axes || []).find(a => a.name.trim() === x.name).about) + '\n' : '') + (x.where ? `${g === 'runvars' ? 'a run var' : 'a build var'} of ${x.where}\n` : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span>${x.where ? `<span class="phwhere">from ${esc(x.where)}</span>` : ''}</div>${phEach(x.name)}`
+    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc${x.where ? ' withsrc' : ''}" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] || [...(f.axes || []), ...(f.computed || [])].find(a => a.name.trim() === x.name && a.about) ? (PH_HELP[x.name] || [...(f.axes || []), ...(f.computed || [])].find(a => a.name.trim() === x.name && a.about).about) + '\n' : '') + (x.where ? (g === 'computed' ? `computed: ${x.name} ${x.where}, for each run\n` : `${g === 'runvars' ? 'a run var' : 'a build var'} of ${x.where}\n`) : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span>${x.where ? `<span class="phwhere">${g === 'computed' ? '' : 'from '}${esc(x.where)}</span>` : ''}</div>${phEach(x.name)}`
       + parts(x).map((v, i) => `<div class="phc part" data-ph="${esc(x.name)}[${i}]" title="part ${i + 1} of ${esc(x.name)} (counted from 0)">${phFrom(x.from)}<code>{${esc(x.name)}[${i}]}</code><span class="mono">${esc(v)}</span></div>`).join('')).join('')}</div>`;
   }).join('');
 }
@@ -5946,7 +5958,15 @@ function runDirHtml() {  // (where a run's files are: its directory on the machi
   const d = runPrev && runPrev.run_dir;
   return d ? `for the run of the preview: <code>${esc(d)}</code>` : '<code>&lt;root&gt;/studies/NAME/runs/MACHINE/POINT/rN</code> on the machine';
 }
+// a computed value in the run of the preview: its value, or what is wrong with it (red)
+function computedValHtml(n) {
+  const p = runPrev, x = ((p && p.placeholders) || []).find(q => q.name === n);
+  const errs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])].filter(e => n && e.includes(`computed value ${n} `)) : [];
+  if (errs.length) return `<span class="bad" title="${esc(errs.join('\n'))}">✗ ${esc(errs[0].replace(/^.*?computed value \S+ = .*?: /, ''))}</span>`;
+  return x ? `<span class="meta mono" title="its value in the run of the preview${p.pick ? ` (${esc(p.pick.slug)} on ${esc(p.pick.target)})` : ''}">= ${esc(x.value)}</span>` : '';
+}
 function updatePreviewParts() {
+  document.querySelectorAll('[data-srow="computed"]').forEach(r => { const e = r.querySelector('[data-cval]'), n = r.querySelector('[data-r="name"]'); if (e && n) e.innerHTML = computedValHtml(n.value.trim()); });
   const cps = document.querySelectorAll('[data-callprev]');  // (the values the preview's runs have)
   if (cps.length) { const ff = readStudyForm(), us = ff.uses.filter(u => u.as === 'script'); cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); }); }
   document.querySelectorAll('[data-rundir]').forEach(e => { e.innerHTML = runDirHtml(); });
@@ -6346,10 +6366,10 @@ $('#run-view').addEventListener('click', async ev => {
     runForm = readStudyForm(); runFormDirty = true;
     const k = add.dataset.sadd;
     const firstFree = () => { const ns = [...(runForm.axes || []).map(a => a.name.trim()).filter(Boolean)]; return ns.find(n => !(runForm.uses || []).some(u => u.value === n)) || ns[0] || ''; };
-    runForm[k] = [...(runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: '', about: ''} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: '', keep: true}
+    runForm[k] = [...(runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: '', about: ''} : k === 'computed' ? {name: '', expr: '', about: ''} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: '', keep: true}
       : k === 'uses' ? {value: firstFree(), as: 'flag', text: '', file: '', lang: 'shell'} : {name: '', file: '', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'}];
     renderRunInnerKeep();
-    const rows = document.querySelectorAll(`[data-srow="${k}"]`); if (rows.length) rows[rows.length - 1].querySelector(k === 'axes' ? '[data-r=name]' : 'input').focus();
+    const rows = document.querySelectorAll(`[data-srow="${k}"]`); if (rows.length) rows[rows.length - 1].querySelector(k === 'axes' || k === 'computed' ? '[data-r=name]' : 'input').focus();
     return;
   }
   const rm = t.closest('[data-srm]');

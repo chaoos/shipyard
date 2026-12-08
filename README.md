@@ -394,9 +394,22 @@ examples:
      the placeholders panel lists them under the value. A placeholder can also be arithmetic of
      values and their parts, worked out for each run: `{nodes_grid[0] * node_ranks[0]}`,
      `{size[3] / nodes_grid[3]}`, `{max(nodes, 2)}` (`+ - * / // % **`, `( )`, min, max, round …).
-     E.g. the grid of the MPI ranks when each machine puts a different number of ranks on a node:
-     a run var `node_ranks = "1x1x2x2"` in each run environment (how one node's ranks split), and
-     `--rx {nodes_grid[0] * node_ranks[0]}` … in the job script.
+     Grids go part by part: `2x3x4 * 3` = `6x9x12`, `2x3x4 * 5x6x7` = `10x18x28` (grids of
+     different lengths: an error); `/` must divide (`//` rounds down); `prod(g)`, `sum(g)`,
+     `len(g)`, `mean(g)` give one number, `min`, `max` of a grid or part by part, `g[0]` a part.
+   - *Computed values* (`[computed]` in study.toml): named arithmetic, worked out for each run
+     from the others (one may use another), a placeholder `{NAME}` wherever placeholders are
+     filled in and a column of the results. E.g. the grid of the MPI ranks when each machine puts
+     a different number of ranks on a node: a run var `node_ranks = "1x1x2x2"` in each run
+     environment (how one node's ranks split), and
+     ```toml
+     [computed]
+     ranks_grid = "nodes_grid * node_ranks"
+     local_lattice = "size / ranks_grid"   # (a point where it does not divide: a problem, in red)
+     ranks = "prod(ranks_grid)"
+     ```
+     with `--rx {ranks_grid[0]}` … in the job script. One computed from `{ntasks}` (which the
+     `#SBATCH` lines give) cannot be used in those lines.
    - Other values: a description (optional: what it is, shown with it), a name and its values
      (`SOLVER`: `cg, gmres`); every combination is a point. Values *paired* in a group (*paired A*,
      *paired B* …) go through their values together (1st with 1st …), and the groups are crossed

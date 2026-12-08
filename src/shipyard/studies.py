@@ -26,7 +26,7 @@ from .names import variant_dir
 from .params import instance_name, value_text
 
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "tasks", "hooks", "collect",
-              "results", "array_limit", "axes", "zip", "scaling", "params", "script", "files", "extract", "use", "profile",
+              "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
               "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
@@ -71,7 +71,7 @@ STUDY_PH = re.compile(r"(?<!\$)\{\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?)
                       r"|(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[(\d+)\])?\}")
 # {nodes_grid[0] * node_ranks[0]}: arithmetic of values (their parts, numbers; + - * / // % **, ( ), min() …) in
 # one placeholder; {{…}} writes it as it is. Only names, numbers, those signs inside (not ${…}, {a,b}, {1..3}, awk's)
-EXPR_IN = r"[\w \t\[\]().,+\-*/%]*[-+*/%][\w \t\[\]().,+\-*/%]*"
+EXPR_IN = r"[\w \t\[\]().,+\-*/%]*[-+*/%(][\w \t\[\]().,+\-*/%]*"
 # a placeholder of either kind: groups 1, 2 an expression ({{…}}, {…}), then STUDY_PH's 3, 4, 5
 ANY_PH = re.compile(rf"(?<!\$)\{{\{{({EXPR_IN})\}}\}}|(?<![$\{{])\{{({EXPR_IN})\}}(?!\}})|" + STUDY_PH.pattern)
 EXPR_NAME = re.compile(r"\b([A-Za-z_]\w*)(?:\[(\d+)\])?(?!\s*\(|\w)")
@@ -361,7 +361,7 @@ class Study:
     if "params" in d:
       raise ValueError(f"{self.name}: [params] (values of the code's build parameters) is gone: vary what is compiled in with a patch "
                        "(tab Patch: {NAME} in the lines it adds), a marker, a script, a CMake flag or a make variable")
-    for k in ("axes", "zip", "scaling", "resources", "run", "inputs", "about"):
+    for k in ("axes", "zip", "scaling", "computed", "resources", "run", "inputs", "about"):
       if not isinstance(d.get(k, {}), dict):
         raise ValueError(f"{self.name}: [{k}] must be a table")
     self.about = {str(k): str(v) for k, v in d.get("about", {}).items()}  # (what a value is: its description)
@@ -402,6 +402,8 @@ class Study:
       clash = {over, f"{over}_grid", "size", "local_size"} & (set(self.axes) | set(self.zip))
       if clash:
         raise ValueError(f"{self.name}: {', '.join(sorted(clash))}: a name the scaling gives already (rename the value)")
+    self.computed = computed_order(d.get("computed", {}), set(self.axes) | set(self.zip) | (
+      {sc["over"], f"{sc['over']}_grid", "size", "local_size"} if sc else set()), self.name)
     # the job script: written by the page (a file of the study), or made of what was there before it
     if d.get("script"):
       try:
@@ -838,7 +840,14 @@ class Study:
     (e.g. {launcher}: mpirun -n {ntasks}), joined by spaces."""
     lines = self.script_text.splitlines(keepends=True)
     i = script_header_end(lines)
-    head = self.fill("".join(lines[:i]), values, "job script (#SBATCH lines)", lenient)
+    head_text = "".join(lines[:i])
+    pre, waiting = self.computed_of(values, partial=True)  # (those that need {nodes}, {ntasks}: after the #SBATCH lines)
+    values = {**values, **pre}
+    for k, need in waiting.items():
+      if need in ("nodes", "ntasks") and re.search(r"(?<!\$)\{" + k + r"\b", head_text) and not lenient:
+        raise ValueError(f"job script (#SBATCH lines): {{{k}}} is computed from {{{need}}}, which the #SBATCH lines give: "
+                         f"not usable in them")
+    head = self.fill(head_text, values, "job script (#SBATCH lines)", lenient)
     opts, dropped = sbatch_options(head)
     res = resources_of(opts)
     added = []  # (options of the job script not in its #SBATCH lines: --ntasks of tasks per run)
@@ -854,6 +863,8 @@ class Study:
           opts = opts + [f"--ntasks={n}"]
           added.append(f"--ntasks={n}")
     vals = {"nodes": res["nodes"], "ntasks": res["ntasks"], **values}
+    if waiting:  # (the computed values that need {nodes}, {ntasks}; lenient: those it can)
+      vals.update(self.computed_of({k: v for k, v in vals.items() if k not in pre}, partial=lenient)[0])
     for k, parts in (late or {}).items():
       vals[k] = " ".join(x for x in (self.fill(p, vals, k, lenient) for p in parts) if x.strip())
     rt = self.runtime_of(vals, lenient)
@@ -866,6 +877,23 @@ class Study:
     text = head + self.fill("".join(lines[i:]), vals, "job script", lenient)
     return {"text": text if text.endswith("\n") else text + "\n", "sbatch": opts, "dropped": dropped, "res": res,
             "values": vals, "runtime": rt, "added": added}
+
+  def computed_of(self, values: dict, partial=False) -> tuple[dict, dict]:
+    """The study's computed values of a run ({name: number or grid text}, in their order) and, partial, those not
+    worked out for a value not there (yet): {name: the value it needs}. Not partial: that is an error too."""
+    out, late = {}, {}
+    for k, expr in self.computed.items():
+      if k in values and k not in out:
+        raise ValueError(f"computed value {k}: the name of a value of the run ({{{k}}}): rename it")
+      try:
+        out[k] = grid_text(calc(expr, {**values, **out}))
+      except UnknownName as e:
+        if not partial:
+          raise ValueError(f"computed value {k} = {expr}: {e}" + (" (a computed value before it that is not worked out)" if e.name in self.computed else "")) from None
+        late[k] = late.get(e.name, e.name)
+      except ValueError as e:
+        raise ValueError(f"computed value {k} = {expr}: {e}") from None
+    return out, late
 
   def tasks_of(self, values: dict, lenient=False) -> int | None:
     """The number of tasks of a run (tasks = "{gpus} * 2"); None if it cannot be worked out yet (lenient)."""
@@ -1018,38 +1046,181 @@ def ph_tokens(text: str, values: dict) -> list[dict]:
   return out
 
 
+# --- Arithmetic of values and grids: {a[0] * b[0]} in a placeholder, and the study's computed values ------------
+# A grid (2x3x4) goes part by part: 2x3x4 * 3 = 6x9x12, 2x3x4 * 5x6x7 = 10x18x28; / must divide (// rounds down)
+GRID_LIT = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)+(?![\w.])")  # (a grid written in: 1x1x2x2)
+REDUCE_FUNCS = {"prod": math.prod, "sum": sum, "len": len, "mean": lambda x: sum(x) / len(x)}  # (a grid: one number)
+PART_FUNCS = {"abs": abs, "round": round, "int": int, "float": float, "sqrt": math.sqrt, "log": math.log, "log2": math.log2,
+              "log10": math.log10, "exp": math.exp}  # (part by part)
+CALC_FUNCS = {*REDUCE_FUNCS, *PART_FUNCS, "min", "max"}
+
+
+class UnknownName(ValueError):
+  """A name in an expression that is not a value (yet): .name."""
+  def __init__(self, name):
+    super().__init__(f"unknown placeholder {{{name}}}")
+    self.name = name
+
+
+def grid_text(v) -> str:
+  """A number (whole: without .0) or a grid (2x3x4) as text."""
+  one = lambda x: str(int(x)) if isinstance(x, (int, float)) and float(x).is_integer() else repr(x)  # noqa: E731
+  return "x".join(one(x) for x in v) if isinstance(v, list) else one(v)
+
+
+def as_grid(v, name):
+  """A value as a number, or a grid (a list of numbers: 4x4x2, [4, 4, 2])."""
+  ps = [value_text(x) for x in v] if isinstance(v, (list, tuple)) else parts_of(v)
+  try:
+    xs = [number(x, name) for x in ps]
+  except ValueError:
+    raise ValueError(f"{name} = {value_text(v)!r}: not a number or a grid") from None
+  if not xs:
+    raise ValueError(f"{name}: empty")
+  return xs[0] if len(xs) == 1 else xs
+
+
+def calc_names(expr: str) -> list[str]:
+  """The names of values an expression uses (not its functions, not grids written in)."""
+  try:
+    tree = ast.parse(GRID_LIT.sub("0", str(expr)).strip(), mode="eval")
+  except SyntaxError:
+    return []
+  return list(dict.fromkeys(n.id for n in ast.walk(tree) if isinstance(n, ast.Name)
+                            and not any(isinstance(c, ast.Call) and c.func is n for c in ast.walk(tree))))
+
+
+def calc(expr: str, env: dict):
+  """The value of an expression of values (a number, or a grid: a list): + - * / // % **, ( ), x[0], prod, sum, len,
+  mean (a grid: one number), min, max (of a grid, or part by part), abs, round, sqrt … (part by part)."""
+  lits = {}
+
+  def lit(m):
+    k = f"_grid{len(lits)}_"
+    lits[k] = [number(x, m[0]) for x in m[0].split("x")]
+    return k
+  try:
+    tree = ast.parse(GRID_LIT.sub(lit, str(expr)).strip(), mode="eval")
+  except SyntaxError as e:
+    raise ValueError(f"{e.msg}") from None
+
+  def each(f, *args):  # (part by part; a number goes with every part)
+    grids = [a for a in args if isinstance(a, list)]
+    if not grids:
+      return f(*args)
+    n = len(grids[0])
+    if any(len(g) != n for g in grids):
+      raise ValueError(f"{' and '.join(grid_text(g) for g in grids)}: grids of {' and '.join(str(len(g)) for g in grids)} parts")
+    return [f(*(a[i] if isinstance(a, list) else a for a in args)) for i in range(n)]
+
+  def div(a, b, how):
+    if b == 0:
+      raise ValueError("division by zero")
+    if how == "/":
+      if isinstance(a, int) and isinstance(b, int):
+        if a % b:
+          raise ValueError(f"{a} / {b} does not divide (// rounds down)")
+        return a // b
+      return a / b
+    return a // b if how == "//" else a % b
+
+  def ev(n):
+    if isinstance(n, ast.Expression):
+      return ev(n.body)
+    if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
+      return n.value
+    if isinstance(n, ast.Name):
+      if n.id in lits:
+        return lits[n.id]
+      if n.id not in env:
+        raise UnknownName(n.id)
+      return as_grid(env[n.id], n.id)
+    if isinstance(n, ast.Subscript):
+      v, i = ev(n.value), ev(n.slice)
+      if not isinstance(i, int):
+        raise ValueError("[i]: a whole number")
+      ps = v if isinstance(v, list) else [v]
+      if not -len(ps) <= i < len(ps):
+        raise ValueError(f"[{i}]: {grid_text(v)} has {len(ps)} part(s), counted from 0")
+      return ps[i]
+    if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+      return each((lambda x: -x) if isinstance(n.op, ast.USub) else (lambda x: x), ev(n.operand))
+    if isinstance(n, ast.BinOp):
+      a, b, op = ev(n.left), ev(n.right), type(n.op)
+      f = {ast.Add: lambda x, y: x + y, ast.Sub: lambda x, y: x - y, ast.Mult: lambda x, y: x * y,
+           ast.Div: lambda x, y: div(x, y, "/"), ast.FloorDiv: lambda x, y: div(x, y, "//"), ast.Mod: lambda x, y: div(x, y, "%"),
+           ast.Pow: lambda x, y: x ** y if isinstance(x, int) and isinstance(y, int) and y >= 0 else float(x) ** float(y)}.get(op)
+      if f:
+        return each(f, a, b)
+    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in CALC_FUNCS and not n.keywords:
+      name, args = n.func.id, [ev(a) for a in n.args]
+      if name in REDUCE_FUNCS:
+        if len(args) != 1:
+          raise ValueError(f"{name}(): one value")
+        return REDUCE_FUNCS[name](args[0] if isinstance(args[0], list) else [args[0]])
+      if name in ("min", "max"):
+        f = min if name == "min" else max
+        if len(args) == 1:
+          return f(args[0]) if isinstance(args[0], list) else args[0]
+        return each(lambda *xs: f(xs), *args)
+      try:
+        return each(PART_FUNCS[name], *args)
+      except (TypeError, ValueError) as e:
+        raise ValueError(f"{name}(): {e}") from None
+    raise ValueError("only values, numbers, grids (2x2x1), + - * / // % **, ( ), x[0] and "
+                     f"{', '.join(sorted(CALC_FUNCS))}")
+  try:
+    return ev(tree)
+  except (OverflowError, ZeroDivisionError) as e:
+    raise ValueError(str(e)) from None
+
+
+def computed_order(d: dict, taken: set, where: str) -> dict:
+  """[computed] of a study (NAME = "expression"), checked, in the order they are worked out (one may use another)."""
+  if not isinstance(d, dict):
+    raise ValueError(f"{where}: [computed]: NAME = \"expression\" (e.g. ranks_grid = \"nodes_grid * node_ranks\")")
+  deps = {}
+  for k, expr in d.items():
+    w = f"{where}: computed value {k}"
+    if not re.fullmatch(r"[A-Za-z_]\w*", k):
+      raise ValueError(f"{w}: a name (letters, digits, _; not first a digit)")
+    if k in taken:
+      raise ValueError(f"{w}: the name of a value of What varies: rename one")
+    if not isinstance(expr, (str, int, float)) or isinstance(expr, bool) or not str(expr).strip():
+      raise ValueError(f"{w}: an expression (e.g. \"nodes_grid * node_ranks\")")
+    try:
+      calc(str(expr), {n: 1 for n in calc_names(str(expr))})  # (checked: what it may hold)
+    except UnknownName:
+      pass
+    except ValueError as e:
+      if not re.search(r"divi|grids of|part\(s\)", str(e)):  # (a check with 1s: only what it is made of)
+        raise ValueError(f"{w} = {expr}: {e}") from None
+    deps[k] = [n for n in calc_names(str(expr)) if n in d]
+    if k in deps[k]:
+      raise ValueError(f"{w} = {expr}: uses itself")
+  out, todo = {}, dict(deps)
+  while todo:
+    ready = [k for k, ds in todo.items() if all(x in out for x in ds)]
+    if not ready:
+      raise ValueError(f"{where}: computed values {', '.join(todo)}: each needs another (a cycle)")
+    for k in ready:
+      out[k] = str(d[k]).strip()
+      del todo[k]
+  return out
+
+
 def expr_value(expr: str, values: dict, where: str, lenient=False) -> str | None:
-  """{a[0] * b[0]}: its value, as a text (a whole number without .0). None: not one (no value of the run in it: e.g.
-  {x-y} of a text), or (lenient) one that cannot be worked out yet."""
+  """{a[0] * b[0]}: its value, as a text (a whole number without .0, a grid 2x3x4). None: not one (no value of the run
+  in it: e.g. {x-y} of a text), or (lenient) one that cannot be worked out yet."""
   names = EXPR_NAME.findall(expr)
   if not any(n in values for n, _ in names) and not any(i for _, i in names):
     return None
-
-  def num(m):
-    name, idx = m[1], m[2]
-    if name in DERIVE_FUNCS and not idx:
-      return m[0]
-    if name not in values:
-      raise ValueError(f"unknown placeholder {{{name}}}")
-    v = values[name]
-    if idx is not None:
-      ps = parts_of(v)
-      if int(idx) >= len(ps):
-        raise ValueError(f"{name}[{idx}]: {value_text(v)} has {len(ps)} part(s), counted from 0")
-      v = ps[int(idx)]
-    try:
-      return f"({number(v, name)})"
-    except ValueError:
-      raise ValueError(f"{name}{f'[{idx}]' if idx else ''} = {value_text(v)!r}: not a number") from None
   try:
-    v = eval_expr(parse_expr(EXPR_NAME.sub(num, expr), "expression"), {})
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-      raise ValueError("not a number")
-  except (ValueError, TypeError, OverflowError) as e:
+    return grid_text(calc(expr, values))
+  except ValueError as e:
     if lenient:
       return None
     raise ValueError(f"{where}: {{{expr.strip()}}}: {e}") from None
-  return str(int(v)) if float(v).is_integer() else repr(v)
 
 
 def job_script(study: Study, a: dict) -> str:
@@ -1674,6 +1845,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "axes": [{"name": k, "values": list_text(v), "zip": "", "about": str(data.get("about", {}).get(k, ""))} for k, v in data.get("axes", {}).items()]
             + [{"name": k, "values": list_text(v), "zip": g or next(c for c in "ABCDEFGHIJ" if c not in zip_groups(data.get("zip", {}))),
                 "about": str(data.get("about", {}).get(k, ""))} for g, vs in zip_groups(data.get("zip", {})).items() for k, v in vs.items()],
+    "computed": [{"name": str(k), "expr": str(v), "about": str(data.get("about", {}).get(k, ""))} for k, v in (data.get("computed") or {}).items()],
     "script": read(data["script"]) if data.get("script") else legacy_script(data) if data.get("command") else "",
     "files": files,
     "profile": {"tool": (data.get("profile") or {}).get("tool", ""), "options": str((data.get("profile") or {}).get("options", "")),
@@ -1869,6 +2041,23 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if len({len(v) for v in vs.values()}) > 1:
       raise ValueError(f"the paired values{f' {g}' if len(zipped) > 1 else ''} go together: they need as many values each "
                        f"({', '.join(f'{k}: {len(v)}' for k, v in vs.items())})")
+  computed = {}
+  for c in f.get("computed") or []:  # (computed values: NAME = expression, in the form's order)
+    n, e = t("name", c), t("expr", c)
+    if not n and not e:
+      continue
+    if not n:
+      raise ValueError(f"computed value {e!r}: its name")
+    if n in computed or n in axes or any(n in g for g in zipped.values()):
+      raise ValueError(f"{n} twice (a value and a computed value)")
+    if not e:
+      raise ValueError(f"computed value {n}: its expression (e.g. nodes_grid * node_ranks)")
+    computed[n] = e
+    if t("about", c):
+      about[n] = t("about", c)
+  if computed:
+    computed_order(computed, set(), "What varies")  # (names, expressions, no cycle)
+    data["computed"] = computed
   if about:
     data["about"] = about
   if axes:
@@ -2034,7 +2223,7 @@ def study_sources(data: dict) -> set[str]:
 def study_toml(data: dict) -> str:
   from .forms import toml_key, toml_value
   lines = [f"{toml_key(k)} = {toml_value(data[k], multiline=True)}" for k in STUDY_ORDER if k in data]
-  for t in ("scaling", "axes", "zip", "about", "profile"):
+  for t in ("scaling", "axes", "zip", "computed", "about", "profile"):
     if data.get(t):
       plain = {k: v for k, v in data[t].items() if not (t == "zip" and isinstance(v, dict))}
       if plain:
