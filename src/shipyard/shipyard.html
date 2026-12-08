@@ -4044,8 +4044,9 @@ function ppLiveHtml() {
   const counts = vals.map(v => [v, inRuns.filter(r => r.metrics[v.n] !== undefined).length]);
   const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (runPost.file || 'stdout')).map(v => {
     const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`;
-    if (e.how === 'csv') { const rows = sp.filter(x => !x.head).length, used = sp.filter(x => x.used).length;
-      return `<span class="${rows ? 'meta' : 'bad'}">${c}: ${rows ? `column ${esc(e.column)}, ${rows} row${rows > 1 ? 's' : ''}${rows > 1 ? ` (${used === rows ? 'all' : used === 1 ? 'one' : used} used: if several)` : ''}` : sp.length ? 'the column is empty' : `no column ${esc(e.column)}`}</span>`; }
+    if (e.how === 'csv') { const cs = sp.filter(x => !x.head), rows = cs.length, used = cs.filter(x => x.used).length, at = cs.findIndex(x => x.used) + 1;
+      const which = used === rows ? 'all used' : used === 1 ? `row ${at} used` : used ? `${used} used` : `<span class="bad">none used</span> (there is no row ${+e.match + 1})`;
+      return `<span class="${rows ? 'meta' : 'bad'}">${c}: ${rows ? `column ${esc(e.column)}, ${rows} row${rows > 1 ? 's' : ''}${rows > 1 || !used ? `: ${which}` : ''}` : sp.length ? 'the column is empty' : `no column ${esc(e.column)}`}</span>`; }
     return e.how && e.how !== 'regex' ? `<span class="meta">${c}: ${esc(PP_HOW[e.how][0])}</span>` : `<span class="${sp.length ? 'meta' : 'bad'}">${c}: ${sp.length ? `${sp.length}${sp.length >= 500 ? '+' : ''} match${sp.length > 1 ? 'es' : ''}` : 'no match'}</span>`;
   }).join(' · ') : '';
   const fileView = !fs ? '' : fs.text === undefined ? `<p class="meta">This run has no file <code>${esc(fs.pattern)}</code>${fs.files && fs.files.length ? '' : ' (not written, or not copied back)'}.</p>`

@@ -1868,8 +1868,8 @@ fi
               used = {mt} if isinstance(mt, int) else {"first": {0}, "last": {len(cells) - 1}}.get(mt, set(range(len(cells))))
               if hspan:
                 shown["spans"].append({"name": e["name"], "s": hspan[0], "e": hspan[1], "used": False, "g": None, "head": True})
-              for k, (a, b) in enumerate(cells[:5000]):
-                shown["spans"].append({"name": e["name"], "s": a, "e": b, "used": k in used, "g": [a, b]})
+              for k, (a, b) in enumerate(cells[:5000]):  # (the column faint, the value(s) taken strong)
+                shown["spans"].append({"name": e["name"], "s": a, "e": b, "used": k in used, "g": [a, b] if k in used else None})
               continue
             if e.get("how", "regex") != "regex":
               continue
