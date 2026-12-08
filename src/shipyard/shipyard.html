@@ -3944,17 +3944,23 @@ $('#run-view').addEventListener('click', ev => {
   if (!ev.target.closest('[data-omremote]')) return;
   runOutM.remote = !runOutM.remote; runOutM.out = null; loadOutMatches();
 });
-// the files a value can be read from: stdout, stderr, each output file (its path: a pattern reads all it matches) and
-// each file its path captured in the finished runs (NAME: its path in the run's directory)
+// the files a value can be read from: stdout, stderr, each output file whose path names one file per run (out.json,
+// out_{N}.json) and each file a path with wildcards (bench_out/*.csv) or a directory captured in the finished runs
+// (NAME: its path in the run's directory); not the wildcard path itself: which of its files a value is read from
+// would not be clear
 function ppFileSelect(cur, attr, title) {
-  const opts = [['stdout', 'stdout'], ['stderr', 'stderr']], cap = runPost.captured || {};
+  const opts = [['stdout', 'stdout'], ['stderr', 'stderr']], cap = runPost.captured || {}, legacy = {};
   for (const o of runPost.outputs || []) {
     const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim(), files = (cap[n] || []).map(x => x.name);
-    if (!(files.length === 1 && files[0] === p)) opts.push([n, n === p ? n : `${n}: ${p}`]);
+    const many = /[*?[]/.test(p.replace(/\{[^{}]*\}/g, '')) || files.some(f => f !== p && !/\{/.test(p));  // (wildcards, or a directory)
+    if (!many) { opts.push([n, n === p ? n : `${n}: ${p}`]); continue; }
     for (const f of files) if (!opts.some(([v]) => v === f)) opts.push([f, `${n}: ${f}`]);
+    if (!files.length) opts.push(['', `${n}: ${p} (no file captured yet: once a run has finished)`, true]);
+    legacy[n] = `${n}: ${p} (every file it matches)`;
   }
-  cur = cur || 'stdout'; if (!opts.some(([v]) => v === cur)) opts.push([cur, cur]);
-  return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  cur = cur || 'stdout';
+  if (!opts.some(([v]) => v === cur)) opts.push([cur, legacy[cur] || cur]);  // (as saved before: shown as it is)
+  return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(([v, l, off]) => `<option value="${esc(v)}" ${off ? 'disabled' : v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 }
 function postHtml() {
   if (runSel && !runNew && (!runPost || runPost.name !== runSel)) setTimeout(loadPost, 0);  // (another study: its own)
@@ -3965,7 +3971,7 @@ function postHtml() {
   const exRow = (e, i) => {
     const how = PP_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
     return `<div class="srow extract" data-pprow="extract" data-files="${esc(e.files || 'all')}"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
-      ${ppFileSelect(e.file, 'data-r="file"', "the file of the run it is in: stdout, stderr, an output file (its path: a pattern reads every file it matches, in order of their names) or one of the files it captured")}
+      ${ppFileSelect(e.file, 'data-r="file"', "the file of the run it is in: stdout, stderr, an output file, or one of the files an output's path with wildcards captured in the finished runs")}
       <select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>
       <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">
       ${how === 'regex' ? `<select data-r="group" title="which part of the match is the value: one of the pattern's ( ) (the first, if you choose none), or the whole match">${ppGroupOpts(detail, e.group)}</select>` : '<span></span>'}

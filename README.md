@@ -525,9 +525,9 @@ examples:
    taken. Under each path the page shows what it matches in the last finished run (its files
    copied back, or *look on the machine*: its directory there), and marks files of 100 MB or more
    (copied back after every run). In Post-process, a value is read from stdout, stderr, an output file
-   (a path that matches several files: all of them, their values one after another) or one of the
-   files its path captured in the finished runs, listed by the output's name and the file's
-   (`bench: bench_out/schur_4.csv`). Not an absolute path: a file
+   whose path names one file per run (`run.log`, `out_{N}.json`), or one of the files a path with
+   wildcards (or a directory) captured in the finished runs, listed by the output's name and the
+   file's (`bench: bench_out/schur_4.csv`); not from the wildcard path itself. Not an absolute path: a file
    written elsewhere (`$SCRATCH`) is copied into the run's directory at the end of the job script
    (`cp "$SCRATCH/out.json" .`). Each is copied back after the run, with `stdout`, `stderr` (always)
    and the profiler's reports. *In results/* (default: each): also in the results folder
