@@ -135,6 +135,8 @@ td.cell.sel { background: var(--code); box-shadow: inset 0 0 0 2px var(--accent)
 td.cell.new { box-shadow: inset 0 0 0 3px var(--new); }
 td.na { color: var(--muted); text-align: center; vertical-align: middle; }
 .badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.badge.warm { background: var(--code); color: var(--muted); font-weight: 500; border: 1px dashed var(--line); }
+tr.warmrow > td { background: color-mix(in srgb, var(--code) 45%, transparent); }
 .s-up-to-date, .s-done { background: var(--ok-bg); color: var(--ok); }
 .s-stale { background: var(--warn-bg); color: var(--warn); }
 .s-running, .s-starting { background: var(--run-bg); color: var(--run); }
@@ -767,6 +769,11 @@ const mdBlock = t => String(t || '').trim() ? `<div class="md">${mdHtml(t)}</div
 const KIND = {build: 'update', compile: 'build', configure: 'configure', install: 'install', clean: 'clean', test: 'test run'};
 const kindOf = b => KIND[(b && b.kind) || 'build'] + (b && b.target ? ` of ${esc(b.target)}` : '');  // (HTML: a test may be a regex)
 const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
+// a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
+// left out of summary.csv and the plots (in results.csv)
+const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
+const isWarm = (d, rep) => rep <= (d.warmup || 0);
+const warmBadge = (d, rep) => isWarm(d, rep) ? ` <span class="badge warm" title="${esc(WARM_TIP)}">warm-up</span>` : '';
 const ACTIVE = ['queued', 'starting', 'running'];
 // the options of the log view (kept in the browser): autoscroll, timestamps, line numbers; by default timestamps only
 let autoScroll = false, logOpt = {ts: true, ln: false};
@@ -4363,7 +4370,7 @@ function ppLiveHtml() {
   const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
   const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
     <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>machine</th><th>point</th><th>rep</th>${vals.map(v => `<th class="num">${vLabel(v)}${v.e.unit ? `<br><span class="meta">${esc(v.e.unit)}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
-    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td>${r.rep}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n])).join('')}</tr>`; }).join('')}</table></div>` : '';
+    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(o, r.rep)}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n])).join('')}</tr>`; }).join('')}</table></div>` : '';
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
   return errNow + pick + sample + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
@@ -6570,8 +6577,8 @@ function runsTable(d) {
   }
   const names = axes.length ? axes : Object.keys((d.runs[0] || {}).values || {});
   return `<table class="runs"><tr><th></th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${d.repeats > 1 ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(t)}</th>`).join('')}</tr>
-    ${[...rows.values()].map(row => `<tr><td><input type="checkbox" data-pt="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="act on this point only"></td>
-      ${names.map(n => `<td class="vals mono">${esc(row.values[n] === undefined ? '' : valText(row.values[n]))}</td>`).join('')}${d.repeats > 1 ? `<td>${row.rep}</td>` : ''}
+    ${[...rows.values()].map(row => `<tr${isWarm(d, row.rep) ? ` class="warmrow" title="${esc(WARM_TIP)}"` : ''}><td><input type="checkbox" data-pt="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="act on this point only"></td>
+      ${names.map(n => `<td class="vals mono">${esc(row.values[n] === undefined ? '' : valText(row.values[n]))}</td>`).join('')}${d.repeats > 1 ? `<td data-sort="${row.rep}" style="white-space:nowrap">${row.rep}${warmBadge(d, row.rep)}</td>` : ''}
       ${targets.map(t => runCell(row.by[t])).join('')}</tr>`).join('')}</table>`;
 }
 function runCell(r) {
@@ -6596,7 +6603,7 @@ function resultsTable(d) {
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...done.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>target</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
-    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td>${r.rep}</td>
+    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(d, r.rep)}</td>
       <td class="num">${fmtSecs(r.run.elapsed)}</td><td class="num">${fmtH(r.run.node_hours)}</td>${metrics.map(m => `<td class="num mono">${esc(r.run.metrics[m] ?? '')}</td>`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }
@@ -6604,7 +6611,7 @@ function runLogHtml(d) {
   const r = d.runs.find(x => x.run && x.run.id === runPick);
   if (!r) return '';
   const x = r.run, L = runLog || {};
-  return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${d.repeats > 1 ? ' · rep ' + r.rep : ''}</b>${badge(x.state)}
+  return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${d.repeats > 1 ? ' · rep ' + r.rep : ''}</b>${warmBadge(d, r.rep)}${badge(x.state)}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
       <span style="margin-left:auto" class="row">${(busy => `<button class="small" data-run="cancel1" ${busy ? '' : 'disabled'} title="${busy ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : `Submit this ${d.trial ? 'trial ' : ''}run again: the new run replaces its data (the files copied back, its values in the results)`}">${d.trial ? 'Try again' : 'Run again'}</button>

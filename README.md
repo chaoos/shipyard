@@ -457,7 +457,8 @@ examples:
    first, the other repeats of the point start once those completed (Slurm: an array per repeat,
    `--dependency=aftercorr`, so each point waits only for its own warm-up; one that fails cancels the
    runs waiting for it, *Rerun failed* runs both; the shell launcher just runs them first), and they
-   are left out of `summary.csv` (still in `results.csv`).
+   are left out of `summary.csv` (still in `results.csv`). The page marks them *warm-up* (a tinted row in
+   Runs, a badge by their repeat there, in a run's details, Results and Post-process → Runs).
    Each repeat runs in a directory of its own (`…/POINT/rN`, emptied when it is submitted). What runs
    pass on to each other (a tune cache) goes into `{shared_dir}`: by default the directory the repeats
    of a point share on its machine, a new one for each build
