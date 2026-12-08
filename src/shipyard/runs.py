@@ -1994,13 +1994,15 @@ fi
     return write_if_changed(s.results, results_csv(s, out))
 
   def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None, heads=None, trial=False,
-                      target=None) -> dict:
+                      target=None, reps=None) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
     back files (the first 200), or on a sample (text: as the file): {runs: [{id, target, slug, rep, state, values,
     metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes,
     columns: {each file of heads (those CSV values read): {rel, run, cols: [[name, first value]]}}}. every:
     all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
-    too long). trial: on the trial runs. target: those of one target only (targets: the finished runs of each)."""
+    too long). trial: on the trial runs. target: those of one target only (targets: the finished runs of each). reps
+    (a study with warm-up repeats): "repeats" (default: without the warm-up ones, as summary.csv), "warmup" (those
+    only) or "both"; the summary of the page combines those."""
     s = self.study(name, trial)
     targets = {}
     extract = check_extract(extract_from_form(post.get("extract") or []), "values taken")
@@ -2023,6 +2025,11 @@ fi
     else:
       rows = [dict(r, local=str(self.local_run_dir(s, r))) for r in self.q(
         f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (s.key, *FINAL))]
+      if s.warmup and reps in ("warmup", "both"):  # (the warm-up repeats too, or only: combined like the others)
+        rows = [r for r in rows if reps == "both" or r["rep"] <= s.warmup]
+        stub.warmup = 0
+      elif s.warmup and not every:
+        rows = [r for r in rows if r["rep"] > s.warmup]
       for r in rows:
         targets[r["target"]] = targets.get(r["target"], 0) + 1
       if target in targets:

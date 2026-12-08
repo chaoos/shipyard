@@ -774,6 +774,17 @@ const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
 // left out of summary.csv and the plots (in results.csv)
 const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
 const isWarm = (d, rep) => rep <= (d.warmup || 0);
+// which repeats Plot, Results and Post-process use (a study with warm-up repeats): the others (default), the warm-up
+// ones, or both; a view of the study's runs (summary.csv and results.csv stay as they are)
+let runReps = {warm: false, rep: true};
+const repsOk = (rep, warmup) => !warmup ? true : rep <= warmup ? runReps.warm : runReps.rep;
+const repsArg = () => runReps.warm ? (runReps.rep ? 'both' : 'warmup') : 'repeats';
+const repsText = () => runReps.warm ? (runReps.rep ? 'warm-up and repeat runs' : 'only the warm-up runs') : 'without the warm-up runs';
+function repsHtml(warmup) {  // (the two boxes; none without warm-up repeats)
+  if (!warmup) return '';
+  const box = (k, l, t) => `<label title="${esc(t)}"><input type="checkbox" data-reps="${k}" ${runReps[k] ? 'checked' : ''}> ${l}</label>`;
+  return `<span class="row meta" style="gap:10px" title="the runs Plot, Results and Post-process use (the same for the three; summary.csv and results.csv stay as they are)">${box('warm', 'warm-up runs', `the warm-up repeats (the first ${warmup} of each point)`)}${box('rep', 'repeat runs', 'the repeats after the warm-up')}</span>`;
+}
 const warmBadge = (d, rep) => isWarm(d, rep) ? ` <span class="badge warm" title="${esc(WARM_TIP)}">warm-up</span>` : '';
 const ACTIVE = ['queued', 'starting', 'running'];
 // the options of the log view (kept in the browser): autoscroll, timestamps, line numbers; by default timestamps only
@@ -2146,7 +2157,7 @@ function fromHash() {
     }).catch(e => toast(`build ${id}: ${e.message}`, 6000));
   } else if (rm) {
     view = 'run';
-    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runResTarget = ''; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
+    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runResTarget = ''; runReps = {warm: false, rep: true}; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
   } else if (c) {
     view = 'config';
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
@@ -4376,7 +4387,7 @@ function ppLiveHtml() {
       <pre class="log pptext${runPost.pending || runPost.err ? ' stale' : ''}" id="pp-text" style="max-height:40vh" title="${runPost.pending ? 'trying what you wrote…' : ''}">${ppHighlight(fs.text, fs.spans || [], ppFocusName())}</pre>`;
   const cell = (r, n, v, kind) => v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
   const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
-  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
+  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
     <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${vals.map(v => `<th class="num">${vLabel(v)}${v.e.unit ? `<br><span class="meta">${esc(v.e.unit)}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
     ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(o, r.rep)}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n])).join('')}</tr>`; }).join('')}</table></div>` : '';
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
@@ -4405,7 +4416,7 @@ async function loadPostPreview() {
   const heads = [...new Set(runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
   const post = {extract: runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: runPost.form.derive.filter(x => x.name && x.expr), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads, trial: inTrial(), target: runPost.target || null}); }
+  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads, trial: inTrial(), target: runPost.target || null, reps: repsArg()}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== runPost.seq) return;  // (a newer one is under way)
   runPost.busy = false; runPost.pending = false;
@@ -4539,11 +4550,11 @@ function plotField(r, k) {
   for (const src of [r.values, r.derived, r.metrics]) if (src && Object.prototype.hasOwnProperty.call(src, k)) return src[k];
   return {elapsed_s: r.elapsed, node_hours: r.node_hours, nodes: r.nnodes, repeat: r.rep}[k];
 }
-// The runs plotted: completed, in the results (Post-process → Runs, as edited), not warm-up repeats.
+// The runs plotted: completed, in the results (Post-process → Runs, as edited), of the repeats chosen (runReps).
 function plotRuns() {
   const o = runPlot && runPlot.out;
   if (!o || !o.runs || !runPost || !runPost.form) return [];
-  return o.runs.filter(r => r.state === 'completed' && r.rep > (o.warmup || 0) && (s => s.only && !s.left)(ppSelected(runPost.form, r.name)));
+  return o.runs.filter(r => r.state === 'completed' && repsOk(r.rep, o.warmup) && (s => s.only && !s.left)(ppSelected(runPost.form, r.name)));
 }
 function plotFields(runs) {  // ({values: of the points, numbers: what can be plotted})
   const vals = new Set(), nums = new Set();
@@ -4576,7 +4587,7 @@ function plotData(p) {
   const runs = all.filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
   const axes = ((runPlot.out || {}).axes || []).concat(new Set(all.map(r => r.target)).size > 1 ? ['machine'] : []);
   const out = {lines: [], warn: [], mixed: [], cat: false, cats: []};
-  if (!all.length) { out.none = 'No completed runs in the results yet (warm-up repeats are left out).'; return out; }
+  if (!all.length) { out.none = `No completed runs in the results yet${(runPlot.out || {}).warmup ? ` (${repsText()})` : ''}.`; return out; }
   if (!runs.length) { out.none = 'No run has the values chosen under “fixed”.'; return out; }
   const xs = runs.map(r => plotField(r, p.x)).filter(v => v !== undefined && v !== null);
   out.cat = xs.some(v => !plotNum(v));
@@ -4810,8 +4821,8 @@ function plotTabHtml() {
     <button data-plrevert ${dirty ? '' : 'disabled'}>Revert</button>
     <span class="meta">${dirty ? 'not saved yet: saving writes the plots into study.toml' : runPlot.plots.length ? 'as saved' : ''}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
-    <button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
-    <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: the completed runs in the results, without warm-up repeats; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
+    ${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
+    <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: the completed runs in the results${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
   if (!o) return head + `<p class="meta${runPlot.busy ? ' pulse' : ''}" style="padding:8px">${runPlot.busy ? 'taking the values from the runs…' : ''}</p>`;
   if (o.error) return head + `<div class="banner err" style="margin-top:8px">${esc(o.error)}</div>`;
   runPlot.cache = [];
@@ -6619,13 +6630,13 @@ function targetFilter(attr, counts, cur, label) {
 let runResTarget = '';  // (the results table: the runs of this target only; '' all)
 // the results: the completed runs with their metrics (what the results table holds)
 function resultsTable(d) {
-  const all = d.runs.filter(r => r.run && r.run.state === 'completed'), inRes = all.filter(r => r.in !== false), out = all.length - inRes.length;
+  const all = d.runs.filter(r => r.run && r.run.state === 'completed'), inRes = all.filter(r => r.in !== false && repsOk(r.rep, d.warmup)), out = all.filter(r => r.in === false).length;
   const counts = {};
   for (const r of inRes) counts[r.target] = (counts[r.target] || 0) + 1;
   const on = counts[runResTarget] ? runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
   const dl = (d.downloads || []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}${d.trial ? '?trial=1' : ''}" download><button class="small" tabindex="-1">Download ${n}</button></a>`).join(' ');
-  const head = `<div class="row" style="margin:8px 0">${dl || '<span class="meta">no results.csv yet</span>'}${out ? `<span class="meta">${out} completed run${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
-  if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? 'Every completed run is left out (Post-process → Runs).' : 'No completed runs yet.'}</p>`;
+  const head = `<div class="row" style="margin:8px 0">${dl || '<span class="meta">no results.csv yet</span>'}${d.warmup ? `<span style="margin-left:auto">${repsHtml(d.warmup)}</span>` : ''}${out ? `<span class="meta">${out} completed run${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
+  if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : 'Every completed run is left out (Post-process → Runs).') : 'No completed runs yet.'}</p>`;
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
@@ -6712,6 +6723,12 @@ $('#run-view').addEventListener('mousedown', ev => { if (ev.target.closest('[dat
 $('#run-view').addEventListener('change', ev => {
   const t = ev.target;
   if (t.matches('[data-resfilter]')) { runResTarget = t.value; return renderRun(); }
+  if (t.matches('[data-reps]')) {  // (warm-up and/or repeat runs: at least one)
+    runReps[t.dataset.reps] = t.checked;
+    if (!runReps.warm && !runReps.rep) runReps[t.dataset.reps === 'warm' ? 'rep' : 'warm'] = true;
+    if (runTab === 'process') return loadPostPreview();
+    return runTab === 'plot' ? rerenderPlot() : renderRun();
+  }
   if (t.id === 'sf-pick') {
     const [target, slug, rep] = t.value.split(' ').map(decodeURIComponent);
     runPrevPick = {target, slug, rep: +rep}; runTest = null;

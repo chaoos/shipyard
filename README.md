@@ -462,6 +462,10 @@ examples:
    runs waiting for it, *Rerun failed* runs both; the shell launcher just runs them first), and they
    are left out of `summary.csv` (still in `results.csv`). The page marks them *warm-up* (a tinted row in
    Runs, a badge by their repeat there, in a run's details, Results and Post-process → Runs).
+   Plot, Results and Post-process have two boxes, *warm-up runs* and *repeat runs* (the same for the
+   three; by default repeat runs only): the runs they use, e.g. to plot the warm-up runs alone or
+   together with the others (each point then combines them; the summary in Post-process too). A view:
+   `summary.csv` and `results.csv` stay as they are.
    Each repeat runs in a directory of its own (`…/POINT/rN`, emptied when it is submitted). What runs
    pass on to each other (a tune cache) goes into `{shared_dir}`: by default the directory the repeats
    of a point share on its machine, a new one for each build
