@@ -3854,6 +3854,7 @@ function setTrial(on) { runTrialMap[runSel] = !!on; try { localStorage.setItem('
 const trialQ = () => inTrial() ? '?trial=1' : '';
 const TRIAL_OK = {ok: 'done', outdated: 'stale', failed: 'failed', 'no values': 'failed', 'under way': 'running', none: 'new'};  // (badge colours)
 const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!runOn || r.target === runOn);  // (a run the actions are for)
+const bOn = b => !runOn || b.target === runOn;  // (a build shown in the tab Builds, and that Build may act on)
 const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
 const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
 const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
@@ -4083,14 +4084,14 @@ function renderRunInner(v) {
   const nDone = d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r)).length;
   const needed = new Set(d.runs.filter(r => r.instance && !r.problem && runIn(r)).map(r => r.target + '\u0000' + r.instance));
   for (const k of [...runBuildSel]) if (!d.builds.some(b => bselKey(b) === k)) runBuildSel.delete(k);  // (no longer the study's)
-  const chosenB = d.builds.filter(b => runBuildSel.has(bselKey(b)));
+  const chosenB = d.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b));
   const toBuild = (chosenB.length ? chosenB : d.builds.filter(b => needed.has(buildKey(b)))).filter(needsBuild).length;
   const building = d.builds.filter(b => (b.active || []).length).length;
   const btn = (act, label, title, dis, primary) => `<button data-run="${act}" class="${primary ? 'primary' : ''}${runBusy.has(act) ? ' busy' : ''}" ${dis || runBusy.has(act) ? 'disabled' : ''} title="${esc(title)}">${label}</button>`;
   const pins = Object.entries(d.pins).map(([k, p]) => `${esc(d.code)}:${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on Build or Run)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ');
   let body = '';
   if (runTab === 'runs') body = runsTable(d);
-  else if (runTab === 'builds') body = `<table class="runs"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(needsBuild).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(needsBuild).length)}</th><th>target</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.map(b => {
+  else if (runTab === 'builds') body = `<table class="runs"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(b => bOn(b) && needsBuild(b)).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(b => bOn(b) && needsBuild(b)).length)}</th><th>${onFilter(d.builds, 'builds')}</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.filter(bOn).map(b => {
     const id = ((b.active || [])[0] || b.last || {}).id;  // (its log, scripts, diagnostics: in the Builds view)
     return `<tr><td>${b.state === 'error' ? '' : `<input type="checkbox" data-bsel="${esc(bselKey(b))}" ${runBuildSel.has(bselKey(b)) ? 'checked' : ''} title="Build: only the builds ticked here${needsBuild(b) ? '' : ` (this one is ${esc(b.state)}: Build leaves it)`}">`}</td><td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
       <td>${id ? `<a href="#/build/${id}" title="Build ${id} in the Builds view: its log, scripts and diagnostics">build ${id} →</a>` : ''}</td></tr>`;
@@ -6576,7 +6577,7 @@ $('#run-list').addEventListener('click', ev => {
 // the runs: a row per point and repeat, a column per target
 function runsTable(d) {
   if (d.trial && !d.runs.length) return `<p class="meta" style="padding:8px">No trial runs yet: <b>Try…</b> runs the points you choose on the machines you choose (e.g. the smallest point on the cheapest machine), to check that the study runs and its values come back.</p>`;
-  const targets = [...new Set(d.runs.map(r => r.target))], axes = Object.keys(d.axes);
+  const every = [...new Set(d.runs.map(r => r.target))], targets = every.filter(t => !runOn || t === runOn), axes = Object.keys(d.axes);
   const rows = new Map();
   for (const r of d.runs) {
     const k = r.slug + '\u0000' + r.rep;
@@ -6584,7 +6585,7 @@ function runsTable(d) {
     rows.get(k).by[r.target] = r;
   }
   const names = axes.length ? axes : Object.keys((d.runs[0] || {}).values || {});
-  return `<table class="runs"><tr><th></th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${d.repeats > 1 ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(t)}</th>`).join('')}</tr>
+  return `<table class="runs"><tr><th>${every.length > 1 ? onFilter(d.runs, 'runs') : ''}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${d.repeats > 1 ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(t)}</th>`).join('')}</tr>
     ${[...rows.values()].map(row => `<tr${isWarm(d, row.rep) ? ` class="warmrow" title="${esc(WARM_TIP)}"` : ''}><td><input type="checkbox" data-pt="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="act on this point only"></td>
       ${names.map(n => `<td class="vals mono">${esc(row.values[n] === undefined ? '' : valText(row.values[n]))}</td>`).join('')}${d.repeats > 1 ? `<td data-sort="${row.rep}" style="white-space:nowrap">${row.rep}${warmBadge(d, row.rep)}</td>` : ''}
       ${targets.map(t => runCell(row.by[t])).join('')}</tr>`).join('')}</table>`;
@@ -6602,11 +6603,17 @@ function runCell(r) {
   return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${old}
     <span class="${RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}">${esc(info)}</span>${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
+// the tabs Runs and Builds: their machine select is the study's "on" (what the actions act on: they show that)
+function onFilter(items, what) {
+  const counts = {};
+  for (const x of items) counts[x.target] = (counts[x.target] || 0) + 1;
+  return targetFilter(`data-onfilter title="show the ${what} of one machine only; Build, Run and the others then act on it only (as on beside them)"`, counts, runOn, 'machine');
+}
 // a target column's header: a select of the targets (with how many runs each), showing only the runs of one
 function targetFilter(attr, counts, cur, label) {
   const ts = Object.keys(counts), all = ts.reduce((a, t) => a + counts[t], 0);
   if (ts.length < 2) return label;
-  return `<select ${attr} class="tfilter" aria-label="${esc(label)}" title="show the runs of one ${esc(label)} only">
+  return `<select ${attr} class="tfilter" aria-label="${esc(label)}"${attr.includes('title=') ? '' : ` title="show the runs of one ${esc(label)} only"`}>
     <option value="">${esc(label)}: all (${all})</option>${ts.map(t => `<option value="${esc(t)}" ${t === cur ? 'selected' : ''}>${esc(t)} (${counts[t]})</option>`).join('')}</select>`;
 }
 let runResTarget = '';  // (the results table: the runs of this target only; '' all)
@@ -6744,12 +6751,11 @@ $('#run-view').addEventListener('change', ev => {
   if (t.dataset.pt !== undefined) { t.checked ? runPoints.add(t.dataset.pt) : runPoints.delete(t.dataset.pt); renderRun(); }
   else if (t.dataset.bsel !== undefined) { t.checked ? runBuildSel.add(t.dataset.bsel) : runBuildSel.delete(t.dataset.bsel); renderRun(); }
   else if (t.hasAttribute('data-bsel-all')) {
-    for (const b of (runData && runData.builds || []).filter(needsBuild)) t.checked ? runBuildSel.add(bselKey(b)) : runBuildSel.delete(bselKey(b));
-    if (!t.checked) runBuildSel.clear();
+    for (const b of (runData && runData.builds || []).filter(b => bOn(b) && (needsBuild(b) || !t.checked))) t.checked ? runBuildSel.add(bselKey(b)) : runBuildSel.delete(bselKey(b));
     renderRun();
   }
   else if (t.id === 'run-repin') runRepin = t.checked;
-  else if (t.id === 'run-on') { runOn = t.value; renderRun(); }
+  else if (t.id === 'run-on' || t.matches('[data-onfilter]')) { runOn = t.value; renderRun(); }
 });
 document.addEventListener('click', ev => {  // (a dropdown of several values closes on a click outside it)
   document.querySelectorAll('details[data-mvals][open], details[data-upatches][open]').forEach(d => { if (!d.contains(ev.target)) d.open = false; });
@@ -6959,7 +6965,7 @@ $('#run-view').addEventListener('click', async ev => {
   runBusy.add(act); renderRun();
   try {
     if (act === 'build') {
-      const chosen = runData ? runData.builds.filter(b => runBuildSel.has(bselKey(b))).map(b => [b.target, b.variant]) : [];
+      const chosen = runData ? runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant]) : [];
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/build`, chosen.length ? {repin: runRepin, builds: chosen} : {repin: runRepin, points, on});
       toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
       runRepin = false; runTab = 'builds';

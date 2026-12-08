@@ -316,7 +316,9 @@ smaller by its corner, as a textarea; it keeps that height while the page is ope
 corner makes it as tall as its text again.
 Every table with column headers sorts: click a header to sort by it, again for the other way, a third
 time for the order it came in (an arrow shows which). The target column of a study's Results and of
-Post-process → Runs is a select: the runs of one target only (with how many each has). Numbers, sizes and times sort by value, text by
+Post-process → Runs is a select: the runs of one target only (with how many each has). In the tabs Runs (its first
+column's header) and Builds (target) it is the study's *on* beside the buttons: they show the runs or
+builds of that machine only, and Build, Run and the others act on it only. Numbers, sizes and times sort by value, text by
 its numbers too (`r2` before `r10`), empty cells last; in the matrix, builds by state (failed first). It
 is kept while the page refreshes, and in the browser.
 
