@@ -527,7 +527,9 @@ examples:
    (copied back after every run). In Post-process, a value is read from stdout, stderr, an output file
    whose path names one file per run (`run.log`, `out_{N}.json`), or one of the files a path with
    wildcards (or a directory) captured in the finished runs, listed by the output's name and the
-   file's (`bench: bench_out/schur_4.csv`); not from the wildcard path itself. Not an absolute path: a file
+   file's (`bench: bench_out/schur_4.csv`); not from the wildcard path itself. A file a value reads is
+   copied back even when no output captures it (no longer made an output of its own: the Output tab
+   names it, with the values reading it; it is not in `results/`). Not an absolute path: a file
    written elsewhere (`$SCRATCH`) is copied into the run's directory at the end of the job script
    (`cp "$SCRATCH/out.json" .`). Each is copied back after the run, with `stdout`, `stderr` (always)
    and the profiler's reports. *In results/* (default: each): also in the results folder

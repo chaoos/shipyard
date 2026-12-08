@@ -5187,6 +5187,7 @@ function studyEditorHtml(isNew) {
       ${f.profile && f.profile.tool && (PROFILERS[f.profile.tool] || [])[3] ? `<div class="srow outfile builtin"><code>${PROFILERS[f.profile.tool][3]}</code><span class="meta">the profiler's reports (Job script → Profiling)</span></div>` : ''}
       ${(f.outputs || []).length && !isNew ? `<div class="meta" id="sf-omhead" style="margin:6px 0">${outMatchHead()}</div>${runFormTab === 'outputs' ? (setTimeout(loadOutMatches, 0), '') : ''}` : ''}
       ${(f.outputs || []).map(outRow).join('')}
+      ${(f.read_files || []).length ? `<p class="meta" style="margin:6px 0">Also copied back, as values of Post-process read them (as saved): ${f.read_files.map(x => `<code>${esc(x.path)}</code> (${x.by.map(esc).join(', ')})`).join(', ')}. No output file captures them: they are not in <code>results/</code>, and Post-process lists them only as the file each of those values reads; an output whose path captures them (e.g. <code>bench_out/*.csv</code>) does both.</p>` : ''}
       <div class="fields">
         ${sfld('results folder', 'results', f.results, {mono: true, ph: 'results', hint: "in the study's directory: <code>results.csv</code> (a row per run: its values, build, time and the values Post-process takes) and <code>files/</code> (the files in results/)"})}
       </div>`,

@@ -1971,10 +1971,19 @@ def study_to_form(data: dict, d: Path) -> dict:
   outputs = [{"name": str(o.get("name") or o.get("path", "")), "path": str(o.get("path", "")), "about": str(o.get("about", ""))}
              for o in data.get("output", [])]
   known = set(STD_FILES) | {o["name"] for o in outputs}
-  for p in list(data.get("collect", [])) + [e.get("file", "") for e in data.get("extract", [])]:  # (written before output files)
-    if p and p not in known and p not in {o["path"] for o in outputs}:
+  pats = [(glob_re(re.sub(r"\{[^{}]*\}", "*", o["path"])), o["path"]) for o in outputs]
+  captured = lambda p: any(path_matches(rx, p, pat) for rx, pat in pats)  # noqa: E731  (a file an output's path captures)
+  # (written before output files: collect, and a whole file taken: outputs. A file a value reads is copied back
+  # anyway: not made an output (it came back each time it was removed); the Output tab names it: read_files)
+  for p in list(data.get("collect", [])) + [e.get("file", "") for e in data.get("extract", []) if e.get("how") == "file"]:
+    if p and p not in known and p not in {o["path"] for o in outputs} and not captured(p):
       outputs.append({"name": p, "path": p, "about": ""})
       known.add(p)
+  read_files = {}
+  for e in data.get("extract", []):
+    p = str(e.get("file") or "stdout")
+    if p not in known and p not in {o["path"] for o in outputs} and not captured(p):
+      read_files.setdefault(p, []).append(str(e.get("name", "")))
   whole = [e for e in data.get("extract", []) if e.get("how") == "file"]  # (before: the whole file taken: now kept)
   keep = set(data.get("keep", list(STD_FILES) + [o["name"] for o in outputs]))
   by_path = {o["path"]: o["name"] for o in outputs}
@@ -1990,6 +1999,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "on": [{"key": str(k), "sbatch": "\n".join(str(o) for o in (x or {}).get("sbatch", [])), "env": "\n".join(as_lines((x or {}).get("env"))),
             "srun": str((x or {}).get("launch", (x or {}).get("srun", "")))} for k, x in (data.get("on") or {}).items()],
     "outputs": [dict(o, keep=o["name"] in keep or any(out_name(e.get("file") or "stdout") == o["name"] for e in whole)) for o in outputs],
+    "read_files": [{"path": p, "by": by} for p, by in read_files.items()],
     "keep_std": {k: k in keep or any((e.get("file") or "stdout") == k for e in whole) for k in STD_FILES},
     "results": str(data.get("results", "")).strip().removesuffix(".csv"),
     "array_limit": str(data.get("array_limit", "") or ""),
