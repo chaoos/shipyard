@@ -340,6 +340,7 @@ input.poff:not(.on) { color: var(--muted); }
 .tabs { display: flex; gap: 4px; margin: 12px 0 8px; flex-wrap: wrap; }
 .tabs a { padding: 4px 10px; border-radius: 6px; color: var(--fg); }
 .tabs a.on { background: var(--code); font-weight: 600; }
+.tabs a.bad { color: var(--err); }
 .tabs .tab-err { color: var(--err); }
 .segs { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; margin-bottom: 8px; }
 .segs a { padding: 3px 12px; color: var(--fg); font-size: 12.5px; border-right: 1px solid var(--line); }
@@ -500,6 +501,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .runs th, .runs td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .runs th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
 .runs td.rc { cursor: pointer; white-space: nowrap; }
+.runs td.rc .bad { display: inline-block; max-width: 32em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .runs td.rc:hover, .runs td.rc.sel { background: var(--code); }
 .runs .num { text-align: right; font-variant-numeric: tabular-nums; }
 .runs .vals { white-space: nowrap; }
@@ -3685,7 +3687,7 @@ window.addEventListener('beforeunload', ev => { if ((view === 'config' && cfgDir
 
 // --- run: studies ---------------------------------------------------------------------------------------
 // A study (its study.toml): its points × targets × repeats, the builds they need, their jobs and results.
-let runSel = null, runData = null, runList = null, runTab = 'runs', runPick = null, runLog = null, runAt = 0, runRepin = false;
+let runSel = null, runData = null, runList = null, runTab = 'runs', runPick = null, runLog = null, runLogTab = null, runAt = 0, runRepin = false;
 let runShown = null, runNew = false, runMeta = {locations: [], codes: {}, machines: {}};
 let runForm = null, runFormFor, runFormInfo = {}, runFormDirty = false, runFormErr = null, runLoc = '';  // (the study's form)
 const runPoints = new Set();  // (the points the actions are limited to; none: all)
@@ -3744,8 +3746,24 @@ async function loadStudyForm() {
   try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
+// a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
+const logFileQ = f => f && f !== 'stdout' && f !== 'stderr' ? `?file=${encodeURIComponent(f)}` : '';
+function runLogTabOf(x, L) {
+  const names = (L.files || []).map(f => f.name);
+  if (runLogTab === 'stdout' || runLogTab === 'stderr' || names.includes(runLogTab)) return runLogTab;
+  const failed = RUN_FAILED.includes(x.state), m = failed && /\(in (.+)\)$/.exec(x.error || '');
+  if (m && names.includes(m[1])) return m[1];
+  return failed && L.stderr ? 'stderr' : !L.stdout && L.stderr ? 'stderr' : 'stdout';
+}
 async function loadRunLog() {
-  try { runLog = await api(`/api/run/${runPick}/log`); } catch (e) { runLog = {error: e.message}; }
+  try {
+    let L;
+    try { L = await api(`/api/run/${runPick}/log${logFileQ(runLogTab)}`); }
+    catch (e) { if (!logFileQ(runLogTab)) throw e; runLogTab = null; L = await api(`/api/run/${runPick}/log`); }
+    const r = runData && (runData.runs || []).find(x => x.run && x.run.id === runPick), tab = r ? runLogTabOf(r.run, L) : 'stdout';
+    if (logFileQ(tab) && L.file !== tab) L = await api(`/api/run/${runPick}/log${logFileQ(tab)}`);
+    runLog = L;
+  } catch (e) { runLog = {error: e.message}; }
 }
 function renderRun() { renderRunList(); renderRunInnerKeep(); }
 function renderRunList() {
@@ -6110,7 +6128,7 @@ function runCell(r) {
     : x.state === 'waiting' ? (x.build ? `build ${x.build}` : 'its build') : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
   const metrics = Object.entries(x.metrics || {}).map(([k, v]) => `${k}=${typeof v === 'number' ? +v.toPrecision(5) : v}`).join(' ');
   return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}
-    <span class="${RUN_FAILED.includes(x.state) ? 'bad' : 'why'}">${esc(info)}</span>${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
+    <span class="${RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}">${esc(info)}</span>${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
 // the results: the completed runs with their metrics (what the results table holds)
 function resultsTable(d) {
@@ -6130,11 +6148,21 @@ function runLogHtml(d) {
   if (!r) return '';
   const x = r.run, L = runLog || {};
   return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${d.repeats > 1 ? ' · rep ' + r.rep : ''}</b>${badge(x.state)}
-      <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error ? ' · ' + esc(x.error) : ''}</span>
+      <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
       <span style="margin-left:auto" class="row">${x.state === 'completed' || RUN_FAILED.includes(x.state) ? `<button class="small" data-run="again1" title="Submit this run again: the new run replaces its data (the files copied back, its values in the results)">Run again</button>` : ''}<button class="small" data-run="closelog">✕</button></span></div>
     <div class="meta mono">${esc(x.run_dir || '')} · ${esc(r.instance || '')}</div>
-    ${L.error ? `<div class="banner err">${esc(L.error)}</div>` : runLog ? `<div class="tabs"><a class="on">stdout</a></div>${L.stdout ? logView(L.stdout, `style="max-height:40vh" data-keep="out:${x.id}"`) : '<p class="meta">(empty)</p>'}
-      ${L.stderr ? `<div class="tabs"><a class="on">stderr</a></div>${logView(L.stderr, `style="max-height:30vh" data-keep="err:${x.id}"`)}` : ''}` : '<p class="meta pulse">loading…</p>'}</div>`;
+    ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${esc(x.error).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
+    ${RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}
+    ${L.error ? `<div class="banner err">${esc(L.error)}</div>` : runLog ? runLogFilesHtml(x, L) : '<p class="meta pulse">loading…</p>'}</div>`;
+}
+function runLogFilesHtml(x, L) {
+  const tab = runLogTabOf(x, L), files = L.files || [], m = RUN_FAILED.includes(x.state) && /\(in (.+)\)$/.exec(x.error || '');
+  const text = tab === 'stdout' || tab === 'stderr' ? L[tab] : L.file === tab ? L.text : null;
+  const tabA = (name, label, title) => `<a href="#" class="${name === tab ? 'on' : ''}${m && m[1] === name ? ' bad' : ''}" data-logtab="${esc(name)}" title="${esc(title)}">${esc(label)}</a>`;
+  return `<div class="tabs" style="flex-wrap:wrap">${tabA('stdout', 'stdout' + (L.stdout ? '' : ' (empty)'), "the run's standard output")}${tabA('stderr', 'stderr' + (L.stderr ? '' : ' (empty)'), "the run's standard error")}
+      ${files.map(f => tabA(f.name, f.name, `a file the run wrote, ${fmtBytes(f.size)}${m && m[1] === f.name ? ': where the reason it failed is' : ''}`)).join('')}</div>
+    ${!files.length && RUN_FAILED.concat(['completed']).includes(x.state) ? `<p class="meta">No other files${x.state === 'completed' || RUN_FAILED.includes(x.state) ? ' copied back: the study\'s collect names the files to copy back; the others stay in its directory on the machine' : ''}.</p>` : ''}
+    ${text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>'}`;
 }
 $('#run-view').addEventListener('input', ev => {
   if (ev.target.id === 'sf-trytext') { runTry.text = ev.target.value; return; }
@@ -6327,11 +6355,13 @@ $('#run-view').addEventListener('click', async ev => {
     return;
   }
   const rc = t.closest('[data-rid]');
-  if (rc) { runPick = +rc.dataset.rid; runLog = null; renderRun(); await loadRunLog(); return renderRun(); }
+  if (rc) { runPick = +rc.dataset.rid; runLog = null; runLogTab = null; renderRun(); await loadRunLog(); return renderRun(); }
+  const lt = t.closest('[data-logtab]');
+  if (lt) { ev.preventDefault(); runLogTab = lt.dataset.logtab; renderRun(); if (logFileQ(runLogTab) && runLog && runLog.file !== runLogTab) { await loadRunLog(); renderRun(); } return; }
   const b = t.closest('[data-run]');
   if (!b) return;
   const act = b.dataset.run, points = [...runPoints], on = runOn ? [runOn] : null, onText = runOn ? ` on ${runOn}` : '';
-  if (act === 'closelog') { runPick = null; runLog = null; return renderRun(); }
+  if (act === 'closelog') { runPick = null; runLog = null; runLogTab = null; return renderRun(); }
   if (act === 'clearpts') { runPoints.clear(); return renderRun(); }
   if (act === 'clearbuilds') { runBuildSel.clear(); return renderRun(); }
   if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;

@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
@@ -1123,6 +1123,12 @@ rm -rf "$d"
     s = self.study(name)
     runs, problems = self.runs_of(s)
     rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (name,))}
+    for k, r in rows.items():  # (a run that failed before shipyard said why: from what was copied back, once)
+      if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"] and self.local_run_dir(s, r).is_dir():
+        why = failure_reason(self.local_run_dir(s, r), r["exit_code"])
+        if why:
+          self.x("UPDATE runs SET error=? WHERE id=?", (why, r["id"]))
+          rows[k] = {**r, "error": why}
     builds, memo, hours, checked = {}, {}, defaultdict(float), set()
     out_runs = []
     for run in runs:
@@ -1706,6 +1712,8 @@ fi
     try:
       local = self.collect_run(m, s, r)
       metrics, problems = extract_metrics(s, local, json.loads(r["point"]))
+      if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"]:  # (why: from its output)
+        self.x("UPDATE runs SET error=? WHERE id=?", (failure_reason(local, r["exit_code"]) or None, run_id))
     except Exception as e:
       problems.append(f"collect: {e}")
     self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), run_id))
@@ -1925,28 +1933,52 @@ fi
     self.changed()
     return n
 
-  def run_log(self, run_id, nbytes=20000) -> dict:
-    """The end of a run's stdout and stderr: from its machine while it runs, else what was collected."""
+  def run_log(self, run_id, nbytes=20000, file=None) -> dict:
+    """The end of a run's stdout and stderr, the other text files it wrote (files: name, size) and, with file, the end
+    of that one: what was collected once it ended, else from its machine."""
     r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
-    out = {"state": r["state"], "stdout": "", "stderr": ""}
+    out = {"state": r["state"], "stdout": "", "stderr": "", "files": []}
+    if file and (file.startswith("/") or ".." in Path(file).parts or file in RESERVED_FILES):
+      raise ValueError(f"not a file of the run: {file}")
     if r["state"] in FINAL:
       try:
         local = self.local_run_dir(self.study(r["study"]), r)
         for k in ("stdout", "stderr"):
           f = local / k
           if f.exists():
+            out[k] = f.read_bytes()[-nbytes:].decode("utf-8", "replace")
+        files = log_files(local) if local.is_dir() else []
+        out["files"] = [{"name": str(f.relative_to(local)), "size": f.stat().st_size} for f in files]
+        if out["stdout"] or out["stderr"] or files:
+          if file:
+            f = local / file
+            if not f.is_file():
+              raise NotFound(f"{file} was not copied back (collect names the files copied back)")
             data = f.read_bytes()
-            out[k] = data[-nbytes:].decode("utf-8", "replace")
-        if out["stdout"] or out["stderr"]:
+            out.update(file=file, text=data[-nbytes:].decode("utf-8", "replace"), cut=len(data) > nbytes)
           return out
       except (ValueError, NotFound):
-        pass
+        if file:
+          raise
     if not r["run_dir"]:
       return out
     d = shlex.quote(r["run_dir"])
+    # (the files: text, not empty, under 50 MB, at most 3 levels down)
+    ls = ("cd " + d + " 2>/dev/null && find . -maxdepth 3 -type f -size +0 -size -50M 2>/dev/null | head -300 | "
+          "while read -r f; do grep -Iq . \"$f\" 2>/dev/null && printf '%s\\t%s\\n' \"$(stat -c %s \"$f\")\" \"${f#./}\"; done")
+    tail = f'tail -c {int(nbytes)} {d}/{shlex.quote(file)} 2>/dev/null; ' if file else ""
     text = self.machine(r["target"]).sh(f'tail -c {int(nbytes)} {d}/stdout 2>/dev/null; echo "{MARK}"; '
-                                        f'tail -c {int(nbytes)} {d}/stderr 2>/dev/null; true', timeout=60).decode("utf-8", "replace")
-    out["stdout"], _, out["stderr"] = text.partition(MARK + "\n")
+                                        f'tail -c {int(nbytes)} {d}/stderr 2>/dev/null; echo "{MARK}"; ({ls}); echo "{MARK}"; '
+                                        f'{tail}true', timeout=60).decode("utf-8", "replace")
+    out["stdout"], out["stderr"], listing, ftext = (text.split(MARK + "\n", 3) + ["", "", ""])[:4]
+    files = []
+    for ln in listing.splitlines():
+      size, _, name = ln.partition("\t")
+      if name and size.isdigit() and name not in RESERVED_FILES:
+        files.append({"name": name, "size": int(size)})
+    out["files"] = sorted(files, key=lambda f: log_order(f["name"]))[:50]
+    if file:
+      out.update(file=file, text=ftext, cut=any(f["name"] == file and f["size"] > nbytes for f in files))
     return out
 
   def study_runs(self, name) -> list[dict]:

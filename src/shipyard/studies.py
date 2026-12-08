@@ -1985,3 +1985,66 @@ def study_toml(data: dict) -> str:
     for e in data.get(t, []):
       lines += ["", f"[[{t}]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in e.items()]
   return "\n".join(lines) + "\n"
+
+
+SIGNALS = {4: "illegal instruction", 6: "aborted", 7: "bus error", 8: "floating-point exception", 9: "killed",
+           11: "segmentation fault", 13: "broken pipe", 15: "terminated"}
+# a line of a failed run's output that says why (the first that matches, in this order: shipyard's own, an
+# exception's what(), an error line of the program; srun's and the backtrace's lines only if nothing else)
+WHY_RES = [re.compile(r"^\[shipyard\] (.+)$"), re.compile(r"\bwhat\(\):\s*(.+)$"),
+           re.compile(r"(?i)^(?!srun: |slurmstepd: |\[[\w.-]+:\d+\] )(.*\b(error|fatal|exception|not found|no such file|"
+                      r"cannot|could not|failed|out of memory|segmentation fault|undefined symbol)\b.*)$"),
+           re.compile(r"^(?:srun|slurmstepd): (?:error: )?(.+)$")]
+
+
+def log_order(name: str):
+  """The likeliest logs first: *.err, then *.log and *.out, then the others."""
+  return (not name.endswith((".err", ".log", ".out")), not name.endswith(".err"), name)
+
+
+def log_files(local: Path, limit=50) -> list[Path]:
+  """The text files a run wrote itself (not stdout, stderr, shipyard's), as collected into its local directory."""
+  out = []
+  for f in sorted((f for f in local.rglob("*") if f.is_file() and f.name not in RESERVED_FILES),
+                  key=lambda f: log_order(str(f.relative_to(local)))):
+    try:
+      if not 0 < f.stat().st_size < 50_000_000 or b"\0" in f.open("rb").read(4096):
+        continue
+    except OSError:
+      continue
+    out.append(f)
+    if len(out) >= limit:
+      break
+  return out
+
+
+def failure_reason(local: Path, exit_code) -> str:
+  """Why a run failed, from what it left (its stderr, then its stdout) and its exit code: e.g. "aborted (exit 134):
+  what(): no CUDA-capable device is detected"."""
+  code = str(exit_code or "").split(":")[0]
+  how = ""
+  if code.isdigit():
+    n = int(code)
+    how = (f"{SIGNALS.get(n - 128, f'signal {n - 128}')} (exit {n})" if n > 128 else "command not found (exit 127)" if n == 127
+           else "not executable (exit 126)" if n == 126 else f"exit {n}")
+  line = ""
+  for f in [local / "stderr", local / "stdout", *log_files(local)[:20]]:  # (then the files it wrote itself, *.err first)
+    try:
+      data = f.read_bytes()[-200000:]
+    except OSError:
+      continue
+    lines = [ln.strip() for ln in re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", data.decode("utf-8", "replace")).splitlines() if ln.strip()]
+    for rx in WHY_RES:
+      i, hit = next(((i, m.group(1).strip()) for i, ln in enumerate(lines) for m in [rx.search(ln)] if m), (None, None))
+      if hit:
+        if hit.endswith(":") and i + 1 < len(lines):  # (Error in …: and the message on the next line)
+          hit += " " + lines[i + 1]
+        line = hit + ("" if f.name in STD_FILES else f" (in {f.relative_to(local)})")
+        break
+    if line:
+      break
+  if len(line) > 300:
+    line = line[:300] + "…"
+  if line and code in ("126", "127"):  # (127: also a program whose libraries do not load; the line says which)
+    how = f"exit {code}"
+  return f"{how}: {line}" if how and line else how or line

@@ -309,7 +309,7 @@ class Handler(BaseHandler):
     self.send_json({})
 
   def get_run_log(self, arg, rid):
-    self.send_json(self.hub.run_log(int(rid), int(arg.get("bytes", 20000))))
+    self.send_json(self.hub.run_log(int(rid), int(arg.get("bytes", 20000)), arg.get("file") or None))
 
   def get_instances(self, arg):
     self.send_json({"instances": self.hub.instances(arg["code"], arg["machine"], arg.get("variant", "default"))})
