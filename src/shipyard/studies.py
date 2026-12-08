@@ -30,7 +30,9 @@ STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "com
               "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
-EXTRACT_KEYS = {"name", "file", "how", "regex", "column", "key", "type", "match", "group", "unit"}  # (unit: e.g. s, GB/s)
+EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit"}
+EXTRACT_FILES = ("all", "first", "last", "newest")
+BIG_FILE = 100_000_000  # (a file copied back this big: the page warns of it)  # (a pattern that matches several files: which the value is read from)  # (unit: e.g. s, GB/s)
 EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
 COMBINE = ("mean", "median", "min", "max")  # (the repeats of a point combined: results/summary.csv)
 # [[plot]]: a plot of the study's results (tab Plot): drawn by the page, downloaded on request
@@ -1338,6 +1340,8 @@ def check_extract(rows, where: str) -> list[dict]:
       raise ValueError(f"{where}: {e['name']}: type = float, int or str")
     if "unit" in e and (not isinstance(e["unit"], str) or "\n" in e["unit"]):
       raise ValueError(f"{where}: {e['name']}: unit = a text (e.g. \"s\", \"GB/s\")")
+    if e.get("files", "all") not in EXTRACT_FILES:
+      raise ValueError(f"{where}: {e['name']}: files = {', '.join(EXTRACT_FILES)} (a pattern that matches several files: which)")
     m = e.get("match", "last")
     if m not in ("first", "last", "all") and not (isinstance(m, int) and not isinstance(m, bool) and m >= 0):
       raise ValueError(f"{where}: {e['name']}: match = first, last (default), all, or a number n (the n-th, from 0)")
@@ -1629,9 +1633,60 @@ def derive_from_form(rows: list) -> list[dict]:
   return out
 
 
+def glob_re(pat: str) -> re.Pattern:
+  """A path pattern as bash (globstar) matches it: * and ? within a directory (not a name's leading .), **/ any
+  directories, [..] a character; e.g. bench_out/*.csv, **/*.log, * (the files in the run's directory)."""
+  out, i, start = [], 0, True  # (start: at the start of a name)
+  while i < len(pat):
+    c = pat[i]
+    if pat.startswith("**/", i):
+      out.append(r"(?:[^/.][^/]*/)*")
+      i += 3
+      continue
+    if c == "*":
+      out.append(("(?!\\.)" if start else "") + "[^/]*")
+    elif c == "?":
+      out.append(("(?!\\.)" if start else "") + "[^/]")
+    elif c == "[" and "]" in pat[i + 2:]:
+      j = pat.index("]", i + 2)
+      body = pat[i + 1:j]
+      out.append("[" + ("^" + body[1:] if body.startswith("!") else body).replace("\\", "\\\\") + "]")
+      i = j + 1
+      start = False
+      continue
+    else:
+      out.append(re.escape(c))
+    start = c == "/"
+    i += 1
+  return re.compile("".join(out))
+
+
+def path_matches(rx: re.Pattern, rel: str, pat: str) -> bool:
+  """Whether a file (its path in the run's directory) is one a pattern copies back: it matches, or a directory it is
+  in does (bench_out: all of it; *: every file); not shipyard's own (job.sh, shipyard.*, stdout: unless named)."""
+  if rel in RESERVED_FILES and rel != pat:
+    return False
+  parts = rel.split("/")
+  return any(rx.fullmatch("/".join(parts[:i])) for i in range(1, len(parts) + 1))
+
+
 def run_files(run_dir: Path, pat: str) -> list[Path]:
-  """The files of a run's directory a pattern (of an output file, filled in) matches, by name."""
-  return sorted(f for f in run_dir.rglob("*") if f.is_file() and fnmatch.fnmatch(str(f.relative_to(run_dir)), pat))
+  """The files of a run's directory a pattern (of an output file, filled in) matches, by name: as the run's
+  directory has them (bash's globstar: what is copied back), with the files of a directory it matches."""
+  rx = glob_re(pat)
+  return sorted(f for f in run_dir.rglob("*") if f.is_file() and path_matches(rx, f.relative_to(run_dir).as_posix(), pat))
+
+
+def pick_files(files: list[Path], how: str) -> list[Path]:
+  """Of the files a pattern matched, those a value is read from: all (in order of their names), the first, the
+  last (by name), the newest (last changed)."""
+  if how == "first":
+    return files[:1]
+  if how == "last":
+    return files[-1:]
+  if how == "newest":
+    return [max(files, key=lambda f: (f.stat().st_mtime, str(f)))] if files else []
+  return files
 
 
 def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, list[str]]:
@@ -1642,7 +1697,7 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
   for e in study.extract:
     f = e.get("file") or "stdout"
     pat, how = file_pattern(outputs.get(f, f), values), e.get("how", "regex")
-    files = run_files(run_dir, pat)
+    files = pick_files(run_files(run_dir, pat), e.get("files", "all"))
     if not files:
       problems.append(f"{e['name']}: no file {pat}")
       continue
@@ -1856,7 +1911,7 @@ def study_to_form(data: dict, d: Path) -> dict:
               "file": str(u.get("file", "")), "lang": u.get("lang", "python" if str(u.get("file", "")).endswith(".py") else "shell"),
               "src": "repo" if u.get("as") == "script" and u.get("file") else "here",
               "patches": [str(x) for x in u.get("patches") or []]} for u in data.get("use", [])],
-    "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "how": e.get("how", "regex"),
+    "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "files": e.get("files", "all"), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
                  "unit": str(e.get("unit", ""))}
@@ -1916,6 +1971,10 @@ def extract_from_form(rows: list) -> list[dict]:
       if not (m in ("first", "all") or m.isdigit()):
         raise ValueError(f"{item['name']}: which one: first, last, all, or a number (from 0), not {m!r}")
       item["match"] = int(m) if m.isdigit() else m
+    if t("files", e) and t("files", e) != "all":
+      if t("files", e) not in EXTRACT_FILES:
+        raise ValueError(f"{item['name']}: which file: {', '.join(EXTRACT_FILES)}, not {t('files', e)!r}")
+      item["files"] = t("files", e)
     if what and t("unit", e):
       item["unit"] = t("unit", e)
     if what == "regex" and t("group", e):

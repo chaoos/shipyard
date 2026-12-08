@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, ANY_PH, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, ANY_PH, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
@@ -1733,9 +1733,15 @@ fi
 
   def collect_run(self, m, s: Study, r) -> Path:
     """The run's files (stdout, stderr, what collect names) into <study dir>/runs/TARGET/POINT/rN/."""
-    pats = " ".join(ALWAYS_COLLECT + s.collect)
-    data = m.sh(f"cd {shlex.quote(r['run_dir'])} 2>/dev/null || exit 0\nshopt -s nullglob globstar\nf=()\n"
-                f"for p in {pats}; do f+=($p); done\n[ ${{#f[@]}} -gt 0 ] && tar cf - \"${{f[@]}}\" 2>/dev/null\ntrue\n",
+    pats = " ".join(shlex.quote(p) for p in ALWAYS_COLLECT + s.collect)  # (expanded once, below: a name with spaces stays one)
+    skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT)))  # (shipyard's own: not with a wildcard such as *)
+    # (a directory a pattern matches: the files in it; each file once)
+    data = m.sh(f"cd {shlex.quote(r['run_dir'])} 2>/dev/null || exit 0\nshopt -s nullglob globstar\nf=()\ndeclare -A seen\n"
+                f"for x in {skip}; do seen[$x]=1; done\n"
+                f"IFS=\nadd() {{ [ -z \"${{seen[$1]}}\" ] && seen[$1]=1 && f+=(\"$1\"); }}\n"
+                f"for p in {pats}; do for x in $p; do if [ -f \"$x\" ]; then add \"$x\"; elif [ -d \"$x\" ]; then "
+                f"while IFS= read -r -d '' y; do add \"$y\"; done < <(find \"$x\" -type f -print0); fi; done; done\n"
+                f"[ ${{#f[@]}} -gt 0 ] && tar cf - \"${{f[@]}}\" 2>/dev/null\ntrue\n",
                 timeout=1800)
     local = self.local_run_dir(s, r)
     if local.exists():
@@ -1799,7 +1805,7 @@ fi
       summary.unlink()
     return write_if_changed(s.results, results_csv(s, out))
 
-  def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False) -> dict:
+  def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
     back files (the first 200), or on a sample (text: as the file): {runs: [{id, target, slug, rep, state, values,
     metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes}. every:
@@ -1846,10 +1852,13 @@ fi
         local, values = Path(pick["local"]), json.loads(pick["point"] or "{}")
         pat = file_pattern(s.output_paths.get(name_of, name_of), values)
         found = run_files(local, pat)
-        shown = {"run": pick["id"], "name": name_of, "pattern": pat, "files": [str(f.relative_to(local)) for f in found][:50]}
-        if found:
-          text = found[0].read_text(errors="replace")
-          shown.update(rel=str(found[0].relative_to(local)), size=len(text), text=text[:300000], spans=[])
+        shown = {"run": pick["id"], "name": name_of, "pattern": pat, "files": [str(f.relative_to(local)) for f in found][:200]}
+        if found:  # (the one asked for; else the one the first value of the file reads, or the first)
+          ex1 = next((e for e in extract if (e.get("file") or "stdout") == name_of), {})
+          f0 = next((f for f in found if str(f.relative_to(local)) == rel), None) or pick_files(found, ex1.get("files", "all"))[0]
+          shown["used"] = [str(f.relative_to(local)) for f in pick_files(found, ex1.get("files", "all"))] if ex1 else []
+          text = f0.read_text(errors="replace")
+          shown.update(rel=str(f0.relative_to(local)), size=len(text), text=text[:300000], spans=[])
           for e in extract:
             if (e.get("file") or "stdout") != name_of or e.get("how", "regex") != "regex":
               continue
@@ -1870,6 +1879,40 @@ fi
     finally:
       if tmp:
         tmp.cleanup()
+
+  def output_matches(self, name, outputs, remote=False) -> dict:
+    """What the output files' paths (as typed: [{name, path}]) match in the study's last finished run: in its files
+    copied back, or (remote) in its directory on the machine (what a path copies back once it is saved).
+    {run: {id, name}, where, matches: {name: [{name, size}]}, errors: {name: why}, big: the size warned about}."""
+    s = self.study(name)
+    rows = [r for r in self.q("SELECT * FROM runs WHERE study=? AND state IN ('completed', 'failed', 'timeout') "
+                              "ORDER BY COALESCE(finished, 0) DESC, id DESC LIMIT 50", (name,))]
+    rows = [r for r in rows if remote and r["run_dir"] or self.local_run_dir(s, r).is_dir()]
+    out = {"run": None, "where": "on the machine" if remote else "copied back", "matches": {}, "errors": {}, "big": BIG_FILE}
+    if not rows:
+      return out
+    r = rows[0]
+    out["run"] = {"id": r["id"], "name": run_name(r["target"], r["slug"], r["rep"])}
+    values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
+    if remote:
+      text = self.machine(r["target"]).sh(f"cd {shlex.quote(r['run_dir'])} 2>/dev/null && find . -type f -printf '%s\\t%P\\n' 2>/dev/null | head -20000; true",
+                                          timeout=60).decode("utf-8", "replace")
+      have = [(n, int(z)) for z, _, n in (ln.partition("\t") for ln in text.splitlines()) if z.isdigit() and n]
+    else:
+      local = self.local_run_dir(s, r)
+      have = [(f.relative_to(local).as_posix(), f.stat().st_size) for f in local.rglob("*") if f.is_file()]
+    for o in outputs or []:
+      n, path = str(o.get("name") or "").strip() or str(o.get("path") or "").strip(), str(o.get("path") or "").strip()
+      if not path:
+        continue
+      try:
+        rx = glob_re(file_pattern(check_path(path, "the path"), values))
+      except ValueError as e:
+        out["errors"][n] = str(e)
+        continue
+      out["matches"][n] = sorted(({"name": f, "size": z} for f, z in have if path_matches(rx, f, path)),
+                                 key=lambda x: x["name"])[:500]
+    return out
 
   def save_post(self, name, post) -> dict:
     """The study's post-processing (values taken, derived columns, repeats combined) saved; the results anew."""

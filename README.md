@@ -519,7 +519,14 @@ examples:
 9. **Output:** the files each run writes that you want (they don't exist yet): a name, what
    is in it, and its path relative to the run's own directory (where its job script runs, one per
    run: `<root>/studies/NAME/runs/MACHINE/POINT/rN`): `out/timings.json`, with wildcards
-   (`out/*.json`, `**/*.csv`) and the run's values (`out_{N}.json`). Not an absolute path: a file
+   as bash has them (`bench_out/*.csv`: `*` and `?` within a directory; `**/*.csv`: in any
+   directory; `*`: every file the run writes), a directory (`bench_out`: all of it) and the run's
+   values (`out_{N}.json`). Shipyard's own files (`job.sh`, `shipyard.*`) and hidden ones are not
+   taken. Under each path the page shows what it matches in the last finished run (its files
+   copied back, or *look on the machine*: its directory there), and marks files of 100 MB or more
+   (copied back after every run). In Post-process, a value read from a path that matches several
+   files says which: all of them (their values one after another), the first or last by name, or
+   the newest (`files = "last"` in its `[[extract]]`). Not an absolute path: a file
    written elsewhere (`$SCRATCH`) is copied into the run's directory at the end of the job script
    (`cp "$SCRATCH/out.json" .`). Each is copied back after the run, with `stdout`, `stderr` (always)
    and the profiler's reports. *In results/* (default: each): also in the results folder

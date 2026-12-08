@@ -529,7 +529,8 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .vrow select.zipsel.on { color: var(--accent); border-color: var(--accent); font-weight: 600; }
 .vrow .vhint { grid-column: 2 / -1; margin: -2px 0 6px; font-size: 12.5px; color: var(--muted); }
 @media (max-width: 700px) { .vtab { grid-template-columns: minmax(0, 1fr); } .vrow .vhint { grid-column: 1; } .vrow.vhead { display: none; } }
-.srow.extract { display: grid; grid-template-columns: 120px 130px 120px minmax(0, 1fr) 120px 110px 96px 150px auto; gap: 8px; align-items: center; }
+.ppfilecell { display: flex; flex-direction: column; gap: 4px; min-width: 0; } .ppfilecell select { width: 100%; }
+.srow.extract { display: grid; grid-template-columns: 120px 150px 120px minmax(0, 1fr) 120px 110px 96px 150px auto; gap: 8px; align-items: center; }
 .runs td.nf { color: var(--err); text-align: center; }
 .srow.use .row { gap: 8px; }
 .srow.use select { width: auto; }
@@ -566,6 +567,8 @@ mark.pm.other { background: color-mix(in srgb, var(--run) 7%, transparent); outl
 .plottip { position: absolute; pointer-events: none; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font-size: 12px; line-height: 1.45; box-shadow: 0 2px 10px rgba(0, 0, 0, .18); display: none; z-index: 5; max-width: 340px; }
 .pmkey mark { padding: 0 3px; margin-left: 4px; }
 tr.sel td { background: color-mix(in srgb, var(--run) 10%, transparent); }
+.srow.outfile .omatch { grid-column: 1 / -1; margin-top: -2px; } .srow.outfile .omatch:empty { display: none; }
+.omatch .warn, #sf-omhead .warn, .omatch code.warn { color: var(--warn); }
 .srow.outfile { display: grid; grid-template-columns: 160px minmax(0, 1.2fr) minmax(0, 1fr) 100px 80px; gap: 8px; align-items: center; }
 .srow.outfile.builtin { grid-template-columns: 160px minmax(0, 1fr) 100px 80px; padding-top: 4px; padding-bottom: 4px; }
 .srow.outfile.head { border: 0; padding: 0 8px; margin: 0; }
@@ -3885,7 +3888,7 @@ async function loadPost() {
   runPost = {name, busy: true, file: 'stdout', run: null, sample: '', seq: 0};
   try {
     const r = await api(`/api/study/${encodeURIComponent(name)}/form`), f = r.form;
-    const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || ''})),
+    const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', files: e.files || 'all'})),
                   derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || []};
     Object.assign(runPost, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
     runPlot = {name, plots: JSON.parse(JSON.stringify(f.plots || [])), orig: JSON.stringify(f.plots || []), out: null, seq: 0, pick: null, cache: []};
@@ -3893,6 +3896,63 @@ async function loadPost() {
   runPost.busy = false;
   if (runSel === name && runTab === 'process') { renderRunInnerKeep(); loadPostPreview(); }
   if (runSel === name && runTab === 'plot') { renderRunInnerKeep(); loadPlotData(); }
+}
+// the Output tab: what each output file's path matches in the study's last finished run (copied back, or on the machine)
+let runOutM = {key: null, out: null, busy: false, remote: false, timer: null, err: null, study: null};
+const outKey = f => JSON.stringify([runSel, runOutM.remote, (f.outputs || []).map(o => [o.name, o.path])]);
+function scheduleOutMatches(ms = 400) {
+  clearTimeout(runOutM.timer);
+  runOutM.timer = setTimeout(loadOutMatches, ms);
+}
+async function loadOutMatches() {
+  const f = readStudyForm();
+  if (!f || runNew || !runSel || runFormTab !== 'outputs' || !(f.outputs || []).length) return;
+  if (runOutM.study === runSel && outKey(f) === runOutM.key && (runOutM.out || runOutM.busy)) return;
+  if (runOutM.study !== runSel) Object.assign(runOutM, {study: runSel, out: null, remote: false, key: outKey(f)});
+  runOutM.key = outKey(f); runOutM.busy = true; runOutM.err = null; updateOutMatches();
+  const key = runOutM.key;
+  try { const o = await api(`/api/study/${encodeURIComponent(runSel)}/outputs`, {outputs: f.outputs, remote: runOutM.remote}); if (runOutM.key === key) runOutM.out = o; }
+  catch (e) { if (runOutM.key === key) { runOutM.out = null; runOutM.err = e.message; } }
+  if (runOutM.key === key) { runOutM.busy = false; updateOutMatches(); }
+}
+function updateOutMatches() {
+  const f = readStudyForm(), h = $('#sf-omhead');
+  if (h) h.innerHTML = outMatchHead();
+  document.querySelectorAll('[data-omatch]').forEach(e => { const o = (f.outputs || [])[+e.dataset.omatch]; if (o) e.innerHTML = outMatchHtml(o); });
+}
+function outMatchHead() {
+  const o = runOutM.study === runSel ? runOutM.out : null;
+  if (runOutM.err) return `<span class="bad">${esc(runOutM.err)}</span>`;
+  if (!o) return runOutM.busy ? '<span class="pulse">looking for the files…</span>' : '';
+  if (!o.run) return `no finished run ${runOutM.remote ? 'with a directory on its machine' : 'with its files copied back'} yet: once one has finished, what each path matches is shown here`;
+  return `what each path matches in run <code>${esc(o.run.name)}</code> (the last finished), ${runOutM.remote ? '<b>in its directory on the machine</b>' : '<b>in its files copied back</b>'}${runOutM.busy ? ' <span class="pulse">…</span>' : ''}
+    <button class="small" data-omremote title="${runOutM.remote ? 'what was copied back of it (a path changed after the run: only once it runs again)' : "list the run's directory on the machine (ssh): what a new path would copy back"}">${runOutM.remote ? 'show the files copied back' : 'look on the machine'}</button>`;
+}
+function outMatchHtml(o) {
+  const out = runOutM.study === runSel ? runOutM.out : null, n = (o.name || '').trim() || (o.path || '').trim();
+  if (!out || !out.run || !(o.path || '').trim()) return '';
+  if (out.errors && out.errors[n]) return `<span class="bad">${esc(out.errors[n])}</span>`;
+  const ms = (out.matches || {})[n];
+  if (!ms) return '';
+  if (!ms.length) return `<span class="warn">⚠ matches no file ${runOutM.remote ? 'in its directory on the machine' : 'copied back'}${runOutM.remote ? '' : ' (a path changed after the run: try “look on the machine”)'}</span>`;
+  const big = ms.filter(m => m.size >= out.big), total = ms.reduce((a, m) => a + m.size, 0);
+  const one = m => `<code${m.size >= out.big ? ' class="warn"' : ''} title="${fmtBytes(m.size)}">${esc(m.name)}</code>`;
+  return `${ms.length} file${ms.length > 1 ? 's' : ''}${ms.length > 1 ? ` (${fmtBytes(total)})` : ''}: ${ms.slice(0, 8).map(one).join(' ')}${ms.length > 8 ? ` … and ${ms.length - 8} more` : ''}
+    ${big.length ? `<div class="warn">⚠ ${big.length > 1 ? `${big.length} files of` : ''} ${big.map(m => `<code>${esc(m.name)}</code> ${fmtBytes(m.size)}`).slice(0, 3).join(', ')}${big.length > 3 ? ' …' : ''}: copied back after every run${o.keep !== false ? ', and into results/ (in results/ unticked: not)' : ''}</div>` : ''}`;
+}
+$('#run-view').addEventListener('click', ev => {
+  if (!ev.target.closest('[data-omremote]')) return;
+  runOutM.remote = !runOutM.remote; runOutM.out = null; loadOutMatches();
+});
+// an output file whose path matches several files (a wildcard, or a value of the run not known here): which one a value reads
+const ppIsSet = name => { const o = ((runPost && runPost.outputs) || []).find(x => ((x.name || '').trim() || x.path.trim()) === name); return !!o && /[*?[]|\{/.test(o.path); };
+const PP_FILES = [['all', 'all files', 'every file it matches, in order of their names: their values one after another (which one: “if several”)'],
+  ['first', 'first (by name)', 'the first of the files it matches, in order of their names'], ['last', 'last (by name)', 'the last of the files it matches, in order of their names'],
+  ['newest', 'newest', 'the file it matches that was written last']];
+function ppFilesSelect(e) {
+  if (!ppIsSet(e.file)) return '';
+  const cur = e.files || 'all';
+  return `<select data-r="files" title="the path matches several files: which the value is read from\n${esc(PP_FILES.map(([, l, h]) => `${l}: ${h}`).join('\n'))}">${PP_FILES.map(([k, l]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
 }
 function ppFileSelect(cur, attr, title) {
   const opts = ['stdout', 'stderr', ...(runPost.outputs || []).map(o => (o.name || '').trim() || o.path.trim())];
@@ -3908,7 +3968,7 @@ function postHtml() {
   const exRow = (e, i) => {
     const how = PP_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
     return `<div class="srow extract" data-pprow="extract"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
-      ${ppFileSelect(e.file, 'data-r="file"', 'the file of the run it is in')}
+      <span class="ppfilecell">${ppFileSelect(e.file, 'data-r="file"', 'the file of the run it is in')}${ppFilesSelect(e)}</span>
       <select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>
       <input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">
       ${how === 'regex' ? `<select data-r="group" title="which part of the match is the value: one of the pattern's ( ) (the first, if you choose none), or the whole match">${ppGroupOpts(detail, e.group)}</select>` : '<span></span>'}
@@ -3970,7 +4030,7 @@ function ppLiveHtml() {
   const pick = `<div class="row" style="margin:6px 0">
     <select id="pp-run" style="width:auto;max-width:70%"><option value="">pasted output</option>${(runPost.realRuns || []).map(r => `<option value="${r.id}" ${!pasted && fs && fs.run === r.id ? 'selected' : ''}>run ${r.id}: ${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · r' + r.rep : ''} (${esc(r.state)})</option>`).join('')}</select>
     ${ppFileSelect(runPost.file, 'id="pp-file" style="width:auto"', 'the file shown (and, pasted: the file the text is)')}
-    ${fs && fs.files && fs.files.length > 1 ? `<span class="meta">${fs.files.length} files match ${esc(fs.pattern)}: the first is shown</span>` : ''}</div>`;
+    ${fs && fs.files && fs.files.length > 1 ? `<select id="pp-rel" class="mono" style="width:auto;max-width:40%" title="${fs.files.length} files match ${esc(fs.pattern)}: the one shown (✓: read by the values of this file)">${fs.files.map(x => `<option value="${esc(x)}" ${x === fs.rel ? 'selected' : ''}>${esc(x)}${(fs.used || []).includes(x) ? ' ✓' : ''}</option>`).join('')}</select><span class="meta">${fs.files.length} files match <code>${esc(fs.pattern)}</code></span>` : ''}</div>`;
   const sample = pasted ? `<textarea id="pp-sample" class="mono" rows="6" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runPost.sample)}</textarea>` : '';
   const sel = r => r.id ? ppSelected(f, r.name) : {only: true, left: false}, isIn = r => { const s = sel(r); return s.only && !s.left; };
   const inRuns = runs.filter(isIn), real = runs.filter(r => r.id), unticked = (f.leave_out || []).length;
@@ -3996,7 +4056,7 @@ function readPost() {
   if (!ed || !runPost || !runPost.form) return runPost && runPost.form;
   const rows = k => [...ed.querySelectorAll(`[data-pprow="${k}"]`)], val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? e.value : ''; };
   const extract = rows('extract').map(r => { const how = val(r, 'how') || 'regex', d = val(r, 'detail');
-    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(),
+    return {name: val(r, 'name').trim(), file: val(r, 'file') || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(), files: val(r, 'files') || 'all',
       group: how === 'regex' && val(r, 'group') !== (rxGroups(d).length ? '1' : '0') ? val(r, 'group') : ''}; });
   const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim()}));
   const c = ed.querySelector('[data-ppcombine]');
@@ -4011,7 +4071,7 @@ async function loadPostPreview() {
   const nm = ppNames(runPost.form);
   const post = {extract: runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: runPost.form.derive.filter(x => x.name && x.expr), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, sample: sampleMode ? runPost.sample : null}); }
+  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== runPost.seq) return;  // (a newer one is under way)
   runPost.busy = false; runPost.pending = false;
@@ -4065,7 +4125,7 @@ function ppFocus(t) {  // (the value whose row is being written: the file view s
   runPost.focus = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(row);
   const fsel = row.querySelector('[data-r="file"]'), file = fsel ? fsel.value || 'stdout' : null;
   if (file && file !== (runPost.file || 'stdout') && runPost.run !== 'sample' && runPost.sample === '') {  // (pasted: the file is what the text is)
-    runPost.file = file; const ps = $('#pp-file'); if (ps) ps.value = file;
+    runPost.file = file; runPost.rel = null; const ps = $('#pp-file'); if (ps) ps.value = file;
     schedulePostPreview(50);
   }
 }
@@ -4079,15 +4139,16 @@ $('#run-view').addEventListener('focusin', ev => {
 $('#run-view').addEventListener('change', ev => {
   const t = ev.target;
   if (!runPost || !t.closest('#pp')) return;
-  if (t.id === 'pp-run') { runPost.run = t.value || 'sample'; if (t.value) runPost.sample = ''; return loadPostPreview(); }
-  if (t.id === 'pp-file') { runPost.file = t.value; return loadPostPreview(); }
+  if (t.id === 'pp-run') { runPost.run = t.value || 'sample'; runPost.rel = null; if (t.value) runPost.sample = ''; return loadPostPreview(); }
+  if (t.id === 'pp-file') { runPost.file = t.value; runPost.rel = null; return loadPostPreview(); }
+  if (t.id === 'pp-rel') { runPost.rel = t.value; return loadPostPreview(); }
   if (t.matches('[data-ppin], [data-ppinall]')) {  // (a run ticked or unticked: in the results or not)
     const f = runPost.form, names = t.matches('[data-ppin]') ? [t.dataset.ppin] : ((runPost.out || {}).runs || []).filter(r => r.id && ppSelected(f, r.name).only).map(r => r.name);
     const left = new Set(f.leave_out || []);
     names.forEach(n => t.checked ? left.delete(n) : left.add(n));
     f.leave_out = [...left]; updatePostLive(); return schedulePostPreview(100);
   }
-  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); runPost.pending = true; if (t.matches('[data-r=how]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
+  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); runPost.pending = true; if (t.matches('[data-r=how], [data-r=file]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
 });
 $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;
@@ -5009,7 +5070,7 @@ function studyEditorHtml(isNew) {
     <input type="text" data-r="path" value="${esc(o.path)}" placeholder="out/timings_{N}.json" spellcheck="false" class="mono" title="its path relative to the run's directory: wildcards (*, ?, **/) and the run's values ({N}) can be used">
     <input type="text" data-r="about" value="${esc(o.about || '')}" placeholder="what is in it (optional)" spellcheck="false">
     <label class="meta" title="also in the results folder"><input type="checkbox" data-r="keep" ${o.keep !== false ? 'checked' : ''}> in results/</label>
-    <button class="small" data-srm="outputs" data-i="${i}">Remove</button></div>`;
+    <button class="small" data-srm="outputs" data-i="${i}">Remove</button><div class="omatch meta" data-omatch="${i}">${outMatchHtml(o)}</div></div>`;
   const doneRuns = !isNew && runData && runData.runs ? runData.runs.filter(r => r.run && r.run.state === 'completed') : [];
   const save = `<button class="primary" data-ssave>${isNew ? 'Create' : 'Save'}</button>`;
   const radio = (v, label, help) => `<label class="choice${(sc.kind || '') === v ? ' on' : ''}"><input type="radio" name="sf-kind" data-s="scaling.kind" value="${v}" ${(sc.kind || '') === v ? 'checked' : ''}><b>${label}</b><span>${help}</span></label>`;
@@ -5084,7 +5145,7 @@ function studyEditorHtml(isNew) {
     ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script as shipyard submits it on each machine, with where each part comes from (the #SBATCH options of the machine, its environment, the code, the job script and the study; the run environment; every placeholder), and its files with the values filled in. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
       `<div id="sf-preview">${previewHtml()}</div>`],
     ['outputs', 'Output', 'Output files of each run', `The files each run writes that you want: copied back after each run, to keep and to take values from (in the study's <b>Post-process</b> tab, once runs have finished: text patterns, CSV columns, JSON keys, tried live on their output). They do not exist yet: give each a path, <b>relative to the run's own directory</b>, the directory its job script runs in, one per run (<span data-rundir>${runDirHtml()}</span>).
-      <ul><li><b>path:</b> <code>timings.json</code>, <code>out/timings.json</code>; wildcards: <code>out/*.json</code>, <code>**/*.csv</code>; the run's values: <code>out_{N}.json</code></li>
+      <ul><li><b>path:</b> <code>timings.json</code>, <code>out/timings.json</code>; wildcards: <code>bench_out/*.csv</code> (<code>*</code> and <code>?</code> within a directory), <code>**/*.csv</code> (in any directory), <code>*</code> (every file the run writes); a directory (<code>bench_out</code>): all of it; the run's values: <code>out_{N}.json</code>. Shipyard's own files (<code>job.sh</code>, <code>shipyard.*</code>) and hidden ones are not taken. Below each: what it matches in the last finished run; a file of 100 MB or more is marked (it is copied back after every run)</li>
       <li>not an absolute path: if the program writes elsewhere (<code>$SCRATCH</code>), copy the file into the run's directory at the end of the job script (<code>cp "$SCRATCH/out.json" .</code>)</li>
       <li>each is copied back after the run, into the study's <code>runs/MACHINE/POINT/rN/</code>; with <b>in results/</b> also into the results folder (<code>files/MACHINE/POINT/rN/</code>, its path a column of <code>results.csv</code>)</li>
       <li><code>stdout</code> and <code>stderr</code> are always copied back: a value you think of later can be read from them</li></ul>`,
@@ -5093,6 +5154,7 @@ function studyEditorHtml(isNew) {
       <div class="srow outfile builtin"><code>stdout</code><span class="meta">what the run prints</span>${kb('stdout')}</div>
       <div class="srow outfile builtin"><code>stderr</code><span class="meta">its errors</span>${kb('stderr')}</div>`; })()}
       ${f.profile && f.profile.tool && (PROFILERS[f.profile.tool] || [])[3] ? `<div class="srow outfile builtin"><code>${PROFILERS[f.profile.tool][3]}</code><span class="meta">the profiler's reports (Job script → Profiling)</span></div>` : ''}
+      ${(f.outputs || []).length && !isNew ? `<div class="meta" id="sf-omhead" style="margin:6px 0">${outMatchHead()}</div>${runFormTab === 'outputs' ? (setTimeout(loadOutMatches, 0), '') : ''}` : ''}
       ${(f.outputs || []).map(outRow).join('')}
       <div class="fields">
         ${sfld('results folder', 'results', f.results, {mono: true, ph: 'results', hint: "in the study's directory: <code>results.csv</code> (a row per run: its values, build, time and the values Post-process takes) and <code>files/</code> (the files in results/)"})}
@@ -5908,6 +5970,7 @@ function showFormTab(k) {  // (only shows another part of the form: the fields s
   document.querySelectorAll('#study-form .stabs [data-sftab]').forEach(x => x.classList.toggle('on', x.dataset.sftab === runFormTab));
   if (runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
   if (runFormTab === 'patch') loadPatchFiles();
+  if (runFormTab === 'outputs') loadOutMatches();
   if (['build', 'script', 'summary'].includes(runFormTab) && !runBuilds.busy && (!runBuilds.out || runBuilds.sent !== JSON.stringify(readStudyForm()) || runFormTab === 'build')) loadBuilds();
   else if (runFormTab === 'script') autoPrograms();
   $('#study-form .stabs').scrollIntoView({block: 'nearest'});
@@ -6202,6 +6265,7 @@ $('#run-view').addEventListener('input', ev => {
   if (ev.target.closest('.notform')) return;
   if (!ev.target.closest('#study-form')) return;
   if (/^scaling\.(counts|size)$/.test(ev.target.dataset.s || '')) markScaling(ev.target);
+  if (ev.target.closest('[data-srow="outputs"]')) scheduleOutMatches();
   if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
   for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
   const up = ev.target.closest('[data-upatches]');
