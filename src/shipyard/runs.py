@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
@@ -1506,6 +1506,7 @@ rm -rf "$d"
       w.append(f"rm -rf {rd}; mkdir -p {rd}")  # (anew: nothing of a run before it is taken for this one's)
       for name, text in rr["files"].items():
         w.append(f"mkdir -p \"$(dirname {rd}/{q(name)})\"; cat > {rd}/{q(name)} <<'{EOF}'\n{text}{'' if text.endswith(chr(10)) else chr(10)}{EOF}")
+      w.append(f"cat > {rd}/{ENV_FILE} <<'{EOF}'\n{env_file(row['id'], s.name, target, row['slug'], row['rep'], rr, env_sh)}{EOF}")
     if launcher == "slurm":
       w.append(f'cd "$d" && sbatch --parsable {f"--dependency={after} --kill-on-invalid-dep=yes " if after else ""}job.sh')
     else:  # (the shell launcher: the tasks one after another, detached, with a heartbeat)
@@ -1526,7 +1527,7 @@ echo "shell$!" """)
     for i, (row, rr) in enumerate(items):
       self.x("UPDATE runs SET state='pending', array=?, task=?, job=?, run_dir=?, run_env=?, submitted=?, computed=? WHERE id=?",
              (aid, i, f"{job}_{i}" if launcher == "slurm" else job, rr["run_dir"],
-              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"]}), time.time(),
+              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True}), time.time(),
               json.dumps({k: rr["values"][k] for k in rr["groups"]["computed"]}) if rr["groups"]["computed"] else None, row["id"]))
     self._run_poll_at = {**getattr(self, "_run_poll_at", {}), m.name: 0}  # (look soon)
     log.info(f"study {s.name}: array {aid} ({len(items)} runs on {target}) submitted: {job}" + (f" ({after})" if after else ""))
@@ -2033,11 +2034,29 @@ fi
     self.changed()
     return n
 
+  def run_source(self, r) -> dict | None:
+    """What to source on the machine for a run's environment (as its job had it before the launch): {lines, file
+    (its shipyard.env.sh: runs submitted since it is written), uenv (the command starting the uenv it ran in)}. A run
+    submitted before: its task file, its build's env.sh (the snapshot), then shipyard_run_env. None: not submitted."""
+    if not r["run_dir"] or r["array"] is None:
+      return None
+    q, rj = shlex.quote, json.loads(r["run_env"] or "{}")
+    out = {"uenv": uenv_start(rj.get("sbatch")), "file": bool(rj.get("env_file"))}
+    if out["file"]:
+      return {**out, "lines": [f"source {q(r['run_dir'] + '/' + ENV_FILE)}"]}
+    a = next(iter(self.q("SELECT jobdir, build FROM arrays WHERE id=?", (r["array"],))), None)
+    cut = a["jobdir"].rfind(f"/studies/{r['study']}/jobs/") if a and a["jobdir"] else -1
+    if cut < 0 or r["task"] is None:
+      return None
+    jobdir, root = a["jobdir"], a["jobdir"][:cut]
+    return {**out, "lines": [f"source {q(jobdir)}/tasks/{int(r['task'])}.sh", f"source {q(root)}/snapshots/b{a['build']}/env.sh",
+                             "shipyard_run_env"]}
+
   def run_log(self, run_id, nbytes=20000, file=None) -> dict:
     """The end of a run's stdout and stderr, the other text files it wrote (files: name, size) and, with file, the end
     of that one: what was collected once it ended, else from its machine."""
     r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
-    out = {"state": r["state"], "stdout": "", "stderr": "", "files": []}
+    out = {"state": r["state"], "stdout": "", "stderr": "", "files": [], "source": self.run_source(r)}
     if file and (file.startswith("/") or ".." in Path(file).parts or file in RESERVED_FILES):
       raise ValueError(f"not a file of the run: {file}")
     if r["state"] in FINAL:

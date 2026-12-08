@@ -79,7 +79,8 @@ ANY_PH = re.compile(rf"(?<!\$)\{{\{{({EXPR_IN})\}}\}}|(?<![$\{{])\{{({EXPR_IN})\
 EXPR_NAME = re.compile(r"\b([A-Za-z_]\w*)(?:\[(\d+)\])?(?!\s*\(|\w)")
 SCALING_KINDS = ("strong", "weak")
 RUN_SCRIPT = "job.sh"  # (the job script of a run, in its directory)
-RESERVED_FILES = {RUN_SCRIPT, "stdout", "stderr", "shipyard-run.txt", "shipyard.exit", "shipyard.started", "shipyard.cancel"}
+ENV_FILE = "shipyard.env.sh"  # (in a run's directory: its environment, to source by hand on the machine)
+RESERVED_FILES = {RUN_SCRIPT, "stdout", "stderr", "shipyard-run.txt", "shipyard.exit", "shipyard.started", "shipyard.cancel", ENV_FILE}
 # sbatch options of the job script that shipyard sets itself (an array per group of runs): left out
 OWN_OPTIONS = {"--array", "--output", "--error", "--job-name", "--chdir", "--comment", "--parsable", "--wait", "--test-only"}
 SHORT_OPTIONS = {"-N": "--nodes", "-n": "--ntasks", "-t": "--time", "-c": "--cpus-per-task", "-p": "--partition",
@@ -1261,6 +1262,40 @@ rc=$?
 echo "$rc $(date +%s)" > shipyard.exit
 exit $rc
 """)
+  return "\n".join(lines)
+
+
+def uenv_start(sbatch) -> str | None:
+  """The uenv a job runs in (#SBATCH --uenv, --view), as the command that starts it by hand; None: none."""
+  opts, i, sb = {}, 0, list(sbatch or [])
+  while i < len(sb):  # (--uenv=X, or --uenv X)
+    k, eq, v = str(sb[i]).partition("=")
+    if not eq and i + 1 < len(sb) and not str(sb[i + 1]).startswith("-"):
+      v, i = sb[i + 1], i + 1
+    opts[k] = v
+    i += 1
+  if not opts.get("--uenv"):
+    return None
+  return f"uenv start {shlex.quote(opts['--uenv'])}" + (f" --view={shlex.quote(opts['--view'])}" if opts.get("--view") else "")
+
+
+def env_file(run_id, study: str, target: str, slug: str, rep, rr: dict, env_sh: str) -> str:
+  """shipyard.env.sh: the environment a run's job had before its launch (the build's env.sh, then the run
+  environment), to source by hand on the machine (a login node, an allocation of one's own): it runs nothing and
+  stays in the directory it is sourced in. A uenv the job ran in (#SBATCH --uenv, --view): named, to start first."""
+  q, sb, start = shlex.quote, list(rr.get("sbatch") or []), uenv_start(rr.get("sbatch"))
+  lines = [f"# shipyard: the environment of run {run_id} (study {study}, {target}, {slug}, r{rep}) as its job had it,",
+           "# before the launch. Source it (bash) on the machine, on a login node or in an allocation of your own:",
+           "# it runs nothing and stays in the directory you are in.",
+           f"# The job's options: {' '.join(sb) or '(none)'}"]
+  if start:
+    lines += [f"# The job ran in a uenv (#SBATCH --uenv): start it first: {start}",
+              f'[ -n "${{UENV_MOUNT_LIST:-}}${{UENV_VIEW:-}}" ] || echo "{ENV_FILE}: not in a uenv; the job ran in one: {start}" >&2']
+  lines += ["", "# 1. the build's environment (of its snapshot, as the job had it)", f"source {q(env_sh)}",
+            "# 2. the run environment: the machine's, its environment's, the codes', the study's (this point's)"]
+  lines += list(rr.get("run_env") or []) or [":"]
+  lines += ["# 3. what the job ran (not run here): in its directory, its job script", f"SHIPYARD_RUN_DIR={q(rr['run_dir'])}",
+            f"SHIPYARD_LAUNCH={q(rr['launch'])}", ""]
   return "\n".join(lines)
 
 
