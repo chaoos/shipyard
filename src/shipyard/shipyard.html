@@ -481,7 +481,6 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .subhead { margin: 18px 0 4px; font-size: 13px; font-weight: 650; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .subhead select { width: auto; }
 .subhead .help { font-weight: 400; }
-details.rundet > summary { list-style: none; } details.rundet > summary::before { content: '▸ '; } details.rundet[open] > summary::before { content: '▾ '; }
 .help { font-size: 12.5px; color: var(--muted); }
 .help code { font-size: 12px; overflow-wrap: anywhere; }
 .editor > .meta code { overflow-wrap: anywhere; }
@@ -2564,11 +2563,12 @@ function subToggle(sub, open) {
     const own = f => [...sub.querySelectorAll(`[data-f="${f}"]`)].find(e => e.closest('.sub') === sub);
     const s = sub.querySelector(':scope > .row .subsum');
     const cur = own('current');
-    if (s) s.textContent = subSumOf({description: (own('description') || {}).value, branch: (own('branch') || {}).value, current: cur && cur.checked});
+    if (s) s.textContent = sub.dataset.layer === 'runenvs' ? runSumOf(gatherLayer(sub))
+      : subSumOf({description: (own('description') || {}).value, branch: (own('branch') || {}).value, current: cur && cur.checked});
   }
   sub.classList.toggle('closed', !open);
   const k = sub.querySelector(':scope > .row [data-key]'), k2 = sub.querySelector(':scope > .row [data-key2]');
-  const key = subKey(sub.dataset.layer, (k ? k.dataset.orig || k.value : '') + (k2 ? '=' + k2.value : ''));
+  const key = subKey(sub.dataset.layer, sub.dataset.layer === 'runenvs' ? sub.dataset.subname : (k ? k.dataset.orig || k.value : '') + (k2 ? '=' + k2.value : ''));
   open ? subOpen.add(key) : subOpen.delete(key);
 }
 document.addEventListener('click', ev => {
@@ -3094,7 +3094,8 @@ const variantBlock = (v, l) => `<div class="${subCls('variants', v)}" data-layer
   <div class="fields">${fld('description', 'description', l.description || '', {hint: 'shown as a tooltip on the variant'})}${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
 // over its builds so far (stale: they were built without it, in other directories).
-const envBlock = (n, l, adopt) => `<div class="${subCls('envs', n)}" data-layer="envs"><div class="row">${subHead(l)}<b>environment</b>${subName(n, 'gnu')} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="meta subsum">${esc(subSumOf(l))}</span>
+let envSeq = 0;  // (an environment's build block and its run block share an id: data-envid)
+const envBlock = (n, l, adopt, id = ++envSeq) => `<div class="${subCls('envs', n)}" data-layer="envs" data-envid="${id}"><div class="row">${subHead(l)}<b>environment</b>${subName(n, 'gnu')} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="meta subsum">${esc(subSumOf(l))}</span>
   ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
@@ -3102,8 +3103,13 @@ const envBlock = (n, l, adopt) => `<div class="${subCls('envs', n)}" data-layer=
     ${fld('wrapper', 'wrapper', l.wrapper || '', {mono: true, ph: "empty: the machine's", hint: "instead of the machine's wrapper"})}
     ${fld('jobs', 'jobs', l.jobs || '', {mono: true, ph: "empty: the machine's"})}
     ${fld('build vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: BUILD_VARS_HINT + " With the machine's (these win); a code can override them, and choose its settings by them (By property)"})}
-    ${fld('flags', 'flags', l.flags || '', {area: true, lang: 'text', ph: 'cxx = -Wno-error=unused-parameter', hint: "after those of the machine; " + FLAGS_HINT})}</div>
-  ${runDetails(l, "of the machine")}</div>`;
+    ${fld('flags', 'flags', l.flags || '', {area: true, lang: 'text', ph: 'cxx = -Wno-error=unused-parameter', hint: "after those of the machine; " + FLAGS_HINT})}</div></div>`;
+// The same environment in Run environments: how runs start in it ([machines.M.envs.E.run]); its name is the build
+// environment's (renamed, added and removed there)
+const runSumOf = l => Object.keys(RUN_NAMES).filter(k => isSet(l[k])).map(k => RUN_NAMES[k]).join(', ') || 'as in Runs';
+const runEnvBlock = (n, l, id) => `<div class="${subCls('runenvs', n)}" data-layer="runenvs" data-envid="${id}" data-subname="${esc(n)}"><div class="row">${subHead(l)}<b>environment</b>
+  <span class="mono renvname">${n ? esc(n) : '<i class="meta">(no name yet)</i>'}</span><span class="meta subsum">${esc(runSumOf(l))}</span></div>
+  <div class="fields">${runFields(l, 'of the machine (Runs)')}</div></div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
 // default: for the others). The machines' vars from their forms (name = value lines), for suggestions.
 function machineVars(t) {  // (a target M%E: the machine's vars, and the environment's)
@@ -3145,6 +3151,15 @@ const byBlock = (v, val, l) => (vars => `<div class="${subCls('by', val ? `${v}=
   <span class="meta bymatch">${byMatchText(v, val)}</span>
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${layerFields(l, true)}</div></div>`)(machineVarMap());
+document.addEventListener('input', ev => {  // (a build environment renamed: its run environment too)
+  const b = ev.target.matches('[data-key]') && ev.target.closest('#cfg-envs .sub[data-layer=envs]');
+  const r = b && document.querySelector(`#cfg-runenvs .sub[data-envid="${b.dataset.envid}"]`);
+  if (!r) return;
+  const n = ev.target.value.trim();
+  if (subOpen.has(subKey('runenvs', r.dataset.subname))) { subOpen.delete(subKey('runenvs', r.dataset.subname)); subOpen.add(subKey('runenvs', n)); }
+  r.dataset.subname = n;
+  r.querySelector('.renvname').innerHTML = n ? esc(n) : '<i class="meta">(no name yet)</i>';
+});
 document.addEventListener('input', ev => {
   if (ev.target.closest('#cfg-by') && (ev.target.matches('[data-key]') || ev.target.matches('[data-key2]')))
     for (const b of document.querySelectorAll('#cfg-by .sub'))
@@ -3170,8 +3185,6 @@ const runFields = (l, what) => fld('scheduler', 'run_launcher', '', {html: `<sel
   + fld('requires', 'run_requires_run_env', l.run_requires_run_env || '', {mono: true, ph: 'MPICH_GPU_SUPPORT_ENABLED', hint: 'environment variables the run settings must set (checked when a study is planned)'})
   + fld('runs at once', 'run_parallel', l.run_parallel || '', {mono: true, ph: what ? 'as set before (default 1)' : '1', hint: 'without a scheduler: how many runs at once on the machine, of all studies (1: one after another, nothing else running beside a timed run). With Slurm, Slurm decides: whole nodes for each job with <code>--exclusive</code> in the sbatch options'})
   + fld('run vars', 'run_vars', l.run_vars || '', {area: true, ph: 'ranks_per_gpu = 1\ninput_dir = {root}/inputs', hint: RUN_VARS_HINT + (what ? ` (these over those ${what})` : '')});
-const hasRun = l => ['run_env', 'run_srun', 'run_rank_wrapper', 'run_sbatch', 'run_requires_run_env', 'run_launcher', 'run_parallel', 'run_vars'].some(k => (l[k] || '').trim());
-const runDetails = (l, what) => `<details class="rundet"${hasRun(l) ? ' open' : ''}><summary class="subhead" style="cursor:pointer">Running studies <span class="help">how programs built here are started: scheduler, launcher (mpirun, srun …), sbatch options, environment, run vars</span></summary><div class="fields">${runFields(l, what)}</div></details>`;
 const EMPTY_LAYER = {env: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
@@ -3180,9 +3193,10 @@ let cfgStep = '', cfgStepOf = '';
 const CFG_STEPS = isNew => ({
   machines: [['machine', 'Machine', 'The machine', 'Where it is: its ssh host (empty: this computer) and the directory there that shipyard keeps everything in.'],
     ['builds', 'Builds', 'What every build there shares', 'A command prefix every build runs inside (a uenv, or srun … to build on a compute node), parallel compile jobs, builds at once, vars the codes use as <code>{name}</code>, and compiler flags for every code.'],
-    ['envs', 'Environments', 'Environments', 'Compilers, modules …: every code is built in each (code@machine%gnu), against what it needs built in the same one; the settings of the steps before are common to all. A machine needs at least one: without, nothing is built there.',
+    ['envs', 'Build environments', 'Build environments', 'Compilers, modules …: every code is built in each (code@machine%gnu), against what it needs built in the same one; the settings of Builds are common to all. A machine needs at least one: without, nothing is built there. How runs start in each: Run environments.',
       '<button class="small" data-cfg-add="envs">+ Add</button>'],
-    ['run', 'Running', 'Running studies', 'How the programs built here are started by studies: scheduler, launcher (srun, mpirun …), sbatch options, environment. Optional: an environment, a code and a study add to it.'],
+    ['run', 'Runs', 'Runs', 'How studies start the programs built here, in every environment: scheduler, launcher (srun, mpirun …), sbatch options, run env lines, run vars. Optional: a run environment, a code and a study add to it.'],
+    ['runenvs', 'Run environments', 'Run environments', 'How runs start in each build environment, over Runs: its own launcher, sbatch options, run env lines, run vars. Optional. The environments are those of Build environments (added, renamed and removed there).'],
     ['summary', 'Summary', 'Summary', isNew ? 'The machine as it will be added, what is still missing, and its TOML.' : 'The machine as it will be saved, what is wrong, and its TOML.']],
   codes: [['code', 'Code', 'The code', 'Its name and where it comes from: the local clone, and which commit of it is built.'],
     ['where', 'Where', 'Where it is built', 'The machines (and their environments) it is built on.'],
@@ -3194,7 +3208,7 @@ const CFG_STEPS = isNew => ({
       () => `<select id="cfg-add-on">${onChoices().map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button>`],
     ['variants', 'Variants', 'Variants', 'Other builds of the same code (e.g. debug), as rows of their own: each changes some settings. Optional.',
       '<button class="small" data-cfg-add="variants">+ Add</button>'],
-    ['run', 'Running', 'Running studies', 'How studies start its programs: scheduler, launcher, sbatch options, environment, over those of the machine and environment. Optional.'],
+    ['run', 'Runs', 'Runs', 'How studies start its programs: scheduler, launcher, sbatch options, environment, over those of the machine and environment. Optional.'],
     ['summary', 'Summary', 'Summary', isNew ? 'The code as it will be added, what is still missing, and its TOML.' : 'The code as it will be saved, what is wrong, and its TOML.']]});
 function cfgStepsHtml(kind, isNew, parts) {
   const S = CFG_STEPS(isNew)[kind];
@@ -3278,8 +3292,9 @@ async function cfgSummary() {
     rows = row('name', 'machine', sumVal(f.name)) + (isSet(f.description) ? row('description', 'machine', mdBlock(f.description)) : '')
       + row('host', 'machine', isSet(f.host) ? sumVal(f.host) : 'this computer') + row('root', 'machine', isSet(f.root) ? sumVal(f.root) : '<span class="meta">~/shipyard</span>')
       + row('builds', 'builds', ['wrapper', 'jobs', 'max_builds', 'vars', 'flags'].filter(k => isSet(f[k])).map(k => `<div>${k.replace('_', ' ')} ${sumVal(f[k], 4)}</div>`).join(''))
-      + row('environments', 'envs', envs.map(([n, l]) => `<div><b>${esc(n)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary({...l, description: ''}).replace(/^<span class="meta">nothing yet<\/span>$/, '')}</div>`).join(''))
-      + row('running studies', 'run', run || '<span class="meta">as by default (Slurm, srun)</span>');
+      + row('build environments', 'envs', envs.map(([n, l]) => `<div><b>${esc(n)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary(Object.fromEntries(Object.entries(l).filter(([k]) => k !== 'description' && !RUN_NAMES[k]))).replace(/^<span class="meta">nothing yet<\/span>$/, '')}</div>`).join(''))
+      + row('runs', 'run', run || '<span class="meta">as by default (Slurm, srun)</span>')
+      + row('run environments', 'runenvs', envs.filter(([, l]) => Object.keys(RUN_NAMES).some(k => isSet(l[k]))).map(([n, l]) => `<div><b>${esc(n)}</b>${layerSummary(Object.fromEntries(Object.entries(l).filter(([k]) => RUN_NAMES[k])))}</div>`).join('') || '<span class="meta">as in Runs</span>');
   } else {
     if (!isSet(f.path)) missing.push(['the path of its local clone', 'code']);
     const sys = f.build_system || 'custom', gen = sys !== 'custom';
@@ -3429,8 +3444,11 @@ function renderCfgEditor() {
       ${fld('build vars', 'vars', f.vars, {area: true, ph: 'gpu_arch = sm_90', hint: BUILD_VARS_HINT + ' An environment adds its own (they win); a code can override them, and choose its settings by them (By property)'})}
       ${fld('flags', 'flags', f.flags || '', {area: true, lang: 'text', ph: 'cxx = -O3 -march=native\nld = -L/opt/lib', hint: FLAGS_HINT + '; an environment adds its own'})}
     </div>`,
-      envs: `<div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${Object.entries(f.envs || {}).map(([n, l]) => envBlock(n, l)).join('') || (isNew ? envBlock('default', {}) : '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>')}</div>`,
-      run: `<div class="fields">${runFields(f, '')}</div>`});
+      ...(envs => ({
+        envs: `<div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${envs.map(([n, l, id]) => envBlock(n, l, false, id)).join('') || '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>'}</div>`,
+        run: `<div class="fields">${runFields(f, '')}</div>`,
+        runenvs: `<div id="cfg-runenvs">${envs.map(([n, l, id]) => runEnvBlock(n, l, id)).join('')}<p class="meta renvnone"${envs.length ? ' hidden' : ''}>No environment yet: add one in Build environments.</p></div>`}))(
+        (Object.keys(f.envs || {}).length ? Object.entries(f.envs) : isNew ? [['default', {}]] : []).map(([n, l]) => [n, l, ++envSeq]))});
   } else {
     const lf = layerFields(f, false);
     body = cfgStepsHtml(kind, isNew, {code: `<div class="fields">
@@ -3526,7 +3544,8 @@ function gatherForm() {
       const k = b.querySelector('[data-key]').value.trim(), orig = b.querySelector('[data-key]').dataset.orig;
       if (!k) throw new Error('Every environment needs a name');
       if (f.envs[k]) throw new Error(`environment ${k} twice`);
-      f.envs[k] = gatherLayer(b);
+      const rb = ed.querySelector(`.sub[data-layer=runenvs][data-envid="${b.dataset.envid}"]`);
+      f.envs[k] = {...gatherLayer(b), ...(rb ? gatherLayer(rb) : {})};
       if (orig && orig !== k) (f.renames = f.renames || {})[orig] = k;  // (renamed: its builds go along)
       const ad = b.querySelector('[data-adopt]');
       if (ad && ad.checked) (f.renames = f.renames || {})[''] = k;  // (the builds so far: into this one)
@@ -3628,7 +3647,9 @@ document.addEventListener('click', ev => {
     else if (add.dataset.cfgAdd === 'envs') {
       const box = $('#cfg-envs'), adopt = box.dataset.had === '0' && !box.querySelector('[data-adopt]');
       const none = box.querySelector('p.cellerr'); if (none) none.remove();
-      box.insertAdjacentHTML('beforeend', envBlock('', {}, adopt));
+      const id = ++envSeq;
+      box.insertAdjacentHTML('beforeend', envBlock('', {}, adopt, id));
+      const rb = $('#cfg-runenvs'); if (rb) { rb.querySelector('.renvnone').before(document.createRange().createContextualFragment(runEnvBlock('', {}, id))); rb.querySelector('.renvnone').hidden = true; }
     } else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
     const nw = document.querySelector('#cfg-editor .sub.coll:last-child:has([data-key][data-orig=""])'); if (nw) nw.querySelector('[data-key]').focus();
     bsMode(); if (cfgSel && cfgSel.kind === 'codes') bsOffer(cfgSel.name);
@@ -3636,7 +3657,15 @@ document.addEventListener('click', ev => {
     return;
   }
   const rm = t.closest('[data-cfg-rm]');
-  if (rm) { cfgDirty = true; rm.closest('.sub').remove(); validateCfg(); }
+  if (rm) {
+    cfgDirty = true;
+    const s = rm.closest('.sub');
+    if (s.dataset.layer === 'envs') {  // (and its run environment)
+      const r = document.querySelector(`#cfg-runenvs .sub[data-envid="${s.dataset.envid}"]`); if (r) r.remove();
+      const none = document.querySelector('#cfg-runenvs .renvnone'); if (none) none.hidden = !!document.querySelector('#cfg-runenvs .sub');
+    }
+    s.remove(); validateCfg();
+  }
 });
 window.addEventListener('beforeunload', ev => { if ((view === 'config' && cfgDirty) || (view === 'run' && runFormDirty)) { ev.preventDefault(); ev.returnValue = ''; } });
 
@@ -4679,7 +4708,7 @@ function exampleFile(f) {
   if (lines.length === 1) lines.push('steps = 100', 'seed = {repeat}');
   return {name: 'input.txt', text: lines.join('\n') + '\n', fill: true, source: ''};
 }
-const PH_HELP = {launcher: 'the launch command of the machine and code (Configuration → Running studies; this study\'s own: Job script → On each machine): srun by default, empty without Slurm; {srun} is its old name',
+const PH_HELP = {launcher: 'the launch command of the machine and code (Configuration → Runs; this study\'s own: Job script → On each machine): srun by default, empty without Slurm; {srun} is its old name',
   args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
   profile: 'the profiler and its options in the runs profiled (Job script → Profiling), else empty: {launcher} {profile} {prefix}/bin/app',
   nodes: 'nodes of the run (its #SBATCH lines, unless a value of yours is called nodes)', ntasks: 'tasks of the run (its #SBATCH lines: --ntasks, or nodes × --ntasks-per-node)',
@@ -4959,7 +4988,7 @@ function studyEditorHtml(isNew) {
     </div>
     <details style="margin-top:14px"${f.hooks || f.array_limit || f.launcher ? ' open' : ''}><summary class="meta">Advanced: how the runs are launched, hooks</summary><div class="fields">
       ${sfld('scheduler', '', '', {html: sselect('launcher', f.launcher, [['', 'as configured for each machine (default: Slurm)'], ['slurm', 'Slurm job arrays'], ['shell', 'none: one run after another']]),
-        hint: 'how the runs are queued. How each is started, the launcher (<code>{launcher}</code>: <code>mpirun -n {ntasks}</code>, <code>srun</code> …): Configuration → Running studies, or this study\'s own: <a data-sftab="script">Job script → On each machine</a>'})}
+        hint: 'how the runs are queued. How each is started, the launcher (<code>{launcher}</code>: <code>mpirun -n {ntasks}</code>, <code>srun</code> …): Configuration → Runs, or this study\'s own: <a data-sftab="script">Job script → On each machine</a>'})}
       ${sfld('array limit', 'array_limit', f.array_limit, {mono: true, ph: 'none', hint: 'at most this many runs of a job array at the same time'})}
       ${sfld('hooks (Python)', 'hooks', f.hooks, {area: true, mono: true, rows: 8, lang: 'py', ph: 'def check(p):\n    if p["nodes"] > 8 and p["size"] < 1000: return "too small for 8 nodes"', hint: 'optional: point(p) → p (changed values), None, or False (skip the point); check(p) → a problem (text) or None; extract(run_dir, p) → {name: value}'})}
     </div></details>`],
@@ -4984,7 +5013,7 @@ function studyEditorHtml(isNew) {
       (f.files || []).map(fileRow).join('') || '<p class="meta">None.</p>',
       `<button class="small" data-sadd="files">+ File</button><button class="small" data-sexample="file" title="A file with a line for each value">+ Example</button>`],
     ['script', 'Job script', 'Job script', `The script of one run: shipyard fills in the placeholders, writes it into the run's own directory and runs it there, as one task of a Slurm job array.
-      <ul><li><code>#SBATCH</code> lines: what the run needs, e.g. <code>--nodes</code>, <code>--ntasks-per-node</code>, <code>--time</code>, <code>--partition</code>. The machine's options (Configuration → Running studies) come first and yours win. Shipyard sets <code>--array</code>, <code>--job-name</code> and <code>--output</code> itself.</li>
+      <ul><li><code>#SBATCH</code> lines: what the run needs, e.g. <code>--nodes</code>, <code>--ntasks-per-node</code>, <code>--time</code>, <code>--partition</code>. The machine's options (Configuration → Runs) come first and yours win. Shipyard sets <code>--array</code>, <code>--job-name</code> and <code>--output</code> itself.</li>
       <li>Before it runs, the build's environment is loaded (its modules, paths) and the run settings of the machine and code.</li>
       <li><code>{launcher}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm; its value on each machine: beside, under Placeholders), <code>{prefix}</code> where the build is installed.</li>
       <li>What it prints goes to <code>stdout</code> and <code>stderr</code> of the run; its exit code says whether the run worked (0).</li></ul>`,
@@ -5052,7 +5081,7 @@ function phCatalog(f) {
   return out.map(x => ({...x, value: (vals[x.name] || {}).value, where: (vals[x.name] || {}).where}));
 }
 const phChip = n => `<code class="phchip" data-ph="${esc(n)}" title="${esc(PH_HELP[n] || 'click: write it where the cursor is')}">{${esc(n)}}</code>`;
-const phFrom = k => k === 'config' ? '<span class="phfrom" title="from the configuration of the machine and code (Configuration → Running studies)">⚙</span>'
+const phFrom = k => k === 'config' ? '<span class="phfrom" title="from the configuration of the machine and code (Configuration → Runs)">⚙</span>'
   : `<a class="phfrom" data-sftab="${k}" title="defined in ${esc(TAB_NAME[k] || k)}">${TAB_NUM[k] || '?'}</a>`;
 function phFlowHtml(key, f) {
   const cat = phCatalog(f), chips = xs => xs.map(x => phChip(x.name)).join(' ');
@@ -5361,7 +5390,7 @@ Write it in the use's text (<code>{NAME}</code>, <code>{NAME[0]}</code> …, <co
 ${lonely.length > 1 ? 'They are' : 'It is'} written into each run's directory, but the <a data-sftab="script">job script</a> does not name ${lonely.length > 1 ? 'them' : 'it'}: give ${lonely.length > 1 ? 'them' : 'it'} to the program (<code>{launcher} {prefix}/bin/app ${esc(lonely[0].name)}</code>). Fine if the program opens ${lonely.length > 1 ? 'them by their fixed names' : 'it by its fixed name'}; else remove ${lonely.length > 1 ? 'them' : 'it'}.</div>` : '';
   const ms = (p && p.machines) || [], wide = (f.targets || []).length > 1 || ms.length > 1 ? onScriptWide(f) : [];
   const warn5 = wide.length ? `<div class="banner warn">The job script sets ${wide.map(o => `<code>${esc(o)}</code>`).join(', ')} for every machine (${ms.map(m => `<code>${esc(m.target)}</code>`).join(', ') || 'all of them'}), over their own settings.
-If it differs between them, take it out of the <a data-sftab="script">job script</a> and set it per machine: <a data-sftab="script">On each machine</a> (this study), Configuration → Running studies (every study), or a machine var (<code>#SBATCH --account={account}</code>).</div>` : '';
+If it differs between them, take it out of the <a data-sftab="script">job script</a> and set it per machine: <a data-sftab="script">On each machine</a> (this study), Configuration → Runs (every study), or a machine var (<code>#SBATCH --account={account}</code>).</div>` : '';
   const forced = ms.filter(m => m.launcher !== m.own);
   const warn6 = forced.length ? `<div class="banner warn">The study runs ${forced.map(m => `<code>${esc(m.target)}</code>`).join(', ')} with ${forced[0].launcher === 'slurm' ? 'Slurm' : 'no scheduler'} (<a data-sftab="where">Where → Advanced → scheduler</a>), but ${forced.length > 1 ? 'they are' : 'it is'} configured for ${forced.map(m => m.own === 'slurm' ? 'Slurm' : 'no scheduler').filter((x, i, a) => a.indexOf(x) === i).join(' / ')}.
 ${forced.some(m => m.launcher === 'slurm') ? 'Without Slurm there, the runs cannot be submitted. ' : ''}Leave the scheduler “as configured for each machine” to run each machine its own way.</div>` : '';
@@ -5409,7 +5438,7 @@ function onHtml(f) {
         <label class="meta" style="flex:1">env lines (after the configuration's)<textarea data-r="env" data-lang="sh" class="mono" rows="${Math.max(2, String(x.env || '').split('\n').length + 1)}" spellcheck="false" placeholder="export OMP_NUM_THREADS=8">${esc(x.env || '')}</textarea></label>
         <label class="meta" style="width:220px">launcher, {launcher} (empty: the configuration's)<input type="text" data-r="srun" value="${esc(x.srun || '')}" class="mono" spellcheck="false" placeholder="${launchers.includes('shell') ? 'mpirun -n {ntasks}' : 'srun --cpu-bind=cores'}"></label></div></div>`;
   };
-  return `<div class="subhead">On each machine <span class="help">this study's own run settings on one machine (or environment), when they differ: e.g. the account or partition it uses there. Over the machine's and code's (Configuration → Running studies) and the job script's; <code>--nodes</code>, <code>--ntasks</code>, <code>--time</code> stay the job script's. Empty: as configured. Kept as <code>[on."MACHINE"]</code> in study.toml</span></div>${keys.map(row).join('')}`;
+  return `<div class="subhead">On each machine <span class="help">this study's own run settings on one machine (or environment), when they differ: e.g. the account or partition it uses there. Over the machine's and code's (Configuration → Runs) and the job script's; <code>--nodes</code>, <code>--ntasks</code>, <code>--time</code> stay the job script's. Empty: as configured. Kept as <code>[on."MACHINE"]</code> in study.toml</span></div>${keys.map(row).join('')}`;
 }
 // the job script's #SBATCH options that every machine gets (an account, a partition …): fine with one machine
 function onScriptWide(f) {

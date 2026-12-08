@@ -321,9 +321,10 @@ corner makes it as tall as its text again.
   lists and the CLI).
 - **Configuration:** add, change, rename and delete machines and codes, as a form or as TOML (which
   keeps comments). The form goes in steps, as a study's: a machine's *Machine* (host, root),
-  *Builds* (wrapper, jobs, vars), *Environments*, *Running*; a code's *Code* (path, commit), *Where*,
+  *Builds* (wrapper, jobs, build vars, flags), *Build environments*, *Runs*, *Run environments* (the
+  build environments again, each with how runs start in it); a code's *Code* (path, commit), *Where*,
   *Environment*, *Build* (the build system and its settings, the commands, tests), *By property*
-  (machines whose var has a value), *On a machine*, *Variants*, *Running*; each ends with a *Summary*: what it will be, what is
+  (machines whose var has a value), *On a machine*, *Variants*, *Runs*; each ends with a *Summary*: what it will be, what is
   still missing, and the TOML it is saved as (checked against the whole configuration). Each is kept in its own `machines/NAME.toml` or `codes/NAME.toml`; every change is
   checked against the whole configuration first, and can be committed to git. A machine's *Test*
   checks ssh, the root, `git`, and that each environment loads.
@@ -447,7 +448,7 @@ examples:
    looks on the machine what the build of the run picked has in `{prefix}` (without an install
    step: `{build}`); a click writes `{prefix}/bin/app` into the script. It runs in the run's own
    directory, after the build's environment and the run settings of machine and code (Configuration
-   → *Running studies*, whose sbatch options come first: the script's win). Shipyard sets `--array`,
+   → *Runs*, whose sbatch options come first: the script's win). Shipyard sets `--array`,
    `--job-name` and `--output` itself; its exit code is the run's.
    *Tasks per run* (`tasks = "{gpus}"`, a number or arithmetic with the values: `{nodes} * 4`): the
    number of tasks (MPI ranks) of a run, `{ntasks}`, the same on every machine, e.g. in a launch command
