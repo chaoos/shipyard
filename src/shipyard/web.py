@@ -272,20 +272,21 @@ class Handler(BaseHandler):
 
   def get_study(self, arg, name):
     try:
-      self.send_json(self.hub.study_plan(name))
+      self.send_json(self.hub.study_plan(name, arg.get("trial") in ("1", "true")))
     except ValueError as e:
       self.send_json({"name": name, "error": str(e)})
 
   def get_study_download(self, arg, name, file):
     """The study's results.csv or summary.csv, as a file to save (STUDY-results.csv)."""
-    p = self.hub.study(name).results_dir / file
+    trial = arg.get("trial") in ("1", "true")
+    p = self.hub.study(name, trial).results_dir / file
     if not p.is_file():
       raise NotFound(f"{name}: no {file} yet")
-    self.send_path(p, "text/csv; charset=utf-8", name=f"{name}-{file}", attachment=True)
+    self.send_path(p, "text/csv; charset=utf-8", name=f"{name}-{'trial-' if trial else ''}{file}", attachment=True)
 
   def post_study_submit(self, arg, name):
     self.send_json(self.hub.submit_study(name, arg.get("mode", "both"), bool(arg.get("repin")), arg.get("points") or None,
-                                         arg.get("runs") or None, arg.get("on") or None))
+                                         arg.get("runs") or None, arg.get("on") or None, arg.get("trial") or None))
 
   def post_study_build_runs(self, arg, name):
     self.send_json(self.hub.build_runs(name, bool(arg.get("repin")), arg.get("points") or None, arg.get("on") or None,
@@ -293,7 +294,7 @@ class Handler(BaseHandler):
 
   def post_study_process(self, arg, name):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),
-                                            bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None))
+                                            bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None, bool(arg.get("trial"))))
 
   def post_study_shared(self, arg, name):
     self.send_json(self.hub.study_shared(name, arg.get("delete") or None))
@@ -311,7 +312,10 @@ class Handler(BaseHandler):
     self.send_json(self.hub.save_post(name, arg.get("post") or {}))
 
   def post_study_cancel(self, arg, name):
-    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None)})
+    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None, bool(arg.get("trial")))})
+
+  def post_study_trials(self, arg, name):
+    self.send_json(self.hub.study_trials(name, bool(arg.get("delete"))))
 
   def post_study_poll(self, arg, name):
     self.hub.poll_runs(name)
@@ -369,6 +373,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/delete", Handler.post_study_delete),
   ("POST", r"/api/study/([\w.-]+)/submit", Handler.post_study_submit),
   ("POST", r"/api/study/([\w.-]+)/shared", Handler.post_study_shared),
+  ("POST", r"/api/study/([\w.-]+)/trials", Handler.post_study_trials),
   ("POST", r"/api/study/([\w.-]+)/cancel", Handler.post_study_cancel),
   ("POST", r"/api/study/([\w.-]+)/build", Handler.post_study_build_runs),
   ("POST", r"/api/study/([\w.-]+)/process", Handler.post_study_process),

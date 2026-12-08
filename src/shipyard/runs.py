@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (TRIAL, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
@@ -127,6 +127,28 @@ def warmup_arrays(warmup: int, items: list) -> list:
       where[rep] = (len(out) - 1, [it[0]["pkey"] for it in out[-1][0]])
   return out
 
+# What makes a run what it is, beside its build (a fingerprint at submission, compared with what it would be now:
+# outdated): its job script and files, its run environment, its sbatch options; its directories and the root left out
+# (a trial run's differ from the real one's)
+FP_PARTS = {"script": "the job script or its files", "env": "the run environment", "sbatch": "the sbatch options"}
+
+
+def run_fp(rr: dict, root: str) -> dict:
+  def h(x):
+    text = json.dumps(x, sort_keys=True)
+    for a, b in ((rr["run_dir"], "{run_dir}"), (rr["shared_dir"], "{shared_dir}"), (root, "{root}")):
+      text = text.replace(a, b) if a else text
+    return hashlib.sha1(text.encode()).hexdigest()[:16]
+  return {"script": h(rr["files"]), "env": h(rr["run_env"]), "sbatch": h(rr["sbatch"])}
+
+
+def mtime_of(p: Path):
+  try:
+    return p.stat().st_mtime_ns
+  except OSError:
+    return None
+
+
 def on_target(target, on) -> bool:
   """Whether a run's target (MACHINE or MACHINE%ENV) is one of on (targets or machines; none: all)."""
   return not on or target in on or base_of(target) in on
@@ -153,9 +175,12 @@ class Runs:
       hooks_mtime = max((p.stat().st_mtime for p in f.parent.glob("*.py")), default=0)
       key = (str(f), f.stat().st_mtime, hooks_mtime, id(cfg))
       s = cache.get(key)
+      if isinstance(s, Study) and any(mtime_of(x) != t for x, t in s.read_mtimes):  # (its job script or a patch changed)
+        s = None
       if s is None:
         try:
           s = Study(f, cfg)
+          s.read_mtimes = [(x, mtime_of(x)) for x in s.read]
         except (ValueError, OSError) as e:
           s = {"error": str(e), "path": str(f), "name": f.parent.name}
       seen[key] = s
@@ -167,13 +192,20 @@ class Runs:
     self._studies = seen
     return out
 
-  def study(self, name) -> Study:
+  def study(self, name, trial=False) -> Study:
+    """The study name (its trial runs: trial, or its key NAME#trial)."""
+    name, t = split_key(name)
     s = self.studies().get(name)
     if s is None:
       raise NotFound(f"No study {name!r} (studies: {', '.join(self.studies()) or 'none: studies = [globs] in the configuration'})")
     if not isinstance(s, Study):
       raise ValueError(s["error"])
-    return s
+    return self.trial_view(s) if trial or t else s
+
+  def trial_view(self, s: Study) -> Study:
+    """The study's trial runs (Study.as_trial), with the repeats and warm-up of the last Try."""
+    st = json.loads(self.setting(f"trial:{s.name}") or "{}")
+    return s.as_trial(st.get("repeats"), st.get("warmup"))
 
   # creating and editing studies (the page)
   def study_locations(self) -> list[dict]:
@@ -217,7 +249,7 @@ class Runs:
     form = study_to_form(data, f.parent)
     form["name"] = name
     return {"form": form, "error": None if isinstance(s, Study) else s["error"], "path": str(f), "dir": str(f.parent),
-            "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,)))}
+            "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study IN (?, ?) LIMIT 1", (name, name + TRIAL)))}
 
   def new_study_id(self, loc: dict) -> str:
     """The next number not taken in location loc, nor by any study (its id and directory: 1, 2, …)."""
@@ -289,6 +321,8 @@ class Runs:
     if name and results:  # (the values taken may have changed: anew from the runs' files)
       try:
         self.write_results(self.study(dr["new"]), again=True)
+        if self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (dr["new"] + TRIAL,)):  # (and the trial runs')
+          self.write_results(self.study(dr["new"], trial=True), again=True)
       except Exception as e:
         log.warning(f"study {dr['new']}: results not rewritten: {e}")
     return {"name": dr["new"], "path": str(target)}
@@ -646,8 +680,8 @@ class Runs:
     stub = type("Stub", (), {"extract": rows, "output_paths": outputs, "hook": staticmethod(lambda *a: None)})()
     with tempfile.TemporaryDirectory() as tmp:
       if run_id:
-        s = self.study(name)
-        r = self.one("SELECT * FROM runs WHERE id=? AND study=?", (int(run_id), name))
+        r = self.one("SELECT * FROM runs WHERE id=? AND study IN (?, ?)", (int(run_id), name, name + TRIAL))
+        s = self.study(r["study"])
         d = self.local_run_dir(s, r)
         if not d.exists():
           raise ValueError(f"run {run_id}: its files are not copied back (it has not ended)")
@@ -735,11 +769,12 @@ rm -rf "$d"
     """Remove a study: its directory (definition, collected outputs, results) and its runs in the database. Not
     while runs are under way; the runs' directories on the machines stay (prune)."""
     f, _ = self.study_entry(name)
-    if self.q(f"SELECT 1 FROM runs WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))}) LIMIT 1", (name, *UNDER_WAY)):
-      raise ValueError(f"{name} has runs under way: cancel them first")
+    if self.q(f"SELECT 1 FROM runs WHERE study IN (?, ?) AND state IN ({','.join('?' * len(UNDER_WAY))}) LIMIT 1", (name, name + TRIAL, *UNDER_WAY)):
+      raise ValueError(f"{name} has runs under way (or trial runs): cancel them first")
     with self.lock:
-      self.x("DELETE FROM arrays WHERE id IN (SELECT array FROM runs WHERE study=?)", (name,))
-      self.x("DELETE FROM runs WHERE study=?", (name,))
+      self.x("DELETE FROM arrays WHERE study IN (?, ?) OR id IN (SELECT array FROM runs WHERE study IN (?, ?))", (name, name + TRIAL) * 2)
+      self.x("DELETE FROM runs WHERE study IN (?, ?)", (name, name + TRIAL))
+      self.x("DELETE FROM settings WHERE key=?", (f"trial:{name}",))
       self.x("DELETE FROM studies WHERE name=?", (name,))
     shutil.rmtree(f.parent)
     self.changed()
@@ -921,7 +956,7 @@ rm -rf "$d"
     r = self.render(s.code, t, inst, root)
     v = r["values"]
     study_dir = f"{root}/studies/{s.name}"
-    run_dir = f"{study_dir}/runs/{run_dir_name(t)}/{p['slug']}/r{run['rep']}"
+    run_dir = f"{study_dir}/{s.remote}runs/{run_dir_name(t)}/{p['slug']}/r{run['rep']}"
     values = {k: x for k, x in v.items() if k not in ("jobs",)}
     if snap:  # (what the job runs: the snapshot)
       values.update(snap)
@@ -1144,12 +1179,90 @@ rm -rf "$d"
     return {"layers": L, "sbatch": opts, "dropped": sc["dropped"], "env": env_lines, "requires": req, "script": script,
             "launch_source": launch_src, "placeholders": ph, "launcher": launcher}
 
-  def study_plan(self, name) -> dict:
+  def run_outdated(self, s: Study, row, inst, cell, fps) -> list[str]:
+    """Why a run (row) is not as it would be submitted now (none: it is, or it was submitted before fingerprints):
+    the build it runs (inst: its instance now; cell: its state), its job script and files, run environment, sbatch
+    options. fps: {(target, slug, rep): the fingerprint now} (worked out once)."""
+    fp = json.loads(row["run_env"] or "{}").get("fp")
+    if not fp or not inst:
+      return []
+    why = []
+    if row["variant"] != inst:
+      why.append("the build it runs changed (the commit, or the changes to the build)")
+    elif cell and cell.get("state") != "up to date":
+      why.append(f"its build is {cell.get('state')}" + (f" ({', '.join(cell['reasons'])})" if cell.get("reasons") else ""))
+    elif cell and (cell.get("ok") or {}).get("id") and row["build"] and cell["ok"]["id"] != row["build"]:
+      why.append(f"built anew since: build {cell['ok']['id']} (it ran build {row['build']})")
+    k = (row["target"], row["slug"], row["rep"])
+    cache = getattr(self, "_fp_now", {})  # (until the configuration or the study changes)
+    ck = (s.key, k, inst, id(self.config()), s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])))
+    if k not in fps and ck in cache:
+      fps[k] = cache[ck]
+    if k not in fps:
+      try:
+        m = self.machine(row["target"])
+        root = self.root(m, resolve=False) or m.root_expr
+        run = {"target": row["target"], "instance": inst, "rep": row["rep"], "res": {},
+               "point": {"slug": row["slug"], "values": json.loads(row["point"] or "{}")}}
+        fps[k] = run_fp(self.resolve_run(s, run, root, None), root)
+      except Exception:
+        fps[k] = None
+      if len(cache) > 20000:
+        cache.clear()
+      cache[ck] = fps[k]
+      self._fp_now = cache
+    if fps[k]:
+      why += [f"{label} changed" for part, label in FP_PARTS.items() if fp.get(part) != fps[k][part]]
+    return why
+
+  def trial_states(self, s: Study, insts: dict, cells: dict) -> dict:
+    """Per target: how its trial runs went, as the study is now: {target: {state (ok, outdated, failed, no values,
+    under way, none), text, runs}}. insts: {(target, slug): instance}; cells: {(target, instance): its build's state}."""
+    out, fps = {}, {}
+    rows = self.q("SELECT * FROM runs WHERE study=? ORDER BY id", (s.name + TRIAL,))
+    for t in dict.fromkeys(t for ts in s.targets.values() for t in ts):
+      rs = [r for r in rows if r["target"] == t]
+      if not rs:
+        out[t] = {"state": "none", "text": "not tried", "runs": 0}
+        continue
+      busy = [r for r in rs if r["state"] in UNDER_WAY]
+      done = [r for r in rs if r["state"] == "completed"]
+      bad = [r for r in rs if r["state"] in FAILED]
+      cur, old = [], {}
+      for r in done:
+        inst = insts.get((t, r["slug"]))
+        why = self.run_outdated(s, r, inst, cells.get((t, inst)), fps)
+        if why:
+          old[r["id"]] = why
+        else:
+          cur.append(r)
+      good = [r for r in cur if not s.extract or json.loads(r["metrics"] or "{}") and not json.loads(r["problems"] or "[]")]
+      if good:
+        e = {"state": "ok", "text": f"{len(good)} trial run{'s' if len(good) > 1 else ''} completed with the study as it is now"
+                                    + (", its values found" if s.extract else " (no values to take yet: Post-process)")}
+      elif cur:
+        p = json.loads(cur[-1]["problems"] or "[]")
+        e = {"state": "no values", "text": "completed as the study is now, but " + ("; ".join(p) if p else "no values taken")}
+      elif old:
+        e = {"state": "outdated", "text": "completed, but the study changed since: " + "; ".join(dict.fromkeys(w for ws in old.values() for w in ws))}
+      elif busy:
+        e = {"state": "under way", "text": f"{len(busy)} trial run{'s' if len(busy) > 1 else ''} under way"}
+      else:
+        e = {"state": "failed", "text": "failed: " + (bad[-1]["error"] or bad[-1]["state"])}
+      if busy and e["state"] != "under way":
+        e["text"] += f" ({len(busy)} more under way)"
+      out[t] = {**e, "runs": len(rs)}
+    return out
+
+  def study_plan(self, name, trial=False) -> dict:
     """What the study is, and what submitting it would do: its runs (with their state so far), the builds they need,
-    node-hours per machine, problems. Submits nothing."""
-    s = self.study(name)
+    node-hours per machine, problems. Submits nothing. trial: its trial runs (only those tried; points: every point)."""
+    s = self.study(name, trial)
+    name = s.name
+    rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (s.key,))}
+    if s.trial:  # (every repeat tried: also of a Try with more repeats than the last)
+      s.repeats = max([s.repeats] + [k[2] for k in rows])
     runs, problems = self.runs_of(s)
-    rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (name,))}
     for k, r in rows.items():  # (a run that failed before shipyard said why: from what was copied back, once)
       if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"] and self.local_run_dir(s, r).is_dir():
         why = failure_reason(self.local_run_dir(s, r), r["exit_code"])
@@ -1191,7 +1304,21 @@ rm -rf "$d"
                        "rep": run["rep"], "instance": run["instance"], "problem": run["problem"],
                        "res": run["res"], "node_hours": run["node_hours"],
                        "in": s.run_in(t, run["point"]["slug"], run["rep"]),
-                       "run": self.run_brief(row) if row else None})
+                       "run": self.run_brief(row) if row else None, "row": row})
+    cells = {(k[1], k[2]): b for k, b in builds.items()}
+    insts = {(r["target"], r["slug"]): r["instance"] for r in out_runs}
+    fps = {}
+    for r in out_runs:  # (a run not as it would be submitted now: why)
+      row = r.pop("row")
+      if r["run"] and row["state"] not in ("waiting", "submitting"):
+        r["run"]["outdated"] = self.run_outdated(s, row, r["instance"], cells.get((r["target"], r["instance"])), fps)
+    points = list({r["slug"]: {"slug": r["slug"], "values": r["values"], "res": r["res"], "problem": r["problem"]} for r in out_runs}.values())
+    every = out_runs
+    if s.trial:  # (only the runs tried; their node-hours)
+      out_runs = [r for r in out_runs if r["run"]]
+      hours = defaultdict(float)
+      for r in out_runs:
+        hours[base_of(r["target"])] += r["run"]["node_hours"] if r["run"]["node_hours"] is not None else r["node_hours"] or 0
     for r in out_runs:
       if r["problem"] and f"{r['slug']}: {r['problem']}" not in problems:
         problems.append(f"{r['target']} {r['slug']}: {r['problem']}")
@@ -1213,7 +1340,12 @@ rm -rf "$d"
                       "run at the same time (writing the same files at once)")
     groups = {(r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
-    return {"name": s.name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
+    trials = self.trial_states(self.study(name), insts, cells)
+    return {"name": s.name, "trial": s.trial, "trial_runs": sum(x["runs"] for x in trials.values()), "trials": trials,
+            "trial_repeats": self.trial_view(s).repeats, "trial_warmup": self.trial_view(s).warmup,
+            "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in every)),
+            "per_run": {f"{r['target']} {r['slug']}": r["node_hours"] for r in every if r["rep"] == 1},
+            "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
             "warmup": s.warmup,
             "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()],
@@ -1250,10 +1382,12 @@ rm -rf "$d"
     qs = lambda xs: ",".join("?" * len(xs))
     studies = defaultdict(lambda: {"active": {}, "last": 0, "new": {}})
     for r in self.q(f"SELECT study, state, COUNT(*) AS n FROM runs WHERE state IN ({qs(UNDER_WAY)}) GROUP BY study, state", UNDER_WAY):
-      studies[r["study"]]["active"][r["state"]] = r["n"]
+      a = studies[split_key(r["study"])[0]]["active"]
+      a[r["state"]] = a.get(r["state"], 0) + r["n"]
     for r in self.q(f"SELECT study, MAX(finished) AS t FROM runs WHERE finished IS NOT NULL AND state NOT IN ({qs(UNDER_WAY)}) "
                     "GROUP BY study", UNDER_WAY):
-      studies[r["study"]]["last"] = r["t"]
+      k = split_key(r["study"])[0]
+      studies[k]["last"] = max(studies[k]["last"], r["t"] or 0)
     for name, t in (seen or {}).items():
       if isinstance(t, (int, float)) and name in studies:
         for r in self.q(f"SELECT state, COUNT(*) AS n FROM runs WHERE study=? AND finished > ? AND state NOT IN ({qs(UNDER_WAY)}) "
@@ -1315,20 +1449,36 @@ rm -rf "$d"
     self.wake.set()
     return {"builds": ids, "total": len(want), "problems": problems}
 
-  def submit_study(self, name, mode="both", repin=False, only=None, runs_=None, on=None) -> dict:
+  def submit_study(self, name, mode="both", repin=False, only=None, runs_=None, on=None, trial=None) -> dict:
     """Submit the runs that were never submitted (missing), those that failed (failed), or both; again: the
     finished ones (completed too), whose data the new run replaces (what was copied back, their row in the
     results: gone until it is done). Their builds are requested (the study builds, with the codes they need)
     and each group goes in once its build is done. only: [slugs] (default: all points); runs_: [{target, slug,
-    rep}] (only these); on: [targets or machines] (default: all; e.g. not again on a machine added later)."""
-    if mode not in ("both", "missing", "failed", "again"):
-      raise ValueError(f"mode {mode!r}: both, missing, failed or again")
+    rep}] (only these); on: [targets or machines] (default: all; e.g. not again on a machine added later).
+    trial: the study's trial runs (True: as they are; {repeats, warmup}: those of this Try, kept for the next ones);
+    mode try: the runs chosen that are not under way (never submitted, or ended: the new one replaces it)."""
+    if mode not in ("both", "missing", "failed", "again", "try"):
+      raise ValueError(f"mode {mode!r}: both, missing, failed, again or try")
+    if mode == "try" and not trial:
+      raise ValueError("mode try: trial runs only")
     pick = {(str(x.get("target")), str(x.get("slug")), int(x.get("rep") or 1)) for x in runs_ or []}
-    s = self.study(name)
+    if isinstance(trial, dict):
+      try:
+        reps, warm = int(trial.get("repeats")), int(trial.get("warmup") or 0)
+      except (TypeError, ValueError):
+        raise ValueError("Try: repeats = a whole number (1 or more), warm-up = a whole number (fewer than the repeats)") from None
+      if reps < 1 or warm < 0 or warm >= reps:
+        raise ValueError(f"Try: {reps} repeat(s), {warm} warm-up: the repeats 1 or more, the warm-up fewer than them")
+      name = split_key(name)[0]
+      self.study(name)  # (it is one)
+      self.set_setting(f"trial:{name}", json.dumps({"repeats": reps, "warmup": warm}))
+    s = self.study(name, bool(trial))
+    if mode == "try" and not (only or pick) or mode == "try" and not on:
+      raise ValueError("Try: choose the points and the machines")
     with self.lock:
       self.pin_study(s, repin)
       runs, problems = self.runs_of(s)
-      rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (name,))}
+      rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (s.key,))}
       chosen, skipped, want = [], 0, set()
       for run in runs:
         if (only and run["point"]["slug"] not in only) or not on_target(run["target"], on):
@@ -1341,11 +1491,11 @@ rm -rf "$d"
           skipped += 1
           continue
         if (mode in ("both", "missing") and state is None) or (mode in ("both", "failed") and state in FAILED) \
-           or (mode == "again" and state in FINAL):
+           or (mode == "again" and state in FINAL) or (mode == "try" and (state is None or state in FINAL)):
           chosen.append(run)
       now = time.time()
       for run in chosen:  # (what a run before it copied back: away, the new one replaces it)
-        old = s.dir / "runs" / run_dir_name(run["target"]) / run["point"]["slug"] / f"r{run['rep']}"
+        old = s.runs_dir / run_dir_name(run["target"]) / run["point"]["slug"] / f"r{run['rep']}"
         if old.is_dir():
           shutil.rmtree(old, ignore_errors=True)
       for run in chosen:
@@ -1356,7 +1506,7 @@ rm -rf "$d"
                "queued=excluded.queued, build=NULL, array=NULL, task=NULL, job=NULL, submitted=NULL, started=NULL, "
                "finished=NULL, exit_code=NULL, nodelist=NULL, nnodes=NULL, elapsed=NULL, node_hours=NULL, est_start=NULL, "
                "reason=NULL, metrics=NULL, problems=NULL, error=NULL",
-               (name, run["target"], p["key"], run["rep"], p["slug"], json.dumps(p["values"]), run["instance"], now))
+               (s.key, run["target"], p["key"], run["rep"], p["slug"], json.dumps(p["values"]), run["instance"], now))
         want.add((s.code, run["target"], run["instance"]))
       memo, requested = {}, []
       for key in sorted(want):
@@ -1364,7 +1514,7 @@ rm -rf "$d"
         if c["state"] not in ("up to date", "running", "starting", "queued"):
           requested.append(key)
       ids = self.request(requested) if requested else []
-    if chosen and mode in ("again", "both", "failed"):  # (their old values: out of the results until they are done)
+    if chosen and mode in ("again", "both", "failed", "try"):  # (their old values: out of the results until they are done)
       try:
         self.write_results(s)
       except Exception as e:
@@ -1384,11 +1534,14 @@ rm -rf "$d"
     if not groups:
       return
     studies = self.studies()
-    for (name, target, inst), rs in groups.items():
+    for (key, target, inst), rs in groups.items():
+      name, trial = split_key(key)
       s = studies.get(name)
       if not isinstance(s, Study):
         self.fail_runs(rs, f"study {name}: " + (s["error"] if s else "no longer in the configuration"))
         continue
+      if trial:
+        s = self.trial_view(s)
       key = (s.code, target, inst)
       if self.last(*key, ACTIVE, kind=None):
         continue
@@ -1449,6 +1602,11 @@ rm -rf "$d"
         run["res"] = {}
         rr = self.resolve_run(s, run, root, snap)
         rr["env_sh"] = f"{snap_dir}/env.sh"
+        try:  # (as the plan works it out: the build's own paths, not the snapshot's)
+          rr["fp"] = run_fp(self.resolve_run(s, run, root, None), root)
+        except Exception as e:
+          rr["fp"] = None
+          log.warning(f"study {s.name}: run {row['id']}: no fingerprint: {e}")
         resolved.append((row, rr))
       missing = self.missing_programs(m, s, build_id, resolved)
       for row, rr in resolved:
@@ -1520,9 +1678,9 @@ rm -rf "$d"
     cancelled."""
     q = shlex.quote
     aid = self.x("INSERT INTO arrays (study, target, variant, build, launcher, submitted) VALUES (?, ?, ?, ?, ?, ?)",
-                 (s.name, target, inst, build_id, launcher, time.time()))[0]
+                 (s.key, target, inst, build_id, launcher, time.time()))[0]
     root = self.root(m)
-    jobdir = f"{root}/studies/{s.name}/jobs/a{aid}"
+    jobdir = f"{root}/studies/{s.name}/{s.remote}jobs/a{aid}"
     a = {"id": aid, "jobdir": jobdir, "ntasks": len(items), "target": target, "sbatch": sbatch, "env_sh": env_sh,
          "requires_run_env": req, "launcher": launcher}
     script = job_script(s, a)
@@ -1555,7 +1713,7 @@ echo "shell$!" """)
     for i, (row, rr) in enumerate(items):
       self.x("UPDATE runs SET state='pending', array=?, task=?, job=?, run_dir=?, run_env=?, submitted=?, computed=? WHERE id=?",
              (aid, i, f"{job}_{i}" if launcher == "slurm" else job, rr["run_dir"],
-              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True,
+              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True, "fp": rr.get("fp"),
                          **({"shared_dir": rr["shared_dir"]} if rr["shared_used"] else {})}), time.time(),
               json.dumps({k: rr["values"][k] for k in rr["groups"]["computed"]}) if rr["groups"]["computed"] else None, row["id"]))
     self._run_poll_at = {**getattr(self, "_run_poll_at", {}), m.name: 0}  # (look soon)
@@ -1632,7 +1790,7 @@ fi
     self._run_poll_at = due
     now = time.time()
     for name, rs in by_machine.items():
-      forced = force_study and any(r["study"] == force_study for r in rs)
+      forced = force_study and any(split_key(r["study"])[0] == force_study for r in rs)
       if not forced and now < due.get(name, 0):
         continue
       busy = any(r["state"] == "running" or r["launcher"] == "shell" for r in rs)  # (the shell launcher: they start soon)
@@ -1759,7 +1917,7 @@ fi
     self.write_results(s)
 
   def local_run_dir(self, s: Study, r) -> Path:
-    return s.dir / "runs" / run_dir_name(r["target"]) / r["slug"] / f"r{r['rep']}"
+    return s.runs_dir / run_dir_name(r["target"]) / r["slug"] / f"r{r['rep']}"
 
   def collect_run(self, m, s: Study, r) -> Path:
     """The run's files (stdout, stderr, what collect names) into <study dir>/runs/TARGET/POINT/rN/."""
@@ -1787,7 +1945,7 @@ fi
     their column has the path in the folder). again: the values are taken anew from the runs' copied-back files
     (after the values taken changed)."""
     rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep",
-                  (s.name, *FINAL))
+                  (s.key, *FINAL))
     rows = [r for r in rows if s.run_in(r["target"], r["slug"], r["rep"])]  # (the runs selected: Post-process)
     whole = [e["name"] for e in s.extract if e.get("how") == "file"]
     keep = set()
@@ -1835,14 +1993,14 @@ fi
       summary.unlink()
     return write_if_changed(s.results, results_csv(s, out))
 
-  def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None, heads=None) -> dict:
+  def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None, heads=None, trial=False) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
     back files (the first 200), or on a sample (text: as the file): {runs: [{id, target, slug, rep, state, values,
     metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes,
     columns: {each file of heads (those CSV values read): {rel, run, cols: [[name, first value]]}}}. every:
     all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
-    too long)."""
-    s = self.study(name)
+    too long). trial: on the trial runs."""
+    s = self.study(name, trial)
     extract = check_extract(extract_from_form(post.get("extract") or []), "values taken")
     derive = check_derive(derive_from_form(post.get("derive") or []), "derived columns")
     combine = str(post.get("combine") or "")
@@ -1862,7 +2020,7 @@ fi
       total = 1
     else:
       rows = [dict(r, local=str(self.local_run_dir(s, r))) for r in self.q(
-        f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (name, *FINAL))]
+        f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (s.key, *FINAL))]
       total, rows = len(rows), rows[:5000 if every else 200]
     pick = None if every else next((r for r in rows if run_id is not None and r["id"] == int(run_id)), None) or next(
       (r for r in rows if Path(r["local"]).is_dir()), None)
@@ -1945,23 +2103,25 @@ fi
     is saved; a running run's too). {run: {id, name, state}, runs: those that can be picked (the last 200), where,
     matches: {name: [{name, size}]}, errors: {name: why}, big: the size warned about}."""
     s = self.study(name)
+    views = {s.key: s, s.name + TRIAL: self.trial_view(s)}  # (a trial run's files: in trial/runs)
     states = ("completed", "failed", "timeout", "cancelled") + (("running",) if remote else ())
-    rows = [r for r in self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(states))}) "
-                              "ORDER BY COALESCE(finished, started, 0) DESC, id DESC LIMIT 200", (name, *states))]
-    rows = [r for r in rows if remote and r["run_dir"] or not remote and self.local_run_dir(s, r).is_dir()]
-    out = {"run": None, "runs": [{"id": r["id"], "name": run_name(r["target"], r["slug"], r["rep"]), "state": r["state"]} for r in rows],
+    rows = [r for r in self.q(f"SELECT * FROM runs WHERE study IN (?, ?) AND state IN ({','.join('?' * len(states))}) "
+                              "ORDER BY COALESCE(finished, started, 0) DESC, id DESC LIMIT 200", (name, name + TRIAL, *states))]
+    rows = [r for r in rows if remote and r["run_dir"] or not remote and self.local_run_dir(views[r["study"]], r).is_dir()]
+    nm = lambda r: run_name(r["target"], r["slug"], r["rep"]) + (" (trial)" if r["study"] != name else "")  # noqa: E731
+    out = {"run": None, "runs": [{"id": r["id"], "name": nm(r), "state": r["state"]} for r in rows],
            "where": "on the machine" if remote else "copied back", "matches": {}, "errors": {}, "big": BIG_FILE}
     if not rows:
       return out
     r = next((x for x in rows if run_id is not None and str(x["id"]) == str(run_id)), rows[0])
-    out["run"] = {"id": r["id"], "name": run_name(r["target"], r["slug"], r["rep"]), "state": r["state"], "last": r is rows[0]}
+    out["run"] = {"id": r["id"], "name": nm(r), "state": r["state"], "last": r is rows[0]}
     values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
     if remote:
       text = self.machine(r["target"]).sh(f"cd {shlex.quote(r['run_dir'])} 2>/dev/null && find . -type f -printf '%s\\t%P\\n' 2>/dev/null | head -20000; true",
                                           timeout=60).decode("utf-8", "replace")
       have = [(n, int(z)) for z, _, n in (ln.partition("\t") for ln in text.splitlines()) if z.isdigit() and n]
     else:
-      local = self.local_run_dir(s, r)
+      local = self.local_run_dir(views[r["study"]], r)
       have = [(f.relative_to(local).as_posix(), f.stat().st_size) for f in local.rglob("*") if f.is_file()]
     for o in outputs or []:
       n, path = str(o.get("name") or "").strip() or str(o.get("path") or "").strip(), str(o.get("path") or "").strip()
@@ -1989,8 +2149,8 @@ fi
       bad = [p for p in paths if not p or p.startswith(("/", "-")) or ".." in Path(p).parts or p in (".", "./")]
       if bad or not paths:
         raise ValueError(f"not a shared directory of the study: {', '.join(bad) or '(none)'}")
-      busy = [r for r in self.q(f"SELECT target FROM runs WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))})",
-                                (name, *UNDER_WAY)) if base_of(r["target"]) == mname]
+      busy = [r for r in self.q(f"SELECT target FROM runs WHERE study IN (?, ?) AND state IN ({','.join('?' * len(UNDER_WAY))})",
+                                (name, name + TRIAL, *UNDER_WAY)) if base_of(r["target"]) == mname]
       if busy:
         raise ValueError(f"{name} has {len(busy)} run(s) under way on {mname}: they may use it (cancel them, or wait)")
       m = self.machine(mname)
@@ -2015,16 +2175,63 @@ fi
       out.append(e)
     return {"machines": out}
 
+  def study_trials(self, name, delete=False) -> dict:
+    """The study's trial data: its trial runs, their files copied back and results (trial/ in the study's directory)
+    and their directories on each machine (<root>/studies/NAME/trial), with sizes: {runs, local: {dir, kb},
+    machines: [{machine, dir, kb, error}]}. delete: all of it removed first (not while trial runs are under way); a
+    machine not reached keeps its directory (said; Delete again later)."""
+    s = self.study(name)
+    q, key = shlex.quote, s.name + TRIAL
+    rows = self.q("SELECT target, state FROM runs WHERE study=?", (key,))
+    machines = list(dict.fromkeys([base_of(t) for ts in s.targets.values() for t in ts] + [base_of(r["target"]) for r in rows]))
+    local = s.dir / "trial"
+    errors = {}
+    if delete:
+      busy = [r for r in rows if r["state"] in UNDER_WAY]
+      if busy:
+        raise ValueError(f"{len(busy)} trial run(s) of {name} are under way: cancel them first (or wait)")
+      for mname in machines:
+        try:
+          m = self.machine(mname)
+          m.sh(f"rm -rf -- {q(self.root(m) + '/studies/' + s.name + '/trial')}", timeout=600)
+        except Exception as e:  # (not reached: its directory stays, said)
+          errors[mname] = f"not deleted: {e}"
+      with self.lock:
+        self.x("DELETE FROM arrays WHERE study=? OR id IN (SELECT array FROM runs WHERE study=?)", (key, key))
+        self.x("DELETE FROM runs WHERE study=?", (key,))
+        self.x("DELETE FROM settings WHERE key=?", (f"trial:{s.name}",))
+      shutil.rmtree(local, ignore_errors=True)
+      log.info(f"study {name}: trial data deleted" + (f" ({'; '.join(f'{k}: {v}' for k, v in errors.items())})" if errors else ""))
+      self.changed()
+      rows = []
+    kb = sum(f.stat().st_size for f in local.rglob("*") if f.is_file()) // 1024 if local.is_dir() else 0
+    out = []
+    for mname in machines:
+      e = {"machine": mname, "kb": None}
+      try:
+        m = self.machine(mname)
+        e["dir"] = d = f"{self.root(m)}/studies/{s.name}/trial"
+        text = m.sh(f"[ -d {q(d)} ] && du -sk {q(d)} 2>/dev/null; true", timeout=120).decode("utf-8", "replace").split()
+        e["kb"] = int(text[0]) if text and text[0].isdigit() else None
+      except Exception as x:
+        e["error"] = str(x)
+      if mname in errors:
+        e["error"] = errors[mname] + (f"; {e['error']}" if e.get("error") else "")
+      out.append(e)
+    return {"runs": len(rows), "under_way": sum(r["state"] in UNDER_WAY for r in rows), "deleted": bool(delete),
+            "local": {"dir": str(local), "kb": kb}, "machines": out}
+
   def captured_files(self, name) -> dict:
     """The files each output file's path captured in the study's finished runs (copied back): {files: {output: [{name,
     runs: in how many}]}, runs: how many runs were looked at}. For Post-process: a value is read from one of them."""
     s = self.study(name)
-    rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY id DESC LIMIT 1000",
-                  (name, *FINAL))
+    views = {s.key: s, s.name + TRIAL: self.trial_view(s)}
+    rows = self.q(f"SELECT * FROM runs WHERE study IN (?, ?) AND state IN ({','.join('?' * len(FINAL))}) ORDER BY id DESC LIMIT 1000",
+                  (name, name + TRIAL, *FINAL))
     seen = {o["name"]: {} for o in s.outputs}
     n = 0
     for r in rows:
-      local = self.local_run_dir(s, r)
+      local = self.local_run_dir(views[r["study"]], r)
       if not local.is_dir():
         continue
       n += 1
@@ -2075,11 +2282,11 @@ fi
     return [one(x) for x in rels] if isinstance(rels, list) else one(rels)
 
   # actions
-  def cancel_study(self, name, slugs=None, on=None) -> int:
+  def cancel_study(self, name, slugs=None, on=None, trial=False) -> int:
     """Cancel the study's runs that are under way (only those of the points slugs): waiting ones at once, submitted
     ones with scancel (Slurm) or by the shell launcher (not started: skipped; the running one: the whole array)."""
     rows = self.q("SELECT runs.*, arrays.launcher, arrays.jobdir FROM runs LEFT JOIN arrays ON arrays.id = runs.array "
-                  f"WHERE runs.study=? AND runs.state IN ({','.join('?' * len(UNDER_WAY))})", (name, *UNDER_WAY))
+                  f"WHERE runs.study=? AND runs.state IN ({','.join('?' * len(UNDER_WAY))})", (name + (TRIAL if trial else ""), *UNDER_WAY))
     rows = [r for r in rows if (not slugs or r["slug"] in slugs) and on_target(r["target"], on)]
     by_machine = defaultdict(list)
     n = 0
@@ -2121,7 +2328,7 @@ fi
     if out["file"]:
       return {**out, "lines": [f"source {q(r['run_dir'] + '/' + ENV_FILE)}"]}
     a = next(iter(self.q("SELECT jobdir, build FROM arrays WHERE id=?", (r["array"],))), None)
-    cut = a["jobdir"].rfind(f"/studies/{r['study']}/jobs/") if a and a["jobdir"] else -1
+    cut = a["jobdir"].rfind(f"/studies/{split_key(r['study'])[0]}/jobs/") if a and a["jobdir"] else -1
     if cut < 0 or r["task"] is None:
       return None
     jobdir, root = a["jobdir"], a["jobdir"][:cut]
@@ -2176,10 +2383,10 @@ fi
       out.update(file=file, text=ftext, cut=any(f["name"] == file and f["size"] > nbytes for f in files))
     return out
 
-  def study_runs(self, name) -> list[dict]:
+  def study_runs(self, name, trial=False) -> list[dict]:
     return [dict(self.run_brief(r), target=r["target"], slug=r["slug"], rep=r["rep"], variant=r["variant"],
                  values=json.loads(r["point"] or "{}"))
-            for r in self.q("SELECT * FROM runs WHERE study=? ORDER BY target, slug, rep", (name,))]
+            for r in self.q("SELECT * FROM runs WHERE study=? ORDER BY target, slug, rep", (name + (TRIAL if trial else ""),))]
 
   def instances(self, code, machine, variant) -> list[dict]:
     """The studies' builds of a variant on a target (for its cell): commit, last build, studies, last use."""
@@ -2194,7 +2401,7 @@ fi
       used = self.q("SELECT study, MAX(COALESCE(submitted, queued)) AS at FROM runs WHERE variant=? AND target=? GROUP BY study",
                     (r["variant"], machine))
       out.append({"variant": r["variant"], "recipe": recipe_id(r["variant"]), "commit": commit, "build": b["id"], "state": b["state"],
-                  "finished": b["finished"], "studies": [u["study"] for u in used],
+                  "finished": b["finished"], "studies": list(dict.fromkeys(split_key(u["study"])[0] for u in used)),
                   "last_used": max([u["at"] or 0 for u in used] + [b["queued"] or 0])})
     return out
 

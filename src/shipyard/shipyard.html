@@ -469,6 +469,22 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .mbar .seg a:last-child { border-right: 0; }
 .mbar .seg a:hover { text-decoration: none; color: var(--fg); }
 .mbar .seg a.on { background: var(--code); color: var(--fg); font-weight: 600; }
+/* a study's real runs or its trials (Try): the switch, how the trials went per machine, the dialogs */
+.rmode { margin: 10px 0 2px; gap: 10px; flex-wrap: wrap; align-items: center; }
+.rmode .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.rmode .seg a { padding: 3px 12px; font-size: 12.5px; color: var(--muted); border-right: 1px solid var(--line); cursor: pointer; }
+.rmode .seg a:last-child { border-right: 0; }
+.rmode .seg a:hover { text-decoration: none; color: var(--fg); }
+.rmode .seg a.on { background: var(--code); color: var(--fg); font-weight: 600; }
+.tstates { display: inline-flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 12.5px; }
+.banner.trial { background: var(--run-bg); color: var(--run); margin: 6px 0 0; padding: 6px 10px; }
+dialog.ask.wide { max-width: min(760px, calc(100vw - 32px)); width: 760px; }
+dialog.ask .picklist { max-height: 34vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 4px 0 10px; }
+dialog.ask .picklist label { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; cursor: pointer; }
+dialog.ask .picklist label.off { opacity: .5; cursor: default; }
+dialog.ask .tgrid { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; margin: 4px 0 10px; }
+dialog.ask .nums { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin: 4px 0 10px; }
+dialog.ask .nums input { width: 70px; }
 #matrix th.envh { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 600; font-size: 12.5px; }
 .sub { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
 .sub .row b { font-size: 13px; }
@@ -3706,6 +3722,13 @@ const runBuildSel = new Set();  // (the builds Build is limited to, ticked in th
 const bselKey = b => b.target + ' ' + b.variant;  // (not \0: an attribute cannot hold it)
 const needsBuild = b => !['up to date', 'running', 'starting', 'queued', 'error'].includes(b.state);
 let runOn = '';  // (the target the actions are limited to, e.g. a machine added later; '': all)
+// Trials (trial runs: Try) or the real runs: what the study's tabs show and act on, per study (as chosen last; not
+// chosen yet: trials while a study has trial runs and no real ones)
+let runTrialMap = {}; try { runTrialMap = JSON.parse(localStorage.getItem('shipyard.trialmode') || '{}') || {}; } catch (e) { runTrialMap = {}; }
+const inTrial = () => runTrialMap[runSel] === true;
+function setTrial(on) { runTrialMap[runSel] = !!on; try { localStorage.setItem('shipyard.trialmode', JSON.stringify(runTrialMap)); } catch (e) { /* (not kept) */ } }
+const trialQ = () => inTrial() ? '?trial=1' : '';
+const TRIAL_OK = {ok: 'done', outdated: 'stale', failed: 'failed', 'no values': 'failed', 'under way': 'running', none: 'new'};  // (badge colours)
 const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!runOn || r.target === runOn);  // (a run the actions are for)
 const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
 const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
@@ -3716,6 +3739,12 @@ function instancesHtml(list) {
     `<div>${badge(i.state)}<span class="mono">${i.recipe ? '+' + esc(i.recipe) : ''}${i.commit ? ' @ ' + esc(i.commit) : ''}</span>
       <span>build ${i.build}${i.finished ? ' · ' + ago(i.finished) : ''}</span>${i.studies.length ? `<span>studies: ${i.studies.map(n => `<a href="#/runs/${esc(n)}">${esc(n)}</a>`).join(', ')}</span>` : ''}
       <span>last used ${ago(i.last_used)}</span></div>`).join('')}</div></details>`;
+}
+function trialStatesHtml(d) {  // (each machine: how its trial runs went, as the study is now)
+  const ts = Object.entries(d.trials || {});
+  if (!ts.length) return '';
+  if (!d.trial_runs) return `<span class="meta">${d.trial ? 'No trial runs yet: <b>Try…</b> chooses the points, machines and repeats.' : 'no trial runs (Trials → Try…)'}</span>`;
+  return `<span class="tstates"><span class="meta">trials:</span>${ts.map(([t, x]) => `<span title="${esc(t)}: ${esc(x.text)}">${esc(t)} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span>`).join('')}</span>`;
 }
 function countChips(counts) {
   const order = ['running', 'pending', 'submitting', 'waiting', 'completed', ...RUN_FAILED, 'problem', 'new'];
@@ -3732,7 +3761,12 @@ async function loadRun(now) {
   try {
     const st = await api('/api/studies');
     runList = st.studies; runMeta = st;
-    if (runSel) runData = await api('/api/study/' + encodeURIComponent(runSel));
+    if (runSel) {
+      runData = await api('/api/study/' + encodeURIComponent(runSel) + trialQ());
+      if (runTrialMap[runSel] === undefined && !runData.error && runData.trial_runs && !runData.runs.some(r => r.run)) {
+        setTrial(true); runData = await api('/api/study/' + encodeURIComponent(runSel) + trialQ());
+      }
+    }
     if (runSel && (runTab === 'settings' || (runData && runData.error)) && runFormFor !== runSel) await loadStudyForm();
     $('#run-banner').innerHTML = '';
   } catch (e) {
@@ -3756,6 +3790,118 @@ async function loadStudyForm() {
   runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
   try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
+}
+// --- trial runs (Try) and the real runs: the dialogs ---------------------------------------------------------------
+// Try: the points, the machines and the repeats, asked each time (nothing chosen beforehand): null, or {points, on,
+// repeats, warmup}
+function askTry(d) {
+  return new Promise(res => {
+    const dl = document.createElement('dialog');
+    dl.className = 'ask wide';
+    const pts = d.points || [], ts = d.all_targets || [], axes = Object.keys(d.axes || {});
+    const resText = r => !r ? '' : [r.nodes ? `${r.nodes} node${r.nodes > 1 ? 's' : ''}` : '', r.ntasks ? `${r.ntasks} task${r.ntasks > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
+    const valsText = p => (axes.length ? axes : Object.keys(p.values)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(p.values[n])}`).join('  ');
+    dl.innerHTML = `<form method="dialog"><h4>Try ${esc(d.title || d.name)}</h4>
+      <p class="meta">Trial runs, to check that the study runs and its values come back: in directories of their own (<code>trial/</code>, here and on the machines), never in the study's results. They stay until <b>Delete trial data…</b>.</p>
+      <div class="row"><b>Points</b><span class="meta">(<a href="#" data-tall="1">all</a> · <a href="#" data-tall="">none</a>)</span></div>
+      <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(p.problem || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span class="mono">${esc(valsText(p))}</span><span class="meta">${esc(p.problem || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}</div>
+      <b>Machines</b>
+      <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}"><span>${esc(t)}</span><span class="meta">${esc(((d.trials || {})[t] || {}).text || '')}</span></label>`).join('')}</div>
+      <div class="nums"><label>repeats <input type="number" min="1" step="1" data-trep placeholder="1, 2 …"></label><label>of them warm-up <input type="number" min="0" step="1" data-twarm placeholder="none"></label><span class="meta" data-tsum></span></div>
+      <div class="row" style="justify-content:flex-end"><button value="no">Cancel</button><button value="ok" class="primary" data-tgo disabled>Try</button></div></form>`;
+    const pick = () => {
+      const P = [...dl.querySelectorAll('[data-tpt]:checked')].map(x => x.dataset.tpt), T = [...dl.querySelectorAll('[data-ton]:checked')].map(x => x.dataset.ton);
+      const rv = dl.querySelector('[data-trep]').value.trim(), wv = dl.querySelector('[data-twarm]').value.trim();
+      const r = /^\d+$/.test(rv) ? +rv : 0, w = wv === '' ? 0 : /^\d+$/.test(wv) ? +wv : -1;
+      return {points: P, on: T, repeats: r, warmup: w};
+    };
+    const upd = () => {
+      const x = pick(), n = x.points.length * x.on.length * x.repeats;
+      const nh = x.points.reduce((a, p) => a + x.on.reduce((b, t) => b + ((d.per_run || {})[t + ' ' + p] || 0), 0), 0) * x.repeats;
+      const why = !x.points.length ? 'choose the points' : !x.on.length ? 'choose the machines' : x.repeats < 1 ? 'how many repeats?' : x.warmup < 0 || x.warmup >= x.repeats ? 'the warm-up: fewer than the repeats' : '';
+      dl.querySelector('[data-tsum]').textContent = why || `${n} trial run${n > 1 ? 's' : ''}${nh ? `, about ${fmtH(nh)} node-hours (time limits)` : ''}`;
+      dl.querySelector('[data-tgo]').disabled = !!why;
+    };
+    dl.addEventListener('input', upd);
+    dl.addEventListener('change', upd);
+    dl.addEventListener('click', ev => { const a = ev.target.closest('[data-tall]'); if (!a) return; ev.preventDefault(); dl.querySelectorAll('[data-tpt]:not(:disabled)').forEach(x => { x.checked = !!a.dataset.tall; }); upd(); });
+    dl.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.preventDefault(); });  // (not a submit: the Cancel button)
+    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? pick() : null); dl.remove(); });
+    document.body.append(dl);
+    dl.showModal();
+    upd();
+  });
+}
+const kbText = k => k == null ? '' : fmtBytes(k * 1024);
+// Delete trial data…: what goes (looked up first), then asked: true to delete
+function askDeleteTrials(d) {
+  return new Promise(res => {
+    const dl = document.createElement('dialog');
+    dl.className = 'ask';
+    dl.innerHTML = `<form method="dialog"><h4>Delete the trial data of ${esc(d.title || d.name)}?</h4><div data-tlist><p class="meta pulse">looking on the machines…</p></div>
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-tdel disabled>Delete</button></div></form>`;
+    dl.addEventListener('close', () => { res(dl.returnValue === 'ok'); dl.remove(); });
+    document.body.append(dl);
+    dl.showModal();
+    api(`/api/study/${encodeURIComponent(d.name)}/trials`, {}).then(o => {
+      const box = dl.querySelector('[data-tlist]');
+      if (!box) return;
+      box.innerHTML = `<p>Deletes, and it cannot be undone:</p><ul>
+        <li>its ${o.runs} trial run${o.runs !== 1 ? 's' : ''} (their state, values and logs here)</li>
+        <li>their files copied back and their results: <code>${esc(o.local.dir)}</code> ${o.local.kb ? `(${kbText(o.local.kb)})` : '(nothing)'}</li>
+        ${o.machines.map(m => `<li>on ${esc(m.machine)}: ${m.error ? `<span class="bad">${esc(m.error)}</span>` : m.kb == null ? '<span class="meta">nothing there</span>' : `<code>${esc(m.dir)}</code> (${kbText(m.kb)})`}</li>`).join('')}</ul>
+        <p class="meta">The real runs, their results and the shared directories (<code>{shared_dir}</code>: Settings → Repeats → On the machines…) stay.</p>
+        ${o.under_way ? `<div class="banner err">${o.under_way} trial run${o.under_way > 1 ? 's are' : ' is'} under way: cancel ${o.under_way > 1 ? 'them' : 'it'} first.</div>` : ''}`;
+      dl.querySelector('[data-tdel]').disabled = !!o.under_way;
+    }).catch(e => { const box = dl.querySelector('[data-tlist]'); if (box) box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
+  });
+}
+// Before real runs are submitted (Run, Rerun failed, Run again): what goes in, how the trials went on those machines,
+// and the shared data ({shared_dir}) still on them, which can be deleted here first. true: submit
+function askStart(d, act, runs, toBuild) {
+  return new Promise(res => {
+    const dl = document.createElement('dialog');
+    dl.className = 'ask wide';
+    const label = {missing: 'Run', failed: 'Rerun failed', again: 'Run again'}[act];
+    const targets = [...new Set(runs.map(r => r.target))], machines = [...new Set(targets.map(t => t.split('%')[0]))];
+    const hours = {};
+    for (const r of runs) if (r.node_hours) hours[r.target.split('%')[0]] = (hours[r.target.split('%')[0]] || 0) + r.node_hours;
+    const trials = targets.map(t => [t, (d.trials || {})[t] || {state: 'none', text: 'not tried'}]);
+    const notOk = trials.filter(([, x]) => x.state !== 'ok');
+    dl.innerHTML = `<form method="dialog"><h4>${label}: ${runs.length} run${runs.length !== 1 ? 's' : ''} of ${esc(d.title || d.name)}</h4>
+      <p>${machines.map(m => `${esc(m)}${hours[m] ? ` (about ${fmtH(hours[m])} node-hours, time limits)` : ''}`).join(', ')}${toBuild ? `; ${toBuild} build${toBuild > 1 ? 's' : ''} first (not up to date)` : ''}.
+        ${act === 'again' ? 'Each new run replaces the data of the old one: its files copied back and its values in the results are gone until it is done.' : ''}</p>
+      <b>Trials</b> <span class="meta">(as the study is now)</span>
+      <div class="tgrid">${trials.map(([t, x]) => `<span>${esc(t)} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span><span class="meta">${esc(x.text)}</span>`).join('')}</div>
+      ${notOk.length ? `<div class="banner warn" style="margin:0 0 10px">${notOk.length === trials.length ? 'No machine has' : `${notOk.map(([t]) => esc(t)).join(', ')} ${notOk.length > 1 ? 'have' : 'has'} no`} trial run that completed with the study as it is now${d.trial_runs ? '' : ' (Trials → Try…)'}.</div>` : ''}
+      <b>Shared data</b> <span class="meta">(<code>{shared_dir}</code>: what runs leave there for later runs, e.g. a tune cache; trial runs use it too)</span>
+      <div data-shbox><p class="meta pulse">looking on ${machines.map(esc).join(', ')}…</p></div>
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary">${label}</button></div></form>`;
+    const show = o => {
+      const box = dl.querySelector('[data-shbox]');
+      if (!box) return;
+      if (o.error) { box.innerHTML = `<div class="banner err">${esc(o.error)}</div>`; return; }
+      const ms = (o.machines || []).filter(m => machines.includes(m.machine)), any = ms.some(m => m.dirs && m.dirs.length);
+      box.innerHTML = (any ? '<div class="banner warn" style="margin:4px 0">Shared data is still there: the runs find it (tick and delete what should go first, or run with it).</div>' : '<p class="meta">none on these machines</p>')
+        + ms.filter(m => m.error || (m.dirs || []).length).map(m => `<div style="margin-top:6px"><b>${esc(m.machine)}</b> <span class="meta mono">${esc(m.dir || '')}</span>
+          ${m.error ? `<div class="bad">${esc(m.error)}</div>` : `<div class="mono" style="font-size:12.5px">${m.dirs.map(x => `<label style="display:block;padding-left:${(x.depth - 1) * 18}px"><input type="checkbox" data-stsel="${esc(m.machine)}" value="${esc(x.path)}"> ${esc(x.path.split('/').pop())} <span class="meta">${kbText(x.kb)}</span></label>`).join('')}</div>
+          <button type="button" class="small" data-stdel="${esc(m.machine)}">Delete ticked</button>`}</div>`).join('');
+    };
+    const look = del => api(`/api/study/${encodeURIComponent(d.name)}/shared`, del ? {delete: del} : {}).then(show).catch(e => show({error: e.message}));
+    dl.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-stdel]');
+      if (!b) return;
+      const m = b.dataset.stdel, paths = [...dl.querySelectorAll(`[data-stsel="${CSS.escape(m)}"]:checked`)].map(x => x.value);
+      if (!paths.length) return toast('Tick the directories to delete first');
+      if (!confirm(`Delete on ${m}: ${paths.join(', ')} (with all in ${paths.length > 1 ? 'them' : 'it'})?`)) return;
+      dl.querySelector('[data-shbox]').innerHTML = '<p class="meta pulse">deleting…</p>';
+      look({machine: m, paths});
+    });
+    dl.addEventListener('close', () => { res(dl.returnValue === 'ok'); dl.remove(); });
+    document.body.append(dl);
+    dl.showModal();
+    look();
+  });
 }
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
 const logFileQ = f => f && f !== 'stdout' && f !== 'stderr' ? `?file=${encodeURIComponent(f)}` : '';
@@ -3803,7 +3949,7 @@ function renderRunInner(v) {
   const d = runData;
   if (!d) { v.innerHTML = '<div class="detail"><p class="meta pulse">loading…</p></div>'; return; }
   if (d.error) { v.innerHTML = `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${esc(d.error)}</div>${studyEditorHtml(false)}</div>`; return; }
-  const targetsOf = [...new Set(d.runs.map(r => r.target))];
+  const trial = !!d.trial, targetsOf = trial ? d.all_targets || [] : [...new Set(d.runs.map(r => r.target))];
   if (runOn && !targetsOf.includes(runOn)) runOn = '';
   const sel = runPoints.size || runOn ? ` (${[runPoints.size ? `${runPoints.size} point${runPoints.size > 1 ? 's' : ''}` : '', runOn ? 'on ' + runOn : ''].filter(Boolean).join(', ')})` : '';
   const underWay = d.runs.some(r => r.run && UNDER_WAY.includes(r.run.state) && runIn(r));
@@ -3833,18 +3979,25 @@ function renderRunInner(v) {
       <span style="margin-left:auto" class="row">
         ${targetsOf.length > 1 ? `<label class="meta" title="What Build, Run, Rerun failed, Run again and Cancel act on: every machine, or one (e.g. one added later, without running the others again)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, t])].map(([v, l]) => `<option value="${esc(v)}" ${v === runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
         ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? (chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`) : building ? 'Builds are under way (tab Builds)' : chosenB.length ? 'The chosen builds are built (or under way)' : 'Everything the runs need is built', !toBuild)}
-        ${btn('missing', 'Run' + (nNew ? ` ${nNew}` : ''), 'Submit the runs never submitted' + sel + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !nNew, true)}
+        ${trial ? `${btn('try', 'Try…', 'Trial runs: choose the points, the machines and the repeats (asked each time). They run in their own directories and are never in the results of the study', false, true)}
+        ${btn('failed', 'Try failed again' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the trial runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
+        ${btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished trial runs' + (sel || ' (all: tick points to choose)') + ': each new one replaces the old one', !nDone)}`
+        : `${btn('missing', 'Run' + (nNew ? ` ${nNew}` : ''), 'Submit the runs never submitted' + sel + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !nNew, true)}
         ${btn('failed', 'Rerun failed' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
-        ${btn('again', 'Run again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished runs' + (sel || ' (all: tick points to choose)') + ', completed ones too: each new run replaces its data (the files copied back, its values in the results). One run: its details (click it)', !nDone)}
+        ${btn('again', 'Run again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished runs' + (sel || ' (all: tick points to choose)') + ', completed ones too: each new run replaces its data (the files copied back, its values in the results). One run: its details (click it)', !nDone)}`}
         ${d.commit === 'pin' ? `<label class="meta" title="Pin the commit of the clone as it is now (new builds of the study)"><input type="checkbox" id="run-repin" ${runRepin ? 'checked' : ''}> re-pin</label>` : ''}
-        ${btn('cancel', 'Cancel', 'Cancel the runs under way' + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
+        ${btn('cancel', 'Cancel', `Cancel the ${trial ? 'trial ' : ''}runs under way` + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
+        ${trial ? btn('deltrials', 'Delete trial data…', 'Delete the trial runs, their files copied back, their results and their directories on the machines (asks first, with what goes)', !d.trial_runs) : ''}
         ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
     ${d.description ? `<div class="sdesc">${mdBlock(d.description)}</div>` : ''}
-    <div class="meta">${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))} · ${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
+    <div class="meta">${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))} · ${trial ? `${d.runs.length} trial run${d.runs.length !== 1 ? 's' : ''} (the last Try: ${d.trial_repeats} repeat${d.trial_repeats > 1 ? 's' : ''}${d.trial_warmup ? `, ${d.trial_warmup} warm-up` : ''})` : `${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}`}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
     <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(esc).join('\n')}</div>` : ''}
     ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${d.warnings.map(esc).join('\n')}</div>` : ''}
+    <div class="row rmode"><span class="seg"><a class="${trial ? '' : 'on'}" data-rmode="real" title="The study's runs: its results (results/)">Real runs</a><a class="${trial ? 'on' : ''}" data-rmode="trial" title="Trial runs (Try): to check that the study runs and its values come back; in trial/, never in the study's results">Trials${d.trial_runs ? ` (${d.trial_runs})` : ''}</a></span>
+      ${trialStatesHtml(d)}</div>
+    ${trial ? `<div class="banner trial">Trials: the tabs show and act on the trial runs, their Post-process, Plot and Results as for real runs (results in <code>trial/results/</code>, never in the study's). Delete trial data… removes them; they stay until you do.</div>` : ''}
     <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
       ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}
       ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a data-run="clearbuilds">all</a></span>` : ''}</div>
@@ -4126,7 +4279,7 @@ async function loadPostPreview() {
   const heads = [...new Set(runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
   const post = {extract: runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: runPost.form.derive.filter(x => x.name && x.expr), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads}); }
+  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads, trial: inTrial()}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== runPost.seq) return;  // (a newer one is under way)
   runPost.busy = false; runPost.pending = false;
@@ -4614,7 +4767,7 @@ async function loadPlotData() {
   const seq = runPlot.seq = (runPlot.seq || 0) + 1;
   runPlot.busy = true; if (!runPlot.out) rerenderPlot();
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true}); }
+  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, trial: inTrial()}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== runPlot.seq || runTab !== 'plot') return;
   runPlot.busy = false; runPlot.out = out; rerenderPlot();
@@ -6296,6 +6449,7 @@ $('#run-list').addEventListener('click', ev => {
 
 // the runs: a row per point and repeat, a column per target
 function runsTable(d) {
+  if (d.trial && !d.runs.length) return `<p class="meta" style="padding:8px">No trial runs yet: <b>Try…</b> runs the points you choose on the machines you choose (e.g. the smallest point on the cheapest machine), to check that the study runs and its values come back.</p>`;
   const targets = [...new Set(d.runs.map(r => r.target))], axes = Object.keys(d.axes);
   const rows = new Map();
   for (const r of d.runs) {
@@ -6318,13 +6472,14 @@ function runCell(r) {
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours ? ` · ${fmtH(x.node_hours)} nh` : '')
     : x.state === 'waiting' ? (x.build ? `build ${x.build}` : 'its build') : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
   const metrics = Object.entries(x.metrics || {}).map(([k, v]) => `${k}=${typeof v === 'number' ? +v.toPrecision(5) : v}`).join(' ');
-  return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}
+  const old = (x.outdated || []).length ? ` <span class="badge s-stale" title="Not as it would be submitted now: ${esc(x.outdated.join('; '))}">outdated</span>` : '';
+  return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${old}
     <span class="${RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}">${esc(info)}</span>${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
 // the results: the completed runs with their metrics (what the results table holds)
 function resultsTable(d) {
   const all = d.runs.filter(r => r.run && r.run.state === 'completed'), done = all.filter(r => r.in !== false), out = all.length - done.length;
-  const dl = (d.downloads || []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}" download><button class="small" tabindex="-1">Download ${n}</button></a>`).join(' ');
+  const dl = (d.downloads || []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}${d.trial ? '?trial=1' : ''}" download><button class="small" tabindex="-1">Download ${n}</button></a>`).join(' ');
   const head = `<div class="row" style="margin:8px 0">${dl || '<span class="meta">no results.csv yet</span>'}${out ? `<span class="meta">${out} completed run${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
   if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? 'Every completed run is left out (Post-process → Runs).' : 'No completed runs yet.'}</p>`;
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
@@ -6332,7 +6487,7 @@ function resultsTable(d) {
   return head + `<table class="runs"><tr><th>target</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
     ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td>${r.rep}</td>
       <td class="num">${fmtSecs(r.run.elapsed)}</td><td class="num">${fmtH(r.run.node_hours)}</td>${metrics.map(m => `<td class="num mono">${esc(r.run.metrics[m] ?? '')}</td>`).join('')}</tr>`).join('')}</table>
-    <p class="meta" style="padding:6px 8px">The results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
+    <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }
 function runLogHtml(d) {
   const r = d.runs.find(x => x.run && x.run.id === runPick);
@@ -6340,7 +6495,7 @@ function runLogHtml(d) {
   const x = r.run, L = runLog || {};
   return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${d.repeats > 1 ? ' · rep ' + r.rep : ''}</b>${badge(x.state)}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
-      <span style="margin-left:auto" class="row">${x.state === 'completed' || RUN_FAILED.includes(x.state) ? `<button class="small" data-run="again1" title="Submit this run again: the new run replaces its data (the files copied back, its values in the results)">Run again</button>` : ''}<button class="small" data-run="closelog">✕</button></span></div>
+      <span style="margin-left:auto" class="row">${x.state === 'completed' || RUN_FAILED.includes(x.state) ? `<button class="small" data-run="again1" title="Submit this ${d.trial ? 'trial ' : ''}run again: the new run replaces its data (the files copied back, its values in the results)">${d.trial ? 'Try again' : 'Run again'}</button>` : ''}<button class="small" data-run="closelog">✕</button></span></div>
     <div class="meta mono">${esc(x.run_dir || '')} · ${esc(r.instance || '')}</div>
     ${runSourceHtml(r, L.source)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${esc(x.error).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
@@ -6568,6 +6723,20 @@ $('#run-view').addEventListener('click', async ev => {
     catch (e) { toast(e.message, 8000); }
     return;
   }
+  const rmode = t.closest('[data-rmode]');
+  if (rmode) {  // (trials or the real runs: the tabs show and act on them)
+    const on = rmode.dataset.rmode === 'trial';
+    if (on === !!(runData && runData.trial)) return;
+    setTrial(on);
+    runPick = null; runLog = null; runLogTab = null; runData = null;
+    if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; runPost.rel = null; }
+    if (runPlot) { runPlot.out = null; runPlot.cache = []; runPlot.pick = null; }
+    renderRun();
+    await loadRun(true);
+    if (runTab === 'process' && runPost && runPost.form) schedulePostPreview(0);
+    if (runTab === 'plot') loadPlotData();
+    return;
+  }
   const rc = t.closest('[data-rid]');
   if (rc) { runPick = +rc.dataset.rid; runLog = null; runLogTab = null; renderRun(); await loadRunLog(); return renderRun(); }
   const lt = t.closest('[data-logtab]');
@@ -6578,10 +6747,42 @@ $('#run-view').addEventListener('click', async ev => {
   if (act === 'closelog') { runPick = null; runLog = null; runLogTab = null; return renderRun(); }
   if (act === 'clearpts') { runPoints.clear(); return renderRun(); }
   if (act === 'clearbuilds') { runBuildSel.clear(); return renderRun(); }
-  if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
+  const trial = !!(runData && runData.trial), tw = trial ? 'trial ' : '';
+  if (act === 'cancel' && !confirm(`Cancel the ${tw}runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
   const one = act === 'again1' && runData && (runData.runs.find(x => x.run && x.run.id === runPick) || null);
-  if (act === 'again' && !confirm(`Run again the ${b.textContent.replace(/\D/g, '')} finished runs${points.length ? ' of the chosen points' : ` of ${studyTitle()} (every point)`}${onText}? Each new run replaces the data of the old one: the files copied back and its values in the results (results.csv, summary.csv) are gone until it is done.`)) return;
-  if (act === 'again1' && (!one || !confirm(`Run ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`))) return;
+  if (act === 'again' && trial && !confirm(`Try again the ${b.textContent.replace(/\D/g, '')} finished trial runs${points.length ? ' of the chosen points' : ''}${onText}? Each new one replaces the old one.`)) return;
+  if (!trial && ['missing', 'failed', 'again'].includes(act)) {  // (the real runs: what goes in, the trials, the shared data)
+    const d = runData, want = {missing: x => !x, failed: x => x && RUN_FAILED.includes(x.state), again: x => x && (x.state === 'completed' || RUN_FAILED.includes(x.state))}[act];
+    const runs = d.runs.filter(r => runIn(r) && !r.problem && want(r.run));
+    const needed = new Set(runs.filter(r => r.instance).map(r => r.target + '\u0000' + r.instance));
+    if (!(await askStart(d, act, runs, d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length))) return;
+  }
+  if (act === 'again1' && (!one || !confirm(`${trial ? 'Try' : 'Run'} ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`))) return;
+  if (act === 'try') {
+    const x = await askTry(runData);
+    if (!x) return;
+    runBusy.add(act); renderRun();
+    try {
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: x.repeats, warmup: x.warmup}, points: x.points, on: x.on, repin: runRepin});
+      toast(`${r.runs} trial run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+      runRepin = false;
+    } catch (e) { toast(e.message, 6000); }
+    finally { runBusy.delete(act); await loadRun(true); }
+    return;
+  }
+  if (act === 'deltrials') {
+    if (!(await askDeleteTrials(runData))) return;
+    runBusy.add(act); renderRun();
+    try {
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/trials`, {delete: true}), bad = r.machines.filter(m => m.error);
+      toast(bad.length ? `Trial data deleted, but not on ${bad.map(m => `${m.machine} (${m.error})`).join(', ')}: Delete trial data again later` : 'Trial data deleted', bad.length ? 10000 : 3000);
+      runPick = null; runLog = null;
+      if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
+      if (runPlot) { runPlot.out = null; runPlot.cache = []; }
+    } catch (e) { toast(e.message, 8000); }
+    finally { runBusy.delete(act); await loadRun(true); }
+    return;
+  }
   runBusy.add(act); renderRun();
   try {
     if (act === 'build') {
@@ -6590,11 +6791,11 @@ $('#run-view').addEventListener('click', async ev => {
       toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
       runRepin = false; runTab = 'builds';
     } else if (act === 'missing' || act === 'failed' || act === 'again' || act === 'again1') {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, act === 'again1' ? {mode: 'again', runs: [{target: one.target, slug: one.slug, rep: one.rep}]} : {mode: act, repin: runRepin, points, on});
-      toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {...(act === 'again1' ? {mode: 'again', runs: [{target: one.target, slug: one.slug, rep: one.rep}]} : {mode: act, repin: runRepin, points, on}), ...(trial ? {trial: true} : {})});
+      toast(`${r.runs} ${tw}run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
       runRepin = false;
     } else if (act === 'cancel') {
-      toast(`${(await api(`/api/study/${encodeURIComponent(runSel)}/cancel`, {points, on})).cancelled} run(s) cancelled`);
+      toast(`${(await api(`/api/study/${encodeURIComponent(runSel)}/cancel`, {points, on, trial})).cancelled} ${tw}run(s) cancelled`);
     } else if (act === 'poll') await api(`/api/study/${encodeURIComponent(runSel)}/poll`, {});
   } catch (e) { toast(e.message, 6000); }
   finally { runBusy.delete(act); await loadRun(true); }

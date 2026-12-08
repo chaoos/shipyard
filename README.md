@@ -26,6 +26,7 @@ shipyard show openqcd@mi300        # the env.sh and build.sh it would run (--res
 shipyard explain kronos@daint       # how each command came about: layers, flags, values and why
 shipyard remote -v                 # new commits on the remotes? not pushed, uncommitted (--fetch)
 shipyard study plan strong-daint   # a study: its runs, the builds they need, node-hours, problems
+shipyard study try strong-daint --point nodes=1 --on daint --repeats 1  # trial runs first (study trials --delete)
 shipyard study submit strong-daint # builds what is missing, then submits the job arrays (--failed, --point)
 shipyard study status strong-daint # where each run is (pending, running, failed …); results: the table
 shipyard serve                     # the same as a page: http://localhost:8766/?token=…
@@ -588,6 +589,25 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   (for runs from before: its task file, the snapshot's `env.sh`, `shipyard_run_env`). `--missing` only what was never submitted,
   `--failed` reruns what failed, timed out, was cancelled or lost; `--repin` takes the clone's commit
   as it is now.
+- **Trials first:** to check that a study runs and its values come back before it runs as a whole
+  (e.g. overnight): *Trials* (next to *Real runs*, above the tabs) → **Try…** asks each time, nothing chosen
+  beforehand, for the points, the machines and the repeats (and warm-up repeats) of trial runs, with how many runs
+  and node-hours that is (`shipyard study try NAME --point P --on M --repeats N`). They are runs as any other
+  (built, submitted, followed, copied back, their values taken), but of their own: in `trial/runs/` here and
+  `<root>/studies/NAME/trial/` on the machines, their results in `trial/results/`, never in the study's.
+  With *Trials* chosen, every tab shows and acts on them: Runs (*Try failed again*, *Try again*, *Cancel*),
+  Post-process (tried live, *Save*), Plot and Results (*Download*) as for the real runs; *Real runs* goes back.
+  A study that has only trial runs opens on them. They stay until **Delete trial data…** (asks first, with what
+  goes: the trial runs, their files and results here, their directories on each machine with sizes; not while
+  some are under way; `shipyard study trials NAME [--delete]`). The shared directories (`{shared_dir}`) are the
+  same for trial and real runs: a tune cache a trial run made is there for the real ones.
+  Each run records what it was submitted with (its job script and files, run environment, sbatch options, its
+  build); one that would be submitted differently now is marked **outdated**, with why (*the job script or its
+  files changed*, *built anew since*, …). Next to the switch, each machine shows how its trials went, as the study
+  is now: *✓ ok* (completed, values found), *no values*, *outdated*, *failed*, *under way* or *none*. *Run*,
+  *Rerun failed* and *Run again* ask first, with the runs and node-hours per machine, the builds still to make,
+  how the trials went on those machines, and the shared data still on them (sizes; tick and delete it there,
+  or run with it). A study's job script or patch changed by hand (not through the page) is read anew.
 - **Following:** `squeue`/`sacct` per machine, every 20 s while something runs and 90 s while
   pending (pending reason and expected start shown); node-hours from the elapsed time and nodes.
   `serve` does it, else `shipyard study submit -d` keeps a process at it until all runs are final.

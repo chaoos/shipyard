@@ -5,6 +5,7 @@ database or the machines: runs.py does, with what this module works out."""
 
 from __future__ import annotations
 import ast
+import copy
 import csv
 import fnmatch
 import glob
@@ -68,6 +69,12 @@ PROFILERS = {
 PROFILE_KEYS = {"tool", "options", "setup", "runs", "collect"}
 ENV_NAME = re.compile(r"[A-Za-z_]\w*")
 NAME_RE = re.compile(r"[\w][\w.-]*")
+TRIAL = "#trial"  # a study's trial runs: in the state under NAME#trial (not a study name: # is not in one)
+
+
+def split_key(key: str) -> tuple[str, bool]:
+  """(study name, trial) of a study's key in the state (its runs): NAME or NAME#trial."""
+  return (key[:-len(TRIAL)], True) if key.endswith(TRIAL) else (key, False)
 # {name}, {code.name}, {name[0]} (a part of 4x4x2), and {{name}}: {name} as it is; never ${VAR} (the shell's)
 STUDY_PH = re.compile(r"(?<!\$)\{\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?)\}\}"
                       r"|(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[(\d+)\])?\}")
@@ -291,6 +298,10 @@ class Study:
     self.name = str(d.get("name") or self.dir.name)
     if not NAME_RE.fullmatch(self.name):
       raise ValueError(f"{self.path}: name {self.name!r}: letters, digits, _, - and . (not first)")
+    # its runs: in the state's runs under key, in runs_dir (copied back) and <root>/studies/NAME/<remote>runs on the
+    # machines; a trial run (as_trial): of its own, never in the real runs' results
+    self.key, self.trial, self.runs_dir, self.remote = self.name, False, self.dir / "runs", ""
+    self.read = []  # (the files of the study read besides study.toml: the job script, patches; changed: read anew)
     if not isinstance(d.get("title", ""), str):
       raise ValueError(f"{self.path}: title = a text (the name shown)")
     self.title = d.get("title", "").strip() or self.name  # (the name shown: any text, changed freely; name is its id)
@@ -363,7 +374,7 @@ class Study:
     if not isinstance(self.collect, list) or not all(isinstance(x, str) for x in self.collect):
       raise ValueError(f"{self.name}: collect = [patterns of files in a run's directory to copy back]")
     res = str(d.get("results") or "results").strip().rstrip("/").removesuffix(".csv") or "results"  # (x.csv: a study
-    if res.startswith(("/", "~")) or ".." in Path(res).parts or res in ("runs", "jobs"):  # of before: its folder x)
+    if res.startswith(("/", "~")) or ".." in Path(res).parts or res in ("runs", "jobs", "trial"):  # of before: its folder x)
       raise ValueError(f"{self.name}: results = a folder in the study's directory (default results), not {res!r}")
     self.results_dir = self.dir / res  # the results: results.csv (the table) and files/ (the files kept whole)
     self.results = self.results_dir / "results.csv"
@@ -418,6 +429,7 @@ class Study:
     if d.get("script"):
       try:
         self.script_text = (self.dir / str(d["script"])).read_text()
+        self.read.append(self.dir / str(d["script"]))
       except OSError as e:
         raise ValueError(f"{self.name}: the job script: {e}") from None
     elif d.get("command"):
@@ -496,6 +508,19 @@ class Study:
     self.hooks = self.load_hooks(d.get("hooks"))
     self.recipes = {}  # (the recipes of the instances worked out: runs.py keeps them)
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: runs.py looks)
+
+  def as_trial(self, repeats=None, warmup=None) -> Study:
+    """The study's trial runs (Try): the same study, its runs under key NAME#trial, in trial/runs (copied back) and
+    <root>/studies/NAME/trial/runs on the machines, its results in trial/results; with the repeats and warm-up
+    asked for at the last Try (default: one, none)."""
+    t = copy.copy(self)
+    t.key, t.trial, t.remote = self.name + TRIAL, True, "trial/"
+    t.runs_dir, t.results_dir = self.dir / "trial" / "runs", self.dir / "trial" / "results"
+    t.results = t.results_dir / "results.csv"
+    t.repeats, t.warmup = max(1, int(repeats or 1)), max(0, int(warmup or 0))
+    if t.warmup >= t.repeats:
+      t.warmup = 0
+    return t
 
   def value_names(self) -> list[str]:
     """Every value a point has by name: the scaling's (with what it works out) and the study's own."""
@@ -623,6 +648,7 @@ class Study:
         raise ValueError(f"{self.name}: patch of {f} twice")
       try:
         text = (self.dir / x["diff"]).read_text()
+        self.read.append(self.dir / x["diff"])
       except OSError as e:
         raise ValueError(f"{self.name}: patch of {f}: {x['diff']}: {e.strerror}") from None
       out.append({"file": f, "diff": text if text.endswith("\n") else text + "\n", "path": str(x["diff"])})
