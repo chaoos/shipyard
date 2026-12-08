@@ -315,7 +315,8 @@ Every text box, the script editors too (job script, input files, scripts, TOML),
 smaller by its corner, as a textarea; it keeps that height while the page is open, and a double click on the
 corner makes it as tall as its text again.
 Every table with column headers sorts: click a header to sort by it, again for the other way, a third
-time for the order it came in (an arrow shows which). Numbers, sizes and times sort by value, text by
+time for the order it came in (an arrow shows which). The target column of a study's Results and of
+Post-process → Runs is a select: the runs of one target only (with how many each has). Numbers, sizes and times sort by value, text by
 its numbers too (`r2` before `r10`), empty cells last; in the matrix, builds by state (failed first). It
 is kept while the page refreshes, and in the browser.
 

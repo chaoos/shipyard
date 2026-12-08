@@ -1993,14 +1993,16 @@ fi
       summary.unlink()
     return write_if_changed(s.results, results_csv(s, out))
 
-  def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None, heads=None, trial=False) -> dict:
+  def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None, heads=None, trial=False,
+                      target=None) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
     back files (the first 200), or on a sample (text: as the file): {runs: [{id, target, slug, rep, state, values,
     metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes,
     columns: {each file of heads (those CSV values read): {rel, run, cols: [[name, first value]]}}}. every:
     all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
-    too long). trial: on the trial runs."""
+    too long). trial: on the trial runs. target: those of one target only (targets: the finished runs of each)."""
     s = self.study(name, trial)
+    targets = {}
     extract = check_extract(extract_from_form(post.get("extract") or []), "values taken")
     derive = check_derive(derive_from_form(post.get("derive") or []), "derived columns")
     combine = str(post.get("combine") or "")
@@ -2021,6 +2023,10 @@ fi
     else:
       rows = [dict(r, local=str(self.local_run_dir(s, r))) for r in self.q(
         f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (s.key, *FINAL))]
+      for r in rows:
+        targets[r["target"]] = targets.get(r["target"], 0) + 1
+      if target in targets:
+        rows = [r for r in rows if r["target"] == target]
       total, rows = len(rows), rows[:5000 if every else 200]
     pick = None if every else next((r for r in rows if run_id is not None and r["id"] == int(run_id)), None) or next(
       (r for r in rows if Path(r["local"]).is_dir()), None)
@@ -2090,7 +2096,7 @@ fi
       if combine and out and not every:
         summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}) for x in out if x["in"]], combine))))
       return {"runs": out, "total": total, "file": shown, "summary": summary, "axes": s.axis_names(), "warmup": s.warmup,
-              "columns": columns}
+              "columns": columns, "targets": targets, "target": target if target in targets else None}
     try:
       return run_limited(work, 6)
     finally:

@@ -294,7 +294,8 @@ class Handler(BaseHandler):
 
   def post_study_process(self, arg, name):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),
-                                            bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None, bool(arg.get("trial"))))
+                                            bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None, bool(arg.get("trial")),
+                                            arg.get("target") or None))
 
   def post_study_shared(self, arg, name):
     self.send_json(self.hub.study_shared(name, arg.get("delete") or None))

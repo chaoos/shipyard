@@ -107,6 +107,7 @@ tr:last-child td { border-bottom: none; }
 th { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 th .host { font-weight: 400; }
 th.sortable { cursor: pointer; user-select: none; }
+th select.tfilter { width: auto; max-width: 220px; font-size: 12px; padding: 1px 4px; font-weight: 600; }
 th.sortable:hover { color: var(--fg); }
 th.sort-asc::after, th.sort-desc::after { content: ' ▲'; font-size: 9px; color: var(--accent); }
 th.sort-desc::after { content: ' ▼'; }
@@ -2145,7 +2146,7 @@ function fromHash() {
     }).catch(e => toast(`build ${id}: ${e.message}`, 6000));
   } else if (rm) {
     view = 'run';
-    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
+    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runResTarget = ''; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
   } else if (c) {
     view = 'config';
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
@@ -2343,6 +2344,12 @@ function sortCmp(a, b, dir) {
   if (na !== nb) return (na ? -1 : 1) * dir;
   return (na ? a - b : sortColl.compare(a, b)) * dir;
 }
+function thText(th) {  // (a select in it: by its aria-label, not its options)
+  if (!th.querySelector('select')) return th.textContent.replace(/\s+/g, ' ').trim();
+  const c = th.cloneNode(true);
+  c.querySelectorAll('select').forEach(x => x.replaceWith(x.getAttribute('aria-label') || ''));
+  return c.textContent.replace(/\s+/g, ' ').trim();
+}
 function tableHead(table) {  // the leading rows of header cells only (a key/value table, th then td, has none)
   const rows = [...table.rows];
   let n = 0;
@@ -2355,7 +2362,7 @@ function tableHead(table) {  // the leading rows of header cells only (a key/val
       while ((grid[r] || [])[c]) c++;
       const rs = th.rowSpan || 1, cs = th.colSpan || 1;
       for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) (grid[r + i] = grid[r + i] || [])[c + j] = th;
-      if (r + rs >= n) leaves.push({th, col: c, name: th.textContent.replace(/\s+/g, ' ').trim() || `#${c}`});
+      if (r + rs >= n) leaves.push({th, col: c, name: thText(th) || `#${c}`});
       c += cs;
     }
   }
@@ -4368,8 +4375,8 @@ function ppLiveHtml() {
       <pre class="log pptext${runPost.pending || runPost.err ? ' stale' : ''}" id="pp-text" style="max-height:40vh" title="${runPost.pending ? 'trying what you wrote…' : ''}">${ppHighlight(fs.text, fs.spans || [], ppFocusName())}</pre>`;
   const cell = (r, n, v, kind) => v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
   const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
-  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
-    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>machine</th><th>point</th><th>rep</th>${vals.map(v => `<th class="num">${vLabel(v)}${v.e.unit ? `<br><span class="meta">${esc(v.e.unit)}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
+  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
+    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${vals.map(v => `<th class="num">${vLabel(v)}${v.e.unit ? `<br><span class="meta">${esc(v.e.unit)}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
     ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(o, r.rep)}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n])).join('')}</tr>`; }).join('')}</table></div>` : '';
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
@@ -4397,7 +4404,7 @@ async function loadPostPreview() {
   const heads = [...new Set(runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
   const post = {extract: runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: runPost.form.derive.filter(x => x.name && x.expr), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads, trial: inTrial()}); }
+  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads, trial: inTrial(), target: runPost.target || null}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== runPost.seq) return;  // (a newer one is under way)
   runPost.busy = false; runPost.pending = false;
@@ -4468,6 +4475,7 @@ $('#run-view').addEventListener('change', ev => {
   if (!runPost || !t.closest('#pp')) return;
   if (t.id === 'pp-run') { runPost.run = t.value || 'sample'; runPost.rel = null; if (t.value) runPost.sample = ''; return loadPostPreview(); }
   if (t.id === 'pp-file') { runPost.file = t.value; runPost.rel = null; return loadPostPreview(); }
+  if (t.matches('[data-ppfilter]')) { runPost.target = t.value; runPost.rel = null; return loadPostPreview(); }
   if (t.id === 'pp-rel') { runPost.rel = t.value; return loadPostPreview(); }
   if (t.matches('[data-ppin], [data-ppinall]')) {  // (a run ticked or unticked: in the results or not)
     const f = runPost.form, names = t.matches('[data-ppin]') ? [t.dataset.ppin] : ((runPost.out || {}).runs || []).filter(r => r.id && ppSelected(f, r.name).only).map(r => r.name);
@@ -6594,15 +6602,26 @@ function runCell(r) {
   return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${old}
     <span class="${RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}">${esc(info)}</span>${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
+// a target column's header: a select of the targets (with how many runs each), showing only the runs of one
+function targetFilter(attr, counts, cur, label) {
+  const ts = Object.keys(counts), all = ts.reduce((a, t) => a + counts[t], 0);
+  if (ts.length < 2) return label;
+  return `<select ${attr} class="tfilter" aria-label="${esc(label)}" title="show the runs of one ${esc(label)} only">
+    <option value="">${esc(label)}: all (${all})</option>${ts.map(t => `<option value="${esc(t)}" ${t === cur ? 'selected' : ''}>${esc(t)} (${counts[t]})</option>`).join('')}</select>`;
+}
+let runResTarget = '';  // (the results table: the runs of this target only; '' all)
 // the results: the completed runs with their metrics (what the results table holds)
 function resultsTable(d) {
-  const all = d.runs.filter(r => r.run && r.run.state === 'completed'), done = all.filter(r => r.in !== false), out = all.length - done.length;
+  const all = d.runs.filter(r => r.run && r.run.state === 'completed'), inRes = all.filter(r => r.in !== false), out = all.length - inRes.length;
+  const counts = {};
+  for (const r of inRes) counts[r.target] = (counts[r.target] || 0) + 1;
+  const on = counts[runResTarget] ? runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
   const dl = (d.downloads || []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}${d.trial ? '?trial=1' : ''}" download><button class="small" tabindex="-1">Download ${n}</button></a>`).join(' ');
   const head = `<div class="row" style="margin:8px 0">${dl || '<span class="meta">no results.csv yet</span>'}${out ? `<span class="meta">${out} completed run${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
   if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? 'Every completed run is left out (Post-process → Runs).' : 'No completed runs yet.'}</p>`;
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
-  const metrics = [...new Set([...d.metrics, ...done.flatMap(r => Object.keys(r.run.metrics || {}))])];
-  return head + `<table class="runs"><tr><th>target</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
+  const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
+  return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
     ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(d, r.rep)}</td>
       <td class="num">${fmtSecs(r.run.elapsed)}</td><td class="num">${fmtH(r.run.node_hours)}</td>${metrics.map(m => `<td class="num mono">${esc(r.run.metrics[m] ?? '')}</td>`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
@@ -6685,6 +6704,7 @@ $('#run-view').addEventListener('focusin', ev => {
 $('#run-view').addEventListener('mousedown', ev => { if (ev.target.closest('[data-ph]')) ev.preventDefault(); });  // (the field keeps its cursor)
 $('#run-view').addEventListener('change', ev => {
   const t = ev.target;
+  if (t.matches('[data-resfilter]')) { runResTarget = t.value; return renderRun(); }
   if (t.id === 'sf-pick') {
     const [target, slug, rep] = t.value.split(' ').map(decodeURIComponent);
     runPrevPick = {target, slug, rep: +rep}; runTest = null;
