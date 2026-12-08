@@ -4027,7 +4027,11 @@ function ppLiveHtml() {
   if (!o) return `<p class="meta${runPost && runPost.busy ? ' pulse' : ''}">${runPost && runPost.busy ? 'trying…' : ''}</p>`;
   if (o.error) return `<div class="banner err">${esc(o.error)}</div>`;
   const errNow = runPost.err ? `<div class="banner err" style="margin:6px 0">${esc(runPost.err)}</div>` : '';
-  const f = runPost.form, names = (f.extract || []).map(e => e.name).filter(Boolean), dnames = (f.derive || []).map(x => x.name).filter(Boolean);
+  // (the values: by the key the server has them under; one without a name yet shown as <unnamed>)
+  const f = runPost.form, keys = ppNames(f), noName = (f.extract || []).filter(e => !String(e.name || '').trim()).length;
+  const vals = (f.extract || []).map((e, i) => ({e, n: keys[i], label: String(e.name || '').trim() || (noName > 1 ? `<unnamed ${(f.extract.slice(0, i + 1).filter(x => !String(x.name || '').trim()).length)}>` : '<unnamed>'), unnamed: !String(e.name || '').trim()})).filter(v => v.e.regex || v.e.column || v.e.key);
+  const vLabel = v => v.unnamed ? `<span title="no name yet: give it one (in the results under that name)">${esc(v.label)}</span>` : esc(v.label);
+  const names = vals.map(v => v.n), dnames = (f.derive || []).map(x => x.name).filter(Boolean);
   const runs = o.runs || [], pasted = runPost.sample !== '' || !runs.length || (runs.length === 1 && runs[0].id === 0);
   const fs = o.file;
   const pick = `<div class="row" style="margin:6px 0">
@@ -4037,18 +4041,20 @@ function ppLiveHtml() {
   const sample = pasted ? `<textarea id="pp-sample" class="mono" rows="6" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runPost.sample)}</textarea>` : '';
   const sel = r => r.id ? ppSelected(f, r.name) : {only: true, left: false}, isIn = r => { const s = sel(r); return s.only && !s.left; };
   const inRuns = runs.filter(isIn), real = runs.filter(r => r.id), unticked = (f.leave_out || []).length;
-  const counts = names.map(n => [n, inRuns.filter(r => r.metrics[n] !== undefined).length]);
-  const legend = fs && fs.text !== undefined ? names.filter(n => (f.extract.find(e => e.name === n) || {}).file === (runPost.file || 'stdout') || (!(f.extract.find(e => e.name === n) || {}).file && (runPost.file || 'stdout') === 'stdout')).map(n => {
-    const sp = fs.spans.filter(s => s.name === n), e = f.extract.find(x => x.name === n);
-    return e.how && e.how !== 'regex' ? `<span class="meta"><code>${esc(n)}</code>: ${esc(PP_HOW[e.how][0])}</span>` : `<span class="${sp.length ? 'meta' : 'bad'}"><code>${esc(n)}</code>: ${sp.length ? `${sp.length}${sp.length >= 500 ? '+' : ''} match${sp.length > 1 ? 'es' : ''}` : 'no match'}</span>`;
+  const counts = vals.map(v => [v, inRuns.filter(r => r.metrics[v.n] !== undefined).length]);
+  const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (runPost.file || 'stdout')).map(v => {
+    const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`;
+    if (e.how === 'csv') { const rows = sp.filter(x => !x.head).length, used = sp.filter(x => x.used).length;
+      return `<span class="${rows ? 'meta' : 'bad'}">${c}: ${rows ? `column ${esc(e.column)}, ${rows} row${rows > 1 ? 's' : ''}${rows > 1 ? ` (${used === rows ? 'all' : used === 1 ? 'one' : used} used: if several)` : ''}` : sp.length ? 'the column is empty' : `no column ${esc(e.column)}`}</span>`; }
+    return e.how && e.how !== 'regex' ? `<span class="meta">${c}: ${esc(PP_HOW[e.how][0])}</span>` : `<span class="${sp.length ? 'meta' : 'bad'}">${c}: ${sp.length ? `${sp.length}${sp.length >= 500 ? '+' : ''} match${sp.length > 1 ? 'es' : ''}` : 'no match'}</span>`;
   }).join(' · ') : '';
   const fileView = !fs ? '' : fs.text === undefined ? `<p class="meta">This run has no file <code>${esc(fs.pattern)}</code>${fs.files && fs.files.length ? '' : ' (not written, or not copied back)'}.</p>`
     : `<div class="meta" style="margin:4px 0">${legend}${fs.size > fs.text.length ? ` · the first ${fs.text.length} of ${fs.size} characters shown` : ''} <span class="pmkey"><mark class="pm">match</mark> <mark class="pm grp">( )</mark> <mark class="pm used grp">used</mark></span></div>
       <pre class="log pptext${runPost.pending || runPost.err ? ' stale' : ''}" id="pp-text" style="max-height:40vh" title="${runPost.pending ? 'trying what you wrote…' : ''}">${ppHighlight(fs.text, fs.spans || [], ppFocusName())}</pre>`;
   const cell = (r, n, v, kind) => v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
   const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
-  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([n, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${esc(n)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
-    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>machine</th><th>point</th><th>rep</th>${names.map(n => `<th class="num">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
+  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
+    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>machine</th><th>point</th><th>rep</th>${vals.map(v => `<th class="num">${vLabel(v)}${v.e.unit ? `<br><span class="meta">${esc(v.e.unit)}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
     ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td>${r.rep}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n])).join('')}</tr>`; }).join('')}</table></div>` : '';
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
@@ -4169,7 +4175,14 @@ $('#run-view').addEventListener('click', async ev => {
   if (t.closest('[data-pprefresh]')) return loadPostPreview();
   if (t.closest('[data-pprevert]')) { runPost.form = JSON.parse(runPost.orig); rerenderPost(); return schedulePostPreview(100); }
   if (t.closest('[data-ppsave]')) {
-    runPost.form = readPost(); runPost.saving = true; rerenderPost();
+    runPost.form = readPost();
+    const unnamed = runPost.form.extract.findIndex(e => !e.name && (e.regex || e.column || e.key));
+    if (unnamed >= 0) {  // (shown as <unnamed> while being tried; results.csv needs its column's name)
+      const inp = document.querySelectorAll('#pp-editor [data-pprow="extract"]')[unnamed]?.querySelector('[data-r="name"]');
+      if (inp) { inp.classList.add('invalid'); inp.addEventListener('input', () => inp.classList.toggle('invalid', false), {once: true}); inp.focus(); }
+      return toast('Give the value a name first: its column in results.csv (it shows as <unnamed> until then)', 6000);
+    }
+    runPost.saving = true; rerenderPost();
     try {
       await api(`/api/study/${encodeURIComponent(runSel)}/post`, {post: runPost.form});
       runPost.orig = ppKey(runPost.form); toast('Saved: results.csv written anew'); runFormFor = undefined;

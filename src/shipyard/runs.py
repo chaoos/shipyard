@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (ALWAYS_COLLECT, ANY_PH, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (ALWAYS_COLLECT, ANY_PH, csv_cells, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
@@ -1860,7 +1860,18 @@ fi
           text = f0.read_text(errors="replace")
           shown.update(rel=str(f0.relative_to(local)), size=len(text), text=text[:300000], spans=[])
           for e in extract:
-            if (e.get("file") or "stdout") != name_of or e.get("how", "regex") != "regex":
+            if (e.get("file") or "stdout") != name_of:
+              continue
+            if e.get("how") == "csv":  # (its column: the header cell, and each value; those used)
+              hspan, cells = csv_cells(e, shown["text"])
+              mt = e.get("match", "last")
+              used = {mt} if isinstance(mt, int) else {"first": {0}, "last": {len(cells) - 1}}.get(mt, set(range(len(cells))))
+              if hspan:
+                shown["spans"].append({"name": e["name"], "s": hspan[0], "e": hspan[1], "used": False, "g": None, "head": True})
+              for k, (a, b) in enumerate(cells[:5000]):
+                shown["spans"].append({"name": e["name"], "s": a, "e": b, "used": k in used, "g": [a, b]})
+              continue
+            if e.get("how", "regex") != "regex":
               continue
             rx = re.compile(e["regex"], re.M)
             g = regex_group(e, rx)

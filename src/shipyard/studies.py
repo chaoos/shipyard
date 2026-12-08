@@ -1749,6 +1749,50 @@ def regex_group(e: dict, rx: re.Pattern):
   return g if g is not None else 1 if rx.groups else 0
 
 
+def csv_cells(e: dict, text: str) -> tuple:
+  """Where a value's CSV column is in a text, as extract_from reads it: (its header cell (start, end) or None,
+  [(start, end) of each value cell, row by row]), for the page to mark them."""
+  offs, pos = [], 0
+  for ln in text.splitlines(keepends=True):
+    line = ln.rstrip("\r\n")
+    if line.strip() and not line.lstrip().startswith("#"):
+      offs.append((pos, line))
+    pos += len(ln)
+  if not offs:
+    return None, []
+  try:
+    dialect = csv.Sniffer().sniff(offs[0][1], delimiters=",;\t |")
+  except csv.Error:
+    dialect = csv.excel
+
+  def cells(start, line):
+    out, p = [], 0
+    for v in next(csv.reader([line], dialect), []):
+      i = line.find(v, p) if v else p
+      i = p if i < 0 else i
+      out.append((start + i, start + i + len(v), v))
+      p = i + len(v) + 1
+    return out
+  head, col = cells(*offs[0]), str(e.get("column")).strip()
+  names = [c[2].strip() for c in head]
+  if col in names:
+    i, hspan, rows = names.index(col), head[names.index(col)][:2], offs[1:]
+  elif col.isdigit():
+    i, hspan, rows = int(col), None, offs
+    try:
+      float(head[i][2])
+    except (ValueError, IndexError):
+      hspan, rows = (head[i][:2] if i < len(head) else None), offs[1:]
+  else:
+    return None, []
+  vals = []
+  for start, line in rows:
+    cs = cells(start, line)
+    if i < len(cs) and cs[i][2].strip():
+      vals.append(cs[i][:2])
+  return hspan, vals
+
+
 def extract_from(e: dict, how: str, text: str) -> list:
   """The values one file has for a value taken (as text, or what JSON has): a regex's group (each match), a CSV
   column (each row), a JSON key (dotted: a.b.0.c)."""
