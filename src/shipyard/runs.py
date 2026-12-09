@@ -2360,7 +2360,7 @@ fi
     combine = str(post.get("combine") or "")
     only, leave_out = str(post.get("only") or "").split(), [str(x) for x in post.get("leave_out") or []]
     stub = type("Post", (), {"extract": extract, "derive_cols": derive, "warmup": s.warmup, "output_paths": s.output_paths, "hook": s.hook,
-                             "axis_names": s.axis_names})()
+                             "axis_names": s.axis_names, "extract_stale": s.stale_extract(extract)})()
     name_of = str(file or "stdout")
     tmp = None
     if sample is not None:

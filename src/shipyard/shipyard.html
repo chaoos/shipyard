@@ -5556,7 +5556,8 @@ const valueSlots = f => {
   return [...(sc.kind ? [['over', over], ['grid', over + '_grid']] : []), ...(f.axes || []).map((a, i) => ['axis' + i, (a.name || '').trim()])];
 };
 // a value renamed (a → b): what refers to it follows: the uses (their value, text, arguments), the job script, the
-// files, the output paths, profiling ({a}, {a[0]}, and $a, ${a} in a script on the source)
+// files, the output paths, profiling ({a}, {a[0]}, and $a, ${a} in a script on the source), the computed values,
+// Post-process and the plots
 function renameValue(f, a, b) {
   const q = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const ph = x => typeof x === 'string' ? x.replace(new RegExp(`\\{${q}(\\[\\d+\\])?\\}`, 'g'), (m, i) => `{${b}${i || ''}}`) : x;
@@ -5572,6 +5573,16 @@ function renameValue(f, a, b) {
   for (const x of f.files || []) { x.text = ph(x.text); x.name = ph(x.name); }
   for (const o of f.outputs || []) o.path = ph(o.path);
   if (f.profile) f.profile.options = ph(f.profile.options);
+  // Post-process and the plots: the files values are taken from, a CSV value's condition ({a}: not its columns), the
+  // derived columns (a, {a}), the plots' x, series, panels, fixed values and texts ({a})
+  const nm = x => typeof x === 'string' ? ph(x).replace(new RegExp(`(?<![\\w.])${q}(?![\\w(])`, 'g'), b) : x;
+  for (const e of f.extract || []) { e.file = ph(e.file); e.where = ph(e.where); }
+  for (const x of [...(f.derive || []), ...(f.computed || [])]) x.expr = nm(x.expr);  // (and the computed values)
+  for (const p of f.plots || []) {
+    for (const k of ['x', 'series', 'panels']) if (p[k] === a) p[k] = b;
+    for (const k of ['title', 'xlabel', 'ylabel', 'label', 'panel_title']) p[k] = ph(p[k]);
+    if (p.fixed && typeof p.fixed === 'object' && a in p.fixed && !(b in p.fixed)) p.fixed = Object.fromEntries(Object.entries(p.fixed).map(([k, v]) => [k === a ? b : k, v]));
+  }
 }
 function scriptTemplate(f, unit = formUnits(f)[0]) {
   const sc = f.scaling || {}, over = sc.kind ? (sc.over || 'nodes').trim() : '';

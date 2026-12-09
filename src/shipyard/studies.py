@@ -889,12 +889,9 @@ class Study:
       glob_pat = re.sub(r"\{[^{}]*\}", "*", o["path"])
       if glob_pat not in ALWAYS_COLLECT + self.collect:
         self.collect.append(glob_pat)
+    self.extract_stale = self.stale_extract(self.extract)  # (a placeholder of a value no longer there: no value, not an error)
     for e in self.extract:  # (the files values are taken from: copied back, a placeholder as any name)
       pat = self.output_paths.get(e.get("file") or "stdout", e.get("file") or "stdout")
-      try:
-        self.check_ph(pat, f"{e['name']}: the file {pat!r}")
-      except ValueError as x:
-        raise ValueError(f"{self.name}: {x}") from None
       glob_pat = re.sub(r"\{[^{}]*\}", "*", pat)
       if glob_pat not in ALWAYS_COLLECT + self.collect:
         self.collect.append(glob_pat)
@@ -1010,6 +1007,19 @@ class Study:
     except ValueError as e:
       if not re.search(r"divi|grids of|part\(s\)", str(e)):
         raise
+
+  def stale_extract(self, extract) -> dict:
+    """{index: why} of the values taken whose file has a placeholder the study has not (a value renamed or removed since):
+    each run gets none of them, with why (Post-process says so at the value); the study saves (Post-process is put right
+    afterwards, as the plots)."""
+    out = {}
+    for i, e in enumerate(extract):
+      pat = self.output_paths.get(e.get("file") or "stdout", e.get("file") or "stdout")
+      try:
+        self.check_ph(pat, f"the file {pat!r}")
+      except ValueError as x:
+        out[i] = f"{x}: put it right in Post-process"
+    return out
 
   def same_file_values(self, extract=None) -> list[dict]:
     """The values taken (extract: these, default the study's) that each point of a run (values in one run) reads from
@@ -2729,8 +2739,12 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
   out, problems = {}, []
   outputs = getattr(study, "output_paths", {})
   units = column_units(study.extract)  # (a name of each code in units of their own: in the first's)
-  for e in study.extract:
+  stale = getattr(study, "extract_stale", {})
+  for i, e in enumerate(study.extract):
     if e.get("code") and values.get("code", e["code"]) != e["code"]:  # (of another code's runs)
+      continue
+    if i in stale:
+      problems.append(f"{e['name']}: {stale[i]}")
       continue
     f = e.get("file") or "stdout"
     pat, how = file_pattern(outputs.get(f, f), values), e.get("how", "regex")
