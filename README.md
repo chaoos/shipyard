@@ -426,11 +426,21 @@ examples:
      {launcher} {quda:b.prefix}/bin/invert_test --dim {n} > out_b.txt
    )
    ```
-   or, for many of them, a block `# shipyard: for quda` … `# shipyard: end`, written once per build
-   of quda (each copy starts with a comment `# quda:a`), with `{quda.env}`, `{quda.prefix}`,
-   `{quda.variant}` that build's (one or the other for a code, not both). Give each build its own
-   output file (`out_{quda.variant}.txt` in a block); the placeholders on the right list each
-   build's. Each build is a point of the run (a row of the
+   or, for many of them, a block written once per build of quda; it has no loop variable of its
+   own: in each copy `{quda.env}`, `{quda.prefix}`, `{quda.build}`, `{quda.src}`, `{quda.variant}`
+   are that build's (one or the other for a code, not both):
+   ```bash
+   # shipyard: for quda
+   (
+     {quda.env}
+     {launcher} {quda.prefix}/bin/invert_test --dim {n} > out_{quda.variant}.txt
+   )
+   # shipyard: end
+   ```
+   is written as `# quda:a` ( … ), then `# quda:b` ( … ). Only for a code with two or more builds in
+   the run group: a code whose builds run alone, or with one build in the group, needs no block
+   (`{env}`, `{prefix}`; `{quda.env}`, `{quda.prefix}`). Give each build its own output file; the
+   placeholders on the right list each build's. Each build is a point of the run (a row of the
    results, `code` and `variant` its columns); a value taken with `code = …` comes from that code's
    lines (two builds writing to one stdout: patterns that tell them apart, or a file of each). The run
    waits for each of its builds and runs on the machines where all of them are built; the record

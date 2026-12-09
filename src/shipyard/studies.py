@@ -1303,8 +1303,9 @@ class Study:
     if not script:
       return
     if not dims:
-      if block_names(script_blocks(self.script_text.splitlines(keepends=True))):
-        raise ValueError(f"{self.name}: the job script has a # shipyard: for block, but no value is in one run (What varies)")
+      names = sorted(block_names(script_blocks(self.script_text.splitlines(keepends=True))))
+      if names:
+        raise ValueError(self.block_problem(names) or f"{self.name}: the job script has a # shipyard: for block, but no value is in one run (What varies)")
       return
     for u in self.uses:
       for v in [u["value"], *u.get("values", [])]:
@@ -1327,8 +1328,26 @@ class Study:
       raise ValueError(f"{self.name}: tasks per run uses {', '.join('{' + b + '}' for b in bad)}, which vary within a run (in one run)")
     wrong = sorted(block_names(script_blocks(lines[i:], i)) - self.one_run - self.several)
     if wrong:
-      raise ValueError(f"{self.name}: the job script: # shipyard: for {', '.join(wrong)}: not in one run (What varies: in one "
-                       f"run; in one run: {', '.join(sorted(self.one_run))})")
+      raise ValueError(self.block_problem(wrong) or f"{self.name}: the job script: # shipyard: for {', '.join(wrong)}: not in one run "
+                       f"(What varies: in one run; in one run: {', '.join(sorted(self.one_run - {'code', 'variant'})) or 'none'})")
+
+  def block_problem(self, names: list[str]) -> str | None:
+    """Why # shipyard: for CODE does not fit (None: none of names is a code): a block of a code goes through its
+    builds in a run group (several variants of it in one run), each copy with {CODE.env}, {CODE.prefix} … that build's."""
+    base = self.base or self
+    c = next((n for n in names if n in base.codes), None)
+    if c is None:
+      return None
+    how = (f"# shipyard: for {c} goes through the builds of {c} that share a run: two or more variants of {c} in one run group "
+           f"(Where: the same number), the block written once per build, {{{c}.env}}, {{{c}.prefix}}, {{{c}.variant}} in it that build's")
+    if self.group is None:
+      return (f"{self.name}: the job script: {how}. Here each build of {c} runs alone: no block, {{env}} and {{prefix}} are "
+              "its build's")
+    if c not in self.group_codes:  # (group_view names the group)
+      return f"{self.name}: the job script: # shipyard: for {c}: {c} has no build in this run group"
+    b = next(build_id(x, v) for x, v in self.unit if x == c)
+    return (f"{self.name}: the job script: {how}. This run group has one build of {c} ({b}): no block, {{{c}.env}} and "
+            f"{{{c}.prefix}} are its")
 
   def one_run_problem(self) -> str | None:
     """A value in one run that the job script does not go through: no block over it, none of its placeholders (nor of
