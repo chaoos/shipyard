@@ -2611,9 +2611,17 @@ fi
             seen[o["name"]][f] = seen[o["name"]].get(f, 0) + 1
     return {"runs": n, "files": {k: [{"name": f, "runs": c} for f, c in sorted(v.items())][:300] for k, v in seen.items()}}
 
+  def form_to_change(self, name) -> dict:
+    """The study's form, to change a part of it and save it: not one whose study.toml does not read (its form is empty:
+    saving it would lose the rest)."""
+    sf = self.study_form(name)
+    if sf["toml_error"]:
+      raise ValueError(f"{sf['toml_error']}: put it right first (Settings → TOML)")
+    return sf["form"]
+
   def save_post(self, name, post) -> dict:
     """The study's post-processing (values taken, derived columns, repeats combined) saved; the results anew."""
-    form = self.study_form(name)["form"]
+    form = self.form_to_change(name)
     form.update(extract=post.get("extract") or [], derive=post.get("derive") or [], combine=str(post.get("combine") or ""),
                 only=str(post.get("only") or ""), leave_out=list(post.get("leave_out") or []))
     return self.save_study(name, form)
@@ -2621,7 +2629,7 @@ fi
   def save_plots(self, name, plots, show_repeats=None) -> dict:
     """The study's plots (tab Plot) saved into its study.toml, with show_repeats if given (the runs the plots, results and
     Post-process use; the results stay as they are)."""
-    form = self.study_form(name)["form"]
+    form = self.form_to_change(name)
     form["plots"] = list(plots or [])
     if show_repeats is not None:
       form["show_repeats"] = show_repeats
