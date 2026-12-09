@@ -6677,14 +6677,15 @@ function buildsHtml() {
     <span class="meta">${bs.length} build${bs.length !== 1 ? 's' : ''}: ${[['up to date', 'up to date'], ['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed'], ['never built', 'not built']].map(([s, l]) => n(s) ? `${n(s)} ${l}` : '').filter(Boolean).join(', ') || '–'}${o.compile.length ? ` · compile-time values: ${o.compile.map(x => `<code>${esc(x)}</code>`).join(', ')}` : ''}</span></div>`;
   if (!bs.length) return head + `<p class="meta">No builds: ${o.problems && o.problems.length ? esc(o.problems[0]) : 'no runs yet (choose a code and machines)'}.</p>`;
   const cols = o.compile.length ? o.compile : [], multi = (o.codes || []).length > 1;
+  const vcol = bs.some(b => (b.base || 'default') !== 'default');  // (a variant other than default: which one each build is)
   const row = b => {
     const info = buildInfo(b), code = b.code || o.code;
     const base = b.base || 'default', href = `#${esc(code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
-    return `<tr>${multi ? `<td class="mono">${esc(code)}</td>` : ''}<td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${badge(b.state)} ${info}</td><td class="num">${b.runs}</td>
+    return `<tr>${multi ? `<td class="mono">${esc(code)}</td>` : ''}${vcol ? `<td class="mono">${esc(base)}</td>` : ''}<td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${badge(b.state)} ${info}</td><td class="num">${b.runs}</td>
       <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant, b.code].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
         <a class="small" href="${href}" target="_blank" title="The build view of ${esc(code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
   };
-  return head + `<table class="runs"><tr>${multi ? '<th>code</th>' : ''}<th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
+  return head + `<table class="runs"><tr>${multi ? '<th>code</th>' : ''}${vcol ? '<th>variant</th>' : ''}<th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
     + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${o.problems.slice(0, 4).map(esc).join('\n')}</div>` : '');
 }
 async function loadBuilds(build = null) {  // build: [[target, instance]] to build, or [] (all that are not up to date)
