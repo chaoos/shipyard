@@ -857,8 +857,11 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   results.csv* (and *summary.csv*).
   *Save* writes `[[extract]]`, `[[derive]]`, `combine`, `only` and `leave_out` into study.toml and takes the values anew
   from every finished run; runs that finish later get them too;
-  *Plot* draws the values of Post-process (as edited there, saved or not): the completed runs in the
-  results, without the warm-up repeats. Each plot has an x (a value of the runs, or a number), one or
+  *Plot* draws the values of Post-process (as edited there, saved or not): the ended runs in the
+  results, without the warm-up repeats. A missing value is simply not drawn: a run that failed (or
+  timed out …) shows the points it has numbers of (a run of several points: those before it broke),
+  noted under the plot and with its state where a point lists its runs; elapsed time and node-hours
+  only of completed runs. The Results tab lists such runs too, their state beside the repeat. Each plot has an x (a value of the runs, or a number), one or
   more y on one axis, each axis with a scale as matplotlib's (`x_scale`, `y_scale`): linear, log (its
   base: `x_base`, 10, 2 or e; none: 10, on x 2 where the x are powers of 2), symlog (log both ways,
   linear within ± `x_linthresh`, none: 2; and a base), logit (fractions between 0 and 1) or asinh

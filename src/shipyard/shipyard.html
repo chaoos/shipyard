@@ -3995,6 +3995,8 @@ const bOn = b => !runOn || b.target === runOn;  // (a build shown in the tab Bui
 const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
 const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
 const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
+const RUN_ENDED = ['completed', ...RUN_FAILED];  // (ended: the values it has are data, a run that failed too)
+const JOB_WIDE = ['elapsed_s', 'node_hours'];  // (a run's own: of completed runs only)
 function instancesHtml(list) {
   if (!list || !list.length) return '';
   return `<details class="meta"><summary>${list.length} build${list.length > 1 ? 's' : ''} of studies</summary><div class="instlist">${list.map(i =>
@@ -4804,11 +4806,12 @@ function plotField(r, k) {
   }
   return {elapsed_s: r.elapsed, node_hours: r.node_hours, nodes: r.nnodes, repeat: r.rep}[k];
 }
-// The runs plotted: completed, in the results (Post-process → Runs, as edited), of the repeats chosen (runReps).
+// The runs plotted: ended (completed, or failed with the values it has: a point without a number is not drawn), in the
+// results (Post-process → Runs, as edited), of the repeats chosen (runReps).
 function plotRuns() {
   const o = runPlot && runPlot.out;
   if (!o || !o.runs || !runPost || !runPost.form) return [];
-  return o.runs.filter(r => r.state === 'completed' && repsOk(r.rep, o.warmup) && (s => s.only && !s.left)(ppSelected(runPost.form, r.name)));
+  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r.rep, o.warmup) && (s => s.only && !s.left)(ppSelected(runPost.form, r.name)));
 }
 function plotFields(runs) {  // ({values: of the points, numbers: what can be plotted})
   const vals = new Set(), nums = new Set();
@@ -4841,7 +4844,7 @@ function plotData(p) {
   const runs = all.filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
   const axes = ((runPlot.out || {}).axes || []).concat(new Set(all.map(r => r.target)).size > 1 ? ['machine'] : []);
   const out = {lines: [], warn: [], mixed: [], cat: false, cats: []};
-  if (!all.length) { out.none = `No completed runs in the results yet${(runPlot.out || {}).warmup ? ` (${repsText()})` : ''}.`; return out; }
+  if (!all.length) { out.none = `No ended runs in the results yet${(runPlot.out || {}).warmup ? ` (${repsText()})` : ''}.`; return out; }
   if (!runs.length) { out.none = 'No run has the values chosen under “fixed”.'; return out; }
   const xs = runs.map(r => plotField(r, p.x)).filter(v => v !== undefined && v !== null);
   out.cat = xs.some(v => !plotNum(v));
@@ -4853,14 +4856,14 @@ function plotData(p) {
     for (const r of runs) {
       if (ser && String(plotField(r, ser)) !== sk) continue;
       const xv = plotField(r, p.x), yv = plotField(r, y);
-      if (xv === undefined || xv === null || !plotNum(yv)) continue;
+      if (xv === undefined || xv === null || !plotNum(yv) || (JOB_WIDE.includes(y) && r.state !== 'completed')) continue;  // (missing: not drawn)
       const k = String(xv);
       if (!groups.has(k)) groups.set(k, {x: out.cat ? String(xv) : xv, rs: []});
       groups.get(k).rs.push({r, y: yv});
     }
     let pts = [...groups.values()].sort((a, b) => plotCmp(a.x, b.x)).map(g => {
       for (const a of axes) if (a !== p.x && a !== ser && !(a in fixed) && new Set(g.rs.map(q => String(plotField(q.r, a)))).size > 1) mixed.add(a);
-      return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, y: q.y}))};
+      return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, y: q.y, state: q.r.state}))};
     });
     const label = [p.y.length > 1 ? y : '', ser ? (ser === 'machine' ? sk : `${ser}=${sk}`) : ''].filter(Boolean).join(' · ') || y;
     const vars = {y, ...out.vars, ...(ser ? {[ser]: (plotDistinct(runs, ser).find(v => String(v) === sk) ?? sk)} : {})};
@@ -4891,6 +4894,8 @@ function plotData(p) {
   if (!('nruns' in out.vars)) out.vars.nruns = plotNruns(out.lines.flatMap(l => l.pts));  // (the runs in the plot's points)
   const one = (runData && runData.one_run) || [], jobWide = (p.y || []).filter(y => ['elapsed_s', 'node_hours'].includes(y));
   if (jobWide.length && [p.x, ser].some(k => one.includes(k))) out.warn.push(`${jobWide.map(y => `<code>${y}</code>`).join(', ')} ${jobWide.length > 1 ? 'are' : 'is'} the whole run's, and ${one.filter(k => [p.x, ser].includes(k)).map(k => `<code>${esc(k)}</code>`).join(', ')} varies within a run (in one run): each of its points shows the same`);
+  const ofFailed = new Set(out.lines.flatMap(l => l.pts.flatMap(q => q.runs.filter(r => r.state !== 'completed').map(r => r.id ?? r.name))));
+  if (ofFailed.size) out.note = `${ofFailed.size} run${ofFailed.size > 1 ? 's' : ''} that did not complete (failed, timeout …): ${ofFailed.size > 1 ? 'their' : 'its'} points with numbers are shown, the others not`;
   out.mixed = [...mixed];
   if (out.mixed.length) out.warn.push(`a point mixes runs with different ${out.mixed.map(a => `<code>${esc(a)}</code>`).join(', ')}: fix ${out.mixed.length > 1 ? 'them' : 'it'} (below) or use ${out.mixed.length > 1 ? 'one' : 'it'} as series`);
   if (!out.lines.length) out.none = `No numbers of ${(p.y || []).map(y => `<code>${esc(y)}</code>`).join(', ') || 'y'} over <code>${esc(p.x)}</code> in these runs.`;
@@ -5133,7 +5138,7 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
 // colour, its marker in every plot), idx (label → its index in lines), cols, rows, warn, none, panels}
 function plotAll(p) {
   const pan = p.panels || '';
-  if (!pan) { const d = plotData(p); return {d, list: [{d}], lines: d.lines, idx: null, cols: 1, rows: 1, warn: d.warn, none: d.none, panels: false}; }
+  if (!pan) { const d = plotData(p); return {d, list: [{d}], lines: d.lines, idx: null, cols: 1, rows: 1, warn: d.warn, note: d.note, none: d.none, panels: false}; }
   const fixed = {...(p.fixed || {})}; delete fixed[pan];
   const d = plotData({...p, fixed}), runs = plotRuns().filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
   const list = d.none ? [] : plotDistinct(runs, pan).map(v => {
@@ -5144,7 +5149,7 @@ function plotAll(p) {
   for (const l of [...d.lines, ...list.flatMap(q => q.d.lines)]) if (!seen.has(l.label)) seen.set(l.label, l);
   const lines = [...seen.values()], n = list.length, cols = Math.max(1, Math.min(Math.round(+p.columns) || Math.min(n, 3), n || 1));
   const none = d.none || (!n ? `No run has a value of <code>${esc(pan)}</code>.` : list.every(q => q.d.none) ? list[0].d.none : null);
-  return {d, list, lines, idx: new Map(lines.map((l, j) => [l.label, j])), cols, rows: Math.ceil(n / cols), panels: true, none,
+  return {d, list, lines, idx: new Map(lines.map((l, j) => [l.label, j])), cols, rows: Math.ceil(n / cols), panels: true, none, note: d.note,
     warn: [...new Set(list.flatMap(q => q.d.warn))]};
 }
 // the size of the figure: a plot 760 × 440; a plot series: each plot smaller the more in a row, a title on top
@@ -5245,7 +5250,7 @@ function plotCardHtml(p, i) {
   const pk = runPlot.pick && runPlot.pick.i === i ? runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
   const pick = pd && pd.lines[pk.li] && pd.lines[pk.li].pts[pk.pi];
   const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
-    <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${esc(r.name)}" title="Leave this run out of the results (Post-process → Runs: unticked there; saved with Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
+    <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${esc(r.name)}" title="Leave this run out of the results (Post-process → Runs: unticked there; saved with Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
   return `<div class="plotcard" data-plot="${i}">
     <div class="row"><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
       <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span>
@@ -5275,7 +5280,7 @@ function plotCardHtml(p, i) {
 }
 function plotFigHtml(p, i, P) {
   P = P || plotAll(p); runPlot.cache[i] = P;
-  const warn = P.warn.length ? `<div class="banner warn" style="margin:6px 0">${P.warn.join('<br>')}</div>` : '';
+  const warn = (P.warn.length ? `<div class="banner warn" style="margin:6px 0">${P.warn.join('<br>')}</div>` : '') + (P.note ? `<p class="meta" style="margin:4px 0">${esc(P.note)}</p>` : '');
   if (P.none) return warn + `<p class="meta" style="padding:8px">${P.none}</p>`;
   return warn + plotFigSvg(p, P, plotDark() ? 'dark' : 'light');
 }
@@ -7360,9 +7365,10 @@ function targetFilter(attr, counts, cur, label) {
     <option value="">${esc(label)}: all (${all})</option>${ts.map(t => `<option value="${esc(t)}" ${t === cur ? 'selected' : ''}>${esc(t)} (${counts[t]})</option>`).join('')}</select>`;
 }
 let runResTarget = '';  // (the results table: the runs of this target only; '' all)
-// the results: the completed runs with their metrics (what the results table holds)
+// the results: the ended runs with their metrics (what the results table holds): completed, and those that did not
+// complete with the values they have (their state beside the repeat)
 function resultsTable(d) {
-  const all = d.runs.flatMap(pointsOf).filter(r => r.run && r.run.state === 'completed'), inRes = all.filter(r => r.in !== false && repsOk(r.rep, d.warmup)), out = all.filter(r => r.in === false).length;
+  const all = d.runs.flatMap(pointsOf).filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state) && Object.keys(r.run.metrics || {}).length)), inRes = all.filter(r => r.in !== false && repsOk(r.rep, d.warmup)), out = all.filter(r => r.in === false).length;
   const counts = {};
   for (const r of inRes) counts[r.target] = (counts[r.target] || 0) + 1;
   const on = counts[runResTarget] ? runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
@@ -7372,7 +7378,7 @@ function resultsTable(d) {
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
-    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(d, r.rep)}</td>
+    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(d, r.rep)}${r.run.state !== 'completed' ? ' ' + badge(r.run.state) : ''}</td>
       <td class="num">${fmtSecs(r.run.elapsed)}</td><td class="num">${fmtH(r.run.node_hours)}</td>${metrics.map(m => `<td class="num mono">${esc(r.run.metrics[m] ?? '')}</td>`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }
