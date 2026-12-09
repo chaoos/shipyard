@@ -5877,10 +5877,11 @@ function readStudyForm() {
     if (f.codes.length > 1) { f.build_targets = Object.fromEntries(f.codes.map(x => [x, all[x] || ''])); f.build_target = f.build_targets[f.codes[0]]; }
     else { delete f.build_targets; f.build_target = all[f.codes[0]] ?? f.build_target ?? ''; }
   }
-  const units1 = formUnits(f);
-  if (units1.length > 1 && f.one_script === undefined) f.one_script = !Object.keys(runForm.scripts || {}).length;  // (one script so far: it stays one)
-  if (units1.length > 1 && f.one_script) delete f.scripts;  // (one job script for all: the field's)
-  else if (units1.length > 1 && runForm.one_script && !Object.keys(runForm.scripts || {}).length) f.scripts = Object.fromEntries(units1.map(u => [u.key, f.script]));  // (a script each now: each starts as the one)
+  const units1 = formUnits(f), hadOne = !Object.keys(runForm.scripts || {}).length;  // (one job script so far)
+  if (units1.length > 1 && f.one_script === undefined) f.one_script = hadOne;  // (one script so far: it stays one)
+  if (units1.length <= 1 && hadOne) delete f.scripts;  // (one before, one now (builds grouped otherwise, a code added): it stays, the checks say what no longer fits)
+  else if (units1.length > 1 && f.one_script) delete f.scripts;  // (one job script for all: the field's)
+  else if (units1.length > 1 && runForm.one_script && hadOne) f.scripts = Object.fromEntries(units1.map(u => [u.key, f.script]));  // (a script each now: each starts as the one)
   else {  // (a job script per unit, a code's builds that run alone or a group: the field holds data-unit's)
     const all = {}, units = formUnits(f), keys = units.map(u => u.key);
     for (const [k, x] of Object.entries(runForm.scripts || {})) all[renum[k] || (k.startsWith('group:') && Object.keys(renum).length ? '' : k)] = x;
