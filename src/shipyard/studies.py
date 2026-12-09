@@ -78,8 +78,10 @@ def split_key(key: str) -> tuple[str, bool]:
   """(study name, trial) of a study's key in the state (its runs): NAME or NAME#trial."""
   return (key[:-len(TRIAL)], True) if key.endswith(TRIAL) else (key, False)
 # {name}, {code.name}, {name[0]} (a part of 4x4x2), and {{name}}: {name} as it is; never ${VAR} (the shell's)
-STUDY_PH = re.compile(r"(?<!\$)\{\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?)\}\}"
-                      r"|(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[(\d+)\])?\}")
+# {CODE:VARIANT.prefix}: of one build of a code that has several in a run (run together; .env .prefix .build .src .variant)
+BUILD_NAME = r"[A-Za-z_][\w-]*:[\w-]+\.(?:env|prefix|build|src|variant)"
+STUDY_PH = re.compile(rf"(?<!\$)\{{\{{((?:{BUILD_NAME}|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[\d+\])?)\}}\}}"
+                      rf"|(?<!\$)\{{({BUILD_NAME}|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[(\d+)\])?\}}")
 # {nodes_grid[0] * node_ranks[0]}: arithmetic of values (their parts, numbers; + - * / // % **, ( ), min() …) in
 # one placeholder; {{…}} writes it as it is. Only names, numbers, those signs inside (not ${…}, {a,b}, {1..3}, awk's)
 EXPR_IN = r"[\w \t\[\]().,+\-*/%]*[-+*/%(][\w \t\[\]().,+\-*/%]*"
@@ -104,6 +106,8 @@ ENV_TOKEN = "\x00shipyard-env\x00"
 ENV_PH = re.compile(r"(?<![$\{])\{env\}(?!\})")
 CODE_ENV_PH = re.compile(r"(?<![$\{])\{([A-Za-z_][\w-]*)\.env\}(?!\})")  # ({CODE.env}: a run of several codes)
 BUILD_PH = re.compile(r"(?<![$\{])\{(prefix|build|src)\}")  # (of the build: a run of several codes has one per code)
+SLOT_ENV_PH = re.compile(r"(?<![$\{])\{([A-Za-z_][\w-]*(?::[\w-]+)?)\.env\}(?!\})")  # ({CODE.env}, {CODE:VARIANT.env})
+ONE_BUILD_PH = re.compile(r"(?<![$\{])\{([A-Za-z_][\w-]*):([\w-]+)\.(env|prefix|build|src|variant)\}(?!\})")  # ({CODE:VARIANT.…})
 
 
 def multi_inst(insts) -> str:
@@ -149,17 +153,18 @@ def block_lines(lines: list[str], at: int = 0) -> list[list[str]]:
   return out
 
 
-def codes_env_problem(text: str, codes: list[str], several=()) -> str | None:
+def codes_env_problem(text: str, codes: list[str], several=(), builds=()) -> str | None:
   """What is wrong with the environments of a job script whose runs run several builds (None: nothing): each code
   its {CODE.env} on a line of its own, before the first line that runs its build ({CODE.build}, {CODE.prefix}),
   which some line does; no {env}, {prefix}, {build} or {src} without the code (which one's?). several: the codes
   with several builds in each run (several variants): their placeholders only in a # shipyard: for CODE block
-  (written once per build), each block with its {CODE.env} before it runs the build."""
+  (written once per build), each block with its {CODE.env} before it runs the build; or each build by name,
+  {CODE:VARIANT.env} before {CODE:VARIANT.prefix} (builds: [(code, variant)] of the runs)."""
   lines = text.splitlines()
   i0 = script_header_end(lines)
   inside = [[]] * i0 + block_lines(lines, i0)
   i = script_header_end(lines)
-  if any(ENV_PH.search(x) or CODE_ENV_PH.search(x) for x in lines[:i]):
+  if any(ENV_PH.search(x) or SLOT_ENV_PH.search(x) for x in lines[:i]):
     return "the job script: the environments ({CODE.env}) are not for the #SBATCH lines: each on a line of its own below them"
   body = [(n, lines[n]) for n in range(i, len(lines)) if not lines[n].lstrip().startswith("#")]
   for n, x in body:
@@ -173,7 +178,39 @@ def codes_env_problem(text: str, codes: list[str], several=()) -> str | None:
     m = CODE_ENV_PH.search(x)
     if m and m[1] not in codes:
       return f"the job script, line {n + 1}: {{{m[1]}.env}}: {m[1]} is not a code of the study ({', '.join(codes)})"
+    for m in ONE_BUILD_PH.finditer(x):  # ({CODE:VARIANT.…}: a build of these runs, of a code with several here)
+      if m[1] not in codes:
+        return f"the job script, line {n + 1}: {m[0]}: {m[1]} is not a code of these runs ({', '.join(codes)})"
+      if (m[1], m[2]) not in builds:
+        return (f"the job script, line {n + 1}: {m[0]}: {m[1]}:{m[2]} is not a build of these runs (they run "
+                f"{', '.join(f'{c}:{v}' for c, v in builds)})")
+      if m[1] not in several:
+        return f"the job script, line {n + 1}: {m[0]}: these runs have one build of {m[1]}: {{{m[1]}.{m[3]}}}"
   for c in several:
+    named = [(n, m) for n in range(i0, len(lines)) if not lines[n].lstrip().startswith("#")
+             for m in ONE_BUILD_PH.finditer(lines[n]) if m[1] == c]  # ({CODE:VARIANT.…}: each build by name)
+    if named:
+      if any(c in inside[n] for n, _ in named):
+        n, m = next((n, m) for n, m in named if c in inside[n])
+        return (f"the job script, line {n + 1}: {m[0]} inside a # shipyard: for {c} block (written once per build): there "
+                f"{{{c}.{m[3]}}}, that build's")
+      if any(BLOCK_FOR.match(x) and c in re.split(r"[,\s]+", BLOCK_FOR.match(x)[1]) for x in lines[i0:]):
+        return (f"the job script: the builds of {c} either in a # shipyard: for {c} block (once per build) or each by name "
+                f"({{{c}:VARIANT.env}} …), not both")
+      for v in [v for x, v in builds if x == c]:
+        b = f"{c}:{v}"
+        at = [n for n, m in named if m[2] == v and m[3] == "env"]
+        runs = [n for n, m in named if m[2] == v and m[3] in ("prefix", "build")]
+        if not runs:
+          return (f"the job script runs nothing of {b} (each build of {c} by name: a line {{{b}.env}}, then e.g. "
+                  f"{{launcher}} {{{b}.prefix}}/bin/program)")
+        if not at:
+          return f"the job script loads no environment of {b}: a line {{{b}.env}} before its first launch (line {runs[0] + 1})"
+        bad = next((n for n in at if lines[n].strip() != f"{{{b}.env}}"), None)
+        if bad is not None:
+          return f"the job script, line {bad + 1}: {{{b}.env}} stands on a line of its own (it is several lines)"
+        if runs[0] < at[0]:
+          return f"the job script, line {runs[0] + 1} runs {b} before its environment is loaded ({{{b}.env}} on line {at[0] + 1})"
     own = re.compile(rf"(?<![$\{{]){{{re.escape(c)}\.(env|prefix|build|src|variant)}}")
     blocks, cur = [], None
     for n in range(i0, len(lines)):
@@ -184,14 +221,19 @@ def codes_env_problem(text: str, codes: list[str], several=()) -> str | None:
       if not m or lines[n].lstrip().startswith("#"):
         continue
       if c not in inside[n]:
-        return (f"the job script, line {n + 1}: {m[0]}: each run has several builds of {c} (several variants): only inside a "
+        return (f"the job script, line {n + 1}: {m[0]}: each run has several builds of {c} (several variants): which one's? "
+                f"{' or '.join(f'{{{c}:{v}.{m[1]}}}' for x, v in builds if x == c) or f'{{{c}:VARIANT.{m[1]}}}'}, or inside a "
                 f"# shipyard: for {c} block (written once per build, {m[0]} that build's)")
       if m[1] == "env":
         cur["env"].append(n)
       if re.search(rf"(?<![$\{{]){{{re.escape(c)}\.(?:prefix|build)}}", lines[n]):
         cur["runs"].append(n)
+    if named:
+      continue
     if not any(b["runs"] for b in blocks):
-      return (f"the job script runs nothing of {c}: a # shipyard: for {c} block (once per build of {c}) with {{{c}.env}} and "
+      ex = next((f"{c}:{v}" for x, v in builds if x == c), f"{c}:VARIANT")
+      return (f"the job script runs nothing of {c}: each of its builds by name ({{{ex}.env}}, then e.g. {{launcher}} "
+              f"{{{ex}.prefix}}/bin/program), or a # shipyard: for {c} block (once per build of {c}) with {{{c}.env}} and "
               f"e.g. {{launcher}} {{{c}.prefix}}/bin/program")
     for b in blocks:
       if b["runs"] and not b["env"]:
@@ -235,7 +277,7 @@ def env_levels(text: str, several=()) -> list[str]:
       opened = {c: d for c, d in opened.items() if d != len(stack)} if opened else opened
     if x.startswith("#"):
       continue
-    for e in CODE_ENV_PH.finditer(line):
+    for e in SLOT_ENV_PH.finditer(line):
       if e[1] in opened and len(stack) == opened[e[1]]:
         out.append(f"the job script, line {n + 1}: {{{e[1]}.env}} is loaded once per build of {e[1]} (# shipyard: for {e[1]}), each in "
                    f"the same shell as the one before: inside the block, a subshell around it and its launch (a line ( before, ) after)")
@@ -243,7 +285,7 @@ def env_levels(text: str, several=()) -> list[str]:
       if len(stack) > 1:
         stack.pop()
       x = x[1:].strip()
-    for m in CODE_ENV_PH.finditer(line):
+    for m in SLOT_ENV_PH.finditer(line):
       where = tuple(stack)
       for c, (other, ln) in seen.items():
         if other == where and c != m[1]:
@@ -256,7 +298,7 @@ def env_levels(text: str, several=()) -> list[str]:
       if x.endswith(")"):
         stack.pop()
   return out
-LAUNCH_PH = re.compile(r"(?<![$\{])\{(?:launcher|srun|prefix|build|[A-Za-z_][\w-]*\.(?:prefix|build))\}")
+LAUNCH_PH = re.compile(r"(?<![$\{])\{(?:launcher|srun|prefix|build|[A-Za-z_][\w-]*(?::[\w-]+)?\.(?:prefix|build))\}")
 
 
 def env_problem(text: str) -> str | None:
@@ -284,7 +326,7 @@ def env_block(env_sh: str, run_env: list[str], requires: list[str], code: str | 
   """The lines {env} is: the build's env.sh, the run settings, a stop if a variable they must set is not set, and a
   record of the environment as it then is (shipyard-run.txt, in the directory it runs in). code: {CODE.env}, of a
   run of several codes (first: the first of them; the others add to the record)."""
-  name = (f"{{{code}.env}}" if ":" not in code else f"{{{code.split(':')[0]}.env}} of {code}") if code else "{env}"
+  name = f"{{{code}.env}}" if code else "{env}"  # ({CODE:VARIANT.env}: of that build, also written by a # shipyard: for CODE block)
   out = [f"# {name}: the build's environment (its env.sh), then the run settings (machine, environment, codes, study)",
          f"source {shlex.quote(env_sh)}", *run_env]
   out += [f'[ -n "${{{v}+x}}" ] || {{ echo "[shipyard] run environment: {v} is not set (requires_run_env)" >&2; exit 3; }}'
@@ -952,7 +994,7 @@ class Study:
       except ValueError as e:
         del base.views[key]
         raise ValueError(f"{e}".replace(f"{base.name}: ", f"{base.name}: {base.group_name(k)}: ", 1)) from None
-      v.script_problem = codes_env_problem(v.script_text, gc, v.several) or v.one_run_problem()
+      v.script_problem = codes_env_problem(v.script_text, gc, v.several, v.unit) or v.one_run_problem()
     return base.views[key]
 
   def unit_view(self, unit) -> Study:
@@ -1483,7 +1525,8 @@ class Study:
   def env_tokens(self) -> dict:
     """{env} (its runs running several codes: {CODE.env} of each) as the job script is filled: put_env puts its lines."""
     if getattr(self, "codes_in_run", False):  # (several builds of a code: each block's, the points' own)
-      return {f"{c}.env": env_token(c) for c in self.group_codes if c not in self.several}
+      return {**{f"{c}.env": env_token(c) for c in self.group_codes if c not in self.several},
+              **{f"{c}:{x}.env": env_token(f"{c}:{x}") for c, x in self.unit if c in self.several}}  # ({CODE:VARIANT.env})
     return {"env": ENV_TOKEN}
 
   def script_of(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None) -> dict:

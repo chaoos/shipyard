@@ -412,10 +412,24 @@ examples:
      {launcher} {quda.prefix}/bin/invert_test --dim {n}
    )
    ```
-   Several builds of one code in a group (`quda:a` and `quda:b`): their lines go in a block
-   `# shipyard: for quda` … `# shipyard: end`, written once per build of quda (each copy starts with
-   a comment `# quda:a`), with `{quda.env}`, `{quda.prefix}`, `{quda.variant}` that build's; give each
-   its own output file (`out_{quda.variant}.txt`). Each build is a point of the run (a row of the
+   Several builds of one code in a group (`quda:a` and `quda:b`): each by name, `{quda:a.env}`,
+   `{quda:a.prefix}`, `{quda:a.build}`, `{quda:a.src}`, `{quda:a.variant}` (the same rules: each
+   `{quda:a.env}` on a line of its own, before that build's launch, best in a subshell of its own):
+   ```bash
+   (
+     {quda:a.env}
+     {launcher} {quda:a.prefix}/bin/invert_test --dim {n} > out_a.txt
+   )
+   (
+     {quda:b.env}
+     {launcher} {quda:b.prefix}/bin/invert_test --dim {n} > out_b.txt
+   )
+   ```
+   or, for many of them, a block `# shipyard: for quda` … `# shipyard: end`, written once per build
+   of quda (each copy starts with a comment `# quda:a`), with `{quda.env}`, `{quda.prefix}`,
+   `{quda.variant}` that build's (one or the other for a code, not both). Give each build its own
+   output file (`out_{quda.variant}.txt` in a block); the placeholders on the right list each
+   build's. Each build is a point of the run (a row of the
    results, `code` and `variant` its columns); a value taken with `code = …` comes from that code's
    lines (two builds writing to one stdout: patterns that tell them apart, or a file of each). The run
    waits for each of its builds and runs on the machines where all of them are built; the record

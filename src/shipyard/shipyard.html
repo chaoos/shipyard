@@ -2232,7 +2232,7 @@ const HL_KW = {
   sh: new Set('if then else elif fi for while until do done case esac in function return exit export source local set unset shift break continue select time readonly declare trap eval exec'.split(' ')),
   py: new Set('def class return if elif else for while in not and or is None True False import from as with try except finally raise pass break continue lambda yield global nonlocal assert del async await'.split(' ')),
   toml: new Set(['true', 'false'])};
-const HL_PH = /\{\{?(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?|(?=[\w \t\[\]().,+\-*/%]*[A-Za-z_])[\w \t\[\]().,+\-*/%]*[-+*/%(][\w \t\[\]().,+\-*/%]*)\}\}?/y;  // ({name}, {name[0]}, {a[0] * b[0]})
+const HL_PH = /\{\{?(?:[A-Za-z_][\w-]*:[\w-]+\.(?:env|prefix|build|src|variant)|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?|(?=[\w \t\[\]().,+\-*/%]*[A-Za-z_])[\w \t\[\]().,+\-*/%]*[-+*/%(][\w \t\[\]().,+\-*/%]*)\}\}?/y;  // ({name}, {name[0]}, {a[0] * b[0]})
 const HL_RULES = {  // [class, sticky regex, where: 'line' (at a line's start), 'word' (not after a word character)]
   sh: [['hb', /[ \t]*#SBATCH[^\n]*/y, 'line'], ['hc', /#[^\n]*/y, 'space'], ['hs', /'[^']*'?/y], ['dq', /"(?:\\[\s\S]|[^"\\])*"?/y],
        ['hv', /\$\{[^}\n]*\}?|\$[A-Za-z_]\w*|\$[0-9@#?*$!-]/y], ['hp', HL_PH], ['w', /[A-Za-z_][\w-]*/y, 'word'], ['hn', /\d+(?:\.\d+)?\b/y, 'word']],
@@ -5173,11 +5173,10 @@ function scriptTemplate(f, unit = formUnits(f)[0]) {
   const flags = (f.uses || []).some(u => u.value && u.as === 'flag');
   if (unit && unit.group !== undefined) {  // (builds that run together: each in a subshell, its own environment)
     L.push("# each build: its environment (its build's env.sh, the run settings) in a subshell of its own, then its program");
-    for (const c of unitCodes(unit)) {
-      const n = unit.builds.filter(x => x.split(':')[0] === c).length;
-      if (n > 1) L.push(`# shipyard: for ${c}`, `# (written once per build of ${c}: its environment, its prefix, its variant)`);
-      L.push('(', `  {${c}.env}`, `  {launcher} {${c}.prefix}/bin/PROGRAM` + (flags ? ' {args}' : '') + (n > 1 ? ` > out_{${c}.variant}.txt` : ''), ')');
-      if (n > 1) L.push('# shipyard: end');
+    for (const c of unitCodes(unit)) {  // (a code with several builds here: each by name, {CODE:VARIANT.env} …)
+      const mine = unit.builds.filter(x => x.split(':')[0] === c);
+      for (const b of mine.length > 1 ? mine : [c])
+        L.push('(', `  {${b}.env}`, `  {launcher} {${b}.prefix}/bin/PROGRAM` + (flags ? ' {args}' : '') + (mine.length > 1 ? ` > out_${b.split(':')[1]}.txt` : ''), ')');
     }
     return L.join('\n') + '\n';
   }
@@ -5376,7 +5375,7 @@ function codeSelHtml(f, v, title, all = true) {  // (several codes: which one a 
 }
 function scriptCodesHtml(f) {  // (several job scripts: a code's builds that run alone, each group of builds that run together; one shown)
   const units = formUnits(f), cur = curUnit(f);
-  const help = cur.group !== undefined ? `<div class="help" style="margin:4px 0">One job script runs ${cur.builds.map(x => `<code>${esc(x)}</code>`).join(' + ')} (run together): each code's environment <code>{CODE.env}</code> on a line of its own before its launch, best each in a subshell ( … ), its build <code>{CODE.prefix}</code>${unitCodes(cur).filter(c => cur.builds.filter(x => x.split(':')[0] === c).length > 1).map(c => `; ${esc(c)} has several builds here: a <code># shipyard: for ${esc(c)}</code> … <code># shipyard: end</code> block, written once per build (<code>{${esc(c)}.env}</code>, <code>{${esc(c)}.prefix}</code>, <code>{${esc(c)}.variant}</code> that build's)`).join('')}</div>` : '';
+  const help = cur.group !== undefined ? `<div class="help" style="margin:4px 0">One job script runs ${cur.builds.map(x => `<code>${esc(x)}</code>`).join(' + ')} (run together): each code's environment <code>{CODE.env}</code> on a line of its own before its launch, best each in a subshell ( … ), its build <code>{CODE.prefix}</code>${unitCodes(cur).map(c => [c, cur.builds.filter(x => x.split(':')[0] === c)]).filter(([, bs]) => bs.length > 1).map(([c, bs]) => `; ${esc(c)} has several builds here: each by name, ${bs.map(b => `<code>{${esc(b)}.env}</code>`).join(', ')} and <code>{${esc(bs[0])}.prefix}</code> …, or a <code># shipyard: for ${esc(c)}</code> … <code># shipyard: end</code> block, written once per build (<code>{${esc(c)}.env}</code>, <code>{${esc(c)}.prefix}</code>, <code>{${esc(c)}.variant}</code> that build's)`).join('')}</div>` : '';
   if (units.length < 2) return help;
   const same = units.filter(u => u.key !== cur.key && (u.group !== undefined) === (cur.group !== undefined));
   return `<div class="row" style="margin:4px 0;gap:6px"><span class="segs" style="margin-bottom:0">${units.map(u => `<a class="${u.key === cur.key ? 'on' : ''}" data-sfscode="${esc(u.key)}" title="the job script of ${esc(u.group !== undefined ? u.builds.join(' + ') : u.label + "'s builds that run alone")}">${esc(u.label)}</a>`).join('')}</span>
@@ -5692,8 +5691,9 @@ function phCatalog(f) {
   add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'shared_dir', 'instance']);
   const u = curUnit(f);
   if (u.group !== undefined) {  // (builds that run together, the job script shown: each code's environment and paths by name)
-    add('launch', 'where', unitCodes(u).map(c => c + '.env'));
-    add('build', 'where', [...unitCodes(u).flatMap(c => [c + '.prefix', c + '.build', c + '.src', c + '.variant']), 'code', 'variant']);
+    const byName = unitCodes(u).flatMap(c => (bs => bs.length > 1 ? bs : [])(u.builds.filter(x => x.split(':')[0] === c)));  // (a code with several builds here: each by name)
+    add('launch', 'where', [...unitCodes(u).map(c => c + '.env'), ...byName.map(b => b + '.env')]);
+    add('build', 'where', [...unitCodes(u).flatMap(c => [c + '.prefix', c + '.build', c + '.src', c + '.variant']), ...byName.flatMap(b => [b + '.prefix', b + '.build', b + '.src', b + '.variant']), 'code', 'variant']);
   } else add('build', 'where', ['prefix', 'src', 'build', 'code', 'variant']);
   add('machine', 'where', ['machine', 'env', 'root']);
   const p = runPrev;
@@ -5703,7 +5703,8 @@ function phCatalog(f) {
   return out.map(x => ({...x, value: (vals[x.name] || {}).value, where: x.group === 'computed' ? exprOf[x.name] : (vals[x.name] || {}).where}));
 }
 const phHelp = n => PH_HELP[n] || (m => m ? {env: `the environment of ${m[1]}: its build's env.sh and run settings (a line of its own, before its launch; best in a subshell of its own)`,
-  prefix: `where ${m[1]}'s build is installed`, build: `${m[1]}'s build directory`, src: `${m[1]}'s source`}[m[2]] : null)(/^([\w-]+)\.(env|prefix|build|src)$/.exec(n)) || 'click: write it where the cursor is';
+  prefix: `where ${m[1]}'s build is installed`, build: `${m[1]}'s build directory`, src: `${m[1]}'s source`,
+  variant: `${m[1]}'s variant`}[m[2]] : null)(/^([\w-]+(?::[\w-]+)?)\.(env|prefix|build|src|variant)$/.exec(n)) || 'click: write it where the cursor is';
 const phChip = n => `<code class="phchip" data-ph="${esc(n)}" title="${esc(phHelp(n))}">{${esc(n)}}</code>`;
 const phFrom = k => k === 'config' ? '<span class="phfrom" title="from the configuration of the machine and code (Configuration → Runs)">⚙</span>'
   : `<a class="phfrom" data-sftab="${k}" title="defined in ${esc(TAB_NAME[k] || k)}">${TAB_NUM[k] || '?'}</a>`;

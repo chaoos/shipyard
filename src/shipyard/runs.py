@@ -1103,11 +1103,10 @@ rm -rf "$d"
     if insts:  # (a build of each code: {CODE.prefix}, {CODE.build}, {CODE.src}, not one {prefix}; several of a code: each point's)
       for k in ("prefix", "build", "src"):
         values.pop(k, None)
-      for sl, rc in renders.items():
-        if sl not in many:
-          values.update({f"{sl}.{k}": rc["values"][k] for k in ("prefix", "build", "src", "variant")})
-    if snap:  # (what the job runs: the snapshot; of a build of a code with several there: its points')
-      values.update({k: x for k, x in snap.items() if not k.startswith("_") and ":" not in k})
+      for sl, rc in renders.items():  # (several builds of a code: {CODE:VARIANT.prefix} …, each by name)
+        values.update({f"{sl}.{k}": rc["values"][k] for k in ("prefix", "build", "src", "variant")})
+    if snap:  # (what the job runs: the snapshot, {CODE:VARIANT.prefix} of a build of a code with several there too)
+      values.update({k: x for k, x in snap.items() if not k.startswith("_")})
     values["env_name"] = values.get("env", "")  # ({env} of the job script: its environment, env_block)
     shared_dir = self.shared_dir(s, study_dir, t, i0, p["slug"], run.get("build"))
     run_vals = {"study": s.name, "study_dir": study_dir, "target": t, "repeat": str(run["rep"]), "point": p["slug"],
@@ -1175,20 +1174,21 @@ rm -rf "$d"
                 for sl in insts}
       sc["text"] = put_env(sc["text"], {env_token(sl): b for sl, b in blocks.items()})
       block = blocks[sl0]
-      for sl in many:  # (several builds of a code: {CODE.env} as the page shows it, the first's)
+      for sl in many:  # (several builds of a code: {CODE.env} as the page shows it, the first's; {CODE:VARIANT.env} each)
         blocks.setdefault(code_at[sl], blocks[sl])
-      blocks = {k: b for k, b in blocks.items() if k not in many}
     else:
       env_sh = (snap or {}).get("_env_sh") or f"{root}/snapshots/b…/env.sh"  # (the plan: the snapshot not made yet)
       block = env_block(env_sh, run_env, req)
       blocks = None
       sc["text"] = put_env(sc["text"], block)
     files[RUN_SCRIPT] = sc["text"]
-    groups = {"run": list(run_vals), "launch": [*(list(dict.fromkeys(f"{c}.env" for c in code_at.values())) if insts else ["env"]), "launcher", "nodes", "ntasks", "args"],
+    groups = {"run": list(run_vals), "launch": [*(list(dict.fromkeys([*(f"{c}.env" for c in code_at.values()), *(f"{sl}.env" for sl in many)])) if insts else ["env"]),
+                                                "launcher", "nodes", "ntasks", "args"],
               "point": list(p["values"]),
               "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args") and k not in r["machine_keys"]
                         and k not in r["var_src"] and (not insts or k not in ("prefix", "build", "src"))]
-                       + [f"{c}.{k}" for c in dict.fromkeys(code_at.values()) for k in ("prefix", "build", "src", "variant")],
+                       + [f"{c}.{k}" for c in dict.fromkeys(code_at.values()) for k in ("prefix", "build", "src", "variant")]
+                       + [f"{sl}.{k}" for sl in many for k in ("prefix", "build", "src", "variant")],
               "machine": [k if k != "env" else "env_name" for k in r["machine_keys"] if k in r["values"] and k != "jobs" and k not in r["var_src"]],
               "vars": {k: r["var_src"][k] for k in r["var_src"] if k not in rv},
               "runvars": {k: run_layer_name(merged["vars_src"][k]) for k in rv},
