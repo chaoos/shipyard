@@ -29,7 +29,7 @@ from .params import instance_name, value_text
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
               "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on", "shared",
-              "show_repeats"}  # (command, resources, run, inputs: studies written before the job script)
+              "show_repeats", "one_run"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit"}
@@ -150,6 +150,54 @@ def put_env(text: str, block: list[str]) -> str:
       raise ValueError("the job script: {env} stands on a line of its own (it is several lines)")
     out += [pre + x + "\n" for x in block]
   return "".join(out)
+
+
+# A block of the job script that shipyard writes once per value of values in one run (one_run): its lines with that
+# value's placeholders; outside such a block such a value is all of them, separated by spaces (for a loop of one's own)
+BLOCK_FOR = re.compile(r"^[ \t]*#[ \t]*shipyard:[ \t]*for[ \t]+(.*?)[ \t]*$")
+BLOCK_END = re.compile(r"^[ \t]*#[ \t]*shipyard:[ \t]*end[ \t]*$")
+
+
+def script_blocks(lines: list[str], at: int = 0) -> list:
+  """The body of a job script as blocks: [line | {names, body, line, n}] (n: its line number, from at)."""
+  root, stack = [], []
+  cur = root
+  for k, line in enumerate(lines):
+    bare = line.rstrip("\r\n")
+    m = BLOCK_FOR.match(bare)
+    if m:
+      names = [x for x in re.split(r"[,\s]+", m[1]) if x]
+      if not names:
+        raise ValueError(f"the job script, line {at + k + 1}: # shipyard: for NAME (a value in one run)")
+      node = {"names": names, "body": [], "line": line, "n": at + k + 1}
+      cur.append(node)
+      stack.append(cur)
+      cur = node["body"]
+    elif BLOCK_END.match(bare):
+      if not stack:
+        raise ValueError(f"the job script, line {at + k + 1}: # shipyard: end without a # shipyard: for before it")
+      cur = stack.pop()
+    else:
+      cur.append(line)
+  if stack:
+    open_ = next(x for x in reversed(stack[-1]) if isinstance(x, dict))
+    raise ValueError(f"the job script, line {open_['n']}: # shipyard: for {' '.join(open_['names'])} without its # shipyard: end")
+  return root
+
+
+def block_names(nodes: list) -> set[str]:
+  return {n for x in nodes if isinstance(x, dict) for n in x["names"] + sorted(block_names(x["body"]))}
+
+
+def ph_names(text: str) -> set[str]:
+  """The names a text's placeholders use ({a}, {a[0]}, {a * b})."""
+  out = set()
+  for m in ANY_PH.finditer(str(text)):
+    if m[2] is not None:
+      out |= {n for n, _ in EXPR_NAME.findall(m[2])}
+    elif m[4] is not None:
+      out.add(m[4])
+  return out
 FINAL = ("completed", "failed", "timeout", "oom", "node_fail", "cancelled", "preempted", "lost")
 FAILED = tuple(s for s in FINAL if s != "completed")
 
@@ -494,7 +542,6 @@ class Study:
     lines = self.script_text.splitlines()
     if script_header_end(lines) >= len(lines):
       raise ValueError(f"{self.name}: the job script runs nothing (e.g. {{launcher}} {{prefix}}/bin/program)")
-    self.env_problem = env_problem(self.script_text)  # (its runs are not submitted while there is one)
     for k in ("resources", "run", "inputs", "command"):
       if k in d and d.get("script"):
         raise ValueError(f"{self.name}: {k} and a job script: the job script has it")
@@ -566,6 +613,8 @@ class Study:
       if glob_pat not in ALWAYS_COLLECT + self.collect:
         self.collect.append(glob_pat)
     self.hooks = self.load_hooks(d.get("hooks"))
+    self.check_one_run(d.get("one_run", []))
+    self.script_problem = env_problem(self.script_text) or self.one_run_problem()  # (its runs are not submitted while there is one)
     self.recipes = {}  # (the recipes of the instances worked out: runs.py keeps them)
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: runs.py looks)
 
@@ -794,6 +843,106 @@ class Study:
     except Exception as e:
       raise ValueError(f"{self.name}: hooks {name}: {type(e).__name__}: {e}") from None
 
+  # values in one run (one_run): all their values go into each run, whose job script covers them
+  def check_one_run(self, names):
+    """one_run = [names]: their values do not make runs of their own; each run has all of them (its points), and the
+    job script goes through them (a # shipyard: for block, or the list). A name of a group of paired values: the
+    group. Not the scaling's (the job's size), nor a value compiled in or used as an environment variable or a line
+    of a file (one per run)."""
+    if not isinstance(names, list) or not all(isinstance(x, str) and x.strip() for x in names):
+      raise ValueError(f"{self.name}: one_run = [the values whose values all go into one run, e.g. \"lattice\"]")
+    sc, dims = self.scaling, []
+    for n in names:
+      group = next((list(vs) for vs in self.zip_groups.values() if n in vs), None)
+      if n in self.axes:
+        dim = [n]
+      elif group:
+        dim = group
+      elif sc and n in (sc["over"], f"{sc['over']}_grid", "size", "local_size"):
+        raise ValueError(f"{self.name}: one_run: {n} is the scaling's: it decides the job's size, never in one run")
+      elif n in ("code", "variant"):
+        raise ValueError(f"{self.name}: one_run: {n}: not yet (a value of What varies)")
+      else:
+        raise ValueError(f"{self.name}: one_run: {n!r} is not a value of the study ({', '.join(list(self.axes) + list(self.zip)) or 'none yet'})")
+      if dim not in dims:
+        dims.append(dim)
+    self.one_run_dims = dims
+    self.one_run = {n for dim in dims for n in dim}
+    dep = set(self.one_run)  # (and the computed values worked out of them)
+    for k, expr in self.computed.items():
+      if set(calc_names(expr)) & dep:
+        dep.add(k)
+    self.one_run_dep = dep
+    if not dims:
+      if block_names(script_blocks(self.script_text.splitlines(keepends=True))):
+        raise ValueError(f"{self.name}: the job script has a # shipyard: for block, but no value is in one run (What varies)")
+      return
+    for u in self.uses:
+      for v in [u["value"], *u.get("values", [])]:
+        if v not in self.one_run:
+          continue
+        if u["as"] in COMPILE_USES:
+          raise ValueError(f"{self.name}: {v} is in one run, but used at compile time ({u['as']}): a build per value cannot "
+                           "be in one run (yet)")
+        if u["as"] in ("env", "file"):
+          raise ValueError(f"{self.name}: {v} is in one run, but used as {'an environment variable' if u['as'] == 'env' else 'a line of a file'}: "
+                           f"that is one per run; write it in the job script inside a # shipyard: for {v} block instead")
+    lines = self.script_text.splitlines(keepends=True)
+    i = script_header_end(lines)
+    bad = sorted(ph_names("".join(lines[:i])) & dep)
+    if bad:
+      raise ValueError(f"{self.name}: the job script's #SBATCH lines use {', '.join('{' + b + '}' for b in bad)}, which "
+                       "vary within a run (in one run): a job's size and options are the run's")
+    bad = sorted(ph_names(self.tasks) & dep)
+    if bad:
+      raise ValueError(f"{self.name}: tasks per run uses {', '.join('{' + b + '}' for b in bad)}, which vary within a run (in one run)")
+    wrong = sorted(block_names(script_blocks(lines[i:], i)) - self.one_run)
+    if wrong:
+      raise ValueError(f"{self.name}: the job script: # shipyard: for {', '.join(wrong)}: not in one run (What varies: in one "
+                       f"run; in one run: {', '.join(sorted(self.one_run))})")
+
+  def one_run_problem(self) -> str | None:
+    """A value in one run that the job script does not go through: no block over it, none of its placeholders (nor of
+    a computed value of it, nor {args} for one used as a flag)."""
+    if not self.one_run_dims:
+      return None
+    lines = self.script_text.splitlines(keepends=True)
+    i = script_header_end(lines)
+    body = "".join(lines[i:])
+    blocks, used = block_names(script_blocks(lines[i:], i)), ph_names(body)
+    for dim in self.one_run_dims:
+      mine = set(dim)
+      for k, expr in self.computed.items():
+        if set(calc_names(expr)) & mine:
+          mine.add(k)
+      if any(u["as"] == "flag" and u["value"] in dim for u in self.uses):
+        mine.add("args")
+      if not (blocks & set(dim)) and not (used & mine):
+        n = dim[0]
+        return (f"{', '.join(dim)} {'are' if len(dim) > 1 else 'is'} in one run, but the job script goes through none of "
+                f"{'their' if len(dim) > 1 else 'its'} values: a # shipyard: for {n} block (its lines once per value, "
+                f"with {{{n}}} that value), or {{{n}}} (all of them, separated by spaces) in a loop of your own")
+    return None
+
+  def run_groups(self) -> tuple[list[dict], list[str]]:
+    """The runs' points: as points(), each with subs (None: one point; values in one run: the points it has,
+    [{values, slug, key}]) and only the values not in one run (its slug and key: of those)."""
+    points, problems = self.points()
+    if not self.one_run:
+      return [dict(p, subs=None) for p in points], problems
+    groups = {}
+    for p in points:
+      ax = {k: v for k, v in p["axes"].items() if k not in self.one_run}
+      key = json.dumps({k: ax[k] for k in sorted(ax)}, sort_keys=True)
+      g = groups.get(key)
+      if g is None:
+        g = groups[key] = {"values": {k: v for k, v in p["values"].items() if k not in self.one_run}, "axes": ax, "key": key,
+                           "slug": self.slug(ax), "problem": None, "subs": []}
+      g["subs"].append({"values": p["values"], "slug": p["slug"], "key": p["key"]})
+      if p["problem"] and not g["problem"]:
+        g["problem"] = f"{p['slug']}: {p['problem']}"
+    return list(groups.values()), problems
+
   # the points
   def lead_axes(self) -> dict:
     """The values the scaling goes through: {OVER: counts, size (strong) or local_size (weak): sizes}."""
@@ -929,7 +1078,7 @@ class Study:
       return ps[int(idx)]
     return ANY_PH.sub(one, str(text))
 
-  def script_of(self, values: dict, lenient=False, late: dict | None = None) -> dict:
+  def script_of(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None) -> dict:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
     res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them,
     and {args}, the values used as flags), runtime (runtime_of)}. late: {placeholder: [texts]} filled with those
@@ -937,7 +1086,8 @@ class Study:
     lines = self.script_text.splitlines(keepends=True)
     i = script_header_end(lines)
     head_text = "".join(lines[:i])
-    pre, waiting = self.computed_of(values, partial=True)  # (those that need {nodes}, {ntasks}: after the #SBATCH lines)
+    per_point = (self.one_run_dep - self.one_run) if getattr(self, "one_run_dims", None) else set()  # (worked out per point)
+    pre, waiting = self.computed_of(values, partial=True, skip=per_point)  # (those that need {nodes}, {ntasks}: after the #SBATCH lines)
     values = {**values, **pre}
     for k, need in waiting.items():
       if need in ("nodes", "ntasks") and re.search(r"(?<!\$)\{" + k + r"\b", head_text) and not lenient:
@@ -960,7 +1110,7 @@ class Study:
           added.append(f"--ntasks={n}")
     vals = {"nodes": res["nodes"], "ntasks": res["ntasks"], **values}
     if waiting:  # (the computed values that need {nodes}, {ntasks}; lenient: those it can)
-      vals.update(self.computed_of({k: v for k, v in vals.items() if k not in pre}, partial=lenient)[0])
+      vals.update(self.computed_of({k: v for k, v in vals.items() if k not in pre}, partial=lenient, skip=per_point)[0])
     for k, parts in (late or {}).items():
       vals[k] = " ".join(x for x in (self.fill(p, vals, k, lenient) for p in parts) if x.strip())
     rt = self.runtime_of(vals, lenient)
@@ -970,15 +1120,81 @@ class Study:
     if on:
       rt["env"] += self.profile["setup"]
       rt["env_from"] += ["profile"] * len(self.profile["setup"])
-    text = head + self.fill("".join(lines[i:]), {**vals, "env": ENV_TOKEN}, "job script", lenient)  # ({env}: put_env)
+    points = None
+    if getattr(self, "one_run_dims", None):  # (values in one run: its points, subs; the blocks once per value)
+      body, points = self.fill_blocks(lines[i:], i, {**vals, "env": ENV_TOKEN}, subs or [], lenient)
+      text = head + body
+    else:
+      text = head + self.fill("".join(lines[i:]), {**vals, "env": ENV_TOKEN}, "job script", lenient)  # ({env}: put_env)
     return {"text": text if text.endswith("\n") else text + "\n", "sbatch": opts, "dropped": dropped, "res": res,
-            "values": vals, "runtime": rt, "added": added}
+            "values": vals, "runtime": rt, "added": added,
+            "points": [{k: x[k] for k in self.computed if k in x and k in per_point} for x in points] if points is not None else None}
 
-  def computed_of(self, values: dict, partial=False) -> tuple[dict, dict]:
+  def fill_blocks(self, lines: list[str], at: int, vals: dict, subs: list[dict], lenient=False) -> tuple[str, list[dict]]:
+    """The body of a job script with values in one run: a # shipyard: for block once per value (its lines with that
+    value's placeholders, after a comment naming it); outside one, such a value is all its values (of the points
+    there), separated by spaces; so is a computed value worked out of them. {args} and {NAME[i]}, {a * b} of such a
+    value only where it has one value."""
+    base = {k: v for k, v in vals.items() if k not in self.computed}
+    points = []
+    for sv in subs:
+      x = {**base, **sv}
+      x.update(self.computed_of({k: v for k, v in x.items() if k not in self.computed}, partial=lenient)[0])
+      x["args"] = self.runtime_of(x, lenient)["args"]
+      points.append(x)
+    vary = set(self.one_run) | {k for k in set().union(*points) if len({json.dumps(x.get(k), default=str) for x in points}) > 1} if points else set(self.one_run)
+    groups = {n: dim for dim in self.one_run_dims for n in dim}
+
+    def here(ctx):
+      v, multi = dict(vals), set()
+      for k in vary:
+        xs = list(dict.fromkeys(value_text(x[k]) for x in ctx if k in x))
+        if len(xs) == 1:
+          v[k] = next(x[k] for x in ctx if k in x)
+        elif xs:
+          v[k], multi = " ".join(xs), multi | {k}
+        else:
+          v.pop(k, None)
+      return v, multi
+
+    def one_line(line, ctx, n):
+      v, multi = here(ctx)
+      for m in ANY_PH.finditer(line):
+        names = {x for x, _ in EXPR_NAME.findall(m[2])} if m[2] is not None else {m[4]} if m[4] is not None and (m[5] is not None or m[4] == "args") else set()
+        bad = sorted(names & multi)
+        if bad and not lenient:
+          what = "{args} (the flags)" if bad == ["args"] else ", ".join("{" + b + "}" for b in bad)
+          raise ValueError(f"the job script, line {n}: {m[0]}: {what} has several values here (in one run): only inside a "
+                           f"# shipyard: for {next((b for b in bad if b in groups), sorted(self.one_run)[0])} block")
+      return self.fill(line, v, f"job script, line {n}", lenient)
+
+    def render(nodes, ctx, n0):
+      out, n = [], n0
+      for x in nodes:
+        if isinstance(x, str):
+          n += 1
+          out.append(one_line(x, ctx, n))
+          continue
+        names = list(dict.fromkeys(m for nm in x["names"] for m in groups.get(nm, [nm])))
+        ind = x["line"][:len(x["line"]) - len(x["line"].lstrip())]
+        combos = {}
+        for c in ctx:
+          combos.setdefault(tuple(value_text(c.get(k, "")) for k in names), []).append(c)
+        for key, part in combos.items():
+          out.append(f"{ind}# {', '.join(f'{k}={val}' for k, val in zip(names, key))}\n")
+          out += render(x["body"], part, x["n"])
+        n = x["n"] + sum(1 for _ in x["body"])
+      return out
+    return "".join(render(script_blocks(lines, at), points, at)), points
+
+  def computed_of(self, values: dict, partial=False, skip=()) -> tuple[dict, dict]:
     """The study's computed values of a run ({name: number or grid text}, in their order) and, partial, those not
-    worked out for a value not there (yet): {name: the value it needs}. Not partial: that is an error too."""
+    worked out for a value not there (yet): {name: the value it needs}. Not partial: that is an error too. skip:
+    those not worked out here (of values in one run: per point)."""
     out, late = {}, {}
     for k, expr in self.computed.items():
+      if k in skip:
+        continue
       if k in values and k not in out:
         raise ValueError(f"computed value {k}: the name of a value of the run ({{{k}}}): rename it")
       try:
@@ -1872,6 +2088,29 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
   return out, problems
 
 
+def point_metrics(study, local: Path, r) -> list[dict]:
+  """A run of several points (one_run): [{slug, values, computed, metrics, problems}], each point's values taken from
+  the files of its run (its output paths filled with its values)."""
+  out = []
+  for x in json.loads(r["points"] or "[]"):
+    m, pr = extract_metrics(study, local, {**x["values"], **x.get("computed", {})})
+    out.append({**x, "metrics": m, "problems": pr})
+  return out
+
+
+def point_rows(r) -> list[dict]:
+  """A row of runs as the rows of the results: itself, or (a run of several points) one per point, with the point's
+  values (point), slug (point_slug; slug stays the run's: its directory), computed values, metrics and problems."""
+  r = dict(r)
+  pts = json.loads(r.get("points") or "null")
+  if not pts:
+    return [r]
+  comp = json.loads(r.get("computed") or "{}")
+  return [{**r, "point_slug": x["slug"], "point": json.dumps(x["values"]), "computed": json.dumps({**comp, **x.get("computed", {})}),
+           "metrics": json.dumps(x["metrics"]) if "metrics" in x else None, "problems": json.dumps(x.get("problems") or []), "sub": k}
+          for k, x in enumerate(pts)]
+
+
 def regex_group(e: dict, rx: re.Pattern):
   """Which group of a value's pattern is the value: its group, else the first ( ), else the whole match."""
   g = e.get("group")
@@ -2024,7 +2263,7 @@ def write_if_changed(path: Path, text: str) -> bool:
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
 STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "tasks", "script", "collect",
-               "hooks", "results", "keep", "combine", "only", "leave_out", "show_repeats", "array_limit"]
+               "hooks", "results", "keep", "combine", "only", "leave_out", "show_repeats", "one_run", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
 
@@ -2100,9 +2339,11 @@ def study_to_form(data: dict, d: Path) -> dict:
     "array_limit": str(data.get("array_limit", "") or ""),
     "scaling": {"kind": sc.get("kind", ""), "over": sc.get("over", "nodes"), "counts": list_text(sc.get("counts", [])),
                 "size": list_text(sc.get("size", []))},
-    "axes": [{"name": k, "values": list_text(v), "zip": "", "about": str(data.get("about", {}).get(k, ""))} for k, v in data.get("axes", {}).items()]
+    "axes": [{"name": k, "values": list_text(v), "zip": "", "about": str(data.get("about", {}).get(k, "")),
+              "one_run": k in (data.get("one_run") or [])} for k, v in data.get("axes", {}).items()]
             + [{"name": k, "values": list_text(v), "zip": g or next(c for c in "ABCDEFGHIJ" if c not in zip_groups(data.get("zip", {}))),
-                "about": str(data.get("about", {}).get(k, ""))} for g, vs in zip_groups(data.get("zip", {})).items() for k, v in vs.items()],
+                "about": str(data.get("about", {}).get(k, "")), "one_run": bool(set(vs) & set(data.get("one_run") or []))}
+               for g, vs in zip_groups(data.get("zip", {})).items() for k, v in vs.items()],
     "computed": [{"name": str(k), "expr": str(v), "about": str(data.get("about", {}).get(k, ""))} for k, v in (data.get("computed") or {}).items()],
     "script": read(data["script"]) if data.get("script") else legacy_script(data) if data.get("command") else "",
     "files": files,
@@ -2286,13 +2527,15 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if not size:
       raise ValueError("scaling: the problem size" + (" (of the whole problem)" if t("kind", sc) == "strong" else f" per one of {over}"))
     data["scaling"] = {"kind": t("kind", sc), "over": over, "counts": counts, "size": size}
-  axes, zipped, about = {}, {}, {}
+  axes, zipped, about, one_run = {}, {}, {}, []
   for a in f.get("axes") or []:
     n = t("name", a)
     if not n:
       if t("values", a) or t("about", a):
         raise ValueError("values without a name")
       continue
+    if a.get("one_run"):  # (its values all in one run: one_run; a group of paired values: by any of its names)
+      one_run.append(n)
     if t("about", a):
       about[n] = t("about", a)
     if not re.fullmatch(r"[A-Za-z_]\w*", n):
@@ -2335,6 +2578,9 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     data["about"] = about
   if axes:
     data["axes"] = axes
+  if one_run:
+    groups = {n: g for g, vs in zipped.items() for n in vs}
+    data["one_run"] = [n for k, n in enumerate(one_run) if n not in groups or groups[n] not in {groups.get(m) for m in one_run[:k]}]
   if zipped:  # (one group: [zip] as before; several: [zip.A], [zip.B])
     data["zip"] = next(iter(zipped.values())) if len(zipped) == 1 else zipped
   rows, old_src = [], {x.get("name"): x.get("source") for x in old.get("files", [])} | dict(old.get("inputs", {}))

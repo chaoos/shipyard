@@ -548,7 +548,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .srow.fcoll.closed { padding: 3px 8px; margin: 4px 0; }
 .srow.fcoll:not(.closed) .fsum { display: none; }
 .srow.axes { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
-.vtab { display: grid; grid-template-columns: minmax(140px, 220px) minmax(110px, 170px) minmax(0, 1fr) 190px; column-gap: 10px; margin: 8px 0; }
+.vtab { display: grid; grid-template-columns: minmax(140px, 220px) minmax(110px, 170px) minmax(0, 1fr) auto; column-gap: 10px; margin: 8px 0; }
 .vrow { display: contents; }
 .vrow > span { padding: 5px 0; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 6px; min-width: 0; }
 .vrow.vhead > span { border-top: 0; padding: 0 0 2px; font-size: 12px; }
@@ -557,6 +557,8 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .vrow .vfield:has([data-scbad]) { flex-wrap: wrap; } .vrow [data-scbad] { flex-basis: 100%; margin-top: 0 !important; font-size: 12.5px; } .vrow [data-scbad]:empty { display: none; }
 .vrow select.zipsel { width: auto; flex: none; font-size: 12.5px; padding: 2px 4px; color: var(--muted); }
 .vrow select.zipsel.on { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.vrow label.onerun { display: inline-flex; gap: 4px; align-items: center; font-size: 12.5px; color: var(--muted); white-space: nowrap; cursor: pointer; }
+.vrow label.onerun.on { color: var(--accent); font-weight: 600; }
 .vrow .vhint { grid-column: 2 / -1; margin: -2px 0 6px; font-size: 12.5px; color: var(--muted); }
 @media (max-width: 700px) { .vtab { grid-template-columns: minmax(0, 1fr); } .vrow .vhint { grid-column: 1; } .vrow.vhead { display: none; } }
 .srow.extract { display: grid; grid-template-columns: 120px 220px 120px minmax(0, 1fr) 120px 110px 96px 150px auto; gap: 8px; align-items: center; }
@@ -3940,7 +3942,8 @@ function askTry(d) {
     dl.className = 'ask wide';
     const pts = d.points || [], ts = d.all_targets || [], axes = Object.keys(d.axes || {});
     const resText = r => !r ? '' : [r.nodes ? `${r.nodes} node${r.nodes > 1 ? 's' : ''}` : '', r.ntasks ? `${r.ntasks} task${r.ntasks > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
-    const valsText = p => (axes.length ? axes : Object.keys(p.values)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(p.values[n])}`).join('  ');
+    const valsText = p => (axes.length ? axes : Object.keys(p.values)).filter(n => !(d.one_run || []).includes(n)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(p.values[n])}`).join('  ')
+      + (p.npoints ? `  (${p.npoints} points: ${(d.one_run || []).join(', ')})` : '');
     dl.innerHTML = `<form method="dialog"><h4>Try ${esc(d.title || d.name)}</h4>
       <p class="meta">Trial runs, to check that the study runs and its values come back: in directories of their own (<code>trial/</code>, here and on the machines), never in the study's results. They stay until <b>Delete trial data…</b>.</p>
       <div class="row"><b>Points</b><span class="meta">(<a href="#" data-tall="1">all</a> · <a href="#" data-tall="">none</a>)</span></div>
@@ -4639,6 +4642,8 @@ function plotData(p) {
     if (pts.length) out.lines.push(line);
   }
   if (!('nruns' in out.vars)) out.vars.nruns = plotNruns(out.lines.flatMap(l => l.pts));  // (the runs in the plot's points)
+  const one = (runData && runData.one_run) || [], jobWide = (p.y || []).filter(y => ['elapsed_s', 'node_hours'].includes(y));
+  if (jobWide.length && [p.x, ser].some(k => one.includes(k))) out.warn.push(`${jobWide.map(y => `<code>${y}</code>`).join(', ')} ${jobWide.length > 1 ? 'are' : 'is'} the whole run's, and ${one.filter(k => [p.x, ser].includes(k)).map(k => `<code>${esc(k)}</code>`).join(', ')} varies within a run (in one run): each of its points shows the same`);
   out.mixed = [...mixed];
   if (out.mixed.length) out.warn.push(`a point mixes runs with different ${out.mixed.map(a => `<code>${esc(a)}</code>`).join(', ')}: fix ${out.mixed.length > 1 ? 'them' : 'it'} (below) or use ${out.mixed.length > 1 ? 'one' : 'it'} as series`);
   if (!out.lines.length) out.none = `No numbers of ${(p.y || []).map(y => `<code>${esc(y)}</code>`).join(', ') || 'y'} over <code>${esc(p.x)}</code> in these runs.`;
@@ -5141,7 +5146,7 @@ function renameValue(f, a, b) {
     if (Array.isArray(u.values)) u.values = u.values.map(n => n === a ? b : n);
     u.text = u.as === 'script' ? sh(u.text) : ph(u.text);
   }
-  f.script = ph(f.script);
+  f.script = ph(f.script).replace(/^([ \t]*#[ \t]*shipyard:[ \t]*for[ \t]+)(.*)$/gm, (m, s, ns) => s + ns.split(/([,\s]+)/).map(x => x === a ? b : x).join(''));  // (a block over it)
   f.tasks = ph(f.tasks);
   if (f._tmpl !== undefined) f._tmpl = ph(f._tmpl);
   for (const x of f.files || []) { x.text = ph(x.text); x.name = ph(x.name); }
@@ -5305,10 +5310,16 @@ function pointCount(f) {
     if (ls.length > 1) return `<span class="cellerr">the paired values${groups.length > 1 ? ' ' + esc(g) : ''} need as many values each (${as.map(a => `${esc(a.name.trim())}: ${axisValues(a).length}`).join(', ')})</span>`;
     prod *= ls[0];
   }
-  const n = prod, t = (f.targets || []).length, r = Math.max(1, parseInt(f.repeats) || 1);
+  // (values in one run: each run has all their values; a group of paired values once)
+  const inOne = named.filter(a => a.one_run), seen = new Set();
+  let per = 1;
+  for (const a of inOne) { const g = zipOf(a); if (g && seen.has(g)) continue; if (g) seen.add(g); per *= axisValues(a).length; }
+  const n = prod, t = (f.targets || []).length, r = Math.max(1, parseInt(f.repeats) || 1), k = per > 0 ? n / per : 0;
   const w = parseInt(f.warmup) || 0;
-  return `${n} point${n !== 1 ? 's' : ''} × ${t} target${t !== 1 ? 's' : ''}${r > 1 ? ` × ${r} repeats` : ''} = <b>${n * t * r} runs</b>${w > 0 ? (w < r ? ` (${n * t * w} warm-up)` : ' <span class="bad">· the warm-up repeats must be fewer than the repeats</span>') : ''}`;
+  const runs = per > 1 ? `${k} run${k !== 1 ? 's' : ''} of ${per} points each (${esc([...new Set(inOne.map(a => zipOf(a) ? 'paired ' + zipOf(a) : a.name.trim()))].join(', '))} in one run)` : `${n} point${n !== 1 ? 's' : ''}`;
+  return `${runs} × ${t} target${t !== 1 ? 's' : ''}${r > 1 ? ` × ${r} repeats` : ''} = <b>${k * t * r} runs</b>${per > 1 ? ` (${n * t * r} points in the results)` : ''}${w > 0 ? (w < r ? ` (${k * t * w} warm-up)` : ' <span class="bad">· the warm-up repeats must be fewer than the repeats</span>') : ''}`;
 }
+const ONE_TIP = 'In one run: all its values go into each run, instead of a run per value (the runs are not multiplied by it). The job script goes through them: a block # shipyard: for NAME … # shipyard: end (written once per value, {NAME} that value), or {NAME} (all of them, separated by spaces) in a loop of your own. Each value is still a point of its own in the results and plots: give each its own output file ({NAME} in its path). Not for a value compiled in, nor one the #SBATCH lines use. Paired values: the group.';
 function readStudyForm() {
   const root = $('#study-form');
   if (!root || !runForm) return runForm;
@@ -5321,7 +5332,7 @@ function readStudyForm() {
   for (const k of ['variants', 'targets']) f[k] = [...root.querySelectorAll(`[data-sl="${k}"]:checked`)].map(x => x.value);
   const rows = k => [...root.querySelectorAll(`[data-srow="${k}"]`)];
   const val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? (e.type === 'checkbox' ? e.checked : e.value) : ''; };
-  f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip') || '', about: val(r, 'about')}));
+  f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip') || '', about: val(r, 'about'), one_run: !!val(r, 'one_run')}));
   f.computed = rows('computed').map(r => ({name: val(r, 'name'), expr: val(r, 'expr'), about: val(r, 'about')}));
   f.outputs = rows('outputs').map(r => ({name: val(r, 'name'), path: val(r, 'path'), about: val(r, 'about'), keep: val(r, 'keep')}));
   if (root.querySelector('[data-skeep]')) f.keep_std = Object.fromEntries([...root.querySelectorAll('[data-skeep]')].map(x => [x.dataset.skeep, x.checked]));
@@ -5362,6 +5373,7 @@ function studyEditorHtml(isNew) {
     <span class="vfield"><input type="text" data-r="values" value="${esc(a.values)}" placeholder="cg, gmres, bicgstab" spellcheck="false" class="mono" title="its values, separated by commas"></span>
     <span class="vextra"><select data-r="zip" class="zipsel${zipOf(a) ? ' on' : ''}" title="Paired: goes through its values together with the others of its group (1st with 1st, 2nd with 2nd …) instead of every combination; the groups (A, B …) are crossed with each other and with the values not paired. E.g. v1, v2 in A and v3, v4 in B: each pair of v1, v2 with each pair of v3, v4">${
       [...new Set(['', 'A', 'B', 'C', 'D', ...(f.axes || []).map(zipOf).filter(Boolean)])].map(g => `<option value="${esc(g)}" ${g === zipOf(a) ? 'selected' : ''}>${g ? 'paired ' + esc(g) : 'not paired'}</option>`).join('')}</select>
+    <label class="onerun${a.one_run ? ' on' : ''}" title="${esc(ONE_TIP)}"><input type="checkbox" data-r="one_run" ${a.one_run ? 'checked' : ''}>in one run</label>
     <button class="small" data-srm="axes" data-i="${i}">Remove</button></span></div>`;
   const computedRow = (c, i) => `<div class="vrow" data-srow="computed"><span class="vdesc"><input type="text" data-r="about" value="${esc(c.about || '')}" placeholder="what it is (optional)" spellcheck="false" title="what the value is: shown with it"></span>
     <span class="vname"><input type="text" data-r="name" value="${esc(c.name)}" placeholder="ranks_grid" spellcheck="false" class="mono" title="a name: {NAME} is its value in the job script and the files"></span>
@@ -5478,7 +5490,7 @@ function studyEditorHtml(isNew) {
       `<div id="sf-patch">${patchHtml()}</div>`],
     ['varies', 'What varies', 'What varies between runs', 'Each run is one <i>point</i>: one value of everything that varies. Choose a scaling study and/or add values of your own; every combination is run, except that values <i>paired</i> in a group (A, B …) go through their values together (1st with 1st …), and the groups are crossed with the rest. Each name becomes a placeholder, <code>{NAME}</code>, for the job script and the files.', `
       ${scaling}
-      <div class="subhead">Other values <span class="help">anything else to compare: e.g. <code>SOLVER</code> = <code>cg, gmres</code>, <code>BLOCK</code> = <code>8, 16, 32</code>, an input deck. Paired values go through their values together instead of every combination</span><button class="small" data-sadd="axes">+ Value</button><button class="small" data-sbranches title="A value BRANCH whose values are branches of the code: a build of each">+ Compare branches</button></div>
+      <div class="subhead">Other values <span class="help">anything else to compare: e.g. <code>SOLVER</code> = <code>cg, gmres</code>, <code>BLOCK</code> = <code>8, 16, 32</code>, an input deck. Paired values go through their values together instead of every combination. <i>In one run</i>: all of a value's values go into each run (one job goes through them: <code># shipyard: for NAME</code> … <code># shipyard: end</code> in the job script), each still a point of the results</span><button class="small" data-sadd="axes">+ Value</button><button class="small" data-sbranches title="A value BRANCH whose values are branches of the code: a build of each">+ Compare branches</button></div>
       ${(f.axes || []).length ? `<div class="vtab">${vhead}${(f.axes || []).map(axisRow).join('')}</div>` : ''}
       <div class="subhead">Computed values <span class="help">worked out for each run from the others, e.g. <code>ranks_grid</code> = <code>nodes_grid * node_ranks</code> (with a run var <code>node_ranks</code> of each run environment: how one node's ranks split), <code>local_lattice</code> = <code>size / ranks_grid</code>. Grids go part by part: <code>2x3x4 * 3</code> = <code>6x9x12</code>, <code>2x3x4 * 5x6x7</code> = <code>10x18x28</code>; <code>/</code> must divide (<code>//</code> rounds down); <code>prod(g)</code>, <code>sum</code>, <code>min</code>, <code>max</code>, <code>g[0]</code>. Each is a placeholder, <code>{NAME}</code>, and a column of the results</span><button class="small" data-sadd="computed">+ Computed value</button></div>
       ${(f.computed || []).length ? `<div class="vtab">${chead}${(f.computed || []).map(computedRow).join('')}</div>` : ''}
@@ -6607,10 +6619,12 @@ function runsTable(d) {
     if (!rows.has(k)) rows.set(k, {slug: r.slug, rep: r.rep, values: r.values, by: {}});
     rows.get(k).by[r.target] = r;
   }
-  const names = axes.length ? axes : Object.keys((d.runs[0] || {}).values || {});
-  return `<table class="runs"><tr><th>${every.length > 1 ? onFilter(d.runs, 'runs') : ''}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${d.repeats > 1 ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(t)}</th>`).join('')}</tr>
-    ${[...rows.values()].map(row => `<tr${isWarm(d, row.rep) ? ` class="warmrow" title="${esc(WARM_TIP)}"` : ''}><td><input type="checkbox" data-pt="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="act on this point only"></td>
-      ${names.map(n => `<td class="vals mono">${esc(row.values[n] === undefined ? '' : valText(row.values[n]))}</td>`).join('')}${d.repeats > 1 ? `<td data-sort="${row.rep}" style="white-space:nowrap">${row.rep}${warmBadge(d, row.rep)}</td>` : ''}
+  const one = d.one_run || [], names = (axes.length ? axes : Object.keys((d.runs[0] || {}).values || {})).filter(n => !one.includes(n));
+  for (const row of rows.values()) { const r = Object.values(row.by)[0]; row.npoints = r.npoints; row.subs = r.subs; }
+  const oneTip = `In one run (What varies): ${one.join(', ')}. Each run goes through all their values, each a point of the results:`;
+  return `<table class="runs"><tr><th>${every.length > 1 ? onFilter(d.runs, 'runs') : ''}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${one.length ? `<th title="${esc(oneTip)}">points</th>` : ''}${d.repeats > 1 ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(t)}</th>`).join('')}</tr>
+    ${[...rows.values()].map(row => `<tr${isWarm(d, row.rep) ? ` class="warmrow" title="${esc(WARM_TIP)}"` : ''}><td><input type="checkbox" data-pt="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="act on this ${one.length ? 'run' : 'point'} only"></td>
+      ${names.map(n => `<td class="vals mono">${esc(row.values[n] === undefined ? '' : valText(row.values[n]))}</td>`).join('')}${one.length ? `<td class="meta" data-sort="${row.npoints || 0}" title="${esc(oneTip + '\n' + (row.subs || []).join('\n'))}" style="white-space:nowrap">${row.npoints || 0} × <span class="mono">${esc(one.join(', '))}</span></td>` : ''}${d.repeats > 1 ? `<td data-sort="${row.rep}" style="white-space:nowrap">${row.rep}${warmBadge(d, row.rep)}</td>` : ''}
       ${targets.map(t => runCell(row.by[t])).join('')}</tr>`).join('')}</table>`;
 }
 function runCell(r) {
@@ -6642,7 +6656,7 @@ function targetFilter(attr, counts, cur, label) {
 let runResTarget = '';  // (the results table: the runs of this target only; '' all)
 // the results: the completed runs with their metrics (what the results table holds)
 function resultsTable(d) {
-  const all = d.runs.filter(r => r.run && r.run.state === 'completed'), inRes = all.filter(r => r.in !== false && repsOk(r.rep, d.warmup)), out = all.filter(r => r.in === false).length;
+  const all = d.runs.flatMap(pointsOf).filter(r => r.run && r.run.state === 'completed'), inRes = all.filter(r => r.in !== false && repsOk(r.rep, d.warmup)), out = all.filter(r => r.in === false).length;
   const counts = {};
   for (const r of inRes) counts[r.target] = (counts[r.target] || 0) + 1;
   const on = counts[runResTarget] ? runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
@@ -6656,6 +6670,9 @@ function resultsTable(d) {
       <td class="num">${fmtSecs(r.run.elapsed)}</td><td class="num">${fmtH(r.run.node_hours)}</td>${metrics.map(m => `<td class="num mono">${esc(r.run.metrics[m] ?? '')}</td>`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }
+// A run of the plan as the rows of the results: itself, or (values in one run) one per point, with its values and metrics
+const pointsOf = r => r.run && r.run.points ? r.run.points.map(p => ({...r, slug: p.slug, values: {...r.values, ...p.values, ...(p.computed || {})}, in: p.in,
+  run: {...r.run, metrics: p.metrics || {}, problems: p.problems || []}})) : [r];
 function runLogHtml(d) {
   const r = d.runs.find(x => x.run && x.run.id === runPick);
   if (!r) return '';
@@ -6752,6 +6769,14 @@ $('#run-view').addEventListener('change', ev => {
   if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; runForm = readStudyForm(); return renderRunInnerKeep(); }
   if (t.closest('#study-form')) {
     runFormDirty = true;
+    if (t.matches('[data-srow=axes] [data-r=one_run], [data-srow=axes] [data-r=zip]')) {  // (paired values: in one run together)
+      const i = [...document.querySelectorAll('#study-form [data-srow=axes]')].indexOf(t.closest('[data-srow=axes]'));
+      runForm = readStudyForm();
+      const a = runForm.axes[i], on = t.matches('[data-r=one_run]') ? a.one_run : runForm.axes.some(x => x !== a && x.zip && x.zip === a.zip && x.one_run) || a.one_run;
+      if (a.zip) runForm.axes.forEach(x => { if (x.zip === a.zip) x.one_run = on; });
+      renderRunInnerKeep(); schedulePreview();
+      return;
+    }
     if (t.matches('[data-s=code], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-srow=outputs] input')) {
       const untouched = runForm && runForm.script === runForm._tmpl;
       const oldOuts = ((runForm && runForm.outputs) || []).map(o => (o.name || '').trim() || (o.path || '').trim());

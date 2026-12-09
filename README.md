@@ -423,6 +423,30 @@ examples:
      *paired B* …) go through their values together (1st with 1st …), and the groups are crossed
      with each other and with the rest: `v1, v2` in A and `v3, v4` in B run each pair of v1, v2 with
      each pair of v3, v4. In `study.toml`: `[zip]` (one group) or `[zip.A]`, `[zip.B]`. The scaling's fields are rows of the same table: description, placeholder, values.
+   - **In one run** (a box per value; `one_run = ["lattice"]` in study.toml; for paired values, their
+     group): its values do not make runs of their own. Each run has all of them, and so is several
+     points: `solver = cg, bicg` and `lattice = 4x4, 8x8, 16x16` in one run is 2 runs (per target and
+     repeat) of 3 points each. The job script goes through them, either with a block that shipyard writes
+     once per value, its placeholders that value's (also the computed values worked out of it, and
+     `{args}` for one used as a flag):
+     ```sh
+     # shipyard: for lattice
+     {launcher} {prefix}/bin/app --lattice {lattice} > out.{lattice}.txt
+     # shipyard: end
+     ```
+     (blocks nest; `# shipyard: for a, b` goes through both; each copy starts with a comment naming its
+     value), or with a loop of your own: outside a block `{lattice}` is all its values, separated by
+     spaces (`for L in {lattice}; do …; done`). `{lattice[0]}`, arithmetic of it and `{args}` only where
+     it has one value; the `#SBATCH` lines, *tasks per run* and the input files cannot use it (the job,
+     its size and its files are the run's), nor can a use at compile time, as an environment variable or
+     as a line of a file. A job script that goes through none of its values is a problem of the study
+     (its runs are not submitted). Repeats are always runs of their own (each may land on other nodes).
+     Each point is a row of the results, Post-process and Plot: its values are taken from the files of
+     its run, the output paths filled with its values, so each needs its own (`out.{lattice}.txt` as an
+     output file; the plan warns of a value taken from a file without it, e.g. stdout). Files kept whole
+     that all the points share (stdout) are kept once per run. Elapsed time and node-hours are the run's
+     (the plot warns of them over such a value). The Runs table has a row per run, with its number of
+     points.
    - **How each value gets into the runs** (a value can be used several ways, e.g. a CMake flag
      and a flag of the program; `{}` is the value):
      - at run time, with one build for every value: a *command-line flag* (`--solver {}`; all
