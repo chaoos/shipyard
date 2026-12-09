@@ -607,6 +607,16 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
 .srow.ppex { display: flex; flex-direction: column; gap: 8px; }
+/* a value taken: closed (the default), a line (caret, name, code, file, pattern, unit) and what is wrong; open, its fields */
+.pphead { display: flex; gap: 8px; align-items: center; cursor: pointer; min-width: 0; }
+.pphead .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; }
+.srow.ppex:not(.closed) .pphead .subtog { transform: rotate(90deg); }
+.pphead .ppsum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow.ppex:not(.closed) .ppsum .ppmore { display: none; }
+.pphead > button { margin-left: auto; }
+.srow.ppex.closed > .ppline { display: none; }
+.srow.ppex.closed { padding: 3px 8px; margin: 4px 0; gap: 4px; }
+.srow.ppex:not(.closed) .pphead > button { display: none; }
 .ppwarn:empty { display: none; }
 .runs td.same { color: var(--warn); }
 .ppline { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
@@ -4481,7 +4491,9 @@ function postHtml() {
     const pick = ppIsPattern(e.file);
     // (on lines of their own, each field with its label: what it is, where it is, how it is read, which one)
     const fld = (label, html, cls = '') => `<div class="ppf${cls}"><span class="meta">${label}</span>${html}</div>`;
-    return `<div class="srow ppex" data-pprow="extract" data-files="${esc(e.files ?? 'all')}">
+    const open = !!(runPost.exOpen || [])[i];
+    return `<div class="srow ppex${open ? '' : ' closed'}" data-pprow="extract" data-files="${esc(e.files ?? 'all')}">
+      <div class="pphead" data-pptog="${i}" title="${open ? 'Close' : 'Open'}"><span class="subtog">▸</span><span class="ppsum">${ppExSum(e)}</span><button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>
       <div class="ppline">${fld('name', `<input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">`, ' grow')}
       ${(c => c ? fld('of the code', c) : '')(codeSelHtml(f, e.code, 'taken from the runs of which code (all: every code\'s); the same name of each code is one column'))}
       ${fld('type', `<select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([k, l]) => opt(k, e.type || 'float', l)).join('')}</select>`)}
@@ -4519,6 +4531,12 @@ function postHtml() {
   </div>
   <div class="subhead">Live <span class="help">what the values above give, on the finished runs' copied-back files (the first 200), as you type</span><button class="small" data-pprefresh title="Again (e.g. after more runs finished)">Refresh</button></div>
   <div id="pp-live">${ppLiveHtml()}</div>`;
+}
+// A value taken in a line (its row closed): name, of which code, the file, what is read, unit
+function ppExSum(e) {
+  const how = PP_HOW[e.how] ? e.how : 'regex', d = String(how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key || '');
+  const what = !d ? '<span class="bad">nothing to read yet</span>' : how === 'regex' ? `<code>${esc(d)}</code>` : `${how === 'csv' ? 'column' : 'key'} <code>${esc(d)}</code>`;
+  return `<b class="mono">${String(e.name || '').trim() ? esc(e.name) : '<span class="meta">&lt;unnamed&gt;</span>'}</b><span class="ppmore meta">${e.code ? ` · of ${esc(e.code)}` : ''} · ${esc(e.file || 'stdout')} · ${what}${e.unit ? ` · ${esc(e.unit)}` : ''}${e.match === 'all' ? ' · all' : ''}</span>`;
 }
 // The names the values go by in the preview: their own, else valueN (one not named yet is tried too), each once.
 function ppNames(f) {
@@ -4767,21 +4785,31 @@ $('#run-view').addEventListener('click', async ev => {
     if (inp) { inp.value = uf.dataset.ppusefile; inp.dispatchEvent(new Event('input', {bubbles: true})); }
     return;
   }
-  const add = t.closest('[data-ppadd]'), rm = t.closest('[data-pprm]'), row = t.closest('[data-pprun]');
+  const add = t.closest('[data-ppadd]'), rm = t.closest('[data-pprm]'), row = t.closest('[data-pprun]'), tog = !rm && t.closest('[data-pptog]');
+  if (tog) {  // (a value taken: opened, its file shown; or closed, its line as it is now)
+    const i = +tog.dataset.pptog, r = tog.closest('.srow.ppex'), op = runPost.exOpen = runPost.exOpen || [];
+    op[i] = r.classList.toggle('closed') ? false : true;
+    tog.title = op[i] ? 'Close' : 'Open';
+    runPost.form = readPost(); tog.querySelector('.ppsum').innerHTML = ppExSum(runPost.form.extract[i] || {});
+    if (op[i]) { const inp = r.querySelector('[data-r="name"]'); if (inp) ppFocus(inp); }
+    return;
+  }
   if (add || rm) {
     runPost.form = readPost();
-    const k = (add || rm).dataset[add ? 'ppadd' : 'pprm'];
+    const k = (add || rm).dataset[add ? 'ppadd' : 'pprm'], op = runPost.exOpen = runPost.exOpen || [];
+    if (k === 'extract') { if (add) op[runPost.form.extract.length] = true; else op.splice(+rm.dataset.i, 1); }
     if (add) runPost.form[k] = [...runPost.form[k], k === 'extract' ? {name: '', file: runPost.file || 'stdout', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last', group: '', where: ''} : {name: '', expr: ''}];
     else runPost.form[k] = runPost.form[k].filter((_, i) => i !== +rm.dataset.i);
     rerenderPost(); return schedulePostPreview(100);
   }
   if (row && +row.dataset.pprun) { runPost.run = +row.dataset.pprun; runPost.sample = ''; return loadPostPreview(); }
   if (t.closest('[data-pprefresh]')) return loadPostPreview();
-  if (t.closest('[data-pprevert]')) { runPost.form = JSON.parse(runPost.orig); rerenderPost(); return schedulePostPreview(100); }
+  if (t.closest('[data-pprevert]')) { runPost.form = JSON.parse(runPost.orig); runPost.exOpen = []; rerenderPost(); return schedulePostPreview(100); }
   if (t.closest('[data-ppsave]')) {
     runPost.form = readPost();
     const unnamed = runPost.form.extract.findIndex(e => !e.name && (e.regex || e.column || e.key));
     if (unnamed >= 0) {  // (shown as <unnamed> while being tried; results.csv needs its column's name)
+      if (!(runPost.exOpen || [])[unnamed]) { (runPost.exOpen = runPost.exOpen || [])[unnamed] = true; rerenderPost(); }
       const inp = document.querySelectorAll('#pp-editor [data-pprow="extract"]')[unnamed]?.querySelector('[data-r="name"]');
       if (inp) { inp.classList.add('invalid'); inp.addEventListener('input', () => inp.classList.toggle('invalid', false), {once: true}); inp.focus(); }
       return toast('Give the value a name first: its column in results.csv (it shows as <unnamed> until then)', 6000);
