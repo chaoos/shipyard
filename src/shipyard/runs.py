@@ -97,13 +97,13 @@ def view_of(s: Study, run) -> Study:
   return s.group_view(k)
 
 
-def one_build_of(s: Study, run, code=None) -> tuple[Study, dict]:
-  """A run as one of its builds (a run of several: code's first, default the first): (its code's view, the run with
-  that build's code, variant and instance)."""
+def one_build_of(s: Study, run, code=None, variant=None) -> tuple[Study, dict]:
+  """A run as one of its builds (a run of several: code's first, or its variant's; default the first): (its code's
+  view, the run with that build's code, variant and instance)."""
   pairs = split_multi(run["instance"])
   if not pairs:
     return view_of(s, run), run
-  c, i = next(((x, y) for x, y in pairs if code in (None, x)), pairs[0])
+  c, i = next(((x, y) for x, y in pairs if code in (None, x) and variant in (None, split_instance(y)[0])), pairs[0])
   return s.view(c), dict(run, code=c, variant=split_instance(i)[0], instance=i)
 
 
@@ -692,14 +692,25 @@ class Runs:
     self.wake.set()
     return {**self.study_builds(name, form, location), "requested": ids}
 
-  def build_programs(self, name, form, location=None, pick=None) -> dict:
+  def build_programs(self, name, form, location=None, pick=None, build=None) -> dict:
     """What the build of a run of the study (the form's; pick: which run) has on its machine, for the job script:
     the programs (executable files) in its {prefix}, or, without an install step, in its {build} (what a snapshot
-    takes). {target, variant, instance, install_step, places: [{ph, path, of, exists, files, programs}]}."""
+    takes). build: CODE:VARIANT, which of the study's builds (a run that has it, on the run's machine if one there
+    has; default the run's first). {target, variant, instance, install_step, places: [{ph, path, of, exists, files,
+    programs}], build, builds (the study's, CODE:VARIANT)}."""
     dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
     with self.draft_study(dr) as s:
-      run, *_ = self.preview_run(s, pick)
-      sv, run = one_build_of(s, run)
+      run, rr, *_ = self.preview_run(s, pick)
+      builds = [build_id(c, v) for c, v in s.builds]
+      want = tuple(str(build).split(":", 1)) if build and str(build) in builds else None
+
+      def has(r):  # (the run has the build wanted)
+        pairs = split_multi(r["instance"]) or [((code_of(r) or s.code), r["instance"])]
+        return any((x, split_instance(i)[0]) == want for x, i in pairs)
+      if want and not has(run):
+        there = [r for r in rr["all_runs"] if r["instance"] and not r["problem"] and has(r)]
+        run = next((r for r in there if r["target"] == run["target"]), there[0] if there else run)
+      sv, run = one_build_of(s, run, *(want or ()))
       code = code_of(run) or sv.code
     target, variant, inst = run["target"], run["variant"], run["instance"] or run["variant"]
     try:
@@ -713,7 +724,7 @@ class Runs:
     places = []
     if ps is not None:  # (the run's study build, then the variant's own: the study build may not be built yet)
       places.append({"ph": ph, "path": build_paths(root, target, code, inst)[ph], "of": "this run's study build"})
-    places.append({"ph": ph, "path": build_paths(root, target, code, variant)[ph], "of": f"the build of {variant}"})
+    places.append({"ph": ph, "path": build_paths(root, target, code, variant)[ph], "of": f"the build of {build_id(code, variant) if len(s.codes) > 1 else variant}"})
     q = shlex.quote
     script = "".join(f'echo "@@ {i}"; if [ -d {q(p["path"])} ]; then echo "DIR $(find {q(p["path"])} -type f 2> /dev/null | head -100000 | wc -l)"; '
                      f'find {q(p["path"])} -maxdepth 4 \\( -name CMakeFiles -o -name .git -o -name "_deps" \\) -prune -o -type f -perm -u+x -print '
@@ -734,7 +745,8 @@ class Runs:
     for p in places:  # (bin/ first, then by depth and name)
       p["programs"].sort(key=lambda r: (not r.startswith("bin/"), r.count("/"), r))
       p["programs"] = p["programs"][:120]
-    return {"target": target, "variant": variant, "instance": inst, "install_step": install, "places": places}
+    return {"target": target, "variant": variant, "instance": inst, "install_step": install, "places": places,
+            "build": build_id(code, split_instance(inst)[0]), "builds": builds}
 
   def try_extract(self, name, form, run_id=None, sample=None) -> dict:
     """The values taken (the form's, without hooks) from a finished run's copied-back files (run_id: of the study

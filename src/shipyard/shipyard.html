@@ -6763,12 +6763,18 @@ function updateBuildParts() {
   const s = $('#sf-summary'); if (s && runFormTab === 'summary') s.innerHTML = summaryHtml();
   autoPrograms();
 }
+// several builds (codes, variants): whose programs are shown (the switcher; default the first of the job script shown)
+const progsBuild = () => { const f = runForm || {}, ids = buildIds(f); return ids.length < 2 ? null : ids.includes(runProgs.build) ? runProgs.build : (curUnit(f).builds || [])[0] || ids[0]; };
 // the build of the run picked in the preview (from tab Build), and whether its programs can be looked at
 function pickedBuild() {
   const o = runBuilds.out, p = runPrev;
   if (!o || !o.builds || !p || !p.pick || !p.runs) return null;
-  const r = p.runs.find(x => x.target === p.pick.target && x.slug === p.pick.slug && x.rep === p.pick.rep);
-  return r ? o.builds.find(b => b.target === r.target && b.variant === r.instance) || null : null;
+  const r = p.runs.find(x => x.target === p.pick.target && x.slug === p.pick.slug && x.rep === p.pick.rep), want = progsBuild();
+  if (!want) return r ? o.builds.find(b => b.target === r.target && b.variant === r.instance) || null : null;
+  // (several builds: the one switched to, on the picked run's machine, of its run if it has it)
+  const [c, v] = want.split(':'), bs = o.builds.filter(b => (b.code || o.code) === c && (b.base || 'default') === v);
+  const here = r ? bs.filter(b => b.target === r.target) : [];
+  return here.find(b => r && String(r.instance || '').includes(b.variant)) || here[0] || bs[0] || null;
 }
 function autoPrograms() {  // (the job script tab: once its build is done, its programs, without a click)
   const b = pickedBuild();
@@ -6781,25 +6787,31 @@ function progsHtml() {
   const pb = pickedBuild(), act = pb && (pb.active || [])[0];
   const wait = !pb ? '' : act ? `<div class="meta pulse" style="margin-top:6px">Waiting for the build of this run (${esc(act.state === 'running' ? progText(act.progress) || 'building' : act.state)}, build ${act.id}): its programs then show here.</div>`
     : !pb.ok ? `<div class="meta" style="margin-top:6px">The build of this run is not built yet: <a data-sftab="build">Build</a> it to see its programs here.</div>` : '';
-  if (wait && !runProgs.out) return wait;
+  const ids = buildIds(runForm || {}), cur = progsBuild();
+  const sw = ids.length > 1 ? `<div class="row" style="margin-top:6px;gap:6px"><span class="meta">the build of</span><span class="segs" style="margin-bottom:0">${ids.map(x => `<a class="${x === cur ? 'on' : ''}" data-sprogb="${esc(x)}" title="the programs of ${esc(x)}">${esc(x)}</a>`).join('')}</span></div>` : '';
+  if (wait && !runProgs.out) return sw + wait;
   const o = runProgs.out;
-  const head = `<div class="row" style="margin-top:6px"><button class="small${runProgs.busy ? ' busy' : ''}" data-sprogs ${runProgs.busy ? 'disabled' : ''} title="Look on the machine what the build has installed (what a study's snapshot takes)">${o ? 'Look again' : 'Programs in the build'}</button>
+  const head = sw + `<div class="row" style="margin-top:6px"><button class="small${runProgs.busy ? ' busy' : ''}" data-sprogs ${runProgs.busy ? 'disabled' : ''} title="Look on the machine what the build has installed (what a study's snapshot takes)">${o ? 'Look again' : 'Programs in the build'}</button>
     <span class="meta">${o && !o.error ? `${esc(o.instance)} on ${esc(o.target)}` : 'what is in {prefix} of the build on the machine: a click writes it into the job script'}</span></div>`;
-  if (!o) return wait + head;
-  if (o.error) return wait + head + `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
-  const place = p => {
+  if (!o) return head + wait;
+  if (o.error) return head + wait + `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
+  // (the placeholder in the job script shown: in a run group's, the code's, or the build's when it has several there)
+  const u = curUnit(runForm || {}), [bc] = (cur || '').split(':');
+  const phOf = ph => !cur || u.group === undefined || !u.builds.includes(cur) ? ph : u.builds.filter(x => x.split(':')[0] === bc).length > 1 ? `${cur}.${ph}` : `${bc}.${ph}`;
+  const place = p0 => {
+    const p = {...p0, ph: phOf(p0.ph)};
     if (!p.exists) return `<div class="meta">${esc(p.of)}: <code>{${p.ph}}</code> is not there yet (<code>${esc(p.path)}</code>): not built yet</div>`;
-    if (!p.files) return `<div class="banner warn" style="margin:6px 0 0">${esc(p.of)}: <code>{${p.ph}}</code> is empty (<code>${esc(p.path)}</code>). ${p.ph === 'prefix'
+    if (!p.files) return `<div class="banner warn" style="margin:6px 0 0">${esc(p.of)}: <code>{${p.ph}}</code> is empty (<code>${esc(p.path)}</code>). ${p0.ph === 'prefix'
       ? 'The install step puts nothing there, so a study has nothing to run: let it copy into <code>{prefix}</code> (<code>mkdir -p {prefix}/bin; cp app {prefix}/bin/</code>), or leave it out (then studies run <code>{build}</code>): Configuration → the code → install.' : ''}</div>`;
     return `<div style="margin-top:4px"><span class="meta">${esc(p.of)}, in <code>{${p.ph}}</code>${p.programs.length ? '' : `: ${p.files} files, none executable`}:</span> ${p.programs.map(r => `<code class="phchip" data-ins="{${p.ph}}/${esc(r)}" title="write {${p.ph}}/${esc(r)} into the job script">${esc(r)}</code>`).join(' ')}</div>`;
   };
   const built = o.places.filter(p => p.exists), shown = built.length ? [built[0]] : o.places;
-  return wait + head + shown.map(place).join('') + (o.install_step ? '' : '<div class="meta">The code has no install step: a study runs its build directory, <code>{build}</code>.</div>');
+  return head + wait + shown.map(place).join('') + (o.install_step ? '' : '<div class="meta">The code has no install step: a study runs its build directory, <code>{build}</code>.</div>');
 }
 async function lookPrograms() {
   runForm = readStudyForm();
   runProgs.busy = true; const box = $('#sf-progs'); if (box) box.innerHTML = progsHtml();
-  try { runProgs.out = await api('/api/studies/programs', {name: runNew ? null : runSel, location: runLoc, form: runForm, pick: runPrevPick || (runPrev && runPrev.pick)}); }
+  try { runProgs.out = await api('/api/studies/programs', {name: runNew ? null : runSel, location: runLoc, form: runForm, pick: runPrevPick || (runPrev && runPrev.pick), build: progsBuild()}); }
   catch (e) { runProgs.out = {error: e.message}; }
   runProgs.busy = false; const b2 = $('#sf-progs'); if (b2) b2.innerHTML = progsHtml();
 }
@@ -7091,11 +7103,13 @@ $('#run-view').addEventListener('click', async ev => {
   const scd = t.closest('[data-sfscode], [data-sfscopy]');
   if (scd && $('#study-form')) {  // (several codes: another code's job script, or a copy of it in the one shown)
     runForm = readStudyForm();
-    if (scd.dataset.sfscode !== undefined) { sfScriptCode = scd.dataset.sfscode; runForm.script = (runForm.scripts || {})[sfScriptCode] ?? runForm.script; }
+    if (scd.dataset.sfscode !== undefined) { sfScriptCode = scd.dataset.sfscode; runProgs.build = null; runProgs.out = null; runProgs.key = null; runForm.script = (runForm.scripts || {})[sfScriptCode] ?? runForm.script; }
     else { runForm.script = (runForm.scripts || {})[scd.dataset.sfscopy] ?? runForm.script; if (runForm.scripts) runForm.scripts[curUnit(runForm).key] = runForm.script; }
-    renderRunInnerKeep(); return schedulePreview(100);
+    renderRunInnerKeep(); autoPrograms(); return schedulePreview(100);
   }
   if (t.closest('[data-sprogs]')) return lookPrograms();
+  const spb = t.closest('[data-sprogb]');
+  if (spb) { runProgs.build = spb.dataset.sprogb; runProgs.out = null; runProgs.key = null; return lookPrograms(); }
   if (t.closest('[data-sbuild]')) return loadBuilds([]);
   const b1 = t.closest('[data-sbuild1]');
   if (b1) return loadBuilds([b1.dataset.sbuild1.split(' ').map(decodeURIComponent)]);

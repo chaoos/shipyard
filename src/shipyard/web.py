@@ -241,7 +241,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.build_study(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("only")))
 
   def post_study_programs(self, arg):
-    self.send_json(self.hub.build_programs(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
+    self.send_json(self.hub.build_programs(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick"), arg.get("build")))
 
   def post_study_source_preview(self, arg):
     self.send_json(self.hub.source_preview(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
