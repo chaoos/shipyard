@@ -629,7 +629,9 @@ examples:
    (`$SHIPYARD_SHARED_DIR`, also in `shipyard.env.sh`); shipyard never empties it and does not copy it
    back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones. A run's details
    (click it) show the files of its shared directory too, after its own, marked *shared* (the text
-   ones can be opened; read from the machine, as they are now).
+   ones can be opened; read from the machine, as they are now). A run's own files are shown up to the
+   first 50 text files, its shared directory's up to 300; the rest is counted, *+ N files not shown*
+   (its tooltip says why: past the first ones, or not text, empty or 50 MB or more).
 5. **Build:** the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log

@@ -7390,7 +7390,14 @@ function runSharedTabs(L, tabA) {  // (the files of the run's shared directory: 
   if (!sh.files.length) return `<span class="sharedfile" title="${esc(where)}">${mark}(empty)</span>`;
   return sh.files.map(f => f.text && f.size < 50 * 1024 * 1024
     ? tabA(SHARED_TAB + f.name, f.name, `${where}; ${fmtBytes(f.size)}`, mark)
-    : `<span class="sharedfile" title="${esc(where)}; ${fmtBytes(f.size)}, ${f.size ? 'not text: not shown' : 'empty'}">${mark}${esc(f.name)} <span class="meta">${fmtBytes(f.size)}</span></span>`).join('') + (sh.files.length >= 300 ? '<span class="sharedfile meta">(the first 300)</span>' : '');
+    : `<span class="sharedfile" title="${esc(where)}; ${fmtBytes(f.size)}, ${f.size ? 'not text: not shown' : 'empty'}">${mark}${esc(f.name)} <span class="meta">${fmtBytes(f.size)}</span></span>`).join('') + (sh.more ? `<span class="sharedfile meta" title="${esc(`${sh.more} more file${sh.more !== 1 ? 's' : ''} in the shared directory: only the first 300, 4 levels down, are listed`)}">+ ${sh.more} file${sh.more !== 1 ? 's' : ''} not shown</span>` : '');
+}
+function runMoreFiles(L) {  // (the run's files not shown: past the first ones, or not text)
+  const mo = L.more || {}, n = (mo.over || 0) + (mo.other || 0);
+  if (!n) return '';
+  const pl = k => `${k} file${k !== 1 ? 's' : ''}`;
+  const why = [mo.over ? `${pl(mo.over)} past the first ${(L.files || []).length} shown` : '', mo.other ? `${pl(mo.other)} not text, empty or 50 MB or more` : ''].filter(Boolean).join('; ');
+  return `<span class="sharedfile meta" title="${esc(`${why} (${mo.where || 'copied back'})`)}">+ ${pl(n)} not shown</span>`;
 }
 function runLogFilesHtml(x, L) {
   const tab = runLogTabOf(x, L), files = L.files || [], m = RUN_FAILED.includes(x.state) && /\(in (.+)\)$/.exec(x.error || '');
@@ -7398,7 +7405,7 @@ function runLogFilesHtml(x, L) {
   const tabA = (name, label, title, pre = '') => `<a href="#" class="${name === tab ? 'on' : ''}${m && m[1] === name ? ' bad' : ''}" data-logtab="${esc(name)}" title="${esc(title)}">${pre}${esc(label)}</a>`;
   return `<div class="tabs" style="flex-wrap:wrap">${tabA('stdout', 'stdout' + (L.stdout ? '' : ' (empty)'), "the run's standard output")}${tabA('stderr', 'stderr' + (L.stderr ? '' : ' (empty)'), "the run's standard error")}
       ${files.map(f => tabA(f.name, f.name, `${f.output ? `the output file ${f.output} (Settings → Output: ${f.output_path})` : 'a file the run wrote'}, ${fmtBytes(f.size)}${m && m[1] === f.name ? ': where the reason it failed is' : ''}`,
-        f.output ? `<span class="shared outtag" title="${esc(`the output file ${f.output} of the study (Settings → Output: ${f.output_path})`)}">output</span>` : '')).join('')}${runSharedTabs(L, tabA)}</div>
+        f.output ? `<span class="shared outtag" title="${esc(`the output file ${f.output} of the study (Settings → Output: ${f.output_path})`)}">output</span>` : '')).join('')}${runMoreFiles(L)}${runSharedTabs(L, tabA)}</div>
     ${!files.length && RUN_FAILED.concat(['completed']).includes(x.state) ? `<p class="meta">No other files${x.state === 'completed' || RUN_FAILED.includes(x.state) ? ' copied back: the study\'s collect names the files to copy back; the others stay in its directory on the machine' : ''}.</p>` : ''}
     ${text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>'}`;
 }

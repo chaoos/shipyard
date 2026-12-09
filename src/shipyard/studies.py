@@ -3846,19 +3846,26 @@ def log_order(name: str):
   return (not name.endswith((".err", ".log", ".out")), not name.endswith(".err"), name)
 
 
-def log_files(local: Path, limit=50) -> list[Path]:
-  """The text files a run wrote itself (not stdout, stderr, shipyard's), as collected into its local directory."""
+def log_files(local: Path, limit=50, counts: dict | None = None) -> list[Path]:
+  """The text files a run wrote itself (not stdout, stderr, shipyard's), as collected into its local directory, the
+  first limit. counts: {over, other} counted into it: the text files past the limit, the others (not text, empty,
+  50 MB or more)."""
   out = []
   for f in sorted((f for f in local.rglob("*") if f.is_file() and f.name not in RESERVED_FILES),
                   key=lambda f: log_order(str(f.relative_to(local)))):
+    if len(out) >= limit and counts is None:
+      break
     try:
       if not 0 < f.stat().st_size < 50_000_000 or b"\0" in f.open("rb").read(4096):
+        if counts is not None:
+          counts["other"] = counts.get("other", 0) + 1
         continue
     except OSError:
       continue
-    out.append(f)
     if len(out) >= limit:
-      break
+      counts["over"] = counts.get("over", 0) + 1
+      continue
+    out.append(f)
   return out
 
 

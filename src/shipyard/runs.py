@@ -34,6 +34,7 @@ from .studies import (TRIAL, column_units, build_id, build_slots, env_block, env
 from .config import PLACEHOLDER, run_table
 
 UNDER_WAY = ("waiting", "submitting", "pending", "running")
+RUN_FILES_SHOWN = 50  # (the files of a run the run view shows, besides stdout and stderr: the others counted)
 SLURM_STATES = {"COMPLETED": "completed", "FAILED": "failed", "TIMEOUT": "timeout", "OUT_OF_MEMORY": "oom",
                 "NODE_FAIL": "node_fail", "CANCELLED": "cancelled", "PREEMPTED": "preempted", "BOOT_FAIL": "failed",
                 "DEADLINE": "timeout", "REVOKED": "cancelled"}
@@ -2776,15 +2777,20 @@ fi
       out["shared"] = hit[1]
     else:
       e = {"dir": sd, "files": []}
-      try:  # (each file: size, whether it is text; at most 300, 4 levels down)
-        text = m.sh(f"cd {q(sd)} 2>/dev/null || exit 0\nfind . -maxdepth 4 -type f 2>/dev/null | head -300 | while IFS= read -r f; do "
+      try:  # (each file: size, whether it is text; at most 300, 4 levels down; how many there are)
+        text = m.sh(f"cd {q(sd)} 2>/dev/null || exit 0\necho \"total $(find . -type f 2>/dev/null | wc -l)\"\n"
+                    "find . -maxdepth 4 -type f 2>/dev/null | head -300 | while IFS= read -r f; do "
                     "z=$(stat -c %s \"$f\" 2>/dev/null); t=0; [ \"${z:-0}\" -gt 0 ] && grep -Iq . \"$f\" 2>/dev/null && t=1; "
                     "printf '%s\\t%s\\t%s\\n' \"$z\" \"$t\" \"${f#./}\"; done\ntrue\n", timeout=60).decode("utf-8", "replace")
         for ln in text.splitlines():
+          if ln.startswith("total ") and ln[6:].strip().isdigit():
+            e["total"] = int(ln[6:])
+            continue
           z, t, name = (ln.split("\t", 2) + ["", ""])[:3]
           if name and z.isdigit():
             e["files"].append({"name": name, "size": int(z), "text": t == "1"})
         e["files"].sort(key=lambda f: f["name"])
+        e["more"] = max(0, e.pop("total", len(e["files"])) - len(e["files"]))  # (past the first 300, or deeper than 4 levels)
       except Exception as x:  # (the machine not reached: said)
         e["error"] = str(x)
       cache[(r["target"], sd)] = (time.time(), e)
@@ -2810,8 +2816,10 @@ fi
           f = local / k
           if f.exists():
             out[k] = f.read_bytes()[-nbytes:].decode("utf-8", "replace")
-        files = log_files(local) if local.is_dir() else []
+        more = {"over": 0, "other": 0, "where": "copied back"}
+        files = log_files(local, RUN_FILES_SHOWN, more) if local.is_dir() else []
         out["files"] = self.output_of(r, [{"name": str(f.relative_to(local)), "size": f.stat().st_size} for f in files])
+        out["more"] = more  # (the files not shown: text files past the first RUN_FILES_SHOWN, the others)
         if out["stdout"] or out["stderr"] or files:
           if file:
             f = local / file
@@ -2826,20 +2834,30 @@ fi
     if not r["run_dir"]:
       return out
     d = shlex.quote(r["run_dir"])
-    # (the files: text, not empty, under 50 MB, at most 3 levels down)
-    ls = ("cd " + d + " 2>/dev/null && find . -maxdepth 3 -type f -size +0 -size -50M 2>/dev/null | head -300 | "
-          "while read -r f; do grep -Iq . \"$f\" 2>/dev/null && printf '%s\\t%s\\n' \"$(stat -c %s \"$f\")\" \"${f#./}\"; done")
+    # (the files, each with its size and whether it is text: not empty, under 50 MB, text (looked at for the first 300 of those))
+    ls = ("cd " + d + " 2>/dev/null && find . -type f -printf '%s\\t%P\\n' 2>/dev/null | head -20000 | { k=0; while IFS=$'\\t' read -r z f; do t=0; "
+          "if [ \"$z\" -gt 0 ] && [ \"$z\" -lt 52428800 ]; then if [ $k -lt 300 ]; then k=$((k+1)); grep -Iq . \"$f\" 2>/dev/null && t=1; else t=2; fi; fi; "
+          "printf '%s\\t%s\\t%s\\n' \"$z\" \"$t\" \"$f\"; done; }")
     tail = f'tail -c {int(nbytes)} {d}/{shlex.quote(file)} 2>/dev/null; ' if file else ""
     text = self.machine(r["target"]).sh(f'tail -c {int(nbytes)} {d}/stdout 2>/dev/null; echo "{MARK}"; '
                                         f'tail -c {int(nbytes)} {d}/stderr 2>/dev/null; echo "{MARK}"; ({ls}); echo "{MARK}"; '
                                         f'{tail}true', timeout=60).decode("utf-8", "replace")
     out["stdout"], out["stderr"], listing, ftext = (text.split(MARK + "\n", 3) + ["", "", ""])[:4]
-    files = []
+    files, more = [], {"over": 0, "other": 0, "where": "in its directory on the machine"}
     for ln in listing.splitlines():
-      size, _, name = ln.partition("\t")
-      if name and size.isdigit() and name not in RESERVED_FILES:
+      size, t, name = (ln.split("\t", 2) + ["", ""])[:3]
+      if not name or not size.isdigit() or name in RESERVED_FILES:
+        continue
+      if t == "1":
         files.append({"name": name, "size": int(size)})
-    out["files"] = self.output_of(r, sorted(files, key=lambda f: log_order(f["name"]))[:50])
+      elif t == "2":  # (not looked at: past the first 300)
+        more["over"] += 1
+      else:
+        more["other"] += 1
+    files.sort(key=lambda f: log_order(f["name"]))
+    more["over"] += max(0, len(files) - RUN_FILES_SHOWN)
+    out["files"] = self.output_of(r, files[:RUN_FILES_SHOWN])
+    out["more"] = more
     if file:
       out.update(file=file, text=ftext, cut=any(f["name"] == file and f["size"] > nbytes for f in files))
     return out
