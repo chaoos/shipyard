@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (TRIAL, env_block, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (TRIAL, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
@@ -74,6 +74,12 @@ def run_limited(fn, timeout: float):
   return res
 # a program of a build the job script runs: {prefix}/bin/app, {build}/app, {CODE.prefix}/bin/tool (up to a space, ;, |, &, …)
 PROGRAM_RE = re.compile(r"\{(?:prefix|build|[A-Za-z_][\w-]*\.(?:prefix|build))\}/[^\s;|&<>()'\"`]+")
+
+
+def cells_of(code, target, inst) -> list[tuple]:
+  """The builds a run needs: [(code, target, instance)]; a run of several codes: one of each."""
+  m = split_multi(inst)
+  return [(c, target, i) for c, i in m.items()] if m else [(code, target, inst)]
 
 
 def code_of(run) -> str | None:
@@ -431,10 +437,11 @@ class Runs:
       add("machine", sorted(rr["groups"]["machine"]))
       add("vars", sorted(rr["groups"]["vars"]), rr["groups"]["vars"])
       add("runvars", sorted(rr["groups"]["runvars"]), rr["groups"]["runvars"])
-      for x in ph:  # ({env}: several lines; in the list what they are)
-        if x["name"] == "env":
-          n = len(rr["run_env"])
-          x["value"] = f"source {rr['explain']['env_block'][1].split(' ', 1)[1]} + {n} line{'s' if n != 1 else ''} of the run settings"
+      for x in ph:  # ({env}, {CODE.env}: several lines; in the list what they are)
+        if x["name"] == "env" or x["name"].endswith(".env") and x["value"].startswith("# {"):
+          b = x["value"].split("\n")
+          n = sum(1 for y in b[2:] if not y.startswith(("[ -n", "{ echo")))
+          x["value"] = f"source {b[1].split(' ', 1)[1]} + {n} line{'s' if n != 1 else ''} of the run settings"
       out["placeholders"] = ph
       return out
 
@@ -615,13 +622,13 @@ class Runs:
       for run in runs:
         if not run["instance"] or run["problem"]:
           continue
-        key = (run["code"], run["target"], run["instance"])
-        if key not in builds:
-          vals = run["point"]["values"]
-          builds[key] = {"code": run["code"], "target": run["target"], "variant": run["instance"], "base": run["variant"],
-                         "values": {n: value_text(vals[n]) for n in names if n in vals},
-                         "label": self.render_params(s, run["instance"]), "runs": 0, "slug": run["point"]["slug"]}
-        builds[key]["runs"] += 1
+        for key in cells_of(run["code"], run["target"], run["instance"]):
+          if key not in builds:
+            vals = run["point"]["values"]
+            builds[key] = {"code": key[0], "target": key[1], "variant": key[2], "base": split_instance(key[2])[0],
+                           "values": {n: value_text(vals[n]) for n in names if n in vals},
+                           "label": self.render_params(s, key[2]), "runs": 0, "slug": run["point"]["slug"]}
+          builds[key]["runs"] += 1
     memo = {}
     for b in builds.values():
       try:
@@ -828,7 +835,9 @@ rm -rf "$d"
     of values in one run: subs, the points it has."""
     points, problems = s.run_groups()
     out = []
-    for c in s.codes:  # (several codes: a run of each, its own view of the study)
+    if s.codes_in_run:  # (each run runs every code: a build of each)
+      out = self.runs_of_codes(s, points, problems)
+    for c in s.codes if not s.codes_in_run else []:  # (several codes: a run of each, its own view of the study)
       sv = s.view(c)
       for v in sv.variants:
         mine = [p for p in points if p["values"].get("code", c) == c and p["values"].get("variant", v) == v]
@@ -837,6 +846,60 @@ rm -rf "$d"
     if s.script_problem and s.script_problem not in problems:  # (a new list: s.points() keeps its own)
       problems = [s.script_problem, *problems]
     return out, problems
+
+  def runs_of_codes(self, s: Study, points: list[dict], problems: list[str]) -> list[dict]:
+    """The runs of a study whose runs run every code (one_run: code): each with a build of each code (its instance:
+    multi_inst), on the targets where every code is built."""
+    cfg, out, launches = self.config(), [], {}
+    vs = {c: s.variants_of[c][0] for c in s.codes}
+    c0 = s.codes[0]
+    every = [x for x in s.targets_of[c0][vs[c0]] if all(x in s.targets_of[c][vs[c]] for c in s.codes)]
+    for x in dict.fromkeys(y for c in s.codes for y in s.targets_of[c][vs[c]]):
+      if x not in every:
+        problems.append(f"{x}: not every code is built there ({', '.join(c for c in s.codes if x not in s.targets_of[c][vs[c]])} "
+                        "is not): no runs there (each runs every code)")
+    commits = {}
+
+    def commit_of(c, p):
+      sv = s.view(c)
+      ref = sv.ref_of(p["values"]) if any(u["as"] == "branch" for u in sv.uses) else None
+      if (c, ref) not in commits:
+        try:
+          sha = self.pin_of(sv, vs[c], ref=ref)[0]
+          commits[(c, ref)] = (sha, self.source_missing(sv, vs[c], sha))
+        except ValueError as e:
+          commits[(c, ref)] = (None, str(e))
+      return commits[(c, ref)]
+    for t in every:
+      tvars = {k: text_of(x) for k, x in cfg.targets[t].get("vars", {}).items()}
+      try:
+        tvars.update({k: text_of(x) for k, x in merge_run(run_layers(cfg, c0, t, vs[c0], []))["vars"].items()})
+      except ValueError:
+        pass
+      for p in points:
+        problem, insts, res = p["problem"], {}, {}
+        try:
+          for c in s.codes:
+            if problem:
+              break
+            sha, problem = commit_of(c, p)
+            if not problem:
+              insts[c] = s.view(c).instance(vs[c], {**p["values"], "code": c}, sha)
+              cfg.check_cell(c, t, insts[c])
+          if not problem:
+            res = self.run_resources(s, t, p["values"], tvars)
+            if res.get("ntasks_from") is None and t not in launches:
+              launches[t] = self.ntasks_user(s, t, insts[c0])
+            if res.get("ntasks_from") is None and launches[t]:
+              problem = (f"{launches[t]} needs the number of tasks, and nothing gives it: set *tasks per run*, "
+                         f"or #SBATCH --ntasks (or --ntasks-per-node, or --gpus with --gpus-per-task)")
+        except ValueError as e:
+          problem = str(e)
+        inst = multi_inst(insts) if not problem else None
+        for rep in range(1, s.repeats + 1):
+          out.append({"code": None, "variant": multi_inst(vs), "target": t, "point": p, "rep": rep, "instance": inst,
+                      "problem": problem, "res": res, "node_hours": s.node_hours(res) if res else None})
+    return out
 
   def runs_of_variant(self, s: Study, v: str, points: list[dict], problems: list[str]) -> list[dict]:
     """The runs of a variant of a code (s: the study as the code sees it) at points."""
@@ -983,20 +1046,29 @@ rm -rf "$d"
     cfg = self.config()
     s = s.view(code_of(run))  # (a study of several codes: as the run's code sees it)
     t, inst, p = run["target"], run["instance"], run["point"]
-    r = self.render(s.code, t, inst, root)
+    insts = split_multi(inst)  # (a run of several codes, one_run: code: {code: its instance})
+    c0, i0 = next(iter(insts.items())) if insts else (s.code, inst)
+    r = self.render(c0, t, i0, root)
+    renders = {c: r if c == c0 else self.render(c, t, i, root) for c, i in insts.items()} if insts else {c0: r}
     v = r["values"]
     study_dir = f"{root}/studies/{s.name}"
     run_dir = f"{study_dir}/{s.remote}runs/{run_dir_name(t)}/{p['slug']}/r{run['rep']}"
     values = {k: x for k, x in v.items() if k not in ("jobs",)}
+    if insts:  # (a build of each code: {CODE.prefix}, {CODE.build}, {CODE.src}, not one {prefix})
+      for k in ("prefix", "build", "src"):
+        values.pop(k, None)
+      for c, rc in renders.items():
+        values.update({f"{c}.{k}": rc["values"][k] for k in ("prefix", "build", "src", "variant")})
     if snap:  # (what the job runs: the snapshot)
       values.update({k: x for k, x in snap.items() if not k.startswith("_")})
     values["env_name"] = values.get("env", "")  # ({env} of the job script: its environment, env_block)
-    shared_dir = self.shared_dir(s, study_dir, t, inst, p["slug"], run.get("build"))
+    shared_dir = self.shared_dir(s, study_dir, t, i0, p["slug"], run.get("build"))
     run_vals = {"study": s.name, "study_dir": study_dir, "target": t, "repeat": str(run["rep"]), "point": p["slug"],
                 "run_dir": run_dir, "shared_dir": shared_dir, "instance": inst}
     values.update(run_vals)
-    layers = run_layers(cfg, s.code, t, inst, r["order"])
+    layers = run_layers(cfg, c0, t, i0, r["order"])
     merged = merge_run(layers)
+    merged_of = {c: merged if c == c0 else merge_run(run_layers(cfg, c, t, insts[c], renders[c]["order"])) for c in renders}
     on = on_settings(s.on, t)  # (the study's own on this machine: over the configuration's and the job script's)
     launcher = s.launcher or merged["launcher"] or "slurm"
     srun = on["srun"] if on["srun"] is not None else merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
@@ -1021,8 +1093,11 @@ rm -rf "$d"
     sc = s.script_of(values, late={"launcher": launch, "srun": launch}, subs=subs)
     values = sc["values"]
     fill = lambda text, where: s.fill(text, values, where)  # noqa: E731
-    run_env = [fill(line, "run env") for line in merged["env"]] + [fill(line, f"on.{t} env") for line in on["env"]] + sc["runtime"]["env"]
-    sbatch = merge_options([fill(o, "sbatch") for o in merged["sbatch"]] + sc["sbatch"] + [fill(o, f"on.{t} sbatch") for o in on["sbatch"]])
+    env_of = {c: [fill(line, "run env") for line in m["env"]] + [fill(line, f"on.{t} env") for line in on["env"]] + sc["runtime"]["env"]
+              for c, m in merged_of.items()}
+    run_env = list(dict.fromkeys(x for e in env_of.values() for x in e))
+    sbatch = merge_options([fill(o, "sbatch") for m in merged_of.values() for o in m["sbatch"]] + sc["sbatch"]
+                           + [fill(o, f"on.{t} sbatch") for o in on["sbatch"]])
     files = {}
     for x in s.files:
       try:
@@ -1035,15 +1110,25 @@ rm -rf "$d"
       files[x["name"]] = fill(text, f"file {x['name']}") if x["fill"] else text
     for name, lines in sc["runtime"]["lines"].items():  # (values used as lines of a file: replaced, or added at its end)
       files[name] = set_lines(files.get(name, ""), lines)
-    req = merged["requires_run_env"] + [v for v in s.data.get("run", {}).get("requires_run_env", [])
-                                        if v not in merged["requires_run_env"]]
-    env_sh = (snap or {}).get("_env_sh") or f"{root}/snapshots/b…/env.sh"  # (the plan: the snapshot not made yet)
-    block = env_block(env_sh, run_env, req)
-    sc["text"] = put_env(sc["text"], block)
+    req_of = {c: m["requires_run_env"] + [v for v in s.data.get("run", {}).get("requires_run_env", []) if v not in m["requires_run_env"]]
+              for c, m in merged_of.items()}
+    req = list(dict.fromkeys(x for q in req_of.values() for x in q))
+    if insts:  # ({CODE.env}: each code's build's env.sh and run settings)
+      blocks = {c: env_block((snap or {}).get(f"_env_sh:{c}") or f"{root}/snapshots/b…/env.sh", env_of[c], req_of[c], code=c, first=c == c0)
+                for c in insts}
+      sc["text"] = put_env(sc["text"], {env_token(c): b for c, b in blocks.items()})
+      block = blocks[c0]
+    else:
+      env_sh = (snap or {}).get("_env_sh") or f"{root}/snapshots/b…/env.sh"  # (the plan: the snapshot not made yet)
+      block = env_block(env_sh, run_env, req)
+      blocks = None
+      sc["text"] = put_env(sc["text"], block)
     files[RUN_SCRIPT] = sc["text"]
-    groups = {"run": list(run_vals), "launch": ["env", "launcher", "nodes", "ntasks", "args"], "point": list(p["values"]),
+    groups = {"run": list(run_vals), "launch": [*([f"{c}.env" for c in insts] if insts else ["env"]), "launcher", "nodes", "ntasks", "args"],
+              "point": list(p["values"]),
               "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args") and k not in r["machine_keys"]
-                        and k not in r["var_src"]],
+                        and k not in r["var_src"] and (not insts or k not in ("prefix", "build", "src"))]
+                       + [f"{c}.{k}" for c in insts or [] for k in ("prefix", "build", "src", "variant")],
               "machine": [k if k != "env" else "env_name" for k in r["machine_keys"] if k in r["values"] and k != "jobs" and k not in r["var_src"]],
               "vars": {k: r["var_src"][k] for k in r["var_src"] if k not in rv},
               "runvars": {k: run_layer_name(merged["vars_src"][k]) for k in rv},
@@ -1052,21 +1137,29 @@ rm -rf "$d"
     out = {"run_dir": run_dir, "shared_dir": shared_dir, "shared_used": shared_used, "point_computed": sc.get("points"),
            "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
            "parallel": merged["parallel"] or 1,
-           "requires_run_env": req, "files": files, "env_sh": r["env_sh"], "script": sc["text"],
+           "requires_run_env": req, "files": files, "env_sh": "\n".join(rc["env_sh"] for rc in renders.values()), "script": sc["text"],
            "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
     if explain:
       out["explain"] = self.explain_job(s, run, layers, merged, sc, values, run_vals, r, launcher, sbatch, fill, snap)
       ex = out["explain"]
       for tok in ex["script"]:
-        if tok.get("ph") == "env":
+        if tok.get("ph") == "env" and not blocks:
           tok["value"] = "\n".join(block)
-      ex["placeholders"]["env"] = {"value": "\n".join(block), "layer": None, "used": True,
-                                   "source": "the environment of the run: the build's env.sh (when submitted: of its snapshot), then the run env "
-                                             "(machine, environment, codes, study) and the check of requires_run_env"}
+        elif blocks and str(tok.get("ph") or "").endswith(".env") and tok["ph"][:-4] in blocks:
+          tok["value"] = "\n".join(blocks[tok["ph"][:-4]])
+      for c, b in (blocks or {None: block}).items():
+        ex["placeholders"][f"{c}.env" if c else "env"] = {
+          "value": "\n".join(b), "layer": None, "used": True,
+          "source": f"the environment of {'the run' if not c else c}: the build's env.sh (when submitted: of its snapshot), then the run env "
+                    "(machine, environment, codes, study) and the check of requires_run_env"}
       ex["placeholders"]["env_name"] = {"value": values["env_name"], "layer": None, "used": "{env_name}" in s.script_text,
                                         "source": "the environment of the machine (MACHINE%ENV: ENV)"}
       ex["env_block"] = block
     values["env"] = "\n".join(block)  # (as the page shows it; the files were filled with the environment's name)
+    for c, b in (blocks or {}).items():
+      values[f"{c}.env"] = "\n".join(b)
+    if blocks:
+      values.pop("env")
     for k in sorted(s.one_run) if subs else []:  # (a value in one run: as outside a block, all of them)
       values[k] = " ".join(dict.fromkeys(value_text(x[k]) for x in subs if k in x))
       groups["point"].append(k)
@@ -1332,19 +1425,20 @@ rm -rf "$d"
       t, p = run["target"], run["point"]
       row = rows.get((t, p["key"], run["rep"]))
       code = run["code"]
-      if run["instance"] and (code, t, run["instance"]) not in builds:
-        try:
-          c = self.cell(code, t, run["instance"], memo)
-          state, reasons, more = c["state"], c.get("reasons") or [], {"ok": c["ok"], "last": c["last"], "active": c["active"]}
-          if c.get("error"):
-            problems.append(f"{code}@{t}:{run['instance']}: {c['error']}")
-        except Exception as e:
-          state, reasons, more = "error", [], {}
-          problems.append(f"{code}@{t}:{run['instance']}: {e}")
-        builds[(code, t, run["instance"])] = {"code": code, "target": t, "variant": run["instance"], "state": state,
-                                              "reasons": reasons, **more, "runs": 0, "params": self.render_params(s, run["instance"])}
-      if run["instance"]:
-        builds[(code, t, run["instance"])]["runs"] += 1
+      for key in cells_of(code, t, run["instance"]) if run["instance"] else []:
+        if key not in builds:
+          kc, _, ki = key
+          try:
+            c = self.cell(*key, memo)
+            state, reasons, more = c["state"], c.get("reasons") or [], {"ok": c["ok"], "last": c["last"], "active": c["active"]}
+            if c.get("error"):
+              problems.append(f"{kc}@{t}:{ki}: {c['error']}")
+          except Exception as e:
+            state, reasons, more = "error", [], {}
+            problems.append(f"{kc}@{t}:{ki}: {e}")
+          builds[key] = {"code": kc, "target": t, "variant": ki, "state": state,
+                         "reasons": reasons, **more, "runs": 0, "params": self.render_params(s, ki)}
+        builds[key]["runs"] += 1
       if run["node_hours"] and not run["problem"]:
         hours[base_of(t)] += run["node_hours"]
       if run["instance"] and not run["problem"] and (code, t, run["variant"]) not in checked:
@@ -1410,11 +1504,13 @@ rm -rf "$d"
         f = e.get("file") or "stdout"
         pat = s.output_paths.get(f, f)
         names = ph_names(pat)
-        miss = [dim[0] for dim in s.one_run_dims if not names & set(dim)]
+        miss = [dim[0] for dim in s.one_run_dims if not names & set(dim) and not (dim == ["code"] and e.get("code"))]
         if miss and pat not in seen:
           seen.add(pat)
           warnings.append(f"{e['name']} is taken from {pat}, which has no {{{miss[0]}}} in its path: each {miss[0]} of a run "
                           f"reads the same file (give each its own: an output file with {{{miss[0]}}} in its path, written in its # shipyard: for block)")
+    if s.codes_in_run:  # (two environments in one shell)
+      warnings += env_levels(s.script_text)
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
     trials = self.trial_states(self.study(name), insts, cells)
@@ -1521,9 +1617,9 @@ rm -rf "$d"
     with self.lock:
       self.pin_study(s, repin)
       runs, problems = self.runs_of(s)
-      want = sorted({(r["code"], r["target"], r["instance"]) for r in runs
-                     if r["instance"] and not r["problem"] and (not only or r["point"]["slug"] in only) and on_target(r["target"], on)
-                     and (not builds or [r["target"], r["instance"]] in builds or [r["target"], r["instance"], r["code"]] in builds)})
+      want = sorted({k for r in runs if r["instance"] and not r["problem"] and (not only or r["point"]["slug"] in only) and on_target(r["target"], on)
+                     for k in cells_of(r["code"], r["target"], r["instance"])
+                     if not builds or [r["target"], r["instance"]] in builds or [k[1], k[2], k[0]] in builds})
       memo = {}
       todo = [k for k in want if self.cell(*k, memo)["state"] not in ("up to date", "running", "starting", "queued")]
       ids = self.request(todo) if todo else []
@@ -1586,13 +1682,13 @@ rm -rf "$d"
         self.x("INSERT INTO runs (study, target, pkey, rep, slug, point, points, variant, state, attempt, queued) "
                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 1, ?) ON CONFLICT(study, target, pkey, rep) DO UPDATE SET "
                "slug=excluded.slug, point=excluded.point, points=excluded.points, variant=excluded.variant, state='waiting', attempt=attempt+1, "
-               "queued=excluded.queued, build=NULL, array=NULL, task=NULL, job=NULL, submitted=NULL, started=NULL, "
+               "queued=excluded.queued, build=NULL, builds=NULL, array=NULL, task=NULL, job=NULL, submitted=NULL, started=NULL, "
                "finished=NULL, exit_code=NULL, nodelist=NULL, nnodes=NULL, elapsed=NULL, node_hours=NULL, est_start=NULL, "
                "reason=NULL, metrics=NULL, problems=NULL, error=NULL",
                (s.key, run["target"], p["key"], run["rep"], p["slug"], json.dumps(p["values"]),
                 json.dumps([{"slug": x["slug"], "values": x["values"]} for x in p["subs"]]) if p.get("subs") else None,
                 run["instance"], now))
-        want.add((run["code"], run["target"], run["instance"]))
+        want.update(cells_of(run["code"], run["target"], run["instance"]))
       memo, requested = {}, []
       for key in sorted(want):
         c = self.cell(*key, memo)
@@ -1632,22 +1728,30 @@ rm -rf "$d"
       except ValueError as e:  # (a code no longer of the study)
         self.fail_runs(rs, str(e))
         continue
-      key = (s.code, target, inst)
-      if self.last(*key, ACTIVE, kind=None):
+      cells = cells_of(s.code, target, inst)  # (a run of several codes: a build of each, all done)
+      if any(self.last(*k, ACTIVE, kind=None) for k in cells):
         continue
-      out = self.output(*key)
-      last = self.last(*key, kind=None)
-      if last and last["state"] in BAD and (not out or last["id"] > out["id"]):
-        self.fail_runs(rs, f"build {last['id']} of {s.code}@{target}:{inst} {last['state']}: {last['error'] or ''}".rstrip(": "))
+      outs, bad = {}, None
+      for k in cells:
+        out = self.output(*k)
+        last = self.last(*k, kind=None)
+        if last and last["state"] in BAD and (not out or last["id"] > out["id"]):
+          bad = f"build {last['id']} of {k[0]}@{target}:{k[2]} {last['state']}: {last['error'] or ''}".rstrip(": ")
+          break
+        outs[k] = out
+      if bad:
+        self.fail_runs(rs, bad)
         continue
-      if not out:
-        self.request([key])  # (e.g. it was never requested: shipyard restarted in between)
+      if not all(outs.values()):
+        self.request([k for k, o in outs.items() if not o])  # (e.g. it was never requested: shipyard restarted in between)
         continue
       ids = [r["id"] for r in rs]
+      first = outs[cells[0]]["id"]
+      by_code = {k[0]: o["id"] for k, o in outs.items()} if len(cells) > 1 else None
       self.submitting_ids.update(ids)
-      if self.x(f"UPDATE runs SET state='submitting', build=?, submitted=? WHERE state='waiting' AND id IN ({','.join('?' * len(ids))})",
-                (out["id"], time.time(), *ids))[1]:
-        t = threading.Thread(target=self.submit_group, args=(s, target, inst, out["id"], ids), daemon=True)
+      if self.x(f"UPDATE runs SET state='submitting', build=?, builds=?, submitted=? WHERE state='waiting' AND id IN ({','.join('?' * len(ids))})",
+                (first, json.dumps(by_code) if by_code else None, time.time(), *ids))[1]:
+        t = threading.Thread(target=self.submit_group, args=(s, target, inst, by_code or first, ids), daemon=True)
         self.starting = [x for x in self.starting if x.is_alive()] + [t]
         t.start()
 
@@ -1678,13 +1782,23 @@ rm -rf "$d"
              (error, time.time(), r["id"]))
 
   def submit_group(self, s: Study, target, inst, build_id, ids):
-    """Snapshot the build, write the job script, the task table and the inputs, submit (an array per resource shape)."""
+    """Snapshot the build, write the job script, the task table and the inputs, submit (an array per resource shape).
+    build_id: {code: build} for runs of several codes (a snapshot of each: {CODE.prefix}, {CODE.build}, {CODE.env})."""
     rows = self.q(f"SELECT * FROM runs WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id", ids)
     try:
       m = self.machine(target)
       root = self.root(m)
-      snap_dir, snap = self.snapshot_build(m, root, build_id)
-      snap = {k: v for k, v in snap.items() if k != "_replace"}
+      if isinstance(build_id, dict):
+        done, snaps = {}, {}
+        for c, bid in build_id.items():
+          snaps[c] = self.snapshot_build(m, root, bid, done)
+        snap = {k: v for _, sn in snaps.values() for k, v in sn.items() if "." in k and not k.startswith("_")}  # (the codes they need)
+        for c, (d, sn) in snaps.items():  # (each code's own build in the run: over a build of it they need)
+          snap.update({f"{c}.prefix": sn["prefix"], f"{c}.build": sn["build"], f"_env_sh:{c}": f"{d}/env.sh"})
+        snap_dir, build_id = snaps[next(iter(snaps))][0], next(iter(build_id.values()))
+      else:
+        snap_dir, snap = self.snapshot_build(m, root, build_id)
+        snap = {k: v for k, v in snap.items() if k != "_replace"}
       shapes, resolved = defaultdict(list), []
       for row in rows:
         run = {"target": target, "instance": inst, "rep": row["rep"], "build": build_id,

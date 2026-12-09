@@ -383,6 +383,29 @@ examples:
    for all codes). `code = "…"` on a `[[use]]`, `[[patch]]`, `[[files]]` or `[[extract]]` makes it
    that code's only (a value taken under the same name of each code is one column); a use compiled
    in and a patch must name their code. Each run builds and runs only its own code.
+
+   *All codes in one run* (`one_run = ["code"]`): each run (one job) has a build of each code and
+   one job script that runs them all: `{kronos.env}`, `{quda.env}` load each code's environment
+   (its build's env.sh and run settings; each on a line of its own, before that code's first
+   launch), `{kronos.prefix}`, `{quda.build}`, `{quda.src}` are each code's build (`{env}`,
+   `{prefix}`, `{build}` alone: an error, which one's?). Each code's environment best goes in a
+   subshell of its own, so the second does not mix with the first (the plan warns otherwise):
+   ```bash
+   #SBATCH --nodes=1
+   set -e
+   (
+     {kronos.env}
+     {launcher} {kronos.prefix}/bin/bench --size {n}
+   )
+   (
+     {quda.env}
+     {launcher} {quda.prefix}/bin/invert_test --dim {n}
+   )
+   ```
+   Each code is a point of the run (a row of the results, `code` its column); a value taken with
+   `code = …` comes from that code's lines (two codes writing to one stdout: patterns that tell them
+   apart). The run waits for every code's build; the record `shipyard-run.txt` has each code's
+   environment. Not yet: several variants of a code in one run, flags or files of one code only.
 2. **Patch:** edits of the code's files. Choose a file of the source at the commit the study's builds
    use (its first variant's, pinned or as it is now): *Browse…* its tree of folders, or find it by a
    part of its path. Edit it in the page, *Save edit*: the edit is its

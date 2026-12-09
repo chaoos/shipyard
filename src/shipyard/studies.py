@@ -101,6 +101,89 @@ ALWAYS_COLLECT = ["stdout", "stderr", "shipyard-run.txt", "shipyard.exit"]
 # (MACHINE%ENV: ENV) is {env_name} there (in the configuration's texts it stays {env})
 ENV_TOKEN = "\x00shipyard-env\x00"
 ENV_PH = re.compile(r"(?<![$\{])\{env\}(?!\})")
+CODE_ENV_PH = re.compile(r"(?<![$\{])\{([A-Za-z_][\w-]*)\.env\}(?!\})")  # ({CODE.env}: a run of several codes)
+BUILD_PH = re.compile(r"(?<![$\{])\{(prefix|build|src)\}")  # (of the build: a run of several codes has one per code)
+
+
+def multi_inst(insts: dict) -> str:
+  """The instance of a run of several codes (one_run: code): each code's, CODE:INSTANCE|CODE:INSTANCE."""
+  return "|".join(f"{c}:{i}" for c, i in insts.items())
+
+
+def split_multi(inst) -> dict | None:
+  """{code: instance} of a run of several codes; None: a run of one."""
+  if not inst or "|" not in inst:
+    return None
+  return dict(x.split(":", 1) for x in inst.split("|"))
+
+
+def env_token(code: str | None = None) -> str:
+  """What {env} ({CODE.env}: of that code, in a run of several codes) is until put_env puts its lines in."""
+  return ENV_TOKEN if code is None else f"\x00shipyard-env:{code}\x00"
+
+
+def codes_env_problem(text: str, codes: list[str]) -> str | None:
+  """What is wrong with the environments of a job script whose runs run several codes (None: nothing): each code
+  its {CODE.env} on a line of its own, before the first line that runs its build ({CODE.build}, {CODE.prefix}),
+  which some line does; no {env}, {prefix}, {build} or {src} without the code (which one's?)."""
+  lines = text.splitlines()
+  i = script_header_end(lines)
+  if any(ENV_PH.search(x) or CODE_ENV_PH.search(x) for x in lines[:i]):
+    return "the job script: the environments ({CODE.env}) are not for the #SBATCH lines: each on a line of its own below them"
+  body = [(n, lines[n]) for n in range(i, len(lines)) if not lines[n].lstrip().startswith("#")]
+  for n, x in body:
+    if ENV_PH.search(x):
+      return (f"the job script, line {n + 1}: {{env}}: each run runs several codes ({', '.join(codes)}, in one run), each "
+              f"with its own environment: {', '.join('{' + c + '.env}' for c in codes)} instead")
+    m = BUILD_PH.search(x)
+    if m:
+      return (f"the job script, line {n + 1}: {{{m[1]}}}: each run has a build of each code ({', '.join(codes)}): which one's? "
+              f"{' or '.join('{' + c + '.' + m[1] + '}' for c in codes)}")
+    m = CODE_ENV_PH.search(x)
+    if m and m[1] not in codes:
+      return f"the job script, line {n + 1}: {{{m[1]}.env}}: {m[1]} is not a code of the study ({', '.join(codes)})"
+  for c in codes:
+    at = [n for n, x in body if any(m[1] == c for m in CODE_ENV_PH.finditer(x))]
+    runs = [n for n, x in body if re.search(rf"(?<![$\{{]){{{re.escape(c)}\.(?:prefix|build)}}", x)]
+    if not runs:
+      return f"the job script runs nothing of {c} (each run has its build: e.g. {{launcher}} {{{c}.prefix}}/bin/program)"
+    if not at:
+      return (f"the job script loads no environment of {c}: add a line {{{c}.env}} before its first launch (line {runs[0] + 1}; "
+              f"it is the build's env.sh and the run settings of machine, environment, code and study); until then its runs are not submitted")
+    bad = next((n for n in at if lines[n].strip() != f"{{{c}.env}}"), None)
+    if bad is not None:
+      return f"the job script, line {bad + 1}: {{{c}.env}} stands on a line of its own (it is several lines)"
+    if runs[0] < at[0]:
+      return (f"the job script, line {runs[0] + 1} runs {c} before its environment is loaded ({{{c}.env}} on line {at[0] + 1}): "
+              f"move {{{c}.env}} above it")
+  return None
+
+
+def env_levels(text: str) -> list[str]:
+  """Warnings: two environments ({CODE.env}) loaded in the same shell (one after the other: the second over the
+  first, its modules and variables mixed in); each in a subshell of its own, ( … ), keeps them apart."""
+  stack, seen, out, k = [0], {}, [], 0
+  for n, line in enumerate(text.splitlines()):
+    x = line.strip()
+    if x.startswith("#"):
+      continue
+    if x.startswith(")"):
+      if len(stack) > 1:
+        stack.pop()
+      x = x[1:].strip()
+    for m in CODE_ENV_PH.finditer(line):
+      where = tuple(stack)
+      for c, (other, ln) in seen.items():
+        if other == where and c != m[1]:
+          out.append(f"the job script, line {n + 1}: {{{m[1]}.env}} is loaded in the same shell as {{{c}.env}} (line {ln}): "
+                     f"the environment of {c} is still there (modules, variables); give each a subshell of its own: ( … )")
+      seen[m[1]] = (where, n + 1)
+    if x == "(" or x.endswith("(") and not x.endswith("$(") or x.startswith("( "):
+      k += 1
+      stack.append(k)
+      if x.endswith(")"):
+        stack.pop()
+  return out
 LAUNCH_PH = re.compile(r"(?<![$\{])\{(?:launcher|srun|prefix|build|[A-Za-z_][\w-]*\.(?:prefix|build))\}")
 
 
@@ -125,30 +208,37 @@ def env_problem(text: str) -> str | None:
   return None
 
 
-def env_block(env_sh: str, run_env: list[str], requires: list[str]) -> list[str]:
+def env_block(env_sh: str, run_env: list[str], requires: list[str], code: str | None = None, first=True) -> list[str]:
   """The lines {env} is: the build's env.sh, the run settings, a stop if a variable they must set is not set, and a
-  record of the environment as it then is (shipyard-run.txt, in the directory it runs in)."""
-  out = ["# {env}: the build's environment (its env.sh), then the run settings (machine, environment, codes, study)",
+  record of the environment as it then is (shipyard-run.txt, in the directory it runs in). code: {CODE.env}, of a
+  run of several codes (first: the first of them; the others add to the record)."""
+  name = f"{{{code}.env}}" if code else "{env}"
+  out = [f"# {name}: the build's environment (its env.sh), then the run settings (machine, environment, codes, study)",
          f"source {shlex.quote(env_sh)}", *run_env]
   out += [f'[ -n "${{{v}+x}}" ] || {{ echo "[shipyard] run environment: {v} is not set (requires_run_env)" >&2; exit 3; }}'
           for v in requires]
   out.append('{ echo "nodes: ${SLURM_JOB_NODELIST:-$(hostname)}"; [ -z "${SLURM_JOB_ID:-}" ] || echo "job: ${SLURM_ARRAY_JOB_ID:-$SLURM_JOB_ID}'
              '${SLURM_ARRAY_TASK_ID:+_$SLURM_ARRAY_TASK_ID}"; echo "modules: $(module -t list 2>&1 | tr \'\\n\' \' \')"; '
              'echo "--- environment"; env | sort; } > shipyard-run.txt 2>/dev/null || :')
+  if code:  # (each code's environment in the record, after the others')
+    out[-1] = out[-1].replace("{ echo \"nodes:", f"{{ echo \"=== {code}\"; echo \"nodes:").replace("> shipyard-run.txt", "> shipyard-run.txt" if first else ">> shipyard-run.txt")
   return out
 
 
-def put_env(text: str, block: list[str]) -> str:
-  """A job script filled with ENV_TOKEN for {env}: each such line becomes the block, indented as the line was."""
+def put_env(text: str, block) -> str:
+  """A job script filled with ENV_TOKEN for {env} (env_token(CODE) for {CODE.env}): each such line becomes the block
+  (block: its lines, or {token: lines}), indented as the line was."""
+  blocks = block if isinstance(block, dict) else {ENV_TOKEN: block}
   out = []
   for line in text.splitlines(keepends=True):
-    if ENV_TOKEN not in line:
+    tok = next((k for k in blocks if k in line), None)
+    if tok is None:
       out.append(line)
       continue
-    pre, _, rest = line.partition(ENV_TOKEN)
+    pre, _, rest = line.partition(tok)
     if pre.strip() or rest.strip():
       raise ValueError("the job script: {env} stands on a line of its own (it is several lines)")
-    out += [pre + x + "\n" for x in block]
+    out += [pre + x + "\n" for x in blocks[tok]]
   return "".join(out)
 
 
@@ -647,10 +737,14 @@ class Study:
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: runs.py looks)
     self.views = {}
     self.check_one_run(d.get("one_run", []))
-    for c in self.codes[1:]:  # (each code's job script: checked as the first's)
-      self.view(c).check_one_run(d.get("one_run", []))
-    self.script_problems = {c: env_problem(self.view(c).script_text) or self.view(c).one_run_problem() for c in self.codes}
-    self.script_problem = next((f"{c}: {x}" if self.multi else x for c, x in self.script_problems.items() if x), None)  # (its runs are not submitted while there is one)
+    if self.codes_in_run:  # (one job script, running every code)
+      self.script_problems = {c: None for c in self.codes}
+      self.script_problem = codes_env_problem(self.script_text, self.codes) or self.one_run_problem()
+    else:
+      for c in self.codes[1:]:  # (each code's job script: checked as the first's)
+        self.view(c).check_one_run(d.get("one_run", []))
+      self.script_problems = {c: env_problem(self.view(c).script_text) or self.view(c).one_run_problem() for c in self.codes}
+      self.script_problem = next((f"{c}: {x}" if self.multi else x for c, x in self.script_problems.items() if x), None)  # (its runs are not submitted while there is one)
     self.views = {}  # (made again with these)
 
   def code_key(self, d: dict, what: str) -> str | None:
@@ -951,14 +1045,28 @@ class Study:
         dim = group
       elif sc and n in (sc["over"], f"{sc['over']}_grid", "size", "local_size"):
         raise ValueError(f"{self.name}: one_run: {n} is the scaling's: it decides the job's size, never in one run")
+      elif n == "code" and self.multi:  # (each run a build of each code: the job script runs them all)
+        if isinstance(self.data.get("script"), dict):
+          raise ValueError(f"{self.name}: one_run: code: each run runs every code, so one job script (script = \"…\"), not one per code")
+        several = [c for c in self.codes if len(self.variants_of[c]) > 1]
+        if several:
+          raise ValueError(f"{self.name}: one_run: code: {', '.join(several)} has several variants: not yet in a run of several codes "
+                           "(a variant each, or the codes not in one run)")
+        dim = ["code"]
       elif n in ("code", "variant"):
-        raise ValueError(f"{self.name}: one_run: {n}: not yet (several builds in one run)")
+        raise ValueError(f"{self.name}: one_run: {n}: " + ("one code: nothing to put in one run" if n == "code" else "not yet (several builds of a code in one run)"))
       else:
         raise ValueError(f"{self.name}: one_run: {n!r} is not a value of the study ({', '.join(list(self.axes) + list(self.zip)) or 'none yet'})")
       if dim not in dims:
         dims.append(dim)
     self.one_run_dims = dims
     self.one_run = {n for dim in dims for n in dim}
+    self.codes_in_run = "code" in self.one_run  # (each run a build of each code)
+    if self.codes_in_run:
+      for x, what in [(u, f"{u['value']} used as {u['as']}") for u in self.uses if u["as"] in RUNTIME_USES] + [(f, f"file {f['name']}") for f in self.files]:
+        if x.get("code"):
+          raise ValueError(f"{self.name}: {what}: code = {x['code']}: each run runs every code (one_run: code), in one directory; "
+                           "not yet of one code (write it in the job script, by that code's lines)")
     dep = set(self.one_run)  # (and the computed values worked out of them)
     for k, expr in self.computed.items():
       if set(calc_names(expr)) & dep:
@@ -1002,6 +1110,8 @@ class Study:
     body = "".join(lines[i:])
     blocks, used = block_names(script_blocks(lines[i:], i)), ph_names(body)
     for dim in self.one_run_dims:
+      if dim == ["code"]:  # (codes_env_problem: each code's environment and launch)
+        continue
       mine = set(dim)
       for k, expr in self.computed.items():
         if set(calc_names(expr)) & mine:
@@ -1169,6 +1279,12 @@ class Study:
       return ps[int(idx)]
     return ANY_PH.sub(one, str(text))
 
+  def env_tokens(self) -> dict:
+    """{env} (its runs running several codes: {CODE.env} of each) as the job script is filled: put_env puts its lines."""
+    if getattr(self, "codes_in_run", False):
+      return {f"{c}.env": env_token(c) for c in self.codes}
+    return {"env": ENV_TOKEN}
+
   def script_of(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None) -> dict:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
     res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them,
@@ -1213,10 +1329,10 @@ class Study:
       rt["env_from"] += ["profile"] * len(self.profile["setup"])
     points = None
     if getattr(self, "one_run_dims", None):  # (values in one run: its points, subs; the blocks once per value)
-      body, points = self.fill_blocks(lines[i:], i, {**vals, "env": ENV_TOKEN}, subs or [], lenient)
+      body, points = self.fill_blocks(lines[i:], i, {**vals, **self.env_tokens()}, subs or [], lenient)
       text = head + body
     else:
-      text = head + self.fill("".join(lines[i:]), {**vals, "env": ENV_TOKEN}, "job script", lenient)  # ({env}: put_env)
+      text = head + self.fill("".join(lines[i:]), {**vals, **self.env_tokens()}, "job script", lenient)  # ({env}: put_env)
     return {"text": text if text.endswith("\n") else text + "\n", "sbatch": opts, "dropped": dropped, "res": res,
             "values": vals, "runtime": rt, "added": added,
             "points": [{k: x[k] for k in self.computed if k in x and k in per_point} for x in points] if points is not None else None}
@@ -2199,7 +2315,9 @@ def point_rows(r) -> list[dict]:
   if not pts:
     return [r]
   comp = json.loads(r.get("computed") or "{}")
-  return [{**r, "point_slug": x["slug"], "point": json.dumps(x["values"]), "computed": json.dumps({**comp, **x.get("computed", {})}),
+  by_code = json.loads(r.get("builds") or "{}")  # (a run of several codes: each point's build is its code's)
+  return [{**r, **({"build": by_code[x["values"]["code"]]} if x["values"].get("code") in by_code else {}),
+           "point_slug": x["slug"], "point": json.dumps(x["values"]), "computed": json.dumps({**comp, **x.get("computed", {})}),
            "metrics": json.dumps(x["metrics"]) if "metrics" in x else None, "problems": json.dumps(x.get("problems") or []), "sub": k}
           for k, x in enumerate(pts)]
 
@@ -2424,7 +2542,7 @@ def study_to_form(data: dict, d: Path) -> dict:
   out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731
   return {
     "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")).strip(), "code": codes[0],
-    "codes": codes, "variants_of": variants_of, "variants": variants_of[codes[0]], "targets": list(data.get("targets", [])),
+    "codes": codes, "variants_of": variants_of, "codes_one_run": "code" in (data.get("one_run") or []), "variants": variants_of[codes[0]], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
     "shared": {"scope": str((data.get("shared") or {}).get("scope", "point")), "per_build": (data.get("shared") or {}).get("per_build", True) is not False},
@@ -2701,6 +2819,8 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     data["about"] = about
   if axes:
     data["axes"] = axes
+  if f.get("codes_one_run") and multi:  # (each run runs every code)
+    one_run.insert(0, "code")
   if one_run:
     groups = {n: g for g, vs in zipped.items() for n in vs}
     data["one_run"] = [n for k, n in enumerate(one_run) if n not in groups or groups[n] not in {groups.get(m) for m in one_run[:k]}]

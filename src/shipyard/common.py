@@ -77,8 +77,9 @@ CREATE TABLE IF NOT EXISTS arrays (
 """
 
 # Printed on the machine after its environment is loaded: what a build was made with.
-COLUMNS = [("runs", "computed", "TEXT"),
-           ("runs", "points", "TEXT"),  # JSON, a run of several points (one_run): [{slug, values, metrics, problems}]  # JSON: the study's computed values of the run (as submitted), for the results
+COLUMNS = [("runs", "computed", "TEXT"),  # JSON: the study's computed values of the run (as submitted), for the results
+           ("runs", "points", "TEXT"),  # JSON, a run of several points (one_run): [{slug, values, metrics, problems}]
+           ("runs", "builds", "TEXT"),  # JSON, a run of several codes (one_run: code): {code: build}; build: the first's
            ("builds", "configure_sh", "TEXT"),  # configure.sh as resolved (none: the code has no configure step)
            ("builds", "reconfigure", "INTEGER"),  # configure even if nothing changed
            ("builds", "clean", "INTEGER"),  # remove the build directory (and what the build left in the checkout) first
