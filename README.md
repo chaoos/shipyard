@@ -374,7 +374,7 @@ examples:
    commit: *pinned* (the one at the first submit) or *follow* the code. *Advanced:* the scheduler (Slurm or none; the launcher, `{launcher}`, is per machine), an
    array limit, Python hooks (skip or check points, extract more).
 
-   **Several codes** (`code = ["kronos", "quda"]` in study.toml, for now not on the form): each code
+   **Several codes** (tick several under *codes*; `code = ["kronos", "quda"]` in study.toml): each code
    gets its own runs, as a value of the points (`{code}`, a column of the results, `code=kronos_…` in
    the run's directory); several variants (of one code or more) are a value `variant` the same way.
    Each code has its variants (`variant = { kronos = "benchmarking", quda = ["a", "b"] }`; a code
@@ -382,9 +382,12 @@ examples:
    "job.quda.sbatch" }`, so two codes may ask for different `#SBATCH` options; one `script = "…"` is
    for all codes). `code = "…"` on a `[[use]]`, `[[patch]]`, `[[files]]` or `[[extract]]` makes it
    that code's only (a value taken under the same name of each code is one column); a use compiled
-   in and a patch must name their code. Each run builds and runs only its own code.
+   in and a patch must name their code. Each run builds and runs only its own code. On the form: the
+   variants of each code under *variants*; *Job script* has a tab per code (*Copy from* another);
+   a use, a file of *Input* and a value taken (Post-process) have a *code* (every code by default);
+   *Patch* edits the source of the code chosen above its file list, and each edit shows its code.
 
-   *All codes in one run* (`one_run = ["code"]`): each run (one job) has a build of each code and
+   *All codes in one run* (the box beside the codes; `one_run = ["code"]`): each run (one job) has a build of each code and
    one job script that runs them all: `{kronos.env}`, `{quda.env}` load each code's environment
    (its build's env.sh and run settings; each on a line of its own, before that code's first
    launch), `{kronos.prefix}`, `{quda.build}`, `{quda.src}` are each code's build (`{env}`,

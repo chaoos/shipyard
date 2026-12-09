@@ -449,7 +449,7 @@ class Runs:
     """How a study runs on each of its targets (the Summary's check): [{target, launcher (what it runs with), own (the
     configuration's launcher), sbatch (the configuration's options and the study's own there), on (it has its own)}]."""
     cfg, out = self.config(), []
-    for c in s.codes:
+    for c in s.codes if not s.codes_in_run else s.codes[:1]:  # (all codes in one run: a run per machine, of every code)
       for t in dict.fromkeys(x for ts in s.targets_of[c].values() for x in ts):
         ct = cfg.targets[t]
         layers = [(None, cfg.machines[ct["_machine"]].get("run", {})), (None, ct.get("_env_run", {})), (None, cfg.codes[c].get("run", {}))]
@@ -457,7 +457,7 @@ class Runs:
         own = merged["launcher"] or "slurm"
         out.append({"target": t, "launcher": s.launcher or own, "own": own, "sbatch": merge_options(merged["sbatch"] + on["sbatch"]),
                     "config_sbatch": merged["sbatch"], "on": bool(on["sbatch"] or on["env"] or on["srun"] is not None)}
-                   | ({"code": c} if s.multi else {}))
+                   | ({"code": c} if s.multi and not s.codes_in_run else {}))
     return out
 
   def source_preview(self, name, form, location=None, pick=None) -> dict:
@@ -528,10 +528,12 @@ class Runs:
   def patch_base(self, name, form) -> dict:
     """The source the form's patches are made on: {code, variant, sha, path (the local clone)}: the commit the
     study's builds of its first variant use (pinned; else the variant's, as it is now)."""
-    code, cfg = str(form.get("code") or ""), self.config()
+    cfg = self.config()
+    code = str(form.get("patch_code") or "") if str(form.get("patch_code") or "") in (form.get("codes") or []) else str(form.get("code") or "")
     if code not in cfg.codes:
       raise ValueError("choose the code first (Where)")
-    v = str((form.get("variants") or ["default"])[0] or "default")
+    vo = form.get("variants_of") if isinstance(form.get("variants_of"), dict) else {}
+    v = str(((vo.get(code) if vo.get(code) else None) or (form.get("variants") if code == form.get("code") else None) or ["default"])[0] or "default")
     sha = self.pins(name).get(f"{code}:{v}") if name and str(form.get("commit") or "pin") == "pin" else None
     if not sha:
       snap = self.snapshot(code, v)

@@ -2163,7 +2163,7 @@ function fromHash() {
     }).catch(e => toast(`build ${id}: ${e.message}`, 6000));
   } else if (rm) {
     view = 'run';
-    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; runResTarget = ''; runReps = null; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
+    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; sfScriptCode = null; runResTarget = ''; runReps = null; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
   } else if (c) {
     view = 'config';
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
@@ -4193,8 +4193,9 @@ async function loadPost() {
   runPost = {name, busy: true, file: 'stdout', run: null, sample: '', seq: 0};
   try {
     const r = await api(`/api/study/${encodeURIComponent(name)}/form`), f = r.form;
-    const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', files: e.files || 'all'})),
-                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || []};
+    const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', files: e.files || 'all', code: e.code || ''})),
+                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || [],
+                  codes: formCodes(f)};
     Object.assign(runPost, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
     try { runPost.captured = (await api(`/api/study/${encodeURIComponent(name)}/captured`)).files || {}; } catch (e) { runPost.captured = {}; }
     runPlot = {name, plots: JSON.parse(JSON.stringify(f.plots || [])), orig: JSON.stringify(f.plots || []), out: null, seq: 0, pick: null, cache: []};
@@ -4302,6 +4303,7 @@ function postHtml() {
     const how = PP_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
     const pick = ppIsPattern(e.file);
     return `<div class="srow extract" data-pprow="extract" data-files="${esc(e.files ?? 'all')}"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
+      ${codeSelHtml(f, e.code, 'taken from the runs of which code (all: every code\'s); the same name of each code is one column')}
       <span class="ppfile">${comboHtml('pp-file-' + i, e.file || 'stdout', ppFileOpts, 'stdout, out.json, bench_out/*.csv', false, {attrs: 'data-r="file"', full: true, paths: true, title: "the file of the run it is in: stdout, stderr, an output file, one of the files an output captured, or a path in the run's directory, with wildcards (bench_out/*.csv: which of the files it matches, below) and the run's values ({N}); a file no output captures is copied back too, from the runs after saving"})}${ppFilesPick(e.files, !pick)}</span>
       <select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>
       ${how === 'csv' ? comboHtml('pp-col-' + i, detail || '', () => ppColumns(i), PP_HOW[how][1], false, {attrs: 'data-r="detail"', full: true, title: PP_HOW[how][2] + ' (▾: the columns of the file, in the run shown below)', paths: true, none: 'no columns to list: the file is not in the run shown below (or not a CSV); type the column name or number'})
@@ -4336,7 +4338,7 @@ function postHtml() {
 // The names the values go by in the preview: their own, else valueN (one not named yet is tried too), each once.
 function ppNames(f) {
   const seen = new Set();
-  return ((f && f.extract) || []).map((e, i) => { let n = String(e.name || '').trim() || `value${i + 1}`; while (seen.has(n)) n += `_${i + 1}`; seen.add(n); return n; });
+  return ((f && f.extract) || []).map((e, i) => { let n = String(e.name || '').trim() || `value${i + 1}`; while (seen.has(n + '\0' + (e.code || ''))) n += `_${i + 1}`; seen.add(n + '\0' + (e.code || '')); return n; });  // (the same name of each code: one column)
 }
 const ppFocusName = () => runPost && runPost.form && Number.isInteger(runPost.focus) ? ppNames(runPost.form)[runPost.focus] : null;
 function ppHighlight(text, spans, focus) {  // (the matches marked: the part in ( ) and the match used in their own colours)
@@ -4408,11 +4410,11 @@ function readPost() {
   const extract = rows('extract').map(r => { const how = val(r, 'how') || 'regex', d = val(r, 'detail');
     return {name: val(r, 'name').trim(), file: val(r, 'file').trim() || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(),
       files: ppIsPattern(val(r, 'file').trim()) ? (val(r, 'files') === 'nth' ? String(Math.max(0, parseInt(val(r, 'filesnth'), 10) || 0)) : val(r, 'files')) : 'all',
-      group: how === 'regex' && val(r, 'group') !== (rxGroups(d).length ? '1' : '0') ? val(r, 'group') : ''}; });
+      group: how === 'regex' && val(r, 'group') !== (rxGroups(d).length ? '1' : '0') ? val(r, 'group') : '', code: val(r, 'code')}; });
   const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim()}));
   const c = ed.querySelector('[data-ppcombine]');
   const sel = ed.querySelector('[data-ppsel]');
-  return {extract, derive, combine: c ? c.value : runPost.form.combine, only: sel ? sel.value : runPost.form.only || '', leave_out: runPost.form.leave_out || []};
+  return {extract, derive, combine: c ? c.value : runPost.form.combine, only: sel ? sel.value : runPost.form.only || '', leave_out: runPost.form.leave_out || [], codes: runPost.form.codes || []};
 }
 function schedulePostPreview(ms = 350) { clearTimeout(runPost.timer); runPost.pending = true; runPost.timer = setTimeout(loadPostPreview, ms); }
 async function loadPostPreview() {
@@ -5165,6 +5167,12 @@ function scriptTemplate(f) {
   if (over === 'threads') L.push('export OMP_NUM_THREADS={threads}');
   else if (over && !['nodes', 'ntasks', 'gpus'].includes(over)) L.push(`# {${over}}: how many ${over} this run has`);
   const flags = (f.uses || []).some(u => u.value && u.as === 'flag');
+  const fc = formCodes(f);
+  if (fc.length > 1 && f.codes_one_run) {  // (each run runs every code: each in a subshell, its own environment)
+    L.push("# each code: its environment (its build's env.sh, the run settings) in a subshell of its own, then its program");
+    for (const c of fc) L.push('(', `  {${c}.env}`, `  {launcher} {${c}.prefix}/bin/PROGRAM` + (flags ? ' {args}' : ''), ')');
+    return L.join('\n') + '\n';
+  }
   L.push("# the environment: the build's env.sh and the run settings (machine, environment, code, study)", '{env}', '');
   L.push("# runs in the run's own directory: its files are there", '{launcher} ' + ((f.profile || {}).tool ? '{profile} ' : '') + '{prefix}/bin/PROGRAM' + (flags ? ' {args}' : '') + ((f.files || []).length ? ' ' + f.files[0].name : ''));
   return L.join('\n') + '\n';
@@ -5314,12 +5322,35 @@ function pointCount(f) {
   const inOne = named.filter(a => a.one_run), seen = new Set();
   let per = 1;
   for (const a of inOne) { const g = zipOf(a); if (g && seen.has(g)) continue; if (g) seen.add(g); per *= axisValues(a).length; }
+  const fc = formCodes(f), vo = f.variants_of || {};  // (each code with each of its variants: points of their own; all codes in one run: a point each of every run)
+  const cv = fc.reduce((n, c) => n + Math.max(1, ((vo[c] || (c === f.code ? f.variants : null) || ['default']).filter(Boolean)).length), 0) || 1;
+  prod *= cv;
+  const codesIn = fc.length > 1 && f.codes_one_run;
+  if (codesIn) { per *= fc.length; inOne.unshift({name: 'code'}); }
   const n = prod, t = (f.targets || []).length, r = Math.max(1, parseInt(f.repeats) || 1), k = per > 0 ? n / per : 0;
   const w = parseInt(f.warmup) || 0;
   const runs = per > 1 ? `${k} run${k !== 1 ? 's' : ''} of ${per} points each (${esc([...new Set(inOne.map(a => zipOf(a) ? 'paired ' + zipOf(a) : a.name.trim()))].join(', '))} in one run)` : `${n} point${n !== 1 ? 's' : ''}`;
   return `${runs} × ${t} target${t !== 1 ? 's' : ''}${r > 1 ? ` × ${r} repeats` : ''} = <b>${k * t * r} runs</b>${per > 1 ? ` (${n * t * r} points in the results)` : ''}${w > 0 ? (w < r ? ` (${k * t * w} warm-up)` : ' <span class="bad">· the warm-up repeats must be fewer than the repeats</span>') : ''}`;
 }
 const ONE_TIP = 'In one run: all its values go into each run, instead of a run per value (the runs are not multiplied by it). The job script goes through them: a block # shipyard: for NAME … # shipyard: end (written once per value, {NAME} that value), or {NAME} (all of them, separated by spaces) in a loop of your own. Each value is still a point of its own in the results and plots: give each its own output file ({NAME} in its path). Not for a value compiled in, nor one the #SBATCH lines use. Paired values: the group.';
+const formCodes = f => ((f && f.codes && f.codes.length ? f.codes : [f && f.code]) || []).filter(Boolean);  // (the study's codes)
+let sfScriptCode = null;  // (several codes: whose job script tab Job script shows)
+const CODES_ONE_TIP = 'All in one run: each run (one job) has a build of each code and one job script that runs them all ({CODE.env} loads a code\'s environment, best each in a subshell ( … ); {CODE.prefix}, {CODE.build} its build); each code is still a point of the run, a row of the results. Off: each code its own runs and job script.';
+function codeSelHtml(f, v, title, all = true) {  // (several codes: which one a use, file, edit or value taken is of)
+  const fc = formCodes(f);
+  if (fc.length < 2 && !v) return '';
+  const opts = [...(all ? [['', 'every code']] : v ? [] : [['', 'choose the code…']]), ...fc.map(x => [x, x]), ...(v && !fc.includes(v) ? [[v, v + ' (not a code of the study)']] : [])];
+  return `<select data-r="code" title="${esc(title)}" class="${!v && !all ? 'bad' : ''}">${opts.map(([x, l]) => `<option value="${esc(x)}" ${x === (v || '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+}
+function scriptCodesHtml(f) {  // (several codes, each its own runs: a job script each, one shown)
+  const fc = formCodes(f);
+  if (fc.length < 2) return '';
+  if (f.codes_one_run) return `<div class="help" style="margin:4px 0">One job script runs every code (<i>all in one run</i>): each code's environment <code>{CODE.env}</code> on a line of its own before its launch, best each in a subshell: ${fc.map(x => `<code>( {${esc(x)}.env}; {launcher} {${esc(x)}.prefix}/bin/… )</code>`).join(' ')}</div>`;
+  const cur = fc.includes(sfScriptCode) ? sfScriptCode : fc[0];
+  return `<div class="row" style="margin:4px 0;gap:6px"><span class="segs" style="margin-bottom:0">${fc.map(x => `<a class="${x === cur ? 'on' : ''}" data-sfscode="${esc(x)}" title="the job script of ${esc(x)}'s runs">${esc(x)}</a>`).join('')}</span>
+    <span class="meta">the job script of ${esc(cur)}'s runs (each code its own: its own #SBATCH options)</span>
+    <span style="margin-left:auto">${fc.filter(x => x !== cur).map(x => `<button class="small" data-sfscopy="${esc(x)}" title="Replace ${esc(cur)}'s job script with ${esc(x)}'s">Copy from ${esc(x)}</button>`).join('')}</span></div>`;
+}
 function readStudyForm() {
   const root = $('#study-form');
   if (!root || !runForm) return runForm;
@@ -5329,15 +5360,30 @@ function readStudyForm() {
     const [a, b] = el.dataset.s.split('.'), v = el.type === 'checkbox' ? el.checked : el.value;
     if (b) f[a][b] = v; else f[a] = v;
   }
-  for (const k of ['variants', 'targets']) f[k] = [...root.querySelectorAll(`[data-sl="${k}"]:checked`)].map(x => x.value);
+  for (const k of ['variants', 'targets', 'codes']) if (k !== 'codes' || root.querySelector('[data-sl="codes"]')) f[k] = [...root.querySelectorAll(`[data-sl="${k}"]:checked`)].map(x => x.value);
+  f.codes = (f.codes || []).length ? f.codes : formCodes(runForm);
+  f.code = f.codes[0] || '';
+  if (f.codes.length > 1) {  // (each code's variants; a code just ticked: its default)
+    f.variants_of = Object.fromEntries(f.codes.map(x => { const els = root.querySelectorAll(`[data-sl="variants:${x}"]`);
+      return [x, els.length ? [...els].filter(e => e.checked).map(e => e.value) : ((runForm.variants_of || {})[x] || (x === runForm.code ? runForm.variants : null) || ['default'])]; }));
+    f.variants = f.variants_of[f.code];
+  } else {
+    if (!root.querySelector('[data-sl="variants"]')) f.variants = ((runForm.variants_of || {})[f.code]) || runForm.variants || ['default'];
+    f.variants_of = {[f.code]: f.variants};
+  }
+  f.codes_one_run = f.codes.length > 1 && !!f.codes_one_run;
+  if (f.codes.length > 1 && !f.codes_one_run) {  // (a job script per code: the one shown is sfScriptCode's)
+    const cur = f.codes.includes(sfScriptCode) ? sfScriptCode : f.codes[0];
+    f.scripts = Object.fromEntries(f.codes.map(x => [x, x === cur ? f.script : ((runForm.scripts || {})[x] ?? f.script)]));
+  } else delete f.scripts;
   const rows = k => [...root.querySelectorAll(`[data-srow="${k}"]`)];
   const val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? (e.type === 'checkbox' ? e.checked : e.value) : ''; };
   f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip') || '', about: val(r, 'about'), one_run: !!val(r, 'one_run')}));
   f.computed = rows('computed').map(r => ({name: val(r, 'name'), expr: val(r, 'expr'), about: val(r, 'about')}));
   f.outputs = rows('outputs').map(r => ({name: val(r, 'name'), path: val(r, 'path'), about: val(r, 'about'), keep: val(r, 'keep')}));
   if (root.querySelector('[data-skeep]')) f.keep_std = Object.fromEntries([...root.querySelectorAll('[data-skeep]')].map(x => [x.dataset.skeep, x.checked]));
-  f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || ''}));
-  f.uses = rows('uses').map(r => ({...(r.querySelector('[data-mv]') ? (vs => ({value: vs[0] || '', values: vs}))([...r.querySelectorAll('[data-mv]:checked')].map(x => x.value)) : {value: val(r, 'value'), values: [val(r, 'value')]}), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here', patches: [...r.querySelectorAll('[data-upatch]:checked')].map(x => x.value)}));
+  f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || '', code: val(r, 'code')}));
+  f.uses = rows('uses').map(r => ({...(r.querySelector('[data-mv]') ? (vs => ({value: vs[0] || '', values: vs}))([...r.querySelectorAll('[data-mv]:checked')].map(x => x.value)) : {value: val(r, 'value'), values: [val(r, 'value')]}), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here', patches: [...r.querySelectorAll('[data-upatch]:checked')].map(x => x.value), code: val(r, 'code')}));
   if (root.querySelector('[data-srow="on"]')) f.on = rows('on').map(r => ({key: r.dataset.key, sbatch: val(r, 'sbatch'), env: val(r, 'env'), srun: val(r, 'srun')}));
   // (the values taken: the study's Post-process tab; the form keeps them as they are)
   const loc = $('#sf-location'); if (loc) runLoc = loc.value;
@@ -5355,8 +5401,10 @@ function studyEditorHtml(isNew) {
     <p><button class="primary" data-rglob>Use it</button></p></div>`;
   if (isNew && !L.some(l => l.pattern === runLoc)) runLoc = L[0].pattern;
   const c = codes[f.code] || {variants: {}}, vs = Object.keys(c.variants);
-  const chosen = f.variants.filter(v => vs.includes(v));
-  const built = new Set(chosen.flatMap(v => c.variants[v] || []));
+  const fc = formCodes(f), multi = fc.length > 1;
+  const chosenOf = x => (((f.variants_of || {})[x]) || (x === f.code ? f.variants : null) || ['default']).filter(v => v in ((codes[x] || {}).variants || {}));
+  const chosen = chosenOf(f.code);
+  const built = new Set(fc.flatMap(x => chosenOf(x).flatMap(v => ((codes[x] || {}).variants || {})[v] || [])));
   const checks = (k, items) => items.length ? `<div class="checkrow">${items.map(([v, l, on, title]) => `<label class="meta" title="${esc(title || '')}"><input type="checkbox" data-sl="${k}" value="${esc(v)}" ${on ? 'checked' : ''}> <span>${l}</span></label>`).join('')}</div>` : '';
   const tItems = [];
   for (const [m, ts] of Object.entries(runMeta.machines || {})) {
@@ -5382,6 +5430,7 @@ function studyEditorHtml(isNew) {
     <button class="small" data-srm="computed" data-i="${i}">Remove</button></span></div>`;
   const fileRow = (x, i) => `<div class="srow fcoll${!x.name || sfFileShown.has(sfFileKey(x.name)) ? '' : ' closed'}" data-srow="files" data-source="${esc(x.source || '')}"><div class="row"><a class="subtog" title="open / close: its text">▸</a><input type="text" data-r="name" value="${esc(x.name)}" placeholder="input.txt" spellcheck="false" class="mono" style="max-width:260px" title="its name in the run's directory">
     <label class="meta" title="replace {NAME} by the run's values; off: written exactly as it is"><input type="checkbox" data-r="fill" ${x.fill !== false ? 'checked' : ''}> fill in placeholders</label>
+    ${codeSelHtml(f, x.code, 'the runs of which code get it (all: every code\'s)', true)}
     <span class="meta fsum">${sfFileSum(x.text)}</span>
     <span style="margin-left:auto"><button class="small" data-srm="files" data-i="${i}">Remove</button></span></div>
     <textarea data-r="text" data-lang="${langOf(x.name)}" class="mono" rows="${Math.min(20, (x.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="size = {size}\nsolver = {SOLVER}">${esc(x.text || '')}</textarea></div>`;
@@ -5395,6 +5444,7 @@ function studyEditorHtml(isNew) {
       ${valueField || `<select data-r="value" title="the value">${opts.map(n => `<option value="${esc(n)}" ${n === u.value ? 'selected' : ''}>${esc(n)}${valueNames.includes(n) ? '' : ' (no such value)'}</option>`).join('') || '<option value="">(add a value first)</option>'}</select>`}
       <span class="meta">used as</span>
       <select data-r="as" title="how it gets into the runs">${grp('run', 'at run time: the same build for every value')}${grp('build', 'at compile time: a build per value')}</select>
+      ${codeSelHtml(f, u.code, k[1] === 'build' ? 'the code it is compiled into' : 'the runs of which code it is used in (all: every code\'s)', k[1] !== 'build')}
       ${k[0] === 'file' ? comboHtml('sf-usefile-' + i, u.file || '', (f.files || []).filter(x => x.name).map(x => [x.name, 'files of the run (step Input)']), 'input.txt', false, {attrs: 'data-r="file"', width: '150px', title: 'the run\'s file'}) : ''}
       ${k[0] === 'patch' ? (ps => `<details class="mval" data-upatches><summary class="mono" title="the edits of the code it is filled into (tab Patch)">${esc((u.patches || []).join(', ') || 'choose…')}</summary><div class="mval-list"><div class="meta">the edits it is filled into</div>${ps.length ? ps.map(p => `<label><input type="checkbox" data-upatch value="${esc(p.file)}" ${(u.patches || []).includes(p.file) ? 'checked' : ''}> <code>${esc(p.file)}</code></label>`).join('') : '<div class="meta">no edits yet: tab <a data-sftab="patch">Patch</a></div>'}${(u.patches || []).filter(x => !ps.some(p => p.file === x)).map(x => `<label><input type="checkbox" data-upatch value="${esc(x)}" checked> <code>${esc(x)}</code> (no such edit)</label>`).join('')}</div></details>`)(f.patches || []) : ''}
       ${k[0] === 'template' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="include/config.h.in" spellcheck="false" class="mono" style="width:200px" title="the file, a path in the code's repository">` : ''}
@@ -5475,8 +5525,14 @@ function studyEditorHtml(isNew) {
         : pathCopy(runFormInfo.dir || ''), hint: isNew ? 'its id: the directory, its runs, its paths on the machines, the CLI (it never changes)'
         : `its id <code>${esc(f.name)}</code>: the directory, its runs, its paths on the machines, the CLI (<code>shipyard study submit ${esc(f.name)}</code>); it never changes`})}
       ${sfld('description', 'description', f.description, {md: true, ph: 'How the solver scales on 1 to 16 nodes', hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
-      ${sfld('code', '', '', {html: sselect('code', f.code, Object.keys(codes).map(x => [x, x])), hint: 'the program, as configured under Configuration → codes'})}
-      ${sfld('variants', '', '', {html: checks('variants', vs.map(v => [v, esc(v), chosen.includes(v)])) || '<span class="meta">none</span>', hint: 'which builds of it (several: each is compared)'})}
+      ${sfld(multi ? 'codes' : 'code', '', '', {html: checks('codes', Object.keys(codes).map(x => [x, esc(x), fc.includes(x)]))
+        + (multi ? `<label class="onerun${f.codes_one_run ? ' on' : ''}" title="${esc(CODES_ONE_TIP)}"><input type="checkbox" data-s="codes_one_run" ${f.codes_one_run ? 'checked' : ''}>all in one run</label>` : ''),
+        hint: multi ? (f.codes_one_run ? 'each run (one job) has a build of each code and one job script that runs them all: <code>{CODE.env}</code> loads a code\'s environment, <code>{CODE.prefix}</code> is its build (tab Job script)'
+          : 'each code its own runs (<code>{code}</code> is a value of the points, a column of the results) and its own job script (tab Job script); <i>all in one run</i>: a job runs them all')
+          : 'the program, as configured under Configuration → codes (several: each is compared)'})}
+      ${multi ? sfld('variants', '', '', {html: fc.map(x => `<div class="row" style="gap:8px"><span class="mono" style="min-width:90px">${esc(x)}</span>${checks('variants:' + x, Object.keys((codes[x] || {}).variants || {}).map(v => [v, esc(v), chosenOf(x).includes(v)])) || '<span class="meta">none</span>'}</div>`).join(''),
+          hint: f.codes_one_run ? 'which build of each code (one each, in one run)' : 'which builds of each code (several: each is compared)'})
+        : sfld('variants', '', '', {html: checks('variants', vs.map(v => [v, esc(v), chosen.includes(v)])) || '<span class="meta">none</span>', hint: 'which builds of it (several: each is compared)'})}
       ${sfld('machines', '', '', {html: checks('targets', tItems) || '<span class="cellerr">built nowhere: choose a variant</span>', hint: 'where it runs (where the chosen variants are built)'})}
       ${sfld('commit', '', '', {html: sselect('commit', f.commit, [['pin', 'the commit when first submitted (later changes of the code do not change the study)'], ['follow', 'whatever the code is when a run is submitted']])})}
     </div>
@@ -5519,7 +5575,7 @@ function studyEditorHtml(isNew) {
       <li>Before it runs, the build's environment is loaded (its modules, paths) and the run settings of the machine and code.</li>
       <li><code>{launcher}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm; its value on each machine: beside, under Placeholders), <code>{prefix}</code> where the build is installed.</li>
       <li>What it prints goes to <code>stdout</code> and <code>stderr</code> of the run; its exit code says whether the run worked (0).</li></ul>`,
-      `<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
+      `${scriptCodesHtml(f)}<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
       <div class="fields" style="margin-top:8px">${sfld('tasks per run', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: `<div class="fielderr" data-ferr="tasks"></div>the number of tasks (MPI ranks) of a run: <code>{ntasks}</code> in the launch command (<code>mpirun -n {ntasks}</code>) and the script, and <code>--ntasks</code> for Slurm unless the script sets it. A number, or with the values: <code>{gpus}</code> (one per GPU), <code>{nodes} * 4</code>. Empty: from the <code>#SBATCH</code> lines (<code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--gpus</code> with <code>--gpus-per-task</code>)`})}</div>
       ${onHtml(f)}
       <div id="sf-progs">${progsHtml()}</div>
@@ -5578,7 +5634,11 @@ function phCatalog(f) {
   add('run', 'repeats', ['repeat']);
   add('run', 'varies', ['point']);
   add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'shared_dir', 'instance']);
-  add('build', 'where', ['prefix', 'src', 'build', 'code', 'variant']);
+  const fc = formCodes(f);
+  if (fc.length > 1 && f.codes_one_run) {  // (a build of each code in each run: its environment and paths by name)
+    add('launch', 'where', fc.map(c => c + '.env'));
+    add('build', 'where', [...fc.flatMap(c => [c + '.prefix', c + '.build', c + '.src']), 'code']);
+  } else add('build', 'where', ['prefix', 'src', 'build', 'code', 'variant']);
   add('machine', 'where', ['machine', 'env', 'root']);
   const p = runPrev;
   for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : x.group === 'vars' || x.group === 'runvars' ? 'config' : 'where', [x.name]);  // (vars, …)
@@ -5586,7 +5646,9 @@ function phCatalog(f) {
   const exprOf = Object.fromEntries(((f && f.computed) || []).map(c => [c.name.trim(), '= ' + String(c.expr || '').trim()]));  // (as typed: before the preview)
   return out.map(x => ({...x, value: (vals[x.name] || {}).value, where: x.group === 'computed' ? exprOf[x.name] : (vals[x.name] || {}).where}));
 }
-const phChip = n => `<code class="phchip" data-ph="${esc(n)}" title="${esc(PH_HELP[n] || 'click: write it where the cursor is')}">{${esc(n)}}</code>`;
+const phHelp = n => PH_HELP[n] || (m => m ? {env: `the environment of ${m[1]}: its build's env.sh and run settings (a line of its own, before its launch; best in a subshell of its own)`,
+  prefix: `where ${m[1]}'s build is installed`, build: `${m[1]}'s build directory`, src: `${m[1]}'s source`}[m[2]] : null)(/^([\w-]+)\.(env|prefix|build|src)$/.exec(n)) || 'click: write it where the cursor is';
+const phChip = n => `<code class="phchip" data-ph="${esc(n)}" title="${esc(phHelp(n))}">{${esc(n)}}</code>`;
 const phFrom = k => k === 'config' ? '<span class="phfrom" title="from the configuration of the machine and code (Configuration → Runs)">⚙</span>'
   : `<a class="phfrom" data-sftab="${k}" title="defined in ${esc(TAB_NAME[k] || k)}">${TAB_NUM[k] || '?'}</a>`;
 function phFlowHtml(key, f) {
@@ -5611,7 +5673,9 @@ function phFlowHtml(key, f) {
 function normForm(f) {
   const t = v => v === undefined || v === null ? '' : String(v);
   const sc = f.scaling || {};
-  return {name: t(f.name), title: t(f.title), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(), targets: [...(f.targets || [])].sort(), commit: t(f.commit),
+  const fc = formCodes(f), vo = f.variants_of || {};
+  return {name: t(f.name), title: t(f.title), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(),
+    codes: fc, codes_one_run: fc.length > 1 && !!f.codes_one_run, variants_of: fc.length > 1 ? Object.fromEntries(fc.map(c => [c, [...(vo[c] || ['default'])].sort()])) : {}, targets: [...(f.targets || [])].sort(), commit: t(f.commit),
     launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
     build_target: t(f.build_target).split(/[,\s]+/).filter(Boolean).join(' '), tasks: t(f.tasks).trim(),
     on: (f.on || []).map(x => ({key: t(x.key).trim(), sbatch: t(x.sbatch).split('\n').map(o => o.trim()).filter(o => o && !o.startsWith('#')).join('\n'),
@@ -5621,17 +5685,18 @@ function normForm(f) {
     computed: (f.computed || []).filter(c => t(c.name).trim() || t(c.expr).trim()).map(c => ({name: t(c.name).trim(), expr: t(c.expr).trim(), about: t(c.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
     uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), ...(u.as === 'script' && useNames(u).length > 1 ? {values: useNames(u)} : {}), as: t(u.as) || 'flag',
       text: u.as === 'script' && !repo ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(), file: ['file', 'template'].includes(u.as) || repo ? t(u.file).trim() : '',
-      lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : '', ...(u.as === 'patch' ? {text: '', patches: (u.patches || []).map(t)} : {})}; }),
-    script: t(f.script).replace(/\s+$/, ''), files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false})),
+      lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : '', ...(u.as === 'patch' ? {text: '', patches: (u.patches || []).map(t)} : {}), code: t(u.code)}; }),
+    script: f.scripts && fc.length > 1 && !f.codes_one_run ? JSON.stringify(Object.fromEntries(fc.map(c => [c, t(f.scripts[c]).replace(/\s+$/, '')]))) : t(f.script).replace(/\s+$/, ''),
+    files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false, code: t(x.code)})),
     extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key) || e.how === 'file').map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
       regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '',
-      type: e.how === 'file' ? 'float' : t(e.type) || 'float', match: e.how === 'file' ? 'last' : matchOf(t(e.match), t(e.nth)), unit: t(e.unit).trim()})),
+      type: e.how === 'file' ? 'float' : t(e.type) || 'float', match: e.how === 'file' ? 'last' : matchOf(t(e.match), t(e.nth)), unit: t(e.unit).trim(), code: t(e.code)})),
     outputs: (f.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), about: t(o.about).trim(), keep: o.keep !== false})), results: t(f.results),
     keep_std: {stdout: (f.keep_std || {}).stdout !== false, stderr: (f.keep_std || {}).stderr !== false},
-    patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff)})),
+    patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff), code: t(p.code)})),
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
-const FORM_TAB = {name: 'where', description: 'where', code: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
+const FORM_TAB = {name: 'where', description: 'where', code: 'where', codes: 'where', codes_one_run: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
   scaling: 'varies', axes: 'varies', computed: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
@@ -5674,7 +5739,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   const plus = d.filter(r => r[0] === '+').length, minus = d.filter(r => r[0] === '-').length;
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
-const LABELS = {name: 'name', description: 'description', code: 'code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', on: 'run settings per machine', build_target: 'targets built',
+const LABELS = {name: 'name', description: 'description', code: 'code', codes: 'codes', codes_one_run: 'codes in one run', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', on: 'run settings per machine', build_target: 'targets built',
   scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
@@ -5712,7 +5777,15 @@ function changeHtml([k, a, b]) {
     return L.join('');
   };
   let body;
-  if (k === 'script' || k === 'hooks') body = diffHtml(a, b);
+  const per = x => { try { return x.startsWith('{"') ? JSON.parse(x) : null; } catch (e) { return null; } };  // (a job script per code)
+  if (k === 'script' && (per(a) || per(b))) {
+    const A = per(a) || {}, B = per(b) || {}, all = [...new Set([...Object.keys(A), ...Object.keys(B)])];
+    body = all.filter(c => A[c] !== B[c]).map(c => `<div class="meta">${esc(c)}</div>${diffHtml(A[c] ?? (per(a) ? '' : a), B[c] ?? (per(b) ? '' : b))}`).join('');
+  }
+  else if (k === 'script' || k === 'hooks') body = diffHtml(a, b);
+  else if (k === 'codes') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
+  else if (k === 'codes_one_run') body = b ? 'all codes in one run' : 'a run of each code';
+  else if (k === 'variants_of') body = Object.keys({...a, ...b}).filter(c => !same(a[c], b[c])).map(c => `<code>${esc(c)}</code>: ${esc((b[c] || []).join(', ') || '—')}`).join('; ');
   else if (k === 'variants' || k === 'targets') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
   else if (k === 'scaling') body = `${esc(scalingText(a))} → <b>${esc(scalingText(b))}</b>`;
   else if (k === 'profile') body = `${esc(profText(a))} → <b>${esc(profText(b))}</b>`;
@@ -6058,7 +6131,7 @@ function pointsHtml() {
 function phEach(name) {
   const ms = (runPrev && runPrev.machines) || [];
   if (name !== 'launcher' || ms.length < 2) return '';
-  return ms.map(m => `<div class="phc part" title="{launcher} on ${esc(m.target)} (${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'})${m.launch_error ? ': ' + esc(m.launch_error) : ''}"><span class="meta mono">${esc(m.target)}</span><span class="mono">${m.launch === undefined ? '–' : esc(m.launch) || '<i class="meta">empty</i>'}</span></div>`).join('');
+  return ms.map(m => `<div class="phc part" title="{launcher} on ${esc(m.target)} (${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'})${m.launch_error ? ': ' + esc(m.launch_error) : ''}"><span class="meta mono">${m.code ? esc(m.code) + ' @ ' : ''}${esc(m.target)}</span><span class="mono">${m.launch === undefined ? '–' : esc(m.launch) || '<i class="meta">empty</i>'}</span></div>`).join('');
 }
 function placeholdersHtml(f = runForm) {
   const p = runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
@@ -6140,7 +6213,8 @@ function jobHtml(p) {
   const phs = `<table class="xtab"><tr><th>placeholder</th><th>value</th><th>from</th></tr>${used.map(phRow).join('')}</table>
     ${rest.length ? `<details ${keepOpen('job-ph-more')}><summary class="meta">${rest.length} more, not used in it: ${rest.map(([n]) => esc(n)).join(', ')}</summary><table class="xtab">${rest.map(phRow).join('')}</table></details>` : ''}`;
   const ms = pvMachines(p);
-  const machines = ms.length > 1 ? `<span class="seg">${ms.map(m => `<a class="${m.target === p.pick.target ? 'on' : ''}" ${m.script && m.target !== p.pick.target ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(m.launch_error || `the same point on ${m.target}`)}">${ico('machine')}${esc(m.target)}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
+  const isPick = m => m.target === p.pick.target && (!m.code || m.code === p.pick.code);
+  const machines = ms.length > 1 ? `<span class="seg">${ms.map(m => `<a class="${isPick(m) ? 'on' : ''}" ${m.script && !isPick(m) ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(m.launch_error || `the same point on ${m.target}`)}">${ico('machine')}${m.code ? esc(m.code) + ' @ ' : ''}${esc(m.target)}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
   return `<div class="xpl">
     <div class="row xhead">${machines}<span class="meta">${slurm ? 'what is submitted with sbatch, for this run' : 'what runs, for this run (no scheduler: the #SBATCH lines are comments)'}; each part in the colour of where it comes from (hover: how)</span>
       <label class="meta" style="margin-left:auto;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-jfill ${jobFilled ? 'checked' : ''}>placeholders filled in</label></div>
@@ -6158,9 +6232,9 @@ document.addEventListener('change', ev => { if (ev.target.matches && ev.target.m
 const pvMachines = p => (p.machines || []).filter(m => m.script || m.launch_error);
 function pvMachinesHtml(p) {
   return pvMachines(p).map(m => {
-    const cur = m.target === p.pick.target, other = m.slug && (m.slug !== p.pick.slug || m.rep !== p.pick.rep);
+    const cur = m.target === p.pick.target && (!m.code || m.code === p.pick.code), other = m.slug && (m.slug !== p.pick.slug || m.rep !== p.pick.rep);
     const r = m.res || {};
-    return `<div class="pvm" style="margin:10px 0"><div class="row" style="gap:8px"><b class="mono">${esc(m.target)}</b>
+    return `<div class="pvm" style="margin:10px 0"><div class="row" style="gap:8px"><b class="mono">${m.code ? esc(m.code) + ' @ ' : ''}${esc(m.target)}</b>
         <span class="meta">${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'}${m.script ? ` · {launcher} = <code>${esc(m.launch) || '(empty)'}</code> · ${r.nodes} node${r.nodes !== 1 ? 's' : ''}, ${r.ntasks} task${r.ntasks !== 1 ? 's' : ''}${other ? ` · ${esc(m.slug)}${m.rep > 1 ? ' repeat ' + m.rep : ''} (the point picked has no run here)` : ''}` : ''}</span>
         <span style="margin-left:auto"></span>${cur ? '<span class="meta">picked: the other tabs show this one</span>' : m.script ? `<button class="small" data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}" title="Show its files, job array and test with Slurm in the other tabs">Pick</button>` : ''}</div>
       ${m.script ? `${m.run_sbatch && m.run_sbatch.length ? `<div class="meta">sbatch: ${m.run_sbatch.map(o => `<code>${esc(o)}</code>`).join(' ')}</div>` : ''}<pre class="log" data-lang="sh" style="max-height:40vh">${esc(m.script)}</pre>` : `<div class="banner err">${esc(m.launch_error)}</div>`}</div>`;
@@ -6206,11 +6280,11 @@ function patchEditsHtml() {
         + (no.length ? `<div class="meta">${no.map(x => `<code>${esc(x)}</code>`).join(', ')}: no value of the study, left as ${no.length > 1 ? 'they are' : 'it is'}</div>` : ''))(
         [ph.other.filter(x => names.includes(x.replace(/^\{(\w+).*$/, '$1'))), ph.other.filter(x => !names.includes(x.replace(/^\{(\w+).*$/, '$1')))]) : '');
     return `<div class="srcstep pcoll${ptShown.has(ptShowKey(p.file)) ? '' : ' closed'}" data-ptfile="${esc(p.file)}"><div class="row"><a class="subtog" title="open / close: its diff">▸</a><span class="num">${i + 1}</span><code>${esc(p.file)}</code>${ph.used.length ? ` <span class="meta ptsum" title="a build per value">fills in ${ph.used.map(esc).join(', ')}</span>` : ''}<span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
-      <span style="margin-left:auto"></span><button class="small" data-ptopen="${esc(p.file)}">Edit</button><button class="small" data-ptrm="${i}" title="Remove this edit: the file as it is in the code">Remove</button></div>
+      <span style="margin-left:auto"></span>${p.code || formCodes(runForm).length > 1 ? `<span class="pill${p.code ? '' : ' bad'}" title="the code it edits">${esc(p.code || 'which code?')}</span>` : ''}<button class="small" data-ptopen="${esc(p.file)}" data-ptcode="${esc(p.code || '')}">Edit</button><button class="small" data-ptrm="${i}" title="Remove this edit: the file as it is in the code">Remove</button></div>
       ${phs}<pre class="log sdiff" style="max-height:40vh">${ptMark(gitDiffHtml(p.diff.replace(/\n$/, '')), ptNamesFor(runForm, p.file))}</pre></div>`; }).join('');
 }
 function ptListHtml() {
-  const P = runPatch, q = P.find.trim().toLowerCase(), edited = new Set(((runForm && runForm.patches) || []).map(p => p.file));
+  const P = runPatch, q = P.find.trim().toLowerCase(), edited = new Set(((runForm && runForm.patches) || []).filter(ptMine).map(p => p.file));
   if (!P.files) return '';
   if (P.browse && !q) return '';
   const hits = q ? P.files.filter(f => f.toLowerCase().includes(q)) : P.files.length <= 40 ? P.files : [];
@@ -6269,19 +6343,23 @@ function patchHtml() {
   const finder = P.err ? `<div class="banner err">${esc(P.err)}</div>` : !P.files ? `<p class="meta${P.busy ? ' pulse' : ''}">${P.busy ? 'the files of the source…' : ''}</p>`
     : `<div class="row"><button data-ptbrowse class="${P.browse ? 'on' : ''}" title="The source as a tree of folders: choose a file in it">${P.browse ? 'Hide the tree' : 'Browse…'}</button>
         <input type="text" id="pt-find" value="${esc(P.find)}" placeholder="or find a file: part of its path (e.g. main.c)" spellcheck="false" class="mono" style="flex:1">
+        ${(fc => fc.length > 1 ? `<span class="segs" style="margin-bottom:0" title="whose source: an edit is of one code">${fc.map(x => `<a class="${x === ptCodeOf() ? 'on' : ''}" data-ptpcode="${esc(x)}">${esc(x)}</a>`).join('')}</span>` : '')(formCodes(runForm))}
         <span class="meta">${esc(P.code)}:${esc(P.variant)} at ${esc(P.sha)} · ${P.files.length} files</span></div><div id="pt-tree">${ptTreeHtml()}</div><div id="pt-list">${ptListHtml()}</div>`;
   return `<div class="subhead">Edits <span class="help">applied in this order, each the change of one file (git diff); a build of the code without them, or with others, is a build of its own. A value of the study in a line added or changed (<code>{N}</code>, <code>{size[1]}</code>) is filled in for each point: a build per value, as a value used at compile time</span></div>
     <div id="pt-edits">${patchEditsHtml()}</div>
     <div class="notform"><div class="subhead">Edit a file <span class="help">of the source the study builds: its first variant${(f.variants || []).length > 1 ? ' (the others get the same edits: they must apply there too)' : ''}, at the commit its builds use (pinned, or the variant's now)</span></div>
     ${finder}<div id="pt-editor">${ptEditorHtml()}</div></div>`;
 }
-const ptKey = () => { const f = readStudyForm() || {}; return JSON.stringify([f.code, (f.variants || [])[0], f.commit]); };
+const ptCodeOf = () => { const fc = formCodes(runForm); return fc.length > 1 ? (fc.includes(runPatch.pcode) ? runPatch.pcode : fc[0]) : ''; };  // (several codes: whose source the tab edits)
+const ptForm = () => ({...readStudyForm(), patch_code: ptCodeOf()});
+const ptMine = x => (x.code || '') === ptCodeOf();
+const ptKey = () => { const f = readStudyForm() || {}, c = ptCodeOf(); return JSON.stringify([f.code, c, (((f.variants_of || {})[c]) || f.variants || [])[0], f.commit]); };
 async function loadPatchFiles(force) {
   const P = runPatch;
   if (P.busy || (!force && P.files && P.key === ptKey())) return;
   P.busy = true; P.err = null; P.key = ptKey(); const was = P.key;
   const e = $('#sf-patch'); if (e) e.innerHTML = patchHtml();
-  try { const r = await api('/api/studies/source-files', {name: runNew ? null : runSel, form: readStudyForm()}); Object.assign(P, {files: r.files, sha: r.sha, code: r.code, variant: r.variant}); }
+  try { const r = await api('/api/studies/source-files', {name: runNew ? null : runSel, form: ptForm()}); Object.assign(P, {files: r.files, sha: r.sha, code: r.code, variant: r.variant}); }
   catch (err) { P.err = err.message; P.files = null; }
   P.busy = false;
   if (runPatch === P && P.key === was) { const e2 = $('#sf-patch'); if (e2) e2.innerHTML = patchHtml(); }
@@ -6289,12 +6367,12 @@ async function loadPatchFiles(force) {
 const ptDirty = () => { const o = runPatch.open, t = $('#pt-text'); return !!(o && t && !o.busy && t.value !== o.saved); };
 async function ptOpen(file) {
   if (ptDirty() && !confirm(`Discard what you changed in ${runPatch.open.file} (not saved as an edit)?`)) return;
-  const p = ((runForm && runForm.patches) || []).find(x => x.file === file);
+  const p = ((runForm && runForm.patches) || []).find(x => x.file === file && ptMine(x));
   const o = runPatch.open = {file, busy: true};
   file.split('/').slice(0, -1).forEach((_, i, a) => runPatch.dirs.add(a.slice(0, i + 1).join('/') + '/'));
   const ed = $('#pt-editor'), list = $('#pt-list'), tree = $('#pt-tree');
   if (ed) ed.innerHTML = ptEditorHtml(); if (list) list.innerHTML = ptListHtml(); if (tree) tree.innerHTML = ptTreeHtml();
-  try { const r = await api('/api/studies/source-file', {name: runNew ? null : runSel, form: readStudyForm(), file, diff: p ? p.diff : null}); Object.assign(o, {sha: r.sha, text: r.text, saved: r.text, error: r.error}); }
+  try { const r = await api('/api/studies/source-file', {name: runNew ? null : runSel, form: ptForm(), file, diff: p ? p.diff : null}); Object.assign(o, {sha: r.sha, text: r.text, saved: r.text, error: r.error}); }
   catch (err) { o.loadErr = err.message; }
   o.busy = false;
   if (runPatch.open === o) { const e = $('#pt-editor'); if (e) { e.innerHTML = ptEditorHtml(); const t = $('#pt-text'); if (t) t.focus(); } }
@@ -6311,10 +6389,10 @@ async function ptSave() {
   if (!o || !t) return;
   o.saving = true; const text = t.value, b = $('[data-ptsave]'); if (b) { b.disabled = true; b.classList.add('busy'); }
   try {
-    const r = await api('/api/studies/patch-diff', {name: runNew ? null : runSel, form: readStudyForm(), file: o.file, text});
-    const ps = [...(runForm.patches || [])], i = ps.findIndex(x => x.file === o.file);
+    const r = await api('/api/studies/patch-diff', {name: runNew ? null : runSel, form: ptForm(), file: o.file, text});
+    const ps = [...(runForm.patches || [])], i = ps.findIndex(x => x.file === o.file && ptMine(x)), pc = ptCodeOf();
     if (!r.diff.trim()) { if (i >= 0) ps.splice(i, 1); o.msg = i >= 0 ? 'the same as in the code: its edit is removed' : 'nothing changed'; }
-    else { if (i >= 0) ps[i] = {file: o.file, diff: r.diff}; else ps.push({file: o.file, diff: r.diff}); const [a, rm] = ptCount(r.diff); o.msg = `saved as an edit (+${a} −${rm}): listed above; the study's Save keeps it`; }
+    else { const e = {file: o.file, diff: r.diff, ...(pc ? {code: pc} : {})}; if (i >= 0) ps[i] = e; else ps.push(e); const [a, rm] = ptCount(r.diff); o.msg = `saved as an edit (+${a} −${rm}): listed above; the study's Save keeps it`; }
     ptShown.add(ptShowKey(o.file));
     runForm.patches = ps; o.saved = text; o.error = null; ptChanged();
   } catch (err) { o.msg = err.message; }
@@ -6343,6 +6421,13 @@ $('#run-view').addEventListener('click', ev => {
   const t = ev.target;
   if (!t.closest('#sf-patch')) return;
   const op = t.closest('[data-ptopen]'), rm = t.closest('[data-ptrm]'), dir = t.closest('[data-ptdir]');
+  const pcs = t.closest('[data-ptpcode]');
+  if (pcs || op && op.dataset.ptcode !== undefined && formCodes(runForm).length > 1 && op.dataset.ptcode && op.dataset.ptcode !== ptCodeOf()) {  // (another code's source)
+    if (ptDirty() && !confirm(`Discard what you changed in ${runPatch.open.file} (not saved as an edit)?`)) return;
+    runPatch.pcode = pcs ? pcs.dataset.ptpcode : op.dataset.ptcode; runPatch.open = null;
+    const file = op && op.dataset.ptopen;
+    return loadPatchFiles(true).then(() => file && ptOpen(file));
+  }
   if (op) return ptOpen(op.dataset.ptopen);
   if (dir) { const p = dir.dataset.ptdir; runPatch.dirs.has(p) ? runPatch.dirs.delete(p) : runPatch.dirs.add(p); const tr = $('#pt-tree'); if (tr) tr.innerHTML = ptTreeHtml(); return; }
   if (t.closest('[data-ptbrowse]')) {
@@ -6777,7 +6862,7 @@ $('#run-view').addEventListener('change', ev => {
       renderRunInnerKeep(); schedulePreview();
       return;
     }
-    if (t.matches('[data-s=code], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-srow=outputs] input')) {
+    if (t.matches('[data-s=code], [data-sl=codes], [data-sl^="variants:"], [data-s=codes_one_run], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-srow=outputs] input')) {
       const untouched = runForm && runForm.script === runForm._tmpl;
       const oldOuts = ((runForm && runForm.outputs) || []).map(o => (o.name || '').trim() || (o.path || '').trim());
       const oldSlots = new Map(runForm ? valueSlots(runForm) : []);
@@ -6850,6 +6935,13 @@ $('#run-view').addEventListener('click', async ev => {
     return sourcePreview();
   }
   if (t.closest('[data-ssrctry]')) return sourcePreview();
+  const scd = t.closest('[data-sfscode], [data-sfscopy]');
+  if (scd && $('#study-form')) {  // (several codes: another code's job script, or a copy of it in the one shown)
+    runForm = readStudyForm();
+    if (scd.dataset.sfscode !== undefined) { sfScriptCode = scd.dataset.sfscode; runForm.script = (runForm.scripts || {})[sfScriptCode] ?? runForm.script; }
+    else { runForm.script = (runForm.scripts || {})[scd.dataset.sfscopy] ?? runForm.script; runForm.scripts[formCodes(runForm).includes(sfScriptCode) ? sfScriptCode : runForm.codes[0]] = runForm.script; }
+    renderRunInnerKeep(); return schedulePreview(100);
+  }
   if (t.closest('[data-sprogs]')) return lookPrograms();
   if (t.closest('[data-sbuild]')) return loadBuilds([]);
   const b1 = t.closest('[data-sbuild1]');
