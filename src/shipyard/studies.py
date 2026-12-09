@@ -997,6 +997,32 @@ class Study:
       v.script_problem = codes_env_problem(v.script_text, gc, v.several, v.unit) or v.one_run_problem()
     return base.views[key]
 
+  def same_file_values(self, extract=None) -> list[dict]:
+    """The values taken (extract: these, default the study's) that each point of a run (values in one run) reads from
+    the same file: its path has no {NAME} of a value in one run (nor the code, the variant of a run of several builds),
+    so each point gets the same value. [{name, code, pattern, missing, why}], each value once."""
+    out, seen = [], set()
+    for u in self.units:
+      sv = self.unit_view(u)
+      if not sv.one_run_dims:
+        continue
+      codes = set(sv.group_codes) if isinstance(u, int) else {u[0]}
+      for e in (self.extract if extract is None else extract):
+        if e.get("code") not in (None, *codes) or (e["name"], e.get("code")) in seen:
+          continue
+        f = e.get("file") or "stdout"
+        pat = self.output_paths.get(f, f)
+        names = ph_names(pat)
+        alone = e.get("code") and e["code"] not in sv.several  # (of a code with one build in each run: its file)
+        miss = [dim[0] if "code" not in dim else ("variant" if e.get("code") else "code") for dim in sv.one_run_dims
+                if not names & set(dim) and not ("code" in dim and alone)]
+        if miss:
+          seen.add((e["name"], e.get("code")))
+          out.append({"name": e["name"], "code": e.get("code"), "pattern": pat, "missing": miss,
+                      "why": f"is taken from {pat}, which has no {{{miss[0]}}} in its path: each {miss[0]} of a run reads the same file "
+                             f"(give each its own: an output file with {{{miss[0]}}} in its path, written in its # shipyard: for block)"})
+    return out
+
   def unit_view(self, unit) -> Study:
     """The study as a unit of its runs sees it: a build that runs alone (code, variant): its code's view; a group's
     index: the group's."""

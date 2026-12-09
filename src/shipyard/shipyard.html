@@ -603,6 +603,8 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
 .srow.ppex { display: flex; flex-direction: column; gap: 8px; }
+.ppwarn:empty { display: none; }
+.runs td.same { color: var(--warn); }
 .ppline { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
 .ppline > button { margin-left: auto; align-self: flex-end; }
 .ppf { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
@@ -4311,6 +4313,7 @@ function ppFileOpts() {  // (the suggestions for a value's file: [value, group, 
   const opts = [['stdout', 'the run', 'what it prints'], ['stderr', 'the run', 'its errors']], cap = runPost.captured || {};
   for (const o of runPost.outputs || []) {
     const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim();
+    if (/\{[^{}]*\}/.test(p)) { if (!opts.some(([v]) => v === p)) opts.push([p, 'output files (Settings → Output)', `${n}: ${(p.match(/\{[^{}]*\}/g) || []).join(' ')} filled in for each run${(runData && (runData.one_run || []).length) ? ' (each point)' : ''}`]); continue; }  // (its pattern: each run's, each point's own file)
     if (!ppMany(o)) { if (!opts.some(([v]) => v === n)) opts.push([n, 'output files (Settings → Output)', n === p ? '' : p]); continue; }
     for (const x of cap[n] || []) if (!opts.some(([v]) => v === x.name)) opts.push([x.name, `the files ${n} captured`, '']);
   }
@@ -4357,6 +4360,7 @@ function postHtml() {
         : `<input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">`, ' grow')}
       ${how === 'regex' ? fld('the value is', `<select data-r="group" title="which part of the match is the value: one of the pattern's ( ) (the first, if you choose none), or the whole match">${ppGroupOpts(detail, e.group)}</select>`) : ''}</div>
       <div class="ppline">${fld('if found several times', matchHtml(e.match, e.nth, 'which one, if it is found several times (lines, rows, files)'))}</div>
+      <div class="ppwarn" data-ppwarn="${i}">${ppWarnHtml(i)}</div>
       </div>`;
 
   };
@@ -4417,7 +4421,8 @@ function ppLiveHtml() {
   const f = runPost.form, keys = ppNames(f), noName = (f.extract || []).filter(e => !String(e.name || '').trim()).length;
   const vals = (f.extract || []).map((e, i) => ({e, n: keys[i], label: String(e.name || '').trim() || (noName > 1 ? `<unnamed ${(f.extract.slice(0, i + 1).filter(x => !String(x.name || '').trim()).length)}>` : '<unnamed>'), unnamed: !String(e.name || '').trim()})).filter(v => v.e.regex || v.e.column || v.e.key);
   const vLabel = v => v.unnamed ? `<span title="no name yet: give it one (in the results under that name)">${esc(v.label)}</span>` : esc(v.label);
-  const names = vals.map(v => v.n), dnames = (f.derive || []).map(x => x.name).filter(Boolean);
+  const cols = vals.filter((v, i) => vals.findIndex(w => w.n === v.n) === i);  // (the same name of each code: one column)
+  const names = cols.map(v => v.n), dnames = (f.derive || []).map(x => x.name).filter(Boolean);
   const runs = o.runs || [], pasted = runPost.sample !== '' || !runs.length || (runs.length === 1 && runs[0].id === 0);
   const fs = o.file;
   const pick = `<div class="row" style="margin:6px 0">
@@ -4427,7 +4432,7 @@ function ppLiveHtml() {
   const sample = pasted ? `<textarea id="pp-sample" class="mono" rows="6" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runPost.sample)}</textarea>` : '';
   const sel = r => r.id ? ppSelected(f, r.name) : {only: true, left: false}, isIn = r => { const s = sel(r); return s.only && !s.left; };
   const inRuns = runs.filter(isIn), real = runs.filter(r => r.id), unticked = (f.leave_out || []).length;
-  const counts = vals.map(v => [v, inRuns.filter(r => r.metrics[v.n] !== undefined).length]);
+  const counts = cols.map(v => [v, inRuns.filter(r => r.metrics[v.n] !== undefined).length]);
   const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (runPost.file || 'stdout')).map(v => {
     const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`, rd = (fs.reads || {})[n];
     if (rd && !rd.includes(fs.rel)) return `<span class="meta">${c}: not read from this file: ${rd.length ? `it reads ${rd.slice(0, 3).map(x => `<code>${esc(x)}</code>`).join(', ')}${rd.length > 3 ? ` and ${rd.length - 3} more` : ''}` : `<span class="bad">there is no file number ${esc(e.files)}</span> (${fs.files.length} match, from 0)`}</span>`;
@@ -4439,11 +4444,16 @@ function ppLiveHtml() {
   const fileView = !fs ? '' : fs.text === undefined ? `<p class="meta">This run has no file <code>${esc(fs.pattern)}</code>${fs.files && fs.files.length ? '' : ' (not written, or not copied back)'}.</p>`
     : `<div class="meta" style="margin:4px 0">${legend}${fs.size > fs.text.length ? ` · the first ${fs.text.length} of ${fs.size} characters shown` : ''} <span class="pmkey"><mark class="pm">match</mark> <mark class="pm grp">( )</mark> <mark class="pm used grp">used</mark></span></div>
       <pre class="log pptext${runPost.pending || runPost.err ? ' stale' : ''}" id="pp-text" style="max-height:40vh" title="${runPost.pending ? 'trying what you wrote…' : ''}">${ppHighlight(fs.text, fs.spans || [], ppFocusName())}</pre>`;
-  const cell = (r, n, v, kind) => v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
+  // (a run of several points whose points all got the same value: marked, said why if its file is the same for each)
+  const grp = r => `${r.id}\u0000${(r.values || {}).code || ''}`, inGrp = {};
+  for (const r of runs) if (r.run_slug) (inGrp[grp(r)] = inGrp[grp(r)] || []).push(r);
+  const sameAll = (r, n) => { const g = r.run_slug && inGrp[grp(r)]; return !!g && g.length > 1 && g.every(x => x.metrics[n] !== undefined && JSON.stringify(x.metrics[n]) === JSON.stringify(r.metrics[n])); };
+  const sameWhy = (r, n) => { const x = (o.same_file || []).find(y => y.name === n && (!y.code || y.code === (r.values || {}).code)); return x ? `it ${x.why}` : 'do they read the same file?'; };
+  const cell = (r, n, v, kind) => v !== undefined && !kind && sameAll(r, n) ? `<td class="num mono same" title="${esc(`the same in all ${inGrp[grp(r)].length} points of run ${r.id}: ${sameWhy(r, n)}`)}">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))} ⚠</td>` : v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
   const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
   const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
-    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${vals.map(v => `<th class="num">${vLabel(v)}${v.e.unit ? `<br><span class="meta">${esc(v.e.unit)}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
-    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(o, r.rep)}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n])).join('')}</tr>`; }).join('')}</table></div>` : '';
+    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num">${vLabel(v)}${v.e.unit ? `<br><span class="meta">${esc(v.e.unit)}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
+    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(o, r.rep)}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
   return errNow + pick + sample + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
@@ -4502,10 +4512,28 @@ function updatePostLive() {
     const m = n || !keep ? pre.querySelector(sel + '.used') || pre.querySelector(sel) : null;
     if (m) ppReveal(pre, m);
   }
+  document.querySelectorAll('#pp-editor [data-ppwarn]').forEach(w => { const h = ppWarnHtml(+w.dataset.ppwarn); if (w.innerHTML !== h) w.innerHTML = h; });
   const st = $('#pp-state'), dirty = postDirty();
   if (st) st.textContent = dirty ? 'not saved yet: saving writes study.toml and takes the values anew from every finished run (results.csv)' : 'as saved';
   const sv = $('[data-ppsave]'), rv = $('[data-pprevert]');
   if (sv) sv.disabled = !dirty || runPost.saving; if (rv) rv.disabled = !dirty;
+}
+// a value each point of a run reads from the same file (values in one run: a path without {NAME}): said at the value,
+// with the output files whose paths have it (a click: that path)
+function ppSameFile(i) {
+  const f = runPost && runPost.form, o = runPost && runPost.out, e = f && f.extract[i];
+  if (!e || !o || !o.same_file) return null;
+  const n = ppNames(f)[i];
+  return o.same_file.find(x => x.name === n && (x.code || '') === (e.code || '')) || null;
+}
+function ppWarnHtml(i) {
+  const x = ppSameFile(i);
+  if (!x) return '';
+  const miss = (x.why.match(/no \{(\w+)\}/) || [])[1];
+  // (the output files whose path has {NAME}: the one whose path is the value's with * for it first, alone if there is one)
+  const all = (runPost.outputs || []).map(o => o.path.trim()).filter(p => miss && p.includes(`{${miss}}`));
+  const like = all.filter(p => p.replace(/\{[^{}]*\}/g, '*') === x.pattern.replace(/\{[^{}]*\}/g, '*')), outs = like.length ? like : all;
+  return `<div class="banner warn" style="margin:0">Each point of a run gets the same value: it ${esc(x.why)}.${outs.length ? `<div style="margin-top:4px">${like.length ? 'Read instead' : `Output files with {${esc(miss)}} in their path`}: ${outs.map(p => `<a class="phchip" data-ppusefile="${esc(p)}" data-i="${i}" title="read each point's own file: ${esc(p)}, {${esc(miss)}} filled in"><code>${esc(p)}</code></a>`).join(' ')}</div>` : ''}</div>`;
 }
 function rerenderPost() { const p = $('#pp'); if (p) p.innerHTML = postHtml(); }
 $('#run-view').addEventListener('input', ev => {
@@ -4555,6 +4583,12 @@ $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;
   if (!runPost || !t.closest('#pp') || t.matches('input[type=checkbox]')) return;
   if (t.closest('[data-ppall]')) { runPost.form.leave_out = []; updatePostLive(); return schedulePostPreview(100); }
+  const uf = t.closest('[data-ppusefile]');
+  if (uf) {  // (each point's own file: the path of an output with {NAME})
+    const inp = $('#pp-editor').querySelectorAll('[data-pprow="extract"]')[+uf.dataset.i]?.querySelector('[data-r="file"]');
+    if (inp) { inp.value = uf.dataset.ppusefile; inp.dispatchEvent(new Event('input', {bubbles: true})); }
+    return;
+  }
   const add = t.closest('[data-ppadd]'), rm = t.closest('[data-pprm]'), row = t.closest('[data-pprun]');
   if (add || rm) {
     runPost.form = readPost();

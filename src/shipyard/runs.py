@@ -1589,19 +1589,12 @@ rm -rf "$d"
       warnings.append(f"{{shared_dir}}: [shared] scope = \"{s.shared['scope']}\": runs of different points share it and may "
                       "run at the same time (writing the same files at once)")
     seen = set()
-    for u in s.units:  # (values taken from a file every point of a run shares: the same value for each)
+    for x in s.same_file_values():  # (values taken from a file every point of a run shares: the same value for each)
+      if x["pattern"] not in seen:
+        seen.add(x["pattern"])
+        warnings.append(f"{x['name']} {x['why']}")
+    for u in s.units:
       sv = s.unit_view(u)
-      for e in sv.extract if sv.one_run_dims else []:
-        f = e.get("file") or "stdout"
-        pat = s.output_paths.get(f, f)
-        names = ph_names(pat)
-        alone = e.get("code") and e["code"] not in sv.several  # (of a code with one build in each run: its file)
-        miss = [dim[0] if "code" not in dim else ("variant" if e.get("code") else "code") for dim in sv.one_run_dims
-                if not names & set(dim) and not ("code" in dim and alone)]
-        if miss and pat not in seen:
-          seen.add(pat)
-          warnings.append(f"{e['name']} is taken from {pat}, which has no {{{miss[0]}}} in its path: each {miss[0]} of a run "
-                          f"reads the same file (give each its own: an output file with {{{miss[0]}}} in its path, written in its # shipyard: for block)")
       if isinstance(u, int):  # (two environments in one shell)
         warnings += [f"{s.group_name(u)}: {x}" if len(s.units) > 1 else x for x in env_levels(sv.script_text, sv.several)]
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
@@ -2426,6 +2419,7 @@ fi
       if combine and out and not every:
         summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}) for x in out if x["in"]], combine))))
       return {"runs": out, "total": total, "file": shown, "summary": summary, "axes": s.axis_names(), "warmup": s.warmup,
+              "same_file": [{k: x[k] for k in ("name", "code", "pattern", "why")} for x in s.same_file_values(extract)],
               "columns": columns, "targets": targets, "target": target if target in targets else None}
     try:
       return run_limited(work, 6)
