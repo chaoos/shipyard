@@ -544,7 +544,9 @@ examples:
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log
    each and a link to the build view. *Build only* (if the code has `build_target`): the targets to
    build instead of all (`build_target = ["check2"]` in `study.toml`), much faster for a study that
-   runs one program; such a build is a build of its own. *Build* builds what is not up to date (all, or one), with the
+   runs one program; such a build is a build of its own. A study of several codes has targets per
+   code: pick the code, then its targets (`build_target = { demo = ["check2"] }`, a code left out
+   builds everything; a plain list is an error there); the table has a row per code. *Build* builds what is not up to date (all, or one), with the
    codes it needs, while you go on editing; the study need not be saved. Submitting later uses
    these builds (a build is named by its compile-time values and its commit). Once the build of the
    run picked in the preview is done, *Job script* shows its programs by itself.

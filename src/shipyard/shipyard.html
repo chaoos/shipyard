@@ -2163,7 +2163,7 @@ function fromHash() {
     }).catch(e => toast(`build ${id}: ${e.message}`, 6000));
   } else if (rm) {
     view = 'run';
-    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; sfScriptCode = null; runResTarget = ''; runReps = null; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
+    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; sfScriptCode = null; sfBtCode = sfBtShown = null; runResTarget = ''; runReps = null; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
   } else if (c) {
     view = 'config';
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
@@ -3930,7 +3930,8 @@ async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
   runPrev = null; runPrevPick = null; runTest = null;
   runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
-  try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
+  try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form));
+    sfBtShown = btCodeOf(runForm); runForm.build_target = (runForm.build_targets || {})[sfBtShown] ?? runForm.build_target; }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
 // --- trial runs (Try) and the real runs: the dialogs ---------------------------------------------------------------
@@ -5372,6 +5373,12 @@ function readStudyForm() {
     f.variants_of = {[f.code]: f.variants};
   }
   f.codes_one_run = f.codes.length > 1 && !!f.codes_one_run;
+  {  // (each code its own targets: the field holds those of sfBtShown, the code it was shown for)
+    const shown = sfBtShown || (runForm.codes || [])[0] || f.code;
+    const all = {...(runForm.build_targets || {}), [shown]: f.build_target || ''};
+    sfBtShown = btCodeOf(f); f.build_target = all[sfBtShown] || '';
+    if (f.codes.length > 1) f.build_targets = Object.fromEntries(f.codes.map(x => [x, all[x] || ''])); else delete f.build_targets;
+  }
   if (f.codes.length > 1 && !f.codes_one_run) {  // (a job script per code: the one shown is sfScriptCode's)
     const cur = f.codes.includes(sfScriptCode) ? sfScriptCode : f.codes[0];
     f.scripts = Object.fromEntries(f.codes.map(x => [x, x === cur ? f.script : ((runForm.scripts || {})[x] ?? f.script)]));
@@ -5677,7 +5684,7 @@ function normForm(f) {
   return {name: t(f.name), title: t(f.title), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(),
     codes: fc, codes_one_run: fc.length > 1 && !!f.codes_one_run, variants_of: fc.length > 1 ? Object.fromEntries(fc.map(c => [c, [...(vo[c] || ['default'])].sort()])) : {}, targets: [...(f.targets || [])].sort(), commit: t(f.commit),
     launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
-    build_target: t(f.build_target).split(/[,\s]+/).filter(Boolean).join(' '), tasks: t(f.tasks).trim(),
+    build_target: fc.length > 1 ? JSON.stringify(Object.fromEntries(fc.map(c => [c, t((f.build_targets || {})[c]).split(/[,\s]+/).filter(Boolean).join(' ')]))) : t(f.build_target).split(/[,\s]+/).filter(Boolean).join(' '), tasks: t(f.tasks).trim(),
     on: (f.on || []).map(x => ({key: t(x.key).trim(), sbatch: t(x.sbatch).split('\n').map(o => o.trim()).filter(o => o && !o.startsWith('#')).join('\n'),
       env: t(x.env).split('\n').filter(l => l.trim()).join('\n'), srun: t(x.srun).trim()})).filter(x => x.key && (x.sbatch || x.env || x.srun)).sort((a, b) => a.key.localeCompare(b.key)),
     scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
@@ -5783,6 +5790,10 @@ function changeHtml([k, a, b]) {
     body = all.filter(c => A[c] !== B[c]).map(c => `<div class="meta">${esc(c)}</div>${diffHtml(A[c] ?? (per(a) ? '' : a), B[c] ?? (per(b) ? '' : b))}`).join('');
   }
   else if (k === 'script' || k === 'hooks') body = diffHtml(a, b);
+  else if (k === 'build_target' && (per(a) || per(b))) {
+    const A = per(a) || {}, B = per(b) || {};
+    body = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter(c => (A[c] || '') !== (B[c] || '')).map(c => `<code>${esc(c)}</code>: ${qq(A[c] || '')} → ${qq(B[c] || '')}`).join('; ');
+  }
   else if (k === 'codes') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
   else if (k === 'codes_one_run') body = b ? 'all codes in one run' : 'a run of each code';
   else if (k === 'variants_of') body = Object.keys({...a, ...b}).filter(c => !same(a[c], b[c])).map(c => `<code>${esc(c)}</code>: ${esc((b[c] || []).join(', ') || '—')}`).join('; ');
@@ -5997,16 +6008,23 @@ function addRefValue(name, r) {
   return schedulePreview(100);
 }
 // --- only some targets of the code built (build_target): its build target command, {build_target} the targets
+let sfBtCode = null, sfBtShown = null;  // (several codes: whose targets the field of Build shows; whose it holds)
+const btCodeOf = f => { const fc = formCodes(f); return fc.includes(sfBtCode) ? sfBtCode : fc[0]; };
 function buildTargetHtml(f) {
-  const c = (runMeta.codes || {})[f.code] || {}, have = String(f.build_target || '').split(/[,\s]+/).filter(Boolean);
+  const fc = formCodes(f), code = btCodeOf(f);
+  const c = (runMeta.codes || {})[code] || {}, have = String(f.build_target || '').split(/[,\s]+/).filter(Boolean);
+  const pick = fc.length > 1 ? `<div class="row" style="margin:4px 0 8px;gap:6px"><span class="meta">the code</span><span class="segs" style="margin-bottom:0">${fc.map(x => {
+      const n = String(((f.build_targets || {})[x]) || '').split(/[,\s]+/).filter(Boolean).length;
+      return `<a class="${x === code ? 'on' : ''}" data-sfbtcode="${esc(x)}" title="${esc(x)}: ${n ? n + ' target' + (n > 1 ? 's' : '') : 'everything'}">${esc(x)}${n ? ` <span class="meta">${n}</span>` : ''}</a>`; }).join('')}</span>
+      <span class="meta">each code its own targets (empty: everything)</span></div>` : '';
   const tf = c.targets_found || {}, seen = new Set(), opts = [];
   for (const [list, label] of [[c.build_targets, 'targets (configuration)'], [tf.listed, 'build directory'], [tf.make, 'Makefile'], [tf.cmake, 'CMake files']])
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
-  const warn = have.length && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(f.code)} has no <i>build target</i> command (Configuration → ${esc(f.code)} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): the builds would fail. Add it there, or build everything (empty).</div>` : '';
-  return `<div class="fields">${sfld('build only', 'build_target', f.build_target || '', {
+  const warn = have.length && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(code)} has no <i>build target</i> command (Configuration → ${esc(code)} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): the builds would fail. Add it there, or build everything (empty).</div>` : '';
+  return `${pick}<div class="fields">${sfld('build only', 'build_target', f.build_target || '', {
       html: comboHtml('sf-build-target', f.build_target || '', opts, c.build_target ? 'everything (empty), or pick or type targets' : 'everything (the code has no build target command)', true,
                       {attrs: 'data-s="build_target"', full: true}),
-      hint: `the targets of the code the runs need, e.g. the one program they run: much faster than building everything. Empty: everything (the code's build). ${opts.length ? `${opts.length} targets of ${esc(f.code)} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(f.code)} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''} A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).`})}</div>${warn}`;
+      hint: `the targets of the code the runs need, e.g. the one program they run: much faster than building everything. Empty: everything (the code's build). ${opts.length ? `${opts.length} targets of ${esc(code)} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(code)} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''} A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).`})}</div>${warn}`;
 }
 // --- the study's run settings on one machine ([on."M"], [on."M%E"]): over the configuration's and the job script's
 const ON_SCRIPT_WIDE = ['--account', '-A', '--partition', '-p', '--qos', '-q', '--constraint', '-C', '--reservation', '--clusters', '-M'];
@@ -6581,15 +6599,15 @@ function buildsHtml() {
     <button class="small" data-sbreload title="Look at the state again">Refresh</button>
     <span class="meta">${bs.length} build${bs.length !== 1 ? 's' : ''}: ${[['up to date', 'up to date'], ['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed'], ['never built', 'not built']].map(([s, l]) => n(s) ? `${n(s)} ${l}` : '').filter(Boolean).join(', ') || '–'}${o.compile.length ? ` · compile-time values: ${o.compile.map(x => `<code>${esc(x)}</code>`).join(', ')}` : ''}</span></div>`;
   if (!bs.length) return head + `<p class="meta">No builds: ${o.problems && o.problems.length ? esc(o.problems[0]) : 'no runs yet (choose a code and machines)'}.</p>`;
-  const cols = o.compile.length ? o.compile : [];
+  const cols = o.compile.length ? o.compile : [], multi = new Set(bs.map(b => b.code || o.code)).size > 1;
   const row = b => {
-    const info = buildInfo(b);
-    const base = b.base || 'default', href = `#${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
-    return `<tr><td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${badge(b.state)} ${info}</td><td class="num">${b.runs}</td>
+    const info = buildInfo(b), code = b.code || o.code;
+    const base = b.base || 'default', href = `#${esc(code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
+    return `<tr>${multi ? `<td class="mono">${esc(code)}</td>` : ''}<td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${badge(b.state)} ${info}</td><td class="num">${b.runs}</td>
       <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant, b.code].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
-        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
+        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
   };
-  return head + `<table class="runs"><tr><th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
+  return head + `<table class="runs"><tr>${multi ? '<th>code</th>' : ''}<th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
     + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${o.problems.slice(0, 4).map(esc).join('\n')}</div>` : '');
 }
 async function loadBuilds(build = null) {  // build: [[target, instance]] to build, or [] (all that are not up to date)
@@ -6935,6 +6953,11 @@ $('#run-view').addEventListener('click', async ev => {
     return sourcePreview();
   }
   if (t.closest('[data-ssrctry]')) return sourcePreview();
+  const btc = t.closest('[data-sfbtcode]');
+  if (btc && $('#study-form')) {  // (several codes: another code's targets in the field)
+    runForm = readStudyForm(); sfBtCode = sfBtShown = btc.dataset.sfbtcode; runForm.build_target = (runForm.build_targets || {})[sfBtCode] || '';
+    renderRunInnerKeep(); return;
+  }
   const scd = t.closest('[data-sfscode], [data-sfscopy]');
   if (scd && $('#study-form')) {  // (several codes: another code's job script, or a copy of it in the one shown)
     runForm = readStudyForm();

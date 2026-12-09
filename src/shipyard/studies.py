@@ -546,14 +546,26 @@ class Study:
         self.targets_of[c][v] = list(dict.fromkeys(ts))
     self.variants, self.targets = self.variants_of[self.code], self.targets_of[self.code]  # variant -> [targets]
     self.on = check_on(d.get("on", {}), list(dict.fromkeys(t for c in self.codes for ts in self.targets_of[c].values() for t in ts)), cfg, self.name)
-    bt = d.get("build_target", [])  # (only these targets of the code are built: its build_target command)
-    bt = re.split(r"[,\s]+", bt) if isinstance(bt, str) else bt
-    if not isinstance(bt, list) or not all(isinstance(x, str) for x in bt):
-      raise ValueError(f"{self.name}: build_target = [the targets of the code it builds, e.g. \"check2\"]")
-    self.build_target = list(dict.fromkeys(x.strip() for x in bt if x.strip()))
-    bad = [x for x in self.build_target if not re.fullmatch(r"[\w.+/-]+", x)]
-    if bad:
-      raise ValueError(f"{self.name}: build_target: {', '.join(bad)} is no target name")
+    bt = d.get("build_target", [])  # (only these targets of the code are built: its build_target command; several codes: of each)
+    if isinstance(bt, dict):
+      bad = sorted(set(bt) - set(self.codes))
+      if bad:
+        raise ValueError(f"{self.name}: build_target: {', '.join(bad)} is not a code of the study ({', '.join(self.codes)})")
+    elif self.multi and bt:
+      raise ValueError(f"{self.name}: build_target: the study has several codes ({', '.join(self.codes)}), each with its own targets: "
+                       f"build_target = {{ {self.codes[0]} = [\"…\"] }}")
+    self.build_targets = {}  # (code: the targets it builds; none: everything)
+    for c, x in (bt.items() if isinstance(bt, dict) else [(self.code, bt)]):
+      x = re.split(r"[,\s]+", x) if isinstance(x, str) else x
+      if not isinstance(x, list) or not all(isinstance(y, str) for y in x):
+        raise ValueError(f"{self.name}: build_target = [the targets of the code it builds, e.g. \"check2\"]")
+      x = list(dict.fromkeys(y.strip() for y in x if y.strip()))
+      bad = [y for y in x if not re.fullmatch(r"[\w.+/-]+", y)]
+      if bad:
+        raise ValueError(f"{self.name}: build_target{' of ' + c if self.multi else ''}: {', '.join(bad)} is no target name")
+      if x:
+        self.build_targets[c] = x
+    self.build_target = self.build_targets.get(self.code, [])
     self.commit = d.get("commit", "pin")
     if self.commit not in ("pin", "follow"):
       raise ValueError(f"{self.name}: commit = \"pin\" (the commit the study started with; default) or \"follow\" (the variant's)")
@@ -768,7 +780,7 @@ class Study:
       v = copy.copy(base)
       mine = lambda xs: [x for x in xs if x.get("code") in (None, code)]  # noqa: E731
       v.base, v.code, v.view_code, v.variants, v.targets = base, code, code, base.variants_of[code], base.targets_of[code]
-      v.script_text = base.scripts[code]
+      v.script_text, v.build_target = base.scripts[code], base.build_targets.get(code, [])
       v.uses, v.patches, v.extract, v.files = mine(base.uses), mine(base.patches), mine(base.extract), mine(base.files)
       v.script_problem = getattr(base, "script_problems", {}).get(code)
       base.views[code] = v
@@ -2546,7 +2558,10 @@ def study_to_form(data: dict, d: Path) -> dict:
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
     "shared": {"scope": str((data.get("shared") or {}).get("scope", "point")), "per_build": (data.get("shared") or {}).get("per_build", True) is not False},
-    "build_target": " ".join(data["build_target"]) if isinstance(data.get("build_target"), list) else str(data.get("build_target", "")),
+    "build_target": (lambda x: " ".join(x) if isinstance(x, list) else str(x or ""))(
+      data["build_target"].get(codes[0], "") if isinstance(data.get("build_target"), dict) else data.get("build_target", "")),
+    **({"build_targets": {c: " ".join(x) if isinstance(x, list) else str(x) for c, x in data["build_target"].items()}}
+       if isinstance(data.get("build_target"), dict) else {}),
     "tasks": str(data.get("tasks", "")),
     "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")) or data.get("launcher", ""),
     "on": [{"key": str(k), "sbatch": "\n".join(str(o) for o in (x or {}).get("sbatch", [])), "env": "\n".join(as_lines((x or {}).get("env"))),
@@ -2702,9 +2717,15 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     data["shared"] = shared
   if t("tasks"):
     data["tasks"] = int(t("tasks")) if t("tasks").isdigit() else t("tasks")
-  bt = [x for x in re.split(r"[,\s]+", t("build_target")) if x]
-  if bt:
-    data["build_target"] = list(dict.fromkeys(bt))
+  if multi:  # (each code its own targets: { CODE = [targets] }, the codes that build everything left out)
+    bts = f.get("build_targets") if isinstance(f.get("build_targets"), dict) else {}
+    bd = {c: list(dict.fromkeys(x for x in re.split(r"[,\s]+", str(bts.get(c) or "")) if x)) for c in codes}
+    if any(bd.values()):
+      data["build_target"] = {c: x for c, x in bd.items() if x}
+  else:
+    bt = [x for x in re.split(r"[,\s]+", t("build_target")) if x]
+    if bt:
+      data["build_target"] = list(dict.fromkeys(bt))
   if t("launcher"):  # (the page's launcher: slurm, shell; written as scheduler = slurm, none)
     data["scheduler"] = "none" if t("launcher") == "shell" else t("launcher")
   on = {}
