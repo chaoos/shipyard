@@ -1231,6 +1231,8 @@ rm -rf "$d"
       ex["placeholders"]["env_name"] = {"value": values["env_name"], "layer": None, "used": "{env_name}" in s.script_text,
                                         "source": "the environment of the machine (MACHINE%ENV: ENV)"}
       ex["env_block"] = block
+      # each build's env.sh (what its environment sources; the page can show it): by the name of its environment, env or SLOT
+      ex["env_files"] = {sl: rc["env_sh"] for sl, rc in renders.items()} if insts else {"env": r["env_sh"]}
     values["env"] = "\n".join(block)  # (as the page shows it; the files were filled with the environment's name)
     for c, b in (blocks or {}).items():
       values[f"{c}.env"] = "\n".join(b)

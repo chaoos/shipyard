@@ -232,6 +232,9 @@ pre.jobscript .jcaret::before, pre.jobscript .jblkh::before { content: attr(data
 pre.jobscript .jcaret:hover { color: var(--fg); }
 pre.jobscript .jblkh { color: var(--muted); font-style: italic; user-select: none; }
 pre.jobscript .jbl { display: block; }
+/* the env.sh a source line of an environment loads: shown under it when its caret is opened (not part of the script) */
+pre.jobscript .jfile { display: block; user-select: none; color: var(--fg); background: var(--bg); border: 1px dashed var(--line); border-radius: 6px; padding: 2px 8px; margin: 2px 0 2px 2ch; }
+pre.jobscript .jfile::before { content: attr(data-d); display: block; color: var(--muted); font-style: italic; }
 pre.jobscript .jcopy { display: block; border-left: 2px dotted var(--line); margin-left: 2px; padding-left: 6px; }
 pre.jobscript .jsep { display: block; border-top: 1px dashed var(--line); margin: 2px 0 4px; }
 pre.jobscript .jscript { display: block; border-left: 3px solid var(--line); padding-left: 8px; }
@@ -6275,23 +6278,44 @@ function previewHtml() {
 // placeholders, the files exactly as written.
 let jobFilled = false;
 const jobShut = new Set();  // (the # shipyard: for blocks of the preview's script shown as written: closed; else open, their copies)
+const jobEnvOpen = new Set();  // (the env.sh files of the preview's script shown under the line that sources them; else closed)
 function jobHtml(p) {
   const j = p.job, L = j.layers, ph = j.placeholders;
   const col = n => n === null || n === undefined ? '--muted' : xcol(n);
   const badge = (n, short = true) => n === null || n === undefined ? `<span class="xn" style="--c:var(--muted)" title="shipyard itself">shipyard</span>`
     : `<span class="xn" style="--c:var(${col(n)})" title="${esc(L[n].name + (L[n].table ? ' — ' + L[n].table : ''))}">${n}${short ? '' : ' ' + esc(L[n].name)}</span>`;
   const bl = L.findIndex(l => l.name.startsWith('the build'));
-  const envLines = pre => [`<span class="jc"># {env}: the build's environment (its env.sh), then the run settings</span>`,
-    `<span class="tk" style="--c:var(${col(bl)})" title="the env.sh of the build (when submitted: of its snapshot)">source ${esc(j.env_sh)}</span>`,
+  // a line that sources a build's env.sh: a caret before it shows the file under it (env: of the run's build; SLOT: of that build)
+  let envN = 0;
+  const envFile = (slot, line) => {
+    const text = (j.env_files || {})[slot];
+    if (text == null) return {caret: '', box: ''};
+    const key = `${slot}#${envN++}`, open = jobEnvOpen.has(key), path = line.replace(/^source\s+/, '').replace(/^'(.*)'$/, '$1');
+    return {caret: `<span class="jcaret" data-jenv="${esc(key)}" data-d="${open ? '▾' : '▸'}" title="${open ? 'Close' : 'Show'} what it loads: the env.sh of the build${slot === 'env' ? '' : ' ' + esc(slot)} (as its recipe writes it)"></span>`,
+            box: open ? `<span class="jfile" data-d="${esc(path)}:">${esc(String(text).replace(/\n$/, ''))}</span>` : ''};
+  };
+  const envLines = pre => { const f = envFile('env', 'source ' + j.env_sh); return [`<span class="jc"># {env}: the build's environment (its env.sh), then the run settings</span>`,
+    `${f.caret}<span class="tk" style="--c:var(${col(bl)})" title="the env.sh of the build (when submitted: of its snapshot)">source ${esc(j.env_sh)}</span>${f.box}`,
     ...j.env.map(e => `<span class="tk" style="--c:var(${col(e.layer)})" title="${esc(e.why || (e.layer !== null ? 'from ' + L[e.layer].name : ''))}">${toks(e.tokens)}</span>`),
     ...(j.requires.length ? [`<span class="jc"># it stops if one of these is not set: ${esc(j.requires.join(' '))} (requires_run_env)</span>`] : []),
-    `<span class="jc"># (then the environment as it is now, its nodes and modules: into shipyard-run.txt)</span>`].join('\n' + pre);
+    `<span class="jc"># (then the environment as it is now, its nodes and modules: into shipyard-run.txt)</span>`].join('\n' + pre).replace(/(class="jfile"[^>]*>[^<]*<\/span>)\n/, '$1'); };
   const toks = (ts, all) => ts.map((t, i) => {
     if (!('ph' in t)) return esc(t.t);
     const x = ph[t.ph] || {};
     if (t.ph === 'env' && all && jobFilled) return envLines(((all[i - 1] || {}).t || '').split('\n').pop());
     const indent = jobFilled && all && /\.env$/.test(t.ph) ? ((all[i - 1] || {}).t || '').split('\n').pop() : '';  // ({CODE.env}: several lines, each as indented as it)
-    return `<span class="tk ph" data-xph="${esc(t.ph)}" style="--c:var(${col(x.layer)})" title="${esc(`${t.raw} = ${t.value === '' ? '(empty)' : t.value}\n${x.source || ''}\n(click: where it comes from, under Placeholders)`)}">${esc(jobFilled ? String(t.value).split('\n').join('\n' + indent) : t.raw)}</span>`;
+    let body = esc(jobFilled ? String(t.value).split('\n').join('\n' + indent) : t.raw);
+    if (jobFilled && all && /\.env$/.test(t.ph)) {  // ({CODE.env} filled in: its line that sources the build's env.sh, with a caret)
+      const ls = String(t.value).split('\n'), slot = ((ls[0] || '').match(/^# \{(.+?)\.env\}/) || [])[1];
+      let boxed = false;
+      body = ls.map((l, k) => {
+        const f = slot && /^source\s/.test(l) ? envFile(slot, l) : {caret: '', box: ''};
+        const s = (k ? (boxed ? indent : '\n' + indent) : '') + f.caret + esc(l) + f.box;
+        boxed = !!f.box;
+        return s;
+      }).join('');
+    }
+    return `<span class="tk ph" data-xph="${esc(t.ph)}" style="--c:var(${col(x.layer)})" title="${esc(`${t.raw} = ${t.value === '' ? '(empty)' : t.value}\n${x.source || ''}\n(click: where it comes from, under Placeholders)`)}">${body}</span>`;
   }).join('');
   const hist = o => `${o.name}:\n` + o.events.map(e => `  ${e.action === 'set' ? 'set' : e.action === 'same' ? 'again' : 'changed to'} ${e.text} (${e.layer === null ? 'shipyard' : e.layer + ' ' + L[e.layer].name})${e.why ? ': ' + e.why : ''}`).join('\n');
   // (in the script: the badges and notes are drawn, not text: a copy of it is the script)
@@ -6352,6 +6376,7 @@ function jobHtml(p) {
       <p class="meta">${esc(j.run_dir)}/job.sh <span class="help">(the run's script)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.script || '')}</pre></details></div>`;
 }
 document.addEventListener('change', ev => { if (ev.target.matches && ev.target.matches('[data-jfill]')) { jobFilled = ev.target.checked; updatePreviewParts(); } });
+document.addEventListener('click', ev => { const c = ev.target.closest && ev.target.closest('[data-jenv]'); if (c) { const k = c.dataset.jenv; jobEnvOpen.has(k) ? jobEnvOpen.delete(k) : jobEnvOpen.add(k); updatePreviewParts(); } });
 document.addEventListener('click', ev => { const c = ev.target.closest && ev.target.closest('[data-jblk]'); if (c) { const k = c.dataset.jblk; jobShut.has(k) ? jobShut.delete(k) : jobShut.add(k); updatePreviewParts(); } });
 // The job script on each machine of the study (several): the same point, each as it runs there.
 const pvMachines = p => (p.machines || []).filter(m => m.script || m.launch_error);
