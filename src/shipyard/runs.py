@@ -76,6 +76,15 @@ def run_limited(fn, timeout: float):
 PROGRAM_RE = re.compile(r"\{(?:prefix|build|[A-Za-z_][\w-]*\.(?:prefix|build))\}/[^\s;|&<>()'\"`]+")
 
 
+def code_of(run) -> str | None:
+  """The code a run runs (a study of several codes: a value of its point), from a run of runs_of or a row of runs."""
+  if "code" in run.keys() and run["code"]:
+    return run["code"]
+  p = run["point"]
+  vals = p["values"] if isinstance(p, dict) else json.loads(p or "{}")
+  return vals.get("code")
+
+
 def program_paths(s: Study, values: dict) -> list[tuple[str, str]]:
   """[(as written, its path in the run)] of the programs of builds the job script runs; one the run's values do not
   fill (a shell variable in it, an unknown placeholder) is left out."""
@@ -331,7 +340,7 @@ class Runs:
     """(the chosen run, or the first without a problem; how it runs; its array; all runs (brief); problems) of a study
     (for the page: before it is saved). Where on the machine: its root as configured (not asked for)."""
     runs, problems = self.runs_of(s)
-    brief = [{"target": r["target"], "slug": r["point"]["slug"], "rep": r["rep"], "values": r["point"]["values"],
+    brief = [{"code": r["code"], "target": r["target"], "slug": r["point"]["slug"], "rep": r["rep"], "values": r["point"]["values"],
               "problem": r["problem"], "node_hours": r["node_hours"], "instance": r["instance"]} for r in runs]
     pick = pick or {}
     run = next((r for r in runs if r["target"] == pick.get("target") and r["point"]["slug"] == pick.get("slug")
@@ -346,7 +355,7 @@ class Runs:
     rr = self.resolve_run(s, run, root, None, explain=True)
     rr["all_runs"] = runs  # (study_preview: {launcher} on each machine)
     a = {"id": "N", "jobdir": f"{root}/studies/{s.name}/jobs/aN", "ntasks": sum(
-           1 for r in runs if r["target"] == run["target"] and r["instance"] == run["instance"] and not r["problem"]),
+           1 for r in runs if r["target"] == run["target"] and r["code"] == run["code"] and r["instance"] == run["instance"] and not r["problem"]),
          "target": run["target"], "sbatch": rr["sbatch"], "env_sh": f"{root}/snapshots/b…/env.sh",
          "requires_run_env": rr["requires_run_env"], "launcher": rr["launcher"]}
     return run, rr, a, brief, problems
@@ -370,7 +379,7 @@ class Runs:
             pass
         return out
       out["source_files"] = s.source_checks
-      out["pick"] = {"target": run["target"], "slug": run["point"]["slug"], "rep": run["rep"]}
+      out["pick"] = {"target": run["target"], "slug": run["point"]["slug"], "rep": run["rep"], "code": run["code"]}
       out.update({k: rr[k] for k in ("script", "files", "sbatch", "dropped", "launcher", "run_dir", "run_env", "res")})
       out["files"] = {k: v for k, v in rr["files"].items() if k != RUN_SCRIPT}
       rd = rr["render"]
@@ -385,8 +394,9 @@ class Runs:
                         task=task_file(rr), files=sorted(k for k in rr["files"] if k != RUN_SCRIPT))
       out["machines"] = self.machines_run(s)
       for mr in out["machines"]:  # (the run there: {launcher}, its job script; the point picked, else the first there)
-        there = [r for r in rr["all_runs"] if r["target"] == mr["target"] and not r["problem"] and r["instance"]]
-        o = run if mr["target"] == run["target"] else next(
+        there = [r for r in rr["all_runs"] if r["target"] == mr["target"] and r["code"] == mr.get("code", r["code"])
+                 and not r["problem"] and r["instance"]]
+        o = run if mr["target"] == run["target"] and mr.get("code", run["code"]) == run["code"] else next(
           (r for r in there if r["point"]["slug"] == run["point"]["slug"] and r["rep"] == run["rep"]), there[0] if there else None)
         if not o:
           mr["launch_error"] = "no run there without a problem"
@@ -432,13 +442,15 @@ class Runs:
     """How a study runs on each of its targets (the Summary's check): [{target, launcher (what it runs with), own (the
     configuration's launcher), sbatch (the configuration's options and the study's own there), on (it has its own)}]."""
     cfg, out = self.config(), []
-    for t in dict.fromkeys(x for ts in s.targets.values() for x in ts):
-      ct = cfg.targets[t]
-      layers = [(None, cfg.machines[ct["_machine"]].get("run", {})), (None, ct.get("_env_run", {})), (None, cfg.codes[s.code].get("run", {}))]
-      merged, on = merge_run(layers), on_settings(s.on, t)
-      own = merged["launcher"] or "slurm"
-      out.append({"target": t, "launcher": s.launcher or own, "own": own, "sbatch": merge_options(merged["sbatch"] + on["sbatch"]),
-                  "config_sbatch": merged["sbatch"], "on": bool(on["sbatch"] or on["env"] or on["srun"] is not None)})
+    for c in s.codes:
+      for t in dict.fromkeys(x for ts in s.targets_of[c].values() for x in ts):
+        ct = cfg.targets[t]
+        layers = [(None, cfg.machines[ct["_machine"]].get("run", {})), (None, ct.get("_env_run", {})), (None, cfg.codes[c].get("run", {}))]
+        merged, on = merge_run(layers), on_settings(s.on, t)
+        own = merged["launcher"] or "slurm"
+        out.append({"target": t, "launcher": s.launcher or own, "own": own, "sbatch": merge_options(merged["sbatch"] + on["sbatch"]),
+                    "config_sbatch": merged["sbatch"], "on": bool(on["sbatch"] or on["env"] or on["srun"] is not None)}
+                   | ({"code": c} if s.multi else {}))
     return out
 
   def source_preview(self, name, form, location=None, pick=None) -> dict:
@@ -449,6 +461,7 @@ class Runs:
     dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
     with self.draft_study(dr) as s:
       run, *_ = self.preview_run(s, pick)
+      s = s.view(code_of(run))
       _, rec = s.recipe(run["point"]["values"])
       edits = [x for x in rec if x["as"] in ("patch", "template", "script")]
       if not edits:
@@ -588,12 +601,12 @@ class Runs:
     dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
     with self.draft_study(dr) as s:
       if fresh:
-        for v in s.variants:
-          self.snapshot(s.code, v, fresh=True)
-        for ref in self.study_refs(s):
-          self.ref_snapshot(s.code, ref, fresh=True)
+        for c in s.codes:
+          for v in s.variants_of[c]:
+            self.snapshot(c, v, fresh=True)
+          for ref in self.study_refs(s.view(c)):
+            self.ref_snapshot(c, ref, fresh=True)
       runs, problems = self.runs_of(s)
-      code = s.code
       names = [n for u in s.uses if u["as"] in ("cmake", "make", "template", "script", "branch")
                for n in (u.get("values") or [u["value"]])]
       names += [m for x in s.patches for m in patch_names(x["diff"])]  # (values in the patches: compile time)
@@ -602,21 +615,21 @@ class Runs:
       for run in runs:
         if not run["instance"] or run["problem"]:
           continue
-        key = (run["target"], run["instance"])
+        key = (run["code"], run["target"], run["instance"])
         if key not in builds:
           vals = run["point"]["values"]
-          builds[key] = {"target": run["target"], "variant": run["instance"], "base": run["variant"],
+          builds[key] = {"code": run["code"], "target": run["target"], "variant": run["instance"], "base": run["variant"],
                          "values": {n: value_text(vals[n]) for n in names if n in vals},
                          "label": self.render_params(s, run["instance"]), "runs": 0, "slug": run["point"]["slug"]}
         builds[key]["runs"] += 1
     memo = {}
     for b in builds.values():
       try:
-        c = self.cell(code, b["target"], b["variant"], memo)
+        c = self.cell(b["code"], b["target"], b["variant"], memo)
         b.update(state=c["state"], reasons=c["reasons"], ok=c["ok"], last=c["last"], active=c["active"], error=c.get("error"))
       except Exception as e:
         b.update(state="error", reasons=[], ok=None, last=None, active=[], error=str(e))
-    return {"code": code, "compile": names, "builds": list(builds.values()), "problems": problems}
+    return {"code": s.code, "codes": s.codes, "compile": names, "builds": list(builds.values()), "problems": problems}
 
   def build_study(self, name, form, location=None, only=None) -> dict:
     """Build what the form's runs need (only: [[target, instance]]; default: all) that is not up to date and not
@@ -624,8 +637,8 @@ class Runs:
     info = self.study_builds(name, form, location, fresh=True)
     want = {tuple(x) for x in only} if only else None
     with self.lock:
-      todo = [(info["code"], b["target"], b["variant"]) for b in info["builds"]
-              if (want is None or (b["target"], b["variant"]) in want)
+      todo = [(b["code"], b["target"], b["variant"]) for b in info["builds"]
+              if (want is None or (b["target"], b["variant"]) in want or (b["target"], b["variant"], b["code"]) in want)
               and b["state"] not in ("up to date", "running", "starting", "queued")]
       ids = self.request(todo) if todo else []
     self.wake.set()
@@ -638,7 +651,7 @@ class Runs:
     dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
     with self.draft_study(dr) as s:
       run, *_ = self.preview_run(s, pick)
-      code = s.code
+      code = code_of(run) or s.code
     target, variant, inst = run["target"], run["variant"], run["instance"] or run["variant"]
     try:
       install = bool(self.render(code, target, variant)["install_sh"])
@@ -712,16 +725,16 @@ class Runs:
       if not s.profile:
         raise ValueError("choose a profiler first")
       pr, cfg, out = s.profile, self.config(), []
-      for v in s.variants:
-        for t in s.targets[v]:
+      for c, v in [(c, v) for c in s.codes for v in s.variants_of[c]]:
+        for t in s.targets_of[c][v]:
           if any(x["target"] == t for x in out):
             continue
           try:
             m = self.machine(t)
             root = self.root(m, resolve=False) or m.root_expr
-            r = self.render(s.code, t, v, root)
+            r = self.render(c, t, v, root)
             vals = {k: x for k, x in r["values"].items()}
-            mr = merge_run(run_layers(cfg, s.code, t, v, r["order"]))
+            mr = merge_run(run_layers(cfg, c, t, v, r["order"]))
             vals.update({k: text_of(x) for k, x in mr["vars"].items()})
             env = [s.fill(line, vals, "run env", lenient=True) for line in mr["env"]]
             body = "\n".join([r["env_sh"], *env, *pr["setup"]])
@@ -814,59 +827,68 @@ rm -rf "$d"
     """Every run of the study: [{variant, target, point, rep, instance, problem, res, node_hours}], problems. A point
     of values in one run: subs, the points it has."""
     points, problems = s.run_groups()
-    out, launches = [], {}  # (launches: by (target, instance), what uses {ntasks} there)
-    cfg = self.config()
-    branch = any(u["as"] == "branch" for u in s.uses)
-    for v in s.variants:
-      commits, missing = {}, {}  # (by the branch of a point: its commit, or the problem; what is not in the source)
-
-      def commit_of(p):
-        ref = s.ref_of(p["values"]) if branch else None
-        if ref not in commits:
-          try:
-            commits[ref] = (self.pin_of(s, v, ref=ref)[0], None)
-          except ValueError as e:
-            commits[ref] = (None, str(e))
-            if ref is None:
-              problems.append(str(e))
-          c = commits[ref][0]
-          if c not in missing:
-            missing[c] = self.source_missing(s, v, c)
-        c, err = commits[ref]
-        return c, (err if ref is not None else None) or missing[c]
-      for t in s.targets[v]:
-        tvars = {k: text_of(x) for k, x in cfg.targets[t].get("vars", {}).items()}
-        try:  # (and its run vars: the job script's #SBATCH lines may use them)
-          tvars.update({k: text_of(x) for k, x in merge_run(run_layers(cfg, s.code, t, v, []))["vars"].items()})
-        except ValueError:
-          pass
-        for p in points:
-          problem, inst, res, commit = p["problem"], None, {}, None
-          if not problem:
-            try:
-              commit, problem = commit_of(p)
-            except ValueError as e:
-              problem = str(e)
-          if not problem:
-            try:
-              inst = s.instance(v, p["values"], commit)
-              cfg.check_cell(s.code, t, inst)
-              res = self.run_resources(s, t, p["values"], tvars)
-              if res.get("ntasks_from") is None and (t, inst) not in launches:
-                launches[(t, inst)] = self.ntasks_user(s, t, inst)
-              if res.get("ntasks_from") is None and launches[(t, inst)]:
-                problem = (f"{launches[(t, inst)]} needs the number of tasks, and nothing gives it: set *tasks per run* "
-                           f"(e.g. {{{(s.scaling or {}).get('over') or 'nodes'}}}), "
-                           f"or #SBATCH --ntasks (or --ntasks-per-node, or --gpus with --gpus-per-task)")
-            except ValueError as e:
-              problem = str(e)
-          for rep in range(1, s.repeats + 1):
-            out.append({"variant": v, "target": t, "point": p, "rep": rep, "instance": inst, "problem": problem,
-                        "res": res, "node_hours": s.node_hours(res) if res else None})
+    out = []
+    for c in s.codes:  # (several codes: a run of each, its own view of the study)
+      sv = s.view(c)
+      for v in sv.variants:
+        mine = [p for p in points if p["values"].get("code", c) == c and p["values"].get("variant", v) == v]
+        out += self.runs_of_variant(sv, v, mine, problems)
     self.keep_recipes(s)
     if s.script_problem and s.script_problem not in problems:  # (a new list: s.points() keeps its own)
       problems = [s.script_problem, *problems]
     return out, problems
+
+  def runs_of_variant(self, s: Study, v: str, points: list[dict], problems: list[str]) -> list[dict]:
+    """The runs of a variant of a code (s: the study as the code sees it) at points."""
+    out, launches = [], {}  # (launches: by (target, instance), what uses {ntasks} there)
+    cfg = self.config()
+    branch = any(u["as"] == "branch" for u in s.uses)
+    commits, missing = {}, {}  # (by the branch of a point: its commit, or the problem; what is not in the source)
+
+    def commit_of(p):
+      ref = s.ref_of(p["values"]) if branch else None
+      if ref not in commits:
+        try:
+          commits[ref] = (self.pin_of(s, v, ref=ref)[0], None)
+        except ValueError as e:
+          commits[ref] = (None, str(e))
+          if ref is None:
+            problems.append(str(e))
+        c = commits[ref][0]
+        if c not in missing:
+          missing[c] = self.source_missing(s, v, c)
+      c, err = commits[ref]
+      return c, (err if ref is not None else None) or missing[c]
+    for t in s.targets[v]:
+      tvars = {k: text_of(x) for k, x in cfg.targets[t].get("vars", {}).items()}
+      try:  # (and its run vars: the job script's #SBATCH lines may use them)
+        tvars.update({k: text_of(x) for k, x in merge_run(run_layers(cfg, s.code, t, v, []))["vars"].items()})
+      except ValueError:
+        pass
+      for p in points:
+        problem, inst, res, commit = p["problem"], None, {}, None
+        if not problem:
+          try:
+            commit, problem = commit_of(p)
+          except ValueError as e:
+            problem = str(e)
+        if not problem:
+          try:
+            inst = s.instance(v, p["values"], commit)
+            cfg.check_cell(s.code, t, inst)
+            res = self.run_resources(s, t, p["values"], tvars)
+            if res.get("ntasks_from") is None and (t, inst) not in launches:
+              launches[(t, inst)] = self.ntasks_user(s, t, inst)
+            if res.get("ntasks_from") is None and launches[(t, inst)]:
+              problem = (f"{launches[(t, inst)]} needs the number of tasks, and nothing gives it: set *tasks per run* "
+                         f"(e.g. {{{(s.scaling or {}).get('over') or 'nodes'}}}), "
+                         f"or #SBATCH --ntasks (or --ntasks-per-node, or --gpus with --gpus-per-task)")
+          except ValueError as e:
+            problem = str(e)
+        for rep in range(1, s.repeats + 1):
+          out.append({"code": s.code, "variant": v, "target": t, "point": p, "rep": rep, "instance": inst, "problem": problem,
+                      "res": res, "node_hours": s.node_hours(res) if res else None})
+    return out
 
   @staticmethod
   def study_refs(s: Study) -> list[str]:
@@ -959,6 +981,7 @@ rm -rf "$d"
     files {name: text} (with the job script), script, dropped, values, groups}. snap: the snapshot's paths (None: the
     build's own, for the plan)."""
     cfg = self.config()
+    s = s.view(code_of(run))  # (a study of several codes: as the run's code sees it)
     t, inst, p = run["target"], run["instance"], run["point"]
     r = self.render(s.code, t, inst, root)
     v = r["values"]
@@ -988,7 +1011,7 @@ rm -rf "$d"
       rv = {k: PLACEHOLDER.sub(lambda m: str({**values, **rv}.get(m[1], m[0])), v) for k, v in rv.items()}
     values.update(rv)
     for k in p["values"]:
-      if k in values:
+      if k in values and k not in ("code", "variant"):  # (the code and variant as values: the build's anyway)
         raise ValueError(f"the value {k} has the name of one of shipyard's placeholders ({{{k}}}): rename it")
     values.update({k: value_text(x) for k, x in p["values"].items()})
     for k in rv:  # (and the point's values)
@@ -1079,7 +1102,8 @@ rm -rf "$d"
         c = where.split(".")[1]
         cl.append(layer(f"code {c}", where, "the code the study runs" if c == s.code else "a code its build needs: its run settings come along",
                         ["code", c]))
-    script_name = str(s.data.get("script") or "") or "the job script"
+    sd = s.data.get("script")
+    script_name = str((sd.get(s.code) if isinstance(sd, dict) else sd) or "") or "the job script"
     js = layer(f"job script {script_name}" if s.data.get("script") else "the job script", f"{s.name}/{script_name}",
                "the study's job script: its #SBATCH lines (and tasks per run), the script of each run", ["study", "script"])
     keys = [mach] if t == mach else [mach, t]
@@ -1253,7 +1277,7 @@ rm -rf "$d"
     under way, none), text, runs}}. insts: {(target, slug): instance}; cells: {(target, instance): its build's state}."""
     out, fps = {}, {}
     rows = self.q("SELECT * FROM runs WHERE study=? ORDER BY id", (s.name + TRIAL,))
-    for t in dict.fromkeys(t for ts in s.targets.values() for t in ts):
+    for t in dict.fromkeys(t for c in s.codes for ts in s.targets_of[c].values() for t in ts):
       rs = [r for r in rows if r["target"] == t]
       if not rs:
         out[t] = {"state": "none", "text": "not tried", "runs": 0}
@@ -1263,8 +1287,8 @@ rm -rf "$d"
       bad = [r for r in rs if r["state"] in FAILED]
       cur, old = [], {}
       for r in done:
-        inst = insts.get((t, r["slug"]))
-        why = self.run_outdated(s, r, inst, cells.get((t, inst)), fps)
+        code, inst = insts.get((t, r["slug"])) or (None, None)
+        why = self.run_outdated(s, r, inst, cells.get((code, t, inst)), fps)
         if why:
           old[r["id"]] = why
         else:
@@ -1307,23 +1331,24 @@ rm -rf "$d"
     for run in runs:
       t, p = run["target"], run["point"]
       row = rows.get((t, p["key"], run["rep"]))
-      if run["instance"] and (s.code, t, run["instance"]) not in builds:
+      code = run["code"]
+      if run["instance"] and (code, t, run["instance"]) not in builds:
         try:
-          c = self.cell(s.code, t, run["instance"], memo)
+          c = self.cell(code, t, run["instance"], memo)
           state, reasons, more = c["state"], c.get("reasons") or [], {"ok": c["ok"], "last": c["last"], "active": c["active"]}
           if c.get("error"):
-            problems.append(f"{s.code}@{t}:{run['instance']}: {c['error']}")
+            problems.append(f"{code}@{t}:{run['instance']}: {c['error']}")
         except Exception as e:
           state, reasons, more = "error", [], {}
-          problems.append(f"{s.code}@{t}:{run['instance']}: {e}")
-        builds[(s.code, t, run["instance"])] = {"code": s.code, "target": t, "variant": run["instance"], "state": state,
-                                                "reasons": reasons, **more, "runs": 0, "params": self.render_params(s, run["instance"])}
+          problems.append(f"{code}@{t}:{run['instance']}: {e}")
+        builds[(code, t, run["instance"])] = {"code": code, "target": t, "variant": run["instance"], "state": state,
+                                              "reasons": reasons, **more, "runs": 0, "params": self.render_params(s, run["instance"])}
       if run["instance"]:
-        builds[(s.code, t, run["instance"])]["runs"] += 1
+        builds[(code, t, run["instance"])]["runs"] += 1
       if run["node_hours"] and not run["problem"]:
         hours[base_of(t)] += run["node_hours"]
-      if run["instance"] and not run["problem"] and (t, run["variant"]) not in checked:
-        checked.add((t, run["variant"]))
+      if run["instance"] and not run["problem"] and (code, t, run["variant"]) not in checked:
+        checked.add((code, t, run["variant"]))
         try:
           rr = self.resolve_run(s, run, self.root(self.machine(t), resolve=False) or self.machine(t).root_expr, None)
           shared_used = shared_used or rr["shared_used"]
@@ -1333,19 +1358,19 @@ rm -rf "$d"
               problems.append(f"{t}: {var} is set by no run table (requires_run_env)")
         except ValueError as e:
           run["problem"] = str(e)
-      out_runs.append({"target": t, "variant": run["variant"], "slug": p["slug"], "key": p["key"], "values": p["values"],
+      out_runs.append({"code": code, "target": t, "variant": run["variant"], "slug": p["slug"], "key": p["key"], "values": p["values"],
                        **({"npoints": len(p["subs"]), "subs": [x["slug"] for x in p["subs"]]} if p.get("subs") else {}),
                        "rep": run["rep"], "instance": run["instance"], "problem": run["problem"],
                        "res": run["res"], "node_hours": run["node_hours"],
                        "in": s.run_in(t, run["point"]["slug"], run["rep"]),
                        "run": self.run_brief(row) if row else None, "row": row})
-    cells = {(k[1], k[2]): b for k, b in builds.items()}
-    insts = {(r["target"], r["slug"]): r["instance"] for r in out_runs}
+    cells = builds  # ((code, target, instance): its build's state)
+    insts = {(r["target"], r["slug"]): (r["code"], r["instance"]) for r in out_runs}
     fps = {}
     for r in out_runs:  # (a run not as it would be submitted now: why)
       row = r.pop("row")
       if r["run"] and row["state"] not in ("waiting", "submitting"):
-        r["run"]["outdated"] = self.run_outdated(s, row, r["instance"], cells.get((r["target"], r["instance"])), fps)
+        r["run"]["outdated"] = self.run_outdated(s, row, r["instance"], cells.get((r["code"], r["target"], r["instance"])), fps)
     for r in out_runs:  # (a run of several points: whether each is in the results)
       for x in (r["run"] or {}).get("points") or []:
         x["in"] = s.run_in(r["target"], x["slug"], r["rep"])
@@ -1361,14 +1386,17 @@ rm -rf "$d"
       if r["problem"] and f"{r['slug']}: {r['problem']}" not in problems:
         problems.append(f"{r['target']} {r['slug']}: {r['problem']}")
     pins = {}
-    refs = self.study_refs(s)
-    for v in s.variants:
-      for ref in refs or [None]:
-        try:
-          sha, pinned = self.pin_of(s, v, ref=ref)
-          pins[v if ref is None else f"{v}@{ref}"] = {"sha": sha, "pinned": pinned}
-        except ValueError as e:
-          pins[v if ref is None else f"{v}@{ref}"] = {"error": str(e)}
+    for c in s.codes:  # (by variant; several codes: CODE:VARIANT)
+      sv = s.view(c)
+      refs = self.study_refs(sv)
+      for v in sv.variants:
+        for ref in refs or [None]:
+          k = (f"{c}:" if s.multi else "") + (v if ref is None else f"{v}@{ref}")
+          try:
+            sha, pinned = self.pin_of(sv, v, ref=ref)
+            pins[k] = {"sha": sha, "pinned": pinned}
+          except ValueError as e:
+            pins[k] = {"error": str(e)}
     warnings = []  # (what may go wrong, but need not: shown, nothing refused)
     if shared_used and s.shared["scope"] == "point" and s.repeats > 1 and not s.warmup:
       warnings.append("{shared_dir}: the repeats of a point share it, and without warm-up repeats they may run at the same "
@@ -1387,7 +1415,7 @@ rm -rf "$d"
           seen.add(pat)
           warnings.append(f"{e['name']} is taken from {pat}, which has no {{{miss[0]}}} in its path: each {miss[0]} of a run "
                           f"reads the same file (give each its own: an output file with {{{miss[0]}}} in its path, written in its # shipyard: for block)")
-    groups = {(r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
+    groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
     trials = self.trial_states(self.study(name), insts, cells)
     return {"name": s.name, "trial": s.trial, "trial_runs": sum(x["runs"] for x in trials.values()), "trials": trials,
@@ -1395,14 +1423,15 @@ rm -rf "$d"
             "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in every)),
             "per_run": {f"{r['target']} {r['slug']}": r["node_hours"] for r in every if r["rep"] == 1},
             "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
+            "codes": s.codes, "variants_of": s.variants_of, "targets_of": s.targets_of,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
             "warmup": s.warmup, "show_repeats": s.show_repeats,
             "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()],
-            "axes": {**s.lead_axes(), **s.axes, **s.zip}, "zip": s.zip_groups, "one_run": sorted(s.one_run), "results": str(s.results_dir), "launcher": s.launcher,
+            "axes": {**s.lead_values(), **s.lead_axes(), **s.axes, **s.zip}, "zip": s.zip_groups, "one_run": sorted(s.one_run), "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),
-            "metrics": [e["name"] for e in s.extract], "counts": self.counts(out_runs),
+            "metrics": list(dict.fromkeys(e["name"] for e in s.extract)), "counts": self.counts(out_runs),
             "units": {e["name"]: e["unit"] for e in [*s.extract, *s.derive_cols] if e.get("unit")}}
 
   @staticmethod
@@ -1455,8 +1484,8 @@ rm -rf "$d"
       counts = defaultdict(int)
       for r in self.q("SELECT state FROM runs WHERE study=?", (name,)):
         counts[r["state"]] += 1
-      out.append({"name": name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code, "error": None,
-                  "counts": dict(counts), "targets": sorted({t for ts in s.targets.values() for t in ts}),
+      out.append({"name": name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code, "codes": s.codes, "error": None,
+                  "counts": dict(counts), "targets": sorted({t for c in s.codes for ts in s.targets_of[c].values() for t in ts}),
                   "node_hours": sum(r["node_hours"] or 0 for r in self.q("SELECT node_hours FROM runs WHERE study=?", (name,)))})
     return out
 
@@ -1466,15 +1495,17 @@ rm -rf "$d"
     pinned as the clone is now (and the branches it compares)."""
     name = s.name
     if s.commit == "pin":
-      pins, refs = self.pins(name), self.study_refs(s)
-      for v in s.variants:
-        for ref in refs or [None]:
-          key = f"{s.code}:{v}" + (f"@{ref}" if ref else "")
-          if repin or not pins.get(key):
-            snap = self.ref_snapshot(s.code, ref, fresh=True) if ref else self.snapshot(s.code, v, fresh=True)
-            if "error" in snap:
-              raise ValueError(f"{s.code}:{v}{'@' + ref if ref else ''}: {snap['error']}")
-            pins[key] = snap["sha"]
+      pins = self.pins(name)
+      for c in s.codes:
+        refs = self.study_refs(s.view(c))
+        for v in s.variants_of[c]:
+          for ref in refs or [None]:
+            key = f"{c}:{v}" + (f"@{ref}" if ref else "")
+            if repin or not pins.get(key):
+              snap = self.ref_snapshot(c, ref, fresh=True) if ref else self.snapshot(c, v, fresh=True)
+              if "error" in snap:
+                raise ValueError(f"{c}:{v}{'@' + ref if ref else ''}: {snap['error']}")
+              pins[key] = snap["sha"]
       self.x("INSERT INTO studies (name, path, pins, created) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET "
              "path=excluded.path, pins=excluded.pins", (name, str(s.path), json.dumps(pins), time.time()))
     else:
@@ -1490,9 +1521,9 @@ rm -rf "$d"
     with self.lock:
       self.pin_study(s, repin)
       runs, problems = self.runs_of(s)
-      want = sorted({(s.code, r["target"], r["instance"]) for r in runs
+      want = sorted({(r["code"], r["target"], r["instance"]) for r in runs
                      if r["instance"] and not r["problem"] and (not only or r["point"]["slug"] in only) and on_target(r["target"], on)
-                     and (not builds or [r["target"], r["instance"]] in builds)})
+                     and (not builds or [r["target"], r["instance"]] in builds or [r["target"], r["instance"], r["code"]] in builds)})
       memo = {}
       todo = [k for k in want if self.cell(*k, memo)["state"] not in ("up to date", "running", "starting", "queued")]
       ids = self.request(todo) if todo else []
@@ -1561,7 +1592,7 @@ rm -rf "$d"
                (s.key, run["target"], p["key"], run["rep"], p["slug"], json.dumps(p["values"]),
                 json.dumps([{"slug": x["slug"], "values": x["values"]} for x in p["subs"]]) if p.get("subs") else None,
                 run["instance"], now))
-        want.add((s.code, run["target"], run["instance"]))
+        want.add((run["code"], run["target"], run["instance"]))
       memo, requested = {}, []
       for key in sorted(want):
         c = self.cell(*key, memo)
@@ -1584,11 +1615,11 @@ rm -rf "$d"
     waiting = self.q("SELECT * FROM runs WHERE state='waiting' ORDER BY id")
     groups = defaultdict(list)
     for r in waiting:
-      groups[(r["study"], r["target"], r["variant"])].append(r)
+      groups[(r["study"], r["target"], r["variant"], code_of(r))].append(r)
     if not groups:
       return
     studies = self.studies()
-    for (key, target, inst), rs in groups.items():
+    for (key, target, inst, code), rs in groups.items():
       name, trial = split_key(key)
       s = studies.get(name)
       if not isinstance(s, Study):
@@ -1596,6 +1627,11 @@ rm -rf "$d"
         continue
       if trial:
         s = self.trial_view(s)
+      try:
+        s = s.view(code)
+      except ValueError as e:  # (a code no longer of the study)
+        self.fail_runs(rs, str(e))
+        continue
       key = (s.code, target, inst)
       if self.last(*key, ACTIVE, kind=None):
         continue
@@ -2030,10 +2066,11 @@ fi
           self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))
       under_point = f"files/{run_dir_name(r['target'])}/{ps}/r{r['rep']}"
       under_run = f"files/{run_dir_name(r['target'])}/{r['slug']}/r{r['rep']}"  # (a file all the points of a run share: once)
-      ex_file = {e["name"]: e.get("file") or "stdout" for e in s.extract}
+      rc = json.loads(r["point"] or "{}").get("code")
+      ex_file = {e["name"]: e.get("file") or "stdout" for e in s.extract if e.get("code") in (None, rc)}
       under = lambda name: under_point if ph_names(s.output_paths.get(name, name)) & s.one_run_dep else under_run  # noqa: E731
       for name in whole:
-        if name in metrics:
+        if name in metrics and name in ex_file:
           metrics[name] = self.keep_files(s, local, under(ex_file[name]), metrics[name], keep)
       if local.is_dir():  # (the files kept: their column has their path in the folder)
         values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
@@ -2229,7 +2266,7 @@ fi
     dir, dirs: [{path (in it), kb, depth}], error}]}. delete: {machine, paths}: those removed first (and then listed
     anew); not while the study has runs under way on that machine."""
     s = self.study(name)
-    q, machines = shlex.quote, list(dict.fromkeys(base_of(t) for ts in s.targets.values() for t in ts))
+    q, machines = shlex.quote, list(dict.fromkeys(base_of(t) for c in s.codes for ts in s.targets_of[c].values() for t in ts))
     if delete:
       mname, paths = str(delete.get("machine") or ""), [str(p) for p in delete.get("paths") or []]
       if mname not in machines:
@@ -2271,7 +2308,7 @@ fi
     s = self.study(name)
     q, key = shlex.quote, s.name + TRIAL
     rows = self.q("SELECT target, state FROM runs WHERE study=?", (key,))
-    machines = list(dict.fromkeys([base_of(t) for ts in s.targets.values() for t in ts] + [base_of(r["target"]) for r in rows]))
+    machines = list(dict.fromkeys([base_of(t) for c in s.codes for ts in s.targets_of[c].values() for t in ts] + [base_of(r["target"]) for r in rows]))
     local = s.dir / "trial"
     errors = {}
     if delete:

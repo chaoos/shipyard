@@ -373,6 +373,16 @@ examples:
 1. **What runs where:** the code, its variants, the machines (or `M%E`) where they are built, and the
    commit: *pinned* (the one at the first submit) or *follow* the code. *Advanced:* the scheduler (Slurm or none; the launcher, `{launcher}`, is per machine), an
    array limit, Python hooks (skip or check points, extract more).
+
+   **Several codes** (`code = ["kronos", "quda"]` in study.toml, for now not on the form): each code
+   gets its own runs, as a value of the points (`{code}`, a column of the results, `code=kronos_…` in
+   the run's directory); several variants (of one code or more) are a value `variant` the same way.
+   Each code has its variants (`variant = { kronos = "benchmarking", quda = ["a", "b"] }`; a code
+   left out: its `default`) and its own job script (`script = { kronos = "job.kronos.sbatch", quda =
+   "job.quda.sbatch" }`, so two codes may ask for different `#SBATCH` options; one `script = "…"` is
+   for all codes). `code = "…"` on a `[[use]]`, `[[patch]]`, `[[files]]` or `[[extract]]` makes it
+   that code's only (a value taken under the same name of each code is one column); a use compiled
+   in and a patch must name their code. Each run builds and runs only its own code.
 2. **Patch:** edits of the code's files. Choose a file of the source at the commit the study's builds
    use (its first variant's, pinned or as it is now): *Browse…* its tree of folders, or find it by a
    part of its path. Edit it in the page, *Save edit*: the edit is its

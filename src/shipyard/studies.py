@@ -32,7 +32,7 @@ STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "com
               "show_repeats", "one_run"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
-EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit"}
+EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit", "code"}  # (code: of that code's runs only)
 EXTRACT_FILES = ("all", "first", "last", "newest")
 BIG_FILE = 100_000_000  # (a file copied back this big: the page warns of it)  # (a pattern that matches several files: which the value is read from)  # (unit: e.g. s, GB/s)
 EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
@@ -55,7 +55,7 @@ RUNTIME_USES = ("flag", "file", "env")
 COMPILE_USES = ("cmake", "make", "template", "script", "branch", "patch")  # (branch: the code's branch, tag or commit;
 # patch: the value filled into the study's patches named, [[patch]]; a value without such a use: into every patch)
 REF_RE = re.compile(r"[\w][\w./+@-]*")
-USE_KEYS = {"value", "as", "text", "file", "lang", "patches"}
+USE_KEYS = {"value", "as", "text", "file", "lang", "patches", "code"}
 USE_DEFAULT_TEXT = {"flag": "--{name} {}", "file": "{name} = {}", "env": "{name}", "cmake": "-D{name}={}", "make": "{name}={}",
                     "template": "@{name}@", "branch": "{}", "patch": "{{name}}"}
 # Profilers ([profile]): {profile} in the job script is the tool and its options in the runs profiled (else empty);
@@ -414,34 +414,48 @@ class Study:
     self.tasks = str(d.get("tasks", "")).strip()
     if self.tasks:
       parse_expr(ANY_PH.sub("1", self.tasks), "tasks")  # (checked: placeholders and arithmetic)
-    self.code = d.get("code")
-    if self.code not in cfg.codes:
-      raise ValueError(f"{self.name}: code = {self.code!r} is not a code of the configuration (codes: {', '.join(cfg.codes)})")
+    # the codes it runs (code = [several]: a run of each, its value {code}, unless in one run; variants and job
+    # script per code), the variants of each, and where each is built of the targets
+    codes = d.get("code")
+    self.codes = list(dict.fromkeys(codes)) if isinstance(codes, list) else [codes]
+    for c in self.codes or [None]:
+      if c not in cfg.codes:
+        raise ValueError(f"{self.name}: code = {c!r} is not a code of the configuration (codes: {', '.join(cfg.codes)})")
+    self.code, self.multi, self.view_code, self.base = self.codes[0], len(self.codes) > 1, None, None
     variants = d.get("variant", "default")
-    self.variants = variants if isinstance(variants, list) else [variants]
-    for v in self.variants:
-      if v not in cfg.variants(self.code):
-        raise ValueError(f"{self.name}: {self.code} has no variant {v!r} (variants: {', '.join(cfg.variants(self.code))})")
+    if isinstance(variants, dict):
+      bad = sorted(set(variants) - set(self.codes))
+      if bad:
+        raise ValueError(f"{self.name}: variant: {', '.join(bad)} is not a code of the study ({', '.join(self.codes)})")
+      vo = {c: variants.get(c, "default") for c in self.codes}
+    else:
+      vo = {self.code: variants, **{c: "default" for c in self.codes[1:]}}
+    self.variants_of = {c: list(dict.fromkeys(v)) if isinstance(v, list) else [v] for c, v in vo.items()}
     targets = d.get("targets")
     if not isinstance(targets, list) or not targets or not all(isinstance(t, str) for t in targets):
       raise ValueError(f"{self.name}: choose where it runs (targets: machines, or MACHINE%ENV)")
-    self.targets = {}  # variant -> [targets]
-    for v in self.variants:
-      built = cfg.machines_of(self.code, v)
-      ts = []
-      for t in targets:
-        if t in cfg.targets:
-          if t not in built:
-            raise ValueError(f"{self.name}: {self.code}:{v} is not built on {t}")
-          ts.append(t)
-        elif t in cfg.machines:
-          ts += [x for x in built if cfg.targets[x]["_machine"] == t]
-        else:
-          raise ValueError(f"{self.name}: no machine {t!r} (nor environment of one: MACHINE%ENV)")
-      if not ts:
-        raise ValueError(f"{self.name}: {self.code}:{v} is built on none of {', '.join(targets)}")
-      self.targets[v] = list(dict.fromkeys(ts))
-    self.on = check_on(d.get("on", {}), [t for ts in self.targets.values() for t in ts], cfg, self.name)
+    self.targets_of = {}  # code -> variant -> [targets]
+    for c in self.codes:
+      self.targets_of[c] = {}
+      for v in self.variants_of[c]:
+        if v not in cfg.variants(c):
+          raise ValueError(f"{self.name}: {c} has no variant {v!r} (variants: {', '.join(cfg.variants(c))})")
+        built = cfg.machines_of(c, v)
+        ts = []
+        for t in targets:
+          if t in cfg.targets:
+            if t not in built:
+              raise ValueError(f"{self.name}: {c}:{v} is not built on {t}")
+            ts.append(t)
+          elif t in cfg.machines:
+            ts += [x for x in built if cfg.targets[x]["_machine"] == t]
+          else:
+            raise ValueError(f"{self.name}: no machine {t!r} (nor environment of one: MACHINE%ENV)")
+        if not ts:
+          raise ValueError(f"{self.name}: {c}:{v} is built on none of {', '.join(targets)}")
+        self.targets_of[c][v] = list(dict.fromkeys(ts))
+    self.variants, self.targets = self.variants_of[self.code], self.targets_of[self.code]  # variant -> [targets]
+    self.on = check_on(d.get("on", {}), list(dict.fromkeys(t for c in self.codes for ts in self.targets_of[c].values() for t in ts)), cfg, self.name)
     bt = d.get("build_target", [])  # (only these targets of the code are built: its build_target command)
     bt = re.split(r"[,\s]+", bt) if isinstance(bt, str) else bt
     if not isinstance(bt, list) or not all(isinstance(x, str) for x in bt):
@@ -529,19 +543,28 @@ class Study:
     self.computed = computed_order(d.get("computed", {}), set(self.axes) | set(self.zip) | (
       {sc["over"], f"{sc['over']}_grid", "size", "local_size"} if sc else set()), self.name)
     # the job script: written by the page (a file of the study), or made of what was there before it
-    if d.get("script"):
+    def read_script(rel, who=""):
       try:
-        self.script_text = (self.dir / str(d["script"])).read_text()
-        self.read.append(self.dir / str(d["script"]))
+        text = (self.dir / str(rel)).read_text()
       except OSError as e:
-        raise ValueError(f"{self.name}: the job script: {e}") from None
-    elif d.get("command"):
-      self.script_text = legacy_script(d)
+        raise ValueError(f"{self.name}: the job script{who}: {e}") from None
+      if self.dir / str(rel) not in self.read:
+        self.read.append(self.dir / str(rel))
+      return text
+    sc = d.get("script")
+    if isinstance(sc, dict):  # (a job script per code: { kronos = "job.kronos.sbatch", … })
+      bad, missing = sorted(set(sc) - set(self.codes)), [c for c in self.codes if c not in sc]
+      if bad or missing:
+        raise ValueError(f"{self.name}: script = {{ CODE = \"file\" }} of each code: " + (f"{', '.join(bad)} is not a code of the study" if bad else f"no job script of {', '.join(missing)}"))
+      self.scripts = {c: read_script(sc[c], f" of {c}") for c in self.codes}
     else:
-      self.script_text = ""
-    lines = self.script_text.splitlines()
-    if script_header_end(lines) >= len(lines):
-      raise ValueError(f"{self.name}: the job script runs nothing (e.g. {{launcher}} {{prefix}}/bin/program)")
+      text = read_script(sc) if sc else legacy_script(d) if d.get("command") else ""
+      self.scripts = {c: text for c in self.codes}
+    self.script_text = self.scripts[self.code]
+    for c, text in self.scripts.items():
+      lines = text.splitlines()
+      if script_header_end(lines) >= len(lines):
+        raise ValueError(f"{self.name}: the job script{f' of {c}' if self.multi else ''} runs nothing (e.g. {{launcher}} {{prefix}}/bin/program)")
     for k in ("resources", "run", "inputs", "command"):
       if k in d and d.get("script"):
         raise ValueError(f"{self.name}: {k} and a job script: the job script has it")
@@ -550,22 +573,25 @@ class Study:
     self.files = []
     rows = [{"name": k, "source": v} for k, v in d.get("inputs", {}).items()] + list(d.get("files", []))
     for f in rows:
-      if not isinstance(f, dict) or not f.get("name") or not f.get("source") or set(f) - {"name", "source", "fill"}:
+      if not isinstance(f, dict) or not f.get("name") or not f.get("source") or set(f) - {"name", "source", "fill", "code"}:
         raise ValueError(f"{self.name}: [[files]] name, source (a file of the study) and fill (true: the placeholders)")
       n = str(f["name"])
       if n.startswith(("/", "~")) or ".." in Path(n).parts:
         raise ValueError(f"{self.name}: file {n!r}: a name in the run's directory (e.g. input.txt)")
       if n in RESERVED_FILES:
         raise ValueError(f"{self.name}: file {n}: shipyard writes that one ({', '.join(sorted(RESERVED_FILES))})")
-      if n in [x["name"] for x in self.files]:
+      fc = self.code_key(f, f"file {n}")
+      if any(x["name"] == n and (fc is None or x.get("code") in (None, fc)) for x in self.files):
         raise ValueError(f"{self.name}: file {n} twice")
-      self.files.append({"name": n, "source": str(f["source"]), "fill": f.get("fill", True) is not False})
+      self.files.append({"name": n, "source": str(f["source"]), "fill": f.get("fill", True) is not False} | ({"code": fc} if fc else {}))
     self.uses = self.check_uses(d.get("use", []))
     self.patches = self.check_patches(d.get("patch", []))
     for u in self.uses:
       for x in u.get("patches", []):
         if x not in [p["file"] for p in self.patches]:
           raise ValueError(f"{self.name}: {u['value']} used as patch: no patch of {x} ({', '.join(p['file'] for p in self.patches) or 'none yet'}: tab Patch)")
+        if not any(p["file"] == x and p.get("code") == u.get("code") for p in self.patches):
+          raise ValueError(f"{self.name}: {u['value']} used as patch of {x}: that patch is of another code")
     self.profile = self.check_profile(d.get("profile"))
     for pat in (self.profile or {}).get("collect", []):
       if pat not in self.collect:
@@ -573,6 +599,10 @@ class Study:
     self.outputs = check_outputs(d.get("output", []), self.name)
     self.output_paths = {o["name"]: o["path"] for o in self.outputs}
     self.extract = check_extract(d.get("extract", []), self.name)
+    for e in self.extract:  # (code: taken from that code's runs only; a name taken of each code is one column)
+      e_code = self.code_key(e, e["name"])
+      if any(x is not e and x["name"] == e["name"] and (e_code is None or x.get("code") in (None, e_code)) for x in self.extract[:self.extract.index(e)]):
+        raise ValueError(f"{self.name}: {e['name']}: a column twice (values taken{' of ' + e_code if e_code else ''})")
     files = list(STD_FILES) + [o["name"] for o in self.outputs]
     keep = d.get("keep", files)  # (the files also in the results folder; default: all)
     if not isinstance(keep, list) or any(not isinstance(k, str) or k not in files for k in keep):
@@ -591,7 +621,7 @@ class Study:
         raise ValueError(f"{self.name}: {k} = [the runs, as MACHINE/POINT/rN; only: patterns too]")
     if self.combine and self.combine not in COMBINE:
       raise ValueError(f"{self.name}: combine = {', '.join(COMBINE)} (the repeats of a point: results/summary.csv)")
-    taken = [e["name"] for e in self.extract] + [x["name"] for x in self.derive_cols]
+    taken = list(dict.fromkeys(e["name"] for e in self.extract)) + [x["name"] for x in self.derive_cols]
     twice = sorted({n for n in taken if taken.count(n) > 1} | (set(taken) & set(self.keep)))
     if twice:
       raise ValueError(f"{self.name}: {', '.join(twice)}: a column twice (values taken, derived columns, files kept)")
@@ -613,17 +643,66 @@ class Study:
       if glob_pat not in ALWAYS_COLLECT + self.collect:
         self.collect.append(glob_pat)
     self.hooks = self.load_hooks(d.get("hooks"))
-    self.check_one_run(d.get("one_run", []))
-    self.script_problem = env_problem(self.script_text) or self.one_run_problem()  # (its runs are not submitted while there is one)
     self.recipes = {}  # (the recipes of the instances worked out: runs.py keeps them)
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: runs.py looks)
+    self.views = {}
+    self.check_one_run(d.get("one_run", []))
+    for c in self.codes[1:]:  # (each code's job script: checked as the first's)
+      self.view(c).check_one_run(d.get("one_run", []))
+    self.script_problems = {c: env_problem(self.view(c).script_text) or self.view(c).one_run_problem() for c in self.codes}
+    self.script_problem = next((f"{c}: {x}" if self.multi else x for c, x in self.script_problems.items() if x), None)  # (its runs are not submitted while there is one)
+    self.views = {}  # (made again with these)
+
+  def code_key(self, d: dict, what: str) -> str | None:
+    """code = the code a [[use]], [[patch]], file or value taken is of (a study of several codes); None: of all."""
+    c = d.get("code")
+    if c in (None, ""):
+      return None
+    if c not in self.codes:
+      raise ValueError(f"{self.name}: {what}: code = {c!r} is not a code of the study ({', '.join(self.codes)})")
+    return str(c)
+
+  def view(self, code: str | None) -> Study:
+    """The study as one of its codes sees it (a study of several codes): its variants, targets, job script, and the
+    uses, patches, files and values taken of it (or of all). The study itself: of one code, or code None."""
+    if not self.multi or code is None or code == self.view_code:
+      return self
+    base = self.base or self
+    if code not in base.codes:
+      raise ValueError(f"{base.name}: {code} is not a code of the study ({', '.join(base.codes)})")
+    if code not in base.views:
+      v = copy.copy(base)
+      mine = lambda xs: [x for x in xs if x.get("code") in (None, code)]  # noqa: E731
+      v.base, v.code, v.view_code, v.variants, v.targets = base, code, code, base.variants_of[code], base.targets_of[code]
+      v.script_text = base.scripts[code]
+      v.uses, v.patches, v.extract, v.files = mine(base.uses), mine(base.patches), mine(base.extract), mine(base.files)
+      v.script_problem = getattr(base, "script_problems", {}).get(code)
+      base.views[code] = v
+    return base.views[code]
+
+  def lead_values(self) -> dict:
+    """The code and variant as values of the points (code: of several codes; variant: of several variants):
+    {code: [codes]} and {variant: [variants]} (the pairs: lead_pairs)."""
+    out = {}
+    if self.multi:
+      out["code"] = list(self.codes)
+    if any(len(vs) > 1 for vs in self.variants_of.values()):
+      out["variant"] = list(dict.fromkeys(v for c in self.codes for v in self.variants_of[c]))
+    return out
+
+  def lead_pairs(self) -> list[dict]:
+    """[{code?, variant?}]: each code with each of its variants, as values of the points."""
+    lead = self.lead_values()
+    return [{k: x for k, x in (("code", c), ("variant", v)) if k in lead} for c in self.codes for v in self.variants_of[c]] or [{}]
 
   def as_trial(self, repeats=None, warmup=None) -> Study:
     """The study's trial runs (Try): the same study, its runs under key NAME#trial, in trial/runs (copied back) and
     <root>/studies/NAME/trial/runs on the machines, its results in trial/results; with the repeats and warm-up
     asked for at the last Try (default: one, none)."""
+    if self.base:  # (a code's view: of the trial study)
+      return self.base.as_trial(repeats, warmup).view(self.view_code)
     t = copy.copy(self)
-    t.key, t.trial, t.remote = self.name + TRIAL, True, "trial/"
+    t.key, t.trial, t.remote, t.views = self.name + TRIAL, True, "trial/", {}
     t.runs_dir, t.results_dir = self.dir / "trial" / "runs", self.dir / "trial" / "results"
     t.results = t.results_dir / "results.csv"
     t.repeats, t.warmup = max(1, int(repeats or 1)), max(0, int(warmup or 0))
@@ -632,10 +711,11 @@ class Study:
     return t
 
   def value_names(self) -> list[str]:
-    """Every value a point has by name: the scaling's (with what it works out) and the study's own."""
+    """Every value a point has by name: the code and variant (of several), the scaling's (with what it works out)
+    and the study's own."""
     sc = self.scaling
     lead = [sc["over"], f"{sc['over']}_grid", "size", "local_size"] if sc else []
-    return lead + list(self.axes) + list(self.zip)
+    return list(self.lead_values()) + lead + list(self.axes) + list(self.zip)
 
   def check_uses(self, rows) -> list[dict]:
     """[[use]]: how values get into the runs. Each: value (its name), as (flag, file, env: at run time; cmake, make,
@@ -668,6 +748,13 @@ class Study:
           raise ValueError(f"{where}: the script (written here, or file = its path in the code's repository)")
         text = "{}" if kind == "script" else USE_DEFAULT_TEXT[kind].replace("{name}", n)
       item = {"value": n, "as": kind, "text": text}
+      uc = self.code_key(u, f"{', '.join(vals)} used as {kind}")
+      if uc:
+        item["code"] = uc
+      elif self.multi and kind in COMPILE_USES:
+        raise ValueError(f"{where}: code = the code it is compiled into (the study has several: {', '.join(self.codes)})")
+      if n in ("code", "variant") and kind in COMPILE_USES:
+        raise ValueError(f"{where}: the {n} is what is built, not a value compiled in")
       if kind == "patch":  # (the files of the study's patches it is filled into: checked with the patches)
         ps = u.get("patches")
         if not isinstance(ps, list) or not ps or not all(isinstance(x, str) and x.strip() for x in ps):
@@ -700,11 +787,12 @@ class Study:
       if len(vals) > 1:
         item["values"] = vals
       out.append(item)
-    if sum(u["as"] == "branch" for u in out) > 1:
-      raise ValueError(f"{self.name}: only one value can be the code's branch (a build is of one commit)")
-    if any(u["as"] == "flag" for u in out) and "{args}" not in self.script_text:
-      raise ValueError(f"{self.name}: values are used as flags, but the job script has no {{args}} (where they go: "
-                       f"e.g. {{launcher}} {{prefix}}/bin/program {{args}})")
+    for c in self.codes:
+      if sum(u["as"] == "branch" and u.get("code") in (None, c) for u in out) > 1:
+        raise ValueError(f"{self.name}: only one value can be {c}'s branch (a build is of one commit)")
+      if any(u["as"] == "flag" and u.get("code") in (None, c) for u in out) and "{args}" not in self.scripts[c]:
+        raise ValueError(f"{self.name}: values are used as flags, but the job script{' of ' + c if self.multi else ''} has no "
+                         f"{{args}} (where they go: e.g. {{launcher}} {{prefix}}/bin/program {{args}})")
     return out
 
   def check_profile(self, d) -> dict | None:
@@ -726,7 +814,7 @@ class Study:
     collect = d.get("collect", [])
     if not isinstance(collect, list) or not all(isinstance(x, str) for x in collect):
       raise ValueError(f"{self.name}: profile: collect = [patterns of its reports]")
-    if "{profile}" not in self.script_text:
+    if any("{profile}" not in x for x in self.scripts.values()):
       raise ValueError(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
                        f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)")
     return {"tool": tool, "options": options, "setup": as_lines(d.get("setup")), "runs": runs,
@@ -750,17 +838,20 @@ class Study:
       raise ValueError(f"{self.name}: [[patch]] tables (file, diff)")
     out = []
     for x in rows:
-      if not isinstance(x, dict) or set(x) - {"file", "diff"} or not x.get("file") or not x.get("diff"):
+      if not isinstance(x, dict) or set(x) - {"file", "diff", "code"} or not x.get("file") or not x.get("diff"):
         raise ValueError(f"{self.name}: [[patch]] file (in the source) and diff (its git diff: a file of the study)")
       f = source_path(x["file"], f"{self.name}: patch")
-      if f in [p["file"] for p in out]:
+      pc = self.code_key(x, f"patch of {f}")
+      if self.multi and not pc:
+        raise ValueError(f"{self.name}: patch of {f}: code = the code it patches (the study has several: {', '.join(self.codes)})")
+      if any(p["file"] == f and p.get("code") == pc for p in out):
         raise ValueError(f"{self.name}: patch of {f} twice")
       try:
         text = (self.dir / x["diff"]).read_text()
         self.read.append(self.dir / x["diff"])
       except OSError as e:
         raise ValueError(f"{self.name}: patch of {f}: {x['diff']}: {e.strerror}") from None
-      out.append({"file": f, "diff": text if text.endswith("\n") else text + "\n", "path": str(x["diff"])})
+      out.append({"file": f, "diff": text if text.endswith("\n") else text + "\n", "path": str(x["diff"])} | ({"code": pc} if pc else {}))
     return out
 
   def recipe(self, p: dict) -> tuple[str | None, list]:
@@ -861,7 +952,7 @@ class Study:
       elif sc and n in (sc["over"], f"{sc['over']}_grid", "size", "local_size"):
         raise ValueError(f"{self.name}: one_run: {n} is the scaling's: it decides the job's size, never in one run")
       elif n in ("code", "variant"):
-        raise ValueError(f"{self.name}: one_run: {n}: not yet (a value of What varies)")
+        raise ValueError(f"{self.name}: one_run: {n}: not yet (several builds in one run)")
       else:
         raise ValueError(f"{self.name}: one_run: {n!r} is not a value of the study ({', '.join(list(self.axes) + list(self.zip)) or 'none yet'})")
       if dim not in dims:
@@ -952,7 +1043,7 @@ class Study:
     return {sc["over"]: sc["counts"], ("size" if sc["kind"] == "strong" else "local_size"): sc["size"]}
 
   def axis_names(self) -> list[str]:
-    return list(self.lead_axes()) + list(self.axes) + list(self.zip)
+    return list(self.lead_values()) + list(self.lead_axes()) + list(self.axes) + list(self.zip)
 
   def points(self) -> tuple[list[dict], list[str]]:
     """([{"values", "key", "slug", "problem"}], problems): the scaling's counts and sizes, times the product of
@@ -962,9 +1053,9 @@ class Study:
     groups = [[dict(zip(g, row)) for row in zip(*g.values())] for g in self.zip_groups.values() if g]
     rows = [{k: v for part in parts for k, v in part.items()} for parts in itertools.product(*groups)]  # (each group's rows, crossed)
     out, problems = [], []
-    for combo in itertools.product(*lead.values(), *self.axes.values()):
+    for cv, combo in itertools.product(self.lead_pairs(), itertools.product(*lead.values(), *self.axes.values())):
       for row in rows:
-        axes = dict(zip(names, combo)) | row
+        axes = cv | dict(zip(names, combo)) | row
         p, problem = dict(axes), None
         try:
           self.derive(p)
@@ -2038,6 +2129,8 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
   out, problems = {}, []
   outputs = getattr(study, "output_paths", {})
   for e in study.extract:
+    if e.get("code") and values.get("code", e["code"]) != e["code"]:  # (of another code's runs)
+      continue
     f = e.get("file") or "stdout"
     pat, how = file_pattern(outputs.get(f, f), values), e.get("how", "regex")
     found_files = run_files(run_dir, pat)
@@ -2296,11 +2389,19 @@ def study_to_form(data: dict, d: Path) -> dict:
       return (d / rel).read_text()
     except OSError:
       return ""
+  codes = [str(c) for c in data["code"]] if isinstance(data.get("code"), list) else [str(data.get("code", ""))]
   variants = data.get("variant", "default")
+  vo = {c: variants.get(c, "default") for c in codes} if isinstance(variants, dict) else {codes[0]: variants}
+  variants_of = {c: [str(x) for x in v] if isinstance(v, list) else [str(v)] for c, v in vo.items()}
+  for c in codes:
+    variants_of.setdefault(c, ["default"])
+  sd = data.get("script")
+  scripts = {c: read(sd[c]) if sd.get(c) else "" for c in codes} if isinstance(sd, dict) else None
+  of = lambda x: {"code": str(x["code"])} if x.get("code") else {}  # noqa: E731  (a row of one code: a study of several)
   sc = data.get("scaling") or {}
   files = [{"name": k, "source": v, "text": read(v), "fill": True} for k, v in data.get("inputs", {}).items()]
   files += [{"name": f.get("name", ""), "source": f.get("source", ""), "text": read(f.get("source", "")),
-             "fill": f.get("fill", True) is not False} for f in data.get("files", [])]
+             "fill": f.get("fill", True) is not False, **of(f)} for f in data.get("files", [])]
   outputs = [{"name": str(o.get("name") or o.get("path", "")), "path": str(o.get("path", "")), "about": str(o.get("about", ""))}
              for o in data.get("output", [])]
   known = set(STD_FILES) | {o["name"] for o in outputs}
@@ -2322,8 +2423,8 @@ def study_to_form(data: dict, d: Path) -> dict:
   by_path = {o["path"]: o["name"] for o in outputs}
   out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731
   return {
-    "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")).strip(), "code": data.get("code", ""),
-    "variants": variants if isinstance(variants, list) else [variants], "targets": list(data.get("targets", [])),
+    "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")).strip(), "code": codes[0],
+    "codes": codes, "variants_of": variants_of, "variants": variants_of[codes[0]], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
     "shared": {"scope": str((data.get("shared") or {}).get("scope", "point")), "per_build": (data.get("shared") or {}).get("per_build", True) is not False},
@@ -2345,7 +2446,8 @@ def study_to_form(data: dict, d: Path) -> dict:
                 "about": str(data.get("about", {}).get(k, "")), "one_run": bool(set(vs) & set(data.get("one_run") or []))}
                for g, vs in zip_groups(data.get("zip", {})).items() for k, v in vs.items()],
     "computed": [{"name": str(k), "expr": str(v), "about": str(data.get("about", {}).get(k, ""))} for k, v in (data.get("computed") or {}).items()],
-    "script": read(data["script"]) if data.get("script") else legacy_script(data) if data.get("command") else "",
+    "script": scripts[codes[0]] if scripts else read(sd) if sd else legacy_script(data) if data.get("command") else "",
+    **({"scripts": scripts} if scripts else {}),
     "files": files,
     "profile": {"tool": (data.get("profile") or {}).get("tool", ""), "options": str((data.get("profile") or {}).get("options", "")),
                 "setup": "\n".join(as_lines((data.get("profile") or {}).get("setup"))), "runs": (data.get("profile") or {}).get("runs", "first")},
@@ -2354,17 +2456,17 @@ def study_to_form(data: dict, d: Path) -> dict:
               "as": u.get("as", "flag"), "text": str(u.get("text", "")),
               "file": str(u.get("file", "")), "lang": u.get("lang", "python" if str(u.get("file", "")).endswith(".py") else "shell"),
               "src": "repo" if u.get("as") == "script" and u.get("file") else "here",
-              "patches": [str(x) for x in u.get("patches") or []]} for u in data.get("use", [])],
+              "patches": [str(x) for x in u.get("patches") or []], **of(u)} for u in data.get("use", [])],
     "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "files": str(e.get("files", "all")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
-                 "unit": str(e.get("unit", ""))}
+                 "unit": str(e.get("unit", "")), **of(e)}
                 for e in data.get("extract", []) if e.get("how") != "file"],
     "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", ""))} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
     "plots": [dict(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
     "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],
-    "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else ""} for x in data.get("patch", [])],
+    "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else "", **of(x)} for x in data.get("patch", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
   }
 
@@ -2424,10 +2526,12 @@ def extract_from_form(rows: list) -> list[dict]:
       item["unit"] = t("unit", e)
     if what == "regex" and t("group", e):
       item["group"] = int(t("group", e)) if t("group", e).isdigit() else t("group", e)
+    if t("code", e):
+      item["code"] = t("code", e)
     ex.append(item)
-  names = [x["name"] for x in ex]
-  if len(set(names)) < len(names):
-    raise ValueError(f"two values taken are called {next(n for n in names if names.count(n) > 1)}: each needs its own name (its column)")
+  for k, x in enumerate(ex):  # (the same name of each code: one column)
+    if any(y["name"] == x["name"] and (not x.get("code") or y.get("code") in (None, x["code"])) for y in ex[:k]):
+      raise ValueError(f"two values taken are called {x['name']}: each needs its own name (its column)")
   return ex
 
 
@@ -2443,9 +2547,17 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     data["title"] = t("title")
   if t("description"):
     data["description"] = t("description")
-  data["code"] = t("code")
-  vs = [v for v in f.get("variants") or [] if v] or ["default"]
-  if vs != ["default"]:
+  codes = list(dict.fromkeys(str(c).strip() for c in f.get("codes") or [] if str(c).strip())) or [t("code")]
+  multi = len(codes) > 1
+  data["code"] = codes if multi else codes[0]
+  vo = f.get("variants_of") if isinstance(f.get("variants_of"), dict) else {}
+  vs_of = {c: [v for v in (vo.get(c) if c in vo else f.get("variants") if c == codes[0] else None) or [] if v] or ["default"] for c in codes}
+  if multi:  # (a code's variants: { CODE = "variant" | [variants] }, the default ones left out)
+    vd = {c: vs[0] if len(vs) == 1 else vs for c, vs in vs_of.items() if vs != ["default"]}
+    if vd:
+      data["variant"] = vd
+  elif vs_of[codes[0]] != ["default"]:
+    vs = vs_of[codes[0]]
     data["variant"] = vs[0] if len(vs) == 1 else vs
   data["targets"] = [x for x in f.get("targets") or [] if x]
   if t("commit") and t("commit") != "pin":
@@ -2491,11 +2603,22 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   if on:
     data["on"] = on
   files = {}
-  script = str(f.get("script") or "").replace("\r\n", "\n")
-  if not script.strip():
-    raise ValueError("the job script: what each run runs (e.g. {launcher} {prefix}/bin/program)")
-  data["script"] = old.get("script") or SCRIPT_FILE
-  files[data["script"]] = script if script.endswith("\n") else script + "\n"
+  scripts = f.get("scripts") if multi and isinstance(f.get("scripts"), dict) else None
+  if scripts:  # (a job script per code: job.CODE.sbatch)
+    old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
+    data["script"] = {}
+    for c in codes:
+      text = str(scripts.get(c) or "").replace("\r\n", "\n")
+      if not text.strip():
+        raise ValueError(f"the job script of {c}: what each of its runs runs (e.g. {{launcher}} {{prefix}}/bin/program)")
+      data["script"][c] = old_sc.get(c) or f"job.{c}.sbatch"
+      files[data["script"][c]] = text if text.endswith("\n") else text + "\n"
+  else:
+    script = str(f.get("script") or "").replace("\r\n", "\n")
+    if not script.strip():
+      raise ValueError("the job script: what each run runs (e.g. {launcher} {prefix}/bin/program)")
+    data["script"] = old.get("script") if isinstance(old.get("script"), str) and old.get("script") else SCRIPT_FILE
+    files[data["script"]] = script if script.endswith("\n") else script + "\n"
   outputs = outputs_from_form(f.get("outputs") or [])
   if outputs:
     data["output"] = outputs
@@ -2592,12 +2715,14 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
       continue
     if n.startswith(("/", "~")) or ".." in Path(n).parts:
       raise ValueError(f"file {n!r}: a name in the run's directory (e.g. input.txt)")
-    if n in [r["name"] for r in rows]:
+    if any(r["name"] == n and r.get("code") in (None, t("code", row) or None) for r in rows):
       raise ValueError(f"file {n} twice")
     src = t("source", row) or old_src.get(n) or f"files/{n}"
     if src in files:
-      src = f"files/{n}"
+      src = f"files/{t('code', row)}/{n}" if t("code", row) else f"files/{n}"
     item = {"name": n, "source": src}
+    if t("code", row):
+      item["code"] = t("code", row)
     if row.get("fill") is False:
       item["fill"] = False
     rows.append(item)
@@ -2621,7 +2746,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
       if t("text", u):
         raise ValueError("a use without the value it uses")
       continue
-    item = {"value": t("value", u), "as": t("as", u) or "flag"}
+    item = {"value": t("value", u), "as": t("as", u) or "flag"} | ({"code": t("code", u)} if t("code", u) else {})
     several = [str(x).strip() for x in (u.get("values") or []) if str(x).strip()]
     if item["as"] == "script" and len(set(several)) > 1:  # (a script that sets several values)
       item["value"] = list(dict.fromkeys(several))
@@ -2676,10 +2801,12 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if not isinstance(x, dict) or not str(x.get("diff") or "").strip():
       continue
     src = source_path(x.get("file"), "patch")
-    if src in [p["file"] for p in patches]:
+    pc = str(x.get("code") or "").strip()
+    if any(p["file"] == src and p.get("code", "") == pc for p in patches):
       raise ValueError(f"patch: {src} twice")
-    patches.append({"file": src, "diff": patch_file(src)})
-    files[patch_file(src)] = str(x["diff"]) if str(x["diff"]).endswith("\n") else str(x["diff"]) + "\n"
+    pf = patch_file(src, pc)
+    patches.append({"file": src, "diff": pf} | ({"code": pc} if pc else {}))
+    files[pf] = str(x["diff"]) if str(x["diff"]).endswith("\n") else str(x["diff"]) + "\n"
   if patches:
     data["patch"] = patches
   if str(f.get("hooks") or "").strip():
@@ -2732,16 +2859,17 @@ def fill_patch(diff: str, values: dict, where: str) -> tuple[str, dict]:
   return "\n".join(out), used
 
 
-def patch_file(path: str) -> str:
-  """Where the study keeps its patch of a file of the source."""
-  return f"patches/{path}.diff"
+def patch_file(path: str, code: str = "") -> str:
+  """Where the study keeps its patch of a file of the source (of a code: a study of several)."""
+  return f"patches/{code + '/' if code else ''}{path}.diff"
 
 
 def study_sources(data: dict) -> set[str]:
   """The files of a study's directory that its study.toml names (job script, files, hooks, patches)."""
   out = set(data.get("inputs", {}).values()) | {x.get("source") for x in data.get("files", []) if x.get("source")}
   out |= {x.get("diff") for x in data.get("patch", []) if x.get("diff")}
-  return out | {data[k] for k in ("script", "hooks") if data.get(k)}
+  sc = data.get("script")
+  return out | {data[k] for k in ("hooks",) if data.get(k)} | (set(sc.values()) if isinstance(sc, dict) else {sc} if sc else set())
 
 
 def study_toml(data: dict) -> str:

@@ -3860,7 +3860,7 @@ let runShown = null, runNew = false, runMeta = {locations: [], codes: {}, machin
 let runForm = null, runFormFor, runFormInfo = {}, runFormDirty = false, runFormErr = null, runLoc = '';  // (the study's form)
 const runPoints = new Set();  // (the points the actions are limited to; none: all)
 const runBuildSel = new Set();  // (the builds Build is limited to, ticked in the tab Builds: target and instance; none: what the runs need)
-const bselKey = b => b.target + ' ' + b.variant;  // (not \0: an attribute cannot hold it)
+const bselKey = b => (b.code || '') + ' ' + b.target + ' ' + b.variant;  // (not \0: an attribute cannot hold it)
 const needsBuild = b => !['up to date', 'running', 'starting', 'queued', 'error'].includes(b.state);
 let runOn = '';  // (the target the actions are limited to, e.g. a machine added later; '': all)
 // Trials (trial runs: Try) or the real runs: what the study's tabs show and act on, per study (as chosen last; not
@@ -4069,7 +4069,7 @@ async function loadRunLog() {
 function renderRun() { renderRunList(); renderRunInnerKeep(); }
 function renderRunList() {
   $('#run-list').innerHTML = `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
-    <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc(st.code)} · ${esc(st.targets.join(', '))}`}</span>
+    <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc((st.codes || [st.code]).join(', '))} · ${esc(st.targets.join(', '))}`}</span>
     ${st.counts && Object.keys(st.counts).length ? `<span class="meta">${Object.entries(st.counts).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}
     ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')
     || '<p class="meta" style="padding:0 8px">No studies yet: <b>+ New</b>.</p>'}`;
@@ -4100,13 +4100,13 @@ function renderRunInner(v) {
   const nNew = d.runs.filter(r => !r.run && !r.problem && runIn(r)).length;
   const nFailed = d.runs.filter(r => r.run && RUN_FAILED.includes(r.run.state) && runIn(r)).length;
   const nDone = d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r)).length;
-  const needed = new Set(d.runs.filter(r => r.instance && !r.problem && runIn(r)).map(r => r.target + '\u0000' + r.instance));
+  const needed = new Set(d.runs.filter(r => r.instance && !r.problem && runIn(r)).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
   for (const k of [...runBuildSel]) if (!d.builds.some(b => bselKey(b) === k)) runBuildSel.delete(k);  // (no longer the study's)
   const chosenB = d.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b));
   const toBuild = (chosenB.length ? chosenB : d.builds.filter(b => needed.has(buildKey(b)))).filter(needsBuild).length;
   const building = d.builds.filter(b => (b.active || []).length).length;
   const btn = (act, label, title, dis, primary) => `<button data-run="${act}" class="${primary ? 'primary' : ''}${runBusy.has(act) ? ' busy' : ''}" ${dis || runBusy.has(act) ? 'disabled' : ''} title="${esc(title)}">${label}</button>`;
-  const pins = Object.entries(d.pins).map(([k, p]) => `${esc(d.code)}:${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on Build or Run)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ');
+  const pins = Object.entries(d.pins).map(([k, p]) => `${(d.codes || []).length > 1 ? '' : esc(d.code) + ':'}${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on Build or Run)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ');
   let body = '';
   if (runTab === 'runs') body = runsTable(d);
   else if (runTab === 'builds') body = `<table class="runs"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(b => bOn(b) && needsBuild(b)).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(b => bOn(b) && needsBuild(b)).length)}</th><th>${onFilter(d.builds, 'builds')}</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.filter(bOn).map(b => {
@@ -4134,7 +4134,7 @@ function renderRunInner(v) {
         ${trial ? btn('deltrials', 'Delete trial data…', 'Delete the trial runs, their files copied back, their results and their directories on the machines (asks first, with what goes)', !d.trial_runs) : ''}
         ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
     ${d.description ? `<div class="sdesc">${mdBlock(d.description)}</div>` : ''}
-    <div class="meta">${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))} · ${trial ? `${d.runs.length} trial run${d.runs.length !== 1 ? 's' : ''} (the last Try: ${d.trial_repeats} repeat${d.trial_repeats > 1 ? 's' : ''}${d.trial_warmup ? `, ${d.trial_warmup} warm-up` : ''})` : `${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}`}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
+    <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.join(', '))} (a run of each) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].join(', '))}` : `${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))}`} · ${trial ? `${d.runs.length} trial run${d.runs.length !== 1 ? 's' : ''} (the last Try: ${d.trial_repeats} repeat${d.trial_repeats > 1 ? 's' : ''}${d.trial_warmup ? `, ${d.trial_warmup} warm-up` : ''})` : `${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}`}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
     <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(esc).join('\n')}</div>` : ''}
@@ -6483,7 +6483,7 @@ function buildInfo(b) {
 // the builds the form's runs need (tab Build): their state, Build (all, or one), a log each
 const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && USE_KIND[u.as][1] === 'build')
   ? 'one per combination of the values used at compile time (and per commit, for branches)' : 'no value is used at compile time, so one build per machine';
-const buildKey = b => b.target + '\u0000' + b.variant;
+const buildKey = b => (b.code || '') + '\u0000' + b.target + '\u0000' + b.variant;
 const BUILD_BUSY = ['queued', 'starting', 'running'];
 function buildsHtml() {
   const o = runBuilds.out;
@@ -6501,7 +6501,7 @@ function buildsHtml() {
     const info = buildInfo(b);
     const base = b.base || 'default', href = `#${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
     return `<tr><td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${badge(b.state)} ${info}</td><td class="num">${b.runs}</td>
-      <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
+      <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant, b.code].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
         <a class="small" href="${href}" target="_blank" title="The build view of ${esc(o.code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
   };
   return head + `<table class="runs"><tr><th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
@@ -6967,7 +6967,7 @@ $('#run-view').addEventListener('click', async ev => {
   if (!trial && ['missing', 'failed', 'again'].includes(act)) {  // (the real runs: what goes in, the trials, the shared data)
     const d = runData, want = {missing: x => !x, failed: x => x && RUN_FAILED.includes(x.state), again: x => x && (x.state === 'completed' || RUN_FAILED.includes(x.state))}[act];
     const runs = d.runs.filter(r => runIn(r) && !r.problem && want(r.run));
-    const needed = new Set(runs.filter(r => r.instance).map(r => r.target + '\u0000' + r.instance));
+    const needed = new Set(runs.filter(r => r.instance).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
     if (!(await askStart(d, act, runs, d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length))) return;
   }
   if (act === 'again1' && (!one || !confirm(`${trial ? 'Try' : 'Run'} ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`))) return;
@@ -7020,7 +7020,7 @@ $('#run-view').addEventListener('click', async ev => {
   runBusy.add(act); renderRun();
   try {
     if (act === 'build') {
-      const chosen = runData ? runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant]) : [];
+      const chosen = runData ? runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant, b.code]) : [];
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/build`, chosen.length ? {repin: runRepin, builds: chosen} : {repin: runRepin, points, on});
       toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
       runRepin = false; runTab = 'builds';
