@@ -602,6 +602,13 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
+.srow.ppex { display: flex; flex-direction: column; gap: 8px; }
+.ppline { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.ppline > button { margin-left: auto; align-self: flex-end; }
+.ppf { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+.ppf > .meta { font-size: 12px; }
+.ppf.grow { flex: 1; min-width: 240px; }
+.ppf select { width: auto; min-width: 150px; }
 .srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) 110px auto; gap: 8px; align-items: center; }
 mark.pm { background: color-mix(in srgb, var(--run) 18%, transparent); color: inherit; border-radius: 2px; }
 mark.pm.grp { background: color-mix(in srgb, var(--run) 38%, transparent); }
@@ -4336,17 +4343,22 @@ function postHtml() {
   const exRow = (e, i) => {
     const how = PP_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
     const pick = ppIsPattern(e.file);
-    return `<div class="srow extract" data-pprow="extract" data-files="${esc(e.files ?? 'all')}"><input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">
-      ${codeSelHtml(f, e.code, 'taken from the runs of which code (all: every code\'s); the same name of each code is one column')}
-      <span class="ppfile">${comboHtml('pp-file-' + i, e.file || 'stdout', ppFileOpts, 'stdout, out.json, bench_out/*.csv', false, {attrs: 'data-r="file"', full: true, paths: true, title: "the file of the run it is in: stdout, stderr, an output file, one of the files an output captured, or a path in the run's directory, with wildcards (bench_out/*.csv: which of the files it matches, below) and the run's values ({N}); a file no output captures is copied back too, from the runs after saving"})}${ppFilesPick(e.files, !pick)}</span>
-      <select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>
-      ${how === 'csv' ? comboHtml('pp-col-' + i, detail || '', () => ppColumns(i), PP_HOW[how][1], false, {attrs: 'data-r="detail"', full: true, title: PP_HOW[how][2] + ' (▾: the columns of the file, in the run shown below)', paths: true, none: 'no columns to list: the file is not in the run shown below (or not a CSV); type the column name or number'})
-        : `<input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">`}
-      ${how === 'regex' ? `<select data-r="group" title="which part of the match is the value: one of the pattern's ( ) (the first, if you choose none), or the whole match">${ppGroupOpts(detail, e.group)}</select>` : '<span></span>'}
-      <select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([k, l]) => opt(k, e.type || 'float', l)).join('')}</select>
-      ${comboHtml('pp-unit-' + i, e.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "its unit (e.g. s, GB/s, GFlop/s): shown in the tables and the plots' axis labels (bw [GB/s]); pick one or type any"})}
-      ${matchHtml(e.match, e.nth, 'which one, if it is found several times (lines, rows, files)')}
-      <button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>`;
+    // (on lines of their own, each field with its label: what it is, where it is, how it is read, which one)
+    const fld = (label, html, cls = '') => `<div class="ppf${cls}"><span class="meta">${label}</span>${html}</div>`;
+    return `<div class="srow ppex" data-pprow="extract" data-files="${esc(e.files ?? 'all')}">
+      <div class="ppline">${fld('name', `<input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">`, ' grow')}
+      ${(c => c ? fld('of the code', c) : '')(codeSelHtml(f, e.code, 'taken from the runs of which code (all: every code\'s); the same name of each code is one column'))}
+      ${fld('type', `<select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([k, l]) => opt(k, e.type || 'float', l)).join('')}</select>`)}
+      ${fld('unit', comboHtml('pp-unit-' + i, e.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "its unit (e.g. s, GB/s, GFlop/s): shown in the tables and the plots' axis labels (bw [GB/s]); pick one or type any"}))}
+      <button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>
+      <div class="ppline">${fld('in the file', `<span class="ppfile">${comboHtml('pp-file-' + i, e.file || 'stdout', ppFileOpts, 'stdout, out.json, bench_out/*.csv', false, {attrs: 'data-r="file"', full: true, paths: true, title: "the file of the run it is in: stdout, stderr, an output file, one of the files an output captured, or a path in the run's directory, with wildcards (bench_out/*.csv: which of the files it matches, below) and the run's values ({N}); a file no output captures is copied back too, from the runs after saving"})}${ppFilesPick(e.files, !pick)}</span>`, ' grow')}</div>
+      <div class="ppline">${fld('read as', `<select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>`)}
+      ${fld(how === 'csv' ? 'column' : how === 'json' ? 'key' : 'pattern', how === 'csv' ? comboHtml('pp-col-' + i, detail || '', () => ppColumns(i), PP_HOW[how][1], false, {attrs: 'data-r="detail"', full: true, title: PP_HOW[how][2] + ' (▾: the columns of the file, in the run shown below)', paths: true, none: 'no columns to list: the file is not in the run shown below (or not a CSV); type the column name or number'})
+        : `<input type="text" data-r="detail" value="${esc(detail || '')}" placeholder="${esc(PP_HOW[how][1])}" spellcheck="false" class="mono" title="${esc(PP_HOW[how][2])}">`, ' grow')}
+      ${how === 'regex' ? fld('the value is', `<select data-r="group" title="which part of the match is the value: one of the pattern's ( ) (the first, if you choose none), or the whole match">${ppGroupOpts(detail, e.group)}</select>`) : ''}</div>
+      <div class="ppline">${fld('if found several times', matchHtml(e.match, e.nth, 'which one, if it is found several times (lines, rows, files)'))}</div>
+      </div>`;
+
   };
   const dvRow = (x, i) => `<div class="srow derive" data-pprow="derive"><input type="text" data-r="name" value="${esc(x.name)}" placeholder="gflops" spellcheck="false" class="mono" title="its name: a column of results.csv">
     <span class="meta">=</span><input type="text" data-r="expr" value="${esc(x.expr)}" placeholder="flops / elapsed / 1e9" spellcheck="false" class="mono" title="numbers, names, + - * / // % **, ( ), x[0] and abs, min, max, round, sqrt, log, log2, log10, exp, int, float, len, sum, mean">
@@ -4359,7 +4371,6 @@ function postHtml() {
     <div class="subhead">Runs <span class="help">the finished runs in the results (results.csv, summary.csv): those matching one of these (none: all), each a part of the run's name <code>MACHINE/POINT/rN</code> (e.g. <code>SOLVER=cg</code>) or a pattern of the whole name with <code>*</code> <code>?</code> (e.g. <code>*/N=32_*/r1</code>); and of those the ones ticked in the table below. The others stay in <code>runs/</code>, only not in the results</span></div>
     <div class="row"><input type="text" data-ppsel value="${esc(f.only || '')}" placeholder="all finished runs (e.g. SOLVER=cg  N=32_)" spellcheck="false" class="mono" style="flex:1"></div>
     <div class="subhead">Values from each run's files <span class="help">each a column of results.csv: a text pattern, a CSV column or a JSON key, in stdout, stderr or an output file (Settings → Output)</span><button class="small" data-ppadd="extract">+ Value</button></div>
-    ${(f.extract || []).length ? `<div class="srow extract head meta"><span>name</span><span>in the file</span><span>how</span><span>pattern, column or key</span><span>the value is</span><span>type</span><span>unit</span><span>if several</span><span></span></div>` : ''}
     ${(f.extract || []).map(exRow).join('') || '<p class="meta">None yet: <b>+ Value</b>.</p>'}
     <div class="subhead">Derived columns <span class="help">worked out of a run's values, one after another: the values taken, the run's values (<code>N</code>, <code>nodes</code> …), <code>elapsed_s</code>, <code>node_hours</code>, <code>repeat</code>; e.g. <code>elapsed / N</code>, <code>mean(times)</code> of a value taken with “all”</span><button class="small" data-ppadd="derive">+ Column</button></div>
     ${(f.derive || []).map(dvRow).join('') || '<p class="meta">None.</p>'}
