@@ -7366,9 +7366,9 @@ function targetFilter(attr, counts, cur, label) {
 }
 let runResTarget = '';  // (the results table: the runs of this target only; '' all)
 // the results: the ended runs with their metrics (what the results table holds): completed, and those that did not
-// complete with the values they have (their state beside the repeat)
+// complete with what they have (their state beside the repeat); a value missing: -
 function resultsTable(d) {
-  const all = d.runs.flatMap(pointsOf).filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state) && Object.keys(r.run.metrics || {}).length)), inRes = all.filter(r => r.in !== false && repsOk(r.rep, d.warmup)), out = all.filter(r => r.in === false).length;
+  const all = d.runs.flatMap(pointsOf).filter(r => r.run && RUN_ENDED.includes(r.run.state)), inRes = all.filter(r => r.in !== false && repsOk(r.rep, d.warmup)), out = all.filter(r => r.in === false).length;
   const counts = {};
   for (const r of inRes) counts[r.target] = (counts[r.target] || 0) + 1;
   const on = counts[runResTarget] ? runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
@@ -7379,8 +7379,13 @@ function resultsTable(d) {
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
     ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(d, r.rep)}${r.run.state !== 'completed' ? ' ' + badge(r.run.state) : ''}</td>
-      <td class="num">${fmtSecs(r.run.elapsed)}</td><td class="num">${fmtH(r.run.node_hours)}</td>${metrics.map(m => `<td class="num mono">${esc(r.run.metrics[m] ?? '')}</td>`).join('')}</tr>`).join('')}</table>
+      <td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
+}
+// why a value of a row of the results is missing: its problem (Post-process could not take it), the run's state
+function missingWhy(r, m) {
+  const pr = (r.run.problems || []).find(x => String(x).startsWith(m + ':'));
+  return pr ? String(pr) : r.run.state !== 'completed' ? `no ${m}: the run ${r.run.state}` : `no ${m}`;
 }
 // A run of the plan as the rows of the results: itself, or (values in one run) one per point, with its values and metrics
 const pointsOf = r => r.run && r.run.points ? r.run.points.map(p => ({...r, slug: p.slug, values: {...r.values, ...p.values, ...(p.computed || {})}, in: p.in,
