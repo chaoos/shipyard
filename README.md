@@ -749,7 +749,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   its first value), JSON keys (in stdout, stderr or an output
   file; the last, first, the n-th (from 0: `match = 2`) or all if found several times), derived columns (`gflops = flops / elapsed
   / 1e9`: numbers, the values, `elapsed_s`, `node_hours`, `repeat`, + - * / // % **, `x[0]`, `abs`,
-  `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`), each with an
+  `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`, `prod`; a grid value,
+  `16x16x8`, is its parts: `volume = prod(lattice)`, `lattice[0]`), each with an
   optional unit (`unit = "GB/s"`: in the tables, and in the plots' axis labels, `bw [GB/s]`), and the
   repeats of each point combined (mean with its standard deviation, median, min or max:
   `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs (or pasted output): a run's file

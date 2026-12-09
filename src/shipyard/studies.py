@@ -49,7 +49,7 @@ PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | {"y", "fixed"
 # offsets: {line: pixels}: a line's markers moved sideways by hand (points on top of each other), its values as they are
 DERIVE_FUNCS = {"abs": abs, "min": min, "max": max, "round": round, "sqrt": math.sqrt, "log": math.log, "log2": math.log2,
                 "log10": math.log10, "exp": math.exp, "int": int, "float": float, "len": len, "sum": sum,
-                "mean": lambda x: sum(x) / len(x)}
+                "mean": lambda x: sum(x) / len(x), "prod": math.prod}  # (len, sum, mean, prod: of a list, or a grid's parts)
 # How a value gets into the runs ([[use]]): at run time (the same build for every value), or at compile time (a build
 # per value: the study's recipe, see params.py). {} in a text is the value.
 RUNTIME_USES = ("flag", "file", "env")
@@ -1903,6 +1903,7 @@ def ph_tokens(text: str, values: dict) -> list[dict]:
 
 # --- Arithmetic of values and grids: {a[0] * b[0]} in a placeholder, and the study's computed values ------------
 # A grid (2x3x4) goes part by part: 2x3x4 * 3 = 6x9x12, 2x3x4 * 5x6x7 = 10x18x28; / must divide (// rounds down)
+GRID_FULL = re.compile(r"\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)+")  # (a value that is a grid: 16x16x16x16)
 GRID_LIT = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)+(?![\w.])")  # (a grid written in: 1x1x2x2)
 REDUCE_FUNCS = {"prod": math.prod, "sum": sum, "len": len, "mean": lambda x: sum(x) / len(x)}  # (a grid: one number)
 PART_FUNCS = {"abs": abs, "round": round, "int": int, "float": float, "sqrt": math.sqrt, "log": math.log, "log2": math.log2,
@@ -2287,12 +2288,15 @@ def parse_expr(expr, where: str) -> ast.Expression:
 
 
 def number_of(v, name):
+  """A value of a derived column's: a number, or a list (taken with "all"; a grid, 16x16x8: its parts, 16, 16, 8)."""
   if isinstance(v, bool):
     raise ValueError(f"{name} is not a number")
   if isinstance(v, (int, float)):
     return v
   if isinstance(v, list):
     return [number_of(x, name) for x in v]
+  if GRID_FULL.fullmatch(str(v).strip()):
+    return [number(x, name) for x in str(v).strip().split("x")]
   try:
     return float(str(v))
   except ValueError:
@@ -2316,7 +2320,7 @@ def eval_expr(tree: ast.Expression, env: dict):
     if isinstance(n, ast.Subscript):
       v, i = ev(n.value), ev(n.slice)
       if not isinstance(v, list) or not isinstance(i, int) or not -len(v) <= i < len(v):
-        raise ValueError("[i]: of a list (a value taken with \"all\"), within it")
+        raise ValueError("[i]: of a list (a value taken with \"all\") or a grid (16x16x8), within it")
       return v[i]
     if isinstance(n, ast.Call):
       args = [ev(a) for a in n.args]
@@ -2326,7 +2330,7 @@ def eval_expr(tree: ast.Expression, env: dict):
         raise ValueError(f"{n.func.id}(): {e}") from None
     a, b = ev(n.left), ev(n.right)
     if isinstance(a, list) or isinstance(b, list):
-      raise ValueError("arithmetic on a list (a value taken with \"all\"): mean(x), sum(x), x[0] …")
+      raise ValueError("arithmetic on a list (a value taken with \"all\") or a grid (16x16x8): prod(x), mean(x), sum(x), x[0] …")
     try:
       op = type(n.op)
       if op is ast.Pow:
