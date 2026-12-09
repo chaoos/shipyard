@@ -387,16 +387,17 @@ examples:
    a use, a file of *Input* and a value taken (Post-process) have a *code* (every code by default);
    *Patch* edits the source of the code chosen above its file list, and each edit shows its code.
 
-   **Run together** (*Where*, under the codes and variants, once the study has two builds or more):
-   the builds are each code with each of its variants, `CODE:VARIANT`; each has a number (–, 1, 2 …),
-   and builds of the same number share a run (one job, one job script that runs each), – runs alone.
-   The line below counts them: `3 builds in 2 runs per point: [A:a1 + A:a2], [B:b1]`. In study.toml:
-   `together = [["kronos:default", "quda:default"]]`, or with a job script of its own per group,
-   `together = [{ builds = ["quda:a", "quda:b"], script = "job.together1.sbatch" }]` (a build is in
-   one group at most; one of `one_run = ["code"]`, of before, is all the builds together). *Job
-   script* has a tab per code with builds that run alone and one per group (*Copy from* another of
-   the same kind). A group's job script runs each of its builds: `{kronos.env}`, `{quda.env}` load
-   each code's environment (its build's env.sh and run settings; each on a line of its own, before
+   **Run groups** (*Where*, under the codes and variants, once the study has two builds or more):
+   the builds are each code with each of its variants, `CODE:VARIANT`; each has a run group (–, 1,
+   2 …), and builds of the same run group share a run (one job, one job script that runs each), –
+   runs alone. The line below counts them: `3 builds in 2 runs per point: [A:a1 + A:a2], [B:b1]`.
+   In study.toml: `run_groups = [["kronos:default", "quda:default"]]`, or with a job script of its
+   own per group, `run_groups = [{ builds = ["quda:a", "quda:b"], script = "job.group1.sbatch" }]`
+   (a build is in one run group at most; one of `one_run = ["code"]`, of before, is all the builds
+   in one). A run of a group is named after its builds (`run_group=quda-a+quda-b_…`). *Job script*
+   has a tab per code with builds that run alone and one per group, *run group 1*, *run group 2* …
+   (*Copy from* another of the same kind). A group's job script runs each of its builds:
+   `{kronos.env}`, `{quda.env}` load each code's environment (its build's env.sh and run settings; each on a line of its own, before
    that code's first launch), `{kronos.prefix}`, `{quda.build}`, `{quda.src}` are each code's build
    (`{env}`, `{prefix}`, `{build}` alone: an error, which one's?). Each environment best goes in a
    subshell of its own, so the second does not mix with the first (the plan warns otherwise):

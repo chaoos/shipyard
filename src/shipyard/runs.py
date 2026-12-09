@@ -77,14 +77,14 @@ PROGRAM_RE = re.compile(r"\{(?:prefix|build|[A-Za-z_][\w-]*\.(?:prefix|build))\}
 
 
 def cells_of(code, target, inst) -> list[tuple]:
-  """The builds a run needs: [(code, target, instance)]; a run of several builds (run together): each."""
+  """The builds a run needs: [(code, target, instance)]; a run of several builds (a run group): each."""
   m = split_multi(inst)
   return [(c, target, i) for c, i in m] if m else [(code, target, inst)]
 
 
 def view_of(s: Study, run) -> Study:
   """The study as a run sees it (a run of runs_of or a row of runs): its code's view, or its group's (a run of
-  several builds: run together)."""
+  several builds: a run group)."""
   c = code_of(run)
   if c:
     return s.view(c)
@@ -93,7 +93,7 @@ def view_of(s: Study, run) -> Study:
     return s
   k = s.group_of_builds([(x, split_instance(i)[0]) for x, i in pairs])
   if k is None:
-    raise ValueError(f"the builds {' + '.join(f'{x}:{split_instance(i)[0]}' for x, i in pairs)} no longer run together in {s.name} (together)")
+    raise ValueError(f"the builds {' + '.join(f'{x}:{split_instance(i)[0]}' for x, i in pairs)} are no longer a run group of {s.name} (run_groups)")
   return s.group_view(k)
 
 
@@ -108,8 +108,8 @@ def one_build_of(s: Study, run, code=None) -> tuple[Study, dict]:
 
 
 def unit_label(s: Study, unit) -> str:
-  """A unit of a study's runs, as the page names it: the code (its builds that run alone), or together N."""
-  return f"together {unit + 1}" if isinstance(unit, int) else unit[0]
+  """A unit of a study's runs, as the page names it: the code (its builds that run alone), or run group N."""
+  return f"run group {unit + 1}" if isinstance(unit, int) else unit[0]
 
 
 def code_of(run) -> str | None:
@@ -480,7 +480,7 @@ class Runs:
     configuration's launcher), sbatch (the configuration's options and the study's own there), on (it has its own)}]."""
     cfg, out, seen = self.config(), [], set()
     labels = list(dict.fromkeys(unit_label(s, u) for u in s.units))
-    for unit in s.units:  # (the builds that run alone: by code; each group of builds that run together)
+    for unit in s.units:  # (the builds that run alone: by code; each run group)
       label = unit_label(s, unit)
       bs = s.groups[unit]["builds"] if isinstance(unit, int) else [b for b in s.builds if b[0] == unit[0] and b not in s.group_of]
       c = bs[0][0]
@@ -877,7 +877,7 @@ rm -rf "$d"
     of values in one run: subs, the points it has."""
     points, problems = s.run_groups()
     out = []
-    for unit in s.units:  # (a build alone: its code's view of the study; builds that run together: a run has each)
+    for unit in s.units:  # (a build alone: its code's view of the study; a run group: a run has each)
       mine = [p for p in points if p["unit"] == unit]
       if isinstance(unit, int):
         runs = self.runs_of_group(s.group_view(unit), mine, problems)
@@ -890,7 +890,7 @@ rm -rf "$d"
     return out, problems
 
   def runs_of_group(self, g: Study, points: list[dict], problems: list[str]) -> list[dict]:
-    """The runs of a group of builds that run together (g: the group's view of the study): each with each build (its
+    """The runs of a run group (g: the group's view of the study): each with each build (its
     instance: multi_inst, CODE:INSTANCE|…), on the targets where every one of them is built."""
     cfg, out, launches = self.config(), [], {}
     base, bs = g.base or g, g.unit
@@ -1088,7 +1088,7 @@ rm -rf "$d"
     cfg = self.config()
     s = view_of(s, run)  # (a study of several codes: as the run's code sees it; several builds: as their group does)
     t, inst, p = run["target"], run["instance"], run["point"]
-    pairs = split_multi(inst)  # (a run of several builds, run together: [(code, its instance)])
+    pairs = split_multi(inst)  # (a run of several builds, a run group: [(code, its instance)])
     slots = build_slots(pairs) if pairs else []  # ([(slot, code, instance)]: the code, or CODE:VARIANT of a code with several there)
     insts, code_at = {sl: i for sl, _, i in slots}, {sl: c for sl, c, _ in slots}
     c0, i0 = (slots[0][1], slots[0][2]) if slots else (s.code, inst)
@@ -1587,7 +1587,7 @@ rm -rf "$d"
             "warmup": s.warmup, "show_repeats": s.show_repeats,
             "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()],
             "axes": {**s.lead_values(), **s.lead_axes(), **s.axes, **s.zip}, "zip": s.zip_groups, "one_run": sorted(s.one_run | ({"code", "variant"} if s.groups else set())),
-            "together": [[build_id(*b) for b in g["builds"]] for g in s.groups], "results": str(s.results_dir), "launcher": s.launcher,
+            "run_groups": [[build_id(*b) for b in g["builds"]] for g in s.groups], "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),
@@ -1789,7 +1789,7 @@ rm -rf "$d"
         s = self.trial_view(s)
       try:
         s = view_of(s, rs[0])
-      except ValueError as e:  # (a code no longer of the study, builds that no longer run together)
+      except ValueError as e:  # (a code no longer of the study, builds no longer a run group)
         self.fail_runs(rs, str(e))
         continue
       cells = cells_of(s.code, target, inst)  # (a run of several builds: each, all done)

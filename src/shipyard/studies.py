@@ -30,7 +30,7 @@ from .params import instance_name, split_instance, value_text
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
               "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on", "shared",
-              "show_repeats", "one_run", "together"}  # (command, resources, run, inputs: studies written before the job script)
+              "show_repeats", "one_run", "run_groups"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit", "code"}  # (code: of that code's runs only)
@@ -78,7 +78,7 @@ def split_key(key: str) -> tuple[str, bool]:
   """(study name, trial) of a study's key in the state (its runs): NAME or NAME#trial."""
   return (key[:-len(TRIAL)], True) if key.endswith(TRIAL) else (key, False)
 # {name}, {code.name}, {name[0]} (a part of 4x4x2), and {{name}}: {name} as it is; never ${VAR} (the shell's)
-# {CODE:VARIANT.prefix}: of one build of a code that has several in a run (run together; .env .prefix .build .src .variant)
+# {CODE:VARIANT.prefix}: of one build of a code that has several in a run (a run group; .env .prefix .build .src .variant)
 BUILD_NAME = r"[A-Za-z_][\w-]*:[\w-]+\.(?:env|prefix|build|src|variant)"
 STUDY_PH = re.compile(rf"(?<!\$)\{{\{{((?:{BUILD_NAME}|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[\d+\])?)\}}\}}"
                       rf"|(?<!\$)\{{({BUILD_NAME}|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[(\d+)\])?\}}")
@@ -111,7 +111,7 @@ ONE_BUILD_PH = re.compile(r"(?<![$\{])\{([A-Za-z_][\w-]*):([\w-]+)\.(env|prefix|
 
 
 def multi_inst(insts) -> str:
-  """The instance of a run of several builds (run together): each build's, CODE:INSTANCE|CODE:INSTANCE (a code
+  """The instance of a run of several builds (a run group): each build's, CODE:INSTANCE|CODE:INSTANCE (a code
   twice: two of its variants). insts: {code: instance} or [(code, instance)]."""
   return "|".join(f"{c}:{i}" for c, i in (insts.items() if isinstance(insts, dict) else insts))
 
@@ -131,7 +131,7 @@ def build_slots(pairs) -> list[tuple[str, str, str]]:
 
 
 def build_id(code: str, variant: str) -> str:
-  """A build of a study by name (run together): CODE:VARIANT."""
+  """A build of a study by name (run groups): CODE:VARIANT."""
   return f"{code}:{variant}"
 
 
@@ -169,11 +169,11 @@ def codes_env_problem(text: str, codes: list[str], several=(), builds=()) -> str
   body = [(n, lines[n]) for n in range(i, len(lines)) if not lines[n].lstrip().startswith("#")]
   for n, x in body:
     if ENV_PH.search(x):
-      return (f"the job script, line {n + 1}: {{env}}: each run runs several builds (run together: {', '.join(codes)}), each "
+      return (f"the job script, line {n + 1}: {{env}}: each run runs several builds (a run group: {', '.join(codes)}), each "
               f"with its own environment: {', '.join('{' + c + '.env}' for c in codes)} instead")
     m = BUILD_PH.search(x)
     if m:
-      return (f"the job script, line {n + 1}: {{{m[1]}}}: each run has several builds (run together: {', '.join(codes)}): which one's? "
+      return (f"the job script, line {n + 1}: {{{m[1]}}}: each run has several builds (a run group: {', '.join(codes)}): which one's? "
               f"{' or '.join('{' + c + '.' + m[1] + '}' for c in codes)}")
     m = CODE_ENV_PH.search(x)
     if m and m[1] not in codes:
@@ -769,14 +769,14 @@ class Study:
       if self.dir / str(rel) not in self.read:
         self.read.append(self.dir / str(rel))
       return text
-    # the builds (CODE:VARIANT) and those that run together (together = [[…], …], a run has a build of each; one_run =
+    # the builds (CODE:VARIANT) and those that share runs (run_groups = [[…], …], a run has a build of each; one_run =
     # ["code"] of before: all of them); the others run alone
     self.builds = [(c, v) for c in self.codes for v in self.variants_of[c]]
     sc = d.get("script")
-    tg = d.get("together", [])
+    tg = d.get("run_groups", [])
     if "code" in (d.get("one_run") or []):
       if tg:
-        raise ValueError(f"{self.name}: one_run = [\"code\"] and together: together says which builds run together")
+        raise ValueError(f"{self.name}: one_run = [\"code\"] and run_groups: run_groups says which builds share runs")
       if not self.multi:
         raise ValueError(f"{self.name}: one_run: code: one code: nothing to put in one run")
       if isinstance(sc, dict):
@@ -805,9 +805,9 @@ class Study:
       elif shared is not None:
         g["script"] = shared
       else:
-        raise ValueError(f"{self.name}: {self.group_name(k)}: its job script: together = [{{ builds = [{', '.join(repr(build_id(*b)) for b in g['builds'])}], "
-                         f"script = \"job.together{k + 1}.sbatch\" }}] (the builds that run alone: script = {{ CODE = … }})")
-    for c in self.codes:  # (a code whose builds all run together: its first group's, where a code's own is asked for)
+        raise ValueError(f"{self.name}: {self.group_name(k)}: its job script: run_groups = [{{ builds = [{', '.join(repr(build_id(*b)) for b in g['builds'])}], "
+                         f"script = \"job.group{k + 1}.sbatch\" }}] (the builds that run alone: script = {{ CODE = … }})")
+    for c in self.codes:  # (a code whose builds are all in run groups: its first group's, where a code's own is asked for)
       if c not in self.scripts:
         self.scripts[c] = next(g["script"] for g in self.groups if any(x == c for x, _ in g["builds"]))
     self.script_text = self.scripts[self.code]
@@ -908,36 +908,36 @@ class Study:
     self.views = {}  # (made again with these)
 
   def group_name(self, k: int) -> str:
-    """A group of builds that run together, as named to the user: run together 1 (A:a1 + A:a2)."""
-    return f"run together {k + 1} ({' + '.join(build_id(*b) for b in self.groups[k]['builds'])})"
+    """A group of builds that share runs, as named to the user: run group 1 (A:a1 + A:a2)."""
+    return f"run group {k + 1} ({' + '.join(build_id(*b) for b in self.groups[k]['builds'])})"
 
   def check_together(self, tg) -> list[dict]:
-    """together = [[CODE:VARIANT, …], …] (or [{builds = […], script = "file"}]): the builds that run together, a run
+    """run_groups = [[CODE:VARIANT, …], …] (or [{builds = […], script = "file"}]): the builds that share runs, a run
     with a build of each; [{builds: [(code, variant)], file}]. A code of one variant: CODE alone too."""
-    eg = f"together = [[{', '.join(repr(build_id(*b)) for b in self.builds[:2])}]]"
+    eg = f"run_groups = [[{', '.join(repr(build_id(*b)) for b in self.builds[:2])}]]"
     if not isinstance(tg, list):
-      raise ValueError(f"{self.name}: together = [the builds that run together, each a list: {eg}]")
+      raise ValueError(f"{self.name}: run_groups = [the builds that share runs, each a list: {eg}]")
     ids = {build_id(c, v): (c, v) for c, v in self.builds}
     out, seen = [], {}
     for k, g in enumerate(tg):
       file = None
       if isinstance(g, dict):
         if set(g) - {"builds", "script"} or not isinstance(g.get("builds"), list) or not isinstance(g.get("script", ""), str):
-          raise ValueError(f"{self.name}: together: {{builds = [CODE:VARIANT, …], script = \"file\" (its job script)}}")
+          raise ValueError(f"{self.name}: run_groups: {{builds = [CODE:VARIANT, …], script = \"file\" (its job script)}}")
         file, g = g.get("script") or None, g["builds"]
       if not isinstance(g, list) or not all(isinstance(x, str) for x in g):
-        raise ValueError(f"{self.name}: together = [the builds that run together, each a list: {eg}]")
+        raise ValueError(f"{self.name}: run_groups = [the builds that share runs, each a list: {eg}]")
       bs = []
       for x in g:
         b = ids.get(x) or ((x, self.variants_of[x][0]) if x in self.codes and len(self.variants_of[x]) == 1 else None)
         if b is None:
-          raise ValueError(f"{self.name}: together: {x!r} is not a build of the study ({', '.join(ids)})")
+          raise ValueError(f"{self.name}: run_groups: {x!r} is not a build of the study ({', '.join(ids)})")
         if b in seen or b in bs:
-          raise ValueError(f"{self.name}: together: {build_id(*b)} twice (a build runs in one group)")
+          raise ValueError(f"{self.name}: run_groups: {build_id(*b)} twice (a build is in one run group)")
         seen[b] = k
         bs.append(b)
       if len(bs) < 2:
-        raise ValueError(f"{self.name}: together: {', '.join(g) or 'an empty group'}: a group of builds that run together has two or more")
+        raise ValueError(f"{self.name}: run_groups: {', '.join(g) or 'an empty group'}: a run group has two builds or more")
       out.append({"builds": bs, "file": file})
     return out
 
@@ -971,7 +971,7 @@ class Study:
     return base.views[code]
 
   def group_view(self, k: int) -> Study:
-    """The study as a group of builds that run together sees it (together): its builds (unit), their codes, its job
+    """The study as a run group sees it (run_groups): its builds (unit), their codes, its job
     script (each code's {CODE.env}, {CODE.prefix} …; several builds of a code: in a # shipyard: for CODE block, once
     per build), the uses, patches, files and values taken of its codes (or of all); the code and variant are in
     one run (each run: a point of each build)."""
@@ -1280,12 +1280,12 @@ class Study:
       elif sc and n in (sc["over"], f"{sc['over']}_grid", "size", "local_size"):
         raise ValueError(f"{self.name}: one_run: {n} is the scaling's: it decides the job's size, never in one run")
       elif n in ("code", "variant"):
-        raise ValueError(f"{self.name}: one_run: {n}: the builds that share a run: together = [[CODE:VARIANT, …]]")
+        raise ValueError(f"{self.name}: one_run: {n}: the builds that share a run: run_groups = [[CODE:VARIANT, …]]")
       else:
         raise ValueError(f"{self.name}: one_run: {n!r} is not a value of the study ({', '.join(list(self.axes) + list(self.zip)) or 'none yet'})")
       if dim not in dims:
         dims.append(dim)
-    if self.group is not None:  # (a group of builds that run together: each run a point of each build)
+    if self.group is not None:  # (a run group: each run a point of each build)
       dims.append(["code", "variant"])
     self.one_run_dims = dims
     self.one_run = {n for dim in dims for n in dim}
@@ -1293,7 +1293,7 @@ class Study:
     if self.codes_in_run and len(self.group_codes) > 1:
       for x, what in [(u, f"{u['value']} used as {u['as']}") for u in self.uses if u["as"] in RUNTIME_USES] + [(f, f"file {f['name']}") for f in self.files]:
         if x.get("code"):
-          raise ValueError(f"{self.name}: {what}: code = {x['code']}: each run runs {' and '.join(self.group_codes)} (together), in one directory; "
+          raise ValueError(f"{self.name}: {what}: code = {x['code']}: each run runs {' and '.join(self.group_codes)} (a run group), in one directory; "
                            "not yet of one code (write it in the job script, by that code's lines)")
     dep = set(self.one_run)  # (and the computed values worked out of them)
     for k, expr in self.computed.items():
@@ -1371,7 +1371,7 @@ class Study:
         continue
       ax = {k2: v for k2, v in p["axes"].items() if k2 not in drop}
       if k is not None and len(self.units) > 1:  # (the group: in its runs' key and name)
-        ax = {"together": "+".join(build_id(*x) for x in self.groups[k]["builds"]), **ax}
+        ax = {"run_group": "+".join(build_id(*x) for x in self.groups[k]["builds"]), **ax}
       key = json.dumps({k2: ax[k2] for k2 in sorted(ax)}, sort_keys=True)
       g = groups.get(key)
       if g is None:
@@ -2735,7 +2735,7 @@ def write_if_changed(path: Path, text: str) -> bool:
 
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
-STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "tasks", "script", "together", "collect",
+STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "tasks", "script", "run_groups", "collect",
                "hooks", "results", "keep", "combine", "only", "leave_out", "show_repeats", "one_run", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
@@ -2776,10 +2776,10 @@ def study_to_form(data: dict, d: Path) -> dict:
   for c in codes:
     variants_of.setdefault(c, ["default"])
   sd = data.get("script")
-  # the builds that run together (together; one_run = ["code"] of before: all): [{builds: [CODE:VARIANT]}], and the job
-  # scripts: one per code (its builds that run alone) and per group (together:N), or one for all
+  # the run groups (run_groups; one_run = ["code"] of before: all): [{builds: [CODE:VARIANT]}], and the job
+  # scripts: one per code (its builds that run alone) and per group (group:N), or one for all
   ids = [build_id(c, v) for c in codes for v in variants_of[c]]
-  tg = data.get("together") or ([ids] if "code" in (data.get("one_run") or []) else [])
+  tg = data.get("run_groups") or ([ids] if "code" in (data.get("one_run") or []) else [])
   together, tg_files = [], []
   for g in tg if isinstance(tg, list) else []:
     xs = g.get("builds", []) if isinstance(g, dict) else g
@@ -2788,12 +2788,12 @@ def study_to_form(data: dict, d: Path) -> dict:
     tg_files.append(g.get("script") if isinstance(g, dict) else None)
   grouped = {x for g in together for x in g["builds"]}
   solo = [c for c in codes if any(build_id(c, v) not in grouped for v in variants_of[c])]
-  tabs = solo + [f"together:{k + 1}" for k in range(len(together))]
+  tabs = solo + [f"group:{k + 1}" for k in range(len(together))]
   shared = read(sd) if isinstance(sd, str) and sd else legacy_script(data) if data.get("command") and not sd else ""
   scripts = None
   if len(tabs) > 1:
     scripts = {c: (read(sd[c]) if sd.get(c) else "") if isinstance(sd, dict) else shared for c in solo}
-    scripts.update({f"together:{k + 1}": read(tg_files[k]) if tg_files[k] else shared for k in range(len(together))})
+    scripts.update({f"group:{k + 1}": read(tg_files[k]) if tg_files[k] else shared for k in range(len(together))})
   of = lambda x: {"code": str(x["code"])} if x.get("code") else {}  # noqa: E731  (a row of one code: a study of several)
   sc = data.get("scaling") or {}
   files = [{"name": k, "source": v, "text": read(v), "fill": True} for k, v in data.get("inputs", {}).items()]
@@ -2821,7 +2821,7 @@ def study_to_form(data: dict, d: Path) -> dict:
   out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731
   return {
     "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")).strip(), "code": codes[0],
-    "codes": codes, "variants_of": variants_of, "together": together, "variants": variants_of[codes[0]], "targets": list(data.get("targets", [])),
+    "codes": codes, "variants_of": variants_of, "run_groups": together, "variants": variants_of[codes[0]], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
     "shared": {"scope": str((data.get("shared") or {}).get("scope", "point")), "per_build": (data.get("shared") or {}).get("per_build", True) is not False},
@@ -3009,53 +3009,53 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   if on:
     data["on"] = on
   files = {}
-  # the builds that run together (each group two or more), and the job scripts: one per code with builds that run
-  # alone and one per group (job.CODE.sbatch, job.togetherN.sbatch), or one for all
+  # the run groups (each two builds or more), and the job scripts: one per code with builds that run
+  # alone and one per group (job.CODE.sbatch, job.groupN.sbatch), or one for all
   ids = [build_id(c, v) for c in codes for v in vs_of[c]]
-  together, form_key = [], []  # (form_key: the form's tab of each group, together:N by its place in the form's list)
-  for n, g in enumerate(f.get("together") or [], 1):
+  together, form_key = [], []  # (form_key: the form's tab of each group, group:N by its place in the form's list)
+  for n, g in enumerate(f.get("run_groups") or [], 1):
     xs = [str(x) for x in (g.get("builds") if isinstance(g, dict) else g) or [] if str(x) in ids]
     if len(xs) == 1:
       continue  # (a group of one: it runs alone)
     if any(x in y for y in together for x in xs):
-      raise ValueError(f"run together: {', '.join(x for x in xs if any(x in y for y in together))} in two groups")
+      raise ValueError(f"run groups: {', '.join(x for x in xs if any(x in y for y in together))} in two groups")
     if xs:
       together.append(xs)
-      form_key.append(f"together:{n}")
+      form_key.append(f"group:{n}")
   if f.get("codes_one_run") and multi and not together:  # (the page of before: each run runs every code)
-    together, form_key = [ids], ["together:1"]
+    together, form_key = [ids], ["group:1"]
   grouped = {x for g in together for x in g}
   solo = [c for c in codes if any(build_id(c, v) not in grouped for v in vs_of[c])]
   tabs = solo + form_key
   scripts = f.get("scripts") if isinstance(f.get("scripts"), dict) and len(tabs) > 1 else None
   if together and not scripts:
-    data["together"] = together
-  if scripts:  # (a job script per code and per group: job.CODE.sbatch, job.togetherN.sbatch)
+    data["run_groups"] = together
+  if scripts:  # (a job script per code and per group: job.CODE.sbatch, job.groupN.sbatch)
     old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
-    old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("together") or []]
+    old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("run_groups") or []]
     data["script"] = {}
     tg_rows = []
     for tab in tabs:
       text = str(scripts.get(tab) or "").replace("\r\n", "\n")
       k = form_key.index(tab) if tab in form_key else None
-      what = f"run together {k + 1} ({' + '.join(together[k])})" if k is not None else tab
+      what = f"run group {k + 1} ({' + '.join(together[k])})" if k is not None else tab
       if not text.strip():
         raise ValueError(f"the job script of {what}: what each of its runs runs (e.g. {{launcher}} {{prefix}}/bin/program)")
       if k is None:
         file = data["script"][tab] = old_sc.get(tab) or f"job.{tab}.sbatch"
       else:
-        file = (old_tg[k] if k < len(old_tg) and old_tg[k] else None) or f"job.together{k + 1}.sbatch"
+        file = (old_tg[k] if k < len(old_tg) and old_tg[k] else None) or f"job.group{k + 1}.sbatch"
         tg_rows.append({"builds": together[k], "script": file})
       files[file] = text if text.endswith("\n") else text + "\n"
     if not data["script"]:
       del data["script"]
     if tg_rows:
-      data["together"] = tg_rows
+      data["run_groups"] = tg_rows
   else:
     script = str((f.get("scripts") or {}).get(tabs[0]) if isinstance(f.get("scripts"), dict) and (f.get("scripts") or {}).get(tabs[0]) else f.get("script") or "").replace("\r\n", "\n")
     if not script.strip():
       raise ValueError("the job script: what each run runs (e.g. {launcher} {prefix}/bin/program)")
-    old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("together") or []]
+    old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("run_groups") or []]
     old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
     was = old_sc.get(tabs[0]) if not together else old_tg[0] if len(together) == 1 and old_tg and old_tg[0] else None
     data["script"] = old.get("script") if isinstance(old.get("script"), str) and old.get("script") else was or SCRIPT_FILE  # (one now: its file of before)
@@ -3310,7 +3310,7 @@ def study_sources(data: dict) -> set[str]:
   out = set(data.get("inputs", {}).values()) | {x.get("source") for x in data.get("files", []) if x.get("source")}
   out |= {x.get("diff") for x in data.get("patch", []) if x.get("diff")}
   sc = data.get("script")
-  out |= {g["script"] for g in data.get("together") or [] if isinstance(g, dict) and g.get("script")}  # (a group's job script)
+  out |= {g["script"] for g in data.get("run_groups") or [] if isinstance(g, dict) and g.get("script")}  # (a group's job script)
   return out | {data[k] for k in ("hooks",) if data.get(k)} | (set(sc.values()) if isinstance(sc, dict) else {sc} if sc else set())
 
 
