@@ -5326,6 +5326,8 @@ function pointCount(f) {
   const cv = fc.reduce((n, c) => n + Math.max(1, ((vo[c] || (c === f.code ? f.variants : null) || ['default']).filter(Boolean)).length), 0) || 1;
   prod *= cv;
   const codesIn = fc.length > 1 && f.codes_one_run;
+  const several = codesIn ? fc.filter(c => ((vo[c] || (c === f.code ? f.variants : null) || ['default']).filter(Boolean)).length > 1) : [];
+  if (several.length) return `<span class="cellerr">${several.map(esc).join(', ')} ${several.length > 1 ? 'have' : 'has'} several variants: not yet with all codes in one run (Where: a variant of each code, or the codes not in one run)</span>`;
   if (codesIn) { per *= fc.length; inOne.unshift({name: 'code'}); }
   const n = prod, t = (f.targets || []).length, r = Math.max(1, parseInt(f.repeats) || 1), k = per > 0 ? n / per : 0;
   const w = parseInt(f.warmup) || 0;
