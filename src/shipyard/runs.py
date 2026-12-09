@@ -2800,7 +2800,7 @@ fi
           if f.exists():
             out[k] = f.read_bytes()[-nbytes:].decode("utf-8", "replace")
         files = log_files(local) if local.is_dir() else []
-        out["files"] = [{"name": str(f.relative_to(local)), "size": f.stat().st_size} for f in files]
+        out["files"] = self.output_of(r, [{"name": str(f.relative_to(local)), "size": f.stat().st_size} for f in files])
         if out["stdout"] or out["stderr"] or files:
           if file:
             f = local / file
@@ -2828,10 +2828,28 @@ fi
       size, _, name = ln.partition("\t")
       if name and size.isdigit() and name not in RESERVED_FILES:
         files.append({"name": name, "size": int(size)})
-    out["files"] = sorted(files, key=lambda f: log_order(f["name"]))[:50]
+    out["files"] = self.output_of(r, sorted(files, key=lambda f: log_order(f["name"]))[:50])
     if file:
       out.update(file=file, text=ftext, cut=any(f["name"] == file and f["size"] > nbytes for f in files))
     return out
+
+  def output_of(self, r, files: list[dict]) -> list[dict]:
+    """A run's files, each that an output file of the study names (Settings → Output; its path filled in with the values
+    of the run, of each of its points) with it: output (its name), output_path."""
+    try:
+      s = self.study(r["study"])
+    except Exception:  # (a study that does not load: its files unmarked)
+      return files
+    pats = []
+    for o in s.outputs:
+      for p in point_rows(r):
+        pat = file_pattern(o["path"], {**json.loads(p.get("point") or "{}"), **json.loads(p.get("computed") or "{}")})
+        pats.append((o, glob_re(pat), pat))
+    for f in files:
+      o = next((o for o, rx, pat in pats if path_matches(rx, f["name"], pat)), None)
+      if o:
+        f.update(output=o["name"], output_path=o["path"])
+    return files
 
   def study_runs(self, name, trial=False) -> list[dict]:
     return [dict(self.run_brief(r), target=r["target"], slug=r["slug"], rep=r["rep"], variant=r["variant"],
