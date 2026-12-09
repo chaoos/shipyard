@@ -6281,7 +6281,8 @@ function jobHtml(p) {
     if (!('ph' in t)) return esc(t.t);
     const x = ph[t.ph] || {};
     if (t.ph === 'env' && all && jobFilled) return envLines(((all[i - 1] || {}).t || '').split('\n').pop());
-    return `<span class="tk ph" data-xph="${esc(t.ph)}" style="--c:var(${col(x.layer)})" title="${esc(`${t.raw} = ${t.value === '' ? '(empty)' : t.value}\n${x.source || ''}\n(click: where it comes from, under Placeholders)`)}">${esc(jobFilled ? t.value : t.raw)}</span>`;
+    const indent = jobFilled && all && /\.env$/.test(t.ph) ? ((all[i - 1] || {}).t || '').split('\n').pop() : '';  // ({CODE.env}: several lines, each as indented as it)
+    return `<span class="tk ph" data-xph="${esc(t.ph)}" style="--c:var(${col(x.layer)})" title="${esc(`${t.raw} = ${t.value === '' ? '(empty)' : t.value}\n${x.source || ''}\n(click: where it comes from, under Placeholders)`)}">${esc(jobFilled ? String(t.value).split('\n').join('\n' + indent) : t.raw)}</span>`;
   }).join('');
   const hist = o => `${o.name}:\n` + o.events.map(e => `  ${e.action === 'set' ? 'set' : e.action === 'same' ? 'again' : 'changed to'} ${e.text} (${e.layer === null ? 'shipyard' : e.layer + ' ' + L[e.layer].name})${e.why ? ': ' + e.why : ''}`).join('\n');
   // (in the script: the badges and notes are drawn, not text: a copy of it is the script)

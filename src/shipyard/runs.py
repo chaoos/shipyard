@@ -1200,12 +1200,14 @@ rm -rf "$d"
            "requires_run_env": req, "files": files, "env_sh": "\n".join(rc["env_sh"] for rc in renders.values()), "script": sc["text"],
            "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
     if explain:
-      out["explain"] = self.explain_job(s, run, layers, merged, sc, values, run_vals, r, launcher, sbatch, fill, snap)
+      per_copy = {code_at[sl] for sl in many}  # ({CODE.env} of a code with several builds here: each block copy's, not one)
+      envs = {f"{k}.env": "\n".join(x) for k, x in (blocks or {}).items() if k not in per_copy}  # ({CODE.env}, {CODE:VARIANT.env}: placeholders of the script)
+      out["explain"] = self.explain_job(s, run, layers, merged, sc, {**values, **envs}, run_vals, r, launcher, sbatch, fill, snap)
       ex = out["explain"]
       for tok in ex["script"]:
         if tok.get("ph") == "env" and not blocks:
           tok["value"] = "\n".join(block)
-        elif blocks and str(tok.get("ph") or "").endswith(".env") and tok["ph"][:-4] in blocks:
+        elif blocks and str(tok.get("ph") or "").endswith(".env") and tok["ph"][:-4] in blocks and tok["ph"][:-4] not in per_copy:
           tok["value"] = "\n".join(blocks[tok["ph"][:-4]])
       for c, b in (blocks or {None: block}).items():
         ex["placeholders"][f"{c}.env" if c else "env"] = {
