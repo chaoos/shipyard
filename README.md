@@ -295,6 +295,9 @@ of the build. Without an install step, studies run the build directory (`{build}
   job did not run comes from the last job that did, older versions can be chosen, and outdated parts
   are marked. Colors are forced (`CLICOLOR_FORCE`, `CMAKE_COLOR_DIAGNOSTICS`, `FORCE_COLOR`; plain
   make needs `-fdiagnostics-color=always`).
+- **config.log** (autotools): the one a configure step writes (in the build directory, or the source's),
+  also of one that failed, is copied back with the log; the build view shows it in its own tab (from its
+  end, why configure stopped in red), for a build whose configure was skipped the last one before it.
 - **Warnings and errors** (gcc, clang, gfortran, nvcc, the linker, CMake) are counted per part,
   distinct and new ones (against the last successful job), in badges and the *Warnings & errors*
   tab; `shipyard warnings quda@daint [-p build] [--new]`.

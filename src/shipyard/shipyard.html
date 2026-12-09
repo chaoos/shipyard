@@ -1598,6 +1598,8 @@ function renderDetail() {
          ? `<p class="meta">${{configure: 'No configure step (a code without one, e.g. plain make, builds right away).', install: 'No install step.',
                               test: rec ? 'This build did not run tests.' : 'No test step.'}[tab]}</p>` : `<pre>${esc(text || '')}</pre>`);
     if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
+  } else if (tab === 'conflog') {
+    body = b ? confLogHtml(b) : '<p class="meta">Never built.</p>';
   } else if (tab === 'why') {
     body = d.error ? `<div class="banner err">${esc(d.error)}</div>`
       : d.preview && d.preview.explain ? `<p class="meta">How the commands of the next build come about, with the configuration as it is now (edit it under Config: the code's <b>Commands</b> shows them as you type)</p>` + explainHtml(d.preview.explain, {code: sel.code, cell: true}) : '';
@@ -1646,7 +1648,7 @@ function renderDetail() {
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
     ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
     <div class="cols"><div>
-      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
+      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
 </div>
       ${body}</div>
       <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
@@ -1661,6 +1663,26 @@ function renderDetail() {
   if (tab === 'log' && b) pollLog();
 }
 
+// The config.log of a build's configure step (autotools: what configure tried, and why it failed), or of the last
+// build before it with one (its configure skipped); fetched once per build. confLogs: {build id: {busy, out, error}}
+const confLogs = {};
+function confLogHtml(b) {
+  const c = confLogs[b.id];
+  if (!c) {
+    confLogs[b.id] = {busy: true};
+    api(`/api/build/${b.id}/config_log`).then(out => { confLogs[b.id] = {out}; }, e => { confLogs[b.id] = {error: e.message}; })
+      .then(() => { if (tab === 'conflog' && shownBuild === b.id) { renderDetail(); const p = $('#conflog'); if (p) p.scrollTop = p.scrollHeight; } });
+  }
+  if (!c || c.busy) return `<p class="meta pulse">Loading the config.log of ${kindOf(b)} ${b.id}…</p>`;
+  if (c.error) return `<div class="banner err">${esc(c.error)}</div>`;
+  const o = c.out;
+  if (!o.build) return `<p class="meta">No config.log: ${kindOf(b)} ${b.id} ${b.configured === 'skipped' ? 'skipped its configure step, and no build before it kept one' : b.configured === 'ran' ? 'ran a configure step that wrote none (not autotools?)' : 'did not run a configure step'}.</p>`;
+  // (red: why configure stopped; its other errors are mostly checks that are meant to fail, e.g. gcc -V)
+  const errs = o.text.split('\n').filter(l => /^configure:(\d+:)? error/.test(l)).length;
+  const lines = esc(o.text).split('\n').map(l => /^configure:(\d+:)? error/.test(l) ? `<b class="cellerr">${l}</b>` : /^## [-A-Za-z ]+ ##$/.test(l) || /^-{4,}/.test(l) ? `<span class="meta">${l}</span>` : l).join('\n');
+  return `<p class="meta">The <code>config.log</code> of ${o.build === b.id ? `this ${kindOf(b)}'s configure step` : `the configure step of build ${o.build} (${kindOf(b)} ${b.id} did not run one: the build directory is as that one configured it)`}: what configure tried, each check with the command and what it printed (errors of checks are often meant: a check that fails)${errs ? `; <span class="cellerr">why it stopped</span> in red, at its end` : ''}. ${fmtBytes(o.size)}${o.cut ? ' (only its end: it is longer)' : ''}; shown from its end.</p>
+    <pre class="log" id="conflog" style="max-height:60vh;overflow:auto">${lines}</pre>`;
+}
 // The Warnings tab, like the log: by part (prep, configure, build, install, test), each part from the job that ran
 // it last (partSource, the same versions as the log's); errors first, then warnings (new ones first), filtered by flag.
 let diagCache = {}, diagFlag = null, diagFlagPart = null;

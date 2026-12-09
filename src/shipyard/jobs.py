@@ -10,7 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .hub import EOF, SSH, TIMESTAMPER, git, job_script, job_state_sh
-from .common import (ACTIVE, BAD, CONFIGURED, JOB_KINDS, KEEP_JOBS, KIND_LABEL, LOG_CHUNK, MARK, POLL_SECONDS, STAGES,
+from .common import (ACTIVE, BAD, CONFIG_LOG_MAX, CONFIGURED, JOB_KINDS, KEEP_JOBS, KIND_LABEL, LOG_CHUNK, MARK, POLL_SECONDS, STAGES,
                      log)
 from .logs import (COUNT_SH, parse_listing, PROGRESS_GREP, fingerprint_diff, fingerprint_sh, log_sections, missing_of, parse_progress,
                    parse_tests, scan_diagnostics, tests_text)
@@ -482,7 +482,7 @@ export CLICOLOR_FORCE=1 CMAKE_COLOR_DIAGNOSTICS=ON FORCE_COLOR=1
     else:
       cmd.append("set +e\n")
     if configure in ("auto", "force"):
-      cmd.append(self.configure_step(build_dir, r, configure == "force"))
+      cmd.append(self.configure_step(build_dir, r, configure == "force", src))
     elif configure == "require":
       cmd.append(self.require_configured(build_dir, r))
     if build:
@@ -574,9 +574,11 @@ grep '^required ' "$d/fingerprint" | sed 's/^required /[shipyard] required: /'
 """
 
   @staticmethod
-  def configure_step(build, r, reconfigure) -> str:
+  def configure_step(build, r, reconfigure, src=None) -> str:
     """Shell of the job: the configure step, if the code has one and it is needed: the first time in
-    this build directory, when the environment, the configure step or the wrapper changed, or asked for."""
+    this build directory, when the environment, the configure step or the wrapper changed, or asked for.
+    The config.log it wrote (autotools: in the build directory, or the source's for one in the source), also
+    when it failed: into the job directory (the build view shows it)."""
     if not r["configure_sh"]:
       return 'echo "[shipyard] configure: none (no configure step)"\n'
     marker, key = f"{build}/{CONFIGURED}", shlex.quote(r["configure_key"])
@@ -590,7 +592,11 @@ if [ -n "$why" ]; then
   echo "[shipyard] configure ($why)"
   echo configure > "$d/phase"
   echo unfinished > {marker}
-  bash -l "$d/configure.sh" < /dev/null || exit $?
+  bash -l "$d/configure.sh" < /dev/null; rc=$?
+  for f in {build}/config.log {src or build}/config.log; do  # (written by this configure: newer than the job's scripts)
+    if [ -f "$f" ] && [ "$f" -nt "$d/configure.sh" ]; then cp "$f" "$d/config.log"; break; fi
+  done
+  [ $rc = 0 ] || exit $rc
   echo {key} > {marker}
   echo ran > "$d/configured"
 else
@@ -744,6 +750,12 @@ fi
     except Exception as e:
       log.warning(f"build {build_id}: could not fetch its log: {e}")
       fp, phase, configured, missing, text, test_exit, config_state, env_err = "", None, None, [], b"", None, None, ""
+    try:  # (the config.log of its configure step, if it wrote one: autotools)
+      cl = m.sh(f'[ -f {d}/config.log ] && tail -c {CONFIG_LOG_MAX} {d}/config.log; true', timeout=300)
+      if cl:
+        (self.logs / f"{build_id}.config.log").write_bytes(cl)
+    except Exception as e:
+      log.warning(f"build {build_id}: could not fetch its config.log: {e}")
     tests = parse_tests(text, test_exit) if test_exit is not None else None
     cancelled = b["error"] == "cancelling"
     state = "lost" if rc is None else "done" if rc == 0 else "cancelled" if cancelled else "failed"
@@ -821,6 +833,19 @@ fi
     else:
       raise ValueError(f"Build {build_id} is {b['state']}")
     self.wake.set()
+
+  def config_log(self, build_id) -> dict:
+    """The config.log of a build's configure step (autotools), or of the last one before it that has one (its
+    configure skipped: the build directory as that one configured it): {build (whose), text, size, cut (only its
+    end: a long one)}; build None: none."""
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    for x in [b] + self.q("SELECT id FROM builds WHERE code=? AND machine=? AND variant=? AND id<? ORDER BY id DESC LIMIT 200",
+                          (b["code"], b["machine"], b["variant"], build_id)):
+      f = self.logs / f"{x['id']}.config.log"
+      if f.exists():
+        data = f.read_bytes()
+        return {"build": x["id"], "text": data.decode("utf-8", "replace"), "size": len(data), "cut": len(data) >= CONFIG_LOG_MAX}
+    return {"build": None, "text": "", "size": 0, "cut": False}
 
   def read_log(self, build_id, offset=0, part=None) -> tuple[str, int, str, int]:
     """(log text from byte offset, at most LOG_CHUNK bytes, the new offset, state, the size of the whole log).

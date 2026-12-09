@@ -17,6 +17,7 @@ POLL_SECONDS = 3
 SNAPSHOT_TTL = 5  # s a snapshot of a local clone counts as current
 KEEP_JOBS = 30  # job directories kept per machine
 LOG_CHUNK = int(os.environ.get("SHIPYARD_LOG_CHUNK", 4_000_000))  # bytes of a log per read
+CONFIG_LOG_MAX = 16_000_000  # bytes of a config.log kept (autotools: of a configure step; a longer one: its end)
 ACTIVE = ("queued", "starting", "running")
 BAD = ("failed", "cancelled", "lost", "skipped")
 # Kinds of jobs: build (also NULL; the page's Update: what is needed, with the codes it needs first), the jobs of

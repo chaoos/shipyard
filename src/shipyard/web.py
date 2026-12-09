@@ -67,6 +67,9 @@ class Handler(BaseHandler):
   def get_diagnostics(self, arg, bid):
     self.send_json(self.hub.diagnostics(int(bid)) or {"items": [], "running": True})
 
+  def get_config_log(self, arg, bid):
+    self.send_json(self.hub.config_log(int(bid)))
+
   def get_log(self, arg, bid):
     text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)), arg.get("part"))
     self.send_json({"text": text, "offset": offset, "state": state, "size": size})
@@ -100,7 +103,8 @@ class Handler(BaseHandler):
     except Exception as e:
       remote = {"kind": "none", "why": str(e)}
     self.send_json({"cell": self.hub.cell(*key), "remote": remote,
-                    "builds": [dict(brief(b), progress=self.hub.progress_of(b), sections=list(self.hub.sections_of(b) or {}))
+                    "builds": [dict(brief(b), progress=self.hub.progress_of(b), sections=list(self.hub.sections_of(b) or {}),
+                                    config_log=(self.hub.logs / f"{b['id']}.config.log").exists())  # (autotools: its configure's)
                                for b in builds],
                     "preview": preview, "error": error})
 
@@ -345,6 +349,7 @@ Handler.ROUTES = [
   ("GET", r"/api/events", Handler.get_events),
   ("GET", r"/api/build/(\d+)", Handler.get_build),
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),
+  ("GET", r"/api/build/(\d+)/config_log", Handler.get_config_log),
   ("GET", r"/api/build/(\d+)/diagnostics", Handler.get_diagnostics),
   ("GET", r"/api/preview", Handler.get_preview),
   ("GET", r"/api/cell", Handler.get_cell),
