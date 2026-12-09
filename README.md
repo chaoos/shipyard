@@ -649,7 +649,29 @@ examples:
    the placeholders filled in (or exactly as written). The Summary warns of an input file nothing names (the job
    script, a use's text, another input file).
 7. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
-   partition) and the commands, e.g. `{launcher} {prefix}/bin/app input.txt`. *Programs in the build*
+   partition) and the commands, e.g. `{launcher} {prefix}/bin/app input.txt`. A new study starts with
+   one that fits it, as does *Example* (and it follows the study while it is not edited): only the
+   `{launcher} … PROGRAM` line is yours to fill in. With one code and no value in one run:
+   ```bash
+   {env}
+   {launcher} {prefix}/bin/PROGRAM --var1 {var1} --var2 {var2} > out.txt
+   ```
+   otherwise (several codes, builds that share runs, values in one run) a block of each code and of
+   each value, each point in its own directory, right however the runs are made:
+   ```bash
+   # shipyard: for kronos
+   (
+     {kronos.env}
+     # shipyard: for var1
+     # shipyard: for var2
+     cd {point_dir}
+     {launcher} {kronos.prefix}/bin/PROGRAM --var1 {var1} --var2 {var2} > out.txt
+     # shipyard: end
+     # shipyard: end
+   )
+   # shipyard: end
+   ```
+   (values used as flags: `{args}` instead; the output file then `{point_dir}/out.txt`). *Programs in the build*
    looks on the machine what the build of the run picked has in `{prefix}` (without an install
    step: `{build}`); a click writes `{prefix}/bin/app` into the script. It runs in the run's own
    directory. **`{env}`** loads its environment, on a line of its own before the first launch: the

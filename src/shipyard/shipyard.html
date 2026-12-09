@@ -5600,7 +5600,7 @@ function renameValue(f, a, b) {
     if (p.fixed && typeof p.fixed === 'object' && a in p.fixed && !(b in p.fixed)) p.fixed = Object.fromEntries(Object.entries(p.fixed).map(([k, v]) => [k === a ? b : k, v]));
   }
 }
-function scriptTemplate(f, unit = formUnits(f)[0]) {
+function scriptTemplate(f, unit = f && f.one_script && formUnits(f).length > 1 ? null : formUnits(f)[0]) {  // (unit: the runs it is of; null: all, one job script for all)
   const sc = f.scaling || {}, over = sc.kind ? (sc.over || 'nodes').trim() : '';
   const L = ['#!/bin/bash'];
   if (over === 'nodes') L.push('#SBATCH --nodes={nodes}', '#SBATCH --ntasks-per-node=4');
@@ -5611,18 +5611,34 @@ function scriptTemplate(f, unit = formUnits(f)[0]) {
   L.push('#SBATCH --time=00:30:00', '');
   if (over === 'threads') L.push('export OMP_NUM_THREADS={threads}');
   else if (over && !['nodes', 'ntasks', 'gpus'].includes(over)) L.push(`# {${over}}: how many ${over} this run has`);
-  const flags = (f.uses || []).some(u => u.value && u.as === 'flag');
-  if (unit && unit.group !== undefined) {  // (a run group: each build in a subshell, its own environment)
-    L.push("# each build: its environment (its build's env.sh, the run settings) in a subshell of its own, then its program");
-    for (const c of unitCodes(unit)) {  // (a code with several builds here: each by name, {CODE:VARIANT.env} …)
-      const mine = unit.builds.filter(x => x.split(':')[0] === c);
-      for (const b of mine.length > 1 ? mine : [c])
-        L.push('(', `  {${b}.env}`, `  {launcher} {${b}.prefix}/bin/PROGRAM` + (flags ? ' {args}' : '') + (mine.length > 1 ? ` > out_${b.split(':')[1]}.txt` : ''), ')');
-    }
+  // the program's command line: {args} (the values used as flags), each other value of the study as --NAME {NAME}, the first input file
+  const uses = (f.uses || []).filter(u => u.value), flags = uses.some(u => u.as === 'flag');
+  const used = new Set(uses.flatMap(u => [u.value, ...(u.values || [])]));
+  const named = (f.axes || []).filter(a => (a.name || '').trim()), dims = [];  // (each value, paired values together: a block each)
+  for (const a of named) {
+    const z = zipOf(a), d = z && dims.find(x => x.zip === z);
+    if (d) { d.names.push(a.name.trim()); d.one = d.one || !!a.one_run; } else dims.push({zip: z, names: [a.name.trim()], one: !!a.one_run});
+  }
+  const args = [...(flags ? ['{args}'] : []), ...named.map(a => a.name.trim()).filter(n => !used.has(n)).map(n => `--${n} {${n}}`), ...((f.files || []).length ? [f.files[0].name] : [])];
+  const prog = prefix => `{launcher} ${(f.profile || {}).tool ? '{profile} ' : ''}${prefix}/bin/PROGRAM${args.length ? ' ' + args.join(' ') : ''} > out.txt`;
+  const codes = unit ? unitCodes(unit) : formCodes(f);
+  if (!(unit && unit.group !== undefined) && codes.length === 1 && !dims.some(d => d.one)) {  // (one code, a run per point: no blocks)
+    L.push("# the environment: the build's env.sh and the run settings (machine, environment, code, study)", '{env}', '');
+    L.push("# runs in the run's own directory: its files are there", prog('{prefix}'));
     return L.join('\n') + '\n';
   }
-  L.push("# the environment: the build's env.sh and the run settings (machine, environment, code, study)", '{env}', '');
-  L.push("# runs in the run's own directory: its files are there", '{launcher} ' + ((f.profile || {}).tool ? '{profile} ' : '') + '{prefix}/bin/PROGRAM' + (flags ? ' {args}' : '') + ((f.files || []).length ? ' ' + f.files[0].name : ''));
+  // several codes, builds that share runs, values in one run: a block of each code (written into the runs that have a build of it,
+  // once per build), a block of each value (once per value in one run, else once), each point in its own directory
+  L.push("# each code: its lines written into the runs that have a build of it (once per build), its environment",
+    "# (its build's env.sh, the run settings) in a subshell of its own; each value: once per value of the run;",
+    "# each point: its own directory ({point_dir}, output files as {point_dir}/out.txt)");
+  for (const c of codes) {
+    L.push(`# shipyard: for ${c}`, '(', `  {${c}.env}`);
+    for (const d of dims) L.push(`  # shipyard: for ${d.names.join(', ')}`);
+    L.push('  cd {point_dir}', '  ' + prog(`{${c}.prefix}`));
+    for (const d of dims) L.push('  # shipyard: end');
+    L.push(')', '# shipyard: end');
+  }
   return L.join('\n') + '\n';
 }
 function exampleFile(f) {
@@ -6111,7 +6127,7 @@ function studyEditorHtml(isNew) {
       ${onHtml(f)}
       <div id="sf-progs">${progsHtml()}</div>
       ${profileHtml(f)}`,
-      `<button class="small" data-sexample="script" title="Replace it with an example that fits the scaling">Example</button>`],
+      `<button class="small" data-sexample="script" title="Replace it with an example that fits the study: its codes and how their builds share runs, the values (in one run or not), the scaling; only the PROGRAM line is yours to fill in">Example</button>`],
     ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script as shipyard submits it on each machine, with where each part comes from (the #SBATCH options of the machine, its environment, the code, the job script and the study; the run environment; every placeholder), and its files with the values filled in. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
       `<div id="sf-preview">${previewHtml()}</div>`],
     ['outputs', 'Output', 'Output files of each run', `The files each run writes that you want: copied back after each run, to keep and to take values from (in the study's <b>Post-process</b> tab, once runs have finished: text patterns, CSV columns, JSON keys, tried live on their output). They do not exist yet: give each a path, <b>relative to the run's own directory</b>, the directory its job script runs in, one per run (<span data-rundir>${runDirHtml()}</span>).
@@ -7471,9 +7487,11 @@ $('#run-view').addEventListener('change', ev => {
     runFormDirty = true;
     if (t.matches('[data-srow=axes] [data-r=one_run], [data-srow=axes] [data-r=zip]')) {  // (paired values: in one run together)
       const i = [...document.querySelectorAll('#study-form [data-srow=axes]')].indexOf(t.closest('[data-srow=axes]'));
+      const untouched = runForm && runForm.script === runForm._tmpl;  // (the example as it was: it follows)
       runForm = readStudyForm();
       const a = runForm.axes[i], on = t.matches('[data-r=one_run]') ? a.one_run : runForm.axes.some(x => x !== a && x.zip && x.zip === a.zip && x.one_run) || a.one_run;
       if (a.zip) runForm.axes.forEach(x => { if (x.zip === a.zip) x.one_run = on; });
+      if (untouched && runForm.script === runForm._tmpl) runForm.script = runForm._tmpl = scriptTemplate(runForm);
       renderRunInnerKeep(); schedulePreview();
       return;
     }
@@ -7608,7 +7626,7 @@ $('#run-view').addEventListener('click', async ev => {
   if (exm) {
     runForm = readStudyForm(); runFormDirty = true;
     if (exm.dataset.sexample === 'script') {
-      const tmpl = scriptTemplate(runForm);
+      const tmpl = scriptTemplate(runForm, runForm.one_script && formUnits(runForm).length > 1 ? null : curUnit(runForm));
       if (runForm.script.trim() && runForm.script !== runForm._tmpl && runForm.script !== tmpl && !confirm('Replace the job script by the example?')) return;
       runForm.script = runForm._tmpl = tmpl;
     } else {
