@@ -1409,7 +1409,7 @@ function renderPop() {
     <span style="margin-left:auto"><button class="small" data-close>✕</button></span></div>
     ${c.error ? `<pre class="meta">${esc(c.error)}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(c.poll_error)}</pre>` : ''}
     <p class="meta">${c.ok_at ? `last call worked ${ago(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
-    <pre>shipyard connect ${esc(popFor)}</pre>
+    <div class="row" style="align-items:center;gap:6px"><pre style="margin:0;flex:1">shipyard connect ${esc(popFor)}</pre><button class="small" data-copy="${esc('shipyard connect ' + popFor)}" title="Copy the command, to paste it into a terminal">Copy</button></div>
     <div class="row"><button data-act="connect">Connect</button><button data-act="reconnect">Reconnect</button><button data-act="disconnect">Disconnect</button></div></div>`;
 }
 
