@@ -5806,6 +5806,7 @@ function runGroupsHtml(f) {
   const lonely = gs.map((g, k) => g.length === 1 ? `${k + 1}` : '').filter(Boolean);
   return `<table class="kv tgtable"><tr><th>build</th><th>run group</th></tr>${rows}</table>
     <div class="meta" style="margin-top:4px">${ids.length} builds in ${runsOf.length} run${runsOf.length !== 1 ? 's' : ''} per point: ${runsOf.join(', ')}</div>
+    ${units.length > 1 ? `<div class="row" style="margin-top:4px;gap:6px"><span class="meta">job scripts (tab Job script):</span>${scriptModeHtml(f)}</div>` : ''}
     ${lonely.length ? `<div class="warnt">run group ${lonely.join(', ')}: one build alone (it runs alone): give it another build, or –</div>` : ''}`;
 }
 function codeSelHtml(f, v, title, all = true) {  // (several codes: which one a use, file, edit or value taken is of)
@@ -5813,6 +5814,13 @@ function codeSelHtml(f, v, title, all = true) {  // (several codes: which one a 
   if (fc.length < 2 && !v) return '';
   const opts = [...(all ? [['', 'every code']] : v ? [] : [['', 'choose the code…']]), ...fc.map(x => [x, x]), ...(v && !fc.includes(v) ? [[v, v + ' (not a code of the study)']] : [])];
   return `<select data-r="code" title="${esc(title)}" class="${!v && !all ? 'bad' : ''}">${opts.map(([x, l]) => `<option value="${esc(x)}" ${x === (v || '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+}
+function scriptModeHtml(f) {  // (several kinds of runs: one job script for all, or one per code's builds that run alone and per run group)
+  if (formUnits(f).length < 2) return '';
+  return `<span class="segs" style="margin-bottom:0" title="the job scripts of the study's runs">${[
+    ['one', 'one job script for all', "One job script for every run: each code's lines in a # shipyard: for CODE block, written only into the runs that have a build of the code (study.toml: script = \"job.sbatch\")"],
+    ['each', 'a job script per code and run group', "A job script of each code's builds that run alone and of each run group, each its own #SBATCH options and lines (study.toml: script = { CODE = … }, run_groups = [{ builds = […], script = … }])"]]
+    .map(([k, l, tt]) => `<a class="${(k === 'one') === !!f.one_script ? 'on' : ''}" data-sfmode="${k}" title="${esc(tt)}">${l}</a>`).join('')}</span>`;
 }
 function scriptCodesHtml(f) {  // (several job scripts: a code's builds that run alone, each run group; one shown)
   const units = formUnits(f), cur = curUnit(f);
@@ -5824,7 +5832,7 @@ function scriptCodesHtml(f) {  // (several job scripts: a code's builds that run
 )
 # shipyard: end`)}</pre>is written as ${bs.map(b => `<code># ${esc(b)}</code> ( … )`).join(', then ')}, each copy with that build's environment, prefix and variant`).join('')}</div>` : '';
   if (units.length < 2) return help;
-  const oneBox = `<label class="meta" title="One job script for every run: each code's lines in a # shipyard: for CODE block, written only into the runs that have a build of the code. Off: a job script per code (its builds that run alone) and per run group"><input type="checkbox" data-s="one_script" ${f.one_script ? 'checked' : ''}> one job script for all</label>`;
+  const oneBox = scriptModeHtml(f);
   if (f.one_script) {
     const codes = formCodes(f);
     return `<div class="row" style="margin:4px 0;gap:6px">${oneBox}<span class="meta">for every run: ${units.map(u => u.group !== undefined ? `[${u.builds.map(esc).join(' + ')}]` : u.builds.map(x => `[${esc(x)}]`).join(', ')).join(', ')}</span></div>
@@ -7542,6 +7550,19 @@ $('#run-view').addEventListener('click', async ev => {
     return sourcePreview();
   }
   if (t.closest('[data-ssrctry]')) return sourcePreview();
+  const smode = t.closest('[data-sfmode]');
+  if (smode && $('#study-form')) {  // (one job script for all, or one per code's builds alone and per run group)
+    runForm = readStudyForm();
+    const one = smode.dataset.sfmode === 'one';
+    if (one && !runForm.one_script) {  // (the one shown stays: the others are dropped, asked first when they differ)
+      const others = Object.entries(runForm.scripts || {}).filter(([, x]) => x.replace(/\s+$/, '') !== (runForm.script || '').replace(/\s+$/, ''));
+      if (others.length && !confirm(`One job script for all: the one shown (${curUnit(runForm).label}) is kept, the job script${others.length > 1 ? 's' : ''} of ${others.map(([k]) => (formUnits(runForm).find(u => u.key === k) || {label: k}).label).join(', ')} dropped. Go on?`)) return;
+      delete runForm.scripts; runForm.one_script = true;
+    } else if (!one && runForm.one_script) {  // (each starts as the one)
+      runForm.one_script = false; runForm.scripts = Object.fromEntries(formUnits(runForm).map(u => [u.key, runForm.script]));
+    }
+    renderRunInnerKeep(); return schedulePreview(100);
+  }
   const scd = t.closest('[data-sfscode], [data-sfscopy]');
   if (scd && $('#study-form')) {  // (several codes: another code's job script, or a copy of it in the one shown)
     runForm = readStudyForm();

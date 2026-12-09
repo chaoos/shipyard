@@ -462,7 +462,8 @@ examples:
    is written as `# quda:a` ( … ), then `# quda:b` ( … ). A code with one build in the group needs no
    block (`{quda.env}`, `{quda.prefix}`), nor does a study of one code (`{env}`, `{prefix}`).
 
-   **One job script for all runs** (*one job script for all* in the tab Job script; `script = "job.sbatch"`
+   **One job script for all runs** (*one job script for all*, or *a job script per code and run group*: a
+   switch under the run groups and in the tab Job script, once the study has two kinds of runs; `script = "job.sbatch"`
    with run groups, or builds that run alone beside them): each code's lines in a block
    `# shipyard: for CODE` … `# shipyard: end`, written into the runs that have a build of the code
    and left out of the others. In a run group a copy per build (`{code}`, `{variant}`, `{CODE.env}`,
