@@ -416,7 +416,8 @@ examples:
    own per group, `run_groups = [{ builds = ["quda:a", "quda:b"], script = "job.group1.sbatch" }]`
    (a build is in one run group at most; one of `one_run = ["code"]`, of before, is all the builds
    in one). A run of a group is named after its builds (`run_group=quda-a+quda-b_…`). *Job script*
-   has a tab per code with builds that run alone and one per group, *run group 1*, *run group 2* …
+   has one job script for all of them (*one job script for all*, see below; the default while the study
+   has one), or a tab per code with builds that run alone and one per group, *run group 1*, *run group 2* …
    (*Copy from* another of the same kind). A group's job script runs each of its builds:
    `{kronos.env}`, `{quda.env}` load each code's environment (its build's env.sh and run settings; each on a line of its own, before
    that code's first launch), `{kronos.prefix}`, `{quda.build}`, `{quda.src}` are each code's build
@@ -458,9 +459,38 @@ examples:
    )
    # shipyard: end
    ```
-   is written as `# quda:a` ( … ), then `# quda:b` ( … ). Only for a code with two or more builds in
-   the run group: a code whose builds run alone, or with one build in the group, needs no block
-   (`{env}`, `{prefix}`; `{quda.env}`, `{quda.prefix}`). Give each build its own output file; the
+   is written as `# quda:a` ( … ), then `# quda:b` ( … ). A code with one build in the group needs no
+   block (`{quda.env}`, `{quda.prefix}`), nor does a study of one code (`{env}`, `{prefix}`).
+
+   **One job script for all runs** (*one job script for all* in the tab Job script; `script = "job.sbatch"`
+   with run groups, or builds that run alone beside them): each code's lines in a block
+   `# shipyard: for CODE` … `# shipyard: end`, written into the runs that have a build of the code
+   and left out of the others. In a run group a copy per build (`{code}`, `{variant}`, `{CODE.env}`,
+   `{CODE.prefix}` that build's, a comment `# CODE:VARIANT` before it); in the runs of a build alone
+   written once, `{CODE.env}`, `{CODE.prefix}`, `{CODE.build}` its `{env}`, `{prefix}`, `{build}`.
+   Lines outside the blocks go into every run; another code's `{CODE.env}` there is a problem of the
+   study (its runs have no build of it). Grouping the builds differently, or adding a code that runs
+   alone, then needs no change to the script:
+   ```bash
+   # shipyard: for kronos
+   (
+     {kronos.env}
+     # shipyard: for L
+     {launcher} {kronos.build}/benchmarks/WilsonDirac --nx {L} > kronos_{L}.out
+     # shipyard: end
+   )
+   # shipyard: end
+   # shipyard: for quda
+   (
+     {quda.env}
+     # shipyard: for L
+     {launcher} {quda.prefix}/bin/dslash_test --dim {L} {L} {L} {L} > quda_{L}.out
+     # shipyard: end
+   )
+   # shipyard: end
+   ```
+   Unticked: a job script per code (its builds that run alone) and per run group, `script = { CODE = "…" }`
+   and `run_groups = [{ builds = […], script = "…" }]`. Give each build its own output file; the
    placeholders on the right list each build's. Each build is a point of the run (a row of the
    results, `code` and `variant` its columns); a value taken with `code = …` comes from that code's
    lines (two builds writing to one stdout: patterns that tell them apart, or a file of each). The run
@@ -531,7 +561,8 @@ examples:
      # shipyard: end
      ```
      (blocks nest; `# shipyard: for a, b` goes through both; each copy starts with a comment naming its
-     value), or with a loop of your own: outside a block `{lattice}` is all its values, separated by
+     value; a block of a value not in one run is written once, with the run's value, so ticking or
+     unticking *in one run* needs no change to the script), or with a loop of your own: outside a block `{lattice}` is all its values, separated by
      spaces (`for L in {lattice}; do …; done`). `{lattice[0]}`, arithmetic of it and `{args}` only where
      it has one value; the `#SBATCH` lines, *tasks per run* and the input files cannot use it (the job,
      its size and its files are the run's), nor can a use at compile time, as an environment variable or

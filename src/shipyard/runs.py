@@ -30,7 +30,7 @@ from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_labe
 from .studies import (TRIAL, column_units, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
-                      script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN)
+                      script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped)
 from .config import PLACEHOLDER, run_table
 
 UNDER_WAY = ("waiting", "submitting", "pending", "running")
@@ -1270,7 +1270,7 @@ rm -rf "$d"
               x["value"] = env_of_tok.get(x["value"].strip(), "\n".join(block) if x["value"].strip() == ENV_TOKEN else x["value"])
         put(tree)
         lines = s.script_text.splitlines(keepends=True)
-        ex["script_tree"] = ph_tokens("".join(lines[:script_header_end(lines)]), values) + tree
+        ex["script_tree"] = ph_tokens(drop_skipped("".join(lines[:script_header_end(lines)])), values) + tree
       for c, b in (blocks or {None: block}).items():
         ex["placeholders"][f"{c}.env" if c else "env"] = {
           "value": "\n".join(b), "layer": None, "used": True,
@@ -1408,7 +1408,7 @@ rm -rf "$d"
     for e in [*(x for o in opts for x in o["tokens"]), *(x for e in env_lines for x in e["tokens"])]:
       if "ph" in e:
         used.update(e.get("names") or [e["ph"]])  # (an expression: each value in it)
-    script = ph_tokens(s.script_text, values)
+    script = ph_tokens(drop_skipped(s.script_text), values)
     used |= {n for e in script if "ph" in e for n in e.get("names") or [e["ph"]]}
     for k in reversed(list(s.computed)):  # (a computed value used: the values it is worked out of too)
       if k in used:
