@@ -381,7 +381,9 @@ examples:
    left out: its `default`) and its own job script (`script = { kronos = "job.kronos.sbatch", quda =
    "job.quda.sbatch" }`, so two codes may ask for different `#SBATCH` options; one `script = "…"` is
    for all codes). `code = "…"` on a `[[use]]`, `[[patch]]`, `[[files]]` or `[[extract]]` makes it
-   that code's only (a value taken under the same name of each code is one column); a use compiled
+   that code's only (a value taken under the same name of each code is one column; in units of their
+   own, `unit = "s"` of kronos, `unit = "µs"` of quda: in the first's, the others' values converted, `× 1e-06`;
+   units that cannot be, `s` and `GB/s`, are an error: two names then); a use compiled
    in and a patch must name their code. Each run builds and runs only its own code. On the form: the
    variants of each code under *variants*; *Job script* has a tab per code (*Copy from* another);
    a use, a file of *Input* and a value taken (Post-process) have a *code* (every code by default);

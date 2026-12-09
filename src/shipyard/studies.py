@@ -2206,6 +2206,49 @@ def set_lines(text: str, lines: list[tuple[str, str]]) -> str:
   return "\n".join(out) + "\n"
 
 
+# A value's unit (a name taken of each code, in units of their own: one column, in the unit of the first): SI and binary
+# prefixes on s, min, h, B, bit, Flop, flops, Hz, …; a rate X/Y.
+UNIT_PREFIX = {"": 1, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18, "m": 1e-3, "u": 1e-6, "µ": 1e-6,
+               "μ": 1e-6, "n": 1e-9, "p": 1e-12, "f": 1e-15, "Ki": 2 ** 10, "Mi": 2 ** 20, "Gi": 2 ** 30, "Ti": 2 ** 40, "Pi": 2 ** 50}
+UNIT_BASE = {"s": ("s", 1), "sec": ("s", 1), "min": ("s", 60), "h": ("s", 3600), "B": ("B", 1), "byte": ("B", 1), "bytes": ("B", 1),
+             "bit": ("bit", 1), "b": ("bit", 1), "Flop": ("flop", 1), "flop": ("flop", 1), "FLOP": ("flop", 1),
+             "Flops": ("flop/s", 1), "flops": ("flop/s", 1), "FLOPS": ("flop/s", 1), "Hz": ("Hz", 1)}
+
+
+def unit_scale(u) -> tuple[str, float] | None:
+  """(its kind, its size in the kind's unit) of a unit: s, ms, µs, min, h, GB/s, GiB, GFlop/s, Gflops, it/s (of a
+  count, X/s: X its kind); None: not one known."""
+  u = str(u or "").strip().replace(" ", "")
+  if u.count("/") == 1:
+    a, b = u.split("/")
+    x, y = unit_scale(a) or ((a, 1.0) if re.fullmatch(r"[A-Za-z_]+", a) else None), unit_scale(b)
+    return (f"{x[0]}/{y[0]}", x[1] / y[1]) if x and y else None
+  for base in sorted(UNIT_BASE, key=len, reverse=True):
+    if u.endswith(base) and u[:-len(base)] in UNIT_PREFIX:
+      kind, f = UNIT_BASE[base]
+      return kind, UNIT_PREFIX[u[:-len(base)]] * f
+  return None
+
+
+def unit_factor(src, dst) -> float | None:
+  """What a value in unit src is multiplied by to be in unit dst (1: the same, or one of them none); None: it cannot
+  be (not the same kind: s and GB/s; or one not known)."""
+  src, dst = str(src or "").strip(), str(dst or "").strip()
+  if not src or not dst or src == dst:
+    return 1.0
+  a, b = unit_scale(src), unit_scale(dst)
+  return a[1] / b[1] if a and b and a[0] == b[0] else None
+
+
+def column_units(cols) -> dict:
+  """{name: its unit}: that of the first with one (a name taken of each code: its column in that unit)."""
+  out = {}
+  for e in cols:
+    if str(e.get("unit") or "").strip() and e["name"] not in out:
+      out[e["name"]] = str(e["unit"]).strip()
+  return out
+
+
 def check_extract(rows, where: str) -> list[dict]:
   """[[extract]]: the values taken from each run's files: name, file (a pattern; stdout), how (regex: its ( ) is the
   value; csv: a column; json: a key), type, match (first, last, all)."""
@@ -2248,6 +2291,15 @@ def check_extract(rows, where: str) -> list[dict]:
     m = e.get("match", "last")
     if m not in ("first", "last", "all") and not (isinstance(m, int) and not isinstance(m, bool) and m >= 0):
       raise ValueError(f"{where}: {e['name']}: match = first, last (default), all, or a number n (the n-th, from 0)")
+  units = column_units(rows)  # (a name of each code in units of their own: one column, converted into the first's)
+  for e in rows:
+    u = str(e.get("unit") or "").strip()
+    if e.get("type", "float") != "str" and unit_factor(u, units.get(e["name"])) is None:
+      first = next(x for x in rows if x["name"] == e["name"] and str(x.get("unit") or "").strip())
+      of = lambda x: f" (of {x['code']})" if x.get("code") else ""  # noqa: E731
+      raise ValueError(f"{where}: {e['name']}: its unit {u}{of(e)} cannot be converted into {units[e['name']]}{of(first)}, the unit "
+                       f"of its column (the first {e['name']}'s): not the same kind (s, ms, µs, min, h; GB/s, MiB/s; GFlop/s …), "
+                       "or one not known. Give it another name, or the same unit")
   return rows
 
 
@@ -2669,6 +2721,7 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
   column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point)."""
   out, problems = {}, []
   outputs = getattr(study, "output_paths", {})
+  units = column_units(study.extract)  # (a name of each code in units of their own: in the first's)
   for e in study.extract:
     if e.get("code") and values.get("code", e["code"]) != e["code"]:  # (of another code's runs)
       continue
@@ -2705,6 +2758,9 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
     except ValueError:
       problems.append(f"{e['name']}: {found[-1]!r} is not a {e.get('type', 'float')}")
       continue
+    k = unit_factor(e.get("unit"), units.get(e["name"])) if conv is not str else 1.0
+    if k not in (1.0, None):  # (e.g. µs, its column in s: × 1e-06)
+      vals = [float(f"{v * k:.12g}") for v in vals]
     m = e.get("match", "last")
     if isinstance(m, int):  # (the n-th, from 0)
       if m >= len(vals):

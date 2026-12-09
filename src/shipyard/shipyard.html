@@ -4526,7 +4526,40 @@ function ppSameFile(i) {
   const n = ppNames(f)[i];
   return o.same_file.find(x => x.name === n && (x.code || '') === (e.code || '')) || null;
 }
+// A value's unit (as the server's unit_scale): [its kind, its size in the kind's unit]; null: not one known
+const UNIT_PREFIX = {'': 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18, m: 1e-3, u: 1e-6, 'µ': 1e-6, 'μ': 1e-6, n: 1e-9, p: 1e-12, f: 1e-15, Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40, Pi: 2 ** 50};
+const UNIT_BASE = {s: ['s', 1], sec: ['s', 1], min: ['s', 60], h: ['s', 3600], B: ['B', 1], byte: ['B', 1], bytes: ['B', 1], bit: ['bit', 1], b: ['bit', 1],
+  Flop: ['flop', 1], flop: ['flop', 1], FLOP: ['flop', 1], Flops: ['flop/s', 1], flops: ['flop/s', 1], FLOPS: ['flop/s', 1], Hz: ['Hz', 1]};
+function unitScale(u) {
+  u = String(u || '').trim().replace(/ /g, '');
+  if ((u.match(/\//g) || []).length === 1) {
+    const [a, b] = u.split('/'), x = unitScale(a) || (/^[A-Za-z_]+$/.test(a) ? [a, 1] : null), y = unitScale(b);
+    return x && y ? [`${x[0]}/${y[0]}`, x[1] / y[1]] : null;
+  }
+  for (const base of Object.keys(UNIT_BASE).sort((a, b) => b.length - a.length))
+    if (u.endsWith(base) && u.slice(0, u.length - base.length) in UNIT_PREFIX) return [UNIT_BASE[base][0], UNIT_PREFIX[u.slice(0, u.length - base.length)] * UNIT_BASE[base][1]];
+  return null;
+}
+function unitFactor(src, dst) {  // (a value in src × this: in dst; 1: the same or one none; null: it cannot be)
+  src = String(src || '').trim(); dst = String(dst || '').trim();
+  if (!src || !dst || src === dst) return 1;
+  const a = unitScale(src), b = unitScale(dst);
+  return a && b && a[0] === b[0] ? a[1] / b[1] : null;
+}
+// a value of a name an earlier one (of another code) has too, in another unit: in that one's column, converted
+function ppUnitHtml(i) {
+  const ex = (runPost.form || {}).extract || [], e = ex[i], n = e && String(e.name || '').trim(), u = e && String(e.unit || '').trim();
+  if (!n || !u || e.type === 'str') return '';
+  const first = ex.find(x => String(x.name || '').trim() === n && String(x.unit || '').trim());
+  if (!first || first === e || String(first.unit).trim() === u) return '';
+  const cu = String(first.unit).trim(), k = unitFactor(u, cu), of = x => x.code ? ` of ${esc(x.code)}` : '';
+  return k === null ? `<div class="banner err" style="margin:0"><code>${esc(n)}</code>${of(e)} in ${esc(u)} cannot be in one column with <code>${esc(n)}</code>${of(first)} in ${esc(cu)} (the column's unit: the first's): not the same kind of unit (s, ms, µs, min, h; GB/s, MiB/s; GFlop/s …), or one not known. Give it another name, or the same unit</div>`
+    : `<div class="meta">One column with <code>${esc(n)}</code>${of(first)}, in its unit ${esc(cu)}: these values (in ${esc(u)}) × ${esc(String(+k.toPrecision(12)))}</div>`;
+}
 function ppWarnHtml(i) {
+  return ppUnitHtml(i) + ppSameHtml(i);
+}
+function ppSameHtml(i) {
   const x = ppSameFile(i);
   if (!x) return '';
   const miss = (x.why.match(/no \{(\w+)\}/) || [])[1];
