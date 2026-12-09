@@ -3869,6 +3869,10 @@ let runTrialMap = {}; try { runTrialMap = JSON.parse(localStorage.getItem('shipy
 const inTrial = () => runTrialMap[runSel] === true;
 function setTrial(on) { runTrialMap[runSel] = !!on; try { localStorage.setItem('shipyard.trialmode', JSON.stringify(runTrialMap)); } catch (e) { /* (not kept) */ } }
 const trialQ = () => inTrial() ? '?trial=1' : '';
+const runTogetherText = d => {  // (the study's builds that run together, and whether others run alone)
+  const all = Object.entries(d.targets_of || {}).flatMap(([c, o]) => Object.keys(o).map(v => `${c}:${v}`)), n = d.together.flat().length;
+  return 'run together: ' + d.together.map(g => g.map(esc).join(' + ')).join('; ') + (n < all.length ? ', the others a run of each' : '');
+};
 const TRIAL_OK = {ok: 'done', outdated: 'stale', failed: 'failed', 'no values': 'failed', 'under way': 'running', none: 'new'};  // (badge colours)
 const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!runOn || r.target === runOn);  // (a run the actions are for)
 const bOn = b => !runOn || b.target === runOn;  // (a build shown in the tab Builds, and that Build may act on)
@@ -4134,7 +4138,7 @@ function renderRunInner(v) {
         ${trial ? btn('deltrials', 'Delete trial data…', 'Delete the trial runs, their files copied back, their results and their directories on the machines (asks first, with what goes)', !d.trial_runs) : ''}
         ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
     ${d.description ? `<div class="sdesc">${mdBlock(d.description)}</div>` : ''}
-    <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.join(', '))} (${(d.one_run || []).includes('code') ? 'each run runs all of them' : 'a run of each'}) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].join(', '))}` : `${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))}`} · ${trial ? `${d.runs.length} trial run${d.runs.length !== 1 ? 's' : ''} (the last Try: ${d.trial_repeats} repeat${d.trial_repeats > 1 ? 's' : ''}${d.trial_warmup ? `, ${d.trial_warmup} warm-up` : ''})` : `${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}`}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
+    <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.join(', '))} (${(d.together || []).length ? runTogetherText(d) : 'a run of each'}) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].join(', '))}` : `${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))}${(d.together || []).length ? ' (' + runTogetherText(d) + ')' : ''}`} · ${trial ? `${d.runs.length} trial run${d.runs.length !== 1 ? 's' : ''} (the last Try: ${d.trial_repeats} repeat${d.trial_repeats > 1 ? 's' : ''}${d.trial_warmup ? `, ${d.trial_warmup} warm-up` : ''})` : `${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}`}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
     <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(esc).join('\n')}</div>` : ''}
@@ -5155,7 +5159,7 @@ function renameValue(f, a, b) {
   for (const o of f.outputs || []) o.path = ph(o.path);
   if (f.profile) f.profile.options = ph(f.profile.options);
 }
-function scriptTemplate(f) {
+function scriptTemplate(f, unit = formUnits(f)[0]) {
   const sc = f.scaling || {}, over = sc.kind ? (sc.over || 'nodes').trim() : '';
   const L = ['#!/bin/bash'];
   if (over === 'nodes') L.push('#SBATCH --nodes={nodes}', '#SBATCH --ntasks-per-node=4');
@@ -5167,10 +5171,14 @@ function scriptTemplate(f) {
   if (over === 'threads') L.push('export OMP_NUM_THREADS={threads}');
   else if (over && !['nodes', 'ntasks', 'gpus'].includes(over)) L.push(`# {${over}}: how many ${over} this run has`);
   const flags = (f.uses || []).some(u => u.value && u.as === 'flag');
-  const fc = formCodes(f);
-  if (fc.length > 1 && f.codes_one_run) {  // (each run runs every code: each in a subshell, its own environment)
-    L.push("# each code: its environment (its build's env.sh, the run settings) in a subshell of its own, then its program");
-    for (const c of fc) L.push('(', `  {${c}.env}`, `  {launcher} {${c}.prefix}/bin/PROGRAM` + (flags ? ' {args}' : ''), ')');
+  if (unit && unit.group !== undefined) {  // (builds that run together: each in a subshell, its own environment)
+    L.push("# each build: its environment (its build's env.sh, the run settings) in a subshell of its own, then its program");
+    for (const c of unitCodes(unit)) {
+      const n = unit.builds.filter(x => x.split(':')[0] === c).length;
+      if (n > 1) L.push(`# shipyard: for ${c}`, `# (written once per build of ${c}: its environment, its prefix, its variant)`);
+      L.push('(', `  {${c}.env}`, `  {launcher} {${c}.prefix}/bin/PROGRAM` + (flags ? ' {args}' : '') + (n > 1 ? ` > out_{${c}.variant}.txt` : ''), ')');
+      if (n > 1) L.push('# shipyard: end');
+    }
     return L.join('\n') + '\n';
   }
   L.push("# the environment: the build's env.sh and the run settings (machine, environment, code, study)", '{env}', '');
@@ -5322,36 +5330,58 @@ function pointCount(f) {
   const inOne = named.filter(a => a.one_run), seen = new Set();
   let per = 1;
   for (const a of inOne) { const g = zipOf(a); if (g && seen.has(g)) continue; if (g) seen.add(g); per *= axisValues(a).length; }
-  const fc = formCodes(f), vo = f.variants_of || {};  // (each code with each of its variants: points of their own; all codes in one run: a point each of every run)
-  const cv = fc.reduce((n, c) => n + Math.max(1, ((vo[c] || (c === f.code ? f.variants : null) || ['default']).filter(Boolean)).length), 0) || 1;
-  prod *= cv;
-  const codesIn = fc.length > 1 && f.codes_one_run;
-  const several = codesIn ? fc.filter(c => ((vo[c] || (c === f.code ? f.variants : null) || ['default']).filter(Boolean)).length > 1) : [];
-  if (several.length) return `<span class="cellerr">${several.map(esc).join(', ')} ${several.length > 1 ? 'have' : 'has'} several variants: not yet with all codes in one run (Where: a variant of each code, or the codes not in one run)</span>`;
-  if (codesIn) { per *= fc.length; inOne.unshift({name: 'code'}); }
-  const n = prod, t = (f.targets || []).length, r = Math.max(1, parseInt(f.repeats) || 1), k = per > 0 ? n / per : 0;
+  // (each build, a code with a variant: points of its own; builds that run together: one run of a point of each)
+  const nb = Math.max(1, buildIds(f).length), units = formUnits(f), together = units.some(u => u.group !== undefined);
+  const per1 = units.reduce((m, u) => m + (u.group !== undefined ? 1 : u.builds.length), 0) || 1;  // (runs of one point of the values)
+  const n = prod * nb, t = (f.targets || []).length, r = Math.max(1, parseInt(f.repeats) || 1), k = per > 0 ? prod / per * per1 : 0;
   const w = parseInt(f.warmup) || 0;
-  const runs = per > 1 ? `${k} run${k !== 1 ? 's' : ''} of ${per} points each (${esc([...new Set(inOne.map(a => zipOf(a) ? 'paired ' + zipOf(a) : a.name.trim()))].join(', '))} in one run)` : `${n} point${n !== 1 ? 's' : ''}`;
-  return `${runs} × ${t} target${t !== 1 ? 's' : ''}${r > 1 ? ` × ${r} repeats` : ''} = <b>${k * t * r} runs</b>${per > 1 ? ` (${n * t * r} points in the results)` : ''}${w > 0 ? (w < r ? ` (${k * t * w} warm-up)` : ' <span class="bad">· the warm-up repeats must be fewer than the repeats</span>') : ''}`;
+  const why = [...new Set(inOne.map(a => zipOf(a) ? 'paired ' + zipOf(a) : a.name.trim()))].map(esc).concat(together ? ['builds run together'] : []);
+  const runs = k !== n ? `${k} run${k !== 1 ? 's' : ''} of ${n} point${n !== 1 ? 's' : ''} (${why.join(', ')} in one run)` : `${n} point${n !== 1 ? 's' : ''}`;
+  return `${runs} × ${t} target${t !== 1 ? 's' : ''}${r > 1 ? ` × ${r} repeats` : ''} = <b>${k * t * r} runs</b>${k !== n ? ` (${n * t * r} points in the results)` : ''}${w > 0 ? (w < r ? ` (${k * t * w} warm-up)` : ' <span class="bad">· the warm-up repeats must be fewer than the repeats</span>') : ''}`;
 }
 const ONE_TIP = 'In one run: all its values go into each run, instead of a run per value (the runs are not multiplied by it). The job script goes through them: a block # shipyard: for NAME … # shipyard: end (written once per value, {NAME} that value), or {NAME} (all of them, separated by spaces) in a loop of your own. Each value is still a point of its own in the results and plots: give each its own output file ({NAME} in its path). Not for a value compiled in, nor one the #SBATCH lines use. Paired values: the group.';
 const formCodes = f => ((f && f.codes && f.codes.length ? f.codes : [f && f.code]) || []).filter(Boolean);  // (the study's codes)
-let sfScriptCode = null;  // (several codes: whose job script tab Job script shows)
-const CODES_ONE_TIP = 'All in one run: each run (one job) has a build of each code and one job script that runs them all ({CODE.env} loads a code\'s environment, best each in a subshell ( … ); {CODE.prefix}, {CODE.build} its build); each code is still a point of the run, a row of the results. Off: each code its own runs and job script.';
+let sfScriptCode = null;  // (several job scripts: whose the tab Job script shows; the field says whose it holds: data-unit)
+// The builds of a study: each code with each of its variants, CODE:VARIANT. Builds can run together (together: groups,
+// numbered 1, 2 … in the form): a run has a build of each; the others run alone
+const variantsOfForm = (f, c) => ((((f.variants_of || {})[c]) || (c === f.code ? f.variants : null) || ['default'])).filter(Boolean);
+const buildIds = f => formCodes(f).flatMap(c => variantsOfForm(f, c).map(v => `${c}:${v}`));
+const tgGroups = f => { const ids = buildIds(f); return (f.together || []).map(g => (Array.isArray(g) ? g : (g && g.builds) || []).filter(x => ids.includes(x))); };
+// what makes runs of its own, a job script each (tab Job script): a code's builds that run alone, each group of two or more
+function formUnits(f) {
+  const gs = tgGroups(f), ids = buildIds(f), grouped = new Set(gs.filter(g => g.length > 1).flat()), out = [];
+  for (const c of formCodes(f)) { const solo = ids.filter(x => x.split(':')[0] === c && !grouped.has(x)); if (solo.length) out.push({key: c, builds: solo, label: c}); }
+  gs.forEach((g, k) => { if (g.length > 1) out.push({key: `together:${k + 1}`, builds: g, label: `together ${k + 1}`, group: k}); });
+  return out;
+}
+const unitCodes = u => [...new Set(u.builds.map(x => x.split(':')[0]))];
+const curUnit = f => (us => us.find(u => u.key === sfScriptCode) || us[0] || {key: f.code, builds: [], label: f.code})(formUnits(f));
+// the builds and how they run (tab Where): a select each, run together: –, 1, 2 …
+function togetherHtml(f) {
+  const ids = buildIds(f), gs = tgGroups(f), units = formUnits(f);
+  const max = Math.max(1, Math.min(Math.floor(ids.length / 2), gs.filter(g => g.length > 1).length + 1), gs.length);
+  const num = x => gs.findIndex(g => g.includes(x)) + 1;
+  const rows = ids.map(x => `<tr><td class="mono">${esc(x)}</td><td><select data-tg="${esc(x)}" title="builds with the same number share a run (one job, a job script that runs each); –: a run of its own">${['', ...Array.from({length: max}, (_, i) => String(i + 1))].map(v => `<option value="${v}" ${String(num(x) || '') === v ? 'selected' : ''}>${v || '–'}</option>`).join('')}</select></td></tr>`).join('');
+  const runsOf = units.flatMap(u => u.group !== undefined ? [`[${u.builds.map(esc).join(' + ')}]`] : u.builds.map(x => `[${esc(x)}]`));
+  const lonely = gs.map((g, k) => g.length === 1 ? `${k + 1}` : '').filter(Boolean);
+  return `<table class="kv tgtable"><tr><th>build</th><th>run together</th></tr>${rows}</table>
+    <div class="meta" style="margin-top:4px">${ids.length} builds in ${runsOf.length} run${runsOf.length !== 1 ? 's' : ''} per point: ${runsOf.join(', ')}</div>
+    ${lonely.length ? `<div class="warnt">run together ${lonely.join(', ')}: one build alone (it runs alone): give it another build, or –</div>` : ''}`;
+}
 function codeSelHtml(f, v, title, all = true) {  // (several codes: which one a use, file, edit or value taken is of)
   const fc = formCodes(f);
   if (fc.length < 2 && !v) return '';
   const opts = [...(all ? [['', 'every code']] : v ? [] : [['', 'choose the code…']]), ...fc.map(x => [x, x]), ...(v && !fc.includes(v) ? [[v, v + ' (not a code of the study)']] : [])];
   return `<select data-r="code" title="${esc(title)}" class="${!v && !all ? 'bad' : ''}">${opts.map(([x, l]) => `<option value="${esc(x)}" ${x === (v || '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 }
-function scriptCodesHtml(f) {  // (several codes, each its own runs: a job script each, one shown)
-  const fc = formCodes(f);
-  if (fc.length < 2) return '';
-  if (f.codes_one_run) return `<div class="help" style="margin:4px 0">One job script runs every code (<i>all in one run</i>): each code's environment <code>{CODE.env}</code> on a line of its own before its launch, best each in a subshell: ${fc.map(x => `<code>( {${esc(x)}.env}; {launcher} {${esc(x)}.prefix}/bin/… )</code>`).join(' ')}</div>`;
-  const cur = fc.includes(sfScriptCode) ? sfScriptCode : fc[0];
-  return `<div class="row" style="margin:4px 0;gap:6px"><span class="segs" style="margin-bottom:0">${fc.map(x => `<a class="${x === cur ? 'on' : ''}" data-sfscode="${esc(x)}" title="the job script of ${esc(x)}'s runs">${esc(x)}</a>`).join('')}</span>
-    <span class="meta">the job script of ${esc(cur)}'s runs (each code its own: its own #SBATCH options)</span>
-    <span style="margin-left:auto">${fc.filter(x => x !== cur).map(x => `<button class="small" data-sfscopy="${esc(x)}" title="Replace ${esc(cur)}'s job script with ${esc(x)}'s">Copy from ${esc(x)}</button>`).join('')}</span></div>`;
+function scriptCodesHtml(f) {  // (several job scripts: a code's builds that run alone, each group of builds that run together; one shown)
+  const units = formUnits(f), cur = curUnit(f);
+  const help = cur.group !== undefined ? `<div class="help" style="margin:4px 0">One job script runs ${cur.builds.map(x => `<code>${esc(x)}</code>`).join(' + ')} (run together): each code's environment <code>{CODE.env}</code> on a line of its own before its launch, best each in a subshell ( … ), its build <code>{CODE.prefix}</code>${unitCodes(cur).filter(c => cur.builds.filter(x => x.split(':')[0] === c).length > 1).map(c => `; ${esc(c)} has several builds here: a <code># shipyard: for ${esc(c)}</code> … <code># shipyard: end</code> block, written once per build (<code>{${esc(c)}.env}</code>, <code>{${esc(c)}.prefix}</code>, <code>{${esc(c)}.variant}</code> that build's)`).join('')}</div>` : '';
+  if (units.length < 2) return help;
+  const same = units.filter(u => u.key !== cur.key && (u.group !== undefined) === (cur.group !== undefined));
+  return `<div class="row" style="margin:4px 0;gap:6px"><span class="segs" style="margin-bottom:0">${units.map(u => `<a class="${u.key === cur.key ? 'on' : ''}" data-sfscode="${esc(u.key)}" title="the job script of ${esc(u.group !== undefined ? u.builds.join(' + ') : u.label + "'s builds that run alone")}">${esc(u.label)}</a>`).join('')}</span>
+    <span class="meta">${cur.group !== undefined ? `the job script of the runs of ${cur.builds.map(esc).join(' + ')}` : `the job script of ${esc(cur.label)}'s runs (${cur.builds.map(esc).join(', ')}, each alone)`} (each its own #SBATCH options)</span>
+    <span style="margin-left:auto">${same.map(u => `<button class="small" data-sfscopy="${esc(u.key)}" title="Replace this job script with that of ${esc(u.label)}">Copy from ${esc(u.label)}</button>`).join('')}</span></div>${help}`;
 }
 function readStudyForm() {
   const root = $('#study-form');
@@ -5373,7 +5403,15 @@ function readStudyForm() {
     if (!root.querySelector('[data-sl="variants"]')) f.variants = ((runForm.variants_of || {})[f.code]) || runForm.variants || ['default'];
     f.variants_of = {[f.code]: f.variants};
   }
-  f.codes_one_run = f.codes.length > 1 && !!f.codes_one_run;
+  delete f.codes_one_run;
+  let renum = {};
+  if (root.querySelector('[data-tg]')) {  // (the builds that run together: by the number chosen, numbered anew from 1)
+    const by = {};
+    root.querySelectorAll('[data-tg]').forEach(e => { if (e.value) (by[e.value] = by[e.value] || []).push(e.dataset.tg); });
+    const nums = Object.keys(by).map(Number).sort((a, b) => a - b);
+    renum = Object.fromEntries(nums.map((k, i) => [`together:${k}`, `together:${i + 1}`]));
+    f.together = nums.map(k => ({builds: by[k]}));
+  }
   {  // (each code its own targets: a field per code, data-btcode; one code: the field build_target)
     const all = {...(runForm.build_targets || {})}, one = root.querySelector('[data-s="build_target"]');
     if (one) all[formCodes(runForm)[0]] = one.value;
@@ -5381,10 +5419,19 @@ function readStudyForm() {
     if (f.codes.length > 1) { f.build_targets = Object.fromEntries(f.codes.map(x => [x, all[x] || ''])); f.build_target = f.build_targets[f.codes[0]]; }
     else { delete f.build_targets; f.build_target = all[f.codes[0]] ?? f.build_target ?? ''; }
   }
-  if (f.codes.length > 1 && !f.codes_one_run) {  // (a job script per code: the one shown is sfScriptCode's)
-    const cur = f.codes.includes(sfScriptCode) ? sfScriptCode : f.codes[0];
-    f.scripts = Object.fromEntries(f.codes.map(x => [x, x === cur ? f.script : ((runForm.scripts || {})[x] ?? f.script)]));
-  } else delete f.scripts;
+  {  // (a job script per unit, a code's builds that run alone or a group: the field holds data-unit's)
+    const all = {}, units = formUnits(f), keys = units.map(u => u.key);
+    for (const [k, x] of Object.entries(runForm.scripts || {})) all[renum[k] || (k.startsWith('together:') && Object.keys(renum).length ? '' : k)] = x;
+    const ed = root.querySelector('[data-s="script"]'), shown = (ed && ed.dataset.unit) || (formUnits(runForm)[0] || {}).key;
+    const sk = shown && shown.startsWith('together:') && Object.keys(renum).length ? renum[shown] : shown;
+    if (sk && (ed || !Object.keys(runForm.scripts || {}).length)) all[sk] = f.script;  // (no field: f.script is the one script's only when there is one)
+    delete all[''];
+    const soloText = () => (units.find(u => u.group === undefined && all[u.key] !== undefined) || {}).key;
+    for (const u of units) if (all[u.key] === undefined) all[u.key] = u.group !== undefined ? scriptTemplate(f, u) : (soloText() ? all[soloText()] : scriptTemplate(f, u));
+    const cur = keys.includes(sfScriptCode) ? sfScriptCode : keys[0];
+    if (keys.length > 1) f.scripts = Object.fromEntries(keys.map(k => [k, all[k]])); else delete f.scripts;
+    f.script = all[cur] ?? f.script;
+  }
   const rows = k => [...root.querySelectorAll(`[data-srow="${k}"]`)];
   const val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? (e.type === 'checkbox' ? e.checked : e.value) : ''; };
   f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip') || '', about: val(r, 'about'), one_run: !!val(r, 'one_run')}));
@@ -5534,14 +5581,14 @@ function studyEditorHtml(isNew) {
         : pathCopy(runFormInfo.dir || ''), hint: isNew ? 'its id: the directory, its runs, its paths on the machines, the CLI (it never changes)'
         : `its id <code>${esc(f.name)}</code>: the directory, its runs, its paths on the machines, the CLI (<code>shipyard study submit ${esc(f.name)}</code>); it never changes`})}
       ${sfld('description', 'description', f.description, {md: true, ph: 'How the solver scales on 1 to 16 nodes', hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
-      ${sfld(multi ? 'codes' : 'code', '', '', {html: checks('codes', Object.keys(codes).map(x => [x, esc(x), fc.includes(x)]))
-        + (multi ? `<label class="onerun${f.codes_one_run ? ' on' : ''}" title="${esc(CODES_ONE_TIP)}"><input type="checkbox" data-s="codes_one_run" ${f.codes_one_run ? 'checked' : ''}>all in one run</label>` : ''),
-        hint: multi ? (f.codes_one_run ? 'each run (one job) has a build of each code and one job script that runs them all: <code>{CODE.env}</code> loads a code\'s environment, <code>{CODE.prefix}</code> is its build (tab Job script)'
-          : 'each code its own runs (<code>{code}</code> is a value of the points, a column of the results) and its own job script (tab Job script); <i>all in one run</i>: a job runs them all')
+      ${sfld(multi ? 'codes' : 'code', '', '', {html: checks('codes', Object.keys(codes).map(x => [x, esc(x), fc.includes(x)])),
+        hint: multi ? 'each code its builds (its variants, below): each build its own runs (<code>{code}</code> and <code>{variant}</code> are values of the points, columns of the results), unless builds run together (below)'
           : 'the program, as configured under Configuration → codes (several: each is compared)'})}
       ${multi ? sfld('variants', '', '', {html: fc.map(x => `<div class="row" style="gap:8px"><span class="mono" style="min-width:90px">${esc(x)}</span>${checks('variants:' + x, Object.keys((codes[x] || {}).variants || {}).map(v => [v, esc(v), chosenOf(x).includes(v)])) || '<span class="meta">none</span>'}</div>`).join(''),
-          hint: f.codes_one_run ? 'which build of each code (one each, in one run)' : 'which builds of each code (several: each is compared)'})
+          hint: 'which builds of each code (several: each is compared)'})
         : sfld('variants', '', '', {html: checks('variants', vs.map(v => [v, esc(v), chosen.includes(v)])) || '<span class="meta">none</span>', hint: 'which builds of it (several: each is compared)'})}
+      ${buildIds(f).length > 1 ? sfld('run together', '', '', {html: togetherHtml(f),
+          hint: 'builds with the same number share a run: one job, one job script that runs each (<code>{CODE.env}</code>, <code>{CODE.prefix}</code> of each code; several builds of a code: a <code># shipyard: for CODE</code> block, once per build), a point of each in the results. –: a run of its own (each code its job script; tab Job script)'}) : ''}
       ${sfld('machines', '', '', {html: checks('targets', tItems) || '<span class="cellerr">built nowhere: choose a variant</span>', hint: 'where it runs (where the chosen variants are built)'})}
       ${sfld('commit', '', '', {html: sselect('commit', f.commit, [['pin', 'the commit when first submitted (later changes of the code do not change the study)'], ['follow', 'whatever the code is when a run is submitted']])})}
     </div>
@@ -5584,7 +5631,7 @@ function studyEditorHtml(isNew) {
       <li>Before it runs, the build's environment is loaded (its modules, paths) and the run settings of the machine and code.</li>
       <li><code>{launcher}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm; its value on each machine: beside, under Placeholders), <code>{prefix}</code> where the build is installed.</li>
       <li>What it prints goes to <code>stdout</code> and <code>stderr</code> of the run; its exit code says whether the run worked (0).</li></ul>`,
-      `${scriptCodesHtml(f)}<textarea data-s="script" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
+      `${scriptCodesHtml(f)}<textarea data-s="script" data-unit="${esc(curUnit(f).key)}" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
       <div class="fields" style="margin-top:8px">${sfld('tasks per run', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: `<div class="fielderr" data-ferr="tasks"></div>the number of tasks (MPI ranks) of a run: <code>{ntasks}</code> in the launch command (<code>mpirun -n {ntasks}</code>) and the script, and <code>--ntasks</code> for Slurm unless the script sets it. A number, or with the values: <code>{gpus}</code> (one per GPU), <code>{nodes} * 4</code>. Empty: from the <code>#SBATCH</code> lines (<code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--gpus</code> with <code>--gpus-per-task</code>)`})}</div>
       ${onHtml(f)}
       <div id="sf-progs">${progsHtml()}</div>
@@ -5643,10 +5690,10 @@ function phCatalog(f) {
   add('run', 'repeats', ['repeat']);
   add('run', 'varies', ['point']);
   add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'shared_dir', 'instance']);
-  const fc = formCodes(f);
-  if (fc.length > 1 && f.codes_one_run) {  // (a build of each code in each run: its environment and paths by name)
-    add('launch', 'where', fc.map(c => c + '.env'));
-    add('build', 'where', [...fc.flatMap(c => [c + '.prefix', c + '.build', c + '.src']), 'code']);
+  const u = curUnit(f);
+  if (u.group !== undefined) {  // (builds that run together, the job script shown: each code's environment and paths by name)
+    add('launch', 'where', unitCodes(u).map(c => c + '.env'));
+    add('build', 'where', [...unitCodes(u).flatMap(c => [c + '.prefix', c + '.build', c + '.src', c + '.variant']), 'code', 'variant']);
   } else add('build', 'where', ['prefix', 'src', 'build', 'code', 'variant']);
   add('machine', 'where', ['machine', 'env', 'root']);
   const p = runPrev;
@@ -5684,7 +5731,7 @@ function normForm(f) {
   const sc = f.scaling || {};
   const fc = formCodes(f), vo = f.variants_of || {};
   return {name: t(f.name), title: t(f.title), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(),
-    codes: fc, codes_one_run: fc.length > 1 && !!f.codes_one_run, variants_of: fc.length > 1 ? Object.fromEntries(fc.map(c => [c, [...(vo[c] || ['default'])].sort()])) : {}, targets: [...(f.targets || [])].sort(), commit: t(f.commit),
+    codes: fc, together: JSON.stringify(tgGroups(f).filter(g => g.length > 1).map(g => [...g].sort())), variants_of: fc.length > 1 ? Object.fromEntries(fc.map(c => [c, [...(vo[c] || ['default'])].sort()])) : {}, targets: [...(f.targets || [])].sort(), commit: t(f.commit),
     launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
     build_target: fc.length > 1 ? JSON.stringify(Object.fromEntries(fc.map(c => [c, t((f.build_targets || {})[c]).split(/[,\s]+/).filter(Boolean).join(' ')]))) : t(f.build_target).split(/[,\s]+/).filter(Boolean).join(' '), tasks: t(f.tasks).trim(),
     on: (f.on || []).map(x => ({key: t(x.key).trim(), sbatch: t(x.sbatch).split('\n').map(o => o.trim()).filter(o => o && !o.startsWith('#')).join('\n'),
@@ -5695,7 +5742,7 @@ function normForm(f) {
     uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), ...(u.as === 'script' && useNames(u).length > 1 ? {values: useNames(u)} : {}), as: t(u.as) || 'flag',
       text: u.as === 'script' && !repo ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(), file: ['file', 'template'].includes(u.as) || repo ? t(u.file).trim() : '',
       lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : '', ...(u.as === 'patch' ? {text: '', patches: (u.patches || []).map(t)} : {}), code: t(u.code)}; }),
-    script: f.scripts && fc.length > 1 && !f.codes_one_run ? JSON.stringify(Object.fromEntries(fc.map(c => [c, t(f.scripts[c]).replace(/\s+$/, '')]))) : t(f.script).replace(/\s+$/, ''),
+    script: f.scripts && formUnits(f).length > 1 ? JSON.stringify(Object.fromEntries(formUnits(f).map(u => [u.key, t(f.scripts[u.key]).replace(/\s+$/, '')]))) : t(f.script).replace(/\s+$/, ''),
     files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false, code: t(x.code)})),
     extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key) || e.how === 'file').map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
       regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '',
@@ -5705,7 +5752,7 @@ function normForm(f) {
     patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff), code: t(p.code)})),
     profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
 }
-const FORM_TAB = {name: 'where', description: 'where', code: 'where', codes: 'where', codes_one_run: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
+const FORM_TAB = {name: 'where', description: 'where', code: 'where', codes: 'where', together: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
   scaling: 'varies', axes: 'varies', computed: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
@@ -5748,7 +5795,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   const plus = d.filter(r => r[0] === '+').length, minus = d.filter(r => r[0] === '-').length;
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
-const LABELS = {name: 'name', description: 'description', code: 'code', codes: 'codes', codes_one_run: 'codes in one run', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', on: 'run settings per machine', build_target: 'targets built',
+const LABELS = {name: 'name', description: 'description', code: 'code', codes: 'codes', together: 'run together', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', on: 'run settings per machine', build_target: 'targets built',
   scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
@@ -5797,7 +5844,7 @@ function changeHtml([k, a, b]) {
     body = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter(c => (A[c] || '') !== (B[c] || '')).map(c => `<code>${esc(c)}</code>: ${qq(A[c] || '')} → ${qq(B[c] || '')}`).join('; ');
   }
   else if (k === 'codes') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
-  else if (k === 'codes_one_run') body = b ? 'all codes in one run' : 'a run of each code';
+  else if (k === 'together') body = (x => x.length ? x.map(g => `[${g.map(esc).join(' + ')}]`).join(', ') : 'each build alone')(JSON.parse(b || '[]'));
   else if (k === 'variants_of') body = Object.keys({...a, ...b}).filter(c => !same(a[c], b[c])).map(c => `<code>${esc(c)}</code>: ${esc((b[c] || []).join(', ') || '—')}`).join('; ');
   else if (k === 'variants' || k === 'targets') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
   else if (k === 'scaling') body = `${esc(scalingText(a))} → <b>${esc(scalingText(b))}</b>`;
@@ -6232,7 +6279,7 @@ function jobHtml(p) {
   const phs = `<table class="xtab"><tr><th>placeholder</th><th>value</th><th>from</th></tr>${used.map(phRow).join('')}</table>
     ${rest.length ? `<details ${keepOpen('job-ph-more')}><summary class="meta">${rest.length} more, not used in it: ${rest.map(([n]) => esc(n)).join(', ')}</summary><table class="xtab">${rest.map(phRow).join('')}</table></details>` : ''}`;
   const ms = pvMachines(p);
-  const isPick = m => m.target === p.pick.target && (!m.code || m.code === p.pick.code);
+  const isPick = m => m.target === p.pick.target && (!m.code || m.code === (p.pick.unit ?? p.pick.code));
   const machines = ms.length > 1 ? `<span class="seg">${ms.map(m => `<a class="${isPick(m) ? 'on' : ''}" ${m.script && !isPick(m) ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(m.launch_error || `the same point on ${m.target}`)}">${ico('machine')}${m.code ? esc(m.code) + ' @ ' : ''}${esc(m.target)}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
   return `<div class="xpl">
     <div class="row xhead">${machines}<span class="meta">${slurm ? 'what is submitted with sbatch, for this run' : 'what runs, for this run (no scheduler: the #SBATCH lines are comments)'}; each part in the colour of where it comes from (hover: how)</span>
@@ -6251,7 +6298,7 @@ document.addEventListener('change', ev => { if (ev.target.matches && ev.target.m
 const pvMachines = p => (p.machines || []).filter(m => m.script || m.launch_error);
 function pvMachinesHtml(p) {
   return pvMachines(p).map(m => {
-    const cur = m.target === p.pick.target && (!m.code || m.code === p.pick.code), other = m.slug && (m.slug !== p.pick.slug || m.rep !== p.pick.rep);
+    const cur = m.target === p.pick.target && (!m.code || m.code === (p.pick.unit ?? p.pick.code)), other = m.slug && (m.slug !== p.pick.slug || m.rep !== p.pick.rep);
     const r = m.res || {};
     return `<div class="pvm" style="margin:10px 0"><div class="row" style="gap:8px"><b class="mono">${m.code ? esc(m.code) + ' @ ' : ''}${esc(m.target)}</b>
         <span class="meta">${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'}${m.script ? ` · {launcher} = <code>${esc(m.launch) || '(empty)'}</code> · ${r.nodes} node${r.nodes !== 1 ? 's' : ''}, ${r.ntasks} task${r.ntasks !== 1 ? 's' : ''}${other ? ` · ${esc(m.slug)}${m.rep > 1 ? ' repeat ' + m.rep : ''} (the point picked has no run here)` : ''}` : ''}</span>
@@ -6883,7 +6930,7 @@ $('#run-view').addEventListener('change', ev => {
       renderRunInnerKeep(); schedulePreview();
       return;
     }
-    if (t.matches('[data-s=code], [data-sl=codes], [data-sl^="variants:"], [data-s=codes_one_run], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-srow=outputs] input')) {
+    if (t.matches('[data-s=code], [data-sl=codes], [data-sl^="variants:"], [data-tg], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-srow=outputs] input')) {
       const untouched = runForm && runForm.script === runForm._tmpl;
       const oldOuts = ((runForm && runForm.outputs) || []).map(o => (o.name || '').trim() || (o.path || '').trim());
       const oldSlots = new Map(runForm ? valueSlots(runForm) : []);
@@ -6960,7 +7007,7 @@ $('#run-view').addEventListener('click', async ev => {
   if (scd && $('#study-form')) {  // (several codes: another code's job script, or a copy of it in the one shown)
     runForm = readStudyForm();
     if (scd.dataset.sfscode !== undefined) { sfScriptCode = scd.dataset.sfscode; runForm.script = (runForm.scripts || {})[sfScriptCode] ?? runForm.script; }
-    else { runForm.script = (runForm.scripts || {})[scd.dataset.sfscopy] ?? runForm.script; runForm.scripts[formCodes(runForm).includes(sfScriptCode) ? sfScriptCode : runForm.codes[0]] = runForm.script; }
+    else { runForm.script = (runForm.scripts || {})[scd.dataset.sfscopy] ?? runForm.script; if (runForm.scripts) runForm.scripts[curUnit(runForm).key] = runForm.script; }
     renderRunInnerKeep(); return schedulePreview(100);
   }
   if (t.closest('[data-sprogs]')) return lookPrograms();

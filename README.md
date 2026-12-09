@@ -387,11 +387,18 @@ examples:
    a use, a file of *Input* and a value taken (Post-process) have a *code* (every code by default);
    *Patch* edits the source of the code chosen above its file list, and each edit shows its code.
 
-   *All codes in one run* (the box beside the codes; `one_run = ["code"]`): each run (one job) has a build of each code and
-   one job script that runs them all: `{kronos.env}`, `{quda.env}` load each code's environment
-   (its build's env.sh and run settings; each on a line of its own, before that code's first
-   launch), `{kronos.prefix}`, `{quda.build}`, `{quda.src}` are each code's build (`{env}`,
-   `{prefix}`, `{build}` alone: an error, which one's?). Each code's environment best goes in a
+   **Run together** (*Where*, under the codes and variants, once the study has two builds or more):
+   the builds are each code with each of its variants, `CODE:VARIANT`; each has a number (–, 1, 2 …),
+   and builds of the same number share a run (one job, one job script that runs each), – runs alone.
+   The line below counts them: `3 builds in 2 runs per point: [A:a1 + A:a2], [B:b1]`. In study.toml:
+   `together = [["kronos:default", "quda:default"]]`, or with a job script of its own per group,
+   `together = [{ builds = ["quda:a", "quda:b"], script = "job.together1.sbatch" }]` (a build is in
+   one group at most; one of `one_run = ["code"]`, of before, is all the builds together). *Job
+   script* has a tab per code with builds that run alone and one per group (*Copy from* another of
+   the same kind). A group's job script runs each of its builds: `{kronos.env}`, `{quda.env}` load
+   each code's environment (its build's env.sh and run settings; each on a line of its own, before
+   that code's first launch), `{kronos.prefix}`, `{quda.build}`, `{quda.src}` are each code's build
+   (`{env}`, `{prefix}`, `{build}` alone: an error, which one's?). Each environment best goes in a
    subshell of its own, so the second does not mix with the first (the plan warns otherwise):
    ```bash
    #SBATCH --nodes=1
@@ -405,10 +412,14 @@ examples:
      {launcher} {quda.prefix}/bin/invert_test --dim {n}
    )
    ```
-   Each code is a point of the run (a row of the results, `code` its column); a value taken with
-   `code = …` comes from that code's lines (two codes writing to one stdout: patterns that tell them
-   apart). The run waits for every code's build; the record `shipyard-run.txt` has each code's
-   environment. Not yet: several variants of a code in one run, flags or files of one code only.
+   Several builds of one code in a group (`quda:a` and `quda:b`): their lines go in a block
+   `# shipyard: for quda` … `# shipyard: end`, written once per build of quda (each copy starts with
+   a comment `# quda:a`), with `{quda.env}`, `{quda.prefix}`, `{quda.variant}` that build's; give each
+   its own output file (`out_{quda.variant}.txt`). Each build is a point of the run (a row of the
+   results, `code` and `variant` its columns); a value taken with `code = …` comes from that code's
+   lines (two builds writing to one stdout: patterns that tell them apart, or a file of each). The run
+   waits for each of its builds and runs on the machines where all of them are built; the record
+   `shipyard-run.txt` has each build's environment. Not yet: flags or files of one code only.
 2. **Patch:** edits of the code's files. Choose a file of the source at the commit the study's builds
    use (its first variant's, pinned or as it is now): *Browse…* its tree of folders, or find it by a
    part of its path. Edit it in the page, *Save edit*: the edit is its
