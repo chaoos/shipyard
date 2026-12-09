@@ -225,6 +225,14 @@ pre.jobscript .jc { color: var(--muted); }
 pre.jobscript .xn { user-select: none; font-size: 10px; padding: 0 3px; vertical-align: 1px; margin-left: 1ch; }
 pre.jobscript .xn::after, pre.jobscript .jrep::after { content: attr(data-d); }
 pre.jobscript .jrep { color: var(--muted); font-size: 11.5px; user-select: none; margin-left: 1ch; text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+/* a # shipyard: for block of the run's script: a caret opens it (its copies, as job.sh has them) or closes it (as written);
+   the caret and the block's first and last line when open are drawn, not text (a copy of it is the script) */
+pre.jobscript .jcaret { cursor: pointer; color: var(--accent); user-select: none; display: inline-block; width: 2ch; }
+pre.jobscript .jcaret::before, pre.jobscript .jblkh::before { content: attr(data-d); }
+pre.jobscript .jcaret:hover { color: var(--fg); }
+pre.jobscript .jblkh { color: var(--muted); font-style: italic; user-select: none; }
+pre.jobscript .jbl { display: block; }
+pre.jobscript .jcopy { display: block; border-left: 2px dotted var(--line); margin-left: 2px; padding-left: 6px; }
 pre.jobscript .jsep { display: block; border-top: 1px dashed var(--line); margin: 2px 0 4px; }
 pre.jobscript .jscript { display: block; border-left: 3px solid var(--line); padding-left: 8px; }
 .xtab tr.xhl > td { animation: xhl 2.5s ease-out; }
@@ -6266,6 +6274,7 @@ function previewHtml() {
 // script with its placeholders (click: where its value comes from). Below: the layers, each option's history, the
 // placeholders, the files exactly as written.
 let jobFilled = false;
+const jobShut = new Set();  // (the # shipyard: for blocks of the preview's script shown as written: closed; else open, their copies)
 function jobHtml(p) {
   const j = p.job, L = j.layers, ph = j.placeholders;
   const col = n => n === null || n === undefined ? '--muted' : xcol(n);
@@ -6296,7 +6305,26 @@ function jobHtml(p) {
   out += `\n<span class="jc"># 1. this run, its own directory (task table: tasks/INDEX.sh, by the array index)</span>\n`;
   out += line(`<span class="tk" style="--c:var(${col(L.findIndex(l => l.name.startsWith('this run')))})">cd ${esc(j.run_dir)}</span>`, L.findIndex(l => l.name.startsWith('this run')));
   out += `<span class="jc"># 2. the run's script: ${esc('job.sh')} in its directory, run there with: bash job.sh; its {env} loads the environment${jobFilled ? '' : ' (tick “placeholders filled in” to see it)'}</span>\n<span class="jsep"></span>`;
-  out += `<span class="jscript">${toks(j.script, j.script).replace(/^(#SBATCH[^\n]*)$/gm, '<span class="jc" title="read into the #SBATCH lines of the job above; in the run\'s directory a comment">$1</span>')}</span>`;
+  // a # shipyard: for block (values in one run, several builds of a code): open, each copy with its own values (as
+  // job.sh has them, after a comment naming it); closed, as written; the caret before it switches
+  const treeHtml = (items, path) => {
+    let s = '', run = [];
+    const flush = () => { if (run.length) { s += toks(run, run); run = []; } };
+    for (const x of items) {
+      if (!x.block) { run.push(x); continue; }
+      flush();
+      const b = x.block, key = `${path}${b.n}`, open = !jobShut.has(key), n = b.copies.length, ind = (b.head.match(/^[ \t]*/) || [''])[0];
+      const caret = `<span class="jcaret" data-jblk="${esc(key)}" data-d="${open ? '▾' : '▸'}" title="${open ? 'Close it: the block as written' : `Open it: its ${n} cop${n === 1 ? 'y' : 'ies'}, each with its own values, as job.sh has them`}"></span>`;
+      if (open) {
+        s += `<span class="jbl">${esc(ind)}${caret}<span class="jblkh" data-d="${esc(b.head.trim())}: ${n} cop${n === 1 ? 'y' : 'ies'} in job.sh"></span></span><span class="jcopy">`
+          + b.copies.map((c, k) => `<span class="jc">${esc(c.label)}</span>${treeHtml(c.items, `${key}.${k}/`)}`).join('')
+          + `</span><span class="jbl">${esc(ind)}<span class="jblkh" data-d="${esc(b.end.trim())}"></span></span>`;
+      } else s += `${esc(ind)}${caret}<span class="jc">${esc(b.head.slice(ind.length))}</span>${toks(b.raw, b.raw)}<span class="jc">${esc(b.end)}</span>`;
+    }
+    flush();
+    return s;
+  };
+  out += `<span class="jscript">${(j.script_tree ? treeHtml(j.script_tree, '') : toks(j.script, j.script)).replace(/^(#SBATCH[^\n]*)$/gm, '<span class="jc" title="read into the #SBATCH lines of the job above; in the run\'s directory a comment">$1</span>')}</span>`;
   const evh = (o) => o.events.map((e, i) => `<span class="xev${i < o.events.length - 1 ? ' old' : ''}"><code>${esc(e.text)}</code> ${badge(e.layer)}${e.why ? ` <span class="meta">(${esc(e.why)})</span>` : ''}${i && e.action === 'change' ? ' <b class="xchg">changed</b>' : ''}</span>`).join('<span class="xarr">→</span>');
   const opts = `<table class="xtab"><tr><th>option</th><th>now</th><th>how it came about, layer by layer</th></tr>
     ${j.own.map(o => `<tr><td class="mono">${esc(o.text.split('=')[0])}</td><td class="xwrap"><code>${esc(o.text.split('=').slice(1).join('='))}</code></td><td>${badge(null)} <span class="meta">${esc(o.why)}</span></td></tr>`).join('')}
@@ -6324,6 +6352,7 @@ function jobHtml(p) {
       <p class="meta">${esc(j.run_dir)}/job.sh <span class="help">(the run's script)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.script || '')}</pre></details></div>`;
 }
 document.addEventListener('change', ev => { if (ev.target.matches && ev.target.matches('[data-jfill]')) { jobFilled = ev.target.checked; updatePreviewParts(); } });
+document.addEventListener('click', ev => { const c = ev.target.closest && ev.target.closest('[data-jblk]'); if (c) { const k = c.dataset.jblk; jobShut.has(k) ? jobShut.delete(k) : jobShut.add(k); updatePreviewParts(); } });
 // The job script on each machine of the study (several): the same point, each as it runs there.
 const pvMachines = p => (p.machines || []).filter(m => m.script || m.launch_error);
 function pvMachinesHtml(p) {

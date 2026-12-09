@@ -1548,11 +1548,12 @@ class Study:
               **{f"{c}:{x}.env": env_token(f"{c}:{x}") for c, x in self.unit if c in self.several}}  # ({CODE:VARIANT.env})
     return {"env": ENV_TOKEN}
 
-  def script_of(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None) -> dict:
+  def script_of(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None, tree: list | None = None) -> dict:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
     res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them,
     and {args}, the values used as flags), runtime (runtime_of)}. late: {placeholder: [texts]} filled with those
-    (e.g. {launcher}: mpirun -n {ntasks}), joined by spaces."""
+    (e.g. {launcher}: mpirun -n {ntasks}), joined by spaces. tree: a list to put the body in as fill_blocks shows it
+    (values in one run: each # shipyard: for block with its copies)."""
     lines = self.script_text.splitlines(keepends=True)
     i = script_header_end(lines)
     head_text = "".join(lines[:i])
@@ -1592,7 +1593,7 @@ class Study:
       rt["env_from"] += ["profile"] * len(self.profile["setup"])
     points = None
     if getattr(self, "one_run_dims", None):  # (values in one run: its points, subs; the blocks once per value)
-      body, points = self.fill_blocks(lines[i:], i, {**vals, **self.env_tokens()}, subs or [], lenient)
+      body, points = self.fill_blocks(lines[i:], i, {**vals, **self.env_tokens()}, subs or [], lenient, tree)
       text = head + body
     else:
       text = head + self.fill("".join(lines[i:]), {**vals, **self.env_tokens()}, "job script", lenient)  # ({env}: put_env)
@@ -1600,11 +1601,12 @@ class Study:
             "values": vals, "runtime": rt, "added": added,
             "points": [{k: x[k] for k in self.computed if k in x and k in per_point} for x in points] if points is not None else None}
 
-  def fill_blocks(self, lines: list[str], at: int, vals: dict, subs: list[dict], lenient=False) -> tuple[str, list[dict]]:
+  def fill_blocks(self, lines: list[str], at: int, vals: dict, subs: list[dict], lenient=False, tree: list | None = None) -> tuple[str, list[dict]]:
     """The body of a job script with values in one run: a # shipyard: for block once per value (its lines with that
     value's placeholders, after a comment naming it); outside one, such a value is all its values (of the points
     there), separated by spaces; so is a computed value worked out of them. {args} and {NAME[i]}, {a * b} of such a
-    value only where it has one value."""
+    value only where it has one value. tree: a list to put the body in for the page (ph_tokens of each line; a block:
+    {"block": {n, head, end, raw (its lines as written, ph_tokens), copies [{label, items}]}})."""
     base = {k: v for k, v in vals.items() if k not in self.computed}
     points = []
     for sv in subs:
@@ -1666,7 +1668,41 @@ class Study:
           out += render(x["body"], part, x["n"])
         n = x["n"] + sum(1 for _ in x["body"])
       return out
-    return "".join(render(script_blocks(lines, at), points, at)), points
+
+    def as_written(nodes):
+      return "".join(x if isinstance(x, str) else x["line"] + as_written(x["body"]) + x["line"][:len(x["line"]) - len(x["line"].lstrip())]
+                     + "# shipyard: end\n" for x in nodes)
+
+    def same(ctx):  # (the values the same in each copy: a block as written shows those, the others as written)
+      v, multi = here(ctx)
+      return {k: x for k, x in v.items() if k not in multi and not (isinstance(x, str) and "\x00shipyard-env" in x)}
+
+    def items(nodes, ctx):  # (the page's view: as render, each block with its copies and as written)
+      out = []
+      for x in nodes:
+        if isinstance(x, str):
+          out += ph_tokens(x, here(ctx)[0])
+          continue
+        ind = x["line"][:len(x["line"]) - len(x["line"].lstrip())]
+        code = next((nm for nm in x["names"] if nm in self.several), None)
+        combos = {}
+        if code:
+          for c in ctx:
+            if (c.get("code") or self.code) == code:
+              combos.setdefault(f"{code}:{value_text(c.get('variant', ''))}", []).append(c)
+        else:
+          names = list(dict.fromkeys(m for nm in x["names"] for m in groups.get(nm, [nm])))
+          for c in ctx:
+            combos.setdefault(", ".join(f"{k}={value_text(c.get(k, ''))}" for k in names), []).append(c)
+        out.append({"block": {"n": x["n"], "head": x["line"], "end": f"{ind}# shipyard: end\n",
+                              "raw": ph_tokens(as_written(x["body"]), same(ctx)),
+                              "copies": [{"label": f"{ind}# {k}\n", "items": items(x["body"], part)} for k, part in combos.items()]}})
+      return out
+    nodes = script_blocks(lines, at)
+    text = "".join(render(nodes, points, at))
+    if tree is not None:
+      tree += items(nodes, points)
+    return text, points
 
   def computed_of(self, values: dict, partial=False, skip=()) -> tuple[dict, dict]:
     """The study's computed values of a run ({name: number or grid text}, in their order) and, partial, those not
