@@ -6673,7 +6673,7 @@ function outFileSelect(cur, attr, title) {  // stdout, stderr and the output fil
   const outs = ((runForm && runForm.outputs) || []).filter(o => (o.path || '').trim()).map(o => [(o.name || '').trim() || o.path.trim(), o.path.trim()]);
   const opts = [['stdout', ''], ['stderr', ''], ...outs.map(([n, p]) => [n, n === p ? '' : p])];
   cur = cur || 'stdout';
-  if (!opts.some(o => o[0] === cur)) opts.push([cur, 'not an output file']);
+  if (!opts.some(o => o[0] === cur)) opts.push([cur, (o => o ? `the path of ${o[0]}` : 'not an output file')(outs.find(o => o[1] === cur))]);
   return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(([n, p]) => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}${p ? ' — ' + esc(p) : ''}</option>`).join('')}</select>`;
 }
 function runDirHtml() {  // (where a run's files are: its directory on the machine)

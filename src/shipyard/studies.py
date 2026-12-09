@@ -2873,7 +2873,7 @@ def study_to_form(data: dict, d: Path) -> dict:
   whole = [e for e in data.get("extract", []) if e.get("how") == "file"]  # (before: the whole file taken: now kept)
   keep = set(data.get("keep", list(STD_FILES) + [o["name"] for o in outputs]))
   by_path = {o["path"]: o["name"] for o in outputs}
-  out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731
+  out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731  (a value's file stays as written, a path: not this)
   return {
     "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")).strip(), "code": codes[0],
     "codes": codes, "variants_of": variants_of, "run_groups": together, "variants": variants_of[codes[0]], "targets": list(data.get("targets", [])),
@@ -2912,7 +2912,7 @@ def study_to_form(data: dict, d: Path) -> dict:
               "file": str(u.get("file", "")), "lang": u.get("lang", "python" if str(u.get("file", "")).endswith(".py") else "shell"),
               "src": "repo" if u.get("as") == "script" and u.get("file") else "here",
               "patches": [str(x) for x in u.get("patches") or []], **of(u)} for u in data.get("use", [])],
-    "extract": [{"name": e.get("name", ""), "file": out_name(e.get("file", "")), "files": str(e.get("files", "all")), "how": e.get("how", "regex"),
+    "extract": [{"name": e.get("name", ""), "file": str(e.get("file", "")), "files": str(e.get("files", "all")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
                  "unit": str(e.get("unit", "")), **of(e)}
