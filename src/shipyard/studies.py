@@ -96,6 +96,60 @@ SHORT_OPTIONS = {"-N": "--nodes", "-n": "--ntasks", "-t": "--time", "-c": "--cpu
                  "-A": "--account", "-o": "--output", "-e": "--error", "-J": "--job-name", "-a": "--array", "-D": "--chdir",
                  "-G": "--gpus", "-q": "--qos", "-C": "--constraint", "-W": "--wait", "-w": "--nodelist", "-x": "--exclude"}
 ALWAYS_COLLECT = ["stdout", "stderr", "shipyard-run.txt", "shipyard.exit"]
+# {env} in the job script: the environment of the run (the build's env.sh, the run settings of machine, environment,
+# codes and study, the variables they must set), on a line of its own, before the first launch; the environment's name
+# (MACHINE%ENV: ENV) is {env_name} there (in the configuration's texts it stays {env})
+ENV_TOKEN = "\x00shipyard-env\x00"
+ENV_PH = re.compile(r"(?<![$\{])\{env\}(?!\})")
+LAUNCH_PH = re.compile(r"(?<![$\{])\{(?:launcher|srun|prefix|build|[A-Za-z_][\w-]*\.(?:prefix|build))\}")
+
+
+def env_problem(text: str) -> str | None:
+  """What is wrong with the {env} of a job script (None: nothing): none at all, in the #SBATCH lines, not on a line
+  of its own, or after a line that launches ({launcher}, a program of a build)."""
+  lines = text.splitlines()
+  i = script_header_end(lines)
+  if any(ENV_PH.search(x) for x in lines[:i]):
+    return "the job script: {env} (the environment of the run) is not for the #SBATCH lines: put it on a line of its own below them"
+  at = [n for n in range(i, len(lines)) if ENV_PH.search(lines[n])]
+  if not at:
+    return ("the job script loads no environment: add a line {env} before the first launch (it is the build's env.sh and the "
+            "run settings of machine, environment, code and study); until then its runs are not submitted")
+  bad = next((n for n in at if lines[n].strip() != "{env}"), None)
+  if bad is not None:
+    return f"the job script, line {bad + 1}: {{env}} stands on a line of its own (it is several lines)"
+  first = next((n for n in range(i, len(lines)) if LAUNCH_PH.search(lines[n]) and not lines[n].lstrip().startswith("#")), None)
+  if first is not None and first < at[0]:
+    return (f"the job script, line {first + 1} launches before the environment is loaded ({{env}} on line {at[0] + 1}): "
+            "move {env} above it")
+  return None
+
+
+def env_block(env_sh: str, run_env: list[str], requires: list[str]) -> list[str]:
+  """The lines {env} is: the build's env.sh, the run settings, a stop if a variable they must set is not set, and a
+  record of the environment as it then is (shipyard-run.txt, in the directory it runs in)."""
+  out = ["# {env}: the build's environment (its env.sh), then the run settings (machine, environment, codes, study)",
+         f"source {shlex.quote(env_sh)}", *run_env]
+  out += [f'[ -n "${{{v}+x}}" ] || {{ echo "[shipyard] run environment: {v} is not set (requires_run_env)" >&2; exit 3; }}'
+          for v in requires]
+  out.append('{ echo "nodes: ${SLURM_JOB_NODELIST:-$(hostname)}"; [ -z "${SLURM_JOB_ID:-}" ] || echo "job: ${SLURM_ARRAY_JOB_ID:-$SLURM_JOB_ID}'
+             '${SLURM_ARRAY_TASK_ID:+_$SLURM_ARRAY_TASK_ID}"; echo "modules: $(module -t list 2>&1 | tr \'\\n\' \' \')"; '
+             'echo "--- environment"; env | sort; } > shipyard-run.txt 2>/dev/null || :')
+  return out
+
+
+def put_env(text: str, block: list[str]) -> str:
+  """A job script filled with ENV_TOKEN for {env}: each such line becomes the block, indented as the line was."""
+  out = []
+  for line in text.splitlines(keepends=True):
+    if ENV_TOKEN not in line:
+      out.append(line)
+      continue
+    pre, _, rest = line.partition(ENV_TOKEN)
+    if pre.strip() or rest.strip():
+      raise ValueError("the job script: {env} stands on a line of its own (it is several lines)")
+    out += [pre + x + "\n" for x in block]
+  return "".join(out)
 FINAL = ("completed", "failed", "timeout", "oom", "node_fail", "cancelled", "preempted", "lost")
 FAILED = tuple(s for s in FINAL if s != "completed")
 
@@ -276,7 +330,7 @@ def legacy_script(d: dict) -> str:
          "gpus_per_task": "--gpus-per-task", "gpus_per_node": "--gpus-per-node", "time": "--time", "mem": "--mem"}
   res, run = d.get("resources", {}) or {}, run_table(d.get("run", {}) or {})
   lines = ["#!/bin/bash"] + [f"#SBATCH {o}={res[k]}" for k, o in opt.items() if str(res.get(k, "")) != ""]
-  lines += [f"#SBATCH {o}" for o in run.get("sbatch", [])] + [""] + as_lines(run.get("env"))
+  lines += [f"#SBATCH {o}" for o in run.get("sbatch", [])] + ["", "{env}"] + as_lines(run.get("env"))
   launch = [str(run["srun"]) if "srun" in run else "{launcher}", str(run.get("rank_wrapper", "")), str(d.get("command") or "")]
   lines.append(" ".join(x for x in launch if x.strip()))
   return "\n".join(lines) + "\n"
@@ -440,6 +494,7 @@ class Study:
     lines = self.script_text.splitlines()
     if script_header_end(lines) >= len(lines):
       raise ValueError(f"{self.name}: the job script runs nothing (e.g. {{launcher}} {{prefix}}/bin/program)")
+    self.env_problem = env_problem(self.script_text)  # (its runs are not submitted while there is one)
     for k in ("resources", "run", "inputs", "command"):
       if k in d and d.get("script"):
         raise ValueError(f"{self.name}: {k} and a job script: the job script has it")
@@ -915,7 +970,7 @@ class Study:
     if on:
       rt["env"] += self.profile["setup"]
       rt["env_from"] += ["profile"] * len(self.profile["setup"])
-    text = head + self.fill("".join(lines[i:]), vals, "job script", lenient)
+    text = head + self.fill("".join(lines[i:]), {**vals, "env": ENV_TOKEN}, "job script", lenient)  # ({env}: put_env)
     return {"text": text if text.endswith("\n") else text + "\n", "sbatch": opts, "dropped": dropped, "res": res,
             "values": vals, "runtime": rt, "added": added}
 
@@ -1273,7 +1328,6 @@ def job_script(study: Study, a: dict) -> str:
   if a["launcher"] == "slurm":
     lines += [f"#SBATCH {o}" for o, _ in own_options(study, a)]
     lines += [f"#SBATCH {o}" for o in a["sbatch"]]
-  req = "".join(f'[ -n "${{{v}+x}}" ] || missing="$missing {v}"\n' for v in a["requires_run_env"])
   lines.append(f"""
 # 1. the run's own settings (task table: tasks/INDEX.sh, sourced by the array index)
 task=${{SLURM_ARRAY_TASK_ID:-${{SHIPYARD_TASK:-0}}}}
@@ -1284,18 +1338,7 @@ mkdir -p "$RUN_DIR" && cd "$RUN_DIR" || exit 2
 rm -f shipyard.exit
 echo "$(date +%s) $(hostname)" > shipyard.started
 exec > stdout 2> stderr
-# 2. the environment of the build (its env.sh, from its snapshot)
-source {q(a['env_sh'])}
-# 3. the run environment: machine, environment, the codes it needs, the code, the study (per point)
-shipyard_run_env
-missing=
-{req}if [ -n "$missing" ]; then
-  echo "[shipyard] run environment: not set:$missing (requires_run_env)" >&2
-  echo "3 $(date +%s)" > shipyard.exit; exit 3
-fi
-# 4. what is actually set, then the launch
-{{ echo "launch: $SHIPYARD_LAUNCH"; echo "nodes: ${{SLURM_JOB_NODELIST:-$(hostname)}}"; [ -n "$SLURM_ARRAY_JOB_ID" ] && echo "job: ${{SLURM_ARRAY_JOB_ID}}_${{SLURM_ARRAY_TASK_ID}}"
-  echo "modules: $(module -t list 2>&1 | tr '\\n' ' ')"; echo "--- environment"; env | sort; }} > shipyard-run.txt 2>/dev/null
+# 2. the run's script (job.sh in its directory): its {{env}} loads the environment (the build's env.sh, the run settings)
 eval "$SHIPYARD_LAUNCH"
 rc=$?
 echo "$rc $(date +%s)" > shipyard.exit

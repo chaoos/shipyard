@@ -5160,6 +5160,7 @@ function scriptTemplate(f) {
   if (over === 'threads') L.push('export OMP_NUM_THREADS={threads}');
   else if (over && !['nodes', 'ntasks', 'gpus'].includes(over)) L.push(`# {${over}}: how many ${over} this run has`);
   const flags = (f.uses || []).some(u => u.value && u.as === 'flag');
+  L.push("# the environment: the build's env.sh and the run settings (machine, environment, code, study)", '{env}', '');
   L.push("# runs in the run's own directory: its files are there", '{launcher} ' + ((f.profile || {}).tool ? '{profile} ' : '') + '{prefix}/bin/PROGRAM' + (flags ? ' {args}' : '') + ((f.files || []).length ? ' ' + f.files[0].name : ''));
   return L.join('\n') + '\n';
 }
@@ -5179,7 +5180,9 @@ const PH_HELP = {launcher: 'the launch command of the machine and code (Configur
   study: 'the name of the study', study_dir: "the study's directory on the machine", target: 'the machine (and environment)',
   repeat: 'which repeat (1, 2, …)', point: 'the values of the run in a word (also its directory name)', run_dir: "the run's own directory (it runs there)", shared_dir: 'a directory runs share, e.g. a tune cache (Repeats: shared by the repeats of a point, by default; a new one per build)',
   instance: 'the build it runs', prefix: 'where the build is installed ({prefix}/bin/…)', src: "the build's source", build: "the build's build directory",
-  root: "shipyard's directory on the machine", code: 'the code', machine: 'the machine', env: 'the environment', variant: 'the variant'};
+  root: "shipyard's directory on the machine", code: 'the code', machine: 'the machine', variant: 'the variant',
+  env: "the environment of the run, on a line of its own before the first launch: the build's env.sh (modules, paths), then the run settings of machine, environment, code and study, and a stop if a variable they must set is not",
+  env_name: 'the environment of the machine (MACHINE%ENV: ENV)'};
 const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['computed', 'Computed'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build'], ['machine', 'Machine'], ['vars', 'Build vars'], ['runvars', 'Run vars']];
 // how a value gets into the runs ([[use]]): [kind, when, label, default text ({name}: the value's name), help]
 const USE_KINDS = [
@@ -6088,9 +6091,16 @@ function jobHtml(p) {
   const col = n => n === null || n === undefined ? '--muted' : xcol(n);
   const badge = (n, short = true) => n === null || n === undefined ? `<span class="xn" style="--c:var(--muted)" title="shipyard itself">shipyard</span>`
     : `<span class="xn" style="--c:var(${col(n)})" title="${esc(L[n].name + (L[n].table ? ' — ' + L[n].table : ''))}">${n}${short ? '' : ' ' + esc(L[n].name)}</span>`;
-  const toks = ts => ts.map(t => {
+  const bl = L.findIndex(l => l.name.startsWith('the build'));
+  const envLines = pre => [`<span class="jc"># {env}: the build's environment (its env.sh), then the run settings</span>`,
+    `<span class="tk" style="--c:var(${col(bl)})" title="the env.sh of the build (when submitted: of its snapshot)">source ${esc(j.env_sh)}</span>`,
+    ...j.env.map(e => `<span class="tk" style="--c:var(${col(e.layer)})" title="${esc(e.why || (e.layer !== null ? 'from ' + L[e.layer].name : ''))}">${toks(e.tokens)}</span>`),
+    ...(j.requires.length ? [`<span class="jc"># it stops if one of these is not set: ${esc(j.requires.join(' '))} (requires_run_env)</span>`] : []),
+    `<span class="jc"># (then the environment as it is now, its nodes and modules: into shipyard-run.txt)</span>`].join('\n' + pre);
+  const toks = (ts, all) => ts.map((t, i) => {
     if (!('ph' in t)) return esc(t.t);
     const x = ph[t.ph] || {};
+    if (t.ph === 'env' && all && jobFilled) return envLines(((all[i - 1] || {}).t || '').split('\n').pop());
     return `<span class="tk ph" data-xph="${esc(t.ph)}" style="--c:var(${col(x.layer)})" title="${esc(`${t.raw} = ${t.value === '' ? '(empty)' : t.value}\n${x.source || ''}\n(click: where it comes from, under Placeholders)`)}">${esc(jobFilled ? t.value : t.raw)}</span>`;
   }).join('');
   const hist = o => `${o.name}:\n` + o.events.map(e => `  ${e.action === 'set' ? 'set' : e.action === 'same' ? 'again' : 'changed to'} ${e.text} (${e.layer === null ? 'shipyard' : e.layer + ' ' + L[e.layer].name})${e.why ? ': ' + e.why : ''}`).join('\n');
@@ -6104,14 +6114,8 @@ function jobHtml(p) {
   out += j.sbatch.map(o => line(`<span class="tk" style="--c:var(${col(o.layer)})" title="${esc(hist(o))}">${sb}${toks(o.tokens)}</span>${o.events.length > 1 ? `<span class="jrep" title="${esc(hist(o))}" data-d="replaces ${esc(o.events.slice(0, -1).map(e => e.text.split('=').slice(1).join('=') || e.text).reverse().join(', '))}"></span>` : ''}`, o.layer)).join('');
   out += `\n<span class="jc"># 1. this run, its own directory (task table: tasks/INDEX.sh, by the array index)</span>\n`;
   out += line(`<span class="tk" style="--c:var(${col(L.findIndex(l => l.name.startsWith('this run')))})">cd ${esc(j.run_dir)}</span>`, L.findIndex(l => l.name.startsWith('this run')));
-  out += `<span class="jc"># 2. the environment of its build (its env.sh: modules, paths)</span>\n`;
-  const bl = L.findIndex(l => l.name.startsWith('the build'));
-  out += line(`<span class="tk" style="--c:var(${col(bl)})" title="the env.sh of the build (when submitted: of its snapshot)">source ${esc(j.env_sh)}</span>`, bl);
-  out += `<span class="jc"># 3. the run environment: machine, environment, the codes it needs, the code, the study</span>\n`;
-  out += j.env.length ? j.env.map(e => line(`<span class="tk" style="--c:var(${col(e.layer)})" title="${esc(e.why || (e.layer !== null ? 'from ' + L[e.layer].name : ''))}">${toks(e.tokens)}</span>`, e.layer)).join('') : '<span class="jc">#   (none)</span>\n';
-  if (j.requires.length) out += `<span class="jc">#   it stops if one of these is not set: ${esc(j.requires.join(' '))} (requires_run_env)</span>\n`;
-  out += `<span class="jc"># 4. the run's script: ${esc('job.sh')} in its directory, run there with: bash job.sh</span>\n<span class="jsep"></span>`;
-  out += `<span class="jscript">${toks(j.script).replace(/^(#SBATCH[^\n]*)$/gm, '<span class="jc" title="read into the #SBATCH lines of the job above; in the run\'s directory a comment">$1</span>')}</span>`;
+  out += `<span class="jc"># 2. the run's script: ${esc('job.sh')} in its directory, run there with: bash job.sh; its {env} loads the environment${jobFilled ? '' : ' (tick “placeholders filled in” to see it)'}</span>\n<span class="jsep"></span>`;
+  out += `<span class="jscript">${toks(j.script, j.script).replace(/^(#SBATCH[^\n]*)$/gm, '<span class="jc" title="read into the #SBATCH lines of the job above; in the run\'s directory a comment">$1</span>')}</span>`;
   const evh = (o) => o.events.map((e, i) => `<span class="xev${i < o.events.length - 1 ? ' old' : ''}"><code>${esc(e.text)}</code> ${badge(e.layer)}${e.why ? ` <span class="meta">(${esc(e.why)})</span>` : ''}${i && e.action === 'change' ? ' <b class="xchg">changed</b>' : ''}</span>`).join('<span class="xarr">→</span>');
   const opts = `<table class="xtab"><tr><th>option</th><th>now</th><th>how it came about, layer by layer</th></tr>
     ${j.own.map(o => `<tr><td class="mono">${esc(o.text.split('=')[0])}</td><td class="xwrap"><code>${esc(o.text.split('=').slice(1).join('='))}</code></td><td>${badge(null)} <span class="meta">${esc(o.why)}</span></td></tr>`).join('')}

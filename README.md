@@ -495,9 +495,18 @@ examples:
    partition) and the commands, e.g. `{launcher} {prefix}/bin/app input.txt`. *Programs in the build*
    looks on the machine what the build of the run picked has in `{prefix}` (without an install
    step: `{build}`); a click writes `{prefix}/bin/app` into the script. It runs in the run's own
-   directory, after the build's environment and the run settings of machine and code (Configuration
-   → *Runs*, whose sbatch options come first: the script's win). Shipyard sets `--array`,
-   `--job-name` and `--output` itself; its exit code is the run's.
+   directory. **`{env}`** loads its environment, on a line of its own before the first launch: the
+   build's `env.sh` (of its snapshot), the run settings of machine, environment, code and study
+   (Configuration → *Runs*, *On each machine*, values used as environment variables, the profiler's
+   setup lines), a stop if a variable they must set is not (`requires_run_env`), and a record of the
+   environment as it then is (`shipyard-run.txt`). Nothing else loads it, so the run's `job.sh` is
+   whole: `sbatch job.sh` (or `bash job.sh`) in its directory runs it as the job did. A script
+   without `{env}`, with it in the `#SBATCH` lines, not on a line of its own, or after a line that
+   launches (`{launcher}`, a program of a build) is a problem of the study: its runs are not
+   submitted until it is fixed. Indented (`( {env} … )`, a subshell), each of its lines is. The
+   environment's name (`MACHINE%ENV`) is `{env_name}` in the job script (`{env}` in the
+   configuration's texts). The configuration's sbatch options come first: the script's win.
+   Shipyard sets `--array`, `--job-name` and `--output` itself; its exit code is the run's.
    *Tasks per run* (`tasks = "{gpus}"`, a number or arithmetic with the values: `{nodes} * 4`): the
    number of tasks (MPI ranks) of a run, `{ntasks}`, the same on every machine, e.g. in a launch command
    `mpirun -n {ntasks}` on one and `srun` on another; with Slurm shipyard asks for `--ntasks` unless the
@@ -533,9 +542,9 @@ examples:
    on each of the study's machines (switch above it), and how it comes about, like a build's
    *Commands*: shipyard's own `#SBATCH` lines, then the options of the machine, its environment, the
    codes, the job script and the study's own on the machine, each in the colour of where it comes
-   from (hover: how; *replaces* what an earlier one set); the run's directory, the build's `env.sh`,
-   the run environment line by line; then the run's own script with its placeholders (click one: its
-   value and where it comes from). Below: the layers in their order, each option's history, the
+   from (hover: how; *replaces* what an earlier one set); the run's directory; then the run's own
+   script with its placeholders (click one: its value and where it comes from); with *placeholders
+   filled in*, its `{env}` is the build's `env.sh` and the run environment line by line. Below: the layers in their order, each option's history, the
    placeholders, and the files exactly as written on the machine (the array's script, the run's task
    file, its `job.sh`). Copying the script leaves out the badges and notes. *Changes to the source* (a
    patch, a marker or a script on the source; also *Preview the change* beside one) tries them for the run

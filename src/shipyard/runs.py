@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (TRIAL, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (TRIAL, env_block, put_env, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS)
@@ -347,7 +347,7 @@ class Runs:
     rr["all_runs"] = runs  # (study_preview: {launcher} on each machine)
     a = {"id": "N", "jobdir": f"{root}/studies/{s.name}/jobs/aN", "ntasks": sum(
            1 for r in runs if r["target"] == run["target"] and r["instance"] == run["instance"] and not r["problem"]),
-         "target": run["target"], "sbatch": rr["sbatch"], "env_sh": f"{root}/studies/{s.name}/snapshots/…/env.sh",
+         "target": run["target"], "sbatch": rr["sbatch"], "env_sh": f"{root}/snapshots/b…/env.sh",
          "requires_run_env": rr["requires_run_env"], "launcher": rr["launcher"]}
     return run, rr, a, brief, problems
 
@@ -421,6 +421,10 @@ class Runs:
       add("machine", sorted(rr["groups"]["machine"]))
       add("vars", sorted(rr["groups"]["vars"]), rr["groups"]["vars"])
       add("runvars", sorted(rr["groups"]["runvars"]), rr["groups"]["runvars"])
+      for x in ph:  # ({env}: several lines; in the list what they are)
+        if x["name"] == "env":
+          n = len(rr["run_env"])
+          x["value"] = f"source {rr['explain']['env_block'][1].split(' ', 1)[1]} + {n} line{'s' if n != 1 else ''} of the run settings"
       out["placeholders"] = ph
       return out
 
@@ -859,6 +863,8 @@ rm -rf "$d"
             out.append({"variant": v, "target": t, "point": p, "rep": rep, "instance": inst, "problem": problem,
                         "res": res, "node_hours": s.node_hours(res) if res else None})
     self.keep_recipes(s)
+    if s.env_problem and s.env_problem not in problems:  # (a new list: s.points() keeps its own)
+      problems = [s.env_problem, *problems]
     return out, problems
 
   @staticmethod
@@ -959,7 +965,8 @@ rm -rf "$d"
     run_dir = f"{study_dir}/{s.remote}runs/{run_dir_name(t)}/{p['slug']}/r{run['rep']}"
     values = {k: x for k, x in v.items() if k not in ("jobs",)}
     if snap:  # (what the job runs: the snapshot)
-      values.update(snap)
+      values.update({k: x for k, x in snap.items() if not k.startswith("_")})
+    values["env_name"] = values.get("env", "")  # ({env} of the job script: its environment, env_block)
     shared_dir = self.shared_dir(s, study_dir, t, inst, p["slug"], run.get("build"))
     run_vals = {"study": s.name, "study_dir": study_dir, "target": t, "repeat": str(run["rep"]), "point": p["slug"],
                 "run_dir": run_dir, "shared_dir": shared_dir, "instance": inst}
@@ -1000,13 +1007,16 @@ rm -rf "$d"
       files[x["name"]] = fill(text, f"file {x['name']}") if x["fill"] else text
     for name, lines in sc["runtime"]["lines"].items():  # (values used as lines of a file: replaced, or added at its end)
       files[name] = set_lines(files.get(name, ""), lines)
-    files[RUN_SCRIPT] = sc["text"]
     req = merged["requires_run_env"] + [v for v in s.data.get("run", {}).get("requires_run_env", [])
                                         if v not in merged["requires_run_env"]]
-    groups = {"run": list(run_vals), "launch": ["launcher", "nodes", "ntasks", "args"], "point": list(p["values"]),
+    env_sh = (snap or {}).get("_env_sh") or f"{root}/snapshots/b…/env.sh"  # (the plan: the snapshot not made yet)
+    block = env_block(env_sh, run_env, req)
+    sc["text"] = put_env(sc["text"], block)
+    files[RUN_SCRIPT] = sc["text"]
+    groups = {"run": list(run_vals), "launch": ["env", "launcher", "nodes", "ntasks", "args"], "point": list(p["values"]),
               "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args") and k not in r["machine_keys"]
                         and k not in r["var_src"]],
-              "machine": [k for k in r["machine_keys"] if k in r["values"] and k != "jobs" and k not in r["var_src"]],
+              "machine": [k if k != "env" else "env_name" for k in r["machine_keys"] if k in r["values"] and k != "jobs" and k not in r["var_src"]],
               "vars": {k: r["var_src"][k] for k in r["var_src"] if k not in rv},
               "runvars": {k: run_layer_name(merged["vars_src"][k]) for k in rv},
               "computed": [k for k in s.computed if k in values]}
@@ -1018,6 +1028,17 @@ rm -rf "$d"
            "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
     if explain:
       out["explain"] = self.explain_job(s, run, layers, merged, sc, values, run_vals, r, launcher, sbatch, fill, snap)
+      ex = out["explain"]
+      for tok in ex["script"]:
+        if tok.get("ph") == "env":
+          tok["value"] = "\n".join(block)
+      ex["placeholders"]["env"] = {"value": "\n".join(block), "layer": None, "used": True,
+                                   "source": "the environment of the run: the build's env.sh (when submitted: of its snapshot), then the run env "
+                                             "(machine, environment, codes, study) and the check of requires_run_env"}
+      ex["placeholders"]["env_name"] = {"value": values["env_name"], "layer": None, "used": "{env_name}" in s.script_text,
+                                        "source": "the environment of the machine (MACHINE%ENV: ENV)"}
+      ex["env_block"] = block
+    values["env"] = "\n".join(block)  # (as the page shows it; the files were filled with the environment's name)
     return out
 
   def explain_job(self, s: Study, run, layers, merged, sc, values, run_vals, r, launcher, sbatch, fill, snap) -> dict:
@@ -1475,6 +1496,8 @@ rm -rf "$d"
     s = self.study(name, bool(trial))
     if mode == "try" and not (only or pick) or mode == "try" and not on:
       raise ValueError("Try: choose the points and the machines")
+    if s.env_problem:
+      raise ValueError(s.env_problem)
     with self.lock:
       self.pin_study(s, repin)
       runs, problems = self.runs_of(s)
@@ -1738,7 +1761,7 @@ echo "shell$!" """)
         if k in ("prefix", "build"):
           replace[path] = dvals[k]
       values.update({f"{d}.prefix": dvals["prefix"], f"{d}.build": dvals["build"]})
-      values.update({k: x for k, x in dvals.items() if "." in k})
+      values.update({k: x for k, x in dvals.items() if "." in k and not k.startswith("_")})
       replace.update(dvals.get("_replace", {}))
     paths = build_paths(root, b["machine"], b["code"], b["variant"])
     installed = bool(b["install_sh"]) or b["kind"] == "install"
@@ -1773,7 +1796,7 @@ if [ ! -e "$s/manifest.json" ]; then
 fi
 """, timeout=3600)
     values.update({"prefix": f"{s}/prefix", "build": f"{s}/build" if not installed else paths["build"],
-                   "_replace": replace})
+                   "_replace": replace, "_env_sh": f"{s}/env.sh"})
     done[build_id] = (s, values)
     return s, values
 
