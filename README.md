@@ -763,7 +763,11 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   *Post-process* takes the values from the finished runs' copied-back files: text patterns (a
   regular expression, its first `( )` the value, or the one chosen: `group`, a number, a name or 0 for
   the whole match), CSV columns (by name or number; ▾ lists those of the file in the run shown, each with
-  its first value), JSON keys (in stdout, stderr or an output
+  its first value; optionally only the rows where a condition holds, `where = 'solver == "cg" and
+  Nx*Ny*Nz*Nt == {prod(lattice)}'`: columns by name, `` `any name` `` or `` `3` `` (by number) in backticks,
+  numbers, `"texts"`, the run's values as placeholders, `{lattice[0]}`, `{prod(lattice)}`, `{solver}` (also
+  inside `"…"`), + - * / // % **, the functions below, == != < <= > >=, `and`, `or`, `not`; a number compares as
+  a number, with a text as text; a list of conditions: each must hold), JSON keys (in stdout, stderr or an output
   file; the last, first, the n-th (from 0: `match = 2`) or all if found several times), derived columns (`gflops = flops / elapsed
   / 1e9`: numbers, the values, `elapsed_s`, `node_hours`, `repeat`, + - * / // % **, `x[0]`, `abs`,
   `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`, `prod`: the arithmetic of

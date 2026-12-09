@@ -2420,7 +2420,7 @@ fi
             shown["reads"][e["name"]] = [str(f.relative_to(local)) for f in mine]
             reads = f0 in mine  # (a file of the pattern it does not read: all faint)
             if e.get("how") == "csv":  # (its column: the header cell, and each value; those used)
-              hspan, cells = csv_cells(e, shown["text"])
+              hspan, cells = csv_cells(e, shown["text"], values)
               mt = e.get("match", "last")
               used = {mt} if isinstance(mt, int) else {"first": {0}, "last": {len(cells) - 1}}.get(mt, set(range(len(cells))))
               used = used if reads else set()

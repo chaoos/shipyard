@@ -33,7 +33,7 @@ STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "com
               "show_repeats", "one_run", "run_groups"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
-EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit", "code"}  # (code: of that code's runs only)
+EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit", "code", "where"}  # (code: of that code's runs only; where: a CSV value's rows)
 EXTRACT_FILES = ("all", "first", "last", "newest")
 BIG_FILE = 100_000_000  # (a file copied back this big: the page warns of it)  # (a pattern that matches several files: which the value is read from)  # (unit: e.g. s, GB/s)
 EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
@@ -1013,8 +1013,8 @@ class Study:
 
   def same_file_values(self, extract=None) -> list[dict]:
     """The values taken (extract: these, default the study's) that each point of a run (values in one run) reads from
-    the same file: its path has no {NAME} of a value in one run (nor the code, the variant of a run of several builds),
-    so each point gets the same value. [{name, code, pattern, missing, why}], each value once."""
+    the same file: its path (nor a CSV value's condition, where) has no {NAME} of a value in one run (nor the code, the
+    variant of a run of several builds), so each point gets the same value. [{name, code, pattern, missing, why}], each value once."""
     out, seen = [], set()
     for u in self.units:
       sv = self.unit_view(u)
@@ -1026,7 +1026,7 @@ class Study:
           continue
         f = e.get("file") or "stdout"
         pat = self.output_paths.get(f, f)
-        names = ph_names(pat)
+        names = ph_names(pat) | ph_names(where_text(e.get("where")))  # (a CSV value's rows chosen by the point's values: its own)
         alone = e.get("code") and e["code"] not in sv.several  # (of a code with one build in each run: its file)
         miss = [dim[0] if "code" not in dim else ("variant" if e.get("code") else "code") for dim in sv.one_run_dims
                 if not names & set(dim) and not ("code" in dim and alone)]
@@ -2278,6 +2278,13 @@ def check_extract(rows, where: str) -> list[dict]:
     elif not str(e.get("column" if how == "csv" else "key", "")).strip():
       raise ValueError(f"{where}: {e['name']}: " + ("the column (its name in the header, or its number from 0)"
                                                          if how == "csv" else "the key (e.g. timings.solve; list items by number)"))
+    if "where" in e:
+      w = e["where"]
+      if how != "csv":
+        raise ValueError(f"{where}: {e['name']}: where = the rows of a CSV column (how = \"csv\") only")
+      if not (isinstance(w, str) or isinstance(w, list) and all(isinstance(x, str) for x in w)):
+        raise ValueError(f"{where}: {e['name']}: where = a condition (e.g. 'solver == \"cg\" and N >= 16'), or a list of them")
+      csv_where(w, None, f"{where}: {e['name']}: where")
     if str(e.get("file") or "").strip():
       check_path(e["file"], f"{where}: {e['name']}: the file")
     if e.get("type", "float") not in ("float", "int", "str"):
@@ -2745,11 +2752,11 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
         why = str(x)
         continue
       try:
-        found += extract_from(e, how, text)
+        found += extract_from(e, how, text, values)
       except ValueError as x:
         why = f"{f.relative_to(run_dir)}: {x}"
     if not found:
-      problems.append(f"{e['name']}: " + (why or {"regex": f"no match in {pat}", "csv": f"no rows in {pat}",
+      problems.append(f"{e['name']}: " + (why or {"regex": f"no match in {pat}", "csv": f"no rows in {pat}" + (f" where {where_text(e.get('where'))}" if where_text(e.get("where")) else ""),
                                                   "json": f"no {e.get('key')} in {pat}"}[how]))
       continue
     conv = {"float": float, "int": int, "str": str}[e.get("type", "float")]
@@ -2835,9 +2842,9 @@ def csv_columns(text: str) -> list:
     return [(h, first[i] if i < len(first) else "") for i, h in enumerate(rows[0]) if h]
 
 
-def csv_cells(e: dict, text: str) -> tuple:
+def csv_cells(e: dict, text: str, values: dict | None = None) -> tuple:
   """Where a value's CSV column is in a text, as extract_from reads it: (its header cell (start, end) or None,
-  [(start, end) of each value cell, row by row]), for the page to mark them."""
+  [(start, end) of each value cell, row by row: those where its condition holds]), for the page to mark them."""
   offs, pos = [], 0
   for ln in text.splitlines(keepends=True):
     line = ln.rstrip("\r\n")
@@ -2861,27 +2868,168 @@ def csv_cells(e: dict, text: str) -> tuple:
     return out
   head, col = cells(*offs[0]), str(e.get("column")).strip()
   names = [c[2].strip() for c in head]
+  named = names
   if col in names:
     i, hspan, rows = names.index(col), head[names.index(col)][:2], offs[1:]
   elif col.isdigit():
-    i, hspan, rows = int(col), None, offs
+    i, hspan, rows, named = int(col), None, offs, None
     try:
       float(head[i][2])
     except (ValueError, IndexError):
-      hspan, rows = (head[i][:2] if i < len(head) else None), offs[1:]
+      hspan, rows, named = (head[i][:2] if i < len(head) else None), offs[1:], names
   else:
     return None, []
+  rows = [(start, line, cells(start, line)) for start, line in rows]
+  try:
+    keep = csv_rows_where(e, values, named, max(len(c) for _, _, c in [(0, "", head), *rows]))
+  except ValueError:  # (said by the values taken)
+    return hspan, []
   vals = []
-  for start, line in rows:
-    cs = cells(start, line)
-    if i < len(cs) and cs[i][2].strip():
+  for start, line, cs in rows:
+    if i < len(cs) and cs[i][2].strip() and (keep is None or keep([c[2].strip() for c in cs])):
       vals.append(cs[i][:2])
   return hspan, vals
 
 
-def extract_from(e: dict, how: str, text: str) -> list:
+def where_text(w) -> str:
+  """A CSV value's condition (where): a text, or a list of them, each of which must hold: as one text."""
+  if isinstance(w, list):
+    ws = [str(x).strip() for x in w if str(x).strip()]
+    return " and ".join(f"({x})" for x in ws) if len(ws) > 1 else "".join(ws)
+  return str(w or "").strip()
+
+
+WHERE_TOKEN = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`([^`]*)`|\{([^{}]*)\}')
+WHERE_CMP = {ast.Eq: lambda a, b: a == b, ast.NotEq: lambda a, b: a != b, ast.Lt: lambda a, b: a < b,
+             ast.LtE: lambda a, b: a <= b, ast.Gt: lambda a, b: a > b, ast.GtE: lambda a, b: a >= b}
+WHERE_NODES = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.USub, ast.UAdd, ast.Compare, *WHERE_CMP,
+               ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow, ast.Constant, ast.Name, ast.Load,
+               ast.Call)
+
+
+def cell_value(t):
+  """A CSV cell (or a placeholder's value) in a condition: a number if it is one, else its text."""
+  t = str(t).strip()
+  try:
+    return float(t)
+  except ValueError:
+    return t
+
+
+def csv_where(w, values: dict | None, where: str):
+  """A CSV value's condition (where = 'solver == "cg" and Nx*Ny*Nz*Nt == {prod(lattice)}'): which of its rows count.
+  Columns by name (`a name` in backticks: any name, or a column's number from 0), numbers, "texts", the run's
+  values as placeholders ({lattice[0]}, {prod(lattice)}, {solver}; also inside "…"), + - * / // % **, the functions
+  of derived columns, == != < <= > >=, and, or, not, ( ). A number compares as a number; with a text, as text.
+  (test(row: {column: cell}) -> bool, the columns it uses); values None: only checked (its placeholders not filled)."""
+  text = where_text(w)
+  if not text:
+    raise ValueError(f"{where}: a condition (e.g. solver == \"cg\" and N >= 16)")
+
+  def ph(inner):
+    if values is None:
+      return "0"
+    n = inner.strip()
+    if n in values:
+      return value_text(values[n])
+    v = expr_value(n, values, where)
+    if v is None:
+      raise ValueError(f"{where}: {{{n}}}: not a value of the run (its values: {', '.join(sorted(values)) or 'none'})")
+    return v
+  cols, consts = {}, {}
+
+  def tok(m):
+    if m[1] is not None:  # (`a column`)
+      k = f"_c{len(cols)}_"
+      cols[k] = m[1].strip()
+      return k
+    if m[2] is not None:  # ({a placeholder}: its value)
+      k = f"_p{len(consts)}_"
+      consts[k] = ph(m[2])
+      return k
+    q = m[0][0]  # ("a text": its placeholders filled in)
+    return q + re.sub(r"\{([^{}]*)\}", lambda x: ph(x[1]).replace("\\", "\\\\").replace(q, "\\" + q), m[0][1:-1]) + q
+  try:
+    tree = ast.parse(WHERE_TOKEN.sub(tok, text), mode="eval")
+  except SyntaxError as x:
+    hint = " (== to compare)" if re.search(r"(?<![=!<>])=(?!=)", text) else ""
+    raise ValueError(f"{where}: {text!r}: {x.msg}{hint}") from None
+  funcs = set()
+  for n in ast.walk(tree):
+    bad = not isinstance(n, WHERE_NODES)
+    bad = bad or isinstance(n, ast.Constant) and (isinstance(n.value, bool) or not isinstance(n.value, (int, float, str)))
+    if isinstance(n, ast.Call):
+      bad = bad or not isinstance(n.func, ast.Name) or n.func.id not in DERIVE_FUNCS or n.keywords
+      if not bad:
+        funcs.add(id(n.func))
+    if bad:
+      raise ValueError(f"{where}: {text!r}: only columns, numbers, \"texts\", placeholders {{…}}, + - * / // % **, "
+                       f"== != < <= > >=, and, or, not, ( ) and {', '.join(DERIVE_FUNCS)}")
+  used = list(dict.fromkeys(cols.get(n.id, n.id) for n in ast.walk(tree)
+                            if isinstance(n, ast.Name) and n.id not in consts and id(n) not in funcs))
+  as_text = lambda v: v if isinstance(v, str) else str(int(v)) if float(v).is_integer() else repr(float(v))  # noqa: E731
+
+  def ev(n, row):
+    if isinstance(n, ast.Expression):
+      return ev(n.body, row)
+    if isinstance(n, ast.Constant):
+      return n.value
+    if isinstance(n, ast.Name):
+      if n.id in consts:
+        return cell_value(consts[n.id])
+      return cell_value(row[cols.get(n.id, n.id)])
+    if isinstance(n, ast.BoolOp):
+      return (all if isinstance(n.op, ast.And) else any)(ev(v, row) for v in n.values)
+    if isinstance(n, ast.UnaryOp):
+      v = ev(n.operand, row)
+      return (not v) if isinstance(n.op, ast.Not) else -v if isinstance(n.op, ast.USub) else +v
+    if isinstance(n, ast.Compare):
+      a = ev(n.left, row)
+      for op, c in zip(n.ops, n.comparators):
+        b = ev(c, row)
+        x, y = (as_text(a), as_text(b)) if isinstance(a, str) or isinstance(b, str) else (a, b)
+        if not WHERE_CMP[type(op)](x, y):
+          return False
+        a = b
+      return True
+    if isinstance(n, ast.Call):
+      return DERIVE_FUNCS[n.func.id](*[ev(a, row) for a in n.args])
+    a, b = ev(n.left, row), ev(n.right, row)
+    if isinstance(a, str) or isinstance(b, str):
+      raise ValueError("arithmetic on a text")
+    return {ast.Add: lambda: a + b, ast.Sub: lambda: a - b, ast.Mult: lambda: a * b, ast.Div: lambda: a / b,
+            ast.FloorDiv: lambda: a // b, ast.Mod: lambda: a % b, ast.Pow: lambda: a ** b}[type(n.op)]()
+
+  def test(row):
+    try:
+      return bool(ev(tree, row))
+    except (ValueError, TypeError, ZeroDivisionError, OverflowError):  # (a cell that is not a number, empty …: not this row)
+      return False
+  return test, used
+
+
+def csv_rows_where(e: dict, values: dict | None, head: list | None, width: int):
+  """A CSV value's condition as a test of a row's cells (a list), or None (it has none); head: the header's names (None:
+  no header row: the columns by their number). A column it uses that the file has not: an error."""
+  if not where_text(e.get("where")):
+    return None
+  test, used = csv_where(e["where"], values or {}, "where")
+  names = [h for h in head or [] if h]
+  missing = [c for c in used if c not in names and not (c.isdigit() and int(c) < width)]
+  if missing:
+    raise ValueError(f"where: no column {', '.join(missing)} (" + (f"the header: {', '.join(names)}" if names else
+                     f"no header row: the columns by number, `0` to `{width - 1}`") + ")")
+
+  def keep(cells):
+    row = {str(i): c for i, c in enumerate(cells)}
+    row.update({h: c for h, c in zip(head or [], cells) if h})
+    return test(row) if all(c in row for c in used) else False
+  return keep
+
+
+def extract_from(e: dict, how: str, text: str, values: dict | None = None) -> list:
   """The values one file has for a value taken (as text, or what JSON has): a regex's group (each match), a CSV
-  column (each row), a JSON key (dotted: a.b.0.c)."""
+  column (each row; those where its condition holds, with the run's values), a JSON key (dotted: a.b.0.c)."""
   if how == "regex":
     rx = re.compile(e["regex"], re.M)
     g = regex_group(e, rx)
@@ -2896,17 +3044,19 @@ def extract_from(e: dict, how: str, text: str) -> list:
       dialect = csv.excel
     rows = list(csv.reader(lines, dialect))
     col, head = str(e.get("column")).strip(), [c.strip() for c in rows[0]]
+    width, named = max(len(r) for r in rows), head
     if col in head:
       i, rows = head.index(col), rows[1:]
     elif col.isdigit():
-      i = int(col)
+      i, named = int(col), None
       try:  # (a header row: left out if its cell is not a number)
         float(rows[0][i])
       except (ValueError, IndexError):
-        rows = rows[1:]
+        rows, named = rows[1:], head
     else:
       raise ValueError(f"no column {col!r} (the header: {', '.join(head)})")
-    return [r[i].strip() for r in rows if i < len(r) and r[i].strip()]
+    keep = csv_rows_where(e, values, named, width)
+    return [r[i].strip() for r in rows if i < len(r) and r[i].strip() and (keep is None or keep([c.strip() for c in r]))]
   try:
     data = json.loads(text)
   except json.JSONDecodeError as x:
@@ -3086,7 +3236,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "extract": [{"name": e.get("name", ""), "file": str(e.get("file", "")), "files": str(e.get("files", "all")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
-                 "unit": str(e.get("unit", "")), **of(e)}
+                 "unit": str(e.get("unit", "")), "where": where_text(e.get("where")), **of(e)}
                 for e in data.get("extract", []) if e.get("how") != "file"],
     "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", ""))} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
@@ -3152,6 +3302,8 @@ def extract_from_form(rows: list) -> list[dict]:
       item["unit"] = t("unit", e)
     if what == "regex" and t("group", e):
       item["group"] = int(t("group", e)) if t("group", e).isdigit() else t("group", e)
+    if how == "csv" and where_text(e.get("where")):
+      item["where"] = where_text(e.get("where"))
     if t("code", e):
       item["code"] = t("code", e)
     ex.append(item)
