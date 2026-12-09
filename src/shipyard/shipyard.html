@@ -5832,7 +5832,7 @@ function scriptCodesHtml(f) {  // (several job scripts: a code's builds that run
 <pre class="mono" style="margin:4px 0">${esc(codes.map(c => `# shipyard: for ${c}
 (
   {${c}.env}
-  {launcher} {${c}.prefix}/bin/PROGRAM > out_${c}.txt
+  {launcher} {${c}.prefix}/bin/PROGRAM > {point_dir}/out.txt
 )
 # shipyard: end`).join('\n'))}</pre></div>`;
   }
@@ -6106,7 +6106,7 @@ function studyEditorHtml(isNew) {
     ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script as shipyard submits it on each machine, with where each part comes from (the #SBATCH options of the machine, its environment, the code, the job script and the study; the run environment; every placeholder), and its files with the values filled in. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
       `<div id="sf-preview">${previewHtml()}</div>`],
     ['outputs', 'Output', 'Output files of each run', `The files each run writes that you want: copied back after each run, to keep and to take values from (in the study's <b>Post-process</b> tab, once runs have finished: text patterns, CSV columns, JSON keys, tried live on their output). They do not exist yet: give each a path, <b>relative to the run's own directory</b>, the directory its job script runs in, one per run (<span data-rundir>${runDirHtml()}</span>).
-      <ul><li><b>path:</b> <code>timings.json</code>, <code>out/timings.json</code>; wildcards: <code>bench_out/*.csv</code> (<code>*</code> and <code>?</code> within a directory), <code>**/*.csv</code> (in any directory), <code>*</code> (every file the run writes); a directory (<code>bench_out</code>): all of it; the run's values: <code>out_{N}.json</code>. Shipyard's own files (<code>job.sh</code>, <code>shipyard.*</code>) and hidden ones are not taken. Below each: what it matches in the last finished run; a file of 100 MB or more is marked (it is copied back after every run)</li>
+      <ul><li><b>path:</b> <code>timings.json</code>, <code>out/timings.json</code>; wildcards: <code>bench_out/*.csv</code> (<code>*</code> and <code>?</code> within a directory), <code>**/*.csv</code> (in any directory), <code>*</code> (every file the run writes); a directory (<code>bench_out</code>): all of it; the run's values: <code>out_{N}.json</code>; <code>{point_dir}/out.json</code>: each point's own directory (a run of several points, values in one run or a run group: a directory of each in the run's; else the run's own), the same path however the runs are made, written by the job script as <code>&gt; {point_dir}/out.json</code> inside its <code># shipyard: for</code> block (or <code>cd {point_dir}</code> there). Shipyard's own files (<code>job.sh</code>, <code>shipyard.*</code>) and hidden ones are not taken. Below each: what it matches in the last finished run; a file of 100 MB or more is marked (it is copied back after every run)</li>
       <li>not an absolute path: if the program writes elsewhere (<code>$SCRATCH</code>), copy the file into the run's directory at the end of the job script (<code>cp "$SCRATCH/out.json" .</code>)</li>
       <li>each is copied back after the run, into the study's <code>runs/MACHINE/POINT/rN/</code>; with <b>in results/</b> also into the results folder (<code>files/MACHINE/POINT/rN/</code>, its path a column of <code>results.csv</code>)</li>
       <li><code>stdout</code> and <code>stderr</code> are always copied back: a value you think of later can be read from them</li></ul>`,
@@ -6155,9 +6155,12 @@ function phCatalog(f) {
   add('launch', 'script', ['nodes', 'ntasks', 'profile']);
   add('run', 'repeats', ['repeat']);
   add('run', 'varies', ['point']);
-  add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'shared_dir', 'instance']);
+  add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'point_dir', 'shared_dir', 'instance']);
   const u = curUnit(f);
-  if (u.group !== undefined) {  // (a run group, the job script shown: each code's environment and paths by name)
+  if (f && f.one_script && formUnits(f).length > 1) {  // (one job script for all: each code's lines in its block, by name)
+    add('launch', 'where', formCodes(f).map(c => c + '.env'));
+    add('build', 'where', [...formCodes(f).flatMap(c => [c + '.prefix', c + '.build', c + '.src', c + '.variant']), 'code', 'variant']);
+  } else if (u.group !== undefined) {  // (a run group, the job script shown: each code's environment and paths by name)
     const byName = unitCodes(u).flatMap(c => (bs => bs.length > 1 ? bs : [])(u.builds.filter(x => x.split(':')[0] === c)));  // (a code with several builds here: each by name)
     add('launch', 'where', [...unitCodes(u).map(c => c + '.env'), ...byName.map(b => b + '.env')]);
     add('build', 'where', [...unitCodes(u).flatMap(c => [c + '.prefix', c + '.build', c + '.src', c + '.variant']), ...byName.flatMap(b => [b + '.prefix', b + '.build', b + '.src', b + '.variant']), 'code', 'variant']);

@@ -944,15 +944,15 @@ class Study:
         self.check_ph(o["path"], f"output file {o['name']}: {o['path']!r}")
       except ValueError as x:
         raise ValueError(f"{self.name}: {x}") from None
-      glob_pat = re.sub(r"\{[^{}]*\}", "*", o["path"])
-      if glob_pat not in ALWAYS_COLLECT + self.collect:
-        self.collect.append(glob_pat)
+      for glob_pat in collect_globs(o["path"]):
+        if glob_pat not in ALWAYS_COLLECT + self.collect:
+          self.collect.append(glob_pat)
     self.extract_stale = self.stale_extract(self.extract)  # (a placeholder of a value no longer there: no value, not an error)
     for e in self.extract:  # (the files values are taken from: copied back, a placeholder as any name)
       pat = self.output_paths.get(e.get("file") or "stdout", e.get("file") or "stdout")
-      glob_pat = re.sub(r"\{[^{}]*\}", "*", pat)
-      if glob_pat not in ALWAYS_COLLECT + self.collect:
-        self.collect.append(glob_pat)
+      for glob_pat in collect_globs(pat):
+        if glob_pat not in ALWAYS_COLLECT + self.collect:
+          self.collect.append(glob_pat)
     self.hooks = self.load_hooks(d.get("hooks"))
     self.recipes = {}  # (the recipes of the instances worked out: runs.py keeps them)
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: runs.py looks)
@@ -1063,7 +1063,7 @@ class Study:
   def check_ph(self, text: str, where: str):
     """A text's placeholders checked: each a value of the study ({N}, {N[0]}), or arithmetic of them ({prod(N)})."""
     try:
-      self.fill(text, {n: "1x1x1x1x1x1x1x1" for n in self.value_names()}, where)
+      self.fill(text, {**{n: "1x1x1x1x1x1x1x1" for n in self.value_names()}, "point_dir": "p"}, where)
     except ValueError as e:
       if not re.search(r"divi|grids of|part\(s\)", str(e)):
         raise
@@ -1097,6 +1097,8 @@ class Study:
         f = e.get("file") or "stdout"
         pat = self.output_paths.get(f, f)
         names = ph_names(pat) | ph_names(where_text(e.get("where")))  # (a CSV value's rows chosen by the point's values: its own)
+        if "point_dir" in names:  # (the point's own directory: each its file)
+          continue
         alone = e.get("code") and e["code"] not in sv.several  # (of a code with one build in each run: its file)
         miss = [dim[0] if "code" not in dim else ("variant" if e.get("code") else "code") for dim in sv.one_run_dims
                 if not names & set(dim) and not ("code" in dim and alone)]
@@ -2432,10 +2434,13 @@ def check_outputs(rows, where: str) -> list[dict]:
   return out
 
 
-def file_pattern(pat: str, values: dict) -> str:
+def file_pattern(pat: str, values: dict, point_dir: str | None = "") -> str:
   """The file a value is taken from, for a run: its placeholders ({N}, {N[0]}, {prod(N)}: the run's values) filled in,
-  as a pattern (one the run has not: any name, *)."""
+  as a pattern (one the run has not: any name, *). {point_dir}: the point's directory in the run's (point_dir: its
+  name; "": a run of one point, the run's own; None: any point's, *)."""
   esc = lambda t: re.sub(r"([*?\[])", r"[\1]", t)  # noqa: E731
+  pd = "*" if point_dir is None else esc(point_dir)
+  pat = re.sub(r"(?<![{$])\{point_dir\}(?!\})/*", lambda m: (pd + "/" if pd else "") if m[0].endswith("/") else pd or "*", pat)
 
   def one(m):
     if m[1] is not None or m[3] is not None:  # ({{name}}: as it is)
@@ -2817,7 +2822,7 @@ def pick_files(files: list[Path], how) -> list[Path]:
   return files
 
 
-def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, list[str]]:
+def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | None = "") -> tuple[dict, list[str]]:
   """({metric: value}, problems) from the collected files of a run: each [[extract]] (a regex's first group, a CSV
   column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point)."""
   out, problems = {}, []
@@ -2831,7 +2836,7 @@ def extract_metrics(study: Study, run_dir: Path, values: dict) -> tuple[dict, li
       problems.append(f"{e['name']}: {stale[i]}")
       continue
     f = e.get("file") or "stdout"
-    pat, how = file_pattern(outputs.get(f, f), values), e.get("how", "regex")
+    pat, how = file_pattern(outputs.get(f, f), values, point_dir), e.get("how", "regex")
     found_files = run_files(run_dir, pat)
     files = pick_files(found_files, e.get("files", "all"))
     if not files:
@@ -2888,9 +2893,24 @@ def point_metrics(study, local: Path, r) -> list[dict]:
   the files of its run (its output paths filled with its values)."""
   out = []
   for x in json.loads(r["points"] or "[]"):
-    m, pr = extract_metrics(study, local, {**x["values"], **x.get("computed", {})})
+    m, pr = extract_metrics(study, local, {**x["values"], **x.get("computed", {})}, x["slug"])
     out.append({**x, "metrics": m, "problems": pr})
   return out
+
+
+def collect_globs(path: str) -> list[str]:
+  """The patterns an output file's path is copied back by (its placeholders: any name, *): {point_dir}/ in it is a
+  point's directory in the run's, or the run's own (a run of one point), so both."""
+  out = [re.sub(r"\{[^{}]*\}", "*", re.sub(r"\{point_dir\}/*", lambda m: "\x00" if m[0].endswith("/") else "\x01", path)).replace("\x00", "*/").replace("\x01", "*")]
+  if "{point_dir}/" in path:
+    out.append(re.sub(r"\{[^{}]*\}", "*", re.sub(r"\{point_dir\}/+", "", path)))
+  return out
+
+
+def point_dir_of(r) -> str | None:
+  """{point_dir} of a row of runs, as file_pattern takes it: a point of a run of several (point_rows) its slug, a run
+  of one point "" (its own directory), a run of several as a whole None (any point's)."""
+  return r.get("point_slug") or (None if r.get("points") else "")
 
 
 def point_rows(r) -> list[dict]:

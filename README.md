@@ -710,7 +710,15 @@ examples:
    run: `<root>/studies/NAME/runs/MACHINE/POINT/rN`): `out/timings.json`, with wildcards
    as bash has them (`bench_out/*.csv`: `*` and `?` within a directory; `**/*.csv`: in any
    directory; `*`: every file the run writes), a directory (`bench_out`: all of it) and the run's
-   values (`out_{N}.json`). Shipyard's own files (`job.sh`, `shipyard.*`) and hidden ones are not
+   values (`out_{N}.json`). **`{point_dir}`**, the point's own directory: in a run of several points
+   (values *in one run*, a run group) a directory of each point in the run's, named after the point
+   (`code=kronos_L=8`), made before the job script runs; in a run of one point the run's own directory.
+   The job script writes `> {point_dir}/WilsonDirac.out` (inside the `# shipyard: for` blocks that
+   make the copy a point's: there `{point_dir}` is that point's; outside them it is all of them,
+   separated by spaces), or `cd {point_dir}` in the block for a program that writes into its current
+   directory; the output's path is `{point_dir}/WilsonDirac.out`, and each point reads its own. So
+   the paths, and Post-process, stay the same however the runs are made: values in one run or not,
+   builds grouped or alone. A file kept in `results/` lands in the point's folder there. Shipyard's own files (`job.sh`, `shipyard.*`) and hidden ones are not
    taken. Under each path the page shows what it matches in a run (the last finished, or the one
    picked: its files copied back, or *look on the machine*: its directory there, also of a running
    run), and marks files of 100 MB or more
@@ -750,7 +758,7 @@ examples:
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
 previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
 of yours has the name), `{launcher}`, the run's `{study}`, `{target}`, `{repeat}`, `{point}`,
-`{run_dir}`, the build's `{prefix}`, `{src}`, …, the machine's `{machine}`, `{root}`, flags, the build vars and the
+`{run_dir}`, `{point_dir}` (the point's own directory: Output), the build's `{prefix}`, `{src}`, …, the machine's `{machine}`, `{root}`, flags, the build vars and the
 run vars (each with where it is set). `{NAME[0]}` is the first part of
 a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 

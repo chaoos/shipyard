@@ -30,7 +30,7 @@ from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_labe
 from .studies import (TRIAL, column_units, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
-                      script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped)
+                      script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped, point_dir_of)
 from .config import PLACEHOLDER, run_table
 
 UNDER_WAY = ("waiting", "submitting", "pending", "running")
@@ -800,16 +800,17 @@ class Runs:
         if not d.exists():
           raise ValueError(f"run {run_id}: its files are not copied back (it has not ended)")
         values = json.loads(point_rows(r)[0]["point"] or "{}")  # (a run of several points: its first)
+        pdir = point_dir_of(point_rows(r)[0])
       else:
         sample = sample or {}
         rel = str(sample.get("file") or "stdout").strip()
-        rel = re.sub(r"\{[^{}]*\}|[*?]|\[[^\]]*\]", "x", outputs.get(rel, rel)).replace("**/", "")  # (a file the pattern has)
+        rel = re.sub(r"\{[^{}]*\}|[*?]|\[[^\]]*\]", "x", re.sub(r"\{point_dir\}/*", "", outputs.get(rel, rel))).replace("**/", "")  # (a file the pattern has)
         check_path(rel, "the file the sample is")
         d = Path(tmp)
         (d / rel).parent.mkdir(parents=True, exist_ok=True)
         (d / rel).write_text(str(sample.get("text") or ""))
-        values = {}
-      metrics, problems = extract_metrics(stub, d, values)
+        values, pdir = {}, ""
+      metrics, problems = extract_metrics(stub, d, values, pdir)
       files = sorted(str(f.relative_to(d)) for f in d.rglob("*") if f.is_file())
     return {"values": metrics, "problems": problems, "files": files[:200]}
 
@@ -1158,7 +1159,7 @@ rm -rf "$d"
     values["env_name"] = values.get("env", "")  # ({env} of the job script: its environment, env_block)
     shared_dir = self.shared_dir(s, study_dir, t, i0, p["slug"], run.get("build"))
     run_vals = {"study": s.name, "study_dir": study_dir, "target": t, "repeat": str(run["rep"]), "point": p["slug"],
-                "run_dir": run_dir, "shared_dir": shared_dir, "instance": inst}
+                "run_dir": run_dir, "point_dir": run_dir, "shared_dir": shared_dir, "instance": inst}
     values.update(run_vals)
     layers = run_layers(cfg, c0, t, i0, r["order"])
     merged = merge_run(layers)
@@ -1183,7 +1184,7 @@ rm -rf "$d"
     for k in rv:  # (and the point's values)
       values[k] = PLACEHOLDER.sub(lambda m: values[m[1]] if m[1] in p["values"] else m[0], values[k])
     launch = [srun, merged["rank_wrapper"]]
-    subs = [x["values"] for x in p.get("subs") or []] or None
+    subs = [{**x["values"], "point_dir": f"{run_dir}/{x['slug']}"} for x in p.get("subs") or []] or None  # (a run of several points: each its own directory)
     if subs and many:  # (several builds of a code: each point its build's {CODE.prefix} …, {CODE.env}: its block's)
       def own(x):
         sl = f"{x.get('code') or s.code}:{x.get('variant')}"  # (one code: no value code)
@@ -1209,8 +1210,9 @@ rm -rf "$d"
         text = (s.dir / x["source"]).read_text()
       except OSError as e:
         raise ValueError(f"file {x['name']}: {e}") from None
-      if x["fill"] and ph_names(text) & s.one_run_dep:
-        raise ValueError(f"file {x['name']}: it uses {', '.join('{' + n + '}' for n in sorted(ph_names(text) & s.one_run_dep))}, which "
+      vary = s.one_run_dep | ({"point_dir"} if subs else set())
+      if x["fill"] and ph_names(text) & vary:
+        raise ValueError(f"file {x['name']}: it uses {', '.join('{' + n + '}' for n in sorted(ph_names(text) & vary))}, which "
                          "vary within a run (in one run): write what each value needs in the job script, inside its # shipyard: for block")
       files[x["name"]] = fill(text, f"file {x['name']}") if x["fill"] else text
     for name, lines in sc["runtime"]["lines"].items():  # (values used as lines of a file: replaced, or added at its end)
@@ -1243,7 +1245,7 @@ rm -rf "$d"
               "runvars": {k: run_layer_name(merged["vars_src"][k]) for k in rv},
               "computed": [k for k in s.computed if k in values]}
     shared_used = any(shared_dir in x for x in [sc["text"], *files.values(), *run_env])  # (only then made, and exported)
-    out = {"run_dir": run_dir, "shared_dir": shared_dir, "shared_used": shared_used, "point_computed": sc.get("points"),
+    out = {"run_dir": run_dir, "point_dirs": [x["point_dir"] for x in subs or []], "shared_dir": shared_dir, "shared_used": shared_used, "point_computed": sc.get("points"),
            "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
            "parallel": merged["parallel"] or 1,
            "requires_run_env": req, "files": files, "env_sh": "\n".join(rc["env_sh"] for rc in renders.values()), "script": sc["text"],
@@ -1286,6 +1288,8 @@ rm -rf "$d"
       values[f"{c}.env"] = "\n".join(b)
     if blocks:
       values.pop("env")
+    if subs:  # ({point_dir} outside a block: each point's)
+      values["point_dir"] = " ".join(x["point_dir"] for x in subs)
     for k in sorted(s.one_run) if subs else []:  # (a value in one run: as outside a block, all of them)
       values[k] = " ".join(dict.fromkeys(value_text(x[k]) for x in subs if k in x))
       groups["point"].append(k)
@@ -1401,6 +1405,9 @@ rm -rf "$d"
     run_desc = {"study": "the study's name", "study_dir": "the study's directory on the machine", "target": "the machine (and environment) of the run",
                 "repeat": "the repeat of the point (1, 2 …)", "point": "the point's name (its directory)",
                 "run_dir": "the run's own directory: it runs there, its files are there",
+                "point_dir": "the point's own directory: in a run of several points (values in one run, a run group) a directory of each in the run's, named after the point "
+                             "(inside a # shipyard: for block that point's; outside all of them), else the run's own; made before the job script runs. "
+                             "{point_dir}/out.txt as an output file is each point's",
                 "shared_dir": "a directory runs share (a tune cache …): [shared] scope, by default the repeats of the point on this machine, a new one per build; made by the job, never emptied by shipyard, not copied back",
                 "instance": "the build the study runs (its variant, commit, parameters)"}
     scaling = (s.scaling or {}).get("over")
@@ -2018,7 +2025,7 @@ rm -rf "$d"
     for i, (row, rr) in enumerate(items):
       w.append(f"cat > \"$d/tasks/{i}.sh\" <<'{EOF}'\n{task_file(rr)}{EOF}")
       rd = q(rr["run_dir"])
-      w.append(f"rm -rf {rd}; mkdir -p {rd}")  # (anew: nothing of a run before it is taken for this one's)
+      w.append(f"rm -rf {rd}; mkdir -p {rd}" + "".join(f" {q(x)}" for x in rr.get("point_dirs") or []))  # (anew: nothing of a run before it is taken for this one's; its points' directories)
       for name, text in rr["files"].items():
         w.append(f"mkdir -p \"$(dirname {rd}/{q(name)})\"; cat > {rd}/{q(name)} <<'{EOF}'\n{text}{'' if text.endswith(chr(10)) else chr(10)}{EOF}")
       w.append(f"cat > {rd}/{ENV_FILE} <<'{EOF}'\n{env_file(row['id'], s.name, target, row['slug'], row['rep'], rr, env_sh)}{EOF}")
@@ -2307,17 +2314,17 @@ fi
       under_run = f"files/{run_dir_name(r['target'])}/{r['slug']}/r{r['rep']}"  # (a file all the points of a run share: once)
       rc = json.loads(r["point"] or "{}").get("code")
       ex_file = {e["name"]: e.get("file") or "stdout" for e in s.extract if e.get("code") in (None, rc)}
-      dep = s.one_run_dep | ({"code", "variant"} if r.get("point_slug") and s.groups else set())  # (a run of several builds: each its code, variant)
+      dep = s.one_run_dep | ({"code", "variant"} if r.get("point_slug") and s.groups else set()) | ({"point_dir"} if r.get("point_slug") else set())  # (a run of several builds: each its code, variant)
       under = lambda name: under_point if ph_names(s.output_paths.get(name, name)) & dep else under_run  # noqa: E731
       for name in whole:
         if name in metrics and name in ex_file:
-          metrics[name] = self.keep_files(s, local, under(ex_file[name]), metrics[name], keep)
+          metrics[name] = self.keep_files(s, local, under(ex_file[name]), metrics[name], keep, r.get("point_slug") if under(ex_file[name]) == under_point else None)
       if local.is_dir():  # (the files kept: their column has their path in the folder)
         values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
         for name in s.keep:
-          rels = [str(f.relative_to(local)) for f in run_files(local, file_pattern(s.output_paths.get(name, name), values))]
+          rels = [str(f.relative_to(local)) for f in run_files(local, file_pattern(s.output_paths.get(name, name), values, point_dir_of(r)))]
           if rels:
-            metrics[name] = self.keep_files(s, local, under(name), rels[0] if len(rels) == 1 else rels, keep)
+            metrics[name] = self.keep_files(s, local, under(name), rels[0] if len(rels) == 1 else rels, keep, r.get("point_slug") if under(name) == under_point else None)
       if s.derive_cols:  # (the derived columns: of the values taken and the run's)
         metrics.update(derive_values(s.derive_cols, row_env({**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, metrics, dict(r)))[0])
       b = builds.get(r["build"])
@@ -2365,7 +2372,7 @@ fi
     tmp = None
     if sample is not None:
       tmp = tempfile.TemporaryDirectory(prefix="shipyard-sample-")
-      rel = re.sub(r"\{[^{}]*\}|[*?]|\[[^\]]*\]", "x", s.output_paths.get(name_of, name_of)).replace("**/", "")
+      rel = re.sub(r"\{[^{}]*\}|[*?]|\[[^\]]*\]", "x", re.sub(r"\{point_dir\}/*", "", s.output_paths.get(name_of, name_of))).replace("**/", "")
       check_path(rel, "the file the sample is")
       (Path(tmp.name) / rel).parent.mkdir(parents=True, exist_ok=True)
       (Path(tmp.name) / rel).write_text(str(sample))
@@ -2393,7 +2400,7 @@ fi
       out = []
       for r in rows:
         values, local = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, Path(r["local"])  # (and the computed values)
-        metrics, problems = extract_metrics(stub, local, values) if local.is_dir() else ({}, ["its files are not copied back"])
+        metrics, problems = extract_metrics(stub, local, values, point_dir_of(r)) if local.is_dir() else ({}, ["its files are not copied back"])
         derived, more = derive_values(derive, row_env(values, metrics, r))
         ps = r.get("point_slug") or r["slug"]  # (a point of a run of several: its own; the run's in run_slug)
         out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["rep"], "state": r["state"],
@@ -2404,7 +2411,7 @@ fi
       shown = None
       if pick:
         local, values = Path(pick["local"]), {**json.loads(pick["point"] or "{}"), **json.loads(pick.get("computed") or "{}")}
-        pat = file_pattern(s.output_paths.get(name_of, name_of), values)
+        pat = file_pattern(s.output_paths.get(name_of, name_of), values, point_dir_of(pick))
         found = run_files(local, pat)
         shown = {"run": pick["id"], "name": name_of, "pattern": pat, "files": [str(f.relative_to(local)) for f in found][:200]}
         if found:  # (the one asked for; else the one the first value of the file reads, or the first)
@@ -2443,7 +2450,7 @@ fi
       columns = {}
       for h in (heads or [])[:20] if pick else []:  # (the columns a CSV value can read: of the file it reads, in the run shown)
         local, values = Path(pick["local"]), {**json.loads(pick["point"] or "{}"), **json.loads(pick.get("computed") or "{}")}
-        found = run_files(local, file_pattern(s.output_paths.get(str(h), str(h)), values))
+        found = run_files(local, file_pattern(s.output_paths.get(str(h), str(h)), values, point_dir_of(pick)))
         if found:
           try:
             with open(found[0], errors="replace") as fh:
@@ -2494,7 +2501,7 @@ fi
       if not path:
         continue
       try:
-        rx = glob_re(file_pattern(check_path(path, "the path"), values))
+        rx = glob_re(file_pattern(check_path(path, "the path"), values, point_dir_of(r)))
       except ValueError as e:
         out["errors"][n] = str(e)
         continue
@@ -2604,7 +2611,7 @@ fi
       values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
       have = [f.relative_to(local).as_posix() for f in local.rglob("*") if f.is_file()]
       for o in s.outputs:
-        pat = file_pattern(o["path"], values)
+        pat = file_pattern(o["path"], values, point_dir_of(r))
         rx = glob_re(pat)
         for f in have:
           if path_matches(rx, f, pat):
@@ -2635,11 +2642,15 @@ fi
       form["show_repeats"] = show_repeats
     return self.save_study(name, form, results=False)
 
-  def keep_files(self, s: Study, local: Path, under: str, rels, keep: set):
+  def keep_files(self, s: Study, local: Path, under: str, rels, keep: set, point_dir: str | None = None):
     """A run's files kept whole (rels: a path in its copied-back directory, or a list) into the results folder, under
-    under/ (a hard link where it can, else a copy; one already there and the same: left): their paths there."""
+    under/ (a hard link where it can, else a copy; one already there and the same: left): their paths there. point_dir:
+    the point's directory in the run's (under/ is the point's already: a file in it without it)."""
     def one(rel):
-      src, dest = local / rel, s.results_dir / under / rel
+      src = local / rel
+      if point_dir and rel.startswith(point_dir + "/"):
+        rel = rel[len(point_dir) + 1:]
+      dest = s.results_dir / under / rel
       keep.add(dest)
       try:
         if dest.exists() and (os.path.samefile(src, dest) or (dest.stat().st_size, int(dest.stat().st_mtime))
@@ -2843,7 +2854,7 @@ fi
     pats = []
     for o in s.outputs:
       for p in point_rows(r):
-        pat = file_pattern(o["path"], {**json.loads(p.get("point") or "{}"), **json.loads(p.get("computed") or "{}")})
+        pat = file_pattern(o["path"], {**json.loads(p.get("point") or "{}"), **json.loads(p.get("computed") or "{}")}, point_dir_of(p))
         pats.append((o, glob_re(pat), pat))
     for f in files:
       o = next((o for o, rx, pat in pats if path_matches(rx, f["name"], pat)), None)
