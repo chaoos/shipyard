@@ -4619,7 +4619,7 @@ $('#run-view').addEventListener('click', async ev => {
 
 // --- the study's Plot tab: plots of the values Post-process gives (as edited there, saved or not), drawn here; each
 // downloaded on request (SVG, PNG, its data, a matplotlib script), saved into study.toml ([[plot]]) ----------------
-let runPlot = null;  // {name, plots, orig, out, busy, seq, pick: {i, li, pi}, cache: [the data of each plot]}
+let runPlot = null;  // {name, plots, orig, out, busy, seq, pick: {i, k, li, pi}, cache: [the data of each plot (plotAll)]}
 const PLOT_PAL = {light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'],
   dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263']};
 const PLOT_INK = {light: {bg: '#ffffff', ink: '#191919', muted: '#666666', grid: '#e7e7e7', axis: '#c2c2c2'},
@@ -4881,19 +4881,23 @@ function plotAxis(sc, vs, autoBase) {
   const bn = b === 10 ? '' : b === 2 ? '₂' : Math.abs(b - Math.E) < 1e-9 ? ' e' : ' ' + b;
   return {kind: k, f, ticks, lo, hi, base: b, lin: c, label: k === 'log' ? (Math.abs(b - Math.E) < 1e-9 ? 'ln' : 'log' + bn) : k === 'symlog' ? 'symlog' + bn : k};
 }
-function plotSvg(p, d, mode, W = 760, H = 440, hit = true) {
+// o (a plot of a plot series): k its index (data-pt="k:line:point"), at [x, y] in the figure, title, idx (line label →
+// its index in all: the same colour and marker in each), cat, cats, xv, yv (shared axes: all the plots' values in its
+// range), noXLab, noYLab (shared: the ticks' numbers and the label once, bottom row, left column), ent (the legend; null: none)
+function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
   const th = PLOT_INK[mode], L = d.lines, xe = v => esc(String(v));
-  const title = plotTitle(p, d);
+  const title = o.title !== undefined ? o.title : plotTitle(p, d), cat = o.cat ?? d.cat, cats = o.cats || d.cats;
+  const gi = (l, li) => o.idx ? o.idx.get(l.label) ?? li : li;
   const mt = title ? 36 : 14, mb = 48, ml = 70, mr = 20, pw = W - ml - mr, ph = H - mt - mb;
   const font = 'font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"';
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" ${font}><rect width="${W}" height="${H}" fill="${th.bg}"/>`;
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg"${o.at ? ` x="${o.at[0]}" y="${o.at[1]}"` : ''} viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" ${font}><rect width="${W}" height="${H}" fill="${th.bg}"/>`;
   if (title) svg += `<text x="${ml}" y="22" font-size="14" font-weight="600" fill="${th.ink}">${xe(title)}</text>`;
   const pts = L.flatMap(l => l.pts), ideal = L.flatMap(l => l.ideal);
   // x
-  const xsAll = d.cat ? [] : pts.map(q => q.x);
-  const xax = d.cat ? null : plotAxis(plotScale(p, 'x'), [...xsAll, ...ideal.map(i => i[0])].filter(plotNum), xsAll.length && xsAll.every(x => Number.isInteger(Math.log2(x))) ? 2 : 10);
+  const xsAll = cat ? [] : [...pts.map(q => q.x), ...(o.xv || [])];
+  const xax = cat ? null : plotAxis(plotScale(p, 'x'), [...xsAll, ...ideal.map(i => i[0])].filter(plotNum), xsAll.length && xsAll.every(x => Number.isInteger(Math.log2(x))) ? 2 : 10);
   let sx, xt;
-  if (d.cat) { const n = d.cats.length; sx = v => ml + pw * (d.cats.indexOf(String(v)) + .5) / n; xt = d.cats; }
+  if (cat) { const n = cats.length; sx = v => ml + pw * (cats.indexOf(String(v)) + .5) / n; xt = cats; }
   else {
     const xs = xsAll;
     let a = Math.min(...xs), b = Math.max(...xs);
@@ -4908,7 +4912,7 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true) {
     }
   }
   // y
-  const ys = [...pts.flatMap(q => [q.lo, q.hi, q.y]), ...ideal.map(i => i[1])].filter(plotNum);
+  const ys = [...pts.flatMap(q => [q.lo, q.hi, q.y]), ...ideal.map(i => i[1]), ...(o.yv || [])].filter(plotNum);
   const yax = plotAxis(plotScale(p, 'y'), ys, 10);
   let ya = Math.min(...ys), yb = Math.max(...ys), sy, yt;
   if (yax) {
@@ -4923,32 +4927,32 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true) {
   }
   const R = v => Math.round(v * 10) / 10;
   // grid, axes, ticks
-  for (const t of yt) svg += `<line x1="${ml}" x2="${ml + pw}" y1="${R(sy(t))}" y2="${R(sy(t))}" stroke="${th.grid}" stroke-width="1"/><text x="${ml - 8}" y="${R(sy(t)) + 4}" text-anchor="end" font-size="11" fill="${th.muted}">${xe(plotFmt(t))}</text>`;
-  for (const t of xt) svg += `<line x1="${R(sx(t))}" x2="${R(sx(t))}" y1="${mt}" y2="${mt + ph}" stroke="${th.grid}" stroke-width="1"/><text x="${R(sx(t))}" y="${mt + ph + 17}" text-anchor="middle" font-size="11" fill="${th.muted}">${xe(d.cat ? (String(t).length > 14 ? String(t).slice(0, 13) + '…' : t) : plotFmt(t))}</text>`;
+  for (const t of yt) svg += `<line x1="${ml}" x2="${ml + pw}" y1="${R(sy(t))}" y2="${R(sy(t))}" stroke="${th.grid}" stroke-width="1"/>${o.noYLab ? '' : `<text x="${ml - 8}" y="${R(sy(t)) + 4}" text-anchor="end" font-size="11" fill="${th.muted}">${xe(plotFmt(t))}</text>`}`;
+  for (const t of xt) svg += `<line x1="${R(sx(t))}" x2="${R(sx(t))}" y1="${mt}" y2="${mt + ph}" stroke="${th.grid}" stroke-width="1"/>${o.noXLab ? '' : `<text x="${R(sx(t))}" y="${mt + ph + 17}" text-anchor="middle" font-size="11" fill="${th.muted}">${xe(cat ? (String(t).length > 14 ? String(t).slice(0, 13) + '…' : t) : plotFmt(t))}</text>`}`;
   svg += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="${th.axis}"/><line x1="${ml}" x2="${ml}" y1="${mt}" y2="${mt + ph}" stroke="${th.axis}"/>`;
-  svg += `<text x="${ml + pw / 2}" y="${H - 10}" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotXText(p, d))}${xax ? ` (${xe(xax.label)})` : ''}</text>`;
-  svg += `<text transform="translate(16 ${mt + ph / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotYText(p, d))}${yax ? ` (${xe(yax.label)})` : ''}</text>`;
+  if (!o.noXLab) svg += `<text x="${ml + pw / 2}" y="${H - 10}" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotXText(p, d))}${xax ? ` (${xe(xax.label)})` : ''}</text>`;
+  if (!o.noYLab) svg += `<text transform="translate(16 ${mt + ph / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotYText(p, d))}${yax ? ` (${xe(yax.label)})` : ''}</text>`;
   const cid = 'pc' + Math.random().toString(36).slice(2, 9);
   svg += `<clipPath id="${cid}"><rect x="${ml}" y="${mt - 6}" width="${pw}" height="${ph + 12}"/></clipPath><g clip-path="url(#${cid})">`;
   const lines = p.lines !== false, marks = p.markers !== false;
   L.forEach((l, li) => {  // (ideal lines first: under the data)
-    if (l.ideal.length > 1) svg += `<path d="${l.ideal.map((q, i) => `${i ? 'L' : 'M'}${R(sx(q[0]))},${R(sy(q[1]))}`).join('')}" fill="none" stroke="${plotColor(p, l, li, mode)}" stroke-width="1.5" stroke-dasharray="5 4" opacity=".55"/>`;
+    if (l.ideal.length > 1) svg += `<path d="${l.ideal.map((q, i) => `${i ? 'L' : 'M'}${R(sx(q[0]))},${R(sy(q[1]))}`).join('')}" fill="none" stroke="${plotColor(p, l, gi(l, li), mode)}" stroke-width="1.5" stroke-dasharray="5 4" opacity=".55"/>`;
   });
   const dx = l => +((p.offsets || {})[l.label]) || 0;  // (a line moved sideways by hand, in pixels of the 760 wide plot)
   const ox = W / 760;
   L.forEach((l, li) => {
-    const c = plotColor(p, l, li, mode), sxl = x => sx(x) + dx(l) * ox;
+    const c = plotColor(p, l, gi(l, li), mode), sxl = x => sx(x) + dx(l) * ox;
     if (lines && l.pts.length > 1) svg += `<path d="${l.pts.map((q, i) => `${i ? 'L' : 'M'}${R(sxl(q.x))},${R(sy(q.y))}`).join('')}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>`;
     for (const q of l.pts) if (q.hi > q.lo && (!yax || (yax.kind !== 'log' || q.lo > 0) && (yax.kind !== 'logit' || q.lo > 0 && q.hi < 1))) { const x = R(sxl(q.x)); svg += `<path d="M${x},${R(sy(q.lo))}V${R(sy(q.hi))}M${x - 4},${R(sy(q.lo))}h8M${x - 4},${R(sy(q.hi))}h8" stroke="${c}" stroke-width="1.5" fill="none"/>`; }
-    for (const q of l.pts) svg += marks || l.pts.length === 1 || !lines ? plotMark(PLOT_MARKS[li % PLOT_MARKS.length], R(sxl(q.x)), R(sy(q.y)), 4.5, c, th.bg) : '';
+    for (const q of l.pts) svg += marks || l.pts.length === 1 || !lines ? plotMark(PLOT_MARKS[gi(l, li) % PLOT_MARKS.length], R(sxl(q.x)), R(sy(q.y)), 4.5, c, th.bg) : '';
   });
   svg += '</g>';
-  if (hit) L.forEach((l, li) => l.pts.forEach((q, pi) => { svg += `<circle cx="${R(sx(q.x) + dx(l) * ox)}" cy="${R(sy(q.y))}" r="11" fill="transparent" data-pt="${li}:${pi}" style="cursor:pointer"/>`; }));
+  if (hit) L.forEach((l, li) => l.pts.forEach((q, pi) => { svg += `<circle cx="${R(sx(q.x) + dx(l) * ox)}" cy="${R(sy(q.y))}" r="11" fill="transparent" data-pt="${o.k || 0}:${li}:${pi}" style="cursor:pointer"/>`; }));
   // legend
-  const ent = L.map((l, li) => ({label: l.text, c: plotColor(p, l, li, mode), li}));
-  if (L.some(l => l.ideal.length > 1)) ent.push({label: 'ideal', c: th.muted, ideal: true});
+  const ent = o.ent !== undefined ? o.ent || [] : L.map((l, li) => ({label: l.text, c: plotColor(p, l, li, mode), li}));
+  if (o.ent === undefined && L.some(l => l.ideal.length > 1)) ent.push({label: 'ideal', c: th.muted, ideal: true});
   const where = p.legend || 'top right';
-  if (where !== 'none' && (ent.length > 1 || (p.y || []).length > 1)) {
+  if (where !== 'none' && ent.length && (ent.length > 1 || (p.y || []).length > 1)) {
     const lw = Math.min(280, 44 + 7.2 * Math.max(...ent.map(e => e.label.length))), lh = 8 + 18 * ent.length;
     const lx = where.endsWith('left') ? ml + 10 : ml + pw - lw - 10, ly = where.startsWith('top') ? mt + 8 : mt + ph - lh - 8;
     svg += `<rect x="${lx}" y="${ly}" width="${lw}" height="${lh}" rx="5" fill="${th.bg}" fill-opacity=".88" stroke="${th.grid}"/>`;
@@ -4959,6 +4963,52 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true) {
       svg += `<text x="${lx + 36}" y="${y + 4}" font-size="11.5" fill="${th.ink}">${xe(e.label.length > 36 ? e.label.slice(0, 35) + '…' : e.label)}</text>`;
     });
   }
+  return svg + '</svg>';
+}
+// A plot, or a plot series (panels: a plot per value of p.panels, side by side, columns of them in a row): {d (the plot of
+// all its runs: its title, the values of its texts), list: [{v, d, title}] (one: the plot), lines (each label once: its
+// colour, its marker in every plot), idx (label → its index in lines), cols, rows, warn, none, panels}
+function plotAll(p) {
+  const pan = p.panels || '';
+  if (!pan) { const d = plotData(p); return {d, list: [{d}], lines: d.lines, idx: null, cols: 1, rows: 1, warn: d.warn, none: d.none, panels: false}; }
+  const fixed = {...(p.fixed || {})}; delete fixed[pan];
+  const d = plotData({...p, fixed}), runs = plotRuns().filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
+  const list = d.none ? [] : plotDistinct(runs, pan).map(v => {
+    const pd = plotData({...p, fixed: {...fixed, [pan]: v}});
+    return {v, d: pd, title: plotFill(p.panel_title || `${pan} = {${pan}}`, {...(pd.vars || d.vars || {}), [pan]: v})};
+  });
+  const seen = new Map();
+  for (const l of [...d.lines, ...list.flatMap(q => q.d.lines)]) if (!seen.has(l.label)) seen.set(l.label, l);
+  const lines = [...seen.values()], n = list.length, cols = Math.max(1, Math.min(Math.round(+p.columns) || Math.min(n, 3), n || 1));
+  const none = d.none || (!n ? `No run has a value of <code>${esc(pan)}</code>.` : list.every(q => q.d.none) ? list[0].d.none : null);
+  return {d, list, lines, idx: new Map(lines.map((l, j) => [l.label, j])), cols, rows: Math.ceil(n / cols), panels: true, none,
+    warn: [...new Set(list.flatMap(q => q.d.warn))]};
+}
+// the size of the figure: a plot 760 × 440; a plot series: each plot smaller the more in a row, a title on top
+function plotDims(p, P) {
+  if (!P.panels) return {W: 760, H: 440};
+  const pw = P.cols === 1 ? 760 : P.cols === 2 ? 540 : 430, ph = P.cols === 1 ? 400 : 340, top = plotTitle(p, P.d) ? 34 : 6;
+  return {pw, ph, top, W: pw * P.cols, H: top + ph * P.rows};
+}
+// The figure (SVG): the plot, or the plots of a plot series in a grid; shared x, y: one range in all (the numbers once)
+function plotFigSvg(p, P, mode, hit = true) {
+  if (!P.panels) return plotSvg(p, P.d, mode, 760, 440, hit);
+  const th = PLOT_INK[mode], {pw, ph, top, W, H} = plotDims(p, P), title = plotTitle(p, P.d), n = P.list.length;
+  const font = 'font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"';
+  const ls = P.list.flatMap(q => q.d.lines), pts = ls.flatMap(l => l.pts), ideal = ls.flatMap(l => l.ideal);
+  const cat = P.d.cat, xv = p.share_x && !cat ? [...pts.map(q => q.x), ...ideal.map(i => i[0])].filter(plotNum) : null;
+  const yv = p.share_y ? [...pts.flatMap(q => [q.lo, q.hi, q.y]), ...ideal.map(i => i[1])].filter(plotNum) : null;
+  const ent = P.lines.map((l, j) => ({label: l.text, c: plotColor(p, l, j, mode), li: j}));
+  if (ls.some(l => l.ideal.length > 1)) ent.push({label: 'ideal', c: th.muted, ideal: true});
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:${W}px" ${font}><rect width="${W}" height="${H}" fill="${th.bg}"/>`;
+  if (title) svg += `<text x="16" y="24" font-size="16" font-weight="600" fill="${th.ink}">${esc(title)}</text>`;
+  P.list.forEach((q, k) => {
+    const at = [pw * (k % P.cols), top + ph * Math.floor(k / P.cols)];
+    if (q.d.none) { svg += `<svg x="${at[0]}" y="${at[1]}" width="${pw}" height="${ph}"><text x="70" y="22" font-size="14" font-weight="600" fill="${th.ink}">${esc(q.title)}</text><text x="${pw / 2}" y="${ph / 2}" text-anchor="middle" font-size="12" fill="${th.muted}">no points</text></svg>`; return; }
+    const cats = !cat ? null : p.share_x ? P.d.cats : q.d.cat ? q.d.cats : [...new Set(q.d.lines.flatMap(l => l.pts.map(x => String(x.x))))];
+    svg += plotSvg(p, q.d, mode, pw, ph, hit, {k, at, title: q.title, idx: P.idx, cat, cats, xv, yv, ent: k ? null : ent,
+      noYLab: !!p.share_y && k % P.cols > 0, noXLab: !!p.share_x && k + P.cols < n});
+  });
   return svg + '</svg>';
 }
 // --- the tab ---
@@ -5016,20 +5066,22 @@ function plotCardHtml(p, i) {
   const txt = (k, ph, w, title) => `<input type="text" data-pk="${k}" value="${esc(p[k] || '')}" placeholder="${esc(ph)}" style="width:${w}" spellcheck="false" title="${esc(title)}">`;
   const xs = [...new Set([...values, ...numbers, 'machine'])];
   const as = p.as || 'value';
-  const d = plotData(p);
-  runPlot.cache[i] = d;
-  const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && plotDistinct(runs, a).length > 1), ...Object.keys(p.fixed || {})])];
+  const P = plotAll(p), d = P.d;
+  runPlot.cache[i] = P;
+  const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && a !== p.panels && plotDistinct(runs, a).length > 1), ...Object.keys(p.fixed || {}).filter(a => a !== p.panels)])];
   const fixedHtml = others.map(a => `<label title="only the runs with this ${esc(a)} (all: they are mixed into the points)">${esc(a)} <select data-pfix="${esc(a)}" style="width:auto">${opt('', (p.fixed || {})[a] ?? '', 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String((p.fixed || {})[a] ?? ''), String(v))).join('')}</select></label>`).join('');
   const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (not in the runs)`)}</select>`}${p.y.length > 1 ? `<button class="small" data-pyrm="${j}" title="Remove this y">✕</button>` : ''}</span>`).join('');
   const has = k => p[k] && Object.keys(p[k]).length;
-  const colors = d.lines.length > 1 || has('colors') || has('labels') || has('offsets') ? d.lines.map((l, li) => `<span class="row" style="gap:3px"><input type="number" data-poff="${esc(l.label)}" value="${esc(String((p.offsets || {})[l.label] || 0))}" step="1" min="-200" max="200" class="poff${(p.offsets || {})[l.label] ? ' on' : ''}" title="move ${esc(l.label)} sideways by this many pixels (negative: left), e.g. when its markers lie on top of another line's; its values stay as they are"><input type="color" data-pcol="${esc(l.label)}" value="${plotColor(p, l, li, plotDark() ? 'dark' : 'light')}" title="the colour of ${esc(l.label)}" style="width:26px;height:20px;padding:0;border:0;background:none"><input type="text" data-plabel="${esc(l.label)}" value="${esc((p.labels || {})[l.label] || '')}" placeholder="${esc(l.text)}" style="width:${Math.min(220, Math.max(90, 12 + 7 * l.text.length))}px" spellcheck="false" title="its label in the legend (empty: the line label below, ${esc(p.label || plotLineLabel(p))}); {NAME} of a value is filled in"></span>`).join('')
+  const colors = P.lines.length > 1 || has('colors') || has('labels') || has('offsets') ? P.lines.map((l, li) => `<span class="row" style="gap:3px"><input type="number" data-poff="${esc(l.label)}" value="${esc(String((p.offsets || {})[l.label] || 0))}" step="1" min="-200" max="200" class="poff${(p.offsets || {})[l.label] ? ' on' : ''}" title="move ${esc(l.label)} sideways by this many pixels (negative: left), e.g. when its markers lie on top of another line's; its values stay as they are"><input type="color" data-pcol="${esc(l.label)}" value="${plotColor(p, l, li, plotDark() ? 'dark' : 'light')}" title="the colour of ${esc(l.label)}" style="width:26px;height:20px;padding:0;border:0;background:none"><input type="text" data-plabel="${esc(l.label)}" value="${esc((p.labels || {})[l.label] || '')}" placeholder="${esc(l.text)}" style="width:${Math.min(220, Math.max(90, 12 + 7 * l.text.length))}px" spellcheck="false" title="its label in the legend (empty: the line label below, ${esc(p.label || plotLineLabel(p))}); {NAME} of a value is filled in"></span>`).join('')
     + (has('offsets') ? '<button class="small" data-poffreset title="Every line where its values are again">no shifts</button>' : '')
     + (has('colors') ? '<button class="small" data-pcolreset title="The default colours again">default colours</button>' : '') + (has('labels') ? '<button class="small" data-plabreset title="The labels of the line label again">default labels</button>' : '') : '';
   const vars = d.vars || {}, perLine = [...(p.series ? [p.series] : []), ...('y' in vars ? [] : ['y'])];
-  const chips = [...Object.keys(vars).filter(n => n !== p.series).map(n => [n, n === 'nruns' && !plotFields(plotRuns()).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`])];
+  const chips = [...Object.keys(vars).filter(n => n !== p.series && n !== p.panels).map(n => [n, n === 'nruns' && !plotFields(plotRuns()).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`]),
+    ...(p.panels ? [[p.panels, `${p.panels}: each plot's (of the plot series: in its title, its lines' labels)`]] : [])];
   const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor${n === 'nruns' ? '' : ` (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})`}"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
-  const pick = runPlot.pick && runPlot.pick.i === i && d.lines[runPlot.pick.li] && d.lines[runPlot.pick.li].pts[runPlot.pick.pi];
-  const pickHtml = pick ? `<div class="plotpick"><div class="row"><b>${esc(d.lines[runPlot.pick.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(d.lines[runPlot.pick.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
+  const pk = runPlot.pick && runPlot.pick.i === i ? runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
+  const pick = pd && pd.lines[pk.li] && pd.lines[pk.li].pts[pk.pi];
+  const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
     <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${esc(r.name)}" title="Leave this run out of the results (Post-process → Runs: unticked there; saved with Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
   return `<div class="plotcard" data-plot="${i}">
     <div class="row"><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
@@ -5043,22 +5095,26 @@ function plotCardHtml(p, i) {
       <label>as ${sel('as', as, PLOT_AS, 'speedup t₀/t and the efficiency take the time at the smallest x of each line as t₀ (strong: t₀·x₀/(x·t); weak: t₀/t); per x: the value divided by x (e.g. GFLOP/s per node)')}</label>
       ${as !== 'value' && as !== 'per_x' || p.ideal ? `<label>scaling ${sel('scaling', p.scaling || 'strong', [['strong', 'strong'], ['weak', 'weak']], 'strong: the same problem on more (ideal: t₀·x₀/x); weak: the problem grows with x (ideal: t₀)')}</label>` : ''}
       ${chk('ideal', 'ideal line', 'the ideal of each line, from its first point (dashed)')}</div>
-    <div class="plotctl"><label>series ${sel('series', p.series || '', [['', 'none'], ...(multi ? [['machine', 'machine']] : []), ...values.filter(v => v !== p.x).map(v => [v, v])], 'a line (and colour) per value of this')}</label>
+    <div class="plotctl"><label title="a plot per value of this, side by side (columns of them in a row); in each the lines of the series">plot series ${sel('panels', p.panels || '', [['', 'none'], ...(multi ? [['machine', 'machine']] : []), ...values.filter(v => v !== p.x && v !== p.series).map(v => [v, v])], 'a plot per value of this, side by side (a plot series)')}</label>
+      ${p.panels ? `<label title="the plots in a row; then the next row (empty: ${Math.min(P.list.length || 1, 3)})">columns <input type="number" data-pk="columns" value="${esc(p.columns ?? '')}" placeholder="${Math.min(P.list.length || 1, 3)}" min="1" step="1" style="width:56px"></label>
+        ${chk('share_x', 'shared x', 'one x-axis range in all the plots (its numbers under the bottom row only)')}${chk('share_y', 'shared y', 'one y-axis range in all the plots (its numbers in the left column only)')}
+        <label>plot title ${txt('panel_title', `${p.panels} = {${p.panels}}`, '150px', 'the title of each plot: {NAME} of its value filled in; the figure\'s title (title, below) above them all')}</label>` : ''}</div>
+    <div class="plotctl"><label>series ${sel('series', p.series || '', [['', 'none'], ...(multi ? [['machine', 'machine']] : []), ...values.filter(v => v !== p.x && v !== p.panels).map(v => [v, v])], 'a line (and colour) per value of this')}</label>
       ${fixedHtml ? `<span class="meta">fixed:</span>${fixedHtml}` : ''}</div>
     <div class="plotctl"><label>point ${sel('stat', p.stat || 'mean', [['mean', 'mean'], ['median', 'median'], ['min', 'minimum']], 'how the repeats of a point make the point')}</label>
       <label>error bars ${sel('error', p.error || 'std', PLOT_ERR, 'the spread of the repeats: standard deviation; standard error of the mean (σ/√n); 95% confidence interval of the mean (t-distribution); their minimum and maximum; derived (speedup, efficiency): the relative errors of t₀ and t combined')}</label>
       ${chk('lines', 'lines', 'lines between the points', true)}${chk('markers', 'markers', 'a marker on each point (a shape per line)', true)}
       <label>legend ${sel('legend', p.legend || 'top right', ['top right', 'top left', 'bottom right', 'bottom left', 'none'])}</label></div>
     <div class="plotctl"><label>title ${txt('title', p.name, '200px', 'empty: its name; {NAME} of a value with one value in the plot is filled in (e.g. N = {N}), and arithmetic of it as in a placeholder (V = {prod(lattice)})')}</label><label>x label ${txt('xlabel', p.x, '150px', 'e.g. nodes; {NAME} of a value is filled in')}</label><label>y label ${txt('ylabel', plotLabelY({...p, ylabel: ''}), '180px', 'e.g. time per step [s]; {NAME} of a value is filled in')}</label>
-      ${d.lines.length > 1 || p.label ? `<label>line label ${txt('label', plotLineLabel(p), '170px', 'the label of each line in the legend: {NAME} of its series value, {y} its number, {nruns} its runs, or a value with one value in the plot (a line\'s own label: beside its colour)')}</label>` : ''}</div>
+      ${P.lines.length > 1 || p.label ? `<label>line label ${txt('label', plotLineLabel(p), '170px', 'the label of each line in the legend: {NAME} of its series value, {y} its number, {nruns} its runs, or a value with one value in the plot (a line\'s own label: beside its colour)')}</label>` : ''}</div>
     ${chipsHtml}${colors ? `<div class="plotctl">${colors}</div>` : ''}
-    <div class="plotfig" data-fig="${i}">${plotFigHtml(p, i, d)}</div>${pickHtml}<div class="plottip"></div></div>`;
+    <div class="plotfig" data-fig="${i}">${plotFigHtml(p, i, P)}</div>${pickHtml}<div class="plottip"></div></div>`;
 }
-function plotFigHtml(p, i, d) {
-  d = d || plotData(p); runPlot.cache[i] = d;
-  const warn = d.warn.length ? `<div class="banner warn" style="margin:6px 0">${d.warn.join('<br>')}</div>` : '';
-  if (d.none) return warn + `<p class="meta" style="padding:8px">${d.none}</p>`;
-  return warn + plotSvg(p, d, plotDark() ? 'dark' : 'light');
+function plotFigHtml(p, i, P) {
+  P = P || plotAll(p); runPlot.cache[i] = P;
+  const warn = P.warn.length ? `<div class="banner warn" style="margin:6px 0">${P.warn.join('<br>')}</div>` : '';
+  if (P.none) return warn + `<p class="meta" style="padding:8px">${P.none}</p>`;
+  return warn + plotFigSvg(p, P, plotDark() ? 'dark' : 'light');
 }
 function rerenderPlot() { const el = $('#pl'); if (el) el.innerHTML = plotTabHtml(); }
 function rerenderPlotCard(i) {
@@ -5097,70 +5153,104 @@ async function loadPlotData() {
 function plotSave(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const studyTitle = () => (runData && runData.name === runSel && runData.title) || runSel;  // (the name shown; runSel: its id)
 const plotFile = p => `${studyTitle()}-${String(p.name || 'plot').trim()}`.replace(/[^\w.-]+/g, '_');
-function plotCsv(p, d) {
+const PLOT_CSV = ['series', 'y', 'value', 'low', 'high', 'repeats', 'ideal'];
+const plotPanelCol = p => PLOT_CSV.includes(p.panels) ? 'plot' : p.panels;  // (a plot series: the column of each plot's value)
+function plotCsv(p, P) {
   const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v), f = v => plotNum(v) ? String(+v.toPrecision(10)) : '';
-  const rows = [['series', 'y', p.x, 'value', 'low', 'high', 'repeats', 'ideal']];
-  for (const l of d.lines) l.pts.forEach((pt, j) => rows.push([l.text, l.y, d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '']));
+  const rows = [[...(P.panels ? [plotPanelCol(p)] : []), 'series', 'y', p.x, 'value', 'low', 'high', 'repeats', 'ideal']];
+  for (const pq of P.list) for (const l of pq.d.lines) l.pts.forEach((pt, j) => rows.push([...(P.panels ? [pq.v] : []), l.text, l.y, P.d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '']));
   return rows.map(r => r.map(q).join(',')).join('\n') + '\n';
 }
-function plotPy(p, d) {
-  const xsc = plotScale(p, 'x'), ysc = plotScale(p, 'y');
+function plotPy(p, P) {
+  const d = P.d, xsc = plotScale(p, 'x'), ysc = plotScale(p, 'y');
   const pyScale = (ax, sc, b) => sc.kind === 'log' ? `ax.set_${ax}scale("log"${b !== 10 ? `, base=${b}` : ''})\n`
     : sc.kind === 'symlog' ? `ax.set_${ax}scale("symlog"${b !== 10 ? `, base=${b}` : ''}${sc.lin ? `, linthresh=${sc.lin}` : ''})\n`
     : sc.kind === 'logit' ? `ax.set_${ax}scale("logit")\n` : sc.kind === 'asinh' ? `ax.set_${ax}scale("asinh"${sc.lin ? `, linear_width=${sc.lin}` : ''})\n` : '';
-  const has = o => !!o && Object.keys(o).length > 0;
+  const has = o => !!o && Object.keys(o).length > 0, ind = t => t.replace(/^(?=.)/gm, '    ');
   const py = v => JSON.stringify(v), name = plotFile(p);
   const loc = {'top right': 'upper right', 'top left': 'upper left', 'bottom right': 'lower right', 'bottom left': 'lower left'}[p.legend || 'top right'];
-  const two = !d.cat && d.lines.flatMap(l => l.pts).every(q => Number.isInteger(Math.log2(q.x)));
-  const colors = Object.fromEntries(d.lines.map((l, li) => [l.text, plotColor(p, l, li, 'light')]));
-  const mk = {circle: 'o', square: 's', triangle: '^', diamond: 'D', down: 'v', cross: 'x'};
-  const title = plotTitle(p, d);
+  const ls = P.list.flatMap(q => q.d.lines), two = !d.cat && ls.flatMap(l => l.pts).every(q => Number.isInteger(Math.log2(q.x)));
+  const colors = {}, marks = {}, mk = {circle: 'o', square: 's', triangle: '^', diamond: 'D', down: 'v', cross: 'x'};
+  for (const q of P.list) q.d.lines.forEach((l, li) => {  // (a line: the same colour and marker in each plot)
+    const j = P.idx ? P.idx.get(l.label) ?? li : li;
+    if (!(l.text in colors)) { colors[l.text] = plotColor(p, l, j, 'light'); marks[l.text] = mk[PLOT_MARKS[j % PLOT_MARKS.length]]; }
+  });
+  const title = plotTitle(p, d), legend = loc && (P.lines.length > 1 || (p.y || []).length > 1);
+  const axes = `${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${d.cat ? '' : pyScale('x', xsc, xsc.base || (two ? 2 : 10))}${pyScale('y', ysc, ysc.base || 10)}${ysc.kind === 'log' ? `ax.yaxis.set_major_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n` : ''}${ysc.kind === 'linear' ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && xsc.kind === 'log' && (xsc.base || 2) === 2 && !d.cat ? `ax.set_xticks(sorted({num(r[${py(p.x)}]) for r in ${P.panels && p.share_x ? 'ROWS' : 'rows'}}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n` : ''}ax.grid(True, alpha=0.3)\n`;
+  const main = !P.panels ? `fig, ax = plt.subplots(figsize=(7.6, 4.4))
+draw(ax, ROWS)
+ax.set_xlabel(XLABEL)
+ax.set_ylabel(YLABEL)
+ax.set_title(${py(title)}, loc="left")
+${legend ? `ax.legend(loc=${py(loc)})\n` : ''}` : `PLOTS = ${py(P.list.filter(q => !q.d.none).map(q => [String(q.v), q.title]))}  # (each plot: its ${p.panels}, its title)
+${(({pw, ph}) => `COLUMNS = ${P.cols}
+fig, axes = plt.subplots(${P.rows}, COLUMNS, figsize=(${pw / 100 * P.cols}, ${ph / 100 * P.rows + (title ? .4 : 0)}), sharex=${p.share_x ? 'True' : 'False'}, sharey=${p.share_y ? 'True' : 'False'}, squeeze=False)`)(plotDims(p, P))}
+for k, (key, title) in enumerate(PLOTS):
+    ax = axes[k // COLUMNS][k % COLUMNS]
+    draw(ax, [r for r in ROWS if r[${py(plotPanelCol(p))}] == key])
+    ax.set_title(title, loc="left", fontsize=11)
+    if ${p.share_x ? 'k + COLUMNS >= len(PLOTS)' : 'True'}:  # (shared x: under the bottom row only)
+        ax.set_xlabel(XLABEL)
+        ax.xaxis.set_tick_params(labelbottom=True)
+    if ${p.share_y ? 'k % COLUMNS == 0' : 'True'}:  # (shared y: in the left column only)
+        ax.set_ylabel(YLABEL)
+for ax in axes.flat[len(PLOTS):]:
+    ax.set_visible(False)
+${legend ? `handles = {}  # (the legend: each line once, in the first plot)
+for ax in axes.flat[:len(PLOTS)]:
+    for h, label in zip(*ax.get_legend_handles_labels()):
+        handles.setdefault(label, h)
+axes[0][0].legend(handles.values(), handles.keys(), loc=${py(loc)})
+` : ''}${title ? `fig.suptitle(${py(title)}, x=0.01, ha="left", fontweight="bold")\n` : ''}`;
   return `#!/usr/bin/env python3
 """${title.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}: study ${studyTitle()}, as shipyard's tab Plot drew it. python3 ${name}.py writes ${name}.pdf and ${name}.png.
-The points: ${PLOT_ERR.find(e => e[0] === (p.error || 'std'))[1]} error bars, ${p.stat || 'mean'} of the repeats (the data below: also the plot's "data" download)."""
+The points: ${PLOT_ERR.find(e => e[0] === (p.error || 'std'))[1]} error bars, ${p.stat || 'mean'} of the repeats (the data below: also the plot's "data" download)${P.panels ? `; a plot per ${p.panels}` : ''}."""
 import csv
 import io
 
 import matplotlib.pyplot as plt
 ${has(p.offsets) ? 'from matplotlib.transforms import ScaledTranslation\n' : ''}${ysc.kind === 'log' ? 'from matplotlib.ticker import LogFormatter\n' : ''}
-DATA = """${plotCsv(p, d).replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}"""
+DATA = """${plotCsv(p, P).replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}"""
 COLORS = ${py(colors)}
-MARKERS = ${py(Object.fromEntries(d.lines.map((l, li) => [l.text, mk[PLOT_MARKS[li % PLOT_MARKS.length]]])))}
+MARKERS = ${py(marks)}
 LINES = ${p.lines !== false ? 'True' : 'False'}
 CATEGORIES = ${d.cat ? 'True' : 'False'}  # (x: names, not numbers)
-${has(p.offsets) ? `OFFSETS = ${py(Object.fromEntries(d.lines.filter(l => (p.offsets || {})[l.label]).map(l => [l.text, p.offsets[l.label] / 100])))}  # (lines moved sideways by hand, in inches: their values as they are)\n` : ''}
-rows = list(csv.DictReader(io.StringIO(DATA)))
+XLABEL = ${py(plotXText(p, d))}
+YLABEL = ${py(plotYText(p, d))}
+${has(p.offsets) ? `OFFSETS = ${py(Object.fromEntries(ls.filter(l => (p.offsets || {})[l.label]).map(l => [l.text, p.offsets[l.label] / 100])))}  # (lines moved sideways by hand, in inches: their values as they are)\n` : ''}
+ROWS = list(csv.DictReader(io.StringIO(DATA)))
 num = lambda v: float(v) if v != "" else float("nan")  # noqa: E731
-fig, ax = plt.subplots(figsize=(7.6, 4.4))
-for label in dict.fromkeys(r["series"] for r in rows):
-    rs = [r for r in rows if r["series"] == label]
-    x = [r[${py(p.x)}] if CATEGORIES else num(r[${py(p.x)}]) for r in rs]
-    y = [num(r["value"]) for r in rs]
-    err = [[v - num(r["low"]) for v, r in zip(y, rs)], [num(r["high"]) - v for v, r in zip(y, rs)]]
-    ax.errorbar(x, y, yerr=err, color=COLORS.get(label), marker=MARKERS.get(label, "o"), markersize=5,
-                linestyle="-" if LINES else "none", linewidth=1.8, capsize=3, label=label${has(p.offsets) ? `,
-                transform=ax.transData + ScaledTranslation(OFFSETS.get(label, 0), 0, fig.dpi_scale_trans)` : ''})
-    if any(r["ideal"] for r in rs):
-        ax.plot(x, [num(r["ideal"]) for r in rs], linestyle="--", linewidth=1.2, color=COLORS.get(label), alpha=0.6)
-${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${d.cat ? '' : pyScale('x', xsc, xsc.base || (two ? 2 : 10))}${pyScale('y', ysc, ysc.base || 10)}${ysc.kind === 'log' ? `ax.yaxis.set_major_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n` : ''}${ysc.kind === 'linear' ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && xsc.kind === 'log' && (xsc.base || 2) === 2 && !d.cat ? 'ax.set_xticks(sorted({num(r[' + py(p.x) + ']) for r in rows}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n' : ''}ax.set_xlabel(${py(plotXText(p, d))})
-ax.set_ylabel(${py(plotYText(p, d))})
-ax.set_title(${py(title)}, loc="left")
-ax.grid(True, alpha=0.3)
-${loc && (d.lines.length > 1 || (p.y || []).length > 1) ? `ax.legend(loc=${py(loc)})\n` : ''}fig.tight_layout()
+
+
+def draw(ax, rows):
+    """The lines of a plot: rows, those of DATA in it."""
+    for label in dict.fromkeys(r["series"] for r in rows):
+        rs = [r for r in rows if r["series"] == label]
+        x = [r[${py(p.x)}] if CATEGORIES else num(r[${py(p.x)}]) for r in rs]
+        y = [num(r["value"]) for r in rs]
+        err = [[v - num(r["low"]) for v, r in zip(y, rs)], [num(r["high"]) - v for v, r in zip(y, rs)]]
+        ax.errorbar(x, y, yerr=err, color=COLORS.get(label), marker=MARKERS.get(label, "o"), markersize=5,
+                    linestyle="-" if LINES else "none", linewidth=1.8, capsize=3, label=label${has(p.offsets) ? `,
+                    transform=ax.transData + ScaledTranslation(OFFSETS.get(label, 0), 0, fig.dpi_scale_trans)` : ''})
+        if any(r["ideal"] for r in rs):
+            ax.plot(x, [num(r["ideal"]) for r in rs], linestyle="--", linewidth=1.2, color=COLORS.get(label), alpha=0.6)
+${ind(axes)}
+
+${main}fig.tight_layout()
 fig.savefig(${py(name + '.pdf')})
 fig.savefig(${py(name + '.png')}, dpi=200)
 `;
 }
 function plotDownload(i, kind) {
-  const p = runPlot.plots[i], d = plotData(p), name = plotFile(p);
-  if (d.none) return toast('Nothing to download: the plot has no points');
-  if (kind === 'csv') return plotSave(name + '.csv', new Blob([plotCsv(p, d)], {type: 'text/csv'}));
-  if (kind === 'py') return plotSave(name + '.py', new Blob([plotPy(p, d)], {type: 'text/x-python'}));
-  const svg = plotSvg(p, d, 'light', 760, 440, false);
+  const p = runPlot.plots[i], P = plotAll(p), name = plotFile(p), {W, H} = plotDims(p, P);
+  if (P.none) return toast('Nothing to download: the plot has no points');
+  if (kind === 'csv') return plotSave(name + '.csv', new Blob([plotCsv(p, P)], {type: 'text/csv'}));
+  if (kind === 'py') return plotSave(name + '.py', new Blob([plotPy(p, P)], {type: 'text/x-python'}));
+  const svg = plotFigSvg(p, P, 'light', false);
   if (kind === 'svg') return plotSave(name + '.svg', new Blob([svg], {type: 'image/svg+xml'}));
   const img = new Image();
   img.onload = () => {
-    const c = document.createElement('canvas'); c.width = 760 * 2; c.height = 440 * 2;
+    const c = document.createElement('canvas'); c.width = W * 2; c.height = H * 2;
     const g = c.getContext('2d'); g.scale(2, 2); g.drawImage(img, 0, 0);
     c.toBlob(b => plotSave(name + '.png', b), 'image/png');
   };
@@ -5169,12 +5259,15 @@ function plotDownload(i, kind) {
 }
 // --- editing ---
 function plotSet(i, k, v) {
-  const p = runPlot.plots[i];
+  const p = runPlot.plots[i], old = p[k];
+  if (k === 'panels' && old && v !== old && String(p.panel_title || '').includes(`{${old}`)) delete p.panel_title;  // (its title: of the plot series before)
   if (/^[xy]_(base|linthresh)$/.test(k) && v !== '' && v !== undefined) v = +v > 0 ? +v : '';
   if (v === '' || v === undefined) delete p[k]; else p[k] = v;
   if (/^[xy]_scale$/.test(k)) { delete p[k[0] + '_log']; if (v === 'linear') delete p[k]; }
-  if (k === 'x' || k === 'series') {  // (what is x or series is no longer fixed)
-    const f = {...(p.fixed || {})}; delete f[p.x]; delete f[p.series]; p.fixed = f;
+  if (k === 'columns' && p.columns !== undefined) { const c = Math.round(+p.columns); if (c >= 1) p.columns = c; else delete p.columns; }
+  if ((k === 'x' || k === 'series') && p.panels === v) delete p.panels;  // (x, series: not also a plot each)
+  if (k === 'x' || k === 'series' || k === 'panels') {  // (what is x, series or a plot each is no longer fixed)
+    const f = {...(p.fixed || {})}; delete f[p.x]; delete f[p.series]; delete f[p.panels]; p.fixed = f;
   }
 }
 $('#run-view').addEventListener('input', ev => {
@@ -5270,17 +5363,17 @@ $('#run-view').addEventListener('click', async ev => {
     return rerenderPlot();
   }
   const pt = t.closest('[data-pt]');
-  if (pt) { const [li, pi] = pt.dataset.pt.split(':').map(Number); runPlot.pick = {i, li, pi}; return rerenderPlotCard(i); }
+  if (pt) { const [k, li, pi] = pt.dataset.pt.split(':').map(Number); runPlot.pick = {i, k, li, pi}; return rerenderPlotCard(i); }
 });
 $('#run-view').addEventListener('mousemove', ev => {
   if (!runPlot) return;
   const c = ev.target.closest && ev.target.closest('.plotcard'); if (!c) return;
   const tip = c.querySelector('.plottip'), pt = ev.target.closest('[data-pt]');
   if (!pt) { tip.style.display = 'none'; return; }
-  const i = +c.dataset.plot, p = runPlot.plots[i], d = runPlot.cache[i], [li, pi] = pt.dataset.pt.split(':').map(Number);
-  const l = d && d.lines[li], q = l && l.pts[pi]; if (!q) return;
+  const i = +c.dataset.plot, p = runPlot.plots[i], P = runPlot.cache[i], [k, li, pi] = pt.dataset.pt.split(':').map(Number);
+  const pq = P && P.list[k], l = pq && pq.d.lines[li], q = l && l.pts[pi]; if (!q) return;
   const err = q.hi > q.lo ? (Math.abs(q.hi - q.y - (q.y - q.lo)) < 1e-9 * Math.abs(q.y || 1) ? ` ± ${plotFmt(q.hi - q.y)}` : ` (${plotFmt(q.lo)} – ${plotFmt(q.hi)})`) : '';
-  tip.innerHTML = `<b>${esc(l.label)}</b><br>${esc(p.x)} = ${esc(plotFmt(q.x))}${esc(unitOf(p.x) ? ' ' + unitOf(p.x) : '')}<br>${esc((p.y || []).length > 1 ? l.y : plotLabelY(p).replace(/ \[[^\]]*\]$/, ''))} = <b>${esc(plotFmt(q.y))}</b>${esc(err)}${esc((p.as || 'value') === 'value' && unitOf(l.y) ? ' ' + unitOf(l.y) : '')}<br><span class="meta">${q.n} repeat${q.n > 1 ? 's' : ''}${q.n > 1 && (p.as || 'value') === 'value' ? `, σ ${esc(plotFmt(q.sd))}` : ''} · click: its runs</span>`;
+  tip.innerHTML = `${P.panels ? `<span class="meta">${esc(pq.title)}</span><br>` : ''}<b>${esc(l.label)}</b><br>${esc(p.x)} = ${esc(plotFmt(q.x))}${esc(unitOf(p.x) ? ' ' + unitOf(p.x) : '')}<br>${esc((p.y || []).length > 1 ? l.y : plotLabelY(p).replace(/ \[[^\]]*\]$/, ''))} = <b>${esc(plotFmt(q.y))}</b>${esc(err)}${esc((p.as || 'value') === 'value' && unitOf(l.y) ? ' ' + unitOf(l.y) : '')}<br><span class="meta">${q.n} repeat${q.n > 1 ? 's' : ''}${q.n > 1 && (p.as || 'value') === 'value' ? `, σ ${esc(plotFmt(q.sd))}` : ''} · click: its runs</span>`;
   const r = c.getBoundingClientRect();
   tip.style.display = 'block';
   const x = ev.clientX - r.left + 14, y = ev.clientY - r.top + 14;

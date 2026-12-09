@@ -775,7 +775,12 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   (like symlog, smooth; linear within about ± `x_linthresh`, none: 1); a scale its values cannot have
   (log of 0 or less, logit outside 0 to 1) is drawn linear (`x_log = true`, as before: log), a series (a line and
   colour per value, or per machine) and the other values fixed to one each (a warning when a point
-  would mix runs that differ in a value). Each point is the mean, median or minimum of its repeats,
+  would mix runs that differ in a value). A plot series (`panels = "NAME"`) draws a plot per value of NAME,
+  side by side, `columns` of them in a row (none: up to 3), each with the series' lines (one colour and
+  marker per line in all of them; the legend in the first), titled `panel_title` (none: `NAME = {NAME}`)
+  under the plot's title; `share_x`, `share_y`: one range on that axis in all of them, its numbers and
+  label once (under the bottom row, in the left column), as matplotlib's `sharex`, `sharey`; the
+  downloads have them all (the data a column NAME, the script `plt.subplots`). Each point is the mean, median or minimum of its repeats,
   and its error bar is their standard deviation, standard error, 95% confidence interval
   (t-distribution) or min–max. A plot shows the value, the speedup `t₀/t`, the parallel efficiency
   (strong: `t₀·x₀/(x·t)`, weak: `t₀/t`; `t₀`, `x₀` are the smallest x of each line; the relative

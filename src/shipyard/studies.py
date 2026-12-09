@@ -48,9 +48,10 @@ PLOT_CHOICES = {"as": ("value", "speedup", "efficiency", "per_x"), "scaling": ("
                 "legend": ("top right", "top left", "bottom right", "bottom left", "none"),
                 "template": ("strong", "weak", "throughput", "free"),
                 "x_scale": PLOT_SCALES, "y_scale": PLOT_SCALES}
-PLOT_TEXT = ("name", "x", "series", "title", "xlabel", "ylabel", "label")  # (title, labels: {NAME} of the values filled in)
-PLOT_FLAGS = ("x_log", "y_log", "ideal", "lines", "markers")  # (x_log, y_log: as before x_scale, y_scale; log)
-PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | set(PLOT_NUMS) | {"y", "fixed", "colors", "labels", "offsets"}
+PLOT_TEXT = ("name", "x", "series", "title", "xlabel", "ylabel", "label", "panels", "panel_title")  # (title, labels: {NAME} of the values filled in)
+PLOT_FLAGS = ("x_log", "y_log", "ideal", "lines", "markers", "share_x", "share_y")  # (x_log, y_log: as before x_scale, y_scale; log)
+PLOT_PANEL = ("columns", "share_x", "share_y", "panel_title")  # (a plot series: a plot per value of panels, side by side; columns per row)
+PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | set(PLOT_NUMS) | {"y", "fixed", "colors", "labels", "offsets", "columns"}
 # offsets: {line: pixels}: a line's markers moved sideways by hand (points on top of each other), its values as they are
 DERIVE_FUNCS = {"abs": abs, "min": min, "max": max, "round": round, "sqrt": math.sqrt, "log": math.log, "log2": math.log2,
                 "log10": math.log10, "exp": math.exp, "int": int, "float": float, "len": len, "sum": sum,
@@ -2432,8 +2433,13 @@ def check_plots(rows, where: str) -> list[dict]:
       v = p.get(k)
       if k in p and (isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or (k.endswith("_base") and v <= 1)):
         raise ValueError(f"{w}: {k} = a number" + (" above 1 (e.g. 2, 10, 2.718281828459045)" if k.endswith("_base") else " above 0"))
+    c = p.get("columns")
+    if "columns" in p and (isinstance(c, bool) or not isinstance(c, int) or c < 1):
+      raise ValueError(f"{w}: columns = a whole number, 1 or more (the plots in a row)")
     if not str(p.get("x") or "").strip():
       raise ValueError(f"{w}: x = the value along the x-axis")
+    if p.get("panels") and p["panels"] in (p.get("x"), p.get("series")):
+      raise ValueError(f"{w}: panels = a value that is not x or series (a plot per value of it)")
     y = p.get("y")
     if not isinstance(y, list) or not y or not all(isinstance(v, str) and v.strip() for v in y):
       raise ValueError(f"{w}: y = [the numbers plotted, one or more]")
@@ -2488,6 +2494,17 @@ def plots_from_form(rows) -> list[dict]:
             d[k] = number(d[k], f"plot {d.get('name')}: {k}")
           except ValueError as e:
             raise ValueError(str(e)) from None
+    if not d.get("panels"):  # (a plot series' columns, shared axes: only with one)
+      for k in PLOT_PANEL:
+        d.pop(k, None)
+    if "columns" in d:
+      try:
+        d["columns"] = int(str(d["columns"]).strip())
+      except ValueError:
+        del d["columns"]
+    for k in ("share_x", "share_y"):
+      if k in d and not d[k]:
+        del d[k]
     d["y"] = [str(v).strip() for v in d.get("y") or [] if str(v).strip()]
     for k in ("fixed", "colors", "labels", "offsets"):
       if k in d:
