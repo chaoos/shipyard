@@ -2163,7 +2163,7 @@ function fromHash() {
     }).catch(e => toast(`build ${id}: ${e.message}`, 6000));
   } else if (rm) {
     view = 'run';
-    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; sfScriptCode = null; sfBtCode = sfBtShown = null; runResTarget = ''; runReps = null; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
+    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; sfScriptCode = null; runResTarget = ''; runReps = null; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
   } else if (c) {
     view = 'config';
     cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
@@ -3930,8 +3930,7 @@ async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
   runPrev = null; runPrevPick = null; runTest = null;
   runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
-  try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form));
-    sfBtShown = btCodeOf(runForm); runForm.build_target = (runForm.build_targets || {})[sfBtShown] ?? runForm.build_target; }
+  try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
 // --- trial runs (Try) and the real runs: the dialogs ---------------------------------------------------------------
@@ -5373,11 +5372,12 @@ function readStudyForm() {
     f.variants_of = {[f.code]: f.variants};
   }
   f.codes_one_run = f.codes.length > 1 && !!f.codes_one_run;
-  {  // (each code its own targets: the field holds those of sfBtShown, the code it was shown for)
-    const shown = sfBtShown || (runForm.codes || [])[0] || f.code;
-    const all = {...(runForm.build_targets || {}), [shown]: f.build_target || ''};
-    sfBtShown = btCodeOf(f); f.build_target = all[sfBtShown] || '';
-    if (f.codes.length > 1) f.build_targets = Object.fromEntries(f.codes.map(x => [x, all[x] || ''])); else delete f.build_targets;
+  {  // (each code its own targets: a field per code, data-btcode; one code: the field build_target)
+    const all = {...(runForm.build_targets || {})}, one = root.querySelector('[data-s="build_target"]');
+    if (one) all[formCodes(runForm)[0]] = one.value;
+    root.querySelectorAll('[data-btcode]').forEach(e => { all[e.dataset.btcode] = e.value; });
+    if (f.codes.length > 1) { f.build_targets = Object.fromEntries(f.codes.map(x => [x, all[x] || ''])); f.build_target = f.build_targets[f.codes[0]]; }
+    else { delete f.build_targets; f.build_target = all[f.codes[0]] ?? f.build_target ?? ''; }
   }
   if (f.codes.length > 1 && !f.codes_one_run) {  // (a job script per code: the one shown is sfScriptCode's)
     const cur = f.codes.includes(sfScriptCode) ? sfScriptCode : f.codes[0];
@@ -6008,23 +6008,22 @@ function addRefValue(name, r) {
   return schedulePreview(100);
 }
 // --- only some targets of the code built (build_target): its build target command, {build_target} the targets
-let sfBtCode = null, sfBtShown = null;  // (several codes: whose targets the field of Build shows; whose it holds)
-const btCodeOf = f => { const fc = formCodes(f); return fc.includes(sfBtCode) ? sfBtCode : fc[0]; };
+// "List of targets to build": a field (a combo of the targets found) per code of the study
 function buildTargetHtml(f) {
-  const fc = formCodes(f), code = btCodeOf(f);
-  const c = (runMeta.codes || {})[code] || {}, have = String(f.build_target || '').split(/[,\s]+/).filter(Boolean);
-  const pick = fc.length > 1 ? `<div class="row" style="margin:4px 0 8px;gap:6px"><span class="meta">the code</span><span class="segs" style="margin-bottom:0">${fc.map(x => {
-      const n = String(((f.build_targets || {})[x]) || '').split(/[,\s]+/).filter(Boolean).length;
-      return `<a class="${x === code ? 'on' : ''}" data-sfbtcode="${esc(x)}" title="${esc(x)}: ${n ? n + ' target' + (n > 1 ? 's' : '') : 'everything'}">${esc(x)}${n ? ` <span class="meta">${n}</span>` : ''}</a>`; }).join('')}</span>
-      <span class="meta">each code its own targets (empty: everything)</span></div>` : '';
-  const tf = c.targets_found || {}, seen = new Set(), opts = [];
-  for (const [list, label] of [[c.build_targets, 'targets (configuration)'], [tf.listed, 'build directory'], [tf.make, 'Makefile'], [tf.cmake, 'CMake files']])
-    for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
-  const warn = have.length && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(code)} has no <i>build target</i> command (Configuration → ${esc(code)} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): the builds would fail. Add it there, or build everything (empty).</div>` : '';
-  return `${pick}<div class="fields">${sfld('build only', 'build_target', f.build_target || '', {
-      html: comboHtml('sf-build-target', f.build_target || '', opts, c.build_target ? 'everything (empty), or pick or type targets' : 'everything (the code has no build target command)', true,
-                      {attrs: 'data-s="build_target"', full: true}),
-      hint: `the targets of the code the runs need, e.g. the one program they run: much faster than building everything. Empty: everything (the code's build). ${opts.length ? `${opts.length} targets of ${esc(code)} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(code)} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''} A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).`})}</div>${warn}`;
+  const fc = formCodes(f), multi = fc.length > 1;
+  const field = (code, i) => {
+    const val = multi ? (f.build_targets || {})[code] || '' : f.build_target || '';
+    const c = (runMeta.codes || {})[code] || {}, tf = c.targets_found || {}, seen = new Set(), opts = [];
+    for (const [list, label] of [[c.build_targets, 'targets (configuration)'], [tf.listed, 'build directory'], [tf.make, 'Makefile'], [tf.cmake, 'CMake files']])
+      for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
+    const warn = val.trim() && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(code)} has no <i>build target</i> command (Configuration → ${esc(code)} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): its builds would fail. Add it there, or build everything (empty).</div>` : '';
+    const label = multi ? `List of targets to build<div class="meta mono">${esc(code)}</div>` : 'List of targets to build';
+    return sfld(label, 'build_target', val, {
+      html: comboHtml(`sf-build-target-${i}`, val, opts, c.build_target ? 'everything (empty), or pick or type targets' : 'everything (the code has no build target command)', true,
+                      {attrs: multi ? `data-btcode="${esc(code)}"` : 'data-s="build_target"', full: true}) + warn,
+      hint: `${multi ? `the targets the runs of ${esc(code)} need` : 'the targets of the code the runs need'}, e.g. the one program they run: much faster than building everything. Empty: everything (the code's build). ${opts.length ? `${opts.length} targets of ${esc(code)} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(code)} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''}${i === fc.length - 1 ? ` A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).` : ''}`});
+  };
+  return `<div class="fields">${fc.map(field).join('')}</div>`;
 }
 // --- the study's run settings on one machine ([on."M"], [on."M%E"]): over the configuration's and the job script's
 const ON_SCRIPT_WIDE = ['--account', '-A', '--partition', '-p', '--qos', '-q', '--constraint', '-C', '--reservation', '--clusters', '-M'];
@@ -6830,7 +6829,7 @@ $('#run-view').addEventListener('input', ev => {
   if (!ev.target.closest('#study-form')) return;
   if (/^scaling\.(counts|size)$/.test(ev.target.dataset.s || '')) markScaling(ev.target);
   if (ev.target.closest('[data-srow="outputs"]')) scheduleOutMatches();
-  if (ev.target.dataset.s === 'build_target') {  // (other targets: other builds, their state)
+  if (ev.target.dataset.s === 'build_target' || ev.target.dataset.btcode) {  // (other targets: other builds, their state)
     clearTimeout(runBuilds.timer); runBuilds.timer = setTimeout(() => { if ($('#study-form') && runFormTab === 'build') loadBuilds(); }, 700); }
   if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
   for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
@@ -6955,11 +6954,6 @@ $('#run-view').addEventListener('click', async ev => {
     return sourcePreview();
   }
   if (t.closest('[data-ssrctry]')) return sourcePreview();
-  const btc = t.closest('[data-sfbtcode]');
-  if (btc && $('#study-form')) {  // (several codes: another code's targets in the field)
-    runForm = readStudyForm(); sfBtCode = sfBtShown = btc.dataset.sfbtcode; runForm.build_target = (runForm.build_targets || {})[sfBtCode] || '';
-    renderRunInnerKeep(); return;
-  }
   const scd = t.closest('[data-sfscode], [data-sfscopy]');
   if (scd && $('#study-form')) {  // (several codes: another code's job script, or a copy of it in the one shown)
     runForm = readStudyForm();
