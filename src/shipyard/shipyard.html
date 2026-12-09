@@ -448,6 +448,9 @@ textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fon
 pre.cview { padding: 6px 10px 6px 50px; background: linear-gradient(to right, var(--line) 0 40px, var(--code) 40px); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ced-hl .l, pre.cview .l { display: block; position: relative; min-height: 1.5em; }
 .ced-hl .l::before, pre.cview .l::before { content: attr(data-n); position: absolute; left: -48px; width: 34px; text-align: right; color: var(--muted); opacity: .75; user-select: none; }
+pre.cview.noln { padding-left: 10px; background: var(--code); }  /* (a script view, line numbers off: the box of the logs) */
+pre.cview.noln .l::before { display: none; }
+.logbox > pre.cview { margin: 0; border-radius: 0 0 6px 6px; }
 .hk { color: #8250df; font-weight: 600; } .hs { color: #0a7a3c; } .hc { color: var(--muted); font-style: italic; } .hv { color: #b35900; }
 .hp { color: var(--accent); font-weight: 600; } .hn { color: #0550ae; } .hb { color: #b3005a; font-weight: 600; } .ht { color: #0550ae; font-weight: 600; }
 textarea.big { min-height: 150px; }
@@ -859,6 +862,8 @@ const logOptsHtml = (ts = true) => `<div class="logopts">
   <label title="the number of each line; not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label>
   <label title="${ts ? 'when each line was written; not copied with the text' : 'this log has no timestamps'}"${ts ? '' : ' class="dis"'}><input type="checkbox" data-logopt="ts" ${logOpt.ts ? 'checked' : ''} ${ts ? '' : 'disabled'}>timestamps</label>
   <label title="keep the newest lines in view; off: scroll freely"><input type="checkbox" data-logopt="as" ${autoScroll ? 'checked' : ''}>autoscroll</label></div>`;
+// a script view (the build's env.sh, configure.sh …): highlighted, with the line numbers box of the logs (the same choice)
+const scriptView = (text, lang = 'sh') => `<div class="logbox"><div class="logopts"><label title="the number of each line; not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label></div><pre data-lang="${lang}" data-scriptv class="${logOpt.ln ? '' : 'noln'}">${esc(text)}</pre></div>`;
 // a log view: the text of a log (its colours, its timestamps) in blocks, with the boxes; from: the number of lines before it
 // (a tail); attrs: of its pre (an id, data-keep …, a max-height)
 function logView(text, attrs = '', from = 0) {
@@ -883,6 +888,7 @@ document.addEventListener('change', ev => {
   logOpt[lo] = on;
   try { localStorage.setItem('shipyard.logopts', JSON.stringify(logOpt)); } catch { }
   document.querySelectorAll('pre[data-logv]').forEach(p => { p.className = logPreCls(); });
+  if (lo === 'ln') document.querySelectorAll('pre[data-scriptv]').forEach(p => p.classList.toggle('noln', !on));
 });
 let hashOpen = false, state = null, sel = null, tab = 'log', shownBuild = null, logOffset = 0, logBusy = false, cellData = null, popFor = null;
 // The log of the shown build, split at shipyard's markers into its phases: prep (checkout, clean, environment),
@@ -1596,7 +1602,7 @@ function renderDetail() {
       + (d.error && !rec ? `<div class="banner err">${esc(d.error)}</div>` : '')
       + (['configure', 'install', 'test'].includes(tab) && !text && !(d.error && !rec)
          ? `<p class="meta">${{configure: 'No configure step (a code without one, e.g. plain make, builds right away).', install: 'No install step.',
-                              test: rec ? 'This build did not run tests.' : 'No test step.'}[tab]}</p>` : `<pre>${esc(text || '')}</pre>`);
+                              test: rec ? 'This build did not run tests.' : 'No test step.'}[tab]}</p>` : scriptView(text || ''));
     if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
   } else if (tab === 'conflog') {
     body = b ? confLogHtml(b) : '<p class="meta">Never built.</p>';
@@ -1606,9 +1612,9 @@ function renderDetail() {
   } else if (tab === 'warn') {
     body = b ? diagParts(b) : '<p class="meta">Never built.</p>';
   } else if (tab === 'next') {
-    body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p><pre data-lang="sh">${esc(d.preview.env_sh)}</pre>${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Configure)</p><pre data-lang="sh">${esc(d.preview.configure_sh)}</pre>` : ''}<p class="meta">build.sh</p><pre data-lang="sh">${esc(d.preview.build_sh)}</pre>`
-      + (d.preview.install_sh ? `<p class="meta">install.sh</p><pre data-lang="sh">${esc(d.preview.install_sh)}</pre>` : '')
-      + (d.preview.test_sh ? `<p class="meta">test.sh (with Test, or on every update with test on build${d.preview.test_wrapper ? `; inside <code>${esc(d.preview.test_wrapper)}</code>` : ''})</p><pre data-lang="sh">${esc(d.preview.test_sh)}</pre>` : '');
+    body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p>${scriptView(d.preview.env_sh)}${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Configure)</p>${scriptView(d.preview.configure_sh)}` : ''}<p class="meta">build.sh</p>${scriptView(d.preview.build_sh)}`
+      + (d.preview.install_sh ? `<p class="meta">install.sh</p>${scriptView(d.preview.install_sh)}` : '')
+      + (d.preview.test_sh ? `<p class="meta">test.sh (with Test, or on every update with test on build${d.preview.test_wrapper ? `; inside <code>${esc(d.preview.test_wrapper)}</code>` : ''})</p>${scriptView(d.preview.test_sh)}` : '');
   } else if (tab === 'fp') {
     const rec = d.full && b && d.full.id === b.id ? d.full : null;
     if (b && !rec) loadFull(b.id);
