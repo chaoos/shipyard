@@ -4985,7 +4985,7 @@ function unitOf(k) {
 }
 const withUnit = (n, u) => u ? `${n} [${u}]` : n;
 // the units a unit field offers: those of the study's other values first, then common ones
-const UNITS = [['time', ['s', 'ms', 'µs', 'ns', 'min', 'h']], ['rate', ['GB/s', 'MB/s', 'GiB/s', 'TB/s', 'GFlop/s', 'TFlop/s', 'Flop/s', 'it/s', 'sites/s']],
+const UNITS = [['time', ['s', 'ms', 'µs', 'ns', 'min', 'h']], ['rate', ['GB/s', 'MB/s', 'GiB/s', 'TB/s', 'MFlop/s', 'GFlop/s', 'TFlop/s', 'Flop/s', 'it/s', 'sites/s']],
                ['size', ['B', 'kB', 'MB', 'GB', 'GiB', 'TB']], ['other', ['%', 'W', 'J', 'Hz', 'GHz', 'iterations']]];
 function unitOpts(f) {
   const used = [...new Set([...(f.extract || []), ...(f.derive || [])].map(x => x.unit).filter(Boolean))];
