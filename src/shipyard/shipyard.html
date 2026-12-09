@@ -862,8 +862,29 @@ const logOptsHtml = (ts = true) => `<div class="logopts">
   <label title="the number of each line; not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label>
   <label title="${ts ? 'when each line was written; not copied with the text' : 'this log has no timestamps'}"${ts ? '' : ' class="dis"'}><input type="checkbox" data-logopt="ts" ${logOpt.ts ? 'checked' : ''} ${ts ? '' : 'disabled'}>timestamps</label>
   <label title="keep the newest lines in view; off: scroll freely"><input type="checkbox" data-logopt="as" ${autoScroll ? 'checked' : ''}>autoscroll</label></div>`;
+// the line numbers box alone, of a file view (no timestamps, nothing to follow): the same choice as the logs'
+const lnOptsHtml = () => `<div class="logopts"><label title="the number of each line; not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label></div>`;
 // a script view (the build's env.sh, configure.sh …): highlighted, with the line numbers box of the logs (the same choice)
-const scriptView = (text, lang = 'sh') => `<div class="logbox"><div class="logopts"><label title="the number of each line; not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label></div><pre data-lang="${lang}" data-scriptv class="${logOpt.ln ? '' : 'noln'}">${esc(text)}</pre></div>`;
+const scriptView = (text, lang = 'sh') => `<div class="logbox">${lnOptsHtml()}<pre data-lang="${lang}" data-scriptv class="${logOpt.ln ? '' : 'noln'}">${esc(text)}</pre></div>`;
+// html (escaped text, its marks) in lines: a tag open at a line's end closed there and opened again on the next line
+function htmlLines(html) {
+  const out = [], open = []; let cur = '';
+  for (const t of html.match(/<[^>]*>|\n|[^<\n]+/g) || []) {
+    if (t === '\n') { out.push(cur + open.map(o => `</${o.n}>`).reverse().join('')); cur = open.map(o => o.t).join(''); }
+    else if (t.startsWith('</')) { open.pop(); cur += t; }
+    else if (t[0] === '<' && !t.endsWith('/>')) { open.push({t, n: (t.match(/^<(\w+)/) || [, 'span'])[1]}); cur += t; }
+    else cur += t;
+  }
+  out.push(cur);
+  if (out.length > 1 && out[out.length - 1].replace(/<[^>]*>/g, '') === '') out.pop();  // (the newline at the end of a file)
+  return out;
+}
+// a file view (plain text: config.log, a run's file in Post-process, a script's output): html of its text in blocks,
+// with the line numbers box; attrs: of its pre (an id, a max-height); cls: more classes of it
+function textView(html, attrs = '', cls = '') {
+  const ls = htmlLines(html);
+  return `<div class="logbox">${lnOptsHtml()}<pre class="log${logOpt.ln ? ' lnum' : ''}${cls ? ' ' + cls : ''}" data-textv style="--lnw:${String(ls.length).length}ch" ${attrs}>${logChunks(ls.map(l => `<span class="ll">${l}</span>`).join('\n'))}</pre></div>`;
+}
 // a log view: the text of a log (its colours, its timestamps) in blocks, with the boxes; from: the number of lines before it
 // (a tail); attrs: of its pre (an id, data-keep …, a max-height)
 function logView(text, attrs = '', from = 0) {
@@ -888,7 +909,10 @@ document.addEventListener('change', ev => {
   logOpt[lo] = on;
   try { localStorage.setItem('shipyard.logopts', JSON.stringify(logOpt)); } catch { }
   document.querySelectorAll('pre[data-logv]').forEach(p => { p.className = logPreCls(); });
-  if (lo === 'ln') document.querySelectorAll('pre[data-scriptv]').forEach(p => p.classList.toggle('noln', !on));
+  if (lo === 'ln') {
+    document.querySelectorAll('pre[data-scriptv]').forEach(p => p.classList.toggle('noln', !on));
+    document.querySelectorAll('pre[data-textv]').forEach(p => p.classList.toggle('lnum', on));
+  }
 });
 let hashOpen = false, state = null, sel = null, tab = 'log', shownBuild = null, logOffset = 0, logBusy = false, cellData = null, popFor = null;
 // The log of the shown build, split at shipyard's markers into its phases: prep (checkout, clean, environment),
@@ -1677,7 +1701,7 @@ function confLogHtml(b) {
   if (!c) {
     confLogs[b.id] = {busy: true};
     api(`/api/build/${b.id}/config_log`).then(out => { confLogs[b.id] = {out}; }, e => { confLogs[b.id] = {error: e.message}; })
-      .then(() => { if (tab === 'conflog' && shownBuild === b.id) { renderDetail(); const p = $('#conflog'); if (p) p.scrollTop = p.scrollHeight; } });
+      .then(() => { if (tab === 'conflog' && shownBuild === b.id) { renderDetail(); const p = $('#conflog'); if (p) { p.scrollTop = p.scrollHeight; requestAnimationFrame(() => { p.scrollTop = p.scrollHeight; }); } } });  // (again once drawn: its blocks' heights were estimates)
   }
   if (!c || c.busy) return `<p class="meta pulse">Loading the config.log of ${kindOf(b)} ${b.id}…</p>`;
   if (c.error) return `<div class="banner err">${esc(c.error)}</div>`;
@@ -1687,7 +1711,7 @@ function confLogHtml(b) {
   const errs = o.text.split('\n').filter(l => /^configure:(\d+:)? error/.test(l)).length;
   const lines = esc(o.text).split('\n').map(l => /^configure:(\d+:)? error/.test(l) ? `<b class="cellerr">${l}</b>` : /^## [-A-Za-z ]+ ##$/.test(l) || /^-{4,}/.test(l) ? `<span class="meta">${l}</span>` : l).join('\n');
   return `<p class="meta">The <code>config.log</code> of ${o.build === b.id ? `this ${kindOf(b)}'s configure step` : `the configure step of build ${o.build} (${kindOf(b)} ${b.id} did not run one: the build directory is as that one configured it)`}: what configure tried, each check with the command and what it printed (errors of checks are often meant: a check that fails)${errs ? `; <span class="cellerr">why it stopped</span> in red, at its end` : ''}. ${fmtBytes(o.size)}${o.cut ? ' (only its end: it is longer)' : ''}; shown from its end.</p>
-    <pre class="log" id="conflog" style="max-height:60vh;overflow:auto">${lines}</pre>`;
+    ${textView(lines, 'id="conflog" style="max-height:60vh;overflow:auto"')}`;
 }
 // The Warnings tab, like the log: by part (prep, configure, build, install, test), each part from the job that ran
 // it last (partSource, the same versions as the log's); errors first, then warnings (new ones first), filtered by flag.
@@ -2393,6 +2417,11 @@ function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data-lang]:
   for (const pre of root.querySelectorAll('pre[data-lang]:not(.cview)')) {
     pre.classList.add('cview');
     pre.innerHTML = hlLines(pre.textContent, pre.dataset.lang);
+    if (pre.closest('.logbox') || pre.hasAttribute('data-bare')) continue;  // (a script view: its box already; a one-line command)
+    const box = document.createElement('div');  // (a file view: in the box of the logs, with its line numbers box)
+    box.className = 'logbox'; box.innerHTML = lnOptsHtml();
+    pre.replaceWith(box); box.append(pre);
+    pre.setAttribute('data-scriptv', ''); pre.classList.toggle('noln', !logOpt.ln);
   }
 }
 new MutationObserver(muts => {
@@ -4525,7 +4554,7 @@ function ppLiveHtml() {
   }).join(' · ') : '';
   const fileView = !fs ? '' : fs.text === undefined ? `<p class="meta">This run has no file <code>${esc(fs.pattern)}</code>${fs.files && fs.files.length ? '' : ' (not written, or not copied back)'}.</p>`
     : `<div class="meta" style="margin:4px 0">${legend}${fs.size > fs.text.length ? ` · the first ${fs.text.length} of ${fs.size} characters shown` : ''} <span class="pmkey"><mark class="pm">match</mark> <mark class="pm grp">( )</mark> <mark class="pm used grp">used</mark></span></div>
-      <pre class="log pptext${runPost.pending || runPost.err ? ' stale' : ''}" id="pp-text" style="max-height:40vh" title="${runPost.pending ? 'trying what you wrote…' : ''}">${ppHighlight(fs.text, fs.spans || [], ppFocusName())}</pre>`;
+      ${textView(ppHighlight(fs.text, fs.spans || [], ppFocusName()), `id="pp-text" style="max-height:40vh" title="${runPost.pending ? 'trying what you wrote…' : ''}"`, 'pptext' + (runPost.pending || runPost.err ? ' stale' : ''))}`;
   // (a run of several points whose points all got the same value: marked, said why if its file is the same for each)
   const grp = r => `${r.id}\u0000${(r.values || {}).code || ''}`, inGrp = {};
   for (const r of runs) if (r.run_slug) (inGrp[grp(r)] = inGrp[grp(r)] || []).push(r);
@@ -6983,7 +7012,7 @@ function srcPrevHtml() {
   if (!o) return head + (runSrc.busy ? '<p class="meta pulse">trying…</p>' : '');
   if (o.error) return head + `<div class="banner err">${esc(o.error)}</div>`;
   const steps = o.steps.map((x, i) => {
-    const out = x.output && x.output.trim() ? `<pre class="log" style="max-height:20vh">${esc(x.output.trim())}</pre>` : '';
+    const out = x.output && x.output.trim() ? textView(esc(x.output.trim()), 'style="max-height:20vh"') : '';
     const changed = x.diff && x.diff.trim();
     let body;
     if (x.as === 'template') {
@@ -7299,7 +7328,7 @@ function runSourceHtml(r, src) {
   const text = src.lines.join('\n'), m = esc(String(r.target || '').split(/[%@]/)[0]);
   return `<div class="runsrc" style="margin-top:6px"><div class="meta">Its environment, as its job had it before the launch: source it on ${m} (a login node, or your own allocation; it runs nothing)${src.file ? '' : ' (a run from before <code>shipyard.env.sh</code>: its task file and its build\'s env.sh)'}</div>
     ${src.uenv ? `<div class="row" style="margin:3px 0"><span class="meta">1. it ran in a uenv: start it first</span> <code>${esc(src.uenv)}</code> <button class="small" data-copy="${esc(src.uenv)}" title="Copy: run it first (it opens a shell in the uenv)">Copy</button></div>` : ''}
-    <div class="row" style="margin:3px 0;align-items:flex-start">${src.uenv ? '<span class="meta">2.</span> ' : ''}<pre class="log" data-lang="sh" style="margin:0;padding:4px 8px;flex:1;white-space:pre-wrap;word-break:break-all">${esc(text)}</pre><button class="small" data-copy="${esc(text)}" title="Copy, to paste into your shell on ${m}">Copy</button></div>
+    <div class="row" style="margin:3px 0;align-items:flex-start">${src.uenv ? '<span class="meta">2.</span> ' : ''}<pre class="log" data-lang="sh" data-bare style="margin:0;padding:4px 8px;flex:1;white-space:pre-wrap;word-break:break-all">${esc(text)}</pre><button class="small" data-copy="${esc(text)}" title="Copy, to paste into your shell on ${m}">Copy</button></div>
     ${src.shared_dir ? `<div class="meta">its shared directory (<code>{shared_dir}</code>, <code>$SHIPYARD_SHARED_DIR</code>): ${pathCopy(src.shared_dir, 'the shared directory')}</div>` : ''}
     <div class="meta">then e.g. <code>ldd</code> the program; <code>$SHIPYARD_LAUNCH</code> is what the job ran in its directory (<code>bash job.sh</code>: the launch is in its <code>job.sh</code>)</div></div>`;
 }
