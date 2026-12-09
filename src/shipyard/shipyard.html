@@ -5560,7 +5560,7 @@ const valueSlots = f => {
 // Post-process and the plots
 function renameValue(f, a, b) {
   const q = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const ph = x => typeof x === 'string' ? x.replace(new RegExp(`\\{${q}(\\[\\d+\\])?\\}`, 'g'), (m, i) => `{${b}${i || ''}}`) : x;
+  const ph = x => typeof x === 'string' ? x.replace(/(?<!\{)\{([^{}]*)\}(?!\})/g, (m, e) => `{${e.replace(new RegExp(`(?<![\\w.])${q}(?![\\w(.])`, 'g'), b)}}`) : x;  // ({a}, {a[0]}, {prod(a)}, {a * b}: not {{a}}, {x.a}, {a.env})
   const sh = x => typeof x === 'string' ? ph(x).replace(new RegExp(`\\$(\\{${q}\\}|${q}(?!\\w))`, 'g'), m => m[1] === '{' ? '${' + b + '}' : '$' + b) : x;
   for (const u of f.uses || []) {
     if (u.value === a) u.value = b;
