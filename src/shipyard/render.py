@@ -404,7 +404,15 @@ class Render:
       lists.update({k: elements_of(v) for k, v in layer.get("vars", {}).items()})
     values["build_type"] = build_type or ""
     values["cmake_build_type"] = f"-DCMAKE_BUILD_TYPE={shlex.quote(build_type)}" if build_type else ""
-    targets = next((x["targets"] for x in rec if x["as"] == "build_target"), None) or targets  # (a study builds only these)
+    # (only some targets: a study's build_target, else a Build of some targets, else the code's targets, its most specific
+    # layer's; [] there: all again)
+    layer_t, layer_t_at = None, None
+    for i, layer in enumerate(layers):
+      if layer is not mc and "targets" in layer:
+        layer_t, layer_t_at = list(layer["targets"]), i
+    study_t = next((x["targets"] for x in rec if x["as"] == "build_target"), None)
+    targets_from = "study" if study_t else "build" if targets else "layer" if layer_t else None
+    targets = study_t or targets or layer_t or None
     values["build_target"] = " ".join(targets or [])
     test_only = test  # (test is the test command below)
     values["test_target"] = shlex.quote(test_only) if test_only else ""
@@ -457,13 +465,16 @@ class Render:
                          f"(codes.{code}.test_target, with {{test_target}}: e.g. ctest --test-dir {{build}} -R {{test_target}})")
       test = test_t
     commands = [str(build_t or build)]  # (raw: where the targets are found, project_targets)
-    if targets:  # (a study's build of some targets: build_target, and install_target if there is one)
+    targets_table = None
+    if targets_from == "layer":
+      targets_table = (info or cfg.layer_info(code, machine, variant)[0])[layer_t_at]["table"]
+    if targets:  # (a build of some targets: build_target, and install_target if there is one, else no install step)
       if not build_t:
-        raise ValueError(f"{where}: {'the study builds' if rid else 'to build'} only {' '.join(targets)}, {code} needs a command for that "
+        why = {"study": "the study builds", "build": "to build", "layer": f"{targets_table}.targets builds"}[targets_from]
+        raise ValueError(f"{where}: {why} only {' '.join(targets)}, {code} needs a command for that "
                          f"(codes.{code}.build_target, with {{build_target}}: e.g. make -j {{jobs}} {{build_target}})")
       build = build_t
-      if install_t is not None:
-        install = install_t
+      install = install_t
     env_src = [(x, 0, None) for x in as_lines(mc.get("env"))]  # (line, its layer, the code it needs it is of)
     for d, dv in order:  # the environment of the codes it is built against, too
       for layer in cfg.layers(d, machine, dv):
@@ -540,6 +551,7 @@ class Render:
             "var_src": var_sources(cfg, code, machine, variant, raw_src),
             "layers": cfg.layer_names(code, machine, variant),
             "build_target": bool(build_t), "targets": targets or None, "commands": commands, "test_target": bool(test_t),
+            "targets_from": targets_from, "targets_table": targets_table, "install_target": install_t is not None,
             "lists_sh": lists_sh,
             "build_type_detected": detect_build_type(configure_body, build_body),
             # build_type is set but no command uses it ({build_type}, {cmake_build_type}, or the same value literally)

@@ -23,7 +23,7 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
-from .config import LAUNCHERS, RUN_KEYS, SCHEDULERS, Config, as_lines, run_table
+from .config import LAUNCHERS, RUN_KEYS, SCHEDULERS, TARGET_NAME, Config, as_lines, run_table
 from .names import variant_dir
 from .params import instance_name, split_instance, value_text
 
@@ -682,7 +682,7 @@ class Study:
       if not isinstance(x, list) or not all(isinstance(y, str) for y in x):
         raise ValueError(f"{self.name}: build_target = [the targets of the code it builds, e.g. \"check2\"]")
       x = list(dict.fromkeys(y.strip() for y in x if y.strip()))
-      bad = [y for y in x if not re.fullmatch(r"[\w.+/-]+", y)]
+      bad = [y for y in x if not re.fullmatch(TARGET_NAME, y)]
       if bad:
         raise ValueError(f"{self.name}: build_target{' of ' + c if self.multi else ''}: {', '.join(bad)} is no target name")
       if x:

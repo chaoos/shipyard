@@ -14,7 +14,7 @@ from .common import ACTIVE, HUB_DIR, MARK, log
 from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, as_lines, elements_of, expand_patterns, text_of
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
-from .buildsys import RESERVED, SPEC, make_dirs, scan_cmake, scan_project, visible_presets
+from .buildsys import RESERVED, SPEC, configured_targets, make_dirs, scan_cmake, scan_project, visible_presets
 from .names import base_of, dir_name, env_of, variant_dir
 from .params import base_variant, instance_dir
 
@@ -44,6 +44,10 @@ class Editing:
             out[kind][name]["build_types"] = project_build_types(d.get("path", ""))
           except Exception:
             out[kind][name]["build_types"] = []
+          listed = []  # (the targets offered for targets: those its configuration names, and what its builds listed)
+          for row in self.q("SELECT targets FROM listings WHERE code=? AND targets IS NOT NULL ORDER BY at DESC", (name,)):
+            listed += [t for t in json.loads(row["targets"]) if t not in listed]
+          out[kind][name]["targets_known"] = {"configured": configured_targets(d), "listed": listed[:3000]}
     out["standard_build_types"], out["ssh_hosts"] = STANDARD_BUILD_TYPES, ssh_hosts()
     return out
 

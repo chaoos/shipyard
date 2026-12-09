@@ -63,9 +63,14 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `description`. A repository with its own scripts needs no translation:
   `env = "source {src}/01-work/env.sh"`, `build = "bash 01-work/build.sh"`.
   To build only some targets: `build_target` (a build command with `{build_target}`, the targets
-  separated by spaces, e.g. `make -j {jobs} {build_target}`), optionally `install_target` (else
-  `install`), and `build_targets` (the targets offered first, e.g. `["check2"]`). Like `build`
-  they can be set per layer. (`{target}` is the machine target `M%E`, hence `{build_target}`.)
+  separated by spaces, e.g. `make -j {jobs} {build_target}`; the make, CMake, Meson and autotools
+  defaults have one) and optionally `install_target` (an install command run after it; without one
+  such a build has no install step, its runs use the build directory, `{build}`). `targets`
+  (*build only these targets*, e.g. `["check2"]`) makes every build of the code, variant or machine
+  such a build: the most specific layer that sets it wins, `[]` (`*` in the form) builds all of
+  them again. A study's own targets (below) replace them. Like `build` they can be set per layer.
+  (`{target}` is the machine target `M%E`, hence `{build_target}`.) `build_targets` is no longer
+  used (it is read and ignored).
   To run single tests: `test_target` (a test command with `{test_target}`, the test name or regex,
   shell-quoted: e.g. `ctest --test-dir {build} --output-on-failure -R {test_target}`) and
   `test_targets` (tests or regexes offered first, e.g. `["invert_test.*"]`). The names offered come
@@ -139,7 +144,8 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
     assignments), `environment` and the flags (`cflags`, `cxxflags`, `fflags`, `cppflags`,
     `ldflags`) into make's environment (`CFLAGS="…" make …`), so that a Makefile's `CFLAGS += …`
     and `?=` keep its own; one that sets `CFLAGS = …` itself ignores them (*explain* notes it: use
-    `variables` then). `dir` (`-C`), `file` (`-f`), `targets` (replaced, not appended),
+    `variables` then). `dir` (`-C`), `file` (`-f`), `targets` (what a build makes by default; replaced, not appended; to
+    build fewer, the code's `targets`),
     `prefix_var` (`make install PREFIX={prefix}`; found in the Makefile: `PREFIX` or `prefix`),
     `install_target`, `test_target` (default: the Makefile's `test` or `check`); `programs`,
     `libraries`, `headers` (files the build makes, relative to its directory) are copied into
@@ -152,7 +158,8 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
     `[make]`; a later layer wins over an earlier one; `skip = true` leaves a directory out
     (`[codes.C.variants.V.make.dirs."devel/quda"] skip = true`). With directories, `dir`, `file`,
     `targets` and the copied files belong to each directory, not the top. A Build of some targets
-    runs each in the directory whose `targets` name it, and studies offer those targets. E.g.
+    (the code's `targets`, a study's, a *Build target*) runs each in the directory whose `targets`
+    name it, and studies offer those targets. E.g.
     openQxD:
 
     ```toml
@@ -273,7 +280,7 @@ of the build. Without an install step, studies run the build directory (`{build}
   greyed out, with the reason, when the stage cannot run or is already under way. Jobs of a cell run
   in the order asked for (*Clean* then *Update*: a build from scratch).
 - **Build target** (*build only*, or `shipyard build -t check2 C@M`): the code's `build_target`
-  command with the targets typed in or picked (the dropdown offers `build_targets`, what
+  command with the targets typed in or picked (the dropdown offers the code's `targets`, what
   `list_targets` printed in the build directory, the rules of the Makefiles the command runs, e.g.
   `make -C devel/quda`, and the targets the CMake files declare), in the
   same build directory, nothing else. The build stays as it was (up to date or not): only a *Build*
@@ -596,8 +603,9 @@ examples:
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log
    each and a link to the build view. *List of targets to build* (if the code has `build_target`): the targets to
-   build instead of all (`build_target = ["check2"]` in `study.toml`), much faster for a study that
-   runs one program; such a build is a build of its own. A study of several codes has a list per
+   build instead of all (`build_target = ["check2"]` in `study.toml`; empty: the code's `targets`, if any), much faster for a study that
+   runs one program; such a build is a build of its own, without an install step unless the code has
+   `install_target` (run the programs from `{build}`). A study of several codes has a list per
    code, a field each (`build_target = { demo = ["check2"] }`, a code left out
    builds everything; a plain list is an error there); the table has a row per code. *Build* builds what is not up to date (all, or one), with the
    codes it needs, while you go on editing; the study need not be saved. Submitting later uses

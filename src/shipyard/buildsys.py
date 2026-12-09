@@ -609,6 +609,14 @@ def merge_make_dirs(tables: list[tuple[int, dict]], values: dict, lists: dict, t
                              "names": names, "dirs": order}
 
 
+def configured_targets(code: dict) -> list:
+  """The targets a code's configuration names: its targets (in any layer: what it builds only) and those of its [make]
+  tables (at the top or per directory): what a Build of some targets and a study offer first."""
+  layers = [code, *code.get("variants", {}).values(), *code.get("on", {}).values(),
+            *[l for t in code.get("by", {}).values() for l in t.values()]]
+  return list(dict.fromkeys([x for l in layers for x in l.get("targets", [])] + make_declared_targets(code)))
+
+
 def make_declared_targets(code: dict) -> list:
   """The targets a code's [make] tables name (at the top or per directory, in any layer): what a study can build alone."""
   layers = [code, *code.get("variants", {}).values(), *code.get("on", {}).values(),

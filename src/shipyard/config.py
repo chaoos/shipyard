@@ -25,12 +25,16 @@ ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description", "run", "flags"}
 # then the environment's, are the first layer of the flag lists of a generated build system (buildsys.MACHINE_FLAGS)
 PRE_KEYS = ("pre_configure", "pre_build", "pre_install", "pre_test")  # (shell lines run before that step, in its script: any build system)
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs", *PRE_KEYS,
-              "requires_env", "build_type", "build_target", "install_target", "test_target",
+              "requires_env", "build_type", "build_target", "install_target", "test_target", "targets",
               "list_targets", "list_tests", "cmake", "make", "autotools", "meson"}
 # list_targets, list_tests: commands that print the targets and tests of a build, run in its build directory
 # (e.g. cmake --build {build} --target help, ctest --test-dir {build} -N); the page offers what they print
-# build_target, install_target: what a study that builds only some targets runs instead of build and install,
-# {build_target} the targets (e.g. make -j {jobs} {build_target}); build_targets: the names a study offers
+# build_target, install_target: what a build of only some targets runs instead of build and install, {build_target}
+# the targets (e.g. make -j {jobs} {build_target}); without install_target such a build has no install step.
+# targets: build only these, always (the most specific layer's; [] = all of them again): the build step is the
+# build_target command (generated: cmake --build … --target, meson compile …, make …); a study's build_target and a
+# Build of some targets replace them. build_targets: formerly the names a study offers (read, no longer used)
+TARGET_NAME = r"[\w.+/:-]+"  # (a target: cmake's, make's, meson's path/name:type)
 # build_system = "cmake" (or "make", "autotools", "meson"): configure, build, install, test, … generated from the
 # [cmake] ([make], …) tables of the code's layers (buildsys.py); "custom" (the default): written as commands
 CODE_KEYS = LAYER_KEYS | {"build_system", "path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
@@ -97,8 +101,9 @@ TYPES = {  # key: (check, what it should be)
   "build_target": (lambda v: isinstance(v, str) and "{build_target}" in v,
                    "shell lines with {build_target}, the targets a study builds (e.g. make -j {jobs} {build_target})"),
   "install_target": (lambda v: isinstance(v, str), "shell lines: the install step of a build of some targets ({build_target})"),
-  "build_targets": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[\w.+/-]+", x) for x in v),
-                    "a list of target names (e.g. [\"check2\", \"meson_new\"])"),
+  "targets": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(TARGET_NAME, x) for x in v),
+              "a list of target names, built instead of everything (e.g. [\"dslash_test\", \"invert_test\"]; [] = all of them)"),
+  "build_targets": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of target names (no longer used: targets)"),
   "test_target": (lambda v: isinstance(v, str) and "{test_target}" in v,
                   "shell lines with {test_target}, the test (a name or regex) a test run runs (e.g. ctest --test-dir {build} -R {test_target})"),
   "test_targets": (lambda v: isinstance(v, list) and all(isinstance(x, str) and x.strip() and "\n" not in x for x in v),

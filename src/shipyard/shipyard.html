@@ -1671,6 +1671,7 @@ function renderDetail() {
     ${deps}
     ${instancesHtml(d.instances)}
     ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
+    ${restrictHtml(d.preview)}
     ${btRow(c)}
     ${targetRow(d, why('compile'), pb)}
     ${testRow(d, why('test'), pb)}
@@ -1697,6 +1698,12 @@ function renderDetail() {
 // The config.log of a build's configure step (autotools: what configure tried, and why it failed), or of the last
 // build before it with one (its configure skipped); fetched once per build. confLogs: {build id: {busy, out, error}}
 const confLogs = {};
+// what an update builds only (the code's targets, a layer's), where that comes from, and its install step
+function restrictHtml(p) {
+  const r = p && p.restrict;
+  if (!r || !r.targets || r.targets_from !== 'layer') return '';
+  return `<div class="meta">builds only <b class="mono">${r.targets.map(esc).join(' ')}</b> <span title="the most specific table that says (build only these targets)">(<code>${esc(r.targets_table)}.targets</code>)</span>: ${r.install_target ? 'then its install target' : 'no install step (runs use the build directory, <code>{build}</code>)'}</div>`;
+}
 function confLogHtml(b) {
   const c = confLogs[b.id];
   if (!c) {
@@ -1793,13 +1800,13 @@ document.addEventListener('click', ev => {
 
 // the build type (set in the configuration: build_type), and an error if no command uses it
 // Build of some targets only (the code's build_target command, in the same build directory): a field with the
-// targets found (configured build_targets, the rules of its Makefiles, its CMake targets) that also takes any name
+// targets found (those its configuration names, the rules of its Makefiles, its CMake targets) that also takes any name
 let targetText = {};  // per cell (cellKey): what is typed in
 function targetRow(d, whyNot, pb) {
   const p = d.preview;
   if (!sel || !p) return '';
   const t = p.targets || {}, seen = new Set(), opts = [], ls = p.listing || {};
-  for (const [list, label] of [[t.configured, 'build_targets'], [ls.targets, 'build directory'], [t.make, 'Makefile'], [t.cmake, 'CMake files']])
+  for (const [list, label] of [[t.configured, 'its configuration'], [ls.targets, 'build directory'], [t.make, 'Makefile'], [t.cmake, 'CMake files']])
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
   const edit = `<a href="#/config/codes/${esc(sel.code)}">edit</a>`;
   if (!p.build_target)
@@ -2895,7 +2902,7 @@ const BS = {
   make: {label: 'make', what: 'what make is called with (build, install, test); no configure step', fields: [
     ['dir', 'text', 'directory', {ph: '(the source)', hint: 'make -C DIR, relative to the source'}],
     ['file', 'text', 'makefile', {ph: 'Makefile', hint: 'make -f FILE'}],
-    ['targets', 'words', 'targets', {ph: 'lib', hint: "what make builds (empty: the Makefile's first target); a later layer's replace these"}],
+    ['targets', 'words', 'targets', {ph: 'lib', hint: "what make builds here (empty: the Makefile's first target); a later layer's replace these. Build only these targets (above) picks among them: each in the directory that lists it"}],
     ['variables', 'map', 'variables', {add: true, ph: 'OPT = -O3\nCC = mpicc', hint: "NAME = value on the command line (make NAME=value): over the Makefile's own assignments of NAME"}],
     ['environment', 'map', 'environment', {add: true, ph: 'GPU_ARCH = {gpu_arch}', hint: 'NAME = value in the environment of make: only where the Makefile leaves it to it (NAME ?= …, or not set)'}],
     ['unset', 'names', 'unset', {hint: 'variables (or environment) of the layers before that this one removes'}],
@@ -3232,7 +3239,7 @@ function fld(label, key, value, o = {}) {
 
 // In the tables of a machine, a property or a variant only the settings they have are shown, with links to
 // add the others (a table usually changes one or two things).
-const LAYER_FIELDS = [['env', 'env'], ['pre_configure', 'pre configure'], ['pre_build', 'pre build'], ['pre_install', 'pre install'], ['pre_test', 'pre test'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
+const LAYER_FIELDS = [['env', 'env'], ['pre_configure', 'pre configure'], ['pre_build', 'pre build'], ['pre_install', 'pre install'], ['pre_test', 'pre test'], ['targets', 'build only targets'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
                       ['test_target', 'test target'], ['list_targets', 'list targets'], ['list_tests', 'list tests'], ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'build vars'],
                       ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
 const CODE_ENV_KEYS = ['env', 'wrapper', 'vars', 'needs', 'requires_env'];  // (the code's own: in its step Environment)
@@ -3248,9 +3255,8 @@ function layerFields(l, inherit) {
       if (BH_KEYS.includes(key) || key === 'build_type') for (const e of [kids[i], kids[i + 1]]) { e.classList.add('bh'); e.dataset.bh = key; }
       if (key === BH_KEYS[0]) kids[i].insertAdjacentHTML('beforebegin', '<div class="bh-bar"></div>');
       if (key === 'build_type') kids[i].insertAdjacentHTML('beforebegin', '<span data-bt-home hidden></span>');
-      if (key === 'list_tests') kids[i + 1].insertAdjacentHTML('afterend',  // (the code's own: what a study offers to build or test alone)
-        fld('targets', 'build_targets', l.build_targets || '', {mono: true, ph: 'check2 meson_new', hint: 'the targets a study can build alone (its step Build offers them), with the build target command'})
-        + fld('tests', 'test_targets', l.test_targets || '', {area: true, mono: true, ph: 'invert_test\ndslash_.*', hint: 'tests (names or regexes, one per line) offered first to run alone, with the test target command'}));
+      if (key === 'list_tests') kids[i + 1].insertAdjacentHTML('afterend',  // (the code's own: what a test run of some tests offers)
+        fld('tests', 'test_targets', l.test_targets || '', {area: true, mono: true, ph: 'invert_test\ndslash_.*', hint: 'tests (names or regexes, one per line) offered first to run alone, with the test target command'}));
     }
     const env = kids.filter((e, i) => CODE_ENV_KEYS.includes(kids[i - i % 2 + 1].querySelector('[data-f]').dataset.f));
     const envHtml = env.map(e => e.outerHTML).join(''); env.forEach(e => e.remove());
@@ -3285,12 +3291,20 @@ document.addEventListener('click', ev => {
   f.classList.remove('off', 'hide'); a.hidden = true;
   const input = f.querySelector('input.bs-add') || f.querySelector('[data-diradd]') || f.querySelector('[data-c]'); if (input) input.focus();
 });
+// the targets offered for "build only these targets": those the code's configuration names, and what its builds listed
+function knownTargetOpts(inherit) {
+  const c = cfgSel && cfgSel.kind === 'codes' && ((cfgData || {}).codes || {})[cfgSel.name], k = (c && c.targets_known) || {};
+  const out = [...(inherit ? [['*', 'all of them again']] : []), ...(k.configured || []).map(x => [x, 'named in its configuration']), ...(k.listed || []).map(x => [x, 'listed by its builds'])];
+  return out.filter((x, i) => out.findIndex(y => y[0] === x[0]) === i);
+}
 function layerFieldsAll(l, inherit) {
   const over = inherit ? ' (empty: as for the code)' : '';
   return fld('env', 'env', l.env, {area: true, ph: 'module load …', hint: 'shell lines that set up the environment' + (inherit ? ', added to those of the code' : '')})
     + [['configure', 'patch -N -p1 < {src}/fix.patch || true'], ['build', 'python3 {src}/scripts/gen_kernels.py'], ['install', 'mkdir -p {prefix}/share'], ['test', 'export OMP_NUM_THREADS=4']].map(([k, ph]) =>
       fld(`pre ${k}`, `pre_${k}`, l[`pre_${k}`] || '', {area: true, ph: inherit ? '' : ph,
         hint: `shell lines run before the ${k} step, in its script (${k}.sh: in {src}, in the environment${k === 'test' ? ', inside the test wrapper' : ''}), whatever writes the ${k} commands (a build system, or by hand); only when that step runs${k === 'configure' ? '; changing them configures again' : k === 'test' ? '' : '; changing them builds again'}` + over})).join('')
+    + fld('build only these targets', 'targets', l.targets || '', {mono: true, multi: true, ph: inherit ? '* (all of them again), or dslash_test …' : 'dslash_test invert_test', combo: knownTargetOpts(inherit),
+        hint: 'optional: these targets only, on every update, instead of everything (empty: everything' + (inherit ? ', or as for the code; * alone: all of them again' : '') + '). The build step is the build target command with them ({build_target}; generated: <code>cmake --build … --target …</code>, <code>meson compile … NAME</code>, <code>make … NAME</code>, with several Makefiles each in the directory that lists it); no install step unless install target says one (studies then run {build}). Changing them makes the build stale; a study\'s targets (its step Build) and a Build of some targets replace them'})
     + fld('configure', 'configure', l.configure, {area: true, ph: inherit ? '' : 'cmake -S {src} -B {build} -DCMAKE_INSTALL_PREFIX={prefix}',
           hint: 'shell lines, run in {src} before build: the first time, when they, the environment or the wrapper changed, or with Configure; empty: no configure step (e.g. make)' + over})
     + fld('build', 'build', l.build, {area: 'big', ph: inherit ? '' : 'cmake --build {build} -j {jobs}',
@@ -3298,9 +3312,9 @@ function layerFieldsAll(l, inherit) {
     + fld('install', 'install', l.install, {area: true, ph: inherit ? '' : 'cmake --install {build}',
           hint: 'shell lines, run after a successful build: copy into {prefix}, shipyard\'s install directory of this build (cp app {prefix}/bin/, cmake --install {build} --prefix {prefix}, make install PREFIX={prefix}); studies run what is in it. Empty: no install step (studies run the build directory, {build})' + over})
     + fld('build target', 'build_target', l.build_target, {area: true, ph: inherit ? '' : 'make -j {jobs} {build_target}',
-          hint: 'optional: what a study that builds only some targets (its step Build) runs instead of build, {build_target} the targets (e.g. cmake --build {build} -j {jobs} --target {build_target}). Such a build is a build of its own' + over})
+          hint: 'optional: what a build of only some targets runs instead of build (build only these targets, a study\'s step Build, a Build of some targets), {build_target} the targets (e.g. cmake --build {build} -j {jobs} --target {build_target}); a generated build system has its own' + over})
     + fld('install target', 'install_target', l.install_target, {area: true, ph: inherit ? '' : 'mkdir -p {prefix}/bin && cp {build_target} {prefix}/bin/',
-          hint: 'optional: the install step of such a build, instead of install (which may need every target); empty: install' + over})
+          hint: 'optional: the install step of such a build, instead of install (which may need, or build, every target); empty: such a build has no install step' + over})
     + fld('test', 'test', l.test, {area: true, ph: inherit ? '' : 'ctest --test-dir {build} -j 4 --output-on-failure',
           hint: 'shell lines, run with Test, or after every update (test on build); failing tests do not fail the build. ctest\'s summary gives the counts' + over})
     + fld('test target', 'test_target', l.test_target, {area: true, ph: inherit ? '' : 'ctest --test-dir {build} --output-on-failure -R {test_target}',
@@ -3469,7 +3483,7 @@ const runFields = (l, what) => fld('run vars', 'run_vars', l.run_vars || '', {ar
   + fld('sbatch options', 'run_sbatch', l.run_sbatch || '', {area: true, ph: '--account=s1234\n--partition=normal', hint: 'one per line (they add up)'})
   + fld('requires', 'run_requires_run_env', l.run_requires_run_env || '', {mono: true, ph: 'MPICH_GPU_SUPPORT_ENABLED', hint: 'environment variables the run settings must set (checked when a study is planned)'})
   + fld('runs at once', 'run_parallel', l.run_parallel || '', {mono: true, ph: what ? 'as set before (default 1)' : '1', hint: 'without a scheduler: how many runs at once on the machine, of all studies (1: one after another, nothing else running beside a timed run). With Slurm, Slurm decides: whole nodes for each job with <code>--exclusive</code> in the sbatch options'});
-const EMPTY_LAYER = {env: '', pre_configure: '', pre_build: '', pre_install: '', pre_test: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
+const EMPTY_LAYER = {env: '', targets: '', pre_configure: '', pre_build: '', pre_install: '', pre_test: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
 // page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
@@ -3592,7 +3606,8 @@ async function cfgSummary() {
       + row('build system', 'build', `<b>${esc(gen ? BS[sys].label : 'custom')}</b>${gen && isSet(f[sys]) ? ': ' + bsSummary(sys, f[sys]) : gen ? ' <span class="meta">(as the project has it)</span>' : ''}${isSet(f.build_type) ? `<div>build type ${sumVal(f.build_type)}</div>` : ''}`)
       + row(gen ? 'by hand' : 'commands', 'build', hand.map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])}${gen ? ' <span class="meta">(replaces the generated one)</span>' : ''} ${sumVal(f[k], 4)}</div>`).join('') || (gen ? '<span class="meta">none: all generated</span>' : ''))
       + (['pre_configure', 'pre_build', 'pre_install', 'pre_test'].some(k => isSet(f[k])) ? row('before the steps', 'build', ['pre_configure', 'pre_build', 'pre_install', 'pre_test'].filter(k => isSet(f[k])).map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])} ${sumVal(f[k], 4)}</div>`).join('')) : '')
-      + (isSet(f.build_targets) || isSet(f.test_targets) ? row('targets, tests', 'build', [f.build_targets, f.test_targets].filter(isSet).map(x => sumVal(x, 3)).join(' ')) : '')
+      + (isSet(f.targets) ? row('builds only', 'build', sumVal(f.targets, 6)) : '')
+      + (isSet(f.test_targets) ? row('tests offered', 'build', sumVal(f.test_targets, 3)) : '')
       + (isSet(f.test_wrapper) || f.test_on_build ? row('tests', 'build', `${isSet(f.test_wrapper) ? 'in ' + sumVal(f.test_wrapper) : ''}${f.test_on_build ? ' after every build' : ''}`) : '')
       + row('by machine property', 'by', Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => `<div><b>${esc(v)} = ${esc(val)}</b>${layerSummary(l)}</div>`)).join(''))
       + row('on a machine', 'on', Object.entries(f.on || {}).map(([m, l]) => `<div><b>${esc(m)}</b>${layerSummary(l)}</div>`).join(''))
@@ -6500,14 +6515,14 @@ function buildTargetHtml(f) {
   const field = (code, i) => {
     const val = multi ? (f.build_targets || {})[code] || '' : f.build_target || '';
     const c = (runMeta.codes || {})[code] || {}, tf = c.targets_found || {}, seen = new Set(), opts = [];
-    for (const [list, label] of [[c.build_targets, 'targets (configuration)'], [tf.listed, 'build directory'], [tf.make, 'Makefile'], [tf.cmake, 'CMake files']])
+    for (const [list, label] of [[c.build_targets, 'its configuration'], [tf.listed, 'build directory'], [tf.make, 'Makefile'], [tf.cmake, 'CMake files']])
       for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
     const warn = val.trim() && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(code)} has no <i>build target</i> command (Configuration → ${esc(code)} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): its builds would fail. Add it there, or build everything (empty).</div>` : '';
     const label = multi ? `List of targets to build<div class="meta mono">${esc(code)}</div>` : 'List of targets to build';
     return sfld(label, 'build_target', val, {
-      html: comboHtml(`sf-build-target-${i}`, val, opts, c.build_target ? 'everything (empty), or pick or type targets' : 'everything (the code has no build target command)', true,
+      html: comboHtml(`sf-build-target-${i}`, val, opts, (c.targets || []).length ? `the code's: ${c.targets.join(' ')} (empty), or pick or type targets` : c.build_target ? 'everything (empty), or pick or type targets' : 'everything (the code has no build target command)', true,
                       {attrs: multi ? `data-btcode="${esc(code)}"` : 'data-s="build_target"', full: true}) + warn,
-      hint: `${multi ? `the targets the runs of ${esc(code)} need` : 'the targets of the code the runs need'}, e.g. the one program they run: much faster than building everything. Empty: everything (the code's build). ${opts.length ? `${opts.length} targets of ${esc(code)} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(code)} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''}${i === fc.length - 1 ? ` A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).` : ''}`});
+      hint: `${multi ? `the targets the runs of ${esc(code)} need` : 'the targets of the code the runs need'}, e.g. the one program they run: much faster than building everything. Empty: as the code builds (everything, or its own build only these targets). They replace the code's; such a build has no install step unless the code has an install target. ${opts.length ? `${opts.length} targets of ${esc(code)} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(code)} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''}${i === fc.length - 1 ? ` A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).` : ''}`});
   };
   return `<div class="fields">${fc.map(field).join('')}</div>`;
 }

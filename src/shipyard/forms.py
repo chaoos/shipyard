@@ -5,7 +5,7 @@ import json
 import re
 import tomllib
 
-from .config import BY_DEFAULT, BY_UNSET, as_lines
+from .config import BY_DEFAULT, BY_UNSET, TARGET_NAME, as_lines
 from .names import VARIANT_RE, VARIANT_RULE
 
 
@@ -35,7 +35,7 @@ def toml_value(v, multiline=False) -> str:
 
 
 ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
-         "requires_env", "env", "pre_configure", "configure", "pre_build", "build", "pre_install", "install", "build_targets", "build_target", "install_target", "pre_test", "test", "test_target", "test_targets", "list_targets", "list_tests", "test_wrapper",
+         "requires_env", "env", "pre_configure", "configure", "pre_build", "build", "pre_install", "install", "targets", "build_target", "install_target", "pre_test", "test", "test_target", "test_targets", "list_targets", "list_tests", "test_wrapper",
          "test_on_build"]
 
 
@@ -335,6 +335,7 @@ def to_form(kind: str, d: dict) -> dict:
             **{k: str(l.get(k, "")).strip("\n") for k in ("pre_configure", "pre_build", "pre_install", "pre_test")},
             "build": str(l.get("build", "")).strip("\n"), "install": str(l.get("install", "")).strip("\n"),
             "build_target": str(l.get("build_target", "")).strip("\n"), "install_target": str(l.get("install_target", "")).strip("\n"),
+            "targets": ("*" if not l["targets"] else " ".join(l["targets"])) if isinstance(l.get("targets"), list) else "",  # (*: [], all again)
             "test": str(l.get("test", "")).strip("\n"), "test_target": str(l.get("test_target", "")).strip("\n"),
             "list_targets": str(l.get("list_targets", "")).strip("\n"), "list_tests": str(l.get("list_tests", "")).strip("\n"), "test_wrapper": str(l.get("test_wrapper", "")),
             "test_on_build": bool(l.get("test_on_build")),
@@ -354,8 +355,7 @@ def to_form(kind: str, d: dict) -> dict:
   if d.get("build_system") == "make":
     d = make_as_dirs(d)
   out = layer(d)
-  out.update(run_form(d.get("run")), build_targets=" ".join(d.get("build_targets", [])),
-             test_targets="\n".join(d.get("test_targets", [])))
+  out.update(run_form(d.get("run")), test_targets="\n".join(d.get("test_targets", [])))
   out.update(build_system=d.get("build_system", ""), path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", "").strip(),
              current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
              envs=list(d["envs"]) if "envs" in d else None,
@@ -385,6 +385,14 @@ def from_form(kind: str, f: dict, name: str) -> dict:
               "pre_configure", "pre_build", "pre_install", "pre_test"):
       if text(k, l).strip():
         out[k] = text(k, l)
+    tg = [x for x in re.split(r"[,\s]+", text("targets", l)) if x]
+    if tg == ["*"]:  # (all of them again: over a less specific layer's)
+      out["targets"] = []
+    elif tg:
+      bad = [x for x in tg if not re.fullmatch(TARGET_NAME, x)]
+      if bad:
+        raise ValueError(f"{where}: build only these targets: {', '.join(bad)} is no target name (letters, digits and . _ + / : -; * alone: all of them)")
+      out["targets"] = list(dict.fromkeys(tg))
     if "build_target" in out and "{build_target}" not in out["build_target"]:
       raise ValueError(f"{where}: build target: {{build_target}} where the targets go (e.g. make -j {{jobs}} {{build_target}})")
     if "test_target" in out and "{test_target}" not in out["test_target"]:
@@ -483,12 +491,6 @@ def from_form(kind: str, f: dict, name: str) -> dict:
   if f.get("envs"):  # (none: all of them)
     out["envs"] = list(f["envs"])
   out.update(layer(f, where))
-  bt = [x for x in re.split(r"[,\s]+", text("build_targets")) if x]
-  if bt:  # (the targets a study offers to build alone)
-    bad = [x for x in bt if not re.fullmatch(r"[\w.+/-]+", x)]
-    if bad:
-      raise ValueError(f"{where}: targets: {', '.join(bad)} is no target name")
-    out["build_targets"] = list(dict.fromkeys(bt))
   tt = [x.strip() for x in text("test_targets").splitlines() if x.strip()]
   if tt:  # (the tests offered to run alone: names or regexes, one per line)
     out["test_targets"] = list(dict.fromkeys(tt))

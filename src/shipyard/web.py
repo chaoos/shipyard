@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import time
 
-from .buildsys import make_declared_targets
+from .buildsys import configured_targets
 from .clones import clone_refs
 from .hub import BaseHandler, NotFound
 from .logs import project_targets
@@ -85,13 +85,15 @@ class Handler(BaseHandler):
       r = self.hub.render(*key, explain=True)
       self.hub.explain_cache(r["explain"], *key)
       preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "install_sh", "test_sh", "test_wrapper",
-                                          "wrapper", "needs", "recipe", "requires_env", "build_target", "test_target", "explain")}, None
+                                          "wrapper", "needs", "recipe", "requires_env", "build_target", "test_target", "explain",
+                                          "targets", "targets_from", "targets_table", "install_target")}, None
       code = self.hub.config().codes[key[0]]
       try:
         found = project_targets(code["path"], r["commands"])
       except Exception as e:
         found = {"make": [], "cmake": [], "files": [], "error": str(e)}
-      preview["targets"] = {"configured": list(dict.fromkeys(code.get("build_targets", []) + make_declared_targets(code))), **found}
+      preview["restrict"] = {k: preview.pop(k) for k in ("targets", "targets_from", "targets_table", "install_target")}  # (what it builds only)
+      preview["targets"] = {"configured": configured_targets(code), **found}
       ok = self.hub.built(*key)
       failed = [t["name"] for t in ((self.hub.tests_of(ok["id"]) or {}).get("failed_tests") or [])] if ok else []
       preview["listing"], preview["lists"] = self.hub.listing(*key), sorted(r["lists_sh"])
@@ -196,7 +198,7 @@ class Handler(BaseHandler):
     return {"refs": [n for n, _ in rk], "ref_kinds": rk}
 
   def targets_found(self, code, c) -> dict:
-    """The targets of a code beyond its build_targets: what list_targets printed in its build directories (any
+    """The targets of a code beyond those its configuration names: what list_targets printed in its build directories (any
     machine, newest first), and what its Makefiles and CMake files declare."""
     listed = []
     for row in self.hub.q("SELECT targets FROM listings WHERE code=? AND targets IS NOT NULL ORDER BY at DESC", (code,)):
@@ -215,7 +217,8 @@ class Handler(BaseHandler):
       cfg = y.config()
       out["locations"] = y.study_locations()
       out["codes"] = {c: {"variants": {v: cfg.machines_of(c, v) for v in cfg.variants(c)},
-                          "build_targets": list(dict.fromkeys(cfg.codes[c].get("build_targets", []) + make_declared_targets(cfg.codes[c]))),
+                          "build_targets": configured_targets(cfg.codes[c]),
+                          "targets": cfg.codes[c].get("targets") or [],  # (what it builds only, the code's own: a study's replace them)
                           "build_target": cfg.codes[c].get("build_system", "custom") != "custom" or any(l.get("build_target") for l in [cfg.codes[c], *cfg.codes[c].get("variants", {}).values(),
                                                                              *cfg.codes[c].get("on", {}).values()]),
                           **self.refs_of(cfg.codes[c]["path"]),
