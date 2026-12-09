@@ -579,6 +579,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .vrow.vhead > span { border-top: 0; padding: 0 0 2px; font-size: 12px; }
 .vrow .vdesc { font-weight: 500; } .vrow .vdesc input { font-weight: normal; }
 .vrow input[type=text] { width: 100%; min-width: 0; }
+.vrow .vfield:has([data-scbad]), .vrow .vfield:has([data-rng]:not(:empty)) { flex-wrap: wrap; } .vrow [data-rng] { flex-basis: 100%; font-size: 12.5px; } .vrow [data-rng]:empty { display: none; }
 .vrow .vfield:has([data-scbad]) { flex-wrap: wrap; } .vrow [data-scbad] { flex-basis: 100%; margin-top: 0 !important; font-size: 12.5px; } .vrow [data-scbad]:empty { display: none; }
 .vrow select.zipsel { width: auto; flex: none; font-size: 12.5px; padding: 2px 4px; color: var(--muted); }
 .vrow select.zipsel.on { color: var(--accent); border-color: var(--accent); font-weight: 600; }
@@ -5797,8 +5798,31 @@ function copyText(text) {
 }
 document.addEventListener('click', ev => { const b = ev.target.closest('[data-copy]'); if (b) { ev.preventDefault(); copyText(b.dataset.copy); } });
 const sselect = (key, value, opts) => `<select data-s="${key}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-const splitVals = t => (/[,\n]/.test(t || '') ? String(t).split(/[,\n]+/) : String(t || '').trim().split(/\s+/)).filter(x => x.trim());
+// values as typed (as the server's parse_list): separated by commas or new lines (else spaces); start:stop:step (or
+// start:stop) its whole numbers, stop included (4:16:4: 4, 8, 12, 16); one in quotes as it is
+const RANGE_RE = /^\s*(-?\d+)\s*:\s*(-?\d+)\s*(?::\s*(-?\d+)\s*)?$/;
+function rangeVals(x) {  // (null: not a range; {error}: one that gives no values)
+  const m = RANGE_RE.exec(x);
+  if (!m) return null;
+  const a = +m[1], b = +m[2], k = m[3] !== undefined ? +m[3] : 1;
+  if (!k) return {error: `${x.trim()}: a step of 0`};
+  if ((b - a) * k < 0) return {error: `${x.trim()}: no values: from ${a} the step ${k} goes away from ${b}${b < a ? ` (down: a step below 0, e.g. ${a}:${b}:-1)` : ''}`};
+  const n = Math.floor((b - a) / k) + 1;
+  if (n > 10000) return {error: `${x.trim()}: ${n} values (at most 10000)`};
+  return Array.from({length: n}, (_, i) => String(a + i * k));
+}
+const splitRaw = t => (/[,\n]/.test(t || '') ? String(t).split(/[,\n]+/) : String(t || '').trim().split(/\s+/)).filter(x => x.trim());
+const splitVals = t => splitRaw(t).flatMap(x => { const r = rangeVals(x); return r && !r.error ? r : [x]; });
 const axisValues = a => splitVals(a.values);
+// under a value's field: what its ranges give (4:16:4 = 4, 8, 12, 16), or what is wrong with one
+function rangeNoteHtml(t) {
+  const rs = splitRaw(t).map(rangeVals).filter(Boolean);
+  if (!rs.length) return '';
+  const bad = rs.find(r => r.error);
+  if (bad) return `<span class="bad">${esc(bad.error)}</span>`;
+  const v = splitVals(t);
+  return `<span class="meta">= ${esc(v.length > 12 ? [...v.slice(0, 10), '…', v[v.length - 1]].join(', ') : v.join(', '))} (${v.length} value${v.length > 1 ? 's' : ''})</span>`;
+}
 // the counts or sizes of the scaling that do not read (as the server checks them): x1x2x2x2 (an x too many), 2xx2, 1x0, 4a
 const NUM_RE = '\\d+(?:\\.\\d*)?(?:e[+-]?\\d+)?';
 const scalingBad = (text, k) => splitVals(text).map(x => x.trim()).filter(x =>
@@ -6008,7 +6032,7 @@ function studyEditorHtml(isNew) {
   const names = new Set([...(f.axes || []).map(a => a.name.trim()), ...(sc.kind ? [over, over + '_grid', 'size', 'local_size'] : [])].filter(Boolean));
   const axisRow = (a, i) => `<div class="vrow" data-srow="axes"><span class="vdesc"><input type="text" data-r="about" value="${esc(a.about || '')}" placeholder="what it is (optional)" spellcheck="false" title="what the value is: shown with it"></span>
     <span class="vname"><input type="text" data-r="name" value="${esc(a.name)}" placeholder="SOLVER" spellcheck="false" class="mono" title="a name: {NAME} is its value in the job script and the files"></span>
-    <span class="vfield"><input type="text" data-r="values" value="${esc(a.values)}" placeholder="cg, gmres, bicgstab" spellcheck="false" class="mono" title="its values, separated by commas"></span>
+    <span class="vfield"><input type="text" data-r="values" value="${esc(a.values)}" placeholder="cg, gmres, bicgstab  or  4:16:4" spellcheck="false" class="mono" title="its values, separated by commas; whole numbers also as a range, start:stop:step (stop included: 4:16:4 is 4, 8, 12, 16) or start:stop (step 1: 1:4 is 1, 2, 3, 4), alone or among others (1, 2, 8:32:8); &quot;4:16&quot; in quotes: a text"><div data-rng>${rangeNoteHtml(a.values)}</div></span>
     <span class="vextra"><select data-r="zip" class="zipsel${zipOf(a) ? ' on' : ''}" title="Paired: goes through its values together with the others of its group (1st with 1st, 2nd with 2nd …) instead of every combination; the groups (A, B …) are crossed with each other and with the values not paired. E.g. v1, v2 in A and v3, v4 in B: each pair of v1, v2 with each pair of v3, v4">${
       [...new Set(['', 'A', 'B', 'C', 'D', ...(f.axes || []).map(zipOf).filter(Boolean)])].map(g => `<option value="${esc(g)}" ${g === zipOf(a) ? 'selected' : ''}>${g ? 'paired ' + esc(g) : 'not paired'}</option>`).join('')}</select>
     <label class="onerun${a.one_run ? ' on' : ''}" title="${esc(ONE_TIP)}"><input type="checkbox" data-r="one_run" ${a.one_run ? 'checked' : ''}>in one run</label>
@@ -7178,6 +7202,12 @@ function computedValHtml(n) {
   if (errs.length) return `<span class="bad" title="${esc(errs.join('\n'))}">✗ ${esc(errs[0].replace(/^.*?computed value \S+ = .*?: /, ''))}</span>`;
   return x ? `<span class="meta mono" title="its value in the run of the preview${p.pick ? ` (${esc(p.pick.slug)} on ${esc(p.pick.target)})` : ''}">= ${esc(x.value)}</span>` : '';
 }
+document.addEventListener('input', ev => {  // (a value's ranges: what they give, as typed)
+  const t = ev.target;
+  if (!t.matches || !t.matches('[data-srow="axes"] [data-r="values"]')) return;
+  const n = t.parentElement.querySelector('[data-rng]'), h = rangeNoteHtml(t.value);
+  if (n && n.innerHTML !== h) n.innerHTML = h;
+});
 function updatePreviewParts() {
   document.querySelectorAll('[data-srow="computed"]').forEach(r => { const e = r.querySelector('[data-cval]'), n = r.querySelector('[data-r="name"]'); if (e && n) e.innerHTML = computedValHtml(n.value.trim()); });
   const cps = document.querySelectorAll('[data-callprev]');  // (the values the preview's runs have)

@@ -785,10 +785,10 @@ class Study:
       if not isinstance(d.get(k, {}), dict):
         raise ValueError(f"{self.name}: [{k}] must be a table")
     self.about = {str(k): str(v) for k, v in d.get("about", {}).items()}  # (what a value is: its description)
-    self.axes = d.get("axes", {})
+    self.axes = {k: axis_values(v, f"{self.name}: {k}") for k, v in d.get("axes", {}).items()}  # (a text: its ranges, 4:16:4)
     # paired values: [zip] one group (NAME = [...]), or several ([zip.A], [zip.B]: a table each); each group goes
     # through its values together, the groups are crossed with each other and with [axes]
-    self.zip_groups = zip_groups(d.get("zip", {}), self.name)
+    self.zip_groups = {g: {k: axis_values(v, f"{self.name}: {k}") for k, v in vs.items()} for g, vs in zip_groups(d.get("zip", {}), self.name).items()}
     self.zip = {k: v for g in self.zip_groups.values() for k, v in g.items()}
     for k, vals in {**self.axes, **self.zip}.items():
       if not re.fullmatch(r"[A-Za-z_]\w*", k):
@@ -3269,12 +3269,62 @@ def list_text(vals) -> str:
   return ", ".join(value_text(v) for v in vals)
 
 
+RANGE_RE = re.compile(r"\s*(-?\d+)\s*:\s*(-?\d+)\s*(?::\s*(-?\d+)\s*)?")
+RANGE_MAX = 10000
+
+
+def range_values(x: str) -> list[int] | None:
+  """start:stop:step (or start:stop, step 1) as its whole numbers, stop included (4:16:4: 4, 8, 12, 16; 16:4:-4: 16, 12,
+  8, 4); None: not one."""
+  m = RANGE_RE.fullmatch(x)
+  if not m:
+    return None
+  a, b, k = int(m[1]), int(m[2]), int(m[3]) if m[3] is not None else 1
+  if k == 0:
+    raise ValueError(f"{x.strip()}: a step of 0 (start:stop:step)")
+  if (b - a) * k < 0:
+    raise ValueError(f"{x.strip()}: no values: from {a} the step {k} goes away from {b}" + (" (down: a step below 0, e.g. "
+                     f"{a}:{b}:-1)" if b < a else ""))
+  n = (b - a) // k + 1
+  if n > RANGE_MAX:
+    raise ValueError(f"{x.strip()}: {n} values (at most {RANGE_MAX})")
+  return list(range(a, b + (1 if k > 0 else -1), k))
+
+
+def has_range(text) -> bool:
+  """Whether values as typed have a range (start:stop:step) in them."""
+  text = str(text or "").strip()
+  return any(RANGE_RE.fullmatch(i) for i in (re.split(r"[,\n]+", text) if re.search(r"[,\n]", text) else text.split()))
+
+
+def axis_values(v, where: str) -> list:
+  """A value's values in study.toml: a list, or a text as typed (L = "4:16:4", "1, 2, 8:32:8": its ranges as their values)."""
+  if isinstance(v, str):
+    try:
+      return parse_list(v)
+    except ValueError as e:
+      raise ValueError(f"{where}: {e}") from None
+  return v
+
+
+def values_text(v) -> str:
+  """A value's values as the form shows them: a text as written (4:16:4), a list joined (a text that would read as a
+  range in quotes: "4:16")."""
+  return v if isinstance(v, str) else ", ".join(f'"{x}"' if isinstance(x, str) and RANGE_RE.fullmatch(x) else value_text(x) for x in v)
+
+
 def parse_list(text: str) -> list:
-  """Values as typed: separated by commas or new lines (or else spaces); numbers stay numbers."""
+  """Values as typed: separated by commas or new lines (or else spaces); numbers stay numbers; start:stop:step (or
+  start:stop) its whole numbers, stop included (range_values); one in quotes as it is ("4:16")."""
   text = str(text or "").strip()
   items = re.split(r"[,\n]+", text) if re.search(r"[,\n]", text) else text.split()
   out = []
-  for x in (i.strip().strip("\"'") for i in items):
+  for i in items:
+    r = range_values(i)
+    if r is not None:
+      out.extend(r)
+      continue
+    x = i.strip().strip("\"'")
     if not x:
       continue
     if re.fullmatch(r"-?\d+", x):
@@ -3366,9 +3416,9 @@ def study_to_form(data: dict, d: Path) -> dict:
     "array_limit": str(data.get("array_limit", "") or ""),
     "scaling": {"kind": sc.get("kind", ""), "over": sc.get("over", "nodes"), "counts": list_text(sc.get("counts", [])),
                 "size": list_text(sc.get("size", []))},
-    "axes": [{"name": k, "values": list_text(v), "zip": "", "about": str(data.get("about", {}).get(k, "")),
+    "axes": [{"name": k, "values": values_text(v), "zip": "", "about": str(data.get("about", {}).get(k, "")),
               "one_run": k in (data.get("one_run") or [])} for k, v in data.get("axes", {}).items()]
-            + [{"name": k, "values": list_text(v), "zip": g or next(c for c in "ABCDEFGHIJ" if c not in zip_groups(data.get("zip", {}))),
+            + [{"name": k, "values": values_text(v), "zip": g or next(c for c in "ABCDEFGHIJ" if c not in zip_groups(data.get("zip", {}))),
                 "about": str(data.get("about", {}).get(k, "")), "one_run": bool(set(vs) & set(data.get("one_run") or []))}
                for g, vs in zip_groups(data.get("zip", {})).items() for k, v in vs.items()],
     "computed": [{"name": str(k), "expr": str(v), "about": str(data.get("about", {}).get(k, ""))} for k, v in (data.get("computed") or {}).items()],
@@ -3635,9 +3685,15 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
       raise ValueError(f"{n!r}: a name (letters, digits, _; not first a digit)")
     if n in axes or n in zipped:
       raise ValueError(f"{n} twice")
-    vals = parse_list(a.get("values"))
+    try:
+      vals = parse_list(a.get("values"))
+    except ValueError as e:
+      raise ValueError(f"{n}: {e}") from None
     if not vals:
       raise ValueError(f"{n}: its values")
+    if has_range(a.get("values")):  # (in study.toml as typed, 4:16:4; its values each time it is read)
+      v = str(a["values"]).strip()
+      vals = re.sub(r"\s*[,\n]+\s*", ", ", v).strip(", ") if re.search(r"[,\n]", v) else " ".join(v.split())
     g = a.get("zip")
     g = "A" if g is True else str(g or "").strip()  # (paired: the name of its group; true: the one group of old)
     if g and not re.fullmatch(r"[\w-]+", g):
@@ -3647,9 +3703,9 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     else:
       axes[n] = vals
   for g, vs in zipped.items():
-    if len({len(v) for v in vs.values()}) > 1:
+    if len({len(axis_values(v, k)) for k, v in vs.items()}) > 1:
       raise ValueError(f"the paired values{f' {g}' if len(zipped) > 1 else ''} go together: they need as many values each "
-                       f"({', '.join(f'{k}: {len(v)}' for k, v in vs.items())})")
+                       f"({', '.join(f'{k}: {len(axis_values(v, k))}' for k, v in vs.items())})")
   computed = {}
   for c in f.get("computed") or []:  # (computed values: NAME = expression, in the form's order)
     n, e = t("name", c), t("expr", c)

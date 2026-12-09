@@ -546,7 +546,11 @@ examples:
      with `--rx {ranks_grid[0]}` … in the job script. One computed from `{ntasks}` (which the
      `#SBATCH` lines give) cannot be used in those lines.
    - Other values: a description (optional: what it is, shown with it), a name and its values
-     (`SOLVER`: `cg, gmres`); every combination is a point. Values *paired* in a group (*paired A*,
+     (`SOLVER`: `cg, gmres`); every combination is a point. Whole numbers also as a range,
+     `start:stop:step` or `start:stop` (step 1), the stop included: `L`: `4:16:4` is 4, 8, 12, 16,
+     `16:4:-4` the same downwards, `1, 2, 8:32:8` is 1, 2, 8, 16, 24, 32 (the form shows what a range
+     gives under it; `"4:16"` in quotes is a text). study.toml keeps it as written, `L = "4:16:4"`
+     (in `[axes]` or `[zip]`; a list, `L = [4, 8]`, as before). Values *paired* in a group (*paired A*,
      *paired B* …) go through their values together (1st with 1st …), and the groups are crossed
      with each other and with the rest: `v1, v2` in A and `v3, v4` in B run each pair of v1, v2 with
      each pair of v3, v4. In `study.toml`: `[zip]` (one group) or `[zip.A]`, `[zip.B]`. The scaling's fields are rows of the same table: description, placeholder, values.
