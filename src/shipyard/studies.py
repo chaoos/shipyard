@@ -877,7 +877,7 @@ class Study:
       raise ValueError(f"{self.name}: {', '.join(twice)}: a column twice (values taken, derived columns, files kept)")
     for o in self.outputs:
       try:
-        self.fill(o["path"], {n: "x" for n in self.value_names()}, f"output file {o['name']}: {o['path']!r}")
+        self.check_ph(o["path"], f"output file {o['name']}: {o['path']!r}")
       except ValueError as x:
         raise ValueError(f"{self.name}: {x}") from None
       glob_pat = re.sub(r"\{[^{}]*\}", "*", o["path"])
@@ -886,7 +886,7 @@ class Study:
     for e in self.extract:  # (the files values are taken from: copied back, a placeholder as any name)
       pat = self.output_paths.get(e.get("file") or "stdout", e.get("file") or "stdout")
       try:
-        self.fill(pat, {n: "x" for n in self.value_names()}, f"{e['name']}: the file {pat!r}")
+        self.check_ph(pat, f"{e['name']}: the file {pat!r}")
       except ValueError as x:
         raise ValueError(f"{self.name}: {x}") from None
       glob_pat = re.sub(r"\{[^{}]*\}", "*", pat)
@@ -996,6 +996,14 @@ class Study:
         raise ValueError(f"{e}".replace(f"{base.name}: ", f"{base.name}: {base.group_name(k)}: ", 1)) from None
       v.script_problem = codes_env_problem(v.script_text, gc, v.several, v.unit) or v.one_run_problem()
     return base.views[key]
+
+  def check_ph(self, text: str, where: str):
+    """A text's placeholders checked: each a value of the study ({N}, {N[0]}), or arithmetic of them ({prod(N)})."""
+    try:
+      self.fill(text, {n: "1x1x1x1x1x1x1x1" for n in self.value_names()}, where)
+    except ValueError as e:
+      if not re.search(r"divi|grids of|part\(s\)", str(e)):
+        raise
 
   def same_file_values(self, extract=None) -> list[dict]:
     """The values taken (extract: these, default the study's) that each point of a run (values in one run) reads from
@@ -1946,9 +1954,10 @@ def calc_names(expr: str) -> list[str]:
                             and not any(isinstance(c, ast.Call) and c.func is n for c in ast.walk(tree))))
 
 
-def calc(expr: str, env: dict):
+def calc(expr: str, env: dict, exact=True):
   """The value of an expression of values (a number, or a grid: a list): + - * / // % **, ( ), x[0], prod, sum, len,
-  mean (a grid: one number), min, max (of a grid, or part by part), abs, round, sqrt … (part by part)."""
+  mean (a grid: one number), min, max (of a grid, or part by part), abs, round, sqrt … (part by part). exact (a
+  placeholder: sizes, counts): / of whole numbers must divide; else (a derived column) / is as usual (5 / 2: 2.5)."""
   lits = {}
 
   def lit(m):
@@ -1973,7 +1982,7 @@ def calc(expr: str, env: dict):
     if b == 0:
       raise ValueError("division by zero")
     if how == "/":
-      if isinstance(a, int) and isinstance(b, int):
+      if exact and isinstance(a, int) and isinstance(b, int):
         if a % b:
           raise ValueError(f"{a} / {b} does not divide (// rounds down)")
         return a // b
@@ -2031,6 +2040,18 @@ def calc(expr: str, env: dict):
     raise ValueError(str(e)) from None
 
 
+def check_calc(expr: str, where: str):
+  """An expression of values (calc) checked for what it is made of (its names: 1s; dividing, grids of other sizes: not
+  known yet)."""
+  try:
+    calc(expr, {n: 1 for n in calc_names(expr)})
+  except UnknownName:
+    pass
+  except ValueError as e:
+    if not re.search(r"divi|grids of|part\(s\)", str(e)):
+      raise ValueError(f"{where} = {expr}: {e}") from None
+
+
 def computed_order(d: dict, taken: set, where: str) -> dict:
   """[computed] of a study (NAME = "expression"), checked, in the order they are worked out (one may use another)."""
   if not isinstance(d, dict):
@@ -2044,13 +2065,7 @@ def computed_order(d: dict, taken: set, where: str) -> dict:
       raise ValueError(f"{w}: the name of a value of What varies: rename one")
     if not isinstance(expr, (str, int, float)) or isinstance(expr, bool) or not str(expr).strip():
       raise ValueError(f"{w}: an expression (e.g. \"nodes_grid * node_ranks\")")
-    try:
-      calc(str(expr), {n: 1 for n in calc_names(str(expr))})  # (checked: what it may hold)
-    except UnknownName:
-      pass
-    except ValueError as e:
-      if not re.search(r"divi|grids of|part\(s\)", str(e)):  # (a check with 1s: only what it is made of)
-        raise ValueError(f"{w} = {expr}: {e}") from None
+    check_calc(str(expr), w)  # (checked: what it may hold)
     deps[k] = [n for n in calc_names(str(expr)) if n in d]
     if k in deps[k]:
       raise ValueError(f"{w} = {expr}: uses itself")
@@ -2259,13 +2274,27 @@ def check_outputs(rows, where: str) -> list[dict]:
 
 
 def file_pattern(pat: str, values: dict) -> str:
-  """The file a value is taken from, for a run: its placeholders ({N}: the run's values) filled in, as a pattern
-  (one the run has not: any name, *)."""
+  """The file a value is taken from, for a run: its placeholders ({N}, {N[0]}, {prod(N)}: the run's values) filled in,
+  as a pattern (one the run has not: any name, *)."""
+  esc = lambda t: re.sub(r"([*?\[])", r"[\1]", t)  # noqa: E731
+
   def one(m):
-    if m[1] not in values:
+    if m[1] is not None or m[3] is not None:  # ({{name}}: as it is)
+      return "{" + (m[1] if m[1] is not None else m[3]) + "}"
+    if m[2] is not None:
+      try:
+        v = expr_value(m[2], values, "", True)
+      except ValueError:
+        v = None
+      return "*" if v is None else esc(v)
+    name, idx = m[4], m[5]
+    if name not in values:
       return "*"
-    return re.sub(r"([*?\[])", r"[\1]", value_text(values[m[1]]))
-  return re.sub(r"\{(\w+)\}", one, re.sub(r"\{\w+\[\d+\]\}", "*", pat))
+    if idx is None:
+      return esc(value_text(values[name]))
+    ps, i = parts_of(values[name]), int(idx)
+    return esc(ps[i]) if i < len(ps) else "*"
+  return ANY_PH.sub(one, pat)
 
 
 def parse_expr(expr, where: str) -> ast.Expression:
@@ -2356,7 +2385,7 @@ def check_derive(rows, where: str) -> list[dict]:
     if n in names:
       raise ValueError(f"{where}: derived column {n} twice")
     names.add(n)
-    parse_expr(x["expr"], f"{where}: {n}")
+    check_calc(str(x["expr"]), f"{where}: derived column {n}")
     if "unit" in x and (not isinstance(x["unit"], str) or "\n" in x["unit"]):
       raise ValueError(f"{where}: derived column {n}: unit = a text (e.g. \"GFlop/s\")")
     out.append({"name": n, "expr": str(x["expr"]).strip(), **({"unit": x["unit"].strip()} if str(x.get("unit") or "").strip() else {})})
@@ -2438,16 +2467,23 @@ def plots_from_form(rows) -> list[dict]:
 
 
 def derive_values(derive: list, env: dict) -> tuple[dict, list[str]]:
-  """({column: value}, problems): the derived columns of a run, one after another (a later one can use an earlier)."""
+  """({column: value}, problems): the derived columns of a run, one after another (a later one can use an earlier):
+  the arithmetic of placeholders (calc: a grid, 16x16x8, part by part; prod, sum, min, max …; a value taken with
+  "all" is a list, as a grid), / as usual."""
   env, out, problems = dict(env), {}, []
   for x in derive:
     try:
-      v = eval_expr(parse_expr(x["expr"], x["name"]), env)
+      v = calc(x["expr"], env, exact=False)
+    except UnknownName as e:
+      problems.append(f"{x['name']}: no {e.name} (in this run)")
+      continue
     except (ValueError, OverflowError) as e:
       problems.append(f"{x['name']}: {e}")
       continue
     if isinstance(v, float):
       v = float(f"{v:.12g}")
+    if isinstance(v, list) and not any(isinstance(env.get(n), list) for n in calc_names(x["expr"])):
+      v = grid_text(v)  # (of grids, 16x16 * 2: a grid, 32x32, as a placeholder gives; of a list taken with "all": a list)
     env[x["name"]] = out[x["name"]] = v
   return out, problems
 

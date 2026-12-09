@@ -477,6 +477,9 @@ examples:
      Grids go part by part: `2x3x4 * 3` = `6x9x12`, `2x3x4 * 5x6x7` = `10x18x28` (grids of
      different lengths: an error); `/` must divide (`//` rounds down); `prod(g)`, `sum(g)`,
      `len(g)`, `mean(g)` give one number, `min`, `max` of a grid or part by part, `g[0]` a part.
+     The same arithmetic works in output file paths and the files values are taken from
+     (`out_{prod(lattice)}.txt`), plot titles and labels (`V = {prod(lattice)}`) and derived
+     columns (Post-process: `volume = prod(lattice)`, there `/` as usual).
    - *Computed values* (`[computed]` in study.toml): named arithmetic, worked out for each run
      from the others (one may use another), a placeholder `{NAME}` wherever placeholders are
      filled in and a column of the results. E.g. the grid of the MPI ranks when each machine puts
@@ -749,8 +752,9 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   its first value), JSON keys (in stdout, stderr or an output
   file; the last, first, the n-th (from 0: `match = 2`) or all if found several times), derived columns (`gflops = flops / elapsed
   / 1e9`: numbers, the values, `elapsed_s`, `node_hours`, `repeat`, + - * / // % **, `x[0]`, `abs`,
-  `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`, `prod`; a grid value,
-  `16x16x8`, is its parts: `volume = prod(lattice)`, `lattice[0]`), each with an
+  `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`, `prod`: the arithmetic of
+  placeholders, `{…}`, with `/` as usual; a grid value, `16x16x8`, is its parts, part by part: `volume = prod(lattice)`,
+  `lattice[0]`), each with an
   optional unit (`unit = "GB/s"`: in the tables, and in the plots' axis labels, `bw [GB/s]`), and the
   repeats of each point combined (mean with its standard deviation, median, min or max:
   `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs (or pasted output): a run's file

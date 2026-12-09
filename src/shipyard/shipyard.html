@@ -4365,7 +4365,7 @@ function postHtml() {
 
   };
   const dvRow = (x, i) => `<div class="srow derive" data-pprow="derive"><input type="text" data-r="name" value="${esc(x.name)}" placeholder="gflops" spellcheck="false" class="mono" title="its name: a column of results.csv">
-    <span class="meta">=</span><input type="text" data-r="expr" value="${esc(x.expr)}" placeholder="flops / elapsed / 1e9" spellcheck="false" class="mono" title="numbers, names, + - * / // % **, ( ), x[0] (a grid, 16x16x8: its parts) and abs, min, max, round, sqrt, log, log2, log10, exp, int, float, len, sum, mean, prod (prod(lattice): 16x16x8 → 2048)">
+    <span class="meta">=</span><input type="text" data-r="expr" value="${esc(x.expr)}" placeholder="flops / elapsed / 1e9" spellcheck="false" class="mono" title="as in a placeholder {…}: numbers, names, grids (16x16x8: part by part), + - * / // % **, ( ), x[0], prod, sum, len, mean, min, max (of a grid, or part by part), abs, round, int, float, sqrt, log, log2, log10, exp (prod(lattice): 16x16x8 → 2048)">
     ${comboHtml('pp-dunit-' + i, x.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "its unit (e.g. GFlop/s): shown in the tables and the plots' axis labels; pick one or type any"})}
     <button class="small" data-pprm="derive" data-i="${i}">Remove</button></div>`;
   return `<div id="pp-editor">
@@ -4376,7 +4376,7 @@ function postHtml() {
     <div class="row"><input type="text" data-ppsel value="${esc(f.only || '')}" placeholder="all finished runs (e.g. SOLVER=cg  N=32_)" spellcheck="false" class="mono" style="flex:1"></div>
     <div class="subhead">Values from each run's files <span class="help">each a column of results.csv: a text pattern, a CSV column or a JSON key, in stdout, stderr or an output file (Settings → Output)</span><button class="small" data-ppadd="extract">+ Value</button></div>
     ${(f.extract || []).map(exRow).join('') || '<p class="meta">None yet: <b>+ Value</b>.</p>'}
-    <div class="subhead">Derived columns <span class="help">worked out of a run's values, one after another: the values taken, the run's values (<code>N</code>, <code>nodes</code> …), <code>elapsed_s</code>, <code>node_hours</code>, <code>repeat</code>; e.g. <code>elapsed / N</code>, <code>mean(times)</code> of a value taken with “all”, <code>prod(lattice)</code> of a grid (<code>16x16x8</code>: 2048; its parts <code>lattice[0]</code> …)</span><button class="small" data-ppadd="derive">+ Column</button></div>
+    <div class="subhead">Derived columns <span class="help">worked out of a run's values, one after another: the values taken, the run's values (<code>N</code>, <code>nodes</code> …), <code>elapsed_s</code>, <code>node_hours</code>, <code>repeat</code>; e.g. <code>elapsed / N</code>, <code>mean(times)</code> of a value taken with “all”, <code>prod(lattice)</code> of a grid (<code>16x16x8</code>: 2048; its parts <code>lattice[0]</code> …); the arithmetic of placeholders <code>{…}</code></span><button class="small" data-ppadd="derive">+ Column</button></div>
     ${(f.derive || []).map(dvRow).join('') || '<p class="meta">None.</p>'}
     <div class="subhead">Repeats <span class="help">the repeats of each point combined into <code>results/summary.csv</code>: a row per machine and point, each number combined (mean: with its standard deviation, <code>NAME_std</code>), and how many repeats there were${+f.warmup > 0 ? `; the warm-up repeat${+f.warmup > 1 ? 's' : ''} (${+f.warmup > 1 ? '1–' + f.warmup : '1'}) left out (set in the form, <i>What varies</i>)` : ''}</span></div>
     <div class="row"><select data-ppcombine style="width:auto">${[['', 'not combined'], ['mean', 'mean'], ['median', 'median'], ['min', 'minimum'], ['max', 'maximum']].map(([k, l]) => opt(k, f.combine || '', l)).join('')}</select></div>
@@ -4738,12 +4738,54 @@ function plotVars(runs, all) {
   return out;
 }
 const plotNruns = pts => new Set(pts.flatMap(q => q.runs.map(r => r.id ?? r.name))).size;  // (how many runs these points are of)
-function plotFill(text, vars) {
-  return String(text ?? '').replace(/\{([A-Za-z_]\w*)(?:\[(\d+)\])?\}/g, (m, n, i) => {
-    if (!vars || !Object.prototype.hasOwnProperty.call(vars, n)) return m;
-    if (i === undefined) return String(vars[n]);
-    const ps = String(vars[n]).trim().split(/[x\s,]+/).filter(Boolean);
-    return +i < ps.length ? ps[+i] : m;
+// The arithmetic of placeholders (as the server's, calc): numbers, values (a grid, 16x16x8: its parts, part by part),
+// grids written in, + - * / // % **, ( ), x[0], prod, sum, len, mean, min, max (of a grid or part by part), abs,
+// round, int, float, sqrt, log, log2, log10, exp (part by part). Unknown names, anything else: throws
+function calcJs(expr, vars) {
+  const toks = String(expr).match(/\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)+(?![\w.])|\d+(?:\.\d*)?(?:e[+-]?\d+)?|[A-Za-z_]\w*|\*\*|\/\/|[-+*/%()[\],]|\S/g) || [];
+  let at = 0;
+  const peek = () => toks[at], take = t => { if (t !== undefined && toks[at] !== t) throw new Error(`${t} expected`); return toks[at++]; };
+  const grid = v => { const ps = (Array.isArray(v) ? v : String(v).trim().split(/[x\s,]+/).filter(Boolean)).map(x => { const n = Number(x); if (x === '' || Number.isNaN(n)) throw new Error(`${v}: not a number`); return n; }); if (!ps.length) throw new Error('empty'); return ps.length === 1 ? ps[0] : ps; };
+  const each = (f, ...a) => { const gs = a.filter(Array.isArray); if (!gs.length) return f(...a); if (gs.some(g => g.length !== gs[0].length)) throw new Error('grids of other sizes'); return gs[0].map((_, i) => f(...a.map(x => Array.isArray(x) ? x[i] : x))); };
+  const RED = {prod: xs => xs.reduce((a, b) => a * b, 1), sum: xs => xs.reduce((a, b) => a + b, 0), len: xs => xs.length, mean: xs => xs.reduce((a, b) => a + b, 0) / xs.length};
+  const PART = {abs: Math.abs, round: (x, d = 0) => Math.round(x * 10 ** d) / 10 ** d, int: Math.trunc, float: x => x, sqrt: Math.sqrt, log: Math.log, log2: Math.log2, log10: Math.log10, exp: Math.exp};
+  const OPS = {'+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b, '/': (a, b) => a / b, '//': (a, b) => Math.floor(a / b), '%': (a, b) => a % b, '**': (a, b) => a ** b};
+  const atom = () => {
+    const t = take();
+    if (t === undefined) throw new Error('incomplete');
+    if (t === '(') { const v = sum(); take(')'); return v; }
+    if (/^\d+(\.\d+)?(x\d+(\.\d+)?)+$/.test(t)) return t.split('x').map(Number);
+    if (/^\d/.test(t)) return Number(t);
+    if (!/^[A-Za-z_]/.test(t)) throw new Error(`${t}?`);
+    if (peek() === '(') {
+      take('('); const args = [];
+      if (peek() !== ')') { args.push(sum()); while (peek() === ',') { take(','); args.push(sum()); } }
+      take(')');
+      if (RED[t]) return RED[t](Array.isArray(args[0]) ? args[0] : [args[0]]);
+      if (t === 'min' || t === 'max') return args.length === 1 ? (Array.isArray(args[0]) ? Math[t](...args[0]) : args[0]) : each((...xs) => Math[t](...xs), ...args);
+      if (PART[t]) return each(PART[t], ...args);
+      throw new Error(`${t}()?`);
+    }
+    if (!vars || !Object.prototype.hasOwnProperty.call(vars, t)) throw new Error(`unknown ${t}`);
+    return grid(vars[t]);
+  };
+  const post = () => { let v = atom(); while (peek() === '[') { take('['); const i = sum(); take(']'); const ps = Array.isArray(v) ? v : [v]; if (!Number.isInteger(i) || i >= ps.length || i < -ps.length) throw new Error('[i]?'); v = ps.at(i); } return v; };
+  const unary = () => { if (peek() === '-' || peek() === '+') { const o = take(), v = unary(); return o === '-' ? each(x => -x, v) : v; } return power(); };
+  const power = () => { const v = post(); if (peek() === '**') { take(); return each(OPS['**'], v, unary()); } return v; };
+  const prod = () => { let v = unary(); while (['*', '/', '//', '%'].includes(peek())) { const o = take(); v = each(OPS[o], v, unary()); } return v; };
+  const sum = () => { let v = prod(); while (['+', '-'].includes(peek())) { const o = take(); v = each(OPS[o], v, prod()); } return v; };
+  const v = sum();
+  if (at < toks.length) throw new Error(`${toks[at]}?`);
+  const one = x => Number.isInteger(x) ? String(x) : String(+x.toPrecision(12));
+  return Array.isArray(v) ? v.map(one).join('x') : one(v);
+}
+function plotFill(text, vars) {  // ({name}, {name[0]}, {prod(lattice)}: the plot's values; one it cannot: as it is)
+  return String(text ?? '').replace(/\{([^{}]+)\}/g, (m, e) => {
+    const s = /^\s*([A-Za-z_]\w*)\s*$/.exec(e);
+    if (s) return vars && Object.prototype.hasOwnProperty.call(vars, s[1]) ? String(vars[s[1]]) : m;  // (a text value: as it is)
+    const pi = /^\s*([A-Za-z_]\w*)\[(\d+)\]\s*$/.exec(e);  // (a part of any value: of a text too, a,b)
+    if (pi) { if (!vars || !Object.prototype.hasOwnProperty.call(vars, pi[1])) return m; const ps = String(vars[pi[1]]).trim().split(/[x\s,]+/).filter(Boolean); return +pi[2] < ps.length ? ps[+pi[2]] : m; }
+    try { return calcJs(e, vars); } catch { return m; }
   });
 }
 const plotTitle = (p, d) => plotFill(p.title !== undefined && p.title !== '' ? p.title : p.name, d.vars);
@@ -4961,7 +5003,7 @@ function plotCardHtml(p, i) {
       <label>error bars ${sel('error', p.error || 'std', PLOT_ERR, 'the spread of the repeats: standard deviation; standard error of the mean (σ/√n); 95% confidence interval of the mean (t-distribution); their minimum and maximum; derived (speedup, efficiency): the relative errors of t₀ and t combined')}</label>
       ${chk('lines', 'lines', 'lines between the points', true)}${chk('markers', 'markers', 'a marker on each point (a shape per line)', true)}
       <label>legend ${sel('legend', p.legend || 'top right', ['top right', 'top left', 'bottom right', 'bottom left', 'none'])}</label></div>
-    <div class="plotctl"><label>title ${txt('title', p.name, '200px', 'empty: its name; {NAME} of a value with one value in the plot is filled in (e.g. N = {N})')}</label><label>x label ${txt('xlabel', p.x, '150px', 'e.g. nodes; {NAME} of a value is filled in')}</label><label>y label ${txt('ylabel', plotLabelY({...p, ylabel: ''}), '180px', 'e.g. time per step [s]; {NAME} of a value is filled in')}</label>
+    <div class="plotctl"><label>title ${txt('title', p.name, '200px', 'empty: its name; {NAME} of a value with one value in the plot is filled in (e.g. N = {N}), and arithmetic of it as in a placeholder (V = {prod(lattice)})')}</label><label>x label ${txt('xlabel', p.x, '150px', 'e.g. nodes; {NAME} of a value is filled in')}</label><label>y label ${txt('ylabel', plotLabelY({...p, ylabel: ''}), '180px', 'e.g. time per step [s]; {NAME} of a value is filled in')}</label>
       ${d.lines.length > 1 || p.label ? `<label>line label ${txt('label', plotLineLabel(p), '170px', 'the label of each line in the legend: {NAME} of its series value, {y} its number, {nruns} its runs, or a value with one value in the plot (a line\'s own label: beside its colour)')}</label>` : ''}</div>
     ${chipsHtml}${colors ? `<div class="plotctl">${colors}</div>` : ''}
     <div class="plotfig" data-fig="${i}">${plotFigHtml(p, i, d)}</div>${pickHtml}<div class="plottip"></div></div>`;
