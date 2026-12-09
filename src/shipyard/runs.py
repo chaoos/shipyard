@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (TRIAL, column_units, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (TRIAL, column_units, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped, point_dir_of)
@@ -2327,7 +2327,8 @@ fi
           if rels:
             metrics[name] = self.keep_files(s, local, under(name), rels[0] if len(rels) == 1 else rels, keep, r.get("point_slug") if under(name) == under_point else None)
       if s.derive_cols:  # (the derived columns: of the values taken and the run's)
-        metrics.update(derive_values(s.derive_cols, row_env({**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, metrics, dict(r)))[0])
+        metrics.update(derive_values(s.derive_cols, row_env({**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, metrics, dict(r)),
+                                     column_units([*s.extract, *s.derive_cols]))[0])
       b = builds.get(r["build"])
       if r["build"] and b is None:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
@@ -2365,6 +2366,7 @@ fi
     targets = {}
     extract = check_extract(extract_from_form(post.get("extract") or []), "values taken")
     derive = check_derive(derive_from_form(post.get("derive") or []), "derived columns")
+    check_columns(extract, derive, s.codes, "Post-process")
     combine = str(post.get("combine") or "")
     only, leave_out = str(post.get("only") or "").split(), [str(x) for x in post.get("leave_out") or []]
     stub = type("Post", (), {"extract": extract, "derive_cols": derive, "warmup": s.warmup, "output_paths": s.output_paths, "hook": s.hook,
@@ -2402,7 +2404,7 @@ fi
       for r in rows:
         values, local = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, Path(r["local"])  # (and the computed values)
         metrics, problems = extract_metrics(stub, local, values, point_dir_of(r)) if local.is_dir() else ({}, ["its files are not copied back"])
-        derived, more = derive_values(derive, row_env(values, metrics, r))
+        derived, more = derive_values(derive, row_env(values, metrics, r), column_units([*extract, *derive]))
         ps = r.get("point_slug") or r["slug"]  # (a point of a run of several: its own; the run's in run_slug)
         out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["rep"], "state": r["state"],
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,

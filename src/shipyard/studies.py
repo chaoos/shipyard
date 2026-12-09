@@ -914,15 +914,14 @@ class Study:
     self.output_paths = {o["name"]: o["path"] for o in self.outputs}
     self.extract = check_extract(d.get("extract", []), self.name)
     for e in self.extract:  # (code: taken from that code's runs only; a name taken of each code is one column)
-      e_code = self.code_key(e, e["name"])
-      if any(x is not e and x["name"] == e["name"] and (e_code is None or x.get("code") in (None, e_code)) for x in self.extract[:self.extract.index(e)]):
-        raise ValueError(f"{self.name}: {e['name']}: a column twice (values taken{' of ' + e_code if e_code else ''})")
+      self.code_key(e, e["name"])
     files = list(STD_FILES) + [o["name"] for o in self.outputs]
     keep = d.get("keep", files)  # (the files also in the results folder; default: all)
     if not isinstance(keep, list) or any(not isinstance(k, str) or k not in files for k in keep):
       raise ValueError(f"{self.name}: keep = [the files also kept in the results folder: {', '.join(files)}]")
     self.keep = list(dict.fromkeys(keep))
     self.derive_cols = check_derive(d.get("derive", []), self.name)
+    check_columns(self.extract, self.derive_cols, self.codes, self.name)  # (a name of values taken and derived columns: once, or of each code)
     self.plots = check_plots(d.get("plot", []), self.name)
     self.show_repeats = d.get("show_repeats", "repeats")  # (the runs Plot, Results and Post-process use: SHOW_REPEATS)
     if self.show_repeats not in SHOW_REPEATS:
@@ -935,8 +934,8 @@ class Study:
         raise ValueError(f"{self.name}: {k} = [the runs, as MACHINE/POINT/rN; only: patterns too]")
     if self.combine and self.combine not in COMBINE:
       raise ValueError(f"{self.name}: combine = {', '.join(COMBINE)} (the repeats of a point: results/summary.csv)")
-    taken = list(dict.fromkeys(e["name"] for e in self.extract)) + [x["name"] for x in self.derive_cols]
-    twice = sorted({n for n in taken if taken.count(n) > 1} | (set(taken) & set(self.keep)))
+    taken = list(dict.fromkeys([e["name"] for e in self.extract] + [x["name"] for x in self.derive_cols]))
+    twice = sorted(set(taken) & set(self.keep))
     if twice:
       raise ValueError(f"{self.name}: {', '.join(twice)}: a column twice (values taken, derived columns, files kept)")
     for o in self.outputs:
@@ -2536,24 +2535,50 @@ def eval_expr(tree: ast.Expression, env: dict):
 
 
 def check_derive(rows, where: str) -> list[dict]:
-  """[[derive]]: columns worked out of a run's values: name, expr (parse_expr)."""
+  """[[derive]]: columns worked out of a run's values: name, expr (parse_expr), unit, code (of that code's runs only;
+  a name of each code, or of a value taken of another code: one column, check_columns)."""
   if not isinstance(rows, list):
     raise ValueError(f"{where}: [[derive]] tables (name, expr)")
-  out, names = [], set()
+  out = []
   for x in rows:
-    if not isinstance(x, dict) or set(x) - {"name", "expr", "unit"} or not str(x.get("name") or "").strip() or not str(x.get("expr") or "").strip():
+    if not isinstance(x, dict) or set(x) - {"name", "expr", "unit", "code"} or not str(x.get("name") or "").strip() or not str(x.get("expr") or "").strip():
       raise ValueError(f"{where}: each derived column needs a name and an expression: {x}")
     n = str(x["name"]).strip()
     if not re.fullmatch(r"[A-Za-z_]\w*", n):
       raise ValueError(f"{where}: derived column {n!r}: a name (letters, digits, _)")
-    if n in names:
-      raise ValueError(f"{where}: derived column {n} twice")
-    names.add(n)
     check_calc(str(x["expr"]), f"{where}: derived column {n}")
     if "unit" in x and (not isinstance(x["unit"], str) or "\n" in x["unit"]):
       raise ValueError(f"{where}: derived column {n}: unit = a text (e.g. \"GFlop/s\")")
-    out.append({"name": n, "expr": str(x["expr"]).strip(), **({"unit": x["unit"].strip()} if str(x.get("unit") or "").strip() else {})})
+    if "code" in x and not isinstance(x["code"], str):
+      raise ValueError(f"{where}: derived column {n}: code = the code whose runs it is of (a text)")
+    out.append({"name": n, "expr": str(x["expr"]).strip(), **({"unit": x["unit"].strip()} if str(x.get("unit") or "").strip() else {}),
+                **({"code": x["code"].strip()} if str(x.get("code") or "").strip() else {})})
   return out
+
+
+def check_columns(extract: list, derive: list, codes: list, where: str):
+  """The columns of the values taken and the derived columns: a name once, or once of each code (code = …; one
+  without a code is of every code: then it is the only one of its name), its units convertible into the column's (the
+  first's with a unit): one column, each code's rows by its own definition."""
+  seen = []
+  for kind, x in [("value taken", e) for e in extract] + [("derived column", d) for d in derive]:
+    c = x.get("code") or None
+    if c is not None and codes and c not in codes:
+      raise ValueError(f"{where}: {kind} {x['name']}: code = {c!r} is not a code of the study ({', '.join(codes)})")
+    clash = next(((k, y) for k, y in seen if y["name"] == x["name"] and (c is None or (y.get("code") or None) in (None, c))), None)
+    if clash:
+      k, y = clash
+      of = lambda z: f" of {z['code']}" if z.get("code") else " of every code"  # noqa: E731
+      raise ValueError(f"{where}: {x['name']}: a column twice ({k}{of(y)}, {kind}{of(x)}): a name is one column of values taken and "
+                       f"derived columns each of another code (code = …), or one of every code alone")
+    seen.append((kind, x))
+  units = column_units([*extract, *derive])
+  for d in derive:
+    u = str(d.get("unit") or "").strip()
+    if u and unit_factor(u, units.get(d["name"])) is None:
+      raise ValueError(f"{where}: derived column {d['name']}: its unit {u} cannot be converted into {units[d['name']]}, the unit of its "
+                       f"column (the first {d['name']}'s): not the same kind (s, ms, µs, min, h; GB/s, MiB/s; GFlop/s …), or one not known. "
+                       "Give it another name, or the same unit")
 
 
 SHOW_REPEATS = ("repeats", "warmup", "both")  # (show_repeats: the default first)
@@ -2673,12 +2698,15 @@ def plots_from_form(rows) -> list[dict]:
   return check_plots(out, "plots")
 
 
-def derive_values(derive: list, env: dict) -> tuple[dict, list[str]]:
+def derive_values(derive: list, env: dict, units: dict | None = None) -> tuple[dict, list[str]]:
   """({column: value}, problems): the derived columns of a run, one after another (a later one can use an earlier):
   the arithmetic of placeholders (calc: a grid, 16x16x8, part by part; prod, sum, min, max …; a value taken with
-  "all" is a list, as a grid), / as usual."""
+  "all" is a list, as a grid), / as usual. One of a code (code = …): of that code's runs only. units: {column: its
+  unit} (column_units): a value in a unit of its own converted into its column's."""
   env, out, problems = dict(env), {}, []
   for x in derive:
+    if x.get("code") and env.get("code", x["code"]) != x["code"]:  # (of another code's runs)
+      continue
     try:
       v = calc(x["expr"], env, exact=False)
     except UnknownName as e:
@@ -2691,6 +2719,9 @@ def derive_values(derive: list, env: dict) -> tuple[dict, list[str]]:
       v = float(f"{v:.12g}")
     if isinstance(v, list) and not any(isinstance(env.get(n), list) for n in calc_names(x["expr"])):
       v = grid_text(v)  # (of grids, 16x16 * 2: a grid, 32x32, as a placeholder gives; of a list taken with "all": a list)
+    k = unit_factor(x.get("unit"), (units or {}).get(x["name"]))
+    if k not in (1.0, None) and isinstance(v, (int, float)) and not isinstance(v, bool):  # (e.g. µs, its column in s: × 1e-06)
+      v = float(f"{v * k:.12g}")
     env[x["name"]] = out[x["name"]] = v
   return out, problems
 
@@ -2759,8 +2790,8 @@ def derive_from_form(rows: list) -> list[dict]:
       continue
     if not n or not e:
       raise ValueError(f"derived column {n or e!r}: " + ("an expression (e.g. flops / elapsed / 1e9)" if n else "a name"))
-    unit = str(x.get("unit") or "").strip()
-    out.append({"name": n, "expr": e, **({"unit": unit} if unit else {})})
+    unit, code = str(x.get("unit") or "").strip(), str(x.get("code") or "").strip()
+    out.append({"name": n, "expr": e, **({"unit": unit} if unit else {}), **({"code": code} if code else {})})
   return out
 
 
@@ -3357,7 +3388,7 @@ def study_to_form(data: dict, d: Path) -> dict:
                  "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
                  "unit": str(e.get("unit", "")), "where": where_text(e.get("where")), **of(e)}
                 for e in data.get("extract", []) if e.get("how") != "file"],
-    "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", ""))} for x in data.get("derive", [])],
+    "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", "")), "code": str(x.get("code", "") or "")} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
     "plots": [plot_form(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
     "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],

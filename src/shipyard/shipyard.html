@@ -615,7 +615,9 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .ppf > .meta { font-size: 12px; }
 .ppf.grow { flex: 1; min-width: 240px; }
 .ppf select { width: auto; min-width: 150px; }
-.srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) 110px auto; gap: 8px; align-items: center; }
+.srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) 110px auto auto; gap: 8px; align-items: center; }
+.srow.derive > .ppwarn { grid-column: 1 / -1; }
+.srow.derive > .ppwarn:empty { display: none; }
 mark.pm { background: color-mix(in srgb, var(--run) 18%, transparent); color: inherit; border-radius: 2px; }
 mark.pm.grp { background: color-mix(in srgb, var(--run) 38%, transparent); }
 mark.pm.used { outline: 1px solid var(--run); }
@@ -4368,7 +4370,7 @@ async function loadPost() {
   try {
     const r = await api(`/api/study/${encodeURIComponent(name)}/form`), f = r.form;
     const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', files: e.files || 'all', code: e.code || '', where: e.where || ''})),
-                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || [],
+                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || '', code: x.code || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || [],
                   codes: formCodes(f)};
     Object.assign(runPost, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
     try { runPost.captured = (await api(`/api/study/${encodeURIComponent(name)}/captured`)).files || {}; } catch (e) { runPost.captured = {}; }
@@ -4499,7 +4501,9 @@ function postHtml() {
   const dvRow = (x, i) => `<div class="srow derive" data-pprow="derive"><input type="text" data-r="name" value="${esc(x.name)}" placeholder="gflops" spellcheck="false" class="mono" title="its name: a column of results.csv">
     <span class="meta">=</span><input type="text" data-r="expr" value="${esc(x.expr)}" placeholder="flops / elapsed / 1e9" spellcheck="false" class="mono" title="as in a placeholder {…}: numbers, names, grids (16x16x8: part by part), + - * / // % **, ( ), x[0], prod, sum, len, mean, min, max (of a grid, or part by part), abs, round, int, float, sqrt, log, log2, log10, exp (prod(lattice): 16x16x8 → 2048)">
     ${comboHtml('pp-dunit-' + i, x.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "its unit (e.g. GFlop/s): shown in the tables and the plots' axis labels; pick one or type any"})}
-    <button class="small" data-pprm="derive" data-i="${i}">Remove</button></div>`;
+    <span>${codeSelHtml(f, x.code, 'worked out for the runs of which code (every code: all runs); the same name of another code, a value taken or a derived column, is one column')}</span>
+    <button class="small" data-pprm="derive" data-i="${i}">Remove</button>
+    <div class="ppwarn" data-ppdwarn="${i}">${ppColHtml('derive', i)}</div></div>`;
   return `<div id="pp-editor">
     <div class="row" style="margin:8px 0"><button class="primary${runPost.saving ? ' busy' : ''}" data-ppsave ${dirty && !runPost.saving ? '' : 'disabled'}>Save</button>
       <button data-pprevert ${dirty ? '' : 'disabled'}>Revert</button>
@@ -4554,7 +4558,7 @@ function ppLiveHtml() {
   const vals = (f.extract || []).map((e, i) => ({e, n: keys[i], label: String(e.name || '').trim() || (noName > 1 ? `<unnamed ${(f.extract.slice(0, i + 1).filter(x => !String(x.name || '').trim()).length)}>` : '<unnamed>'), unnamed: !String(e.name || '').trim()})).filter(v => v.e.regex || v.e.column || v.e.key);
   const vLabel = v => v.unnamed ? `<span title="no name yet: give it one (in the results under that name)">${esc(v.label)}</span>` : esc(v.label);
   const cols = vals.filter((v, i) => vals.findIndex(w => w.n === v.n) === i);  // (the same name of each code: one column)
-  const names = cols.map(v => v.n), dnames = (f.derive || []).map(x => x.name).filter(Boolean);
+  const names = cols.map(v => v.n), dnames = [...new Set((f.derive || []).map(x => x.name).filter(n => n && !names.includes(n)))];  // (a derived column of a value's name: in its column)
   const runs = o.runs || [], pasted = runPost.sample !== '' || !runs.length || (runs.length === 1 && runs[0].id === 0);
   const fs = o.file;
   const pick = `<div class="row" style="margin:6px 0">
@@ -4564,7 +4568,7 @@ function ppLiveHtml() {
   const sample = pasted ? `<textarea id="pp-sample" class="mono" rows="6" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runPost.sample)}</textarea>` : '';
   const sel = r => r.id ? ppSelected(f, r.name) : {only: true, left: false}, isIn = r => { const s = sel(r); return s.only && !s.left; };
   const inRuns = runs.filter(isIn), real = runs.filter(r => r.id), unticked = (f.leave_out || []).length;
-  const counts = cols.map(v => [v, inRuns.filter(r => r.metrics[v.n] !== undefined).length]);
+  const counts = cols.map(v => [v, inRuns.filter(r => r.metrics[v.n] !== undefined || (r.derived || {})[v.n] !== undefined).length]);
   const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (runPost.file || 'stdout')).map(v => {
     const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`, rd = (fs.reads || {})[n];
     if (rd && !rd.includes(fs.rel)) return `<span class="meta">${c}: not read from this file: ${rd.length ? `it reads ${rd.slice(0, 3).map(x => `<code>${esc(x)}</code>`).join(', ')}${rd.length > 3 ? ` and ${rd.length - 3} more` : ''}` : `<span class="bad">there is no file number ${esc(e.files)}</span> (${fs.files.length} match, from 0)`}</span>`;
@@ -4585,7 +4589,7 @@ function ppLiveHtml() {
   const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
   const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
     <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num">${vLabel(v)}${v.e.unit ? `<br><span class="meta">${esc(v.e.unit)}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
-    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(o, r.rep)}</td>${names.map(n => cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
+    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(o, r.rep)}</td>${names.map(n => r.metrics[n] === undefined && r.derived && r.derived[n] !== undefined ? cell(r, n, r.derived[n], 'derived') : cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
   return errNow + pick + sample + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
@@ -4598,7 +4602,7 @@ function readPost() {
     return {name: val(r, 'name').trim(), file: val(r, 'file').trim() || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(),
       files: ppIsPattern(val(r, 'file').trim()) ? (val(r, 'files') === 'nth' ? String(Math.max(0, parseInt(val(r, 'filesnth'), 10) || 0)) : val(r, 'files')) : 'all',
       group: how === 'regex' && val(r, 'group') !== (rxGroups(d).length ? '1' : '0') ? val(r, 'group') : '', code: val(r, 'code'), where: how === 'csv' ? val(r, 'where').trim() : ''}; });
-  const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim()}));
+  const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim(), code: val(r, 'code')}));
   const c = ed.querySelector('[data-ppcombine]');
   const sel = ed.querySelector('[data-ppsel]');
   return {extract, derive, combine: c ? c.value : runPost.form.combine, only: sel ? sel.value : runPost.form.only || '', leave_out: runPost.form.leave_out || [], codes: runPost.form.codes || []};
@@ -4645,6 +4649,7 @@ function updatePostLive() {
     if (m) ppReveal(pre, m);
   }
   document.querySelectorAll('#pp-editor [data-ppwarn]').forEach(w => { const h = ppWarnHtml(+w.dataset.ppwarn); if (w.innerHTML !== h) w.innerHTML = h; });
+  document.querySelectorAll('#pp-editor [data-ppdwarn]').forEach(w => { const h = ppColHtml('derive', +w.dataset.ppdwarn); if (w.innerHTML !== h) w.innerHTML = h; });
   const st = $('#pp-state'), dirty = postDirty();
   if (st) st.textContent = dirty ? 'not saved yet: saving writes study.toml and takes the values anew from every finished run (results.csv)' : 'as saved';
   const sv = $('[data-ppsave]'), rv = $('[data-pprevert]');
@@ -4678,18 +4683,26 @@ function unitFactor(src, dst) {  // (a value in src × this: in dst; 1: the same
   const a = unitScale(src), b = unitScale(dst);
   return a && b && a[0] === b[0] ? a[1] / b[1] : null;
 }
-// a value of a name an earlier one (of another code) has too, in another unit: in that one's column, converted
-function ppUnitHtml(i) {
-  const ex = (runPost.form || {}).extract || [], e = ex[i], n = e && String(e.name || '').trim(), u = e && String(e.unit || '').trim();
-  if (!n || !u || e.type === 'str') return '';
-  const first = ex.find(x => String(x.name || '').trim() === n && String(x.unit || '').trim());
-  if (!first || first === e || String(first.unit).trim() === u) return '';
-  const cu = String(first.unit).trim(), k = unitFactor(u, cu), of = x => x.code ? ` of ${esc(x.code)}` : '';
+// a value taken or a derived column of a name an earlier one has too (as the server's check_columns): of another code,
+// one column, in the unit of the first with one (in another unit: converted); of the same code or of every code: an error
+function ppColHtml(kind, i) {
+  const f = runPost.form || {}, all = [...(f.extract || []).map(x => ['value taken', x]), ...(f.derive || []).map(x => ['derived column', x])];
+  const at = (kind === 'derive' ? (f.extract || []).length : 0) + i, [, e] = all[at] || [], n = e && String(e.name || '').trim();
+  if (!n) return '';
+  const same = all.filter(([, x]) => String(x.name || '').trim() === n), of = x => x.code ? ` of ${esc(x.code)}` : ' of every code';
+  const clash = all.slice(0, at).find(([, x]) => String(x.name || '').trim() === n && (!e.code || !x.code || x.code === e.code));
+  if (clash) return `<div class="banner err" style="margin:0"><code>${esc(n)}</code> twice: the ${clash[0]} <code>${esc(n)}</code>${of(clash[1])} has the name too. A name is one column of values taken and derived columns each of another code (choose the code), or of one of every code alone</div>`;
+  const u = String(e.unit || '').trim(), first = same.map(([, x]) => x).find(x => String(x.unit || '').trim());
+  const others = same.filter(([, x]) => x !== e);
+  if (!others.length) return '';
+  if (!u || e.type === 'str' || !first || first === e || String(first.unit).trim() === u)
+    return kind === 'derive' || same[0][1] !== e ? `<div class="meta">One column with ${others.map(([k, x]) => `the ${k} <code>${esc(n)}</code>${of(x)}`).join(', ')}${first ? ` (in ${esc(String(first.unit).trim())})` : ''}</div>` : '';
+  const cu = String(first.unit).trim(), k = unitFactor(u, cu);
   return k === null ? `<div class="banner err" style="margin:0"><code>${esc(n)}</code>${of(e)} in ${esc(u)} cannot be in one column with <code>${esc(n)}</code>${of(first)} in ${esc(cu)} (the column's unit: the first's): not the same kind of unit (s, ms, µs, min, h; GB/s, MiB/s; GFlop/s …), or one not known. Give it another name, or the same unit</div>`
     : `<div class="meta">One column with <code>${esc(n)}</code>${of(first)}, in its unit ${esc(cu)}: these values (in ${esc(u)}) × ${esc(String(+k.toPrecision(12)))}</div>`;
 }
 function ppWarnHtml(i) {
-  return ppUnitHtml(i) + ppSameHtml(i);
+  return ppColHtml('extract', i) + ppSameHtml(i);
 }
 function ppSameHtml(i) {
   const x = ppSameFile(i);
@@ -4983,7 +4996,7 @@ function plotLogTicks(a, b, two) {  // (a log axis over [a, b]: powers of 2, or 
 const plotFmt = v => { if (!plotNum(v)) return String(v); const a = Math.abs(v); return a && (a >= 1e5 || a < 1e-3) ? v.toExponential(a >= 1e5 && Number.isInteger(v / 10 ** Math.floor(Math.log10(a))) ? 0 : 1).replace('e+', 'e') : String(+v.toPrecision(4)); };
 // Units of the values (Post-process: unit of a value taken or a derived column; as edited there), for labels: bw [GB/s]
 function unitOf(k) {
-  const f = runPost && runPost.name === runSel && runPost.form, e = f && [...(f.extract || []), ...(f.derive || [])].find(x => x.name === k);
+  const f = runPost && runPost.name === runSel && runPost.form, xs = f ? [...(f.extract || []), ...(f.derive || [])] : [], e = xs.find(x => x.name === k && x.unit) || xs.find(x => x.name === k);  // (a name of each code: its column's unit, the first's)
   if (e) return e.unit || '';
   const u = (runData && runData.units) || {};
   return u[k] || {elapsed_s: 's', elapsed: 's'}[k] || '';

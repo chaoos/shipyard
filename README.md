@@ -399,8 +399,8 @@ examples:
    Each code has its variants (`variant = { kronos = "benchmarking", quda = ["a", "b"] }`; a code
    left out: its `default`) and its own job script (`script = { kronos = "job.kronos.sbatch", quda =
    "job.quda.sbatch" }`, so two codes may ask for different `#SBATCH` options; one `script = "…"` is
-   for all codes). `code = "…"` on a `[[use]]`, `[[patch]]`, `[[files]]` or `[[extract]]` makes it
-   that code's only (a value taken under the same name of each code is one column; in units of their
+   for all codes). `code = "…"` on a `[[use]]`, `[[patch]]`, `[[files]]`, `[[extract]]` or `[[derive]]` makes it
+   that code's only (a value taken, or a derived column, under the same name of each code is one column; in units of their
    own, `unit = "s"` of kronos, `unit = "µs"` of quda: in the first's, the others' values converted, `× 1e-06`;
    units that cannot be, `s` and `GB/s`, are an error: two names then); a use compiled
    in and a patch must name their code. Each run builds and runs only its own code. On the form: the
@@ -845,7 +845,11 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`, `prod`: the arithmetic of
   placeholders, `{…}`, with `/` as usual; a grid value, `16x16x8`, is its parts, part by part: `volume = prod(lattice)`,
   `lattice[0]`), each with an
-  optional unit (`unit = "GB/s"`: in the tables, and in the plots' axis labels, `bw [GB/s]`), and the
+  optional unit (`unit = "GB/s"`: in the tables, and in the plots' axis labels, `bw [GB/s]`) and code
+  (`code = "quda"`: worked out for that code's runs only; under the name of a value taken, or of a derived
+  column, of another code it is one column with it, as values taken of each code are: e.g. `time` taken from
+  kronos's output, and of quda `time = iters * t_iter` in `ms`, converted into the first's unit; a name of
+  every code, without `code`, is its only one), and the
   repeats of each point combined (mean with its standard deviation, median, min or max:
   `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs (or pasted output): a run's file
   with each match marked (the `( )` and the match used in their own colours; a CSV column faint, the
