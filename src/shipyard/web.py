@@ -267,6 +267,9 @@ class Handler(BaseHandler):
   def post_study_form(self, arg, name):
     self.send_json(self.hub.save_study(name, arg.get("form") or {}))
 
+  def post_study_toml(self, arg, name):
+    self.send_json(self.hub.save_study_raw(name, arg.get("raw")))
+
   def post_study_delete(self, arg, name):
     self.send_json(self.hub.delete_study(name))
 
@@ -375,6 +378,7 @@ Handler.ROUTES = [
   ("GET", r"/api/study/([\w.-]+)", Handler.get_study),
   ("GET", r"/api/study/([\w.-]+)/form", Handler.get_study_form),
   ("POST", r"/api/study/([\w.-]+)/form", Handler.post_study_form),
+  ("POST", r"/api/study/([\w.-]+)/toml", Handler.post_study_toml),
   ("POST", r"/api/study/([\w.-]+)/delete", Handler.post_study_delete),
   ("POST", r"/api/study/([\w.-]+)/submit", Handler.post_study_submit),
   ("POST", r"/api/study/([\w.-]+)/shared", Handler.post_study_shared),

@@ -365,7 +365,10 @@ form writes, later the outputs and results), under the directory chosen the firs
 is its id (the directory, its runs, its paths on the machines, `shipyard study submit 3`, the
 page's address) and never changes; its *name* is only what is shown (`title = "…"` in study.toml),
 any text, changed whenever you like, runs or not. The study's page and *What runs where* show its
-directory, with *Copy* (to the clipboard). Older studies keep their directory's name as their id.
+directory, with *Copy* (to the clipboard). *Settings* is a form, or (*Form* | *TOML*, as a machine's
+and a code's) its study.toml as text: comments stay, *Save* checks it as a whole first (nothing is
+written if it is wrong; its id stays) and takes the values anew from the runs' files; a study.toml
+that does not read as TOML opens there, to put it right. Older studies keep their directory's name as their id.
 The form is a row of numbered tabs
 (*← / →* go through them in order; a dot marks a tab changed since the study was saved), with
 examples:

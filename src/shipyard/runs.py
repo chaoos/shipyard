@@ -288,12 +288,16 @@ class Runs:
     """A study as the page's form shows it (also one that is wrong, if its file reads at all)."""
     f, s = self.study_entry(name)
     try:
-      data = tomllib.loads(f.read_text())
-    except (tomllib.TOMLDecodeError, OSError) as e:
+      raw = f.read_text()
+    except OSError as e:
       raise ValueError(f"{f}: {e}") from None
-    form = study_to_form(data, f.parent)
+    try:
+      form, parse = study_to_form(tomllib.loads(raw), f.parent), None
+    except tomllib.TOMLDecodeError as e:  # (a file that does not read: its TOML only, to put right)
+      form, parse = {}, f"{f}: {e}"
     form["name"] = name
-    return {"form": form, "error": None if isinstance(s, Study) else s["error"], "path": str(f), "dir": str(f.parent),
+    return {"form": form, "raw": raw, "toml_error": parse,
+            "error": None if isinstance(s, Study) else s["error"], "path": str(f), "dir": str(f.parent),
             "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study IN (?, ?) LIMIT 1", (name, name + TRIAL)))}
 
   def new_study_id(self, loc: dict) -> str:
@@ -371,6 +375,38 @@ class Runs:
       except Exception as e:
         log.warning(f"study {dr['new']}: results not rewritten: {e}")
     return {"name": dr["new"], "path": str(target)}
+
+  def save_study_raw(self, name, raw: str) -> dict:
+    """A study's study.toml as typed (tab TOML: its comments stay): checked as a whole first (a file of its own next to
+    it, its job script and files where they are); nothing is written if it is wrong. Its id (name, or its
+    directory's) stays; the results anew (the values taken may have changed)."""
+    f, _ = self.study_entry(name)
+    raw = str(raw or "")
+    try:
+      tomllib.loads(raw)
+    except tomllib.TOMLDecodeError as e:
+      raise ValueError(f"study.toml: {e}") from None
+    check = f.with_name(f".{f.name}.check-{os.getpid()}")  # (hidden: no study glob finds it)
+    try:
+      check.write_text(raw)
+      s = Study(check, self.config())
+      if s.name != name:
+        raise ValueError(f"name = {s.name!r}: the study's id is {name!r} (its runs, its directories on the machines): "
+                         f"it stays (the title shown: title = \"…\")")
+      s.points()
+    finally:
+      check.unlink(missing_ok=True)
+    tmp = f.with_name(f".{f.name}.tmp")
+    tmp.write_text(raw)
+    tmp.replace(f)
+    self.changed()
+    try:  # (the values taken may have changed: anew from the runs' files)
+      self.write_results(self.study(name), again=True)
+      if self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name + TRIAL,)):
+        self.write_results(self.study(name, trial=True), again=True)
+    except Exception as e:
+      log.warning(f"study {name}: results not rewritten: {e}")
+    return {"name": name, "path": str(f)}
 
   def preview_run(self, s: Study, pick: dict | None) -> tuple:
     """(the chosen run, or the first without a problem; how it runs; its array; all runs (brief); problems) of a study

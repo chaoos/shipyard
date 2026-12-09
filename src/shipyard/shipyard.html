@@ -3973,9 +3973,59 @@ async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
   runPrev = null; runPrevPick = null; runTest = null;
   runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
-  try { const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form)); }
+  const tomlOn = !!(runToml && runToml.on && runToml.name === runSel);
+  runToml = null;
+  try {
+    const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form));
+    runToml = {name: runSel, on: tomlOn || !!r.toml_error, text: r.raw || '', orig: r.raw || ''};
+  }
   catch (e) { runFormInfo = {loadError: e.message}; }
 }
+// The study's study.toml as text (Settings → TOML, as a code's or a machine's): comments stay; saved as typed, checked
+// as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file)}
+let runToml = null;
+const studyTomlSeg = on => `<span class="segs" style="margin:0 0 0 10px"><a class="${on ? '' : 'on'}" data-stoml="form" title="${runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${on ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a></span>`;
+function studyTomlHtml() {
+  const T = runToml, dirty = T.text !== T.orig, err = runFormInfo.toml_error;
+  return `<div class="editor" id="study-toml" style="margin-top:8px">
+    <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg(true)}<span class="meta" data-stomlstate>${dirty ? 'changed' : ''}</span>
+      <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
+        <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div>
+    ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
+    ${err ? `<div class="banner err" style="margin-top:8px">${esc(err)}<br>It does not read as TOML, so the form cannot show it: put it right here.</div>` : ''}
+    <p class="help">The study's <code>${esc(runFormInfo.path || 'study.toml')}</code> as it is in the file: its comments stay (the form's Save writes it anew, without them). <b>Save</b> checks it as a whole first, as the form's (nothing is written if it is wrong), then takes the values anew from the runs' files. Its id <code>${esc(runSel)}</code> stays (the name shown: <code>title = "…"</code>); the job script and the files it names are files of their own, next to it.</p>
+    <textarea class="raw" id="study-raw" data-lang="toml" spellcheck="false">${esc(T.text)}</textarea></div>`;
+}
+function studyTomlMark() {  // (typed: changed or not, without drawing it anew)
+  const dirty = runToml.text !== runToml.orig;
+  runFormDirty = dirty;
+  const st = $('[data-stomlstate]'); if (st) st.textContent = dirty ? 'changed' : '';
+  for (const b of document.querySelectorAll('[data-stomlsave], [data-stomlrevert]')) b.disabled = !dirty;
+}
+$('#run-view').addEventListener('input', ev => { if (ev.target.id === 'study-raw' && runToml) { runToml.text = ev.target.value; studyTomlMark(); } });
+$('#run-view').addEventListener('click', async ev => {
+  const t = ev.target, sw = t.closest('[data-stoml]');
+  if (sw && runToml) {
+    const on = sw.dataset.stoml === 'toml';
+    if (on === runToml.on) return;
+    if (!on && runFormInfo.toml_error) return toast('The file does not read as TOML: put it right first (Save), then the form shows it', 6000);
+    if (runFormDirty && !confirm(on ? 'The form has changes not saved: the TOML is the file as saved. Discard them?' : 'The TOML has changes not saved. Discard them?')) return;
+    runToml.on = on; runFormDirty = false; runFormErr = null;
+    await loadStudyForm();  // (as in the file now: the form, its TOML)
+    return renderRunInnerKeep();
+  }
+  if (t.closest('[data-stomlrevert]') && runToml) { runToml.text = runToml.orig; runFormErr = null; runFormDirty = false; return renderRunInnerKeep(); }
+  const sv = t.closest('[data-stomlsave]');
+  if (sv && runToml) {
+    sv.disabled = true; sv.classList.add('busy');
+    try {
+      await api(`/api/study/${encodeURIComponent(runSel)}/toml`, {raw: runToml.text});
+      runFormDirty = false; runFormErr = null; toast('Saved');
+      await loadStudyForm();
+      return loadRun(true);
+    } catch (e) { runFormErr = e.message; renderRunInnerKeep(); const ed = $('#study-toml'); if (ed) ed.scrollIntoView({block: 'start'}); }
+  }
+});
 // --- trial runs (Try) and the real runs: the dialogs ---------------------------------------------------------------
 // Try: the points, the machines and the repeats, asked each time (nothing chosen beforehand): null, or {points, on,
 // repeats, warmup}
@@ -5754,6 +5804,7 @@ const step = (n, title, help, body, extra = '') => `<section class="step"><h4><s
 function studyEditorHtml(isNew) {
   const f = runForm, L = runMeta.locations || [], codes = runMeta.codes || {};
   if (!f) return runFormInfo.loadError ? `<div class="banner err">${esc(runFormInfo.loadError)}</div>` : '<p class="meta pulse">loading…</p>';
+  if (!isNew && runToml && runToml.on && runToml.name === runSel) return studyTomlHtml();
   const close = isNew ? '<button data-rnew-cancel title="Close without creating">✕</button>' : '';
   if (isNew && !L.length) return `<div class="editor"><div class="row"><h3>${ico('study')}New study</h3><span style="margin-left:auto">${close}</span></div>
     <p>First, where studies go: a directory with one directory per study.</p>
@@ -5972,7 +6023,7 @@ function studyEditorHtml(isNew) {
   const at = sections.findIndex(x => x[0] === runFormTab), changed = formChangedTabs();
   const nav = (i, label) => i >= 0 && i < sections.length ? `<button data-sftab="${sections[i][0]}">${label}</button>` : '';
   return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
-    <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${runFormDirty ? '<span class="meta">changed</span>' : ''}
+    <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg(false) : ''}${runFormDirty ? '<span class="meta">changed</span>' : ''}
       <span style="margin-left:auto" class="row">${!isNew ? `<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>` : ''}
         ${runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
     ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
