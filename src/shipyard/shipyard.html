@@ -6599,7 +6599,7 @@ function buildsHtml() {
     <button class="small" data-sbreload title="Look at the state again">Refresh</button>
     <span class="meta">${bs.length} build${bs.length !== 1 ? 's' : ''}: ${[['up to date', 'up to date'], ['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed'], ['never built', 'not built']].map(([s, l]) => n(s) ? `${n(s)} ${l}` : '').filter(Boolean).join(', ') || '–'}${o.compile.length ? ` · compile-time values: ${o.compile.map(x => `<code>${esc(x)}</code>`).join(', ')}` : ''}</span></div>`;
   if (!bs.length) return head + `<p class="meta">No builds: ${o.problems && o.problems.length ? esc(o.problems[0]) : 'no runs yet (choose a code and machines)'}.</p>`;
-  const cols = o.compile.length ? o.compile : [], multi = new Set(bs.map(b => b.code || o.code)).size > 1;
+  const cols = o.compile.length ? o.compile : [], multi = (o.codes || []).length > 1;
   const row = b => {
     const info = buildInfo(b), code = b.code || o.code;
     const base = b.base || 'default', href = `#${esc(code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
@@ -6830,6 +6830,8 @@ $('#run-view').addEventListener('input', ev => {
   if (!ev.target.closest('#study-form')) return;
   if (/^scaling\.(counts|size)$/.test(ev.target.dataset.s || '')) markScaling(ev.target);
   if (ev.target.closest('[data-srow="outputs"]')) scheduleOutMatches();
+  if (ev.target.dataset.s === 'build_target') {  // (other targets: other builds, their state)
+    clearTimeout(runBuilds.timer); runBuilds.timer = setTimeout(() => { if ($('#study-form') && runFormTab === 'build') loadBuilds(); }, 700); }
   if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
   for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
   const up = ev.target.closest('[data-upatches]');
