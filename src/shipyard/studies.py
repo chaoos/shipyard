@@ -39,13 +39,18 @@ BIG_FILE = 100_000_000  # (a file copied back this big: the page warns of it)  #
 EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
 COMBINE = ("mean", "median", "min", "max")  # (the repeats of a point combined: results/summary.csv)
 # [[plot]]: a plot of the study's results (tab Plot): drawn by the page, downloaded on request
+PLOT_SCALES = ("linear", "log", "symlog", "logit", "asinh")  # (an axis: as matplotlib's scales)
+# x_base, y_base: of log and symlog (none: 10; x: 2 where the x are powers of 2); x_linthresh, y_linthresh: the linear
+# range around 0 of symlog (linthresh, none: 2) and asinh (linear_width, none: 1)
+PLOT_NUMS = ("x_base", "y_base", "x_linthresh", "y_linthresh")
 PLOT_CHOICES = {"as": ("value", "speedup", "efficiency", "per_x"), "scaling": ("strong", "weak"),
                 "stat": ("mean", "median", "min"), "error": ("std", "sem", "ci95", "minmax", "none"),
                 "legend": ("top right", "top left", "bottom right", "bottom left", "none"),
-                "template": ("strong", "weak", "throughput", "free")}
+                "template": ("strong", "weak", "throughput", "free"),
+                "x_scale": PLOT_SCALES, "y_scale": PLOT_SCALES}
 PLOT_TEXT = ("name", "x", "series", "title", "xlabel", "ylabel", "label")  # (title, labels: {NAME} of the values filled in)
-PLOT_FLAGS = ("x_log", "y_log", "ideal", "lines", "markers")
-PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | {"y", "fixed", "colors", "labels", "offsets"}
+PLOT_FLAGS = ("x_log", "y_log", "ideal", "lines", "markers")  # (x_log, y_log: as before x_scale, y_scale; log)
+PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | set(PLOT_NUMS) | {"y", "fixed", "colors", "labels", "offsets"}
 # offsets: {line: pixels}: a line's markers moved sideways by hand (points on top of each other), its values as they are
 DERIVE_FUNCS = {"abs": abs, "min": min, "max": max, "round": round, "sqrt": math.sqrt, "log": math.log, "log2": math.log2,
                 "log10": math.log10, "exp": math.exp, "int": int, "float": float, "len": len, "sum": sum,
@@ -2423,6 +2428,10 @@ def check_plots(rows, where: str) -> list[dict]:
     for k, ok in PLOT_CHOICES.items():
       if k in p and p[k] not in ok:
         raise ValueError(f"{w}: {k} = one of {', '.join(ok)}")
+    for k in PLOT_NUMS:
+      v = p.get(k)
+      if k in p and (isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or (k.endswith("_base") and v <= 1)):
+        raise ValueError(f"{w}: {k} = a number" + (" above 1 (e.g. 2, 10, 2.718281828459045)" if k.endswith("_base") else " above 0"))
     if not str(p.get("x") or "").strip():
       raise ValueError(f"{w}: x = the value along the x-axis")
     y = p.get("y")
@@ -2441,6 +2450,15 @@ def check_plots(rows, where: str) -> list[dict]:
   return out
 
 
+def plot_form(p: dict) -> dict:
+  """A [[plot]] as the page has it: x_log, y_log (as before) as x_scale, y_scale = "log"."""
+  d = dict(p)
+  for ax in ("x", "y"):
+    if d.pop(f"{ax}_log", False) and not d.get(f"{ax}_scale"):
+      d[f"{ax}_scale"] = "log"
+  return d
+
+
 def plots_from_form(rows) -> list[dict]:
   """The [[plot]] tables of the page's plots (empty texts left out: their defaults)."""
   out = []
@@ -2456,6 +2474,20 @@ def plots_from_form(rows) -> list[dict]:
     for k in PLOT_FLAGS:
       if k in d:
         d[k] = bool(d[k])
+    for ax in ("x", "y"):  # (the scale: x_log as before, log; the base and linear range only where the scale has them)
+      if d.pop(f"{ax}_log", False) and not d.get(f"{ax}_scale"):
+        d[f"{ax}_scale"] = "log"
+      sc = d.get(f"{ax}_scale") or "linear"
+      if sc == "linear":
+        d.pop(f"{ax}_scale", None)
+      for k, on in ((f"{ax}_base", ("log", "symlog")), (f"{ax}_linthresh", ("symlog", "asinh"))):
+        if k in d and (sc not in on or d[k] in ("", None)):
+          del d[k]
+        elif k in d:
+          try:
+            d[k] = number(d[k], f"plot {d.get('name')}: {k}")
+          except ValueError as e:
+            raise ValueError(str(e)) from None
     d["y"] = [str(v).strip() for v in d.get("y") or [] if str(v).strip()]
     for k in ("fixed", "colors", "labels", "offsets"):
       if k in d:
@@ -2985,7 +3017,7 @@ def study_to_form(data: dict, d: Path) -> dict:
                 for e in data.get("extract", []) if e.get("how") != "file"],
     "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", ""))} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
-    "plots": [dict(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
+    "plots": [plot_form(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
     "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],
     "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else "", **of(x)} for x in data.get("patch", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),

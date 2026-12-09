@@ -768,8 +768,12 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   *Save* writes `[[extract]]`, `[[derive]]`, `combine`, `only` and `leave_out` into study.toml and takes the values anew
   from every finished run; runs that finish later get them too;
   *Plot* draws the values of Post-process (as edited there, saved or not): the completed runs in the
-  results, without the warm-up repeats. Each plot has an x (a value of the runs, or a number; log,
-  in powers of 2 where the x are), one or more y on one axis (log or not), a series (a line and
+  results, without the warm-up repeats. Each plot has an x (a value of the runs, or a number), one or
+  more y on one axis, each axis with a scale as matplotlib's (`x_scale`, `y_scale`): linear, log (its
+  base: `x_base`, 10, 2 or e; none: 10, on x 2 where the x are powers of 2), symlog (log both ways,
+  linear within ± `x_linthresh`, none: 2; and a base), logit (fractions between 0 and 1) or asinh
+  (like symlog, smooth; linear within about ± `x_linthresh`, none: 1); a scale its values cannot have
+  (log of 0 or less, logit outside 0 to 1) is drawn linear (`x_log = true`, as before: log), a series (a line and
   colour per value, or per machine) and the other values fixed to one each (a warning when a point
   would mix runs that differ in a value). Each point is the mean, median or minimum of its repeats,
   and its error bar is their standard deviation, standard error, 95% confidence interval

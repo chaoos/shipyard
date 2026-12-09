@@ -4635,7 +4635,10 @@ const plotDirty = () => !!(runPlot && runPlot.orig !== undefined && JSON.stringi
 // A run's value of a name: a value of its point, a derived column, a value taken, its machine, time, nodes, repeat.
 function plotField(r, k) {
   if (k === 'machine') return r.target;
-  for (const src of [r.values, r.derived, r.metrics]) if (src && Object.prototype.hasOwnProperty.call(src, k)) return src[k];
+  for (const src of [r.values, r.derived, r.metrics]) if (src && Object.prototype.hasOwnProperty.call(src, k)) {
+    const v = src[k];  // (a number as text, as a computed value is: a number; 4x4, main: as they are)
+    return typeof v === 'string' && /^\s*-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v) ? +v : v;
+  }
   return {elapsed_s: r.elapsed, node_hours: r.node_hours, nodes: r.nnodes, repeat: r.rep}[k];
 }
 // The runs plotted: completed, in the results (Post-process → Runs, as edited), of the repeats chosen (runReps).
@@ -4841,6 +4844,43 @@ function plotMark(shape, x, y, r, fill, ring) {
   if (shape === 'cross') return `<path d="M${x - r},${y - r}L${x + r},${y + r}M${x - r},${y + r}L${x + r},${y - r}" stroke="${fill}" stroke-width="2.2" fill="none"/>`;
   return `<circle cx="${x}" cy="${y}" r="${r}" ${st}/>`;
 }
+// An axis's scale, as matplotlib's (x_scale, y_scale; x_log as before: log): linear, log (base: x_base; none: 10, x: 2
+// where the x are powers of 2), symlog (log both ways, linear within ±linthresh: none 2), logit (0 to 1), asinh
+// (smooth, linear within about ±linear_width: none 1)
+const PLOT_SCALES = [['linear', 'linear'], ['log', 'log'], ['symlog', 'symlog'], ['logit', 'logit'], ['asinh', 'asinh']];
+const PLOT_SCALE_TIP = 'the axis scale (as matplotlib\'s): linear; log (positive values only); symlog: log both ways, linear around 0 (within ± the linear range), for values of both signs; logit: for fractions between 0 and 1 (log of p/(1−p)); asinh: like symlog, but smooth';
+const PLOT_BASES = [['', 'auto'], ['10', '10'], ['2', '2'], [String(Math.E), 'e']];
+function plotScale(p, ax) {
+  const kind = p[ax + '_scale'] || (p[ax + '_log'] ? 'log' : 'linear');
+  return {kind: PLOT_SCALES.some(x => x[0] === kind) ? kind : 'linear', base: +p[ax + '_base'] || 0, lin: +p[ax + '_linthresh'] || 0};
+}
+// a non-linear axis over the values vs: {kind, f (value → axis units), ticks, lo, hi (axis units), label}; null: linear
+// (asked, or a value it cannot show: log ≤ 0, logit outside 0 to 1)
+function plotAxis(sc, vs, autoBase) {
+  const k = sc.kind;
+  if (k === 'linear' || !vs.length || (k === 'log' && vs.some(v => v <= 0)) || (k === 'logit' && vs.some(v => v <= 0 || v >= 1))) return null;
+  const b = sc.base || autoBase || 10, lb = Math.log(b), c = sc.lin || (k === 'symlog' ? 2 : 1), L = 1 / (1 - 1 / b);
+  const f = {log: v => Math.log(v) / lb, logit: v => Math.log10(v / (1 - v)), asinh: v => Math.asinh(v / c),
+    symlog: v => Math.abs(v) <= c ? v / c * L : Math.sign(v) * (L + Math.log(Math.abs(v) / c) / lb)}[k];
+  const inv = {log: t => b ** t, logit: t => 1 / (1 + 10 ** -t), asinh: t => c * Math.sinh(t),
+    symlog: t => Math.abs(t) <= L ? t * c / L : Math.sign(t) * c * b ** (Math.abs(t) - L)}[k];
+  const ts = vs.map(f);
+  let lo = Math.min(...ts), hi = Math.max(...ts);
+  const pad = hi > lo ? (hi - lo) * .06 : .5; lo -= pad; hi += pad;
+  let cand = [];  // (the ticks it may have: powers of the base; 1 2 5 × 10ⁿ; 0.5, 0.9, 0.99 …)
+  if (k === 'log' && b === 10) cand = plotLogTicks(inv(lo), inv(hi), false);
+  else if (k === 'log' || k === 'symlog') {
+    for (let e = Math.floor(lo) - 1; e <= Math.ceil(hi) + 1; e++) cand.push(+(b ** e).toPrecision(12));
+    if (k === 'symlog') { cand = cand.filter(v => v >= c); cand = [0, c, ...cand, ...cand.map(v => -v), -c]; }
+  } else if (k === 'logit') { for (let e = 1; e <= 8; e++) cand.push(10 ** -e, 1 - 10 ** -e); cand.push(.5, .2, .8); }
+  else for (let e = -6; e <= 12; e++) for (const m of [1, 2, 5]) { const v = +(m * 10 ** e * (sc.lin || 1)).toPrecision(12); cand.push(v, -v); }
+  cand = [...new Set(cand)].filter(v => Number.isFinite(f(v)) && f(v) >= lo - 1e-9 && f(v) <= hi + 1e-9).sort((x, y) => f(x) - f(y));
+  const ticks = [], gap = (hi - lo) / 9;
+  for (const v of cand) if (!ticks.length || f(v) - f(ticks[ticks.length - 1]) >= gap) ticks.push(v);
+  if (ticks.length < 2) { ticks.length = 0; ticks.push(+inv(lo + pad).toPrecision(2), +inv(hi - pad).toPrecision(2)); }
+  const bn = b === 10 ? '' : b === 2 ? '₂' : Math.abs(b - Math.E) < 1e-9 ? ' e' : ' ' + b;
+  return {kind: k, f, ticks, lo, hi, base: b, lin: c, label: k === 'log' ? (Math.abs(b - Math.E) < 1e-9 ? 'ln' : 'log' + bn) : k === 'symlog' ? 'symlog' + bn : k};
+}
 function plotSvg(p, d, mode, W = 760, H = 440, hit = true) {
   const th = PLOT_INK[mode], L = d.lines, xe = v => esc(String(v));
   const title = plotTitle(p, d);
@@ -4850,17 +4890,16 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true) {
   if (title) svg += `<text x="${ml}" y="22" font-size="14" font-weight="600" fill="${th.ink}">${xe(title)}</text>`;
   const pts = L.flatMap(l => l.pts), ideal = L.flatMap(l => l.ideal);
   // x
-  const xlog = p.x_log && !d.cat && pts.every(q => q.x > 0);
+  const xsAll = d.cat ? [] : pts.map(q => q.x);
+  const xax = d.cat ? null : plotAxis(plotScale(p, 'x'), [...xsAll, ...ideal.map(i => i[0])].filter(plotNum), xsAll.length && xsAll.every(x => Number.isInteger(Math.log2(x))) ? 2 : 10);
   let sx, xt;
   if (d.cat) { const n = d.cats.length; sx = v => ml + pw * (d.cats.indexOf(String(v)) + .5) / n; xt = d.cats; }
   else {
-    const xs = pts.map(q => q.x);
+    const xs = xsAll;
     let a = Math.min(...xs), b = Math.max(...xs);
-    if (xlog) {
-      const two = xs.every(x => Number.isInteger(Math.log2(x)));
-      a /= 1.18; b *= 1.18;
-      xt = plotLogTicks(a, b, two);
-      sx = v => ml + pw * (Math.log(v) - Math.log(a)) / (Math.log(b) - Math.log(a));
+    if (xax) {
+      xt = xax.ticks;
+      sx = v => ml + pw * (xax.f(v) - xax.lo) / (xax.hi - xax.lo);
     } else {
       if (a === b) { a -= 1; b += 1; }
       const tk = plotTicks(a, b, 7), pad = (b - a) * .04;
@@ -4870,12 +4909,11 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true) {
   }
   // y
   const ys = [...pts.flatMap(q => [q.lo, q.hi, q.y]), ...ideal.map(i => i[1])].filter(plotNum);
-  const ylog = p.y_log && ys.every(v => v > 0);
+  const yax = plotAxis(plotScale(p, 'y'), ys, 10);
   let ya = Math.min(...ys), yb = Math.max(...ys), sy, yt;
-  if (ylog) {
-    ya /= 1.12; yb *= 1.12; yt = plotLogTicks(ya, yb, false);
-    if (yt.length < 2) yt = [ya, yb].map(v => +v.toPrecision(2));
-    sy = v => mt + ph - ph * (Math.log(v) - Math.log(ya)) / (Math.log(yb) - Math.log(ya));
+  if (yax) {
+    yt = yax.ticks;
+    sy = v => mt + ph - ph * (yax.f(v) - yax.lo) / (yax.hi - yax.lo);
   } else {
     if (ya >= 0) ya = 0;
     if (ya === yb) { yb = ya + 1; }
@@ -4888,8 +4926,8 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true) {
   for (const t of yt) svg += `<line x1="${ml}" x2="${ml + pw}" y1="${R(sy(t))}" y2="${R(sy(t))}" stroke="${th.grid}" stroke-width="1"/><text x="${ml - 8}" y="${R(sy(t)) + 4}" text-anchor="end" font-size="11" fill="${th.muted}">${xe(plotFmt(t))}</text>`;
   for (const t of xt) svg += `<line x1="${R(sx(t))}" x2="${R(sx(t))}" y1="${mt}" y2="${mt + ph}" stroke="${th.grid}" stroke-width="1"/><text x="${R(sx(t))}" y="${mt + ph + 17}" text-anchor="middle" font-size="11" fill="${th.muted}">${xe(d.cat ? (String(t).length > 14 ? String(t).slice(0, 13) + '…' : t) : plotFmt(t))}</text>`;
   svg += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="${th.axis}"/><line x1="${ml}" x2="${ml}" y1="${mt}" y2="${mt + ph}" stroke="${th.axis}"/>`;
-  svg += `<text x="${ml + pw / 2}" y="${H - 10}" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotXText(p, d))}${xlog ? ' (log)' : ''}</text>`;
-  svg += `<text transform="translate(16 ${mt + ph / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotYText(p, d))}${ylog ? ' (log)' : ''}</text>`;
+  svg += `<text x="${ml + pw / 2}" y="${H - 10}" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotXText(p, d))}${xax ? ` (${xe(xax.label)})` : ''}</text>`;
+  svg += `<text transform="translate(16 ${mt + ph / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotYText(p, d))}${yax ? ` (${xe(yax.label)})` : ''}</text>`;
   const cid = 'pc' + Math.random().toString(36).slice(2, 9);
   svg += `<clipPath id="${cid}"><rect x="${ml}" y="${mt - 6}" width="${pw}" height="${ph + 12}"/></clipPath><g clip-path="url(#${cid})">`;
   const lines = p.lines !== false, marks = p.markers !== false;
@@ -4901,7 +4939,7 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true) {
   L.forEach((l, li) => {
     const c = plotColor(p, l, li, mode), sxl = x => sx(x) + dx(l) * ox;
     if (lines && l.pts.length > 1) svg += `<path d="${l.pts.map((q, i) => `${i ? 'L' : 'M'}${R(sxl(q.x))},${R(sy(q.y))}`).join('')}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>`;
-    for (const q of l.pts) if (q.hi > q.lo && (!ylog || q.lo > 0)) { const x = R(sxl(q.x)); svg += `<path d="M${x},${R(sy(q.lo))}V${R(sy(q.hi))}M${x - 4},${R(sy(q.lo))}h8M${x - 4},${R(sy(q.hi))}h8" stroke="${c}" stroke-width="1.5" fill="none"/>`; }
+    for (const q of l.pts) if (q.hi > q.lo && (!yax || (yax.kind !== 'log' || q.lo > 0) && (yax.kind !== 'logit' || q.lo > 0 && q.hi < 1))) { const x = R(sxl(q.x)); svg += `<path d="M${x},${R(sy(q.lo))}V${R(sy(q.hi))}M${x - 4},${R(sy(q.lo))}h8M${x - 4},${R(sy(q.hi))}h8" stroke="${c}" stroke-width="1.5" fill="none"/>`; }
     for (const q of l.pts) svg += marks || l.pts.length === 1 || !lines ? plotMark(PLOT_MARKS[li % PLOT_MARKS.length], R(sxl(q.x)), R(sy(q.y)), 4.5, c, th.bg) : '';
   });
   svg += '</g>';
@@ -4935,12 +4973,12 @@ function plotDefaults(tpl) {  // (new plots from a template: what the study's ru
   rest.filter(a => a !== series).forEach(a => { fixed[a] = plotDistinct(runs, a)[0]; });
   const names = new Set(runPlot.plots.map(p => p.name)), uniq = n => { let m = n, i = 2; while (names.has(m)) m = `${n}${i++}`; names.add(m); return m; };
   const base = {template: tpl, x, series, fixed, stat: 'mean', error: 'std', lines: true, markers: true, legend: 'top right'};
-  if (tpl === 'strong') return [{...base, name: uniq('strong scaling'), y: [time], as: 'value', scaling: 'strong', x_log: true, y_log: true, ideal: true},
-    {...base, name: uniq('efficiency'), y: [time], as: 'efficiency', scaling: 'strong', x_log: true, y_log: false, ideal: true}];
-  if (tpl === 'weak') return [{...base, name: uniq('weak scaling'), y: [time], as: 'value', scaling: 'weak', x_log: true, y_log: false, ideal: true},
-    {...base, name: uniq('efficiency'), y: [time], as: 'efficiency', scaling: 'weak', x_log: true, y_log: false, ideal: true}];
-  if (tpl === 'throughput') return [{...base, name: uniq('throughput'), y: [rate], as: 'per_x', scaling: 'strong', x_log: true, y_log: false, ideal: true}];
-  return [{...base, name: uniq('plot'), y: [time], as: 'value', scaling: 'strong', x_log: false, y_log: false, ideal: false}];
+  if (tpl === 'strong') return [{...base, name: uniq('strong scaling'), y: [time], as: 'value', scaling: 'strong', x_scale: 'log', y_scale: 'log', ideal: true},
+    {...base, name: uniq('efficiency'), y: [time], as: 'efficiency', scaling: 'strong', x_scale: 'log', ideal: true}];
+  if (tpl === 'weak') return [{...base, name: uniq('weak scaling'), y: [time], as: 'value', scaling: 'weak', x_scale: 'log', ideal: true},
+    {...base, name: uniq('efficiency'), y: [time], as: 'efficiency', scaling: 'weak', x_scale: 'log', ideal: true}];
+  if (tpl === 'throughput') return [{...base, name: uniq('throughput'), y: [rate], as: 'per_x', scaling: 'strong', x_scale: 'log', ideal: true}];
+  return [{...base, name: uniq('plot'), y: [time], as: 'value', scaling: 'strong', ideal: false}];
 }
 function plotTabHtml() {
   if (runSel && !runNew && (!runPost || runPost.name !== runSel)) setTimeout(loadPost, 0);  // (another study: its own)
@@ -4960,6 +4998,14 @@ function plotTabHtml() {
   runPlot.cache = [];
   const cards = runPlot.plots.map((p, i) => plotCardHtml(p, i)).join('');
   return head + (cards || `<p class="meta" style="padding:8px">No plots yet: <b>+ Plot…</b> — <i>strong scaling</i> (time over ${esc((o.axes || []).includes('nodes') ? 'nodes' : 'the resources')}, log–log, with the ideal line; and the parallel efficiency), <i>weak scaling</i>, <i>throughput</i> (a value per node), or <i>free</i> (any x, any y, any series).</p>`);
+}
+// an axis's scale (a dropdown), with its base (log, symlog) and linear range (symlog, asinh)
+function plotScaleCtl(p, ax, cat = false) {
+  if (cat) return `<label title="the x are names, not numbers (categories): no scale">x scale <select disabled style="width:auto"><option>categories</option></select></label>`;
+  const sc = plotScale(p, ax), o = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`;
+  const base = ['log', 'symlog'].includes(sc.kind) ? `<label title="the base of the log (auto: 10${ax === 'x' ? '; 2 where the x are powers of 2' : ''})">base <select data-pk="${ax}_base" style="width:auto">${PLOT_BASES.map(([v, l]) => o(v, p[ax + '_base'] === undefined ? '' : String(+p[ax + '_base']), l)).join('')}${p[ax + '_base'] && !PLOT_BASES.some(([v]) => +v === +p[ax + '_base']) ? o(String(p[ax + '_base']), String(p[ax + '_base']), String(p[ax + '_base'])) : ''}</select></label>` : '';
+  const lin = ['symlog', 'asinh'].includes(sc.kind) ? `<label title="${sc.kind === 'symlog' ? 'linthresh: linear within ± this (empty: 2)' : 'linear_width: about linear within ± this (empty: 1)'}">linear ± <input type="number" data-pk="${ax}_linthresh" value="${esc(p[ax + '_linthresh'] ?? '')}" placeholder="${sc.kind === 'symlog' ? 2 : 1}" min="0" step="any" style="width:70px"></label>` : '';
+  return `<label title="${esc(PLOT_SCALE_TIP)}">${ax} scale <select data-pk="${ax}_scale" style="width:auto">${PLOT_SCALES.map(([v, l]) => o(v, sc.kind, l)).join('')}</select></label>${base}${lin}`;
 }
 function plotCardHtml(p, i) {
   const runs = plotRuns(), o = runPlot.out || {}, {values, numbers} = plotFields(o.runs || []);
@@ -4992,8 +5038,8 @@ function plotCardHtml(p, i) {
       <button class="small" data-pldl="svg" title="The plot as SVG (light)">SVG</button><button class="small" data-pldl="png" title="The plot as PNG (light, 2×)">PNG</button>
       <button class="small" data-pldl="csv" title="Its points: x, value, error bar, repeats, ideal (CSV)">data</button><button class="small" data-pldl="py" title="A matplotlib script with the data in it: python3 NAME.py writes NAME.pdf and NAME.png">script</button>
       <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>
-    <div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label>${chk('x_log', 'log', 'a log x-axis (powers of 2 when the x are)')}
-      <label>y ${yRows}</label><button class="small" data-pyadd title="Another number on the same axis (same unit)">+ y</button>${chk('y_log', 'log', 'a log y-axis')}
+    <div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label>${plotScaleCtl(p, 'x', d.cat)}
+      <label>y ${yRows}</label><button class="small" data-pyadd title="Another number on the same axis (same unit)">+ y</button>${plotScaleCtl(p, 'y')}
       <label>as ${sel('as', as, PLOT_AS, 'speedup t₀/t and the efficiency take the time at the smallest x of each line as t₀ (strong: t₀·x₀/(x·t); weak: t₀/t); per x: the value divided by x (e.g. GFLOP/s per node)')}</label>
       ${as !== 'value' && as !== 'per_x' || p.ideal ? `<label>scaling ${sel('scaling', p.scaling || 'strong', [['strong', 'strong'], ['weak', 'weak']], 'strong: the same problem on more (ideal: t₀·x₀/x); weak: the problem grows with x (ideal: t₀)')}</label>` : ''}
       ${chk('ideal', 'ideal line', 'the ideal of each line, from its first point (dashed)')}</div>
@@ -5016,6 +5062,11 @@ function plotFigHtml(p, i, d) {
 }
 function rerenderPlot() { const el = $('#pl'); if (el) el.innerHTML = plotTabHtml(); }
 function rerenderPlotCard(i) {
+  if (rerenderPlotCard.busy) return;  // (a field left while the card is drawn anew: its change is in already)
+  rerenderPlotCard.busy = true;
+  try { plotCardAnew(i); } finally { rerenderPlotCard.busy = false; }
+}
+function plotCardAnew(i) {
   const c = document.querySelector(`.plotcard[data-plot="${i}"]`);
   if (!c) return rerenderPlot();
   const ae = document.activeElement, k = ae && c.contains(ae) ? ae.dataset.pk || null : null;
@@ -5053,6 +5104,10 @@ function plotCsv(p, d) {
   return rows.map(r => r.map(q).join(',')).join('\n') + '\n';
 }
 function plotPy(p, d) {
+  const xsc = plotScale(p, 'x'), ysc = plotScale(p, 'y');
+  const pyScale = (ax, sc, b) => sc.kind === 'log' ? `ax.set_${ax}scale("log"${b !== 10 ? `, base=${b}` : ''})\n`
+    : sc.kind === 'symlog' ? `ax.set_${ax}scale("symlog"${b !== 10 ? `, base=${b}` : ''}${sc.lin ? `, linthresh=${sc.lin}` : ''})\n`
+    : sc.kind === 'logit' ? `ax.set_${ax}scale("logit")\n` : sc.kind === 'asinh' ? `ax.set_${ax}scale("asinh"${sc.lin ? `, linear_width=${sc.lin}` : ''})\n` : '';
   const has = o => !!o && Object.keys(o).length > 0;
   const py = v => JSON.stringify(v), name = plotFile(p);
   const loc = {'top right': 'upper right', 'top left': 'upper left', 'bottom right': 'lower right', 'bottom left': 'lower left'}[p.legend || 'top right'];
@@ -5067,7 +5122,7 @@ import csv
 import io
 
 import matplotlib.pyplot as plt
-${has(p.offsets) ? 'from matplotlib.transforms import ScaledTranslation\n' : ''}${p.y_log ? 'from matplotlib.ticker import LogFormatter\n' : ''}
+${has(p.offsets) ? 'from matplotlib.transforms import ScaledTranslation\n' : ''}${ysc.kind === 'log' ? 'from matplotlib.ticker import LogFormatter\n' : ''}
 DATA = """${plotCsv(p, d).replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}"""
 COLORS = ${py(colors)}
 MARKERS = ${py(Object.fromEntries(d.lines.map((l, li) => [l.text, mk[PLOT_MARKS[li % PLOT_MARKS.length]]])))}
@@ -5087,7 +5142,7 @@ for label in dict.fromkeys(r["series"] for r in rows):
                 transform=ax.transData + ScaledTranslation(OFFSETS.get(label, 0), 0, fig.dpi_scale_trans)` : ''})
     if any(r["ideal"] for r in rs):
         ax.plot(x, [num(r["ideal"]) for r in rs], linestyle="--", linewidth=1.2, color=COLORS.get(label), alpha=0.6)
-${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${p.x_log && !d.cat ? `ax.set_xscale("log"${two ? ', base=2' : ''})\n` : ''}${p.y_log ? 'ax.set_yscale("log")\nax.yaxis.set_major_formatter(LogFormatter(labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n' : ''}${!p.y_log ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && p.x_log ? 'ax.set_xticks(sorted({num(r[' + py(p.x) + ']) for r in rows}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n' : ''}ax.set_xlabel(${py(plotXText(p, d))})
+${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${d.cat ? '' : pyScale('x', xsc, xsc.base || (two ? 2 : 10))}${pyScale('y', ysc, ysc.base || 10)}${ysc.kind === 'log' ? `ax.yaxis.set_major_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n` : ''}${ysc.kind === 'linear' ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && xsc.kind === 'log' && (xsc.base || 2) === 2 && !d.cat ? 'ax.set_xticks(sorted({num(r[' + py(p.x) + ']) for r in rows}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n' : ''}ax.set_xlabel(${py(plotXText(p, d))})
 ax.set_ylabel(${py(plotYText(p, d))})
 ax.set_title(${py(title)}, loc="left")
 ax.grid(True, alpha=0.3)
@@ -5115,7 +5170,9 @@ function plotDownload(i, kind) {
 // --- editing ---
 function plotSet(i, k, v) {
   const p = runPlot.plots[i];
+  if (/^[xy]_(base|linthresh)$/.test(k) && v !== '' && v !== undefined) v = +v > 0 ? +v : '';
   if (v === '' || v === undefined) delete p[k]; else p[k] = v;
+  if (/^[xy]_scale$/.test(k)) { delete p[k[0] + '_log']; if (v === 'linear') delete p[k]; }
   if (k === 'x' || k === 'series') {  // (what is x or series is no longer fixed)
     const f = {...(p.fixed || {})}; delete f[p.x]; delete f[p.series]; p.fixed = f;
   }
