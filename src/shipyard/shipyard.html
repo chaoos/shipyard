@@ -6025,7 +6025,7 @@ function summaryHtml(f = readStudyForm()) {
   const row = (label, tab, v) => `<tr><th><a data-sftab="${tab}" title="Go to it">${label}</a></th><td>${v}</td></tr>`;
   const none = '<span class="meta">none</span>', list = xs => xs.length ? xs.map(x => `<code>${esc(x)}</code>`).join(' ') : none;
   const missing = [];
-  if (!n.name) missing.push(['where', 'a name']);
+  if (!n.name && !n.title.trim()) missing.push(['where', 'a name']);  // (a new study: its title, the name shown; its id is given when it is created)
   if (!n.code) missing.push(['where', 'a code']);
   if (!n.targets.length) missing.push(['where', 'a machine to run on']);
   if (n.scaling.kind && !splitVals(n.scaling.counts).length) missing.push(['varies', `how many ${n.scaling.over} (the scaling)`]);
@@ -6044,9 +6044,9 @@ function summaryHtml(f = readStudyForm()) {
   const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (≤ ${fmtH(p.node_hours)} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(p.pick.target)}</span>` : '<span class="meta">see the preview</span>';
   const sb = n.script.split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => l.replace(/^#SBATCH\s+/, ''));
   const study = `<table class="kv">
-    ${row('name', 'where', n.name ? `<code>${esc(n.name)}</code>` : none)}
+    ${row('name', 'where', n.title.trim() ? esc(n.title.trim()) + (n.name ? ` <span class="meta">(id <code>${esc(n.name)}</code>)</span>` : '') : n.name ? `<code>${esc(n.name)}</code>` : none)}
     ${n.description ? row('description', 'where', mdBlock(n.description)) : ''}
-    ${runNew ? row('in', 'where', `<code>${esc(((runMeta.locations || []).find(l => l.pattern === runLoc) || {}).dir || '')}/${esc(n.name || 'NAME')}</code>`) : ''}
+    ${runNew ? row('in', 'where', `<code>${esc(((runMeta.locations || []).find(l => l.pattern === runLoc) || {}).dir || '')}/</code><i>the next number</i>, given when it is created`) : ''}
     ${row('program', 'where', n.code ? `<code>${esc(n.code)}</code>, variant${n.variants.length !== 1 ? 's' : ''} ${list(n.variants)} · ${n.commit === 'follow' ? 'follows the code' : 'commit pinned when first submitted'}` : none)}
     ${row('machines', 'where', list(n.targets))}
     ${row('scaling', 'varies', esc(scalingText(n.scaling)))}
