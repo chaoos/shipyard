@@ -1155,6 +1155,13 @@ try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || 'null'); } catch { }
 const seenKey = c => `${c.code}@${c.machine}:${c.variant}`;
 const lastDone = c => Math.max(0, ...[c.ok, c.last, c.partial].filter(b => b && b.finished).map(b => b.id));
 const isNew = c => !!seen && lastDone(c) > (seen[seenKey(c)] || 0);
+const matrixCell = s => { for (const r of (state && state.rows) || []) for (const c of Object.values(r.cells)) if (c.code === s.code && c.machine === s.machine && c.variant === s.variant) return c; return null; };
+function markUnread(s) {  // (a cell's finished builds as not looked at: new again, yellow, until it is clicked)
+  const c = matrixCell(s);
+  if (!c || !seen) return;
+  seen[seenKey(c)] = 0;
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
+}
 function syncSeen() {
   const first = !seen;
   if (first) seen = {};
@@ -1591,6 +1598,7 @@ function renderDetail() {
         <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', stageLabel('configure', 'Configure', 'configure'), why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', stageLabel('compile', 'Build', 'build'), why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', stageLabel('install', 'Install', 'install'), why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', stageLabel('test', 'Test', 'test'), why('test'))}${bbtn('clean', '', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix too, if you choose", stageLabel('clean', 'Clean'), why('clean'))}</span>
         <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) ? 'disabled' : ''} title="Compare the environment on the machine now with the one of the last build">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
+        ${(mc => mc && lastDone(mc) ? `<button data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(sel))}
         <button data-do="close">✕</button></span></div>
     ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
     ${remoteDetail(d.remote)}
@@ -2048,7 +2056,7 @@ document.addEventListener('click', async ev => {
   const act = t.closest('[data-do]');
   if (act && sel) {
     const what = act.dataset.do;
-    if (what === 'close') { sel = null; cellData = null; setHash(); renderDetail(); return renderMatrix(); }
+    if (what === 'close' || what === 'unread') { if (what === 'unread') markUnread(sel); sel = null; cellData = null; setHash(); renderDetail(); return renderMatrix(); }
     if (what === 'update') return build([sel], what);
     if (what === 'test') return runTests([sel]);
     if (what === 'clean') { const s0 = {...sel}, a = await askClean(s0); return a ? stage([s0], 'clean', undefined, a.install) : undefined; }
