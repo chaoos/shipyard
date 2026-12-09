@@ -1595,8 +1595,17 @@ rm -rf "$d"
     cells = builds  # ((code, target, instance): its build's state)
     insts = {(r["target"], r["slug"]): (r["code"], r["instance"]) for r in out_runs}
     fps = {}
+    units = column_units([*s.extract, *s.derive_cols])
     for r in out_runs:  # (a run not as it would be submitted now: why)
       row = r.pop("row")
+      if r["run"] and s.derive_cols:  # (its derived columns, as results.csv has them: with its values taken; of each point)
+        rd = dict(row)
+        for x in r["run"].get("points") or [r["run"]]:
+          vals = {**json.loads(rd["point"] or "{}"), **json.loads(rd.get("computed") or "{}")} if x is r["run"] else \
+            {**x["values"], **json.loads(rd.get("computed") or "{}"), **x.get("computed", {})}  # (as point_rows)
+          got, why = derive_values(s.derive_cols, row_env(vals, x.get("metrics") or {}, rd), units)
+          x["metrics"] = {**(x.get("metrics") or {}), **got}
+          x["problems"] = [*(x.get("problems") or []), *why]
       if r["run"] and row["state"] not in ("waiting", "submitting"):
         r["run"]["outdated"] = self.run_outdated(s, row, r["instance"], cells.get((r["code"], r["target"], r["instance"])), fps)
     for r in out_runs:  # (a run of several points: whether each is in the results)
@@ -1658,7 +1667,7 @@ rm -rf "$d"
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),
-            "metrics": list(dict.fromkeys(e["name"] for e in s.extract)), "counts": self.counts(out_runs),
+            "metrics": list(dict.fromkeys([e["name"] for e in s.extract] + [x["name"] for x in s.derive_cols])), "counts": self.counts(out_runs),
             "units": column_units([*s.extract, *s.derive_cols])}
 
   @staticmethod
