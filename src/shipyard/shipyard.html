@@ -3202,7 +3202,7 @@ function fld(label, key, value, o = {}) {
 
 // In the tables of a machine, a property or a variant only the settings they have are shown, with links to
 // add the others (a table usually changes one or two things).
-const LAYER_FIELDS = [['env', 'env'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
+const LAYER_FIELDS = [['env', 'env'], ['pre_configure', 'pre configure'], ['pre_build', 'pre build'], ['pre_install', 'pre install'], ['pre_test', 'pre test'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
                       ['test_target', 'test target'], ['list_targets', 'list targets'], ['list_tests', 'list tests'], ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'build vars'],
                       ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
 const CODE_ENV_KEYS = ['env', 'wrapper', 'vars', 'needs', 'requires_env'];  // (the code's own: in its step Environment)
@@ -3258,6 +3258,9 @@ document.addEventListener('click', ev => {
 function layerFieldsAll(l, inherit) {
   const over = inherit ? ' (empty: as for the code)' : '';
   return fld('env', 'env', l.env, {area: true, ph: 'module load …', hint: 'shell lines that set up the environment' + (inherit ? ', added to those of the code' : '')})
+    + [['configure', 'patch -N -p1 < {src}/fix.patch || true'], ['build', 'python3 {src}/scripts/gen_kernels.py'], ['install', 'mkdir -p {prefix}/share'], ['test', 'export OMP_NUM_THREADS=4']].map(([k, ph]) =>
+      fld(`pre ${k}`, `pre_${k}`, l[`pre_${k}`] || '', {area: true, ph: inherit ? '' : ph,
+        hint: `shell lines run before the ${k} step, in its script (${k}.sh: in {src}, in the environment${k === 'test' ? ', inside the test wrapper' : ''}), whatever writes the ${k} commands (a build system, or by hand); only when that step runs${k === 'configure' ? '; changing them configures again' : k === 'test' ? '' : '; changing them builds again'}` + over})).join('')
     + fld('configure', 'configure', l.configure, {area: true, ph: inherit ? '' : 'cmake -S {src} -B {build} -DCMAKE_INSTALL_PREFIX={prefix}',
           hint: 'shell lines, run in {src} before build: the first time, when they, the environment or the wrapper changed, or with Configure; empty: no configure step (e.g. make)' + over})
     + fld('build', 'build', l.build, {area: 'big', ph: inherit ? '' : 'cmake --build {build} -j {jobs}',
@@ -3436,7 +3439,7 @@ const runFields = (l, what) => fld('run vars', 'run_vars', l.run_vars || '', {ar
   + fld('sbatch options', 'run_sbatch', l.run_sbatch || '', {area: true, ph: '--account=s1234\n--partition=normal', hint: 'one per line (they add up)'})
   + fld('requires', 'run_requires_run_env', l.run_requires_run_env || '', {mono: true, ph: 'MPICH_GPU_SUPPORT_ENABLED', hint: 'environment variables the run settings must set (checked when a study is planned)'})
   + fld('runs at once', 'run_parallel', l.run_parallel || '', {mono: true, ph: what ? 'as set before (default 1)' : '1', hint: 'without a scheduler: how many runs at once on the machine, of all studies (1: one after another, nothing else running beside a timed run). With Slurm, Slurm decides: whole nodes for each job with <code>--exclusive</code> in the sbatch options'});
-const EMPTY_LAYER = {env: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
+const EMPTY_LAYER = {env: '', pre_configure: '', pre_build: '', pre_install: '', pre_test: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
 // page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
@@ -3558,6 +3561,7 @@ async function cfgSummary() {
       + row('environment', 'env', CODE_ENV_KEYS.filter(k => isSet(f[k])).map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])} ${sumVal(f[k], 4)}</div>`).join(''))
       + row('build system', 'build', `<b>${esc(gen ? BS[sys].label : 'custom')}</b>${gen && isSet(f[sys]) ? ': ' + bsSummary(sys, f[sys]) : gen ? ' <span class="meta">(as the project has it)</span>' : ''}${isSet(f.build_type) ? `<div>build type ${sumVal(f.build_type)}</div>` : ''}`)
       + row(gen ? 'by hand' : 'commands', 'build', hand.map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])}${gen ? ' <span class="meta">(replaces the generated one)</span>' : ''} ${sumVal(f[k], 4)}</div>`).join('') || (gen ? '<span class="meta">none: all generated</span>' : ''))
+      + (['pre_configure', 'pre_build', 'pre_install', 'pre_test'].some(k => isSet(f[k])) ? row('before the steps', 'build', ['pre_configure', 'pre_build', 'pre_install', 'pre_test'].filter(k => isSet(f[k])).map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])} ${sumVal(f[k], 4)}</div>`).join('')) : '')
       + (isSet(f.build_targets) || isSet(f.test_targets) ? row('targets, tests', 'build', [f.build_targets, f.test_targets].filter(isSet).map(x => sumVal(x, 3)).join(' ')) : '')
       + (isSet(f.test_wrapper) || f.test_on_build ? row('tests', 'build', `${isSet(f.test_wrapper) ? 'in ' + sumVal(f.test_wrapper) : ''}${f.test_on_build ? ' after every build' : ''}`) : '')
       + row('by machine property', 'by', Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => `<div><b>${esc(v)} = ${esc(val)}</b>${layerSummary(l)}</div>`)).join(''))

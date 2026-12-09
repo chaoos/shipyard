@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .buildsys import (FLAGS as CMAKE_FLAGS, FLAG_PLACEHOLDERS, MACHINE_FLAGS, env_notes, machine_flags_table, SPEC, scan_cmake, scan_project, visible_presets, PH, cmake_commands, decided_by, merge_cmake, merge_system,
                        system_commands)
-from .config import PLACEHOLDER, toml_name, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
+from .config import PLACEHOLDER, PRE_KEYS, toml_name, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
 from .logs import detect_build_type
 from .names import base_of, env_of, variant_dir
 from .params import instance_dir, recipe_id, split_instance
@@ -144,8 +144,9 @@ def prepare_body(rec: list) -> str:
 
 
 CMD_KEYS = ("configure", "build", "install", "test", "test_wrapper", "build_target", "install_target", "test_target",
-            "list_targets", "list_tests", "test_on_build")
-EXPLAINED = ("configure", "build", "install", "test", "build_target", "test_target", "list_targets", "list_tests")
+            "list_targets", "list_tests", "test_on_build", "pre_configure", "pre_build", "pre_install", "pre_test")
+EXPLAINED = ("pre_configure", "configure", "pre_build", "build", "pre_install", "install", "pre_test", "test", "build_target", "test_target",
+             "list_targets", "list_tests")
 BUILTIN = {"src": "shipyard's checkout of the code for this build", "build": "the build directory of this build",
            "prefix": "the install directory of this build", "root": "the machine's root directory (root)",
            "jobs": "jobs of the machine or environment (default: $(nproc))", "machine": "the machine", "env": "the environment",
@@ -473,7 +474,7 @@ class Render:
     env_src = [x for x in env_src if not (x[0] in seen_l or seen_l.add(x[0]))]  # the same line once (where it is first)
     env_lines = [x for x, _, _ in env_src]
     env_body = substitute("\n".join(env_lines), values, f"{where} env", lists)
-    templates = str(build) + str(configure or "") + str(install or "") + str(test or "") + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
+    templates = str(build) + str(configure or "") + str(install or "") + str(test or "") + "".join(str(cmd[k] or "") for k in PRE_KEYS) + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
     uses_build_type = ("{build_type}" in templates or "{cmake_build_type}" in templates
                        or any(cmd_src.get(k) == "generated" and any(key == "build_type" for _, key in g["tokens"]) for k, g in (gen or {}).items() if g))
     build_body = substitute(str(build).strip("\n"), values, f"{where} build", lists)
@@ -494,6 +495,14 @@ class Render:
       build_body = line + build_body
       install_body = line + install_body if install_body.strip() else install_body
       test_body = line + test_body if test_body.strip() else test_body
+    main = {"configure": configure_body, "build": build_body, "install": install_body, "test": test_body}  # (the commands: Commands)
+    pre = {k: substitute(str(cmd["pre_" + k] or "").strip("\n"), values, f"{where} pre_{k}", lists) for k in main}
+    for k, p in pre.items():  # (pre_configure …: before the step's commands, in its script; any build system)
+      if p.strip() and not main[k].strip():
+        raise ValueError(f"{where}: pre_{k}, but no {k} step to run it before ({'codes.' + code + '.' + k + ', or ' if k != 'build' else ''}"
+                         f"the build system's): leave pre_{k} out, or give it a {k} step")
+    with_pre = {k: f"# before the {k} step (pre_{k})\n{pre[k]}\n# the {k} step\n{main[k]}" if pre[k].strip() else main[k] for k in main}
+    configure_body, build_body, install_body, test_body = (with_pre[k] for k in ("configure", "build", "install", "test"))
     label = f"{where}" + (f" (build {build_id})" if build_id else "")
     env_sh = (f"# shipyard: environment of {label}\n# source it to use or rebuild the build by hand"
               + (f"; run inside: {wrapper}" if wrapper else "") + f"\n{env_body}\n"
@@ -518,7 +527,7 @@ class Render:
         info, inactive = cfg.layer_info(code, machine, variant)
       bodies = {"configure": configure_body, "build": build_body, "install": install_body, "test": test_body}
       out_explain = explain_build(cfg, code, machine, build_system, info, inactive, cm_events, bt_events, gen, cmd, cmd_src,
-                                  bodies, values, lists, raw_src, where, bool(cmake_args), bool(make_args))
+                                  {**main, **{f"pre_{k}": p for k, p in pre.items()}}, values, lists, raw_src, where, bool(cmake_args), bool(make_args))
       out_explain["environment"] = explain_env(env_src, bodies, values, lists, where, build_system, cmd, cmd_src, mflags, info)
       if project and build_system == "cmake":
         out_explain["project"] = {k: project[k] for k in ("found", "path", "files", "install", "tests", "error")} | {

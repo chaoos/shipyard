@@ -23,7 +23,8 @@ MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "descri
 ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description", "run", "flags"}
 # flags: [machines.M.flags], [machines.M.envs.E.flags] (c, cxx, fortran, cuda, hip, ld = [...]): those of the machine,
 # then the environment's, are the first layer of the flag lists of a generated build system (buildsys.MACHINE_FLAGS)
-LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs",
+PRE_KEYS = ("pre_configure", "pre_build", "pre_install", "pre_test")  # (shell lines run before that step, in its script: any build system)
+LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs", *PRE_KEYS,
               "requires_env", "build_type", "build_target", "install_target", "test_target",
               "list_targets", "list_tests", "cmake", "make", "autotools", "meson"}
 # list_targets, list_tests: commands that print the targets and tests of a build, run in its build directory
@@ -69,7 +70,7 @@ BY_UNSET = "unset"  # [codes.C.by.VAR.unset]: for the machines (environments) th
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
   **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "branch", "configure", "build", "install", "test", "test_wrapper",
-                                                              "build_type")},
+                                                              "build_type", *PRE_KEYS)},
   "test_on_build": (lambda v: isinstance(v, bool), "true or false"),
   "env": (lambda v: isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v), "shell lines (a string or a list of them)"),
   "vars": (lambda v: isinstance(v, dict) and all(isinstance(x, SCALAR) or isinstance(x, list) and all(isinstance(y, SCALAR) for y in x)

@@ -73,6 +73,12 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   help`, `ctest --test-dir {build} -N`; make's `... name`, ninja's `name: phony`, ctest's `Test #1:
   name`, or a name per line), run in the build directory on the machine after every build (also of
   some targets) and configure, and with *List*.
+  Commands before a step, with any build system (also a generated one): `pre_configure`,
+  `pre_build`, `pre_install`, `pre_test` (shell lines, e.g. `pre_configure = "./autogen.sh"`), run
+  in that step's script just before its command (in `{src}`, after the environment is loaded; a
+  failing line fails the step, a `cd` carries over to the step's command). Like `build` they can be set per layer, the most specific one
+  wins. Changing one makes the build stale (`pre_configure`: configured anew). A `pre_X` without an
+  `X` step is an error.
 - **Layers**, from general to specific: machine, environment, code, `[codes.C.by.VAR.VALUE]` (for the
   machines or environments whose var VAR has that value, e.g. the Kokkos backend by
   `vars = { gpu = "nvidia" }`; `unset` for those that do not set the var at all, `default` for the rest), `[codes.C.on.M]` or `[codes.C.on."M%E"]`,
