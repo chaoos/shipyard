@@ -124,6 +124,16 @@ th.sort-desc::after { content: ' ▼'; }
 #matrix td.code.leaf .meta { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 #matrix th.c2 { width: auto; }
 #matrix tr.gin > td:not(.grp) { border-bottom-style: dashed; }
+/* scrolled (in its own box: down and sideways), the header rows stay on top and the code and variant columns on the
+   left (each with a background; their borders as shadows, which stay with them) */
+.mwrap { overflow: auto; max-height: calc(100vh - 150px); }
+#matrix thead { position: sticky; top: 0; z-index: 3; }
+#matrix thead th { background: var(--panel); box-shadow: inset 0 -1px var(--line); }
+#matrix td.code { position: sticky; left: 0; z-index: 1; background: var(--panel); }
+#matrix td.code.leaf { left: 150px; box-shadow: inset -1px 0 var(--line); }
+#matrix.compact td.code.leaf { left: 110px; }
+#matrix td.code.grp { box-shadow: inset -1px 0 var(--line); }
+#matrix thead th.corner { position: sticky; left: 0; z-index: 4; box-shadow: inset -1px -1px var(--line); }
 td.code .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.code .name { font-weight: 600; }
 td.code .variant { color: var(--muted); font-weight: 400; }
@@ -698,7 +708,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
   <div class="mbar"><input type="text" id="mq" spellcheck="false" placeholder="filter: quda  @daint  @*%gnu  quda:debug@mi300" title="code@machine%env:variant, each part may be left out; * and ?; several: separated by spaces or commas">
     <span id="mchips" class="chips"></span><span id="mopts" class="row" style="margin-left:auto"></span></div>
   <div class="mbar mfilt" id="mfilt"></div>
-  <div class="wrap"><table id="matrix"></table></div>
+  <div class="wrap mwrap"><table id="matrix"></table></div>
   <div id="detail"></div>
   <h2>Recent builds</h2>
   <div class="wrap"><table class="recent" id="recent"></table></div>
@@ -1312,11 +1322,12 @@ function renderMatrix() {
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
-  let h = colgroup + `<tr><th ${twoRows ? 'rowspan="2"' : ''} ${twoCols ? 'colspan="2" class="c2"' : ''}>${ico(corner)}${corner}</th>${cols.map(g => {
+  let h = colgroup + `<thead><tr><th ${twoRows ? 'rowspan="2"' : ''} class="corner${twoCols ? ' c2' : ''}" ${twoCols ? 'colspan="2"' : ''}>${ico(corner)}${corner}</th>${cols.map(g => {
     const n = colsOf(g).length, two = sub(g) && !folded(g);
     return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}" ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''}>${tw(g)}${gHead(g)}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
   }).join('')}</tr>`;
   if (twoRows) h += `<tr>${cols.filter(g => sub(g) && !folded(g)).flatMap(g => g.vis.map(l => `<th class="envh">${lHead(g, l)}</th>`)).join('')}</tr>`;
+  h += '</thead><tbody>';  // (the header rows stay on top, the code and variant columns on the left, as the matrix scrolls)
   // the rows: the group (machine or code) in the first column, spanning the rows of its environments or
   // variants, each of them alike in the second; a group without them, or folded: one row over both columns
   const gCell = (g, span, both) => {
@@ -1360,7 +1371,7 @@ function renderMatrix() {
   if (!s.rows.length || !s.machines.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">No ${s.machines.length ? 'codes' : 'machines'} configured yet: add them under <a href="#/config">Configuration</a>.</td></tr>`;
   else if (!rows.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">Nothing matches the filter.</td></tr>`;
   const t = $('#matrix');
-  t.innerHTML = h;
+  t.innerHTML = h + '</tbody>';
   t.classList.toggle('compact', mv.compact);
   t.style.minWidth = mv.compact ? `${(twoCols ? 250 : 200) + 30 * flatCols.length}px` : `${(twoCols ? 340 : 260) + 190 * flatCols.length}px`;
   const stale = all.filter(c => c.state === 'stale' && (!filtering || pass(c)));
