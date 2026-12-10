@@ -25,7 +25,7 @@ class Editing:
   # editing the configuration (the page)
   def config_view(self) -> dict:
     out = {"path": str(self.config_path), "dir": str(self.config_path.parent), "error": None, "machines": {},
-           "codes": {}, "example": str(HUB_DIR / "shipyard.example.toml")}
+           "codes": {}, "deleted": self.history_deleted(("machines", "codes")), "example": str(HUB_DIR / "shipyard.example.toml")}
     try:
       cfg = self.config()
     except ValueError as e:
@@ -81,14 +81,15 @@ class Editing:
     return f, rest
 
   def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False, data=None, renames=None,
-                  explain=None, dry=False, origin=None, restore=None) -> dict:
+                  explain=None, dry=False, origin=None, restore=None, restore_of=None) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<name>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written. Renaming it (or
     variants of a code, environments of a machine: renames {old: new}; "": the machine without environments)
     moves its builds to the new name (rename_history). dry: nothing written, the TOML it would write, where, and
     what would be wrong with the configuration then (error: None if nothing). Each save is a version of it (history):
-    origin (default: TOML or form), restore: the version it restores."""
+    origin (default: TOML or form), restore: the version it restores (restore_of: of a removed one, its history's key:
+    the new one's history goes on from it)."""
     if kind not in ("machines", "codes"):
       raise NotFound(kind)
     with self.lock:
@@ -157,17 +158,21 @@ class Editing:
         return self.explain_draft(cfg, overrides, new, explain)
       after = Config(cfg.path, overrides)
       self.check_renders(cfg, after)  # (raises if the configuration would not be valid)
+      if create and restore_of:
+        self.history_check_restore_of(kind, restore_of)
       if not create:
         self.history_sync(kind, name)  # (as it was: if the history does not have it yet)
-      self.write_config(overrides)
-      if create:
-        self.history_aside(kind, new)
-      else:
-        self.history_rename(kind, name, new)
-      notes = [f"restored version {int(restore)}"] if restore else []
-      notes += [f"renamed from {name}"] if not create and new != name else []
-      self.history_saved(kind, new, "restore" if restore else "created" if create else origin or ("TOML" if raw is not None else "form"),
-                         "; ".join(notes) or None, {"TOML": text})
+      with self.history_hold(kind, new), self.history_hold(kind, name):
+        self.write_config(overrides)
+        if create:  # (a new one: the history of its name goes on; restored from a removed one: that one's)
+          if restore_of:
+            self.history_rename(kind, restore_of, new)
+        else:
+          self.history_rename(kind, name, new)
+        notes = [f"restored version {int(restore)}" + (f" of removed {kind[:-1]} {restore_of.split('~')[0]}" if restore_of else "")] if restore else []
+        notes += [f"renamed from {name}"] if not create and new != name else []
+        self.history_saved(kind, new, "restore" if restore else "created" if create else origin or ("TOML" if raw is not None else "form"),
+                           "; ".join(notes) or None, {"TOML": text})
       moved = []
       if not create and new != name:
         moved.append(f"{name} → {new}: {self.rename_history(kind, name, new)} builds")
@@ -670,8 +675,9 @@ true""", timeout=60).decode("utf-8", "replace")
       f, rest = self.without(cfg, kind, name)
       Config(cfg.path, {f: rest})
       self.history_sync(kind, name)
-      self.write_config({f: rest})
-      self.history_record(kind, name, {}, "deleted")
+      with self.history_hold(kind, name):
+        self.write_config({f: rest})
+        self.history_record(kind, name, {}, "deleted", path=str(f))
       return {"file": str(f)}
 
   def write_config(self, files: dict):

@@ -358,9 +358,11 @@ is kept while the page refreshes, and in the browser.
   checks ssh, the root, `git`, and that each environment loads.
 - **History:** each save of a machine, code or study is a version of it, kept in shipyard's
   database (`versions`, the texts in `blobs`, each once): a machine's or code's TOML; a study's
-  study.toml, job scripts and the files it names (not its results). Before a save, what is there
-  is compared with the last version: the first time it is kept *as found*, a change made outside
-  shipyard (an editor) as *changed outside shipyard*. Tab *History* (of a machine or a code; a
+  study.toml, job scripts and the files it names (not its results). Whenever shipyard reads them
+  anew (a file changed) and before a save, what is there is compared with the last version: the
+  first time it is kept *as found*, a change made outside shipyard (an editor) as *changed outside
+  shipyard*, one removed outside shipyard as *deleted* (a study: only if its study.toml is gone, not
+  if it is only no longer in the studies globs). Tab *History* (of a machine or a code; a
   study's *Settings* → *History*) lists them, newest first: when, how (form, TOML, Post-process,
   Plot, build type, restored, …) and what changed, key by key (`targets: + benchmarks`,
   `vars.n: "4" → "8"`, `job.sh: +2 −0 lines`); a version shows what it changed (against the one
@@ -368,7 +370,10 @@ is kept while the page refreshes, and in the browser.
   study: into its form; into its TOML if only study.toml differs, its comments stay), not saved:
   *Save* makes it the current one, checked as a whole as any change. A renamed machine or code
   takes its history along (a version from before is restored under its name now). A removed one's
-  history ends with *deleted*; a new one of that name starts its own.
+  history ends with *deleted*; *Deleted* at the end of the configuration's list (machines, codes)
+  and of the studies' list shows it, and *Restore…* there loads a version into a new one, not
+  saved: creating it makes it again, its history going on. A machine or code made again under its
+  name goes on in its history too; a new study that gets a removed one's id starts its own.
 - **Renaming** a code, variant, machine or environment takes its builds along; the next build of a
   renamed code or variant starts in the new directories. After renaming by hand in the TOML:
   `shipyard renamed quda:old quda:new`, `renamed old new`, `renamed @old @new`,

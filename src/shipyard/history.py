@@ -4,18 +4,24 @@ A version is the files of the thing as they were then: a machine's or code's own
 study.toml and the files it names (job scripts, files, hooks, patches). Their texts are in blobs (each once, by its
 hash); versions has, per thing, its number n (1, 2, …), when, how it came about (origin) and its files' hashes.
 Before a save, what is there now is compared with the last version: the first time it is kept as found, a change
-made outside shipyard as such. A renamed machine or code takes its history along."""
+made outside shipyard as such; so is one shipyard notices when it reads the files again (they changed), and one
+removed outside shipyard (deleted). A renamed machine or code takes its history along. A name has one history: a
+machine or code removed and made again (or restored) goes on in it; a study's id, given anew, starts its own (the
+one before kept apart: KEY~ID), as does a history a rename lands on. A removed one can be restored from (a new one)."""
 
 from __future__ import annotations
+import contextlib
 import difflib
 import hashlib
 import json
 import re
+import sqlite3
 import tempfile
 import time
 import tomllib
 from pathlib import Path
 
+from .common import log
 from .forms import entity_text
 from .hub import NotFound
 
@@ -123,6 +129,90 @@ def changes(kind: str, a: dict, b: dict, renamed: str | None = None) -> list[str
 class History:
   """Yard: the versions of machines, codes and studies."""
 
+  def history_init(self):
+    """(A history kept apart was NAME#ID: now NAME~ID, as an address can have it.)"""
+    self.db.execute("UPDATE versions SET name=replace(name, '#', '~') WHERE name LIKE '%#%'")
+    self.db.commit()
+
+  @contextlib.contextmanager
+  def history_hold(self, kind, name):
+    """While shipyard saves it: what it writes is not taken for a change made outside shipyard."""
+    held = self.__dict__.setdefault("_hist_hold", set())
+    key = (kind, name)
+    held.add(key)
+    try:
+      yield
+    finally:
+      held.discard(key)
+
+  def history_held(self, kind, name) -> bool:
+    return (kind, name) in self.__dict__.get("_hist_hold", ())
+
+  def history_where(self, kind, name) -> str | None:
+    """The file it is in now (a study: its study.toml)."""
+    try:
+      if kind in ("machines", "codes"):
+        return str(self.config().origin[(kind, name)])
+      return str(self.study_entry(name)[0])
+    except Exception:
+      return None
+
+  def history_live(self, kind) -> dict[str, dict]:
+    """{name: its last version} of the histories of kind that do not end with deleted (none kept apart)."""
+    rows = self.q("""SELECT v.* FROM versions v JOIN (SELECT name, MAX(n) AS n FROM versions WHERE kind=? GROUP BY name) m
+                     ON v.name=m.name AND v.n=m.n WHERE v.kind=? AND v.origin != 'deleted' AND v.name NOT LIKE '%~%'""", (kind, kind))
+    return {r["name"]: r for r in rows}
+
+  def history_scan_config(self, cfg):
+    """The configuration read anew (a file of it changed): each machine and code as it is now kept if the history
+    does not have it (the first time: as found; else changed outside shipyard), one no longer there: deleted."""
+    try:
+      for kind in ("machines", "codes"):
+        names = getattr(cfg, kind)
+        for name in names:
+          if not self.history_held(kind, name):
+            self.history_sync(kind, name)
+        for name, last in self.history_live(kind).items():
+          if name not in names and not self.history_held(kind, name):
+            self.history_record(kind, name, {}, "deleted", "outside shipyard", last["path"])
+    except Exception as e:  # (the history never stands in the way of reading the configuration)
+      log.warning(f"history: {e}")
+
+  def history_scan_studies(self, changed: list[str], names: set[str]):
+    """Studies read anew (changed: their names) kept as for the configuration; one no longer there whose study.toml
+    is gone: deleted (not one only no longer in the studies globs)."""
+    try:
+      for name in changed:
+        if not self.history_held("studies", name):
+          self.history_sync("studies", name)
+      for name, last in self.history_live("studies").items():
+        if name in names or self.history_held("studies", name):
+          continue
+        if last["path"] and not Path(last["path"]).exists():
+          self.history_record("studies", name, {}, "deleted", "outside shipyard", last["path"])
+    except Exception as e:
+      log.warning(f"history: {e}")
+
+  def history_deleted(self, kinds=KINDS) -> list[dict]:
+    """The removed machines, codes and studies whose history is kept: [{kind, key (of its history), name, n, at,
+    title (a study's)}], the last removed first."""
+    out = []
+    for kind in kinds:
+      rows = self.q("""SELECT v.* FROM versions v JOIN (SELECT name, MAX(n) AS n FROM versions WHERE kind=? GROUP BY name) m
+                       ON v.name=m.name AND v.n=m.n WHERE v.kind=? AND v.origin = 'deleted'""", (kind, kind))
+      for r in rows:
+        name = r["name"].split("~")[0]
+        title = None
+        if kind == "studies":
+          before = self.q("SELECT * FROM versions WHERE kind=? AND name=? AND n<? ORDER BY n DESC LIMIT 1", (kind, r["name"], r["n"]))
+          if before:
+            try:
+              title = tomllib.loads(next(iter(self.history_files(before[0]).values()), "")).get("title")
+            except (tomllib.TOMLDecodeError, StopIteration):
+              pass
+        out.append({"kind": kind, "key": r["name"], "name": name, "n": r["n"], "at": r["at"], "note": r["note"], "title": title})
+    return sorted(out, key=lambda x: -x["at"])
+
   def history_now(self, kind, name) -> dict[str, str] | None:
     """The files of a machine, code or study as they are now (None: there is none)."""
     if kind in ("machines", "codes"):
@@ -151,20 +241,31 @@ class History:
       f"SELECT hash, text FROM blobs WHERE hash IN ({','.join('?' * len(hashes))})", tuple(hashes.values()))} if hashes else {}
     return {k: texts.get(h, "") for k, h in hashes.items()}
 
-  def history_record(self, kind, name, files: dict[str, str], origin: str, note: str | None = None) -> int | None:
+  def history_record(self, kind, name, files: dict[str, str], origin: str, note: str | None = None,
+                     path: str | None = None) -> int | None:
     """A new version of it (files as they are now; not if they are those of its last version, unless deleted):
-    its number."""
+    its number. path: the file it is in (a study: its study.toml; default: where it is now)."""
     hashes = {k: blob_hash(t) for k, t in files.items()}
     with self.lock:
       last = self.history_last(kind, name)
       if last and origin != "deleted" and last["origin"] != "deleted" and json.loads(last["files"] or "{}") == hashes:
+        if path and not last["path"]:
+          self.db.execute("UPDATE versions SET path=? WHERE id=?", (path, last["id"]))
+          self.db.commit()
+        return None
+      if last and origin == "deleted" and last["origin"] == "deleted":
         return None
       for k, t in files.items():
         self.db.execute("INSERT OR IGNORE INTO blobs (hash, text) VALUES (?, ?)", (hashes[k], t))
       n = (last["n"] if last else 0) + 1
-      self.db.execute("INSERT INTO versions (kind, name, n, at, origin, note, as_name, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                      (kind, name, n, time.time(), origin, note, name, json.dumps(hashes)))
-      self.db.commit()
+      try:
+        self.db.execute("INSERT INTO versions (kind, name, n, at, origin, note, as_name, files, path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (kind, name, n, time.time(), origin, note, name.split("~")[0], json.dumps(hashes),
+                         path or (last or {}).get("path") if origin == "deleted" else path or self.history_where(kind, name)))
+        self.db.commit()
+      except sqlite3.IntegrityError:  # (another shipyard, e.g. the CLI, kept it just now)
+        self.db.rollback()
+        return None
     return n
 
   def history_sync(self, kind, name):
@@ -174,23 +275,32 @@ class History:
     if now is None:
       return
     last = self.history_last(kind, name)
-    origin = "found" if last is None or last["origin"] == "deleted" else "outside"
-    self.history_record(kind, name, now, origin)
+    if last and last["origin"] == "deleted" and kind == "studies":  # (a new study of that id: its own history)
+      self.history_aside(kind, name)
+      last = None
+    self.history_record(kind, name, now, "found" if last is None or last["origin"] == "deleted" else "outside",
+                        "again" if last and last["origin"] == "deleted" else None)
 
   def history_aside(self, kind, name):
     """The history a name has from before (a machine, code or study of that name removed): kept apart, the new one's
     starts anew."""
     last = self.history_last(kind, name)
     if last:
-      self.x("UPDATE versions SET name=? WHERE kind=? AND name=?", (f"{name}#{last['id']}", kind, name))
+      self.x("UPDATE versions SET name=? WHERE kind=? AND name=?", (f"{name}~{last['id']}", kind, name))
 
   def history_rename(self, kind, old, new):
-    """A renamed machine or code takes its history along."""
+    """A renamed machine or code takes its history along (so does one restored from a removed one's: old its key)."""
     if old == new:
       return
     with self.lock:
       self.history_aside(kind, new)
       self.x("UPDATE versions SET name=? WHERE kind=? AND name=?", (new, kind, old))
+
+  def history_check_restore_of(self, kind, key):
+    """A removed one's history (its key) that a new one is restored from."""
+    last = self.history_last(kind, key)
+    if not last or last["origin"] != "deleted":
+      raise ValueError(f"no removed {kind[:-1]} {key} to restore")
 
   def history_saved(self, kind, name, origin, note=None, files=None):
     """After a save: the version it made (files: as written; else read)."""
@@ -204,10 +314,12 @@ class History:
     first}. What is there now is kept first if the history does not have it yet."""
     if kind not in KINDS:
       raise NotFound(kind)
-    if self.history_now(kind, name) is None:
-      raise NotFound(f"{kind[:-1]} {name}")
-    self.history_sync(kind, name)
+    there = "~" not in name and self.history_now(kind, name) is not None
+    if there:
+      self.history_sync(kind, name)
     rows = self.q("SELECT * FROM versions WHERE kind=? AND name=? ORDER BY n", (kind, name))
+    if not rows:
+      raise NotFound(f"{kind[:-1]} {name}")
     out, prev, prev_name = [], {}, None
     for v in rows:
       files = self.history_files(v)
@@ -217,7 +329,8 @@ class History:
                   "changes": [] if first or v["origin"] == "deleted" else changes(
                     kind, prev, files, f"{prev_name} → {v['as_name']}" if prev_name and prev_name != v["as_name"] else None)})
       prev, prev_name = files, v["as_name"]
-    return {"kind": kind, "name": name, "versions": out[::-1]}
+    return {"kind": kind, "name": name, "versions": out[::-1], "deleted": not there,
+            "shown": name.split("~")[0]}
 
   def history_version(self, kind, name, n) -> dict:
     rows = self.q("SELECT * FROM versions WHERE kind=? AND name=? AND n=?", (kind, name, int(n)))
@@ -256,17 +369,18 @@ class History:
     if v["origin"] == "deleted":
       raise ValueError(f"version {n} is the removal: restore the one before it")
     files = self.history_files(v)
+    gone = self.history_last(kind, name)["origin"] == "deleted"
     if kind in ("machines", "codes"):  # (one of before a rename: under the name it has now, as saving it renames it)
       raw = files.get(TOML_KEY, "")
-      if v["as_name"] != name:
+      if v["as_name"] != name and not gone:
         raw = re.sub(rf"^(\s*\[\[?\s*{kind}\.){re.escape(v['as_name'])}(?=\s*[\].])", lambda m: m[1] + name, raw, flags=re.M)
       return {"raw": raw}
     from .studies import study_to_form
-    now = self.history_now(kind, name) or {}
-    f, _ = self.study_entry(name)
-    raw = files.get(f.name, next(iter(files.values()), ""))
-    rest = lambda d: {k: t for k, t in d.items() if k != f.name}  # noqa: E731
-    if rest(files) == rest(now):
+    now = {} if gone else self.history_now(kind, name) or {}
+    main = Path(self.history_where(kind, name) or v["path"] or "study.toml").name if not gone else next(iter(files), "study.toml")
+    raw = files.get(main, next(iter(files.values()), ""))
+    rest = lambda d: {k: t for k, t in d.items() if k != main}  # noqa: E731
+    if not gone and rest(files) == rest(now):
       return {"raw": raw, "toml_only": True}
     try:
       data = tomllib.loads(raw)
@@ -278,5 +392,8 @@ class History:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(t)
       form = study_to_form(data, Path(d))
-    form["name"] = name
-    return {"raw": raw, "toml_only": False, "form": form}
+    if gone:  # (a new study: its id the next one; its title as it was)
+      form.pop("name", None)
+    else:
+      form["name"] = name
+    return {"raw": raw, "toml_only": False, "form": form, "deleted": gone}

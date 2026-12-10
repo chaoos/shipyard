@@ -112,5 +112,6 @@ COLUMNS = [("runs", "computed", "TEXT"),  # JSON: the study's computed values of
            ("builds", "tests_of", "INTEGER"), ("builds", "run_tests", "INTEGER"),  # (run_tests: a build that tests too)
            ("builds", "tests", "TEXT"),  # JSON: the result of its test step (parse_tests)
            ("builds", "install_sh", "TEXT"), ("builds", "test_sh", "TEXT"),
-           ("builds", "target", "TEXT")]  # a Build of some targets only (build_target): them, separated by spaces
+           ("builds", "target", "TEXT"),  # a Build of some targets only (build_target): them, separated by spaces
+           ("versions", "path", "TEXT")]  # the file it was in (a study: its study.toml): one removed outside shipyard is gone  # a Build of some targets only (build_target): them, separated by spaces
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last

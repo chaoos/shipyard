@@ -230,7 +230,7 @@ class Runs:
     """{name: Study, or {"error", "path"}} (read again when their files change)."""
     cfg = self.config()
     cache = getattr(self, "_studies", {})
-    out, seen = {}, {}
+    out, seen, changed = {}, {}, []
     for f in study_files(cfg):
       hooks_mtime = max((p.stat().st_mtime for p in f.parent.glob("*.py")), default=0)
       key = (str(f), f.stat().st_mtime, hooks_mtime, id(cfg))
@@ -243,6 +243,7 @@ class Runs:
           s.read_mtimes = [(x, mtime_of(x)) for x in s.read]
         except (ValueError, OSError) as e:
           s = {"error": str(e), "path": str(f), "name": f.parent.name}
+        changed.append(s.name if isinstance(s, Study) else s["name"])
       seen[key] = s
       name = s.name if isinstance(s, Study) else s["name"]
       if name in out:
@@ -250,6 +251,9 @@ class Runs:
         s = {"error": f"two studies are called {name}: {other} and {f}", "path": str(f), "name": name}
       out[name] = s
     self._studies = seen
+    if changed or set(out) != getattr(self, "_study_names", None):  # (what changed outside shipyard: in the history)
+      self._study_names = set(out)
+      self.history_scan_studies(changed, set(out))
     return out
 
   def study(self, name, trial=False) -> Study:
@@ -442,18 +446,23 @@ class Runs:
     finally:
       shutil.rmtree(check, ignore_errors=True)
 
-  def save_study(self, name, form, location=None, results=True, origin="form", restore=None) -> dict:
+  def save_study(self, name, form, location=None, results=True, origin="form", restore=None, restore_of=None) -> dict:
     """Create (name None: in location, a studies glob) or change a study from the page's form: its study.toml, job
     script, files and hooks. Checked as a whole first (in a scratch directory); nothing is written if it is wrong.
-    Each save is a version of it (history): origin, restore (the version it restores)."""
+    Each save is a version of it (history): origin, restore (the version it restores; restore_of: of a removed
+    study, its history's key: the new one's history goes on from it)."""
+    if restore_of:
+      self.history_check_restore_of("studies", restore_of)
     dr = self.study_draft(name, form, location)
+    with self.history_hold("studies", dr["new"]):
+      return self.save_study_held(name, dr, results, origin, restore, restore_of)
+
+  def save_study_held(self, name, dr, results, origin, restore, restore_of) -> dict:
     f, target, data, files, old = dr["f"], dr["target"], dr["data"], dr["files"], dr["old"]
     with self.draft_study(dr) as s:
       s.points()
     if name:
       self.history_sync("studies", name)  # (as it was: if the history does not have it yet)
-    else:
-      self.history_aside("studies", dr["new"])
     if target != f:
       f.parent.rename(target.parent)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -465,8 +474,13 @@ class Runs:
       tmp = p.with_name(f".{p.name}.tmp")
       tmp.write_text(t)
       tmp.replace(p)
+    if not name:  # (a new one: its own history, or the one it is restored from)
+      if restore_of:
+        self.history_rename("studies", restore_of, dr["new"])
+      else:
+        self.history_aside("studies", dr["new"])
     self.history_saved("studies", dr["new"], "restore" if restore else origin if name else "created",
-                       f"restored version {int(restore)}" if restore else None)
+                       f"restored version {int(restore)}" + (f" of removed study {restore_of.split('~')[0]}" if restore_of else "") if restore else None)
     self.changed()
     if name and results:  # (the values taken may have changed: anew from the runs' files)
       try:
@@ -497,11 +511,12 @@ class Runs:
       s.points()
     finally:
       check.unlink(missing_ok=True)
-    self.history_sync("studies", name)
-    tmp = f.with_name(f".{f.name}.tmp")
-    tmp.write_text(raw)
-    tmp.replace(f)
-    self.history_saved("studies", name, "restore" if restore else "TOML", f"restored version {int(restore)}" if restore else None)
+    with self.history_hold("studies", name):
+      self.history_sync("studies", name)
+      tmp = f.with_name(f".{f.name}.tmp")
+      tmp.write_text(raw)
+      tmp.replace(f)
+      self.history_saved("studies", name, "restore" if restore else "TOML", f"restored version {int(restore)}" if restore else None)
     self.changed()
     try:  # (the values taken may have changed: anew from the runs' files)
       self.write_results(self.study(name), again=True)
@@ -995,8 +1010,9 @@ rm -rf "$d"
       self.x("DELETE FROM settings WHERE key=?", (f"trial:{name}",))
       self.x("DELETE FROM studies WHERE name=?", (name,))
       self.history_sync("studies", name)
-    shutil.rmtree(f.parent)
-    self.history_record("studies", name, {}, "deleted")
+    with self.history_hold("studies", name):
+      shutil.rmtree(f.parent)
+      self.history_record("studies", name, {}, "deleted", path=str(f))
     self.changed()
     return {"removed": str(f.parent)}
 

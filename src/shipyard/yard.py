@@ -53,6 +53,7 @@ class Yard(Editing, Render, Remotes, Status, Jobs, Runs, History):
       if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
         self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     self.db.commit()
+    self.history_init()
 
   # database
   def q(self, sql, args=()) -> list[dict]:
@@ -103,6 +104,8 @@ class Yard(Editing, Render, Remotes, Status, Jobs, Runs, History):
           self._config, self.config_error = None, f"{self.config_path}: {e}"
         self.snapshots.clear()
         self.changed()
+        if self._config is not None:  # (what changed outside shipyard: kept in the history)
+          self.history_scan_config(self._config)
       if self._config is None:
         raise ValueError(self.config_error)
       return self._config

@@ -2346,6 +2346,7 @@ function renderCfgList() {
     <div class="sep"></div>
     <h4>${ico('code')}Codes <button class="small" data-cfg-new="codes" ${Object.keys(d.machines).length ? '' : 'disabled title="Add a machine first"'}>+ Add</button></h4>
     ${Object.entries(d.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
+    ${deletedHtml(d.deleted)}
     <div class="sep"></div>
     <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/NAME.toml</code>, <code>codes/NAME.toml</code>). Each save is a version of it: its History.</div>`;
 }
@@ -3755,7 +3756,7 @@ function renderCfgEditor() {
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; return; }
   const key = `${kind}/${name}/${cfgTab}`;
   if (cfgShown === key) return;  // (keeps what is being typed)
-  if (cfgRestore && (cfgRestore.key !== `${kind}/${name}` || cfgTab !== 'toml')) cfgRestore = null;
+  if (cfgRestore && (cfgRestore.key !== `${kind}/${name || ''}` || cfgTab !== 'toml')) cfgRestore = null;
   cfgShown = key; cfgDirty = false; cfgOut = '';
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
   if (cfgStepOf !== kind + '/' + name) { cfgStep = ''; cfgStepOf = kind + '/' + name; }
@@ -3771,7 +3772,8 @@ function renderCfgEditor() {
   } else if (cfgTab === 'toml') {
     const raw = cfgRestore ? cfgRestore.raw : e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.NAME.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n'
       : '[codes.NAME]\npath = "~/projects/NAME"\nbuild = \'\'\'\n\n\'\'\'\n');
-    body = `${cfgRestore ? `<div class="banner info" style="margin:8px 0">Version ${cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a></div>` : ''}
+    body = `${cfgRestore ? `<div class="banner info" style="margin:8px 0">${cfgRestore.of ? `Version ${cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a data-hback>Start empty instead</a>`
+      : `Version ${cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a>`}</div>` : ''}
       <p class="help">The ${kind.slice(0, -1)} as TOML: comments stay. The tables must all be <code>[${kind}.NAME…]</code> of one ${kind.slice(0, -1)} (renaming it here renames it).</p>
       <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>`;
   } else if (kind === 'machines') {
@@ -3996,7 +3998,7 @@ async function cfgAction(what) {
   try {
     if (what === 'save') {
       let body;
-      if (cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: cfgRestore ? cfgRestore.n : null};
+      if (cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: cfgRestore ? cfgRestore.n : null, restore_of: cfgRestore ? cfgRestore.of : null};
       else { const f = gatherForm(); body = {form: f, name: f.name}; }
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
       cfgDirty = false; cfgShown = null; cfgRestore = null;
@@ -4161,7 +4163,7 @@ async function loadRun(now) {
   renderRunInnerKeep();
 }
 async function loadStudyForm() {
-  runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null; runRestore = null;
+  runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null; runRestore = null; runRestoreOf = null;
   runPrev = null; runPrevPick = null; runTest = null;
   runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
   const tomlOn = !!(runToml && runToml.on && runToml.name === runSel);
@@ -4176,8 +4178,9 @@ async function loadStudyForm() {
 // as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file)}
 let runToml = null;
 const studyTomlSeg = mode => `<span class="segs" style="margin:0 0 0 10px"><a class="${mode === 'form' ? 'on' : ''}" data-stoml="form" title="${runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${mode === 'toml' ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a><a class="${mode === 'history' ? 'on' : ''}" data-stoml="history" title="Its versions: each save one, what it changed, restoring one">History</a></span>`;
-let runRestore = null;  // (a version loaded into the form or the TOML, not saved: its number)
-const restoreBanner = () => runRestore ? `<div class="banner info" style="margin-top:8px">Version ${runRestore} of the study, not saved: <b>Save</b> makes it the current one (checked as a whole first); <b>Revert</b> goes back to how it is now.</div>` : '';
+let runRestore = null, runRestoreOf = null;  // (a version loaded into the form or the TOML, not saved: its number; of a removed study: its history's key)
+const restoreBanner = () => !runRestore ? '' : runRestoreOf ? `<div class="banner info" style="margin-top:8px">Version ${runRestore} of the removed study ${esc(runRestoreOf.split('~')[0])}, not saved: creating it makes it again, a new study (its history goes on; its id the next one).</div>`
+  : `<div class="banner info" style="margin-top:8px">Version ${runRestore} of the study, not saved: <b>Save</b> makes it the current one (checked as a whole first); <b>Revert</b> goes back to how it is now.</div>`;
 function studyHistHtml() {
   return `<div class="editor" id="study-hist" style="margin-top:8px">
     <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('history')}
@@ -4232,14 +4235,16 @@ $('#run-view').addEventListener('click', async ev => {
 // --- History: the versions of a machine, code or study (a save each), what each changed, restoring one ----------------
 // vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now), diff, err}
 let vhist = null;
-async function vhistLoad(kind, name) {
+async function vhistLoad(kind, name, box) {
   const was = vhist && vhist.kind === kind && vhist.name === name ? vhist : null;
-  const h = vhist = {kind, name, data: was ? was.data : null, sel: was ? was.sel : null, against: was ? was.against : 'prev', diff: was ? was.diff : null, err: null};
+  const h = vhist = {kind, name, box: box || (kind === 'studies' ? '#run-view .vhist' : '#cfg-editor .vhist'), data: was ? was.data : null,
+    sel: was ? was.sel : null, against: was ? was.against : 'prev', diff: was ? was.diff : null, err: null};
+  vhistRender();
   try { h.data = await api(`/api/history/${kind}/${encodeURIComponent(name)}`); }
   catch (e) { h.err = e.message; }
   if (vhist !== h) return;
   const vs = h.data ? h.data.versions : [];
-  if (!vs.some(v => v.n === h.sel)) h.sel = vs.length ? vs[0].n : null;
+  if (!vs.some(v => v.n === h.sel)) h.sel = vs.length ? vs[h.data.deleted && vs.length > 1 ? 1 : 0].n : null;  // (a removed one: the version before)
   vhistRender();
   if (h.sel) vhistDiff();
 }
@@ -4254,7 +4259,7 @@ async function vhistDiff() {
   vhistRender();
 }
 function vhistRender() {  // (in the view it is of: the configuration's editor stays in the page, hidden, as the study's)
-  const h = vhist, box = h && $(h.kind === 'studies' ? '#run-view .vhist' : '#cfg-editor .vhist');
+  const h = vhist, box = h && $(h.box);
   if (box) box.innerHTML = vhistHtml(h.kind, h.name);
 }
 function vhistHtml(kind, name) {
@@ -4262,14 +4267,14 @@ function vhistHtml(kind, name) {
   if (!h || h.kind !== kind || h.name !== name) return '<p class="meta pulse">loading…</p>';
   if (h.err) return `<div class="err-inline">${esc(h.err)}</div>`;
   if (!h.data) return '<p class="meta pulse">loading…</p>';
-  const vs = h.data.versions, newest = vs.length ? vs[0].n : 0;
+  const vs = h.data.versions, newest = vs.length ? vs[0].n : 0, gone = h.data.deleted;
   const sum = v => v.origin === 'deleted' ? 'removed' : !v.changes.length ? '' : esc(v.changes.slice(0, 3).join(' · ')) + (v.changes.length > 3 ? ` <span class="meta">+${v.changes.length - 3} more</span>` : '');
   const list = `<div class="vhbox"><table class="vhlist">${vs.map(v => `<tr data-hv="${v.n}" class="${v.n === h.sel ? 'on' : ''}" title="${esc(v.changes.join('\n'))}">
     <td class="mono">v${v.n}</td><td class="meta" style="white-space:nowrap">${esc(fmtWhen(v.at))}</td>
-    <td style="white-space:nowrap">${esc(v.how)}${v.n === newest ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta">· ${esc(v.note)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
+    <td style="white-space:nowrap">${esc(v.how)}${v.n === newest && !gone ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta">· ${esc(v.note)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
   const v = vs.find(x => x.n === h.sel);
   if (!v) return list;
-  const label = f => f === 'TOML' ? `${h.name}.toml` : f;
+  const label = f => f === 'TOML' ? `${v.as_name || h.data.shown}.toml` : f;
   const d = h.diff, line = l => `<span class="${l[0] === '+' ? 'da' : l[0] === '-' ? 'dr' : 'dl'}">${esc(l)}</span>`;
   let body = '<p class="meta pulse">loading…</p>';
   if (d && d.error) body = `<div class="err-inline">${esc(d.error)}</div>`;
@@ -4282,13 +4287,29 @@ function vhistHtml(kind, name) {
   }
   const first = d && d.a === 'nothing';
   return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b><span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${ago(v.at)})${v.note ? ' · ' + esc(v.note) : ''}</span>
-      <span class="segs" style="margin:0"><a class="${h.against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && h.against === 'prev' ? 'Its files' : 'What it changed'}</a><a class="${h.against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a></span>
-      <span style="margin-left:auto"><button data-hrestore="${v.n}" ${v.n === newest || v.origin === 'deleted' ? `disabled title="${v.origin === 'deleted' ? 'The removal: restore the one before it' : 'This is how it is now'}"` : 'title="Load it into the editor, not saved: Save makes it the current one"'}>Restore…</button></span></div>
+      ${gone ? '' : `<span class="segs" style="margin:0"><a class="${h.against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && h.against === 'prev' ? 'Its files' : 'What it changed'}</a><a class="${h.against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a></span>`}
+      <span style="margin-left:auto"><button data-hrestore="${v.n}" ${(v.n === newest && !gone) || v.origin === 'deleted' ? `disabled title="${v.origin === 'deleted' ? 'The removal: restore the one before it' : 'This is how it is now'}"` : `title="${gone ? `Load it into a new ${h.kind.slice(0, -1)}'s editor, not saved: creating it makes it again` : 'Load it into the editor, not saved: Save makes it the current one'}"`}>Restore…</button></span></div>
     ${body}</div>`;
 }
 async function vhistRestore(n) {
   const h = vhist;
   const r = await api(`/api/history/${h.kind}/${encodeURIComponent(h.name)}/${n}/restore`);
+  if (h.data.deleted) {  // (a removed one: made again, a new one)
+    const dl = $('#vhist-dlg');
+    if (h.kind === 'studies') {
+      if (runFormDirty && !confirm('Discard the changes you have not saved?')) return;
+      if (dl) dl.close();
+      startNewStudy(); runForm = Object.assign(STUDY_DEFAULTS(), r.form); runFormDirty = true; runRestore = n; runRestoreOf = h.name;
+      runSel = null; runData = null; history.replaceState(null, '', '#/runs'); lastHash = location.hash;
+      renderRun();
+    } else {
+      if (!leaveCfg()) return;
+      if (dl) dl.close();
+      cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.shown}; cfgTab = 'toml'; cfgShown = null; cfgDirty = false;
+      if (location.hash === `#/config/${h.kind}/_new`) renderCfgEditor(); else cfgHash(h.kind);
+    }
+    return;
+  }
   if (h.kind === 'studies') {
     if (runSel !== h.name || !runToml) return;
     runRestore = n; runToml.hist = false; runFormErr = null;
@@ -4302,8 +4323,27 @@ async function vhistRestore(n) {
     cfgTab = 'toml'; cfgShown = null; renderCfgEditor();
   }
 }
+// the removed machines, codes (the configuration's list) and studies (the studies' list): their histories, to restore one
+const deletedHtml = xs => !(xs || []).length ? '' : `<div class="sep"></div><details class="cfgdel"><summary class="meta" style="padding:0 8px;cursor:pointer">Deleted (${xs.length})</summary>${xs.map(x => {
+  const what = {machines: 'machine', codes: 'code', studies: 'study'}[x.kind];
+  return `<a class="item" data-hdel="${x.kind}" data-hkey="${esc(x.key)}" data-hlabel="${esc(`Removed ${what} ${x.title || x.name}`)}" title="Its versions until it was removed; restore one">${ico(what)}${esc(x.title || x.name)}${x.title && x.title !== x.name ? ` <span class="meta mono">${esc(x.name)}</span>` : ''}
+    <span class="meta">${what}, removed ${ago(x.at)}${x.note ? ' ' + esc(x.note) : ''}</span></a>`;
+}).join('')}</details>`;
+function openDeletedHist(kind, key, label) {
+  const old = $('#vhist-dlg'); if (old) old.remove();
+  const dl = document.createElement('dialog');
+  dl.id = 'vhist-dlg'; dl.className = 'ask wide';
+  dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(label)}</h4><span style="margin-left:auto"><button data-hclose title="Close">✕</button></span></div>
+    <p class="help">Its versions until it was removed. <b>Restore…</b> loads one into a new ${kind === 'studies' ? 'study' : kind.slice(0, -1)}, not saved: creating it makes it again (its history goes on).</p><div class="vhist"></div>`;
+  document.body.appendChild(dl);
+  dl.addEventListener('close', () => dl.remove());
+  dl.showModal();
+  vhistLoad(kind, key, '#vhist-dlg .vhist');
+}
 document.addEventListener('click', ev => {
-  const t = ev.target;
+  const t = ev.target, hd = t.closest('[data-hdel]');
+  if (hd) { ev.preventDefault(); return openDeletedHist(hd.dataset.hdel, hd.dataset.hkey, hd.dataset.hlabel); }
+  if (t.closest('#vhist-dlg [data-hclose]')) return $('#vhist-dlg').close();
   if (!vhist || !t.closest('.vhist')) return;
   const row = t.closest('[data-hv]');
   if (row) { vhist.sel = +row.dataset.hv; return vhistDiff(); }
@@ -4463,7 +4503,7 @@ function renderRunList() {
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc((st.codes || [st.code]).join(', '))} · ${esc(st.targets.join(', '))}`}</span>
     ${st.counts && Object.keys(st.counts).length ? `<span class="meta">${Object.entries(st.counts).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}
     ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')
-    || '<p class="meta" style="padding:0 8px">No studies yet: <b>+ New</b>.</p>'}`;
+    || '<p class="meta" style="padding:0 8px">No studies yet: <b>+ New</b>.</p>'}${deletedHtml(runMeta.deleted)}`;
 }
 function renderRunInnerKeep() {
   const v = $('#run-view');
@@ -5871,7 +5911,7 @@ const STUDY_DEFAULTS = () => {
   return f;
 };
 function startNewStudy() {
-  runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
+  runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null; runRestore = null; runRestoreOf = null;
   runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
@@ -6491,7 +6531,7 @@ function studyEditorHtml(isNew) {
     <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg('form') : ''}${runFormDirty ? '<span class="meta">changed</span>' : ''}
       <span style="margin-left:auto" class="row">${!isNew ? `<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>` : ''}
         ${runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
-    ${isNew ? '' : restoreBanner()}
+    ${restoreBanner()}
     ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
     <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div>
     <div class="sgrid"><div class="smain">
@@ -7637,7 +7677,7 @@ async function saveStudy(btn) {
   runForm = readStudyForm();
   btn.disabled = true; btn.classList.add('busy');
   try {
-    const r = runNew ? await api('/api/studies', {location: runLoc, form: runForm})
+    const r = runNew ? await api('/api/studies', {location: runLoc, form: runForm, restore: runRestore, restore_of: runRestoreOf})
       : await api(`/api/study/${encodeURIComponent(runSel)}/form`, {form: runForm, restore: runRestore});
     const created = runNew;
     runFormDirty = false; runFormErr = null; runNew = false;

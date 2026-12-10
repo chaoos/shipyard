@@ -156,7 +156,8 @@ class Handler(BaseHandler):
     self.send_json(self.hub.config_view())
 
   def post_config_create(self, arg, kind):
-    self.send_json(self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"), create=True))
+    self.send_json(self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"), create=True,
+                                        restore=arg.get("restore") or None, restore_of=arg.get("restore_of") or None))
 
   def post_config_save(self, arg, kind, name):
     self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"),
@@ -232,7 +233,7 @@ class Handler(BaseHandler):
   # studies
   def get_studies(self, arg):
     y = self.hub
-    out = {"studies": y.study_list(), "locations": [], "codes": {}}
+    out = {"studies": y.study_list(), "locations": [], "codes": {}, "deleted": y.history_deleted(("studies",))}
     try:
       cfg = y.config()
       out["locations"] = y.study_locations()
@@ -250,7 +251,8 @@ class Handler(BaseHandler):
     self.send_json(out)
 
   def post_study_create(self, arg):
-    self.send_json(self.hub.save_study(None, arg.get("form") or {}, arg.get("location")))
+    self.send_json(self.hub.save_study(None, arg.get("form") or {}, arg.get("location"), restore=arg.get("restore") or None,
+                                       restore_of=arg.get("restore_of") or None))
 
   def post_study_preview(self, arg):
     self.send_json(self.hub.study_preview(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
@@ -444,9 +446,9 @@ Handler.ROUTES = [
   ("POST", r"/api/run/(\d+)/reset", Handler.post_run_reset),
   ("GET", r"/api/instances", Handler.get_instances),
   ("GET", r"/api/config", Handler.get_config),
-  ("GET", r"/api/history/(machines|codes|studies)/([\w.-]+)", Handler.get_history),
-  ("GET", r"/api/history/(machines|codes|studies)/([\w.-]+)/(\d+)/diff", Handler.get_history_diff),
-  ("GET", r"/api/history/(machines|codes|studies)/([\w.-]+)/(\d+)/restore", Handler.get_history_restore),
+  ("GET", r"/api/history/(machines|codes|studies)/([\w.~-]+)", Handler.get_history),
+  ("GET", r"/api/history/(machines|codes|studies)/([\w.~-]+)/(\d+)/diff", Handler.get_history_diff),
+  ("GET", r"/api/history/(machines|codes|studies)/([\w.~-]+)/(\d+)/restore", Handler.get_history_restore),
   ("POST", r"/api/config/explain", Handler.post_config_explain),
   ("POST", r"/api/cmake-cache", Handler.post_cmake_cache),
   ("GET", r"/api/project-names", Handler.get_project_names),
