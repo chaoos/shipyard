@@ -723,6 +723,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .brpanel .brpath a { cursor: pointer; font-family: var(--mono, monospace); }
 .brlist { max-height: 40vh; overflow: auto; }
 .brlist table { width: 100%; }
+.brlist th { position: sticky; top: 0; background: var(--panel); z-index: 1; }  /* (the headers: in sight as it scrolls) */
 .brlist tr[data-brdir], .brlist tr[data-bropen] { cursor: pointer; }
 .brlist tr:hover td, .brlist tr.on td { background: var(--code); }
 .brlist td { padding: 2px 8px; font-size: 13px; }
@@ -8165,9 +8166,10 @@ function brListHtml() {
   const es = deep ? d.entries : d.entries.filter(e => !q || e.name.toLowerCase().includes(q.toLowerCase()));
   if (!es.length) return `<p class="meta" style="margin:4px">${q ? `No name ${deep ? 'below it ' : ''}has “${esc(q)}” in it.` : '(empty)'}</p>`;
   const open = brOf(runLogTab), at = p => (d.dir ? d.dir + '/' : '') + p;
-  return `<table>${es.map(e => { const p = at(e.name);
-    return e.dir ? `<tr data-brdir="${esc(p)}" title="${esc(p)}/"><td class="mono">▸ ${esc(e.name)}/</td><td class="num meta">${e.n == null ? '' : `${e.n} entr${e.n === 1 ? 'y' : 'ies'}`}</td><td class="meta">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}</td></tr>`
-      : `<tr data-bropen="${esc(p)}" class="${open && open.where === d.where && open.path === p ? 'on' : ''}" title="${esc(p)}: open it"><td class="mono">${esc(e.name)}</td><td class="num meta">${e.size == null ? '' : fmtSize(e.size)}</td><td class="meta">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}${e.local === false ? ' <span class="meta" title="not copied back: only in its directory on the machine">machine only</span>' : ''}</td></tr>`; }).join('')}</table>${d.cut ? `<p class="meta" style="margin:4px">${deep ? `the first ${es.length} found` : `the first ${es.length} entries`}: ${deep ? 'more have it in their name' : 'there are more (filter, or search below)'}</p>` : ''}`;
+  // (sortable by its headers, as the other tables: a directory by its name, its size none (last), when changed by the time)
+  return `<table id="br-table"><tr><th>name</th><th class="num">size</th><th>changed</th><th></th></tr>${es.map(e => { const p = at(e.name);
+    return e.dir ? `<tr data-brdir="${esc(p)}" title="${esc(p)}/"><td class="mono" data-sort="${esc(e.name)}">▸ ${esc(e.name)}/</td><td class="num meta" data-sort="">${e.n == null ? '' : `${e.n} entr${e.n === 1 ? 'y' : 'ies'}`}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}</td></tr>`
+      : `<tr data-bropen="${esc(p)}" class="${open && open.where === d.where && open.path === p ? 'on' : ''}" title="${esc(p)}: open it"><td class="mono" data-sort="${esc(e.name)}">${esc(e.name)}</td><td class="num meta" data-sort="${e.size ?? ''}">${e.size == null ? '' : fmtSize(e.size)}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}${e.local === false ? ' <span class="meta" title="not copied back: only in its directory on the machine">machine only</span>' : ''}</td></tr>`; }).join('')}</table>${d.cut ? `<p class="meta" style="margin:4px">${deep ? `the first ${es.length} found` : `the first ${es.length} entries`}: ${deep ? 'more have it in their name' : 'there are more (filter, or search below)'}</p>` : ''}`;
 }
 const fmtSize = n => n < 1024 ? `${n} B` : fmtBytes(n);
 // its marks, as the tabs have them: shared (a file of the shared directory), output (an output file of the study)
