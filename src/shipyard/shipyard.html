@@ -4156,8 +4156,8 @@ async function loadRun(now) {
   } catch (e) {
     $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
   }
-  if (runPick) await loadRunLog();
-  if (runPick && runBr && runBr.run === runPick) await brRefresh();
+  if (runPick && runTab === 'runs') await loadRunLog();
+  if (runPick && runTab === 'runs' && runBr && runBr.run === runPick) await brRefresh();
   // a refresh redraws the study only when something changed (or runs are running: their times), and never the
   // form of a new study or while one is in a text field, a list or the editor
   const ae = document.activeElement, key = JSON.stringify([runList, runData, runLog]);
@@ -4661,7 +4661,7 @@ function renderRunInner(v) {
       ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}
       ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a data-run="clearbuilds">all</a></span>` : ''}</div>
     ${body === null ? studyEditorHtml(false) : runTab === 'process' ? `<div id="pp">${body}</div>` : runTab === 'plot' ? `<div id="pl">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
-    ${runPick ? runLogHtml(d) : ''}</div>`;
+    ${runPick && runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
 }
 // --- the study's Post-process tab: values taken from the runs' copied-back files, derived columns, repeats combined;
 // tried live on the finished runs (or pasted output) while it is edited, saved into study.toml (results.csv anew) --------
@@ -8104,6 +8104,7 @@ $('#run-view').addEventListener('click', async ev => {
     if (runTab === 'settings' && runFormFor !== runSel) { renderRun(); await loadStudyForm(); }
     if (runTab === 'process' && (!runPost || runPost.name !== runSel)) { renderRun(); return loadPost(); }
     if (runTab === 'plot') { if (!runPost || runPost.name !== runSel || !runPlot) { runPost = null; renderRun(); return loadPost(); } renderRun(); return loadPlotData(); }
+    if (runTab === 'runs' && runPick) { renderRun(); await loadRunLog(); }  // (the run opened there: as it is now)
     return renderRun();
   }
   if (t.closest('[data-rnew-cancel]')) {

@@ -669,7 +669,7 @@ examples:
    values stay in the results (results.csv, Post-process, Plot, Results) while they are kept; a click
    shows them as any run (output, files), with *Reset* (*Delete trial data*), not *Run again* (*Try
    again*): the study has no such run now. A run's details
-   (click it) have tabs for stdout, stderr, the files opened (a failed run whose reason is in a file of
+   (click it; under the Runs tab, there again on going back to it) have tabs for stdout, stderr, the files opened (a failed run whose reason is in a file of
    it: that file, opened at first) and **Files** (a tab as the others): a browser of the run's files, one directory at a time (its directories
    first, each with how many entries; each file with its size and when it changed, marked as the tabs
    are: *output* (an output file of the study), *shared* (of its shared directory); a path to go back
