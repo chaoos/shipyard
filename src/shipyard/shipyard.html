@@ -662,6 +662,12 @@ mark.pm.used.grp { background: color-mix(in srgb, var(--good, #2a7) 45%, transpa
 mark.pm.other { background: color-mix(in srgb, var(--run) 7%, transparent); outline: none; }
 .pptext.stale { opacity: .55; }
 .plotcard { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 10px 12px; margin: 10px 0; position: relative; }
+/* a plot: closed, its line (caret, name, what it plots, downloads); open, its settings and figure (the first open at first) */
+.plotcard > .row .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; cursor: pointer; }
+.plotcard:not(.closed) > .row .subtog { transform: rotate(90deg); }
+.plotcard.closed { padding: 4px 12px; margin: 6px 0; }
+.plotcard:not(.closed) .plsum { display: none; }
+.plotcard .plsum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .plotctl { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 6px 0; font-size: 12.5px; }
 .plotctl label { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); }
 .plotctl select, .plotctl input[type=text] { padding: 3px 6px; }
@@ -5788,7 +5794,18 @@ function plotScaleCtl(p, ax, cat = false) {
   const lin = ['symlog', 'asinh'].includes(sc.kind) ? `<label title="${sc.kind === 'symlog' ? 'linthresh: linear within ± this (empty: 2)' : 'linear_width: about linear within ± this (empty: 1)'}">linear ± <input type="number" data-pk="${ax}_linthresh" value="${esc(p[ax + '_linthresh'] ?? '')}" placeholder="${sc.kind === 'symlog' ? 2 : 1}" min="0" step="any" style="width:70px"></label>` : '';
   return `<label title="${esc(PLOT_SCALE_TIP)}">${ax} scale <select data-pk="${ax}_scale" style="width:auto">${PLOT_SCALES.map(([v, l]) => o(v, sc.kind, l)).join('')}</select></label>${base}${lin}`;
 }
+// open or closed, by its place in the list (not saved): the first open at first, a new one or a copy open
+const plotOpen = i => (runPlot.open || [])[i] ?? i === 0;
+function plotOpenSplice(i, del, ...add) { const o = runPlot.plots.map((_, j) => plotOpen(j)); o.splice(i, del, ...add); runPlot.open = o; }
 function plotCardHtml(p, i) {
+  const open = plotOpen(i), what = `${(p.y || []).join(', ') || '–'}${p.as && p.as !== 'value' ? ` (${(PLOT_AS.find(a => a[0] === p.as) || [, p.as])[1]})` : ''} over ${p.x || '–'}${p.series ? `, a line per ${p.series}` : ''}${p.panels ? `, a plot per ${p.panels}` : ''}`;
+  const head = `<div class="row"><a class="subtog" data-pltog title="${open ? 'Close' : 'Open'}">▸</a><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
+      <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span><span class="meta plsum" data-pltog title="Open">${esc(what)}</span>
+      <span style="margin-left:auto;gap:4px" class="row"><span class="meta">download</span>
+      <button class="small" data-pldl="svg" title="The plot as SVG (light)">SVG</button><button class="small" data-pldl="png" title="The plot as PNG (light, 2×)">PNG</button>
+      <button class="small" data-pldl="csv" title="Its points: x, value, error bar, repeats, ideal (CSV)">data</button><button class="small" data-pldl="py" title="A matplotlib script with the data in it: python3 NAME.py writes NAME.pdf and NAME.png">script</button>
+      <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>`;
+  if (!open) { runPlot.cache[i] = null; return `<div class="plotcard closed" data-plot="${i}">${head}</div>`; }
   const runs = plotRuns(), o = runPlot.out || {}, {values, numbers} = plotFields(o.runs || []);
   const multi = new Set(runs.map(r => r.target)).size > 1, axes = (o.axes || []).concat(multi ? ['machine'] : []);  // (machine: to fix too)
   const opt = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l ?? v)}</option>`;
@@ -5824,12 +5841,7 @@ function plotCardHtml(p, i) {
   const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
     <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${esc(r.name)}" title="Leave this run out of the results (Post-process → Runs: unticked there; saved with Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
   return `<div class="plotcard" data-plot="${i}">
-    <div class="row"><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
-      <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span>
-      <span style="margin-left:auto;gap:4px" class="row"><span class="meta">download</span>
-      <button class="small" data-pldl="svg" title="The plot as SVG (light)">SVG</button><button class="small" data-pldl="png" title="The plot as PNG (light, 2×)">PNG</button>
-      <button class="small" data-pldl="csv" title="Its points: x, value, error bar, repeats, ideal (CSV)">data</button><button class="small" data-pldl="py" title="A matplotlib script with the data in it: python3 NAME.py writes NAME.pdf and NAME.png">script</button>
-      <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>
+    ${head}
     <div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label>${plotScaleCtl(p, 'x', d.cat)}
       <label>y ${yRows}</label><button class="small" data-pyadd title="Another number on the same axis (same unit)">+ y</button>${plotScaleCtl(p, 'y')}
       <label>as ${sel('as', as, PLOT_AS, 'speedup t₀/t and the efficiency take the time at the smallest x of each line as t₀ (strong: t₀·x₀/(x·t); weak: t₀/t); per x: the value divided by x (e.g. GFLOP/s per node)')}</label>
@@ -6093,7 +6105,8 @@ $('#run-view').addEventListener('change', ev => {
   if (!runPlot || !t.closest('#pl')) return;
   if (t.matches('[data-pladd]')) {
     if (!t.value) return;
-    runPlot.plots.push(...plotDefaults(t.value)); t.value = ''; rerenderPlot();
+    const add = plotDefaults(t.value); plotOpenSplice(runPlot.plots.length, 0, ...add.map(() => true));
+    runPlot.plots.push(...add); t.value = ''; rerenderPlot();
     const cs = document.querySelectorAll('.plotcard'); if (cs.length) cs[cs.length - 1].scrollIntoView({block: 'nearest'});
     return;
   }
@@ -6133,10 +6146,11 @@ $('#run-view').addEventListener('click', async ev => {
   const c = t.closest('.plotcard'); if (!c) return;
   const i = +c.dataset.plot, p = runPlot.plots[i];
   const dl = t.closest('[data-pldl]'); if (dl) return plotDownload(i, dl.dataset.pldl);
-  if (t.closest('[data-plrm]')) { runPlot.plots.splice(i, 1); runPlot.pick = null; return rerenderPlot(); }
+  if (t.closest('[data-pltog]')) { plotOpenSplice(i, 1, !plotOpen(i)); if (runPlot.pick && runPlot.pick.i === i) runPlot.pick = null; return rerenderPlotCard(i); }
+  if (t.closest('[data-plrm]')) { plotOpenSplice(i, 1); runPlot.plots.splice(i, 1); runPlot.pick = null; return rerenderPlot(); }
   if (t.closest('[data-plcopy]')) {
     const q = JSON.parse(JSON.stringify(p)), names = new Set(runPlot.plots.map(x => x.name)); let n = 2; while (names.has(`${p.name} ${n}`)) n++;
-    q.name = `${p.name} ${n}`; runPlot.plots.splice(i + 1, 0, q); return rerenderPlot();
+    q.name = `${p.name} ${n}`; plotOpenSplice(i + 1, 0, true); runPlot.plots.splice(i + 1, 0, q); return rerenderPlot();
   }
   if (t.closest('[data-pyadd]')) { const nums = plotFields((runPlot.out || {}).runs || []).numbers; p.y = [...(p.y || []), nums.find(n => !(p.y || []).includes(n)) || nums[0] || 'elapsed_s']; return rerenderPlotCard(i); }
   if (t.closest('[data-pyrm]')) { p.y.splice(+t.closest('[data-pyrm]').dataset.pyrm, 1); return rerenderPlotCard(i); }
@@ -6168,6 +6182,7 @@ $('#run-view').addEventListener('mousemove', ev => {
   if (!runPlot) return;
   const c = ev.target.closest && ev.target.closest('.plotcard'); if (!c) return;
   const tip = c.querySelector('.plottip'), pt = ev.target.closest('[data-pt]');
+  if (!tip) return;  // (a closed plot)
   if (!pt) { tip.style.display = 'none'; return; }
   const i = +c.dataset.plot, p = runPlot.plots[i], P = runPlot.cache[i], [k, li, pi] = pt.dataset.pt.split(':').map(Number);
   const pq = P && P.list[k], l = pq && pq.d.lines[li], q = l && l.pts[pi]; if (!q) return;
