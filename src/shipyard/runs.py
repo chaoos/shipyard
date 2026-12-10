@@ -2909,10 +2909,10 @@ fi
     out = self.run_files_log(run_id, nbytes, None if shared is not None else file)
     r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
     sd = json.loads(r["run_env"] or "{}").get("shared_dir")
-    if not sd:
-      if shared is not None:
-        raise NotFound(f"run {run_id} has no shared directory")
+    if shared is None:  # (its files: browsed, run_ls)
       return out
+    if not sd:
+      raise NotFound(f"run {run_id} has no shared directory")
     m, q = self.machine(r["target"]), shlex.quote
     cache = getattr(self, "_shared_ls", {})
     hit = cache.get((r["target"], sd))
@@ -2944,6 +2944,196 @@ fi
       size = next((f["size"] for f in out["shared"]["files"] if f["name"] == shared), len(data))
       out.update(file=self.SHARED_TAB + shared, text=data.decode("utf-8", "replace"), cut=size > nbytes)
     return out
+
+  BROWSE_MAX = 2000  # (the entries of a directory a run's file browser lists; more: cut, said)
+  BROWSE_FIND = 500  # (the names a search below finds, at most)
+  BROWSE_WHERE = {"local": "copied back", "machine": "on the machine", "shared": "the shared directory"}
+
+  def browse_root(self, r, where: str):
+    """(the directory, the machine or None) a run's files are browsed in: local, its files copied back; machine, its
+    directory there; shared, its shared directory there (a kept trial: copied back only, its directory on the machine is
+    the trial's now)."""
+    if where == "local":
+      return self.local_run_dir(self.study(r["study"]), r), None
+    if KEPT in r["study"]:
+      raise ValueError("a run of a kept trial: only its files copied back (its directory on the machine is the trial's now)")
+    if where == "machine":
+      if not r["run_dir"]:
+        raise NotFound("it has no directory on the machine yet")
+      return r["run_dir"], self.machine(r["target"])
+    if where == "shared":
+      sd = json.loads(r["run_env"] or "{}").get("shared_dir")
+      if not sd:
+        raise NotFound("it has no shared directory")
+      return sd, self.machine(r["target"])
+    raise ValueError(f"where = local, machine or shared, not {where!r}")
+
+  @staticmethod
+  def browse_rel(p) -> str:
+    """A path in the directory browsed (no absolute one, no ..): '' its top."""
+    p = str(p or "").strip().strip("/")
+    if p.startswith("~") or ".." in Path(p).parts:
+      raise ValueError(f"not a path in the run's directory: {p}")
+    return "" if p in ("", ".") else p
+
+  def browse_wheres(self, r) -> list[str]:
+    """Where a run's files can be browsed: copied back (there), on the machine, its shared directory."""
+    out = []
+    try:
+      if self.local_run_dir(self.study(r["study"]), r).is_dir():
+        out.append("local")
+    except (ValueError, NotFound):
+      pass
+    if KEPT not in r["study"]:
+      if r["run_dir"]:
+        out.append("machine")
+      if json.loads(r["run_env"] or "{}").get("shared_dir"):
+        out.append("shared")
+    return out
+
+  def run_ls(self, run_id, where=None, rel="", q="", deep=False) -> dict:
+    """One directory of a run's files (where: local, machine, shared; default: on the machine while it is under way,
+    else copied back): {where, wheres, root, dir, entries [{name, dir, size, mtime, n (a directory's entries), local
+    (on the machine: copied back too)}], cut}; q with deep: the names below it that have q in them (name: its path from
+    dir), the first BROWSE_FIND."""
+    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
+    wheres = self.browse_wheres(r)
+    if not wheres:
+      raise NotFound("no files yet: it has no directory on the machine, and nothing was copied back")
+    where = where or ("machine" if r["state"] not in FINAL and "machine" in wheres else wheres[0])
+    rel = self.browse_rel(rel)
+    root, m = self.browse_root(r, where)
+    q = str(q or "").strip()
+    out = {"where": where, "wheres": wheres, "root": str(root), "dir": rel, "entries": [], "cut": False, "q": q if deep else ""}
+    if m is None:
+      base = Path(root) / rel
+      if not base.is_dir():
+        raise NotFound(f"no directory {rel or '.'} {self.BROWSE_WHERE[where]}")
+      if deep and q:
+        for f in base.rglob("*"):
+          if q.lower() in f.name.lower():
+            if len(out["entries"]) >= self.BROWSE_FIND:
+              out["cut"] = True
+              break
+            out["entries"].append(self.browse_entry(f, str(f.relative_to(base))))
+      else:
+        with os.scandir(base) as it:
+          for e in it:
+            if len(out["entries"]) >= self.BROWSE_MAX:
+              out["cut"] = True
+              break
+            out["entries"].append(self.browse_entry(Path(e.path), e.name))
+    else:
+      out.update(self.browse_remote(m, r["target"], str(root), rel, q if deep else ""))
+      if r["state"] in FINAL and "local" in wheres and where == "machine":  # (each: copied back too, or there only)
+        local = self.local_run_dir(self.study(r["study"]), r) / rel
+        for e in out["entries"]:
+          e["local"] = (local / e["name"]).exists()
+    out["entries"].sort(key=lambda e: (not e["dir"], e["name"].lower()))
+    return out
+
+  @staticmethod
+  def browse_entry(p: Path, name: str) -> dict:
+    try:
+      st, d = p.stat(), p.is_dir()
+    except OSError:
+      return {"name": name, "dir": False, "size": None, "mtime": None}
+    n = None
+    if d:
+      try:
+        n = len(os.listdir(p))
+      except OSError:
+        pass
+    return {"name": name, "dir": d, "size": None if d else st.st_size, "mtime": st.st_mtime, **({"n": n} if d else {})}
+
+  def browse_remote(self, m, target, root, rel, q) -> dict:
+    """run_ls on the machine: one find (its entries; a directory's entry count) or a search below; kept 10 s (the page
+    asks again while a run is under way)."""
+    cache = self.__dict__.setdefault("_browse_ls", {})
+    key = (target, root, rel, q)
+    hit = cache.get(key)
+    if hit and time.time() - hit[0] < 10:
+      return hit[1]
+    d = shlex.quote(root + ("/" + rel if rel else ""))
+    fmt = "-printf '%y\\t%s\\t%T@\\t%P\\n'"
+    if q:
+      pat = "*" + re.sub(r"([*?\[\]\\])", r"\\\1", q) + "*"
+      body = f"find . -mindepth 1 -iname {shlex.quote(pat)} {fmt} 2>/dev/null | head -{self.BROWSE_FIND + 1}"
+    else:
+      body = (f"find . -mindepth 1 -maxdepth 1 {fmt} 2>/dev/null | head -{self.BROWSE_MAX + 1}; echo '{MARK}'; "
+              "find . -mindepth 2 -maxdepth 2 -printf '%h\\n' 2>/dev/null | head -200000 | sort | uniq -c")
+    text = m.sh(f"cd {d} 2>/dev/null || {{ echo NODIR; exit 0; }}\n{body}\ntrue\n", timeout=60).decode("utf-8", "replace")
+    if text.startswith("NODIR"):
+      raise NotFound(f"no directory {rel or '.'} on the machine (any more)")
+    listing, _, counts = text.partition(MARK + "\n")
+    n = {}
+    for ln in counts.splitlines():
+      c, _, h = ln.strip().partition(" ")
+      if c.isdigit():
+        n[h.strip().removeprefix("./")] = int(c)
+    entries = []
+    for ln in listing.splitlines():
+      y, z, t, name = (ln.split("\t", 3) + ["", "", ""])[:4]
+      if not name:
+        continue
+      dd = y == "d"
+      entries.append({"name": name, "dir": dd, "size": None if dd else (int(z) if z.isdigit() else None),
+                      "mtime": float(t) if re.fullmatch(r"[\d.]+", t) else None, **({"n": n.get(name, 0)} if dd else {})})
+    cap = self.BROWSE_FIND if q else self.BROWSE_MAX
+    out = {"entries": entries[:cap], "cut": len(entries) > cap}
+    cache[key] = (time.time(), out)
+    if len(cache) > 200:
+      cache.pop(next(iter(cache)))
+    return out
+
+  def run_file(self, run_id, where, rel, start=False, nbytes=20000) -> dict:
+    """A slice of one of a run's files (run_ls's where): its end (start: its beginning), nbytes of it: {where, path,
+    size, cut, text} or, not text, {binary: True, kind (as file says)}."""
+    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
+    rel = self.browse_rel(rel)
+    if not rel:
+      raise ValueError("which file?")
+    nbytes = max(1000, min(int(nbytes), 4_000_000))
+    root, m = self.browse_root(r, where)
+    out = {"where": where, "path": rel, "start": bool(start)}
+    if m is None:
+      f = Path(root) / rel
+      if not f.is_file():
+        raise NotFound(f"no file {rel} {self.BROWSE_WHERE[where]}")
+      size = f.stat().st_size
+      with open(f, "rb") as fh:
+        head = fh.read(4096)
+        if b"\0" in head:
+          try:
+            kind = subprocess.run(["file", "-b", str(f)], capture_output=True, timeout=10).stdout.decode(errors="replace").strip()
+          except (OSError, subprocess.SubprocessError):
+            kind = ""
+          return {**out, "size": size, "binary": True, "kind": kind[:200]}
+        fh.seek(0 if start else max(0, size - nbytes))
+        data = fh.read(nbytes)
+      return {**out, "size": size, "cut": size > nbytes, "text": data.decode("utf-8", "replace")}
+    f = shlex.quote(f"{root}/{rel}")
+    text = m.sh(f"f={f}; [ -f \"$f\" ] || {{ echo NOFILE; exit 0; }}\n"
+                "z=$(stat -c %s \"$f\"); a=$(head -c 4096 \"$f\" | wc -c); b=$(head -c 4096 \"$f\" | tr -d '\\000' | wc -c)\n"
+                "if [ \"$a\" != \"$b\" ]; then echo \"$z bin $(file -b \"$f\" 2>/dev/null | head -c 200)\"; exit 0; fi\n"
+                f"echo \"$z text\"; {'head' if start else 'tail'} -c {nbytes} \"$f\"\n", timeout=60)
+    first, _, data = text.partition(b"\n")
+    first = first.decode("utf-8", "replace")
+    if first.startswith("NOFILE") or not first.split(" ", 1)[0].isdigit():
+      raise NotFound(f"no file {rel} {self.BROWSE_WHERE[where]}")
+    z, kind, rest = (first.split(" ", 2) + ["", ""])[:3]
+    if kind == "bin":
+      return {**out, "size": int(z), "binary": True, "kind": rest.strip()}
+    return {**out, "size": int(z), "cut": int(z) > nbytes, "text": data.decode("utf-8", "replace")}
+
+  def run_file_path(self, run_id, rel) -> Path:
+    """A file of a run copied back (to download)."""
+    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
+    rel = self.browse_rel(rel)
+    f = self.local_run_dir(self.study(r["study"]), r) / rel
+    if not rel or not f.is_file():
+      raise NotFound(f"no file {rel} copied back")
+    return f
 
   def run_files_log(self, run_id, nbytes=20000, file=None) -> dict:
     """The end of a run's stdout and stderr, the other text files it wrote (files: name, size) and, with file, the end

@@ -639,10 +639,15 @@ examples:
    machine, the study's runs there) and `per_build = false` (one for every build). The job makes it
    (`$SHIPYARD_SHARED_DIR`, also in `shipyard.env.sh`); shipyard never empties it and does not copy it
    back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones. A run's details
-   (click it) show the files of its shared directory too, after its own, marked *shared* (the text
-   ones can be opened; read from the machine, as they are now). A run's own files are shown up to the
-   first 50 text files, its shared directory's up to 300; the rest is counted, *+ N files not shown*
-   (its tooltip says why: past the first ones, or not text, empty or 50 MB or more).
+   (click it) have tabs for stdout, stderr, the study's output files (and the file where a failed run's
+   reason is), and **Files ▸**: a browser of the run's files, one directory at a time (its directories
+   first, each with how many entries; each file with its size and when it changed; a path to go back
+   up; a filter of the names, *below too*: the names below it, the first 500), *copied back* (the files
+   here; a finished run's default), *on the machine* (its directory there: all it wrote, those not
+   copied back marked *machine only*; a running run's default, listed anew while it runs) or its *shared
+   directory* (read from the machine, as it is now). A file opened is a tab of its own (✕ closes it):
+   a text file its end (20 kB; *the start*, *more*), another what it is (as `file` says); a file copied
+   back can be downloaded (*Download*). A kept trial's runs: only what was copied back.
 5. **Build:** the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log

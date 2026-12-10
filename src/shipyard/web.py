@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import json
+import mimetypes
 import re
 import time
 
@@ -358,6 +359,18 @@ class Handler(BaseHandler):
   def get_run_log(self, arg, rid):
     self.send_json(self.hub.run_log(int(rid), int(arg.get("bytes", 20000)), arg.get("file") or None))
 
+  def get_run_ls(self, arg, rid):
+    self.send_json(self.hub.run_ls(int(rid), arg.get("where") or None, arg.get("dir") or "", arg.get("q") or "", arg.get("deep") in ("1", "true")))
+
+  def get_run_file(self, arg, rid):
+    self.send_json(self.hub.run_file(int(rid), arg.get("where") or "local", arg.get("path") or "", arg.get("from") == "start",
+                                     int(arg.get("bytes", 20000))))
+
+  def get_run_download(self, arg, rid):
+    """A file of a run copied back, to save."""
+    f = self.hub.run_file_path(int(rid), arg.get("path") or "")
+    self.send_path(f, mimetypes.guess_type(f.name)[0] or "application/octet-stream", attachment=True)
+
   def get_instances(self, arg):
     self.send_json({"instances": self.hub.instances(arg["code"], arg["machine"], arg.get("variant", "default"))})
 
@@ -423,6 +436,9 @@ Handler.ROUTES = [
   ("GET", r"/api/study/([\w.-]+)/download/(results\.csv|summary\.csv)", Handler.get_study_download),
   ("POST", r"/api/study/([\w.-]+)/poll", Handler.post_study_poll),
   ("GET", r"/api/run/(\d+)/log", Handler.get_run_log),
+  ("GET", r"/api/run/(\d+)/ls", Handler.get_run_ls),
+  ("GET", r"/api/run/(\d+)/file", Handler.get_run_file),
+  ("GET", r"/api/run/(\d+)/download", Handler.get_run_download),
   ("POST", r"/api/run/(\d+)/reset", Handler.post_run_reset),
   ("GET", r"/api/instances", Handler.get_instances),
   ("GET", r"/api/config", Handler.get_config),
