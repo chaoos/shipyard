@@ -7714,13 +7714,21 @@ function brFileHtml(k) {
   if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.${o.where === 'local' ? '' : ' Download: only the files copied back.'}</p>`;
   return head + (f.text ? logView(f.text, `style="max-height:50vh" data-keep="log:${B.run}:${esc(k)}"`) : '<p class="meta">(empty)</p>');
 }
+// The files the tabs show besides stdout and stderr (the others: Files ▸): the one shown and the one a failed run's
+// reason is in, and output files of the study up to LOG_TABS in all, in their order
+const LOG_TABS = 3;
+function logTabFiles(x, L, tab) {
+  const m = RUN_FAILED.includes(x.state) && /\(in (.+)\)$/.exec(x.error || ''), must = f => f.name === tab || (m && m[1] === f.name);
+  let room = Math.max(0, LOG_TABS - (L.files || []).filter(must).length);
+  return (L.files || []).filter(f => must(f) || (f.output && room-- > 0));
+}
 function runLogFilesHtml(x, L) {
   const tab = runLogTabOf(x, L), files = L.files || [], m = RUN_FAILED.includes(x.state) && /\(in (.+)\)$/.exec(x.error || '');
   const text = tab === 'stdout' || tab === 'stderr' ? L[tab] : L.file === tab ? L.text : null, B = brState();
   const nAll = files.length + ((L.more || {}).over || 0) + ((L.more || {}).other || 0);
   const tabA = (name, label, title, pre = '') => `<a href="#" class="${name === tab ? 'on' : ''}${m && m[1] === name ? ' bad' : ''}" data-logtab="${esc(name)}" title="${esc(title)}">${pre}${esc(label)}</a>`;
   return `<div class="tabs" style="flex-wrap:wrap">${tabA('stdout', 'stdout' + (L.stdout ? '' : ' (empty)'), "the run's standard output")}${tabA('stderr', 'stderr' + (L.stderr ? '' : ' (empty)'), "the run's standard error")}
-      ${files.filter(f => f.output || (m && m[1] === f.name) || f.name === tab).map(f => tabA(f.name, f.name, `${f.output ? `the output file ${f.output} (Settings → Output: ${f.output_path})` : 'a file the run wrote'}, ${fmtBytes(f.size)}${m && m[1] === f.name ? ': where the reason it failed is' : ''}`,
+      ${logTabFiles(x, L, tab).map(f => tabA(f.name, f.name, `${f.output ? `the output file ${f.output} (Settings → Output: ${f.output_path})` : 'a file the run wrote'}, ${fmtBytes(f.size)}${m && m[1] === f.name ? ': where the reason it failed is' : ''}`,
         f.output ? `<span class="shared outtag" title="${esc(`the output file ${f.output} of the study (Settings → Output: ${f.output_path})`)}">output</span>` : '')).join('')}${B.tabs.map(k => { const o = brOf(k);
           return tabA(k, o.path, `${o.path}: ${BR_WHY[o.where]}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])) + `<span class="brx" data-brclose="${esc(k)}" title="Close this tab">✕</span>`; }).join('')}
       <a href="#" data-brtog class="${B.open ? 'on' : ''}" title="Browse the run's files: copied back, in its directory on the machine${L.more && L.more.where ? '' : ''}, its shared directory">Files${nAll ? ` (${nAll})` : ''} ${B.open ? '▾' : '▸'}</a></div>${brPanelHtml(x)}
@@ -8010,7 +8018,7 @@ $('#run-view').addEventListener('click', async ev => {
   const bo = t.closest('[data-bropen]');
   if (bo) {  // (a file the tabs have already, from where they read it: that tab)
     const B = brState(), pr = runData && (runData.runs || []).find(x => x.run && x.run.id === runPick), from = pr && UNDER_WAY.includes(pr.run.state) ? 'machine' : 'local';
-    if (B.where === from && runLog && (runLog.files || []).some(f => f.name === bo.dataset.bropen && (f.output || f.name === runLogTab))) { runLogTab = bo.dataset.bropen; renderRun(); await loadRunLog(); return renderRun(); }
+    if (B.where === from && runLog && pr && logTabFiles(pr.run, runLog, runLogTabOf(pr.run, runLog)).some(f => f.name === bo.dataset.bropen)) { runLogTab = bo.dataset.bropen; renderRun(); await loadRunLog(); return renderRun(); }
   }
   if (bo) { const B = brState(), k = brKey(B.where, bo.dataset.bropen); if (!B.tabs.includes(k)) B.tabs.push(k); runLogTab = k; renderRun(); await brLoadFile(k); return renderRun(); }
   const bc = t.closest('[data-brclose]');

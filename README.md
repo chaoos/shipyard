@@ -639,8 +639,8 @@ examples:
    machine, the study's runs there) and `per_build = false` (one for every build). The job makes it
    (`$SHIPYARD_SHARED_DIR`, also in `shipyard.env.sh`); shipyard never empties it and does not copy it
    back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones. A run's details
-   (click it) have tabs for stdout, stderr, the study's output files (and the file where a failed run's
-   reason is), and **Files ▸**: a browser of the run's files, one directory at a time (its directories
+   (click it) have tabs for stdout, stderr, up to three more (the file where a failed run's reason is,
+   and the study's output files, the first ones), the files opened, and **Files ▸**: a browser of the run's files, one directory at a time (its directories
    first, each with how many entries; each file with its size and when it changed, marked as the tabs
    are: *output* (an output file of the study), *shared* (of its shared directory); a path to go back
    up; a filter of the names, *below too*: the names below it, the first 500), *copied back* (the files
