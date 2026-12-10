@@ -833,10 +833,12 @@ examples:
    script and input files, output paths, profiling and hooks (each a link to
    its tab), or that it is not used.
 
-**Problems** (in the study's Runs, Builds, Preview, or when it is saved or does not load) end with a link to where
-they are: *→ job script, line 7*, *→ env lines on daint*, *→ output file out*, *→ computed value vol*; an unknown
-`{placeholder}`: the field that has it. It opens Settings at that field, the line or the placeholder selected
-(from the TOML: the form). One in the configuration (a machine's or code's run settings) says so.
+**Problems and warnings** (in the study's Runs, Builds, Preview, or when it is saved or does not load) end with a
+link to where they are: *→ job script, line 7*, *→ env lines on daint*, *→ output file out*, *→ computed value vol*,
+*→ shared directory*, *→ warm-up repeats*; an unknown `{placeholder}`: the field that has it. It opens Settings at
+that field, the line or the placeholder selected (from the TOML: the form); a value read from the same file by each
+point of a run: *→ value t (Post-process)*, that value opened. One in the configuration (a machine's or code's run
+settings) says so.
 
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
 previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value

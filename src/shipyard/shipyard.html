@@ -4841,7 +4841,7 @@ function renderRunInner(v) {
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
     <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${itemsHtml(d.problems, errHtml)}</div>` : ''}
-    ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${itemsHtml(d.warnings)}</div>` : ''}
+    ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${itemsHtml(d.warnings, errHtml)}</div>` : ''}
     <div class="row rmode"><span class="seg"><a class="${trial ? '' : 'on'}" data-rmode="real" title="The study's runs: its results (results/)">Real runs</a><a class="${trial ? 'on' : ''}" data-rmode="trial" title="Trial runs (Try): to check that the study runs and its values come back; in trial/, never in the study's results">Trials${d.trial_runs ? ` (${d.trial_runs})` : ''}</a></span>
       ${keptHtml(d)}${d.kept ? '' : trialStatesHtml(d)}</div>
     ${d.kept ? `<div class="banner trial">Kept trial ${d.kept}${d.kept_info ? `, kept ${esc(fmtWhen(d.kept_info.at))} ${esc(d.kept_info.why || '')}` : ''}: the trial runs as they were then, as they are (nothing runs in it). Post-process, Plot and Results show them, with the study's post-processing as it is now. Its runs of points the study no longer has are not shown.
@@ -6539,6 +6539,9 @@ function errSpot(msg) {
   const s = String(msg || ''), ph = (s.match(/unknown placeholder \{([^}\[\s]+)/) || [])[1] || null;
   let m, at = null;
   if (/\*tasks per run\*/.test(s)) at = {css: '[data-s="tasks"]', label: 'tasks per run'};
+  else if (/\{shared_dir\}: the repeats of a point share it/.test(s)) at = {css: '[data-s="warmup"]', label: 'warm-up repeats'};
+  else if (/\{shared_dir\}: \[shared\] scope/.test(s)) at = {css: '[data-s="shared.scope"]', label: 'shared directory'};
+  else if ((m = s.match(/(?:^|: )([^\s:]+) is taken from (\S+), which/))) at = {pp: m[1], ppfile: m[2], label: `value ${m[1]} (Post-process)`};
   else if ((m = s.match(/job script(?:, line (\d+))?/))) at = {css: '[data-s="script"]', line: m[1] ? +m[1] : null, label: 'job script' + (m[1] ? `, line ${m[1]}` : '')};
   else if ((m = s.match(/\bon\.(\S+?) (env|sbatch)\b/))) at = {css: `[data-srow="on"][data-key="${CSS.escape(m[1])}"] [data-r="${m[2]}"]`, label: `${m[2] === 'env' ? 'env lines' : 'sbatch options'} on ${m[1]}`};
   else if ((m = s.match(/output file ([^\s:]+)/))) at = {row: 'outputs', name: m[1], field: 'path', label: `output file ${m[1]}`};
@@ -6572,8 +6575,9 @@ function errField(sp) {
   return {el, a, b, tab: (el.closest('[data-sfpanel]') || {dataset: {}}).dataset.sfpanel};
 }
 // A problem's text, with a link to where it is in the form (errSpot)
-const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp ? ` <a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: Settings, the field">→ ${esc(sp.label)}</a>` : ''); };
+const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp ? ` <a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: ${sp.pp ? 'Post-process' : 'Settings'}, the field">→ ${esc(sp.label)}</a>` : ''); };
 async function errGo(sp) {  // (Settings, the form, the field: the line or the placeholder selected)
+  if (sp.pp) return ppGo(sp.pp, sp.ppfile);
   if (runTab !== 'settings' && !(runData && runData.error)) {
     if (runTab === 'process' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
     if (runTab === 'plot' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; runPlot.plots = JSON.parse(runPlot.orig); runPlot.pick = null; }
@@ -6600,6 +6604,24 @@ async function errGo(sp) {  // (Settings, the form, the field: the line or the p
   const n = at.b > at.a ? at.el.value.slice(0, at.a).split('\n').length : 0, line = n && box !== at.el ? box.querySelector(`.ced-hl .l[data-n="${n}"]`) : null;
   (line || box).scrollIntoView({block: 'center'});
   box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash');
+}
+async function ppGo(name, file) {  // (Post-process, the value taken of this name (of several: the one of this file): opened, its file field)
+  if (runTab !== 'process') {
+    if (runTab === 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return;
+    if (runTab === 'settings') { runFormFor = undefined; runFormDirty = false; }
+    runTab = 'process';
+    renderRun();
+    if (!runPost || runPost.name !== runSel) await loadPost();
+  }
+  await new Promise(r => setTimeout(r, 30));
+  const rows = [...document.querySelectorAll('#pp-editor [data-pprow="extract"]')].filter(r => ((r.querySelector('[data-r="name"]') || {}).value || '').trim() === name);
+  const row = rows.find(r => file && ((r.querySelector('[data-r="file"]') || {}).value || '').trim() === file) || rows[0];
+  if (!row) return toast(`No value ${name} in Post-process (as it is now)`, 6000);
+  if (row.classList.contains('closed')) { const tg = row.querySelector('[data-pptog]'); if (tg) tg.click(); }
+  const el = row.querySelector('[data-r="file"]') || row.querySelector('[data-r="name"]');
+  el.focus({preventScroll: true}); if (el.select) el.select();
+  row.scrollIntoView({block: 'center'});
+  row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
 }
 function fieldProblems() {  // ({field: the first problem naming it} of the preview)
   const p = runPrev, out = {};
