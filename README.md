@@ -638,7 +638,14 @@ examples:
    `scope = "point" | "target" | "study"` (who shares it: the repeats of a point, the points of a
    machine, the study's runs there) and `per_build = false` (one for every build). The job makes it
    (`$SHIPYARD_SHARED_DIR`, also in `shipyard.env.sh`); shipyard never empties it and does not copy it
-   back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones. A run's details
+   back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones.
+   **Runs no longer in the study** (below the Runs table, real runs and trials): the runs kept of a point,
+   a machine or a run group the study does not have now (it changed since they ran: e.g. a run of
+   grid, kronos and quda together, the study now running each code alone; `L = 6` no longer one of
+   the values of `L`; a machine no longer a target; a repeat past the repeats), each with why. Their
+   values stay in the results (results.csv, Post-process, Plot, Results) while they are kept; a click
+   shows them as any run (output, files), with *Reset* (*Delete trial data*), not *Run again* (*Try
+   again*): the study has no such run now. A run's details
    (click it) have tabs for stdout, stderr, up to three more (the file where a failed run's reason is,
    and the study's output files, the first ones), the files opened, and **Files ▸**: a browser of the run's files, one directory at a time (its directories
    first, each with how many entries; each file with its size and when it changed, marked as the tabs
@@ -830,7 +837,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   kept first, as a **kept trial** (`trial/kept/K/`, here only; the directories on the machines are the trial's
   again). The choice beside *Trials* (*the trial now*, *kept K · when · runs*) shows one: its Runs, Post-process
   (tried live with the post-processing as it is now), Plot and Results (*Download*), as it is, nothing runs in it;
-  its runs of points the study no longer has are not shown, and *the study.toml then* is in its banner. Its *Try
+  its runs of points the study no longer has are under *Runs no longer in the study*, and *the study.toml then* is in its banner. Its *Try
   again* (of the ticked points, or all; in a run's view: that run) tries its runs again as trial runs of the trial
   now, with the study as it is now and the repeats and warm-up of then (the trial now kept first, if they replace
   some of its runs); the kept trial stays as it is, and the page shows the trial now. Trial

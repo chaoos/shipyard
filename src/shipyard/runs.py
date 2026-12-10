@@ -1631,6 +1631,41 @@ rm -rf "$d"
       out[t] = {**e, "runs": len(rs)}
     return out
 
+  @staticmethod
+  def gone_why(s: Study, row, runs) -> str:
+    """Why a run kept is not one of the study's now: its machine, its run group, a value (no longer varied, or not
+    one of its values), its repeat."""
+    why = []
+    if row["target"] not in {r["target"] for r in runs}:
+      why.append(f"{row['target']} is not one of its machines now")
+    inst = str(row["variant"] or "")
+    group = "|" in inst
+    if group:
+      codes = [x.split(":")[0] for x in inst.split("|")]
+      if not any(set(codes) == {x.split(":")[0] for x in str(r.get("variant") or "").split("|")} for r in runs if "|" in str(r.get("variant") or "")):
+        why.append(f"a run of {', '.join(codes)} together (a run group); the study now runs "
+                   + ("each code alone" if not s.groups else "other run groups"))
+    def kd(k):  # (a point's key: its values as JSON, maybe more after them: a build's mark)
+      try:
+        v = json.JSONDecoder().raw_decode(str(k or "{}"))[0]
+      except ValueError:
+        return {}
+      return v if isinstance(v, dict) else {}
+    key, now = kd(row["pkey"]), [kd(r["point"]["key"]) for r in runs]
+    names = set().union(*now) if now else set()
+    for k, v in key.items():
+      if k not in names:
+        why.append(f"{k} is no longer one of what varies")
+      elif not any(x.get(k) == v for x in now):
+        why.append(f"{k} = {value_text(v)} is no longer one of its values")
+    if not group:
+      more = sorted(names - set(key) - {"code", "variant"})
+      if more:
+        why.append(f"the study now varies {', '.join(more)} too")
+    if row["rep"] > s.repeats:
+      why.append(f"repeat {row['rep']}: the study has {s.repeats} now")
+    return "; ".join(why) or "its point is not one of the study's now (what varies, or how its runs are made, changed)"
+
   def retake_stale(self, s: Study):
     """The values taken anew from the runs' files (write_results again), once, when those kept are under a name now in
     several units (NAME [UNIT] columns: taken before, one column of the first's unit; or study.toml changed by hand)."""
@@ -1706,7 +1741,17 @@ rm -rf "$d"
     cells = builds  # ((code, target, instance): its build's state)
     insts = {(r["target"], r["slug"]): (r["code"], r["instance"]) for r in out_runs}
     fps = {}
-    for r in out_runs:  # (a run not as it would be submitted now: why)
+    used = {(r["target"], r["key"], r["rep"]) for r in out_runs}
+    gone = []  # (runs kept of a point, machine or run group the study no longer has: shown apart, why)
+    for k, row in rows.items():
+      if k not in used:
+        vals = json.loads(row["point"] or "{}")
+        gone.append({"code": vals.get("code"), "target": row["target"], "variant": row["variant"], "slug": row["slug"], "key": row["pkey"],
+                     "values": vals, "rep": row["rep"], "instance": None, "problem": None, "res": None, "node_hours": row["node_hours"],
+                     "in": s.run_in(row["target"], row["slug"], row["rep"]), "gone": self.gone_why(s, row, runs),
+                     "run": self.run_brief(row), "row": row})
+    gone.sort(key=lambda r: (r["target"], r["slug"], r["rep"]))
+    for r in out_runs + gone:  # (a run not as it would be submitted now: why)
       row = r.pop("row")
       if r["run"] and s.derive_cols:  # (its derived columns, as results.csv has them: with its values taken; of each point)
         rd = dict(row)
@@ -1716,9 +1761,9 @@ rm -rf "$d"
           got, why = derive_values(s.derive_cols, row_env(vals, x.get("metrics") or {}, rd))
           x["metrics"] = {**(x.get("metrics") or {}), **got}
           x["problems"] = [*(x.get("problems") or []), *why]
-      if r["run"] and row["state"] not in ("waiting", "submitting"):
+      if r["run"] and row["state"] not in ("waiting", "submitting") and not r.get("gone"):
         r["run"]["outdated"] = self.run_outdated(s, row, r["instance"], cells.get((r["code"], r["target"], r["instance"])), fps)
-    for r in out_runs:  # (a run of several points: whether each is in the results)
+    for r in out_runs + gone:  # (a run of several points: whether each is in the results)
       for x in (r["run"] or {}).get("points") or []:
         x["in"] = s.run_in(r["target"], x["slug"], r["rep"])
     points = list({r["slug"]: {"slug": r["slug"], "values": r["values"], "res": r["res"], "problem": r["problem"],
@@ -1776,7 +1821,7 @@ rm -rf "$d"
             "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()],
             "axes": {**s.lead_values(), **s.lead_axes(), **s.axes, **s.zip}, "zip": s.zip_groups, "one_run": sorted(s.one_run | ({"code", "variant"} if s.groups else set())),
             "run_groups": [[build_id(*b) for b in g["builds"]] for g in s.groups], "results": str(s.results_dir), "launcher": s.launcher,
-            "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
+            "runs": out_runs, "gone": gone, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),
             "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])), "counts": self.counts(out_runs),
