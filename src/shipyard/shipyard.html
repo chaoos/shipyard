@@ -2367,6 +2367,7 @@ function fromHash() {
 
 // --- configuration ---------------------------------------------------------------------------------------
 let view = 'builds', cfgData = null, cfgSel = null, cfgTab = 'form', cfgDirty = false, cfgShown = null, cfgOut = '';
+let cfgOrig = '';  // (the machine's or code's form or TOML as shown: cfgChanged compares with it)
 let cfgRestore = null;  // (a version loaded into the TOML tab, not saved: {key KIND/NAME, n, raw})
 const KINDS = {machines: 'Machine', codes: 'Code'};
 
@@ -3873,6 +3874,7 @@ function renderCfgEditor() {
   if (cfgTab === 'history') vhistLoad(kind, name);
   if (cfgRestore) cfgDirty = true;
   bsMode();
+  cfgOrig = cfgSnap();
   if (kind === 'codes' && name) bsOffer(name);
   validateCfg(); cfgStepMarks(); subSumAll(ed);
   if (cfgStep === 'summary') cfgSummary();
@@ -4061,7 +4063,17 @@ async function cfgAction(what) {
   } catch (e) { cfgShowOut(`<div class="err-inline">${esc(e.message)}</div>`); }
 }
 
-function leaveCfg() { return !cfgDirty || confirm('Discard the changes you have not saved?'); }
+// The form or TOML differs from the machine or code as shown (cfgDirty: something was typed or clicked there; a field
+// left as it was, a block opened and closed: no change); a version restored, not saved: changed
+function cfgSnap() {
+  if (cfgTab === 'toml') { const r = $('#cfg-raw'); return r ? r.value : ''; }
+  if (cfgTab !== 'form' || !$('#cfg-editor .editor')) return '';
+  const bs = x => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k in BS && typeof v === 'string' && v ? JSON.parse(v)  // (a build system's
+    : v && typeof v === 'object' && !Array.isArray(v) ? bs(v) : v]));                                                    // settings: JSON, their order as touched)
+  try { return sortedJson(bs(gatherForm())); } catch (e) { return 'error: ' + e.message; }
+}
+const cfgChanged = () => cfgDirty && (!!cfgRestore || cfgSnap() !== cfgOrig);
+function leaveCfg() { return !cfgChanged() || confirm('Discard the changes you have not saved?'); }
 
 document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) cfgDirty = true; });
 document.addEventListener('change', ev => {
@@ -4110,7 +4122,7 @@ document.addEventListener('click', ev => {
     s.remove(); validateCfg();
   }
 });
-window.addEventListener('beforeunload', ev => { if ((view === 'config' && cfgDirty) || (view === 'run' && runFormDirty)) { ev.preventDefault(); ev.returnValue = ''; } });
+window.addEventListener('beforeunload', ev => { if ((view === 'config' && cfgChanged()) || (view === 'run' && runFormDirty)) { ev.preventDefault(); ev.returnValue = ''; } });
 
 // --- run: studies ---------------------------------------------------------------------------------------
 // A study (its study.toml): its points × targets × repeats, the builds they need, their jobs and results.
@@ -4888,8 +4900,8 @@ function ppGroupOpts(rx, cur) {
   return opts.map(([k, l]) => `<option value="${esc(k)}" ${k === c ? 'selected' : ''}>${esc(l)}</option>`).join('');
 }
 // (its keys sorted: the form as read from the page and as the server sent it differ in their order only)
-const ppKey = f => JSON.stringify({extract: f.extract, derive: f.derive, combine: f.combine || '', only: (f.only || '').trim(), leave_out: f.leave_out || []},
-  (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
+const sortedJson = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
+const ppKey = f => sortedJson({extract: f.extract, derive: f.derive, combine: f.combine || '', only: (f.only || '').trim(), leave_out: f.leave_out || []});
 // Whether a run (its name: MACHINE/POINT/rN) is in the results: as run_selected (studies.py). {only: it matches the
 // patterns (or there are none), left: it is unticked}.
 function ppSelected(f, name) {
@@ -8899,7 +8911,7 @@ $('#run-view').addEventListener('click', async ev => {
 fromHash();
 let lastHash = location.hash;
 window.addEventListener('hashchange', () => {
-  if (view === 'config' && cfgDirty && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
+  if (view === 'config' && cfgChanged() && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
   if (view === 'run' && (formDirty() || postDirty()) && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
   lastHash = location.hash;
   fromHash();
