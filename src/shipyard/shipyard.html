@@ -100,6 +100,7 @@ button.busy { animation: skel .6s ease-in-out infinite alternate; cursor: progre
 .banner.err { background: var(--err-bg); color: var(--err); }
 .banner.info { background: var(--info-bg); color: var(--info); }
 .banner.warn { background: var(--warn-bg); color: var(--warn); }
+.banner ul.blist { margin: 0; padding-left: 1.3em; } .banner ul.blist > li + li { margin-top: 4px; } .banner ul.blist > li.more { list-style: none; opacity: .8; }
 .wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 table { border-collapse: collapse; width: 100%; }
 th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
@@ -809,6 +810,11 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+// The items of a banner (problems, warnings): one as it is, several a bulleted list; max: the first so many, then how many more
+const itemsHtml = (items, fmt = esc, max = Infinity) => {
+  const xs = items.slice(0, max), more = items.length - xs.length;
+  return xs.length === 1 && !more ? fmt(xs[0]) : `<ul class="blist">${xs.map(x => `<li>${fmt(x)}</li>`).join('')}${more ? `<li class="more">… and ${more} more</li>` : ''}</ul>`;
+};
 const cls = s => 's-' + String(s).replace(/ /g, '-');
 // Markdown of a description (machine, code, study): paragraphs (a line break stays one), # headings, - and 1. lists,
 // | tables |, ``` blocks ```, **bold**, *italic*, `code`, [links](https://…) and bare https:// links. Escaped first:
@@ -4820,8 +4826,8 @@ function renderRunInner(v) {
     <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.join(', '))} (${(d.run_groups || []).length ? runGroupsText(d) : 'a run of each'}) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].join(', '))}` : `${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))}${(d.run_groups || []).length ? ' (' + runGroupsText(d) + ')' : ''}`} · ${trial ? `${d.runs.length} trial run${d.runs.length !== 1 ? 's' : ''} (the last Try: ${d.trial_repeats} repeat${d.trial_repeats > 1 ? 's' : ''}${d.trial_warmup ? `, ${d.trial_warmup} warm-up` : ''})` : `${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}`}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
     <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
-    ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(errHtml).join('\n')}</div>` : ''}
-    ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${d.warnings.map(esc).join('\n')}</div>` : ''}
+    ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${itemsHtml(d.problems, errHtml)}</div>` : ''}
+    ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${itemsHtml(d.warnings)}</div>` : ''}
     <div class="row rmode"><span class="seg"><a class="${trial ? '' : 'on'}" data-rmode="real" title="The study's runs: its results (results/)">Real runs</a><a class="${trial ? 'on' : ''}" data-rmode="trial" title="Trial runs (Try): to check that the study runs and its values come back; in trial/, never in the study's results">Trials${d.trial_runs ? ` (${d.trial_runs})` : ''}</a></span>
       ${keptHtml(d)}${d.kept ? '' : trialStatesHtml(d)}</div>
     ${d.kept ? `<div class="banner trial">Kept trial ${d.kept}${d.kept_info ? `, kept ${esc(fmtWhen(d.kept_info.at))} ${esc(d.kept_info.why || '')}` : ''}: the trial runs as they were then, as they are (nothing runs in it). Post-process, Plot and Results show them, with the study's post-processing as it is now. Its runs of points the study no longer has are not shown.
@@ -5130,7 +5136,7 @@ function ppLiveHtml() {
   const none = runs.length || o.error ? '' : `<div class="meta" style="margin:0 0 6px">No ${o.outdated && !runOld ? 'current ' : ''}finished runs${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''}${o.outdated || o.warmup ? '' : ' yet: the values are tried on their copied-back files once runs have finished'}</div>`;
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
-  return errNow + (runs.length ? pick : '') + none + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
+  return errNow + (runs.length ? pick : '') + none + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(probs, esc, 8)}</div>` : '') + sum;
 }
 function readPost() {
   const ed = $('#pp-editor');
@@ -6006,7 +6012,7 @@ function plotCardHtml(p, i) {
 }
 function plotFigHtml(p, i, P) {
   P = P || plotAll(p); runPlot.cache[i] = P;
-  const warn = (P.warn.length ? `<div class="banner warn" style="margin:6px 0">${P.warn.join('<br>')}</div>` : '') + (P.note ? `<p class="meta" style="margin:4px 0">${esc(P.note)}</p>` : '');
+  const warn = (P.warn.length ? `<div class="banner warn" style="margin:6px 0">${itemsHtml(P.warn, x => x)}</div>` : '') + (P.note ? `<p class="meta" style="margin:4px 0">${esc(P.note)}</p>` : '');
   if (P.none) return warn + `<p class="meta" style="padding:8px">${P.none}</p>`;
   return warn + plotFigSvg(p, P, plotDark() ? 'dark' : 'light');
 }
@@ -7381,7 +7387,7 @@ function summaryHtml(f = readStudyForm()) {
   if (runProf.out && runProf.out.results && runProf.out.results.some(r => !r.ok)) missing.push(['script', `${runProf.out.tool} on ${runProf.out.results.filter(r => !r.ok).map(r => r.target).join(', ')}`]);
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w]) => `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
-    : probs.length ? `<div class="banner err">${probs.slice(0, 6).map(probHtml).join('\n')}${probs.length > 6 ? `\n… and ${probs.length - 6} more` : ''}</div>`
+    : probs.length ? `<div class="banner err">${itemsHtml(probs, probHtml, 6)}</div>`
     : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${runTest ? ` · Slurm test: ${esc(runTest.ok ? 'accepted' : runTest.ok === false ? 'refused' : runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
   const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (≤ ${fmtH(p.node_hours)} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(p.pick.target)}</span>` : '<span class="meta">see the preview</span>';
@@ -7551,7 +7557,7 @@ function tryHtml() {
   if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
   const vals = Object.entries(o.values || {});
   return `${vals.length ? `<table class="kv" style="margin-top:6px">${vals.map(([k, v]) => `<tr><th>${esc(k)}</th><td class="mono">${esc(JSON.stringify(v))}</td></tr>`).join('')}</table>` : ''}
-    ${(o.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${o.problems.map(esc).join('\n')}</div>` : vals.length ? '' : '<p class="meta">Nothing found.</p>'}
+    ${(o.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${itemsHtml(o.problems)}</div>` : vals.length ? '' : '<p class="meta">Nothing found.</p>'}
     ${runTry.src && o.files ? `<div class="meta">its files: ${o.files.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}`;
 }
 async function tryExtract() {
@@ -7612,7 +7618,7 @@ function previewHtml() {
     ${t ? `<div class="banner ${t.ok ? 'info' : 'err'}" style="margin:8px 0 0">${t.ok === null ? '' : t.ok ? '✓ ' : '✗ '}${esc(t.text)}</div>` : ''}
     <div class="meta" style="margin-top:6px">${esc(p.launcher === 'slurm' ? 'Slurm' : 'without Slurm (one after another)')} · ${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, <span title="${esc(p.res.ntasks_from ? 'from ' + p.res.ntasks_from : 'nothing gives the number of tasks: set tasks per run (Job script)')}">${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.ntasks_from ? '' : ' <span class="bad">(a guess)</span>'}</span>${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` · ≤ ${fmtH(p.node_hours)} node-hours` : ' · no --time: node-hours unknown'} · in <span class="mono">${esc(p.run_dir)}</span></div>
     ${p.dropped && p.dropped.length ? `<div class="meta" style="color:var(--warn)">left out (shipyard sets them): ${p.dropped.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}
-    ${(p.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${p.problems.slice(0, 5).map(probHtml).join('\n')}</div>` : ''}
+    ${(p.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${itemsHtml(p.problems, probHtml, 5)}</div>` : ''}
     <div class="tabs">${tabs.map(([k, l]) => `<a class="${runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
     ${runPrevTab === 'script' && p.job ? jobHtml(p) : runPrevTab === 'script' && pvMachines(p).length > 1 ? pvMachinesHtml(p) : runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
 }
@@ -8093,7 +8099,7 @@ function buildsHtml() {
         <a class="small" href="${href}" target="_blank" title="The build view of ${esc(code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
   };
   return head + `<table class="runs"><tr>${multi ? '<th>code</th>' : ''}${vcol ? '<th>variant</th>' : ''}<th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
-    + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${o.problems.slice(0, 4).map(errHtml).join('\n')}</div>` : '');
+    + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(o.problems, errHtml, 4)}</div>` : '');
 }
 async function loadBuilds(build = null) {  // build: [[target, instance]] to build, or [] (all that are not up to date)
   if (!$('#study-form') || !runForm) return;
