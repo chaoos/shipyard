@@ -4257,7 +4257,7 @@ $('#run-view').addEventListener('click', async ev => {
     const mode = sw.dataset.stoml, cur = runToml.hist ? 'history' : runToml.on ? 'toml' : 'form';
     if (mode === cur) return;
     if (mode === 'form' && runFormInfo.toml_error) return toast('The file does not read as TOML: put it right first (Save), then the form shows it', 6000);
-    if (runFormDirty && !confirm(cur === 'form' ? (mode === 'toml' ? 'The form has changes not saved: the TOML is the file as saved. Discard them?' : 'The form has changes not saved. Discard them?') : 'The TOML has changes not saved. Discard them?')) return;
+    if (formDirty() && !confirm(cur === 'form' ? (mode === 'toml' ? 'The form has changes not saved: the TOML is the file as saved. Discard them?' : 'The form has changes not saved. Discard them?') : 'The TOML has changes not saved. Discard them?')) return;
     runToml.on = mode === 'toml'; runFormDirty = false; runFormErr = null;
     await loadStudyForm();  // (as in the file now: the form, its TOML)
     runToml.hist = mode === 'history';
@@ -4378,7 +4378,7 @@ async function vhistRestore(n) {
   if (h.data.deleted) {  // (a removed one: made again, a new one)
     const dl = $('#vhist-dlg');
     if (h.kind === 'studies') {
-      if (runFormDirty && !confirm('Discard the changes you have not saved?')) return;
+      if (formDirty() && !confirm('Discard the changes you have not saved?')) return;
       if (dl) dl.close();
       startNewStudy(); runForm = Object.assign(STUDY_DEFAULTS(), r.form); runFormDirty = true; runRestore = n; runRestoreOf = h.name;
       runSel = null; runData = null; history.replaceState(null, '', '#/runs'); lastHash = location.hash;
@@ -6583,7 +6583,7 @@ async function errGo(sp) {  // (Settings, the form, the field: the line or the p
   }
   if (runToml && (runToml.on || runToml.hist)) {  // (the TOML or the history: the form instead)
     if (runFormInfo.toml_error) return toast('The file does not read as TOML: put it right in the TOML first', 6000);
-    if (runFormDirty && !confirm('The TOML has changes not saved. Discard them?')) return;
+    if (formDirty() && !confirm('The TOML has changes not saved. Discard them?')) return;
     runToml.on = false; runToml.hist = false; runFormDirty = false; runFormErr = null;
     renderRun();
   }
@@ -7155,15 +7155,25 @@ function normForm(f) {
     outputs: (f.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), about: t(o.about).trim(), keep: o.keep !== false})), results: t(f.results),
     keep_std: {stdout: (f.keep_std || {}).stdout !== false, stderr: (f.keep_std || {}).stderr !== false},
     patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff), code: t(p.code)})),
-    profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''}};
+    profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''},
+    shared: {scope: t((f.shared || {}).scope) || 'point', per_build: (f.shared || {}).per_build !== false}, one_script: !!f.one_script && formUnits(f).length > 1};
 }
-const FORM_TAB = {name: 'where', description: 'where', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
+const FORM_TAB = {name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
   scaling: 'varies', axes: 'varies', computed: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!runFormOrig || runNew) return [];
   const a = normForm(runFormOrig), b = normForm(cur || readStudyForm());
   return Object.keys(FORM_TAB).filter(k => !same(a[k], b[k])).map(k => [k, a[k], b[k]]);
+}
+// Whether the study's settings have changes not saved (asked before leaving them): what is typed now against the study
+// as saved (a click, a tab, a control of the view, a field opened and left as it was: none); the TOML as typed against
+// the file; a version restored or a new study: until saved
+function formDirty() {
+  if (!runFormDirty) return false;
+  if (runNew || runRestore || !runFormOrig) return true;
+  if (runToml && runToml.on) return runToml.text !== runToml.orig;
+  return formChanges($('#study-form') ? undefined : runForm).length > 0;
 }
 function formChangedTabs() { return new Set(formChanges(runForm).map(([k]) => FORM_TAB[k])); }
 function updateFormTabs() {  // (the marks of the changed tabs, and the summary, as the form is edited)
@@ -8225,7 +8235,7 @@ async function saveStudy(btn) {
 }
 $('#run-list').addEventListener('click', ev => {
   if (!ev.target.closest('[data-rnew]')) return;
-  if (runFormDirty && !confirm('Discard the changes you have not saved?')) return;
+  if (formDirty() && !confirm('Discard the changes you have not saved?')) return;
   startNewStudy(); runSel = null; runData = null;
   history.replaceState(null, '', '#/runs'); lastHash = location.hash;
   renderRun();
@@ -8557,7 +8567,7 @@ $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;
   const tb = t.closest('[data-rtab]');
   if (tb) {
-    if (runTab === 'settings' && tb.dataset.rtab !== 'settings' && runFormDirty && !confirm('Discard the changes you have not saved?')) return;
+    if (runTab === 'settings' && tb.dataset.rtab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return;
     if (runTab === 'settings' && tb.dataset.rtab !== 'settings') { runFormFor = undefined; runFormDirty = false; }
     if (runTab === 'process' && tb.dataset.rtab !== 'process' && tb.dataset.rtab !== 'plot' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
     if (runTab === 'plot' && tb.dataset.rtab !== 'plot' && tb.dataset.rtab !== 'process' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; runPlot.plots = JSON.parse(runPlot.orig); runPlot.pick = null; }
@@ -8569,7 +8579,7 @@ $('#run-view').addEventListener('click', async ev => {
     return renderRun();
   }
   if (t.closest('[data-rnew-cancel]')) {
-    if (runFormDirty && !confirm('Discard the new study?')) return;
+    if (formDirty() && !confirm('Discard the new study?')) return;
     runNew = false; runFormDirty = false; return renderRun();
   }
   if (t.closest('[data-rglob]')) {
@@ -8868,7 +8878,7 @@ fromHash();
 let lastHash = location.hash;
 window.addEventListener('hashchange', () => {
   if (view === 'config' && cfgDirty && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
-  if (view === 'run' && (runFormDirty || postDirty()) && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
+  if (view === 'run' && (formDirty() || postDirty()) && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
   lastHash = location.hash;
   fromHash();
   if (view === 'config') { cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
