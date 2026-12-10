@@ -3029,6 +3029,10 @@ fi
         local = self.local_run_dir(self.study(r["study"]), r) / rel
         for e in out["entries"]:
           e["local"] = (local / e["name"]).exists()
+    if where != "shared":  # (an output file of the study: marked, as in the tabs)
+      marks = self.output_of(r, [{"name": f"{rel}/{e['name']}" if rel else e["name"]} for e in out["entries"]])
+      for e, x in zip(out["entries"], marks):
+        e.update({k: x[k] for k in ("output", "output_path") if k in x})
     out["entries"].sort(key=lambda e: (not e["dir"], e["name"].lower()))
     return out
 
@@ -3096,6 +3100,8 @@ fi
     nbytes = max(1000, min(int(nbytes), 4_000_000))
     root, m = self.browse_root(r, where)
     out = {"where": where, "path": rel, "start": bool(start)}
+    if where != "shared":
+      out.update({k: v for k, v in self.output_of(r, [{"name": rel}])[0].items() if k in ("output", "output_path")})
     if m is None:
       f = Path(root) / rel
       if not f.is_file():

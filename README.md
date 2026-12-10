@@ -641,11 +641,13 @@ examples:
    back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones. A run's details
    (click it) have tabs for stdout, stderr, the study's output files (and the file where a failed run's
    reason is), and **Files ▸**: a browser of the run's files, one directory at a time (its directories
-   first, each with how many entries; each file with its size and when it changed; a path to go back
+   first, each with how many entries; each file with its size and when it changed, marked as the tabs
+   are: *output* (an output file of the study), *shared* (of its shared directory); a path to go back
    up; a filter of the names, *below too*: the names below it, the first 500), *copied back* (the files
    here; a finished run's default), *on the machine* (its directory there: all it wrote, those not
    copied back marked *machine only*; a running run's default, listed anew while it runs) or its *shared
-   directory* (read from the machine, as it is now). A file opened is a tab of its own (✕ closes it):
+   directory* (read from the machine, as it is now). A file opened is a tab of its own (✕ closes it; one
+   the tabs have already: that tab):
    a text file its end (20 kB; *the start*, *more*), another what it is (as `file` says); a file copied
    back can be downloaded (*Download*). A kept trial's runs: only what was copied back.
 5. **Build:** the builds the runs need on each machine, one per combination of
