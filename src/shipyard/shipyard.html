@@ -4511,9 +4511,10 @@ function askStart(d, act, runs, toBuild) {
   });
 }
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
-const logFileQ = f => f && f !== 'stdout' && f !== 'stderr' && !brOf(f) ? `?file=${encodeURIComponent(f)}` : '';
-function runLogTabOf(x, L) {  // (the tabs: stdout, stderr, and the files opened from Files)
-  if (runLogTab === 'stdout' || runLogTab === 'stderr') return runLogTab;
+const FILES_TAB = '@files';  // (the tab Files: the browser of the run's files)
+const logFileQ = f => f && f !== 'stdout' && f !== 'stderr' && f !== FILES_TAB && !brOf(f) ? `?file=${encodeURIComponent(f)}` : '';
+function runLogTabOf(x, L) {  // (the tabs: stdout, stderr, the files opened from Files, Files)
+  if (runLogTab === 'stdout' || runLogTab === 'stderr' || runLogTab === FILES_TAB) return runLogTab;
   if (brOf(runLogTab) && runBr && runBr.run === runPick && runBr.tabs.includes(runLogTab)) return runLogTab;
   const failed = RUN_FAILED.includes(x.state);
   return failed && L.stderr ? 'stderr' : !L.stdout && L.stderr ? 'stderr' : 'stdout';
@@ -7856,7 +7857,7 @@ const BR_WHY = {local: 'the files copied back (here)', machine: "the run's direc
 const brKey = (w, p) => `@b:${w}:${p}`;
 const brOf = k => { const m = /^@b:(\w+):([\s\S]*)$/.exec(k || ''); return m ? {where: m[1], path: m[2]} : null; };
 function brState() {
-  if (!runBr || runBr.run !== runPick) runBr = {run: runPick, open: false, where: null, dir: '', q: '', deep: false, data: null, busy: false, err: null, files: {}, tabs: []};
+  if (!runBr || runBr.run !== runPick) runBr = {run: runPick, where: null, dir: '', q: '', deep: false, data: null, busy: false, err: null, files: {}, tabs: []};
   return runBr;
 }
 async function brList() {
@@ -7878,13 +7879,12 @@ async function brLoadFile(k, opts = {}) {
 async function brRefresh() {  // (a run under way: the directory shown and the file open, anew; the server keeps a listing 10 s)
   const r = runById(runData, runPick);
   if (!r || !UNDER_WAY.includes(r.run.state)) return;
-  if (runBr.open && !(runBr.deep && runBr.q.trim())) await brList();
+  if (runLogTab === FILES_TAB && !(runBr.deep && runBr.q.trim())) await brList();
   const o = brOf(runLogTab);
   if (o && o.where !== 'local' && runBr.tabs.includes(runLogTab) && runBr.files[runLogTab] && !runBr.files[runLogTab].start) await brLoadFile(runLogTab);
 }
-function brPanelHtml(x) {
+function brPanelHtml(x) {  // (the tab Files)
   const B = brState();
-  if (!B.open) return '';
   const d = B.data;
   if (!d) return `<div class="brpanel">${B.err ? `<div class="banner err" style="margin:0">${esc(B.err)}</div>` : '<p class="meta pulse" style="margin:0">listing…</p>'}</div>`;
   const parts = d.dir ? d.dir.split('/') : [], top = d.root.split('/').filter(Boolean).pop() || d.root;
@@ -7934,9 +7934,9 @@ function runLogFilesHtml(x, L) {
   return `<div class="tabs" style="flex-wrap:wrap">${tabA('stdout', 'stdout' + (L.stdout ? '' : ' (empty)'), "the run's standard output")}${tabA('stderr', 'stderr' + (L.stderr ? '' : ' (empty)'), "the run's standard error")}
       ${B.tabs.map(k => { const o = brOf(k);
           return tabA(k, o.path, `${o.path}: ${BR_WHY[o.where]}${reasonIn(k) ? ': where the reason it failed is' : ''}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])) + `<span class="brx" data-brclose="${esc(k)}" title="Close this tab">✕</span>`; }).join('')}
-      <a href="#" data-brtog class="${B.open ? 'on' : ''}" title="Browse the run's files: copied back, in its directory on the machine${L.more && L.more.where ? '' : ''}, its shared directory">Files${nAll ? ` (${nAll})` : ''} ${B.open ? '▾' : '▸'}</a></div>${brPanelHtml(x)}
+      ${tabA(FILES_TAB, `Files${nAll ? ` (${nAll})` : ''}`, "Browse the run's files: copied back, in its directory on the machine, its shared directory; a file opened is a tab of its own")}</div>
     ${!files.length && RUN_FAILED.concat(['completed']).includes(x.state) ? `<p class="meta">No other files${x.state === 'completed' || RUN_FAILED.includes(x.state) ? ' copied back: the study\'s collect names the files to copy back; the others stay in its directory on the machine' : ''}.</p>` : ''}
-    ${brOf(tab) ? brFileHtml(tab) : text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>'}`;
+    ${tab === FILES_TAB ? brPanelHtml(x) : brOf(tab) ? brFileHtml(tab) : text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>'}`;
 }
 $('#run-view').addEventListener('input', ev => {
   if ((ev.target.id === 'br-q' || ev.target.id === 'br-deep') && runBr) {  // (the names shown: at once in the directory; below too: asked, after a pause)
@@ -8211,8 +8211,6 @@ $('#run-view').addEventListener('click', async ev => {
   }
   const rc = t.closest('[data-rid]');
   if (rc) { runPick = +rc.dataset.rid; runLog = null; runLogTab = null; renderRun(); await loadRunLog(); return renderRun(); }
-  const brt = t.closest('[data-brtog]');
-  if (brt) { ev.preventDefault(); const B = brState(); B.open = !B.open; renderRun(); if (B.open && !B.data) { await brList(); renderRun(); } return; }
   const bw = t.closest('[data-brwhere]');
   if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }
   const bd = t.closest('[data-brdir]');
@@ -8225,7 +8223,12 @@ $('#run-view').addEventListener('click', async ev => {
   const bf = t.closest('[data-brfrom]'), bm = t.closest('[data-brmore]');
   if ((bf || bm) && brOf(runLogTab)) { const f = runBr.files[runLogTab]; await brLoadFile(runLogTab, bf ? {start: bf.dataset.brfrom === 'start', bytes: 20000} : {bytes: Math.min(f.bytes * 4, 4000000)}); return renderRun(); }
   const lt = t.closest('[data-logtab]');
-  if (lt) { ev.preventDefault(); runLogTab = lt.dataset.logtab; renderRun(); if (logFileQ(runLogTab) && runLog && runLog.file !== runLogTab) { await loadRunLog(); renderRun(); } return; }
+  if (lt) {
+    ev.preventDefault(); runLogTab = lt.dataset.logtab; renderRun();
+    if (runLogTab === FILES_TAB && !brState().data) { await brList(); renderRun(); }
+    else if (logFileQ(runLogTab) && runLog && runLog.file !== runLogTab) { await loadRunLog(); renderRun(); }
+    return;
+  }
   const b = t.closest('[data-run]');
   if (!b) return;
   const act = b.dataset.run, points = [...runPoints], on = runOn ? [runOn] : null, onText = runOn ? ` on ${runOn}` : '';
