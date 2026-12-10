@@ -366,7 +366,8 @@ is kept while the page refreshes, and in the browser.
   study's *Settings* → *History*) lists them, newest first: when, how (form, TOML, Post-process,
   Plot, build type, restored, …) and what changed, key by key (`targets: + benchmarks`,
   `vars.n: "4" → "8"`, `job.sh: +2 −0 lines`); a version shows what it changed (against the one
-  before it) or itself against now, as diffs. *Restore…* loads a version into the TOML tab (a
+  before it) or itself against now, as diffs (long lines wrapped; *line numbers*: the file's, the same
+  choice as the logs'). *Restore…* loads a version into the TOML tab (a
   study: into its form; into its TOML if only study.toml differs, its comments stay), not saved:
   *Save* makes it the current one, checked as a whole as any change. A renamed machine or code
   takes its history along (a version from before is restored under its name now). A removed one's

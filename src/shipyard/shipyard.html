@@ -414,7 +414,12 @@ pre.loadlog { color: var(--muted); }
 .vhlist td.vhsum { color: var(--muted); }
 .vhlist td:not(.vhsum) { width: 1%; white-space: nowrap; }
 .vhfile { margin: 8px 0 0; }
-.vhfile pre { margin: 4px 0 0; max-height: 420px; overflow: auto; }
+.vhfile .logbox { margin: 4px 0 0; }
+.vhfile pre { max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }  /* (long lines wrap) */
+pre.vdiff > span { display: grid; grid-template-columns: 1fr; }
+pre.vdiff .dn { display: none; }
+pre.vdiff.lnum > span { grid-template-columns: var(--lnw, 3ch) 1fr; column-gap: 1.5ch; }
+pre.vdiff.lnum .dn { display: block; text-align: right; color: var(--muted); opacity: .75; user-select: none; }  /* (the file's line: the new one's, a removed line the old one's) */
 nav { display: flex; gap: 4px; }
 nav a { padding: 5px 10px; border-radius: 6px; color: var(--fg); }
 nav a.active { background: var(--code); font-weight: 600; }
@@ -4305,13 +4310,28 @@ function vhistHtml(kind, name) {
   const v = vs.find(x => x.n === h.sel);
   if (!v) return list;
   const label = f => f === 'TOML' ? `${v.as_name || h.data.shown}.toml` : f;
-  const d = h.diff, line = l => `<span class="${l[0] === '+' ? 'da' : l[0] === '-' ? 'dr' : 'dl'}">${esc(l)}</span>`;
+  const d = h.diff;
+  const lines = ls => {  // (each line with the file's line number: of the new file, a removed line of the old one)
+    let a = 0, b = 0, w = 1;
+    const out = ls.map(l => {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
+      let n = '';
+      if (m) { a = +m[1]; b = +m[2]; }
+      else if (l[0] === '-') n = a++;
+      else if (l[0] === '+') n = b++;
+      else { n = b++; a++; }
+      w = Math.max(w, String(n).length);
+      return `<span class="${m ? 'dl dh' : l[0] === '+' ? 'da' : l[0] === '-' ? 'dr' : 'dl'}"><span class="dn">${n}</span><span>${esc(l)}</span></span>`;
+    });
+    return {html: out.join(''), w};
+  };
+  const diffBox = ls => { const x = lines(ls); return `<div class="logbox">${lnOptsHtml()}<pre class="log sdiff vdiff${logOpt.ln ? ' lnum' : ''}" data-textv style="--lnw:${x.w}ch">${x.html}</pre></div>`; };
   let body = '<p class="meta pulse">loading…</p>';
   if (d && d.error) body = `<div class="err-inline">${esc(d.error)}</div>`;
   else if (d) {
     const ch = d.files.filter(f => f.status !== 'same'), same = d.files.filter(f => f.status === 'same');
     body = (ch.length ? ch.map(f => `<div class="vhfile"><code>${esc(label(f.name))}</code> <span class="meta">${f.status}${f.status === 'added' && d.a === 'nothing' ? '' : ''}</span>
-        <pre class="log sdiff">${f.diff.map(line).join('\n')}</pre></div>`).join('')
+        ${diffBox(f.diff)}</div>`).join('')
       : `<p class="meta">${h.against === 'now' ? 'The same as now.' : 'Nothing changed in its files.'}</p>`)
       + (same.length ? `<p class="meta">unchanged: ${same.map(f => esc(label(f.name))).join(', ')}</p>` : '');
   }
