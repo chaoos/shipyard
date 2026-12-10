@@ -2613,8 +2613,19 @@ fi
       summary.unlink()
     return write_if_changed(s.results, results_csv(s, out))
 
+  @staticmethod
+  def preview_pick(rows, run_id=None, code=None):
+    """The row of the runs whose file the preview shows: of the run asked for (run_id: ID, or ID.SUB a point of a run
+    of several: that one), else the first copied back; a point of code (the value being written: its file is that
+    code's) before the others."""
+    rid, _, sub = str(run_id if run_id is not None else "").partition(".")
+    mine = [r for r in rows if rid.isdigit() and r["id"] == int(rid)] or [r for r in rows if Path(r["local"]).is_dir()]
+    fits = lambda r: not code or json.loads(r["point"] or "{}").get("code", code) == code  # noqa: E731
+    return next((r for r in mine if sub.isdigit() and r.get("sub") == int(sub)), None) or next(
+      (r for r in mine if fits(r)), None) or next(iter(mine), None)
+
   def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None, heads=None, trial=False,
-                      target=None, reps=None) -> dict:
+                      target=None, reps=None, code=None) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
     back files (the first 200), or on a sample (text: as the file): {runs: [{id, target, slug, rep, state, values,
     metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes,
@@ -2657,8 +2668,8 @@ fi
       if target in targets:
         rows = [r for r in rows if r["target"] == target]
       total, rows = len(rows), rows[:5000 if every else 200]
-    pick = None if every else next((r for r in rows if run_id is not None and r["id"] == int(run_id)), None) or next(
-      (r for r in rows if Path(r["local"]).is_dir()), None)
+    pick = None if every else self.preview_pick(rows, run_id, code or next(
+      (e.get("code") for e in extract if (e.get("file") or "stdout") == name_of and e.get("code")), None))
 
     def work():
       out = []
@@ -2677,7 +2688,7 @@ fi
         local, values = Path(pick["local"]), {**json.loads(pick["point"] or "{}"), **json.loads(pick.get("computed") or "{}")}
         pat = file_pattern(s.output_paths.get(name_of, name_of), values, point_dir_of(pick))
         found = run_files(local, pat)
-        shown = {"run": pick["id"], "name": name_of, "pattern": pat, "files": [str(f.relative_to(local)) for f in found][:200]}
+        shown = {"run": pick["id"], "sub": pick.get("sub"), "name": name_of, "pattern": pat, "files": [str(f.relative_to(local)) for f in found][:200]}
         if found:  # (the one asked for; else the one the first value of the file reads, or the first)
           ex1 = next((e for e in extract if (e.get("file") or "stdout") == name_of), {})
           f0 = next((f for f in found if str(f.relative_to(local)) == rel), None) or (pick_files(found, ex1.get("files", "all")) or found)[0]

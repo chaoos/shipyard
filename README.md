@@ -606,7 +606,10 @@ examples:
      Each point is a row of the results, Post-process and Plot: its values are taken from the files of
      its run, the output paths filled with its values, so each needs its own (`out.{lattice}.txt` as an
      output file; the plan warns of a value taken from a file without it, e.g. stdout). Files kept whole
-     that all the points share (stdout) are kept once per run. Elapsed time and node-hours are the run's
+     that all the points share (stdout) are kept once per run. Post-process's file view shows one point
+     (pick it as run `ID.N`, a point of run ID, or click its row): by default a point of the code of
+     the value being written (a value of `kronos` reading `{point_dir}/bench_out/*.csv`: a kronos
+     point's file). Elapsed time and node-hours are the run's
      (the plot warns of them over such a value). The Runs table has a row per run, with its number of
      points.
    - **How each value gets into the runs** (a value can be used several ways, e.g. a CMake flag
