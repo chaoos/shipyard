@@ -93,9 +93,6 @@ class Status:
       return memo[key]
     memo[key] = {"state": "checking", "reasons": []}  # (a cycle: render reports it)
     ok, last = self.built(*key), self.last(*key, kind=None)
-    for b in (ok, last):  # (builds from before warnings were counted: scanned once now)
-      if b and b["warnings"] is None and b["state"] not in ACTIVE and self.diagnostics(b["id"]):
-        b.update(self.one("SELECT * FROM builds WHERE id=?", (b["id"],)))
     active = self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state IN ({','.join('?' * len(ACTIVE))}) "
                     "ORDER BY id", (*key, *ACTIVE))
     out = {"code": code, "machine": machine, "variant": variant, "ok": brief(ok), "last": brief(last),

@@ -2934,11 +2934,9 @@ def run_selected(only: list, leave_out: list, target, slug, rep) -> bool:
   return (not only or any(hit(p) for p in only)) and n not in leave_out
 
 
-def is_warm(r, warmup: int) -> bool:
-  """Whether a run (a row of runs, or a run of the results) is a warm-up run: as it was submitted (warm), or (a run
-  from before that was kept) its repeat one of the study's first warmup."""
-  w = r["warm"] if "warm" in r.keys() else None
-  return bool(w) if w is not None else (r["rep"] or 1) <= warmup
+def is_warm(r) -> bool:
+  """Whether a run (a row of runs, or a run of the results) is a warm-up run, as it was submitted."""
+  return bool(r.get("warm"))
 
 
 def summary_csv(study, runs: list[dict], how: str) -> str:
@@ -2948,7 +2946,7 @@ def summary_csv(study, runs: list[dict], how: str) -> str:
   derived = sorted({k for r in runs for k in r["values"] if k not in axes})
   groups = {}
   for r in runs:
-    if r["state"] == "completed" and not is_warm(r, getattr(study, "warmup", 0)):
+    if r["state"] == "completed" and not is_warm(r):
       groups.setdefault((r["target"], json.dumps(r["values"], sort_keys=True)), []).append(r)
   num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
   nums = lambda r: {**{k: v for k, v in r["metrics"].items() if num(v)},  # noqa: E731

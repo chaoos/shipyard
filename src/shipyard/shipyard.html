@@ -867,8 +867,7 @@ const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
 // a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
 // left out of summary.csv and the plots (in results.csv)
 const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
-// (each run says whether it is one: warm; a run without, by its repeat: the study's first warmup ones)
-const isWarm = (x, d) => x && x.warm != null ? !!x.warm : ((x && x.rep) || 1) <= ((d && d.warmup) || 0);
+const isWarm = x => !!(x && x.warm);  // (each run says whether it is one)
 const manyReps = d => !!d && (d.repeats > 1 || [...(d.runs || []), ...(d.gone || [])].some(r => r.rep > 1));  // (a rep column, a run's rep)
 const hasWarm = d => !!d && !!(d.warmup || [...(d.runs || []), ...(d.gone || [])].some(r => r.warm));  // (a study with warm-up runs)
 // which repeats Plot, Results and Post-process use (a study with warm-up repeats): the others (default), the warm-up
@@ -886,7 +885,7 @@ function repsHtml(warmup) {  // (the two boxes; none without warm-up repeats)
   const box = (k, l, t) => `<label title="${esc(t)}"><input type="checkbox" data-reps="${k}" ${repsNow()[k] ? 'checked' : ''}> ${l}</label>`;
   return `<span class="row meta" style="gap:10px" title="the runs Plot, Results and Post-process use (the same for the three; summary.csv and results.csv stay as they are)">${box('warm', 'warm-up runs', 'the warm-up runs (of each batch of runs of a point: the first ones)')}${box('rep', 'repeat runs', 'the repeats after the warm-up')}${repsDirty() ? `<span class="meta" title="saved with the plots (show_repeats in study.toml)">${runTab === 'plot' ? 'not saved yet' : 'not saved yet: Save in Plot'}</span>` : ''}</span>`;
 }
-const warmBadge = (x, d) => isWarm(x, d) ? ` <span class="badge warm" title="${esc(WARM_TIP)}">warm-up</span>` : '';
+const warmBadge = x => isWarm(x) ? ` <span class="badge warm" title="${esc(WARM_TIP)}">warm-up</span>` : '';
 // The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
 // study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
 let runOld = false;
@@ -8148,7 +8147,7 @@ function runsTable(d) {
     rows.get(k).by[r.target] = r;
   }
   const one = d.one_run || [], names = (axes.length ? axes : Object.keys((d.runs[0] || {}).values || {})).filter(n => !one.includes(n));
-  for (const row of rows.values()) { const r = Object.values(row.by)[0]; row.npoints = r.npoints; row.subs = r.subs; row.warm = Object.values(row.by).every(x => isWarm(x, d)); }
+  for (const row of rows.values()) { const r = Object.values(row.by)[0]; row.npoints = r.npoints; row.subs = r.subs; row.warm = Object.values(row.by).every(x => isWarm(x)); }
   const oneTip = `In one run (What varies): ${one.join(', ')}. Each run goes through all their values, each a point of the results:`;
   return `<table class="runs"><tr><th>${every.length > 1 ? onFilter(d.runs, 'runs') : ''}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${one.length ? `<th title="${esc(oneTip)}">points</th>` : ''}${manyReps(d) ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(t)}</th>`).join('')}</tr>
     ${[...rows.values()].map(row => `<tr${row.warm ? ` class="warmrow" title="${esc(WARM_TIP)}"` : ''}><td><input type="checkbox" data-pt="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="act on this ${one.length ? 'run' : 'point'} only"></td>
@@ -8207,7 +8206,7 @@ function resultsTable(d) {
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
-    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r, d)}${oldWhy(r).length ? ` <span class="badge s-stale" title="${esc('Not as it would run now: ' + oldWhy(r).join('; '))}">outdated</span>` : ''}${r.run.state !== 'completed' ? ' ' + badge(r.run.state) : ''}</td>
+    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${oldWhy(r).length ? ` <span class="badge s-stale" title="${esc('Not as it would run now: ' + oldWhy(r).join('; '))}">outdated</span>` : ''}${r.run.state !== 'completed' ? ' ' + badge(r.run.state) : ''}</td>
       <td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }
@@ -8228,7 +8227,7 @@ function runLogHtml(d) {
   const r = runById(d, runPick);
   if (!r) return '';
   const x = r.run, L = runLog || {};
-  return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${manyReps(d) ? ' · rep ' + r.rep : ''}</b>${warmBadge(r, d)}${badge(x.state)}
+  return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${manyReps(d) ? ' · rep ' + r.rep : ''}</b>${warmBadge(r)}${badge(x.state)}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone && d.kept ? '' : r.gone ? `<button class="small" data-run="cancel1" ${busy ? '' : 'disabled'} title="${busy ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : d.kept ? `<button class="small" data-run="again1" title="Try this run again as a trial run of the trial now: with the study as it is now (the trial now is kept first, if it replaces a run of it)">Try again</button>` : `<button class="small" data-run="cancel1" ${busy ? '' : 'disabled'} title="${busy ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : d.trial ? 'Submit this trial run again: the new run replaces its data (the files copied back, its values in the results)' : 'Run it once more: a new run of its point (of its points the study has), the next repeat; this one stays as it ran'}">${d.trial ? 'Try again' : 'Run again'}</button>`}
@@ -8246,7 +8245,7 @@ function runLogHtml(d) {
 function runSourceHtml(r, src) {
   if (!src || !src.lines) return '';
   const text = src.lines.join('\n'), m = esc(String(r.target || '').split(/[%@]/)[0]);
-  return `<div class="runsrc" style="margin-top:6px"><div class="meta">Its environment, as its job had it before the launch: source it on ${m} (a login node, or your own allocation; it runs nothing)${src.file ? '' : ' (a run from before <code>shipyard.env.sh</code>: its task file and its build\'s env.sh)'}</div>
+  return `<div class="runsrc" style="margin-top:6px"><div class="meta">Its environment, as its job had it before the launch: source it on ${m} (a login node, or your own allocation; it runs nothing)</div>
     ${src.uenv ? `<div class="row" style="margin:3px 0"><span class="meta">1. it ran in a uenv: start it first</span> <code>${esc(src.uenv)}</code> <button class="small" data-copy="${esc(src.uenv)}" title="Copy: run it first (it opens a shell in the uenv)">Copy</button></div>` : ''}
     <div class="row" style="margin:3px 0;align-items:flex-start">${src.uenv ? '<span class="meta">2.</span> ' : ''}<pre class="log" data-lang="sh" data-bare style="margin:0;padding:4px 8px;flex:1;white-space:pre-wrap;word-break:break-all">${esc(text)}</pre><button class="small" data-copy="${esc(text)}" title="Copy, to paste into your shell on ${m}">Copy</button></div>
     ${src.shared_dir ? `<div class="meta">its shared directory (<code>{shared_dir}</code>, <code>$SHIPYARD_SHARED_DIR</code>): ${pathCopy(src.shared_dir, 'the shared directory')}</div>` : ''}

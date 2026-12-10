@@ -551,11 +551,10 @@ class Render:
             # build_type is set but no command uses it ({build_type}, {cmake_build_type}, or the same value literally)
             "build_type_unused": bool(build_type) and not uses_build_type
                                  and detect_build_type(configure_body, build_body) != build_type,
-            # (without a configure step as before, so that existing builds stay up to date)
             "install_sh": install_sh, "test_sh": test_sh, "test_wrapper": test_wrapper, "test_on_build": bool(test_on_build),
-            # (without a configure or install step as before, so that existing builds stay up to date; tests change nothing)
             "order": order, "variant": variant,
             "prepare_sh": prepare_sh, "study_recipe": rec,
+            # (the recipe: what the build runs, its test step not: tests change nothing)
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body
                                   + ("\0install\0" + install_body if install_sh else "")
                                   + (f"\0prepare\0{prep}" if prep else ""),  # (its body: the script's header names the build)

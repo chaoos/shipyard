@@ -849,8 +849,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   picks the task) and a `shipyard.env.sh`: the environment the job had before its launch (the
   snapshot's `env.sh`, then the run environment), to `source` by hand on the machine, on a login
   node or in an allocation of your own (it runs nothing; a uenv the job ran in, `#SBATCH --uenv`, is
-  named in it: start it first). The run's panel on the page shows the line to source, with *Copy*
-  (for runs from before: its task file, the snapshot's `env.sh`, `shipyard_run_env`). `--missing` only what was never submitted,
+  named in it: start it first). The run's panel on the page shows the line to source, with *Copy*. `--missing` only what was never submitted,
   `--failed` reruns what failed, timed out, was cancelled or lost; `--repin` takes the clone's commit
   as it is now (all the study's pins; the runs of the older ones are then outdated).
 - **Trials first:** to check that a study runs and its values come back before it runs as a whole

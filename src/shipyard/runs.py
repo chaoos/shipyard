@@ -290,7 +290,12 @@ class Runs:
     if not isinstance(s, Study):
       raise ValueError(s["error"])
     t = trial or t
-    return self.trial_view(s, kept_of(t)) if t else s
+    v = self.trial_view(s, kept_of(t)) if t else s
+    done = self.__dict__.setdefault("_warm_set", set())
+    if v.key not in done:  # (runs from before each run said whether it is a warm-up run: by the study's warm-up, once)
+      self.x("UPDATE runs SET warm = (rep <= ?) WHERE study=? AND warm IS NULL", (v.warmup or 0, v.key))
+      done.add(v.key)
+    return v
 
   def trial_view(self, s: Study, kept: int | None = None) -> Study:
     """The study's trial runs (Study.as_trial), with the repeats and warm-up of the last Try; kept: a kept trial K,
@@ -1651,15 +1656,17 @@ rm -rf "$d"
             "launch_source": launch_src, "placeholders": ph, "launcher": launcher}
 
   def run_outdated(self, s: Study, row, inst, cell, fps) -> list[str]:
-    """Why a run (row) is not as it would be submitted now (none: it is, or it was submitted before fingerprints):
+    """Why a run (row) is not as it would be submitted now (none: it is; one without a fingerprint: it never got as far):
     the build it runs (inst: its instance now, of the run's points), built anew since (another build of its instance,
     other than it: its environment's fingerprint differs), its job script and files, run environment, sbatch options.
     A build not up to date (e.g. its clone moved on) is the build's: its runs are outdated once it is built anew;
     a study that pins its commits and was pinned anew since: at once (the commit it ran is not the study's).
     cell: unused (kept for callers). fps: {(target, slug, rep): the fingerprint now} (worked out once)."""
     fp = json.loads(row["run_env"] or "{}").get("fp")
-    if not fp or not inst:
+    if not inst:
       return []
+    if not fp:  # (submitted before shipyard recorded how; none: never submitted, e.g. its build failed)
+      return ["submitted before shipyard recorded how: not known to be as it would be now"] if row["run_env"] else []
     why = []
     if row["variant"] != inst:
       why.append("the build it runs changed (the commit, or the changes to the build)")
@@ -1753,7 +1760,7 @@ rm -rf "$d"
         if planned is not None:  # (its points: those of the plan; one the study no longer has as it ran)
           now = {x["slug"]: x for x in planned}
           subs = [now.get(x["slug"]) or {"values": x["values"], "slug": x["slug"], "key": None} for x in json.loads(r["points"] or "null") or []]
-        e = entry(r["rep"], subs, is_warm(r, s.warmup), r)
+        e = entry(r["rep"], subs, is_warm(r), r)
         e["outdated"] = [] if r["state"] in ("waiting", "submitting") else self.run_outdated(s, r, e["instance"] or run["instance"], None, fps)
         e["subs_gone"] = [x["slug"] for x in subs or [] if x["key"] is None]
         if not e["warm"] and (r["state"] in UNDER_WAY or r["state"] == "completed" and not e["outdated"]):
@@ -1767,7 +1774,7 @@ rm -rf "$d"
         if pick and (r["target"], r["slug"], r["rep"]) in pick:
           subs = [x for x in mine[r["rep"]] if x["key"] is not None] if planned is not None else None
           if subs != []:
-            out.append(entry(nxt, subs, is_warm(r, s.warmup)))
+            out.append(entry(nxt, subs, is_warm(r)))
             nxt += 1
       slugs = [x["slug"] for x in planned] if planned is not None else [""]
       tally = {x: counts[x] for x in slugs}  # (of each point: its runs that count now; a run of one point: "")
@@ -1970,9 +1977,9 @@ rm -rf "$d"
       if k not in used and (gone_rows is None or row["id"] in {x["id"] for x in gone_rows}):
         vals = json.loads(row["point"] or "{}")
         gone.append({"code": vals.get("code"), "target": row["target"], "variant": row["variant"], "slug": row["slug"], "key": row["pkey"],
-                     "values": vals, "rep": row["rep"], "warm": is_warm(row, s.warmup), "instance": None, "problem": None, "res": None, "node_hours": row["node_hours"],
+                     "values": vals, "rep": row["rep"], "warm": is_warm(row), "instance": None, "problem": None, "res": None, "node_hours": row["node_hours"],
                      "in": s.run_in(row["target"], row["slug"], row["rep"]), "gone": self.gone_why(s, row, plan),
-                     "run": dict(self.run_brief(row), warm=is_warm(row, s.warmup)), "row": row})
+                     "run": dict(self.run_brief(row), warm=is_warm(row)), "row": row})
     gone.sort(key=lambda r: (r["target"], r["slug"], r["rep"]))
     for r in out_runs + gone:  # (a run not as it would be submitted now: why)
       row = r.pop("row")
@@ -2407,7 +2414,7 @@ rm -rf "$d"
           continue
         shapes[(rr["launcher"], tuple(rr["sbatch"]), tuple(rr["requires_run_env"]))].append((row, rr))
       for (launcher, sbatch, req), items in shapes.items():
-        arrays, warm = [(items, None)], lambda r: is_warm(r, s.warmup)  # noqa: E731
+        arrays, warm = [(items, None)], is_warm
         if any(warm(it[0]) for it in items) and launcher == "slurm":
           arrays = batch_arrays(items, warm)
         elif any(warm(it[0]) for it in items):  # (the shell launcher runs its tasks one after another: the warm-up runs first)
@@ -2797,7 +2804,7 @@ fi
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
       b = b or {}
       out.append({"target": r["target"], "values": {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, "rep": r["rep"],
-                  "warm": is_warm(r, s.warmup), "state": r["state"],
+                  "warm": is_warm(r), "state": r["state"],
                   "build": r["build"], "commit": b.get("sha"),
                   "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
                   "job": r["job"], "nnodes": r["nnodes"], "elapsed": r["elapsed"], "node_hours": r["node_hours"],
@@ -2863,7 +2870,7 @@ fi
       cur = self.run_currency(s) or {}  # (real runs: why each is not as it would run now; a point the study no longer has)
       why = lambda x: (cur.get(x["id"]) or {}).get("outdated") or ([f"{x['point_slug']} is no longer one of the study's points"] if x.get(  # noqa: E731
         "point_slug") and (cur.get(x["id"]) or {}).get("subs") is not None and x["point_slug"] not in cur[x["id"]]["subs"] else [])
-      rows = [dict(x, local=str(self.local_run_dir(s, r)), warm=is_warm(r, s.warmup), outdated=why(x)) for r in self.q(
+      rows = [dict(x, local=str(self.local_run_dir(s, r)), warm=is_warm(r), outdated=why(x)) for r in self.q(
         f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (s.key, *FINAL))
         for x in point_rows(r)]  # (a run of several points: a row per point)
       n_old, warm_any = sum(1 for r in rows if r["outdated"]), any(r["warm"] for r in rows)
@@ -3174,7 +3181,7 @@ fi
               there[(t, d)] = int(kb)
       except Exception as e:
         errors.setdefault(base_of(t), str(e))
-    out = [{"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": r["rep"], "state": r["state"], "warm": is_warm(r, s.warmup),
+    out = [{"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": r["rep"], "state": r["state"], "warm": is_warm(r),
             "outdated": (cur.get(r["id"]) or {}).get("outdated") or [], "npoints": len(json.loads(r["points"])) if r["points"] else None,
             "kb": dir_kb(self.local_run_dir(s, r)), "remote_kb": there.get((r["target"], r["run_dir"]))} for r in rows]
     return {"runs": out, "deleted": n, "machines": [{"machine": k, "error": v} for k, v in errors.items()]}
@@ -3291,22 +3298,14 @@ fi
     return n
 
   def run_source(self, r) -> dict | None:
-    """What to source on the machine for a run's environment (as its job had it before the launch): {lines, file
-    (its shipyard.env.sh: runs submitted since it is written), uenv (the command starting the uenv it ran in)}. A run
-    submitted before: its task file, its build's env.sh (the snapshot), then shipyard_run_env. None: not submitted."""
-    if not r["run_dir"] or r["array"] is None:
+    """What to source on the machine for a run's environment (as its job had it before the launch): {lines (its
+    shipyard.env.sh), uenv (the command starting the uenv it ran in), shared_dir}. None: not submitted (or before
+    shipyard.env.sh was written)."""
+    rj = json.loads(r["run_env"] or "{}")
+    if not r["run_dir"] or r["array"] is None or not rj.get("env_file"):
       return None
-    q, rj = shlex.quote, json.loads(r["run_env"] or "{}")
-    out = {"uenv": uenv_start(rj.get("sbatch")), "file": bool(rj.get("env_file")), "shared_dir": rj.get("shared_dir")}
-    if out["file"]:
-      return {**out, "lines": [f"source {q(r['run_dir'] + '/' + ENV_FILE)}"]}
-    a = next(iter(self.q("SELECT jobdir, build FROM arrays WHERE id=?", (r["array"],))), None)
-    cut = a["jobdir"].rfind(f"/studies/{split_key(r['study'])[0]}/jobs/") if a and a["jobdir"] else -1
-    if cut < 0 or r["task"] is None:
-      return None
-    jobdir, root = a["jobdir"], a["jobdir"][:cut]
-    return {**out, "lines": [f"source {q(jobdir)}/tasks/{int(r['task'])}.sh", f"source {q(root)}/snapshots/b{a['build']}/env.sh",
-                             "shipyard_run_env"]}
+    return {"uenv": uenv_start(rj.get("sbatch")), "shared_dir": rj.get("shared_dir"),
+            "lines": [f"source {shlex.quote(r['run_dir'] + '/' + ENV_FILE)}"]}
 
   def reset_run(self, run_id) -> dict:
     """A run back to new, as if never submitted: its directory on the machine, its files copied back, its row in the
