@@ -2831,10 +2831,10 @@ fi
     return next((r for r in mine if sub.isdigit() and r.get("sub") == int(sub)), None) or next(
       (r for r in mine if fits(r)), None) or next(iter(mine), None)
 
-  def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None, heads=None, trial=False,
+  def process_preview(self, name, post, run_id=None, file=None, every=False, rel=None, heads=None, trial=False,
                       target=None, reps=None, code=None, outdated=False) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
-    back files (the first 200), or on a sample (text: as the file): {runs: [{id, target, slug, rep, state, values,
+    back files (the first 200): {runs: [{id, target, slug, rep, state, values,
     metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes,
     columns: {each file of heads (those CSV values read): {rel, run, cols: [[name, first value]]}}}. every:
     all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
@@ -2852,40 +2852,28 @@ fi
     stub = type("Post", (), {"extract": extract, "derive_cols": derive, "warmup": s.warmup, "output_paths": s.output_paths, "hook": s.hook,
                              "axis_names": s.axis_names, "extract_stale": s.stale_extract(extract)})()
     name_of = str(file or "stdout")
-    tmp = None
-    n_old, warm_any = 0, False
-    if sample is not None:
-      tmp = tempfile.TemporaryDirectory(prefix="shipyard-sample-")
-      rel = re.sub(r"\{[^{}]*\}|[*?]|\[[^\]]*\]", "x", re.sub(r"\{point_dir\}/*", "", s.output_paths.get(name_of, name_of))).replace("**/", "")
-      check_path(rel, "the file the sample is")
-      (Path(tmp.name) / rel).parent.mkdir(parents=True, exist_ok=True)
-      (Path(tmp.name) / rel).write_text(str(sample))
-      rows = [{"id": 0, "target": "", "slug": "(pasted)", "rep": 1, "state": "completed", "point": "{}", "elapsed": None,
-               "node_hours": None, "nnodes": None, "local": tmp.name}]
-      total = 1
-    else:
-      cur = self.run_currency(s) or {}  # (real runs: why each is not as it would run now; a point the study no longer has)
-      why = lambda x: (cur.get(x["id"]) or {}).get("outdated") or ([f"{x['point_slug']} is no longer one of the study's points"] if x.get(  # noqa: E731
-        "point_slug") and (cur.get(x["id"]) or {}).get("subs") is not None and x["point_slug"] not in cur[x["id"]]["subs"] else [])
-      rows = [dict(x, local=str(self.local_run_dir(s, r)), warm=is_warm(r), outdated=why(x)) for r in self.q(
-        f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (s.key, *FINAL))
-        for x in point_rows(r)]  # (a run of several points: a row per point)
-      n_old, warm_any = sum(1 for r in rows if r["outdated"]), any(r["warm"] for r in rows)
-      if not outdated:
-        rows = [r for r in rows if not r["outdated"]]
-      if reps in ("warmup", "both") and any(r["warm"] for r in rows):  # (the warm-up runs too, or only: combined like the others)
-        rows = [r for r in rows if reps == "both" or r["warm"]]
-      elif not every:
-        rows = [r for r in rows if not r["warm"]]
-      for r in rows:
-        targets[r["target"]] = targets.get(r["target"], 0) + 1
-      if target in targets:
-        rows = [r for r in rows if r["target"] == target]
-      total, rows = len(rows), rows[:5000 if every else 200]
+    cur = self.run_currency(s) or {}  # (real runs: why each is not as it would run now; a point the study no longer has)
+    why = lambda x: (cur.get(x["id"]) or {}).get("outdated") or ([f"{x['point_slug']} is no longer one of the study's points"] if x.get(  # noqa: E731
+      "point_slug") and (cur.get(x["id"]) or {}).get("subs") is not None and x["point_slug"] not in cur[x["id"]]["subs"] else [])
+    rows = [dict(x, local=str(self.local_run_dir(s, r)), warm=is_warm(r), outdated=why(x)) for r in self.q(
+      f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (s.key, *FINAL))
+      for x in point_rows(r)]  # (a run of several points: a row per point)
+    n_old, warm_any = sum(1 for r in rows if r["outdated"]), any(r["warm"] for r in rows)
+    if not outdated:
+      rows = [r for r in rows if not r["outdated"]]
+    if reps in ("warmup", "both") and any(r["warm"] for r in rows):  # (the warm-up runs too, or only: combined like the others)
+      rows = [r for r in rows if reps == "both" or r["warm"]]
+    elif not every:
+      rows = [r for r in rows if not r["warm"]]
+    for r in rows:
+      targets[r["target"]] = targets.get(r["target"], 0) + 1
+    if target in targets:
+      rows = [r for r in rows if r["target"] == target]
+    total, rows = len(rows), rows[:5000 if every else 200]
     pick = None if every else self.preview_pick(rows, run_id, code or next(
       (e.get("code") for e in extract if (e.get("file") or "stdout") == name_of and e.get("code")), None))
 
-    shas, vers = {}, self.history_ids("studies", split_key(s.name)[0])["ids"] if sample is None else {}
+    shas, vers = {}, self.history_ids("studies", split_key(s.name)[0])["ids"]
 
     def commit_of(r):  # (the commit its build is of; of a run of several builds: CODE:SHA of each)
       ids = [(c, b) for c, b in json.loads(r.get("builds") or "{}").items() if b] or ([("", r["build"])] if r.get("build") else [])
@@ -2907,7 +2895,7 @@ fi
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,
                     "elapsed": r["elapsed"], "node_hours": r["node_hours"], "nnodes": r["nnodes"], "name": run_name(r["target"], ps, r["rep"]),
                     **({"run_slug": r["slug"], "sub": r["sub"]} if r.get("point_slug") else {}),
-                    "in": r["id"] == 0 or run_selected(only, leave_out, r["target"], ps, r["rep"])})
+                    "in": run_selected(only, leave_out, r["target"], ps, r["rep"])})
       shown = None
       if pick:
         local, values = Path(pick["local"]), {**json.loads(pick["point"] or "{}"), **json.loads(pick.get("computed") or "{}")}
@@ -2965,11 +2953,7 @@ fi
               "outdated": n_old,
               "same_file": [{k: x[k] for k in ("name", "code", "pattern", "why")} for x in s.same_file_values(extract)],
               "columns": columns, "targets": targets, "target": target if target in targets else None}
-    try:
-      return run_limited(work, 6)
-    finally:
-      if tmp:
-        tmp.cleanup()
+    return run_limited(work, 6)
 
   def output_matches(self, name, outputs, remote=False, run_id=None) -> dict:
     """What the output files' paths (as typed: [{name, path}]) match in a run of the study (run_id; default: the last

@@ -325,7 +325,7 @@ class Handler(BaseHandler):
                                        [list(x) for x in arg.get("builds") or []] or None))
 
   def post_study_process(self, arg, name):
-    self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),
+    self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"),
                                             bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None, trial_arg(arg.get("trial")),
                                             arg.get("target") or None, arg.get("reps") or None,
                                             arg.get("code") or None, bool(arg.get("outdated"))))

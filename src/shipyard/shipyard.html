@@ -4836,8 +4836,8 @@ function renderRunInner(v) {
     ${runPick && runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
 }
 // --- the study's Post-process tab: values taken from the runs' copied-back files, derived columns, repeats combined;
-// tried live on the finished runs (or pasted output) while it is edited, saved into study.toml (results.csv anew) --------
-let runPost = null;  // {name, form: {extract, derive, combine}, orig, outputs, out, busy, run, file, sample, timer, seq, error}
+// tried live on the finished runs while it is edited, saved into study.toml (results.csv anew) --------
+let runPost = null;  // {name, form: {extract, derive, combine}, orig, outputs, out, busy, run, file, timer, seq, error}
 // a CSV value's condition (where): which rows count
 const PP_WHERE = 'only the rows where this holds (empty: every row): columns by name (`a name` in backticks: any name, or a column by its number from 0), numbers, "texts", the run\'s values as placeholders ({lattice[0]}, {prod(lattice)}, {solver}; also inside "…"), + - * / // % **, == != < <= > >=, and, or, not, ( ) and the functions of derived columns (prod, sum, abs …). E.g. solver == "cg" and Nx*Ny*Nz*Nt == {prod(lattice)}. A number compares as a number, with a text as text.';
 const PP_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression (Python): the part in ( ) is the value (which ( ): the choice next to it)'],
@@ -4879,7 +4879,7 @@ function ppSelected(f, name) {
 const postDirty = () => !!(runPost && runPost.form && ppKey(runPost.form) !== runPost.orig);
 async function loadPost() {
   const name = runSel;
-  runPost = {name, busy: true, file: 'stdout', run: null, sample: '', seq: 0};
+  runPost = {name, busy: true, file: 'stdout', run: null, seq: 0};
   try {
     const r = await api(`/api/study/${encodeURIComponent(name)}/form`), f = r.form;
     const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', show: e.show || '', files: e.files || 'all', code: e.code || '', where: e.where || ''})),
@@ -5076,11 +5076,11 @@ function ppHighlight(text, spans, focus) {  // (the matches marked: the part in 
   }
   return html;
 }
-// the columns a CSV value can pick: of the file it reads, in the run the live view shows (or the pasted text)
+// the columns a CSV value can pick: of the file it reads, in the run the live view shows
 function ppColumns(i) {
   const e = ((readPost() || runPost.form).extract || [])[i], c = e && runPost.out && (runPost.out.columns || {})[e.file || 'stdout'];
   if (!c) return [];
-  const from = `${c.rel}${c.run ? `, run ${c.run}` : ' (pasted)'}`;
+  const from = `${c.rel}, run ${c.run}`;
   return c.cols.map(([n, v]) => [n, from, v ? `e.g. ${v}` : '']);
 }
 function ppLiveHtml() {
@@ -5096,15 +5096,14 @@ function ppLiveHtml() {
   vals.forEach((v, j) => { v.k = ck[j]; });
   const cols = vals.filter((v, i) => vals.findIndex(w => w.k === v.k) === i);  // (the same name of each code in one unit: one column)
   const ckeys = cols.map(v => v.k), dcols = pp.derive.map((x, j) => ({x, k: ck[pp.extract.length + j]})).filter((d, j, a) => !ckeys.includes(d.k) && a.findIndex(z => z.k === d.k) === j);  // (a derived column of a value's name and unit: in its column)
-  const runs = o.runs || [], pasted = runPost.sample !== '' || !runs.length || (runs.length === 1 && runs[0].id === 0);
+  const runs = o.runs || [];
   const fs = o.file;
   const pick = `<div class="row" style="margin:6px 0">
-    <select id="pp-run" style="width:auto;max-width:70%"><option value="">pasted output</option>${(runPost.realRuns || []).map(r => `<option value="${ppRowKey(r)}" ${!pasted && fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'selected' : ''}>run ${r.id}: ${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · r' + r.rep : ''} (${esc(r.state)})</option>`).join('')}</select>
-    ${ppFileSelect(runPost.file, 'id="pp-file" style="width:auto"', 'the file shown (and, pasted: the file the text is)')}
+    <select id="pp-run" style="width:auto;max-width:70%">${(runPost.realRuns || []).map(r => `<option value="${ppRowKey(r)}" ${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'selected' : ''}>run ${r.id}: ${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · r' + r.rep : ''} (${esc(r.state)})</option>`).join('')}</select>
+    ${ppFileSelect(runPost.file, 'id="pp-file" style="width:auto"', 'the file shown')}
     ${fs && fs.files && fs.files.length > 1 ? `<select id="pp-rel" class="mono" style="width:auto;max-width:40%" title="${fs.files.length} files match ${esc(fs.pattern)}: the one shown (✓: read by the values of this file)">${fs.files.map(x => `<option value="${esc(x)}" ${x === fs.rel ? 'selected' : ''}>${esc(x)}${(fs.used || []).includes(x) ? ' ✓' : ''}</option>`).join('')}</select><span class="meta">${fs.files.length} files match <code>${esc(fs.pattern)}</code></span>` : ''}</div>`;
-  const sample = pasted ? `<textarea id="pp-sample" class="mono" rows="6" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runPost.sample)}</textarea>` : '';
-  const sel = r => r.id ? ppSelected(f, r.name) : {only: true, left: false}, isIn = r => { const s = sel(r); return s.only && !s.left; };
-  const inRuns = runs.filter(isIn), real = runs.filter(r => r.id), unticked = (f.leave_out || []).length;
+  const sel = r => ppSelected(f, r.name), isIn = r => { const s = sel(r); return s.only && !s.left; };
+  const inRuns = runs.filter(isIn), unticked = (f.leave_out || []).length;
   const counts = cols.map(v => [v, inRuns.filter(r => r.metrics[v.k] !== undefined || (r.derived || {})[v.k] !== undefined).length]);
   const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (runPost.file || 'stdout')).map(v => {
     const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`, rd = (fs.reads || {})[n];
@@ -5123,15 +5122,15 @@ function ppLiveHtml() {
   const sameAll = (r, k) => { const g = r.run_slug && inGrp[grp(r)]; return !!g && g.length > 1 && g.every(x => x.metrics[k] !== undefined && JSON.stringify(x.metrics[k]) === JSON.stringify(r.metrics[k])); };
   const sameWhy = (r, n) => { const x = (o.same_file || []).find(y => y.name === n && (!y.code || y.code === (r.values || {}).code)); return x ? `it ${x.why}` : 'do they read the same file?'; };
   const cell = (r, n, k, v, kind) => v !== undefined && !kind && sameAll(r, k) ? `<td class="num mono same" title="${esc(`the same in all ${inGrp[grp(r)].length} points of run ${r.id}: ${sameWhy(r, n)}`)}">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))} ⚠</td>` : v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
-  const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
-  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
-    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num" title="${esc(v.k)}">${vLabel(v)}${showUnit(v.e) ? `<br><span class="meta">${esc(showUnit(v.e))}</span>` : ''}</th>`).join('')}${dcols.map(d => `<th class="num" title="derived: ${esc(d.k)}">${esc(d.x.name)}${showUnit(d.x) ? `<br><span class="meta">${esc(showUnit(d.x))}</span>` : ''}</th>`).join('')}</tr>
-    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${(r.outdated || []).length ? ` <span class="badge s-stale" title="${esc('Not as it would run now: ' + r.outdated.join('; '))}">outdated</span>` : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
-  // (no runs shown, but outdated ones (or warm-up ones) left out: the boxes, to show them)
-  const none = !runs.length && (o.outdated || o.warmup) ? `<div class="meta" style="margin:0 0 6px">No ${o.outdated && !runOld ? 'current ' : ''}finished runs${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''}</div>` : '';
+  const allIn = runs.every(r => !sel(r).only || isIn(r));
+  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''} · <b>${inRuns.length} in the results</b>${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
+    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th><input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none"></th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num" title="${esc(v.k)}">${vLabel(v)}${showUnit(v.e) ? `<br><span class="meta">${esc(showUnit(v.e))}</span>` : ''}</th>`).join('')}${dcols.map(d => `<th class="num" title="derived: ${esc(d.k)}">${esc(d.x.name)}${showUnit(d.x) ? `<br><span class="meta">${esc(showUnit(d.x))}</span>` : ''}</th>`).join('')}</tr>
+    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td><input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}"></td><td>${r.id}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${(r.outdated || []).length ? ` <span class="badge s-stale" title="${esc('Not as it would run now: ' + r.outdated.join('; '))}">outdated</span>` : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
+  // (no runs shown: none finished yet, or outdated ones (or warm-up ones) left out: the boxes, to show them)
+  const none = runs.length || o.error ? '' : `<div class="meta" style="margin:0 0 6px">No ${o.outdated && !runOld ? 'current ' : ''}finished runs${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''}${o.outdated || o.warmup ? '' : ' yet: the values are tried on their copied-back files once runs have finished'}</div>`;
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
-  return errNow + pick + none + sample + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
+  return errNow + (runs.length ? pick : '') + none + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
 }
 function readPost() {
   const ed = $('#pp-editor');
@@ -5149,21 +5148,20 @@ function readPost() {
 function schedulePostPreview(ms = 350) { clearTimeout(runPost.timer); runPost.pending = true; runPost.timer = setTimeout(loadPostPreview, ms); }
 async function loadPostPreview() {
   if (!runPost || !runPost.form || runPost.name !== runSel) return;
-  const seq = ++runPost.seq, sampleMode = runPost.sample !== '' || runPost.run === 'sample';
-  if (ppCode() !== runPost.sentCode && runPost.run && runPost.run !== 'sample') runPost.run = String(runPost.run).split('.')[0];  // (a value of another code: its point of the run)
+  const seq = ++runPost.seq;
+  if (ppCode() !== runPost.sentCode && runPost.run) runPost.run = String(runPost.run).split('.')[0];  // (a value of another code: its point of the run)
   runPost.sentCode = ppCode();
   runPost.busy = true;
   const heads = [...new Set(runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
   const post = {...ppPost(runPost.form), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, code: ppCode(), rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads, trial: trialArg(), target: runPost.target || null, reps: repsArg(), outdated: runOld}); }
+  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run || null, file: runPost.file, code: ppCode(), rel: runPost.rel || null, heads, trial: trialArg(), target: runPost.target || null, reps: repsArg(), outdated: runOld}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== runPost.seq) return;  // (a newer one is under way)
   runPost.busy = false; runPost.pending = false;
   if (out.error && runPost.out && !runPost.out.error) runPost.err = out.error;  // (the last good result stays, faint)
   else { runPost.err = null; runPost.out = out; }
-  if (!sampleMode && out.runs) runPost.realRuns = out.runs.map(r => ({id: r.id, sub: r.sub, target: r.target, slug: r.slug, rep: r.rep, state: r.state}));
-  if (!sampleMode && out.runs && !out.runs.length && !(out.outdated && !runOld) && runPost.run !== 'sample') { runPost.run = 'sample'; }  // (no runs at all: pasted output; outdated ones only: the box to show them)
+  if (out.runs) runPost.realRuns = out.runs.map(r => ({id: r.id, sub: r.sub, target: r.target, slug: r.slug, rep: r.rep, state: r.state}));
   updatePostLive();
 }
 // The file view follows the value being written: to its match (the one used, else the first) when that is out of
@@ -5175,11 +5173,9 @@ function ppReveal(pre, m) {
 }
 function updatePostLive() {
   const l = $('#pp-live'); if (!l) return;
-  const ta = $('#pp-sample'), focus = ta && document.activeElement === ta, pos = focus ? [ta.selectionStart, ta.selectionEnd] : null;
   const pre0 = $('#pp-text'), fs = runPost.out && runPost.out.file, shown = fs ? `${fs.run}|${fs.name}` : '';
   const keep = pre0 && runPost.shown === shown ? [pre0.scrollTop, pre0.scrollLeft] : null;
   l.innerHTML = ppLiveHtml();
-  const ta2 = $('#pp-sample'); if (focus && ta2) { ta2.focus(); ta2.setSelectionRange(...pos); }
   const pre = $('#pp-text');
   if (pre) {
     runPost.shown = shown;
@@ -5295,7 +5291,6 @@ function rerenderPost() { const p = $('#pp'); if (p) p.innerHTML = postHtml(); }
 $('#run-view').addEventListener('input', ev => {
   const t = ev.target;
   if (!runPost || !t.closest('#pp')) return;
-  if (t.id === 'pp-sample') { runPost.sample = t.value; runPost.run = 'sample'; runPost.shown = null; return schedulePostPreview(); }  // (other text: to its match)
   if (t.closest('#pp-editor')) {
     if (t.matches('[data-r=file]')) { const m = t.closest('.ppfile').querySelector('.matchsel'); if (m) m.hidden = !ppIsPattern(t.value.trim()); }
     const gsel = t.matches('[data-r=detail]') && t.closest('[data-pprow]').querySelector('[data-r=group]');
@@ -5308,7 +5303,6 @@ function ppFocus(t) {  // (the value whose row is being written: the file view s
   if (!row) return;
   runPost.focus = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(row);
   const fsel = row.querySelector('[data-r="file"]'), file = fsel ? fsel.value.trim() || 'stdout' : null;
-  if (runPost.run === 'sample' || runPost.sample !== '') return;  // (pasted: the file is what the text is)
   const fileNew = file && file !== (runPost.file || 'stdout');
   if (fileNew) { runPost.file = file; const ps = $('#pp-file'); if (ps) ps.value = file; }
   if (fileNew || ppCode() !== runPost.sentCode) { runPost.rel = null; schedulePostPreview(50); }  // (a value of another code: a point of its code)
@@ -5323,7 +5317,7 @@ $('#run-view').addEventListener('focusin', ev => {
 $('#run-view').addEventListener('change', ev => {
   const t = ev.target;
   if (!runPost || !t.closest('#pp')) return;
-  if (t.id === 'pp-run') { runPost.run = t.value || 'sample'; runPost.rel = null; if (t.value) runPost.sample = ''; return loadPostPreview(); }
+  if (t.id === 'pp-run') { runPost.run = t.value; runPost.rel = null; return loadPostPreview(); }
   if (t.id === 'pp-file') { runPost.file = t.value; runPost.rel = null; return loadPostPreview(); }
   if (t.matches('[data-ppfilter]')) { runPost.target = t.value; runPost.rel = null; return loadPostPreview(); }
   if (t.id === 'pp-rel') { runPost.rel = t.value; return loadPostPreview(); }
@@ -5368,7 +5362,7 @@ $('#run-view').addEventListener('click', async ev => {
     else runPost.form[k] = runPost.form[k].filter((_, i) => i !== +rm.dataset.i);
     rerenderPost(); return schedulePostPreview(100);
   }
-  if (row && parseInt(row.dataset.pprun, 10)) { runPost.run = row.dataset.pprun; runPost.sample = ''; return loadPostPreview(); }
+  if (row && parseInt(row.dataset.pprun, 10)) { runPost.run = row.dataset.pprun; return loadPostPreview(); }
   if (t.closest('[data-pprefresh]')) return loadPostPreview();
   if (t.closest('[data-pprevert]')) { runPost.form = JSON.parse(runPost.orig); runPost.exOpen = []; rerenderPost(); return schedulePostPreview(100); }
   if (t.closest('[data-ppsave]')) {

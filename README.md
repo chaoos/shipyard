@@ -935,7 +935,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   was in several units are taken anew once (results.csv). A name of every code, without `code`, is its only
   one. And the
   repeats of each point combined (mean with its standard deviation, median, min or max:
-  `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs (or pasted output): a run's file
+  `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs: a run's file
   with each match marked (the `( )` and the match used in their own colours; a CSV column faint, the
   row(s) taken strong), a table of every run's values (what is not found, and why; a value with no name
   yet as `<unnamed>`: *Save* asks for one), the summary. A pattern that takes too long is stopped (6 s).
