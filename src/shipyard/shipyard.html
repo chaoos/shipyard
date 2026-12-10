@@ -4887,7 +4887,9 @@ function ppGroupOpts(rx, cur) {
   if (!opts.some(o => o[0] === c)) opts.push([c, `( ) ${c}: not in the pattern`]);
   return opts.map(([k, l]) => `<option value="${esc(k)}" ${k === c ? 'selected' : ''}>${esc(l)}</option>`).join('');
 }
-const ppKey = f => JSON.stringify({extract: f.extract, derive: f.derive, combine: f.combine || '', only: (f.only || '').trim(), leave_out: f.leave_out || []});
+// (its keys sorted: the form as read from the page and as the server sent it differ in their order only)
+const ppKey = f => JSON.stringify({extract: f.extract, derive: f.derive, combine: f.combine || '', only: (f.only || '').trim(), leave_out: f.leave_out || []},
+  (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
 // Whether a run (its name: MACHINE/POINT/rN) is in the results: as run_selected (studies.py). {only: it matches the
 // patterns (or there are none), left: it is unticked}.
 function ppSelected(f, name) {
@@ -5384,7 +5386,7 @@ $('#run-view').addEventListener('click', async ev => {
   }
   if (row && parseInt(row.dataset.pprun, 10)) { runPost.run = row.dataset.pprun; return loadPostPreview(); }
   if (t.closest('[data-pprefresh]')) return loadPostPreview();
-  if (t.closest('[data-pprevert]')) { runPost.form = JSON.parse(runPost.orig); runPost.exOpen = []; rerenderPost(); return schedulePostPreview(100); }
+  if (t.closest('[data-pprevert]')) { runPost.form = {...JSON.parse(runPost.orig), codes: runPost.form.codes}; runPost.exOpen = []; rerenderPost(); return schedulePostPreview(100); }
   if (t.closest('[data-ppsave]')) {
     runPost.form = readPost();
     const unnamed = runPost.form.extract.findIndex(e => !e.name && (e.regex || e.column || e.key));
