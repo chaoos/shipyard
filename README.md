@@ -962,7 +962,15 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   the legend: one for all (*line label*, e.g. `{SOLVER} solver`) or a line's own (beside its colour).
   Where markers lie on top of each other, a line can be moved sideways by hand (the number before
   its colour: pixels, negative to the left; saved as `offsets = {"BRANCH=main" = 6}` in `[[plot]]`,
-  also in the matplotlib script); its values stay as they are.
+  also in the matplotlib script); its values stay as they are. Each line can have a line of its own (solid,
+  dashed, dotted, dash-dot, none: `line_styles = {"solver=cg" = "dashed"}`) and a marker of its own (circle, square,
+  triangle, diamond, down, cross, none: `marker_styles`), beside its colour; unset, the plot's *lines* and
+  *markers* hold. **+ function** draws a line y = f(x) into the plot, e.g. `2x + 1`, `x^2`, `3*log(x)`
+  (numbers, `x`, `+ - * / ^`, `2x` for `2*x`, `( )`, `pi`, `e`, `sqrt exp log log2 log10 abs sin cos tan min max
+  pow`; `log` is the natural one), with its colour, line, markers (at the x of the plot's points), label (none:
+  `y = …`) and x range (none: the points'); in each plot of a plot series, in the downloads too (the script
+  evaluates it, a `lambda`). Saved as `[[plot.functions]]` (`expr`, `label`, `color`, `line_style`,
+  `marker`, `from`, `to`) under its `[[plot]]`.
   In these texts `{NAME}` (or a part, `{GRID[1]}`) of a value is filled in: one with a single value in
   the plot (fixed, or the same in all its runs; e.g. a title `N = {N}`), and in a line's label also its
   series value and `{y}`; `{nruns}` is the number of runs in the plot (in a line's label: of the line, e.g.
