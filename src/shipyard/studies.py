@@ -5,6 +5,8 @@ database or the machines: runs.py does, with what this module works out."""
 
 from __future__ import annotations
 import ast
+import contextlib
+import contextvars
 import copy
 import csv
 import fnmatch
@@ -2896,11 +2898,45 @@ def path_matches(rx: re.Pattern, rel: str, pat: str) -> bool:
   return any(rx.fullmatch("/".join(parts[:i])) for i in range(1, len(parts) + 1))
 
 
+_LISTINGS: contextvars.ContextVar = contextvars.ContextVar("run_listings", default=None)
+
+
+@contextlib.contextmanager
+def listing_cache():
+  """Within it run_files lists a run's directory once, not again for every pattern (a run of 93 points, 8 values
+  taken from its files: 775 walks of its 221 files when its results are written anew)."""
+  token = _LISTINGS.set({}) if _LISTINGS.get() is None else None
+  try:
+    yield
+  finally:
+    if token is not None:
+      _LISTINGS.reset(token)
+
+
+def run_listing(run_dir: Path) -> list[tuple[Path, str]]:
+  """[(file, its path in the run's directory)] of a run's directory, in order of their names (a directory's parts:
+  as sorted Paths); once within listing_cache."""
+  cache, key = _LISTINGS.get(), str(run_dir)
+  if cache is not None and key in cache:
+    return cache[key]
+  out = []
+  for d, _, names in os.walk(key):
+    rel = os.path.relpath(d, key)
+    for n in names:
+      f = os.path.join(d, n)
+      if os.path.isfile(f):
+        out.append((Path(f), n if rel == "." else f"{rel.replace(os.sep, '/')}/{n}"))
+  out.sort(key=lambda x: x[1].split("/"))
+  if cache is not None:
+    cache[key] = out
+  return out
+
+
 def run_files(run_dir: Path, pat: str) -> list[Path]:
   """The files of a run's directory a pattern (of an output file, filled in) matches, by name: as the run's
   directory has them (bash's globstar: what is copied back), with the files of a directory it matches."""
   rx = glob_re(pat)
-  return sorted(f for f in run_dir.rglob("*") if f.is_file() and path_matches(rx, f.relative_to(run_dir).as_posix(), pat))
+  return [f for f, rel in run_listing(run_dir) if path_matches(rx, rel, pat)]
 
 
 def pick_files(files: list[Path], how) -> list[Path]:
@@ -2986,9 +3022,10 @@ def point_metrics(study, local: Path, r) -> list[dict]:
   """A run of several points (one_run): [{slug, values, computed, metrics, problems}], each point's values taken from
   the files of its run (its output paths filled with its values)."""
   out = []
-  for x in json.loads(r["points"] or "[]"):
-    m, pr = extract_metrics(study, local, {**x["values"], **x.get("computed", {})}, x["slug"])
-    out.append({**x, "metrics": m, "problems": pr})
+  with listing_cache():  # (the run's files: listed once for all its points)
+    for x in json.loads(r["points"] or "[]"):
+      m, pr = extract_metrics(study, local, {**x["values"], **x.get("computed", {})}, x["slug"])
+      out.append({**x, "metrics": m, "problems": pr})
   return out
 
 
