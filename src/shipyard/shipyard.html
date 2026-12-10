@@ -866,23 +866,31 @@ const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
 // a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
 // left out of summary.csv and the plots (in results.csv)
 const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
-const isWarm = (d, rep) => rep <= (d.warmup || 0);
+// (each run says whether it is one: warm; a run without, by its repeat: the study's first warmup ones)
+const isWarm = (x, d) => x && x.warm != null ? !!x.warm : ((x && x.rep) || 1) <= ((d && d.warmup) || 0);
+const manyReps = d => !!d && (d.repeats > 1 || [...(d.runs || []), ...(d.gone || [])].some(r => r.rep > 1));  // (a rep column, a run's rep)
+const hasWarm = d => !!d && !!(d.warmup || [...(d.runs || []), ...(d.gone || [])].some(r => r.warm));  // (a study with warm-up runs)
 // which repeats Plot, Results and Post-process use (a study with warm-up repeats): the others (default), the warm-up
 // ones, or both. The study's show_repeats (saved with the plots: Plot → Save); summary.csv and results.csv stay as they are
 const REPS_OF = {repeats: {warm: false, rep: true}, warmup: {warm: true, rep: false}, both: {warm: true, rep: true}};
 let runReps = null;  // (as ticked, not saved yet; null: as saved)
 const savedReps = () => (runData && runData.name === runSel && runData.show_repeats) || 'repeats';
 const repsNow = () => runReps || REPS_OF[savedReps()] || REPS_OF.repeats;
-const repsOk = (rep, warmup) => !warmup ? true : rep <= warmup ? repsNow().warm : repsNow().rep;
+const repsOk = (x, warmup) => !warmup ? true : isWarm(x) ? repsNow().warm : repsNow().rep;
 const repsArg = () => repsNow().warm ? (repsNow().rep ? 'both' : 'warmup') : 'repeats';
 const repsDirty = () => repsArg() !== savedReps();
 const repsText = () => repsNow().warm ? (repsNow().rep ? 'warm-up and repeat runs' : 'only the warm-up runs') : 'without the warm-up runs';
 function repsHtml(warmup) {  // (the two boxes; none without warm-up repeats)
   if (!warmup) return '';
   const box = (k, l, t) => `<label title="${esc(t)}"><input type="checkbox" data-reps="${k}" ${repsNow()[k] ? 'checked' : ''}> ${l}</label>`;
-  return `<span class="row meta" style="gap:10px" title="the runs Plot, Results and Post-process use (the same for the three; summary.csv and results.csv stay as they are)">${box('warm', 'warm-up runs', `the warm-up repeats (the first ${warmup} of each point)`)}${box('rep', 'repeat runs', 'the repeats after the warm-up')}${repsDirty() ? `<span class="meta" title="saved with the plots (show_repeats in study.toml)">${runTab === 'plot' ? 'not saved yet' : 'not saved yet: Save in Plot'}</span>` : ''}</span>`;
+  return `<span class="row meta" style="gap:10px" title="the runs Plot, Results and Post-process use (the same for the three; summary.csv and results.csv stay as they are)">${box('warm', 'warm-up runs', 'the warm-up runs (of each batch of runs of a point: the first ones)')}${box('rep', 'repeat runs', 'the repeats after the warm-up')}${repsDirty() ? `<span class="meta" title="saved with the plots (show_repeats in study.toml)">${runTab === 'plot' ? 'not saved yet' : 'not saved yet: Save in Plot'}</span>` : ''}</span>`;
 }
-const warmBadge = (d, rep) => isWarm(d, rep) ? ` <span class="badge warm" title="${esc(WARM_TIP)}">warm-up</span>` : '';
+const warmBadge = (x, d) => isWarm(x, d) ? ` <span class="badge warm" title="${esc(WARM_TIP)}">warm-up</span>` : '';
+// The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
+// study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
+let runOld = false;
+const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...(r.run.outdated || []), ...(r.run.points && (r.run.subs_gone || []).includes(r.slug) ? ['no longer one of the study\'s points'] : [])];
+const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has): left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
 const ACTIVE = ['queued', 'starting', 'running'];
 // the options of the log view (kept in the browser): autoscroll, timestamps, line numbers; by default timestamps only
 let autoScroll = false, logOpt = {ts: true, ln: false};
@@ -4536,6 +4544,13 @@ function askDeleteTrials(d) {
 }
 // Before real runs are submitted (Run, Rerun failed, Run again): what goes in, how the trials went on those machines,
 // and the shared data ({shared_dir}) still on them, which can be deleted here first. true: submit
+// Run again (real runs): a batch more of each point (of a run of several: of each run) chosen, the study's repeats
+// (warm-up ones first): its runs, as the plan has the last of each (for the machines and node-hours they take)
+function againRuns(d) {
+  const last = new Map();
+  for (const r of d.runs) if (runIn(r) && !r.problem && r.instance) last.set(r.target + '\u0000' + r.key, r);
+  return [...last.values()].flatMap(r => Array(d.repeats || 1).fill(r));
+}
 function askStart(d, act, runs, toBuild) {
   return new Promise(res => {
     const dl = document.createElement('dialog');
@@ -4548,7 +4563,7 @@ function askStart(d, act, runs, toBuild) {
     const notOk = trials.filter(([, x]) => x.state !== 'ok');
     dl.innerHTML = `<form method="dialog"><h4>${label}: ${runs.length} run${runs.length !== 1 ? 's' : ''} of ${esc(d.title || d.name)}</h4>
       <p>${machines.map(m => `${esc(m)}${hours[m] ? ` (about ${fmtH(hours[m])} node-hours, time limits)` : ''}`).join(', ')}${toBuild ? `; ${toBuild} build${toBuild > 1 ? 's' : ''} first (not up to date)` : ''}.
-        ${act === 'again' ? 'Each new run replaces the data of the old one: its files copied back and its values in the results are gone until it is done.' : ''}</p>
+        The runs there are stay as they ran: each new one is the next repeat of its point${act === 'again' ? ` (${d.repeats} more of each${d.warmup ? `, ${d.warmup} warm-up first` : ''})` : ''}.</p>
       <b>Trials</b> <span class="meta">(as the study is now)</span>
       <div class="tgrid">${trials.map(([t, x]) => `<span>${esc(t)} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span><span class="meta">${esc(x.text)}</span>`).join('')}</div>
       ${notOk.length ? `<div class="banner warn" style="margin:0 0 10px">${notOk.length === trials.length ? 'No machine has' : `${notOk.map(([t]) => esc(t)).join(', ')} ${notOk.length > 1 ? 'have' : 'has'} no`} trial run that completed with the study as it is now${d.trial_runs ? '' : ' (Trials → Try…)'}.</div>` : ''}
@@ -4643,6 +4658,7 @@ function renderRunInner(v) {
   const nNew = d.runs.filter(r => !r.run && !r.problem && runIn(r)).length;
   const nFailed = d.runs.filter(r => r.run && RUN_FAILED.includes(r.run.state) && runIn(r)).length;
   const nDone = d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r)).length;
+  const nAgain = trial ? 0 : againRuns(d).length;  // (real runs: a batch more of each point)
   const needed = new Set(d.runs.filter(r => r.instance && !r.problem && runIn(r)).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
   for (const k of [...runBuildSel]) if (!d.builds.some(b => bselKey(b) === k)) runBuildSel.delete(k);  // (no longer the study's)
   const chosenB = d.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b));
@@ -4669,9 +4685,8 @@ function renderRunInner(v) {
         ${d.kept ? btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), `Try again the runs of kept trial ${d.kept}${sel || ' (all: tick points to choose)'} as trial runs of the trial now: with the study as it is now, the repeats and warm-up of then (the trial now is kept first, if they replace runs of it)`, !nDone) : trial ? `${btn('try', 'Try…', 'Trial runs: choose the points, the machines and the repeats (asked each time). They run in their own directories and are never in the results of the study', false, true)}
         ${btn('failed', 'Try failed again' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the trial runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
         ${btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished trial runs' + (sel || ' (all: tick points to choose)') + ': each new one replaces the old one', !nDone)}`
-        : `${btn('missing', 'Run' + (nNew ? ` ${nNew}` : ''), 'Submit the runs never submitted' + sel + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !nNew, true)}
-        ${btn('failed', 'Rerun failed' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
-        ${btn('again', 'Run again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished runs' + (sel || ' (all: tick points to choose)') + ', completed ones too: each new run replaces its data (the files copied back, its values in the results). One run: its details (click it)', !nDone)}`}
+        : `${btn('missing', 'Run' + (nNew ? ` ${nNew}` : ''), `Submit the runs each point is short of${sel}: up to the study's ${d.repeats - (d.warmup || 0)} repeat${d.repeats - (d.warmup || 0) > 1 ? 's' : ''} of runs that are current (under way, or completed and not outdated; failed ones do not count)${d.warmup ? `, its ${d.warmup} warm-up run${d.warmup > 1 ? 's' : ''} first` : ''}. The runs there are stay: a new one is the next repeat of its point` + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !nNew, true)}
+        ${btn('again', 'Run again' + (nAgain ? ` ${nAgain}` : ''), `Run each point once more as the study says${sel || ' (all: tick points to choose)'}: ${d.repeats} run${d.repeats > 1 ? 's' : ''} of it${d.warmup ? ` (${d.warmup} warm-up first)` : ''}, its next repeats; the runs there are stay (their values: in the results while they are current). One run: its details (click it)`, !nAgain)}`}
         ${d.commit === 'pin' ? `<label class="meta" title="Pin the commit of the clone as it is now (new builds of the study)"><input type="checkbox" id="run-repin" ${runRepin ? 'checked' : ''}> re-pin</label>` : ''}
         ${d.kept ? '' : btn('cancel', 'Cancel', `Cancel the ${trial ? 'trial ' : ''}runs under way` + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
         ${trial ? btn('deltrials', 'Delete trial data…', 'Delete trial data: the trial now (its runs, their files copied back, their results and their directories on the machines) and the kept trials, those you choose (asks first, with what goes)', !d.trial_runs && !(d.kept_trials || []).length) : ''}
@@ -4984,9 +4999,9 @@ function ppLiveHtml() {
   const sameWhy = (r, n) => { const x = (o.same_file || []).find(y => y.name === n && (!y.code || y.code === (r.values || {}).code)); return x ? `it ${x.why}` : 'do they read the same file?'; };
   const cell = (r, n, k, v, kind) => v !== undefined && !kind && sameAll(r, k) ? `<td class="num mono same" title="${esc(`the same in all ${inGrp[grp(r)].length} points of run ${r.id}: ${sameWhy(r, n)}`)}">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))} ⚠</td>` : v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
   const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
-  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
+  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
     <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num" title="${esc(v.k)}">${vLabel(v)}${showUnit(v.e) ? `<br><span class="meta">${esc(showUnit(v.e))}</span>` : ''}</th>`).join('')}${dcols.map(d => `<th class="num" title="derived: ${esc(d.k)}">${esc(d.x.name)}${showUnit(d.x) ? `<br><span class="meta">${esc(showUnit(d.x))}</span>` : ''}</th>`).join('')}</tr>
-    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(o, r.rep)}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
+    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${(r.outdated || []).length ? ` <span class="badge s-stale" title="${esc('Not as it would run now: ' + r.outdated.join('; '))}">outdated</span>` : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
   return errNow + pick + sample + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
@@ -5014,7 +5029,7 @@ async function loadPostPreview() {
   const heads = [...new Set(runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
   const post = {...ppPost(runPost.form), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, code: ppCode(), rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads, trial: trialArg(), target: runPost.target || null, reps: repsArg()}); }
+  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, code: ppCode(), rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads, trial: trialArg(), target: runPost.target || null, reps: repsArg(), outdated: runOld}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== runPost.seq) return;  // (a newer one is under way)
   runPost.busy = false; runPost.pending = false;
@@ -5353,7 +5368,7 @@ function plotField(r, k) {
 function plotRuns() {
   const o = runPlot && runPlot.out;
   if (!o || !o.runs || !runPost || !runPost.form) return [];
-  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r.rep, o.warmup) && (s => s.only && !s.left)(ppSelected(runPost.form, r.name)));
+  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r, o.warmup) && (runOld || !(r.outdated || []).length) && (s => s.only && !s.left)(ppSelected(runPost.form, r.name)));
 }
 function plotFields(runs) {  // ({values: of the points, numbers: what can be plotted})
   const vals = new Set(), nums = new Set();
@@ -5779,7 +5794,7 @@ function plotTabHtml() {
     <button data-plrevert ${dirty ? '' : 'disabled'}>Revert</button>
     <span class="meta">${dirty ? 'not saved yet: saving writes the plots into study.toml' : runPlot.plots.length ? 'as saved' : ''}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
-    ${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
+    ${oldHtml(o && (o.runs || []).filter(r => (r.outdated || []).length).length)}${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
     <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: the completed runs in the results${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
   if (!o) return head + `<p class="meta${runPlot.busy ? ' pulse' : ''}" style="padding:8px">${runPlot.busy ? 'taking the values from the runs…' : ''}</p>`;
   if (o.error) return head + `<div class="banner err" style="margin-top:8px">${esc(o.error)}</div>`;
@@ -5898,7 +5913,7 @@ async function loadPlotData() {
   const seq = runPlot.seq = (runPlot.seq || 0) + 1;
   runPlot.busy = true; if (!runPlot.out) rerenderPlot();
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, trial: trialArg()}); }
+  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, trial: trialArg(), outdated: true}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== runPlot.seq || runTab !== 'plot') return;
   runPlot.busy = false; runPlot.out = out; rerenderPlot();
@@ -8010,23 +8025,23 @@ function runsTable(d) {
     rows.get(k).by[r.target] = r;
   }
   const one = d.one_run || [], names = (axes.length ? axes : Object.keys((d.runs[0] || {}).values || {})).filter(n => !one.includes(n));
-  for (const row of rows.values()) { const r = Object.values(row.by)[0]; row.npoints = r.npoints; row.subs = r.subs; }
+  for (const row of rows.values()) { const r = Object.values(row.by)[0]; row.npoints = r.npoints; row.subs = r.subs; row.warm = Object.values(row.by).every(x => isWarm(x, d)); }
   const oneTip = `In one run (What varies): ${one.join(', ')}. Each run goes through all their values, each a point of the results:`;
-  return `<table class="runs"><tr><th>${every.length > 1 ? onFilter(d.runs, 'runs') : ''}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${one.length ? `<th title="${esc(oneTip)}">points</th>` : ''}${d.repeats > 1 ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(t)}</th>`).join('')}</tr>
-    ${[...rows.values()].map(row => `<tr${isWarm(d, row.rep) ? ` class="warmrow" title="${esc(WARM_TIP)}"` : ''}><td><input type="checkbox" data-pt="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="act on this ${one.length ? 'run' : 'point'} only"></td>
-      ${names.map(n => `<td class="vals mono">${esc(row.values[n] === undefined ? '' : valText(row.values[n]))}</td>`).join('')}${one.length ? `<td class="meta" data-sort="${row.npoints || 0}" title="${esc(oneTip + '\n' + (row.subs || []).join('\n'))}" style="white-space:nowrap">${row.npoints || 0} × <span class="mono">${esc(one.join(', '))}</span></td>` : ''}${d.repeats > 1 ? `<td data-sort="${row.rep}" style="white-space:nowrap">${row.rep}${warmBadge(d, row.rep)}</td>` : ''}
-      ${targets.map(t => runCell(row.by[t])).join('')}</tr>`).join('')}</table>` + goneHtml(d);
+  return `<table class="runs"><tr><th>${every.length > 1 ? onFilter(d.runs, 'runs') : ''}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${one.length ? `<th title="${esc(oneTip)}">points</th>` : ''}${manyReps(d) ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(t)}</th>`).join('')}</tr>
+    ${[...rows.values()].map(row => `<tr${row.warm ? ` class="warmrow" title="${esc(WARM_TIP)}"` : ''}><td><input type="checkbox" data-pt="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="act on this ${one.length ? 'run' : 'point'} only"></td>
+      ${names.map(n => `<td class="vals mono">${esc(row.values[n] === undefined ? '' : valText(row.values[n]))}</td>`).join('')}${one.length ? `<td class="meta" data-sort="${row.npoints || 0}" title="${esc(oneTip + '\n' + (row.subs || []).join('\n'))}" style="white-space:nowrap">${row.npoints || 0} × <span class="mono">${esc(one.join(', '))}</span></td>` : ''}${manyReps(d) ? `<td data-sort="${row.rep}" style="white-space:nowrap">${row.rep}${row.warm ? warmBadge(row) : ''}</td>` : ''}
+      ${targets.map(t => runCell(row.by[t], !row.warm)).join('')}</tr>`).join('')}</table>` + goneHtml(d);
 }
 // the runs kept that are not the study's now (a point, machine or run group it no longer has): apart, each with why
 function goneHtml(d) {
   const g = d.gone || [];
   if (!g.length) return '';
   const tw = d.trial ? 'trial ' : '';
-  return `<div class="subhead" style="margin-top:14px">Runs no longer in the study (${g.length}) <span class="help">${tw}runs kept of a point, a machine or a run group the study does not have now (it changed since they ran): their values are in the ${tw}results while they are kept; click one for its output, its files and ${d.kept ? 'Delete trial data (from this kept trial)' : d.trial ? 'Delete trial data' : 'Reset'}${d.kept ? '' : `. The study as it is now: ${d.trial ? '<b>Try…</b>' : '<b>Run</b>'}`}</span></div>
+  return `<div class="subhead" style="margin-top:14px">Runs no longer in the study (${g.length}) <span class="help">${tw}runs kept of a point, a machine or a run group the study does not have now (it changed since they ran): ${d.trial ? 'their values are in the trial results while they are kept' : 'outdated: not in results.csv (Results, Post-process and Plot: when ticked)'}; click one for its output, its files and ${d.kept ? 'Delete trial data (from this kept trial)' : d.trial ? 'Delete trial data' : 'Delete'}${d.kept ? '' : `. The study as it is now: ${d.trial ? '<b>Try…</b>' : '<b>Run</b>'}`}</span></div>
     <table class="runs gone"><tr><th>machine</th><th>run</th>${g.some(r => r.rep > 1) ? '<th>rep</th>' : ''}<th>state</th><th>why it is not in the study now</th></tr>
     ${g.map(r => `<tr><td>${esc(r.target)}</td><td class="mono" title="${esc(Object.entries(r.values || {}).map(([k, v]) => `${k} = ${valText(v)}`).join('\n'))}">${esc(r.slug)}${r.run.points ? ` <span class="meta">(${r.run.points.length} points)</span>` : ''}${String(r.variant || '').includes('|') ? `<div class="meta">${esc(r.variant.split('|').filter(Boolean).join(' + '))}</div>` : ''}</td>${g.some(x => x.rep > 1) ? `<td>${r.rep}</td>` : ''}${runCell(r)}<td class="meta">${esc(r.gone)}</td></tr>`).join('')}</table>`;
 }
-function runCell(r) {
+function runCell(r, warm) {  // (warm: a warm-up run marked)
   if (!r) return '<td></td>';
   const x = r.run;
   if (!x) return `<td>${r.problem ? `${badge('problem')}<span class="bad" title="${esc(r.problem)}">${esc(r.problem)}</span>` : `${badge('new')}${r.node_hours ? ` <span class="meta">${fmtH(r.node_hours)} nh</span>` : ''}`}</td>`;
@@ -8036,7 +8051,7 @@ function runCell(r) {
     : x.state === 'waiting' ? (x.build ? `build ${x.build}` : 'its build') : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
   const metrics = Object.entries(x.metrics || {}).map(([k, v]) => `${k}=${typeof v === 'number' ? +v.toPrecision(5) : v}`).join(' ');
   const old = (x.outdated || []).length ? ` <span class="badge s-stale" title="Not as it would be submitted now: ${esc(x.outdated.join('; '))}">outdated</span>` : '';
-  return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${old}
+  return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${warm ? warmBadge(r) : ''}${old}
     <span class="${RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}">${esc(info)}</span>${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
 // the tabs Runs and Builds: their machine select is the study's "on" (what the actions act on: they show that)
@@ -8056,17 +8071,20 @@ let runResTarget = '';  // (the results table: the runs of this target only; '' 
 // the results: the ended runs with their metrics (what the results table holds): completed, and those that did not
 // complete with what they have (their state beside the repeat); a value missing: -
 function resultsTable(d) {
-  const all = [...d.runs, ...(d.gone || [])].flatMap(pointsOf).filter(r => r.run && RUN_ENDED.includes(r.run.state)), inRes = all.filter(r => r.in !== false && repsOk(r.rep, d.warmup)), out = all.filter(r => r.in === false).length;
+  const ended = [...d.runs, ...(d.gone || [])].flatMap(pointsOf).filter(r => r.run && RUN_ENDED.includes(r.run.state)), warmup = hasWarm(d);
+  const nOld = d.trial ? 0 : ended.filter(r => oldWhy(r).length).length;  // (real runs not as they would run now: unless ticked, not)
+  const all = d.trial || runOld ? ended : ended.filter(r => !oldWhy(r).length);
+  const inRes = all.filter(r => r.in !== false && repsOk(r, warmup)), out = all.filter(r => r.in === false).length;
   const counts = {};
   for (const r of inRes) counts[r.target] = (counts[r.target] || 0) + 1;
   const on = counts[runResTarget] ? runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
   const dl = (d.downloads || []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}${d.kept ? `?trial=kept:${d.kept}` : d.trial ? '?trial=1' : ''}" download><button class="small" tabindex="-1">Download ${n}</button></a>`).join(' ');
-  const head = `<div class="row" style="margin:8px 0">${dl || '<span class="meta">no results.csv yet</span>'}${d.warmup ? `<span style="margin-left:auto">${repsHtml(d.warmup)}</span>` : ''}${out ? `<span class="meta">${out} completed run${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
-  if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : 'Every completed run is left out (Post-process → Runs).') : 'No completed runs yet.'}</p>`;
+  const head = `<div class="row" style="margin:8px 0">${dl || '<span class="meta">no results.csv yet</span>'}<span style="margin-left:auto" class="row">${oldHtml(nOld)}${warmup ? repsHtml(warmup) : ''}</span>${out ? `<span class="meta">${out} completed run${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
+  if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : 'Every completed run is left out (Post-process → Runs).') : nOld ? 'No current completed runs: those there are outdated (tick them above).' : 'No completed runs yet.'}</p>`;
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
-    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(d, r.rep)}${r.run.state !== 'completed' ? ' ' + badge(r.run.state) : ''}</td>
+    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r, d)}${oldWhy(r).length ? ` <span class="badge s-stale" title="${esc('Not as it would run now: ' + oldWhy(r).join('; '))}">outdated</span>` : ''}${r.run.state !== 'completed' ? ' ' + badge(r.run.state) : ''}</td>
       <td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }
@@ -8087,13 +8105,13 @@ function runLogHtml(d) {
   const r = runById(d, runPick);
   if (!r) return '';
   const x = r.run, L = runLog || {};
-  return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${d.repeats > 1 ? ' · rep ' + r.rep : ''}</b>${warmBadge(d, r.rep)}${badge(x.state)}
+  return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${manyReps(d) ? ' · rep ' + r.rep : ''}</b>${warmBadge(r, d)}${badge(x.state)}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone && d.kept ? '' : r.gone ? `<button class="small" data-run="cancel1" ${busy ? '' : 'disabled'} title="${busy ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : d.kept ? `<button class="small" data-run="again1" title="Try this run again as a trial run of the trial now: with the study as it is now (the trial now is kept first, if it replaces a run of it)">Try again</button>` : `<button class="small" data-run="cancel1" ${busy ? '' : 'disabled'} title="${busy ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
-        <button class="small" data-run="again1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : `Submit this ${d.trial ? 'trial ' : ''}run again: the new run replaces its data (the files copied back, its values in the results)`}">${d.trial ? 'Try again' : 'Run again'}</button>`}
-        <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : d.kept ? `Delete this run from kept trial ${d.kept}: its files copied back here and its values (the trial now and the other kept trials keep theirs)` : d.trial ? 'Delete the trial data of this run: its directory on the machine, its files copied back, its row in the trial results and its state (asks first); the point is new again in the trials' : 'Back to new, as if never submitted: its directory on the machine, its files copied back, its row in the results and its state go (asks first)'}">${d.trial ? 'Delete trial data' : 'Reset'}</button>`)(UNDER_WAY.includes(x.state))}
+        <button class="small" data-run="again1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : d.trial ? 'Submit this trial run again: the new run replaces its data (the files copied back, its values in the results)' : 'Run it once more: a new run of its point (of its points the study has), the next repeat; this one stays as it ran'}">${d.trial ? 'Try again' : 'Run again'}</button>`}
+        <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : d.kept ? `Delete this run from kept trial ${d.kept}: its files copied back here and its values (the trial now and the other kept trials keep theirs)` : d.trial ? 'Delete the trial data of this run: its directory on the machine, its files copied back, its row in the trial results and its state (asks first); the point is new again in the trials' : 'Delete this run: its directory on the machine, its files copied back, its row in the results and its state go (asks first); the other runs of its point stay'}">${d.trial ? 'Delete trial data' : 'Delete'}</button>`)(UNDER_WAY.includes(x.state))}
         <button class="small" data-run="closelog">✕</button></span></div>
-    ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files, its values in the ${d.trial ? 'trial ' : ''}results) until ${d.trial ? 'Delete trial data' : 'Reset'}; it cannot be ${d.trial ? 'tried' : 'run'} again as it is.</div>` : ''}
+    ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files${d.trial ? ', its values in the trial results' : ''}) until ${d.trial ? 'Delete trial data' : 'Delete'}; it cannot be ${d.trial ? 'tried' : 'run'} again as it is.</div>` : ''}
     <div class="meta mono">${esc(x.run_dir || '')}${r.instance ? ' · ' + esc(r.instance) : ''}</div>
     ${runSourceHtml(r, L.source)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${esc(x.error).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
@@ -8242,6 +8260,11 @@ $('#run-view').addEventListener('mousedown', ev => { if (ev.target.closest('[dat
 $('#run-view').addEventListener('change', ev => {
   const t = ev.target;
   if (t.matches('[data-resfilter]')) { runResTarget = t.value; return renderRun(); }
+  if (t.matches('[data-runold]')) {  // (the outdated runs too, or not)
+    runOld = t.checked;
+    if (runTab === 'process') return loadPostPreview();
+    return runTab === 'plot' ? rerenderPlot() : renderRun();
+  }
   if (t.matches('[data-reps]')) {  // (warm-up and/or repeat runs: at least one)
     runReps = {...repsNow(), [t.dataset.reps]: t.checked};
     if (!runReps.warm && !runReps.rep) runReps[t.dataset.reps === 'warm' ? 'rep' : 'warm'] = true;
@@ -8521,14 +8544,15 @@ $('#run-view').addEventListener('click', async ev => {
   }
   if (act === 'again' && trial && !confirm(`Try again the ${b.textContent.replace(/\D/g, '')} finished trial runs${points.length ? ' of the chosen points' : ''}${onText}? Each new one replaces the old one.`)) return;
   if (!trial && ['missing', 'failed', 'again'].includes(act)) {  // (the real runs: what goes in, the trials, the shared data)
-    const d = runData, want = {missing: x => !x, failed: x => x && RUN_FAILED.includes(x.state), again: x => x && (x.state === 'completed' || RUN_FAILED.includes(x.state))}[act];
-    const runs = d.runs.filter(r => runIn(r) && !r.problem && want(r.run));
+    const d = runData, want = {missing: x => !x, failed: x => x && RUN_FAILED.includes(x.state)}[act];
+    const runs = act === 'again' ? againRuns(d) : d.runs.filter(r => runIn(r) && !r.problem && want(r.run));
     const needed = new Set(runs.filter(r => r.instance).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
     if (!(await askStart(d, act, runs, d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length))) return;
   }
-  if (act === 'again1' && (!one || !confirm(`${trial ? 'Try' : 'Run'} ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`))) return;
+  if (act === 'again1' && (!one || !confirm(trial ? `Try ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`
+    : `Run ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''} once more? A new run of it (of its points the study has), the next repeat of its point; this one stays as it ran.`))) return;
   if (act === 'cancel1') {
-    if (!one || !confirm(`Cancel the ${tw}run ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''}?`)) return;
+    if (!one || !confirm(`Cancel the ${tw}run ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''}?`)) return;
     runBusy.add(act); renderRun();
     try { toast(`${(await api(`/api/study/${encodeURIComponent(runSel)}/cancel`, {ids: [one.run.id], trial})).cancelled} ${tw}run cancelled`); }
     catch (e) { toast(e.message, 6000); }
@@ -8536,7 +8560,7 @@ $('#run-view').addEventListener('click', async ev => {
     return;
   }
   if (act === 'reset1' && runData.kept) {
-    if (!one || !confirm(`Delete ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''} from kept trial ${runData.kept}? Its files copied back and its values go; the trial now and the other kept trials keep theirs. It cannot be undone.`)) return;
+    if (!one || !confirm(`Delete ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''} from kept trial ${runData.kept}? Its files copied back and its values go; the trial now and the other kept trials keep theirs. It cannot be undone.`)) return;
     runBusy.add(act); renderRun();
     try { await api(`/api/run/${one.run.id}/reset`, {}); toast(`${one.target} · ${one.slug}: deleted from kept trial ${runData.kept}`); runPick = null; runLog = null; runLogTab = null; if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; } if (runPlot) { runPlot.out = null; runPlot.cache = []; } }
     catch (e) { toast(e.message, 8000); }
@@ -8544,11 +8568,11 @@ $('#run-view').addEventListener('click', async ev => {
     return;
   }
   if (act === 'reset1') {
-    if (!one || !confirm(`${trial ? 'Delete the trial data of the trial run' : 'Reset'} ${one.target} · ${one.slug}${runData.repeats > 1 ? ' · rep ' + one.rep : ''}${trial ? '' : ' to new'}? It cannot be undone. Deleted: its directory on ${one.target.split('%')[0]} (${one.run.run_dir || 'none'}), its files copied back, its row in the ${trial ? 'trial ' : ''}results and its state (log, values). The shared directory stays.`)) return;
+    if (!one || !confirm(`${trial ? 'Delete the trial data of the trial run' : 'Delete the run'} ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''}? It cannot be undone. Deleted: its directory on ${one.target.split('%')[0]} (${one.run.run_dir || 'none'}), its files copied back, its row in the ${trial ? 'trial ' : ''}results and its state (log, values). The shared directory stays.`)) return;
     runBusy.add(act); renderRun();
     try {
       const r = await api(`/api/run/${one.run.id}/reset`, {});
-      toast(r.error ? `${trial ? 'Deleted' : 'Reset'}, but ${r.error}` : `${one.target} · ${one.slug}: ${trial ? 'its trial data deleted' : 'reset: new'}`, r.error ? 10000 : 3000);
+      toast(r.error ? `Deleted, but ${r.error}` : `${one.target} · ${one.slug}: ${trial ? 'its trial data deleted' : 'deleted'}`, r.error ? 10000 : 3000);
       runPick = null; runLog = null; runLogTab = null;
       if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
       if (runPlot) { runPlot.out = null; runPlot.cache = []; }

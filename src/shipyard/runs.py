@@ -30,7 +30,7 @@ from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_labe
 from .studies import (TRIAL, KEPT, outside_blocks_of, kept_of, column_units, col_of, split_names, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
-                      script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped, point_dir_of)
+                      script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped, point_dir_of, is_warm)
 from .config import PLACEHOLDER, run_table
 
 UNDER_WAY = ("waiting", "submitting", "pending", "running")
@@ -158,7 +158,7 @@ def sacct_time(t) -> float | None:
 
 
 
-def warmup_arrays(warmup: int, items: list) -> list:
+def warmup_arrays(warmup: int, items: list, rep_of=lambda it: it[0]["rep"]) -> list:
   """The runs of a study with warm-up repeats as job arrays, in the order they are submitted: [(items, (index of the
   array it waits for, dependency kind) or None)], an array per repeat. Repeat r of a point waits for its repeat r-1
   while that is a warm-up, the later ones for the last warm-up. Task i of an array waits for task i of the other
@@ -166,7 +166,7 @@ def warmup_arrays(warmup: int, items: list) -> list:
   again), for the whole of it (afterok). A run whose warm-up is not in this submission (done) does not wait."""
   by_rep = defaultdict(list)
   for it in items:
-    by_rep[it[0]["rep"]].append(it)
+    by_rep[rep_of(it)].append(it)
   out, where = [], {}  # where: repeat -> (index of its array, [its points in order])
   for rep in sorted(by_rep):
     prev = where.get(min(rep - 1, warmup))
@@ -186,6 +186,30 @@ def warmup_arrays(warmup: int, items: list) -> list:
         out[-2:] = [(its, (out[-1][1][0], "afterok"))]
       where[rep] = (len(out) - 1, [it[0]["pkey"] for it in out[-1][0]])
   return out
+
+def batch_arrays(items: list, warm_of) -> list:
+  """warmup_arrays of the runs of a submission by their warm-up flags (warm_of(row)): each point's runs in order, its
+  warm-up runs first (a batch: those of a Run, a Run again); the points with as many warm-up runs together, each
+  run's place among its point's the repeat warmup_arrays goes by. A point without warm-up runs: one array."""
+  by_point, pos, nwarm = defaultdict(list), {}, {}
+  for it in items:
+    by_point[it[0]["pkey"]].append(it)
+  for k, its in by_point.items():
+    its.sort(key=lambda it: (not warm_of(it[0]), it[0]["rep"]))
+    nwarm[k] = sum(1 for it in its if warm_of(it[0]))
+    for i, it in enumerate(its):
+      pos[id(it)] = i + 1
+  groups, out = defaultdict(list), []
+  for it in items:
+    groups[nwarm[it[0]["pkey"]]].append(it)
+  for w, its in sorted(groups.items()):
+    if not w:
+      out.append((its, None))
+      continue
+    off = len(out)
+    out += [(a, (d[0] + off, d[1]) if d else None) for a, d in warmup_arrays(w, its, lambda it: pos[id(it)])]
+  return out
+
 
 # What makes a run what it is, beside its build (a fingerprint at submission, compared with what it would be now:
 # outdated): its job script and files, its run environment, its sbatch options; its directories and the root left out
@@ -1101,6 +1125,7 @@ rm -rf "$d"
                         f"({', '.join(build_id(c, v) for c, v in bs if x not in base.targets_of[c][v])} is not): no runs there")
     commits = {}
     narrow = bool({"code", "variant"} & set(getattr(base, "try_values", None) or {}))
+    outside = [c for c in dict.fromkeys(c for c, _ in bs) if outside_blocks_of(g.script_raw, c)]  # (a run without them: a problem)
 
     def commit_of(c, v, p):
       sv = base.view(c)
@@ -1119,23 +1144,25 @@ rm -rf "$d"
       except ValueError:
         pass
       for p in points:
-        problem, insts, res = p["problem"], [], {}
+        problem, insts, res, every_inst = p["problem"], [], {}, []
         mine = bs
         if narrow:  # (a trial of some codes or variants only: the builds of the run's points; the others' blocks not written)
           have = {base.build_of(x["values"]) for x in p.get("subs") or []}
           mine = [b for b in bs if b in have] or bs
-          left = [c for c in dict.fromkeys(c for c, _ in bs if c not in {x for x, _ in mine}) if outside_blocks_of(g.script_raw, c)]
+          left = [c for c in dict.fromkeys(c for c, _ in bs if c not in {x for x, _ in mine}) if c in outside]
           if left and not problem:
             problem = (f"{', '.join(left)} not tried, but the job script uses {'their' if len(left) > 1 else 'its'} placeholders "
                        f"outside a # shipyard: for {left[0]} block (put {'their' if len(left) > 1 else 'its'} lines in one to try without {'them' if len(left) > 1 else 'it'})")
         try:
-          for c, v in mine:
+          for c, v in bs:  # (each build's instance: a run of some of the points has those of its points, narrow_run)
             if problem:
               break
             sha, problem = commit_of(c, v, p)
             if not problem:
-              insts.append((c, base.view(c).instance(v, {**p["values"], "code": c, "variant": v}, sha)))
-              cfg.check_cell(c, t, insts[-1][1])
+              every_inst.append((c, base.view(c).instance(v, {**p["values"], "code": c, "variant": v}, sha)))
+              if (c, v) in mine:
+                insts.append(every_inst[-1])
+                cfg.check_cell(c, t, insts[-1][1])
           if not problem:
             res = self.run_resources(g, t, p["values"], tvars)
             if res.get("ntasks_from") is None and t not in launches:
@@ -1148,7 +1175,8 @@ rm -rf "$d"
         inst = multi_inst(insts) + ("|" if len(insts) == 1 else "") if not problem else None  # (one: still a group's run)
         for rep in range(1, base.repeats + 1):
           out.append({"code": None, "variant": multi_inst([(c, v) for c, v in bs]), "target": t, "point": p, "rep": rep, "instance": inst,
-                      "problem": problem, "res": res, "node_hours": base.node_hours(res) if res else None})
+                      "problem": problem, "res": res, "node_hours": base.node_hours(res) if res else None,
+                      "insts": every_inst if not problem else None, "outside": outside, "builds_of": {build_id(c, v): (c, v) for c, v in bs}})
     return out
 
   def runs_of_variant(self, s: Study, v: str, points: list[dict], problems: list[str]) -> list[dict]:
@@ -1316,7 +1344,8 @@ rm -rf "$d"
     if snap:  # (what the job runs: the snapshot, {CODE:VARIANT.prefix} of a build of a code with several there too)
       values.update({k: x for k, x in snap.items() if not k.startswith("_")})
     values["env_name"] = values.get("env", "")  # ({env} of the job script: its environment, env_block)
-    shared_dir = self.shared_dir(s, study_dir, t, i0, p["slug"], run.get("build"))
+    shared_dir = self.shared_dir(s, study_dir, t, split_multi(run["group_inst"])[0][1] if run.get("group_inst") and split_multi(run["group_inst"]) else i0,
+                                 p["slug"], run.get("shared_build") or run.get("build"))
     run_vals = {"study": s.name, "study_dir": study_dir, "target": t, "repeat": str(run["rep"]), "point": p["slug"],
                 "run_dir": run_dir, "point_dir": run_dir, "shared_dir": shared_dir, "instance": inst}
     values.update(run_vals)
@@ -1623,18 +1652,25 @@ rm -rf "$d"
 
   def run_outdated(self, s: Study, row, inst, cell, fps) -> list[str]:
     """Why a run (row) is not as it would be submitted now (none: it is, or it was submitted before fingerprints):
-    the build it runs (inst: its instance now; cell: its state), its job script and files, run environment, sbatch
-    options. fps: {(target, slug, rep): the fingerprint now} (worked out once)."""
+    the build it runs (inst: its instance now, of the run's points), built anew since (another build of its instance,
+    other than it: its environment's fingerprint differs), its job script and files, run environment, sbatch options.
+    A build not up to date (e.g. its commit moved on) is the build's: its runs are outdated once it is built anew.
+    cell: unused (kept for callers). fps: {(target, slug, rep): the fingerprint now} (worked out once)."""
     fp = json.loads(row["run_env"] or "{}").get("fp")
     if not fp or not inst:
       return []
     why = []
     if row["variant"] != inst:
       why.append("the build it runs changed (the commit, or the changes to the build)")
-    elif cell and cell.get("state") != "up to date":
-      why.append(f"its build is {cell.get('state')}" + (f" ({', '.join(cell['reasons'])})" if cell.get("reasons") else ""))
-    elif cell and (cell.get("ok") or {}).get("id") and row["build"] and cell["ok"]["id"] != row["build"]:
-      why.append(f"built anew since: build {cell['ok']['id']} (it ran build {row['build']})")
+    else:
+      then = list(json.loads(row["builds"] or "{}").values()) or ([row["build"]] if row["build"] else [])
+      pairs = split_multi(inst) or [(code_of(row) or (s.base or s).code, inst)]
+      now = [self.built(c, row["target"], i) for c, i in pairs]
+      if then and now and all(now) and sorted(b["id"] for b in now) != sorted(then):
+        fpr = lambda ids: sorted((x["fingerprint"] or f"#{x['id']}") for x in self.q(  # noqa: E731
+          f"SELECT id, fingerprint FROM builds WHERE id IN ({','.join('?' * len(ids))})", ids))
+        if fpr([b["id"] for b in now]) != fpr(then):
+          why.append(f"built anew since: build {', '.join(str(b['id']) for b in now)} (it ran build {', '.join(str(x) for x in then)})")
     k = (row["target"], row["slug"], row["rep"])
     cache = getattr(self, "_fp_now", {})  # (until the configuration or the study changes)
     cfg = self.config()  # (the run itself too: a trial run of the same slug and repeat (trial_states, as the study is now) has other points)
@@ -1658,10 +1694,111 @@ rm -rf "$d"
       why += [f"{label} changed" for part, label in FP_PARTS.items() if fp.get(part) != fps[k][part]]
     return why
 
-  def trial_states(self, s: Study, insts: dict, cells: dict) -> dict:
+  @staticmethod
+  def narrow_run(s: Study, run, subs) -> tuple[str | None, str | None]:
+    """The instance of a run of a run group (runs_of_group) with only these of its points (subs: a run that adds
+    some of its points, e.g. a code's): the builds of those points, and the problem if the job script needs one of
+    the others outside its # shipyard: for block. (instance, problem); a run of one build: its instance."""
+    if not run.get("insts") or subs is None:
+      return run["instance"], None
+    base = s.base or s
+    have = {base.build_of(x["values"]) for x in subs}
+    mine = [(c, i) for c, i in run["insts"] if (c, split_instance(i)[0]) in have] or run["insts"]
+    left = [c for c in run.get("outside") or [] if c not in {x for x, _ in mine}]
+    problem = (f"a run of {', '.join(dict.fromkeys(c for c, _ in mine))} only, but the job script uses the placeholders of "
+               f"{', '.join(left)} outside a # shipyard: for {left[0]} block (put them in one)") if left else None
+    return multi_inst(mine) + ("|" if len(mine) == 1 else ""), problem
+
+  COUNTED = (*UNDER_WAY, "completed")  # (a run that counts for its point: under way, or completed and current)
+
+  def real_plan(self, s: Study, runs: list, rows: list, mode="fill", pick=None, fps=None, batch=None) -> tuple[list, list]:
+    """A study's real runs, kept as they ran (a run again: the next repeat of its point), and those that would go
+    in: (entries, gone). entries: of each run of the plan (runs_of), a run per row of runs it has (row: it; rep, warm,
+    outdated: why it is not as it would run now; subs_gone: its points the study no longer has) and the new ones
+    (row None) mode asks for: fill (Run): each point (of a run of several: each of its points) up to the study's
+    repeats but its warm-up ones of current runs (under way, or completed and not outdated; warm-up runs do not
+    count), a batch with the points short of them, the study's warm-up runs first; failed: so, the runs whose last
+    run failed; again: a batch of every point (batch: {runs: those that count, warmup}, default the study's); None:
+    none. pick: {(target,
+    slug, rep)}: those runs again (each one run, of its points the study has; a warm-up run again one too). gone: the
+    rows of runs the study no longer has (a point, machine or run group)."""
+    fps = {} if fps is None else fps
+    slots, by, gone, out = {}, defaultdict(list), [], []
+    for run in runs:
+      slots.setdefault((run["target"], run["point"]["key"]), run)
+    for r in rows:
+      (by[(r["target"], r["pkey"])] if (r["target"], r["pkey"]) in slots else gone).append(r)
+    target = s.repeats - s.warmup  # (the runs of a point that count: its repeats but the warm-up ones)
+    warmup = int((batch or {}).get("warmup", s.warmup) or 0)
+    reps = int((batch or {}).get("runs") or target)
+    for k, run in slots.items():
+      p, planned = run["point"], run["point"].get("subs")
+      have = sorted(by.get(k, []), key=lambda r: r["rep"])
+
+      def entry(rep, subs, warm, row=None):
+        inst, problem = self.narrow_run(s, run, subs) if planned is not None else (run["instance"], None)
+        return dict(run, rep=rep, warm=warm, row=row, instance=None if run["problem"] or problem else inst, group_inst=run["instance"],
+                    problem=run["problem"] or problem, point=dict(p, subs=subs) if planned is not None else p)
+      counts, mine = defaultdict(int), {}
+      for r in have:
+        subs = None
+        if planned is not None:  # (its points: those of the plan; one the study no longer has as it ran)
+          now = {x["slug"]: x for x in planned}
+          subs = [now.get(x["slug"]) or {"values": x["values"], "slug": x["slug"], "key": None} for x in json.loads(r["points"] or "null") or []]
+        e = entry(r["rep"], subs, is_warm(r, s.warmup), r)
+        e["outdated"] = [] if r["state"] in ("waiting", "submitting") else self.run_outdated(s, r, e["instance"] or run["instance"], None, fps)
+        e["subs_gone"] = [x["slug"] for x in subs or [] if x["key"] is None]
+        if not e["warm"] and (r["state"] in UNDER_WAY or r["state"] == "completed" and not e["outdated"]):
+          for x in subs if subs is not None else [{"slug": "", "key": ""}]:
+            if x["key"] is not None:
+              counts[x["slug"]] += 1
+        mine[r["rep"]] = subs
+        out.append(e)
+      nxt = max([r["rep"] for r in have], default=0) + 1
+      for r in have:  # (a run again: one, of its points the study has)
+        if pick and (r["target"], r["slug"], r["rep"]) in pick:
+          subs = [x for x in mine[r["rep"]] if x["key"] is not None] if planned is not None else None
+          if subs != []:
+            out.append(entry(nxt, subs, is_warm(r, s.warmup)))
+            nxt += 1
+      slugs = [x["slug"] for x in planned] if planned is not None else [""]
+      if mode == "fill" or mode == "failed" and have and have[-1]["state"] in FAILED:
+        need = {x: max(0, target - counts[x]) for x in slugs}
+      elif mode == "again":
+        need = dict.fromkeys(slugs, reps)
+      else:
+        continue
+      top = max(need.values(), default=0)
+      for i in range(warmup + top if top else 0):  # (the batch: its warm-up runs, then the runs each point is short of)
+        warm = i < warmup
+        subs = [x for x in planned if need[x["slug"]] >= (1 if warm else i - warmup + 1)] if planned is not None else None
+        out.append(entry(nxt, subs, warm))
+        nxt += 1
+    return out, gone
+
+  def run_currency(self, s: Study) -> dict | None:
+    """Which of the study's kept runs are current (as they would run now): {row id: {outdated: why not (gone: a point,
+    machine or run group the study no longer has), subs: the slugs of its points the study has (a run of several)}};
+    None: a trial (its runs are as they were tried: all of them)."""
+    if s.trial:
+      return None
+    runs, _ = self.runs_of(s)
+    rows = self.q("SELECT * FROM runs WHERE study=?", (s.key,))
+    entries, gone = self.real_plan(s, runs, rows, None)
+    out = {}
+    for e in entries:
+      if e["row"] is not None:
+        subs = e["point"].get("subs")
+        out[e["row"]["id"]] = {"outdated": e["outdated"], "subs": None if subs is None else {x["slug"] for x in subs if x["key"] is not None}}
+    for r in gone:
+      out[r["id"]] = {"outdated": [f"no longer in the study: {self.gone_why(s, r, runs)}"], "subs": None}
+    return out
+
+  def trial_states(self, s: Study, plan: list) -> dict:
     """Per target: how its trial runs went, as the study is now: {target: {state (ok, outdated, failed, no values,
-    under way, none), text, runs}}. insts: {(target, slug): instance}; cells: {(target, instance): its build's state}."""
+    under way, none), text, runs}}. plan: the runs of the study (runs_of; or of its trial: the points tried)."""
     out, fps = {}, {}
+    runs = {(r["target"], r["point"]["slug"]): r for r in plan}
     rows = self.q("SELECT * FROM runs WHERE study=? ORDER BY id", (s.name + TRIAL,))
     for t in dict.fromkeys(t for c in s.codes for ts in s.targets_of[c].values() for t in ts):
       rs = [r for r in rows if r["target"] == t]
@@ -1673,8 +1810,9 @@ rm -rf "$d"
       bad = [r for r in rs if r["state"] in FAILED]
       cur, old = [], {}
       for r in done:
-        code, inst = insts.get((t, r["slug"])) or (None, None)
-        why = self.run_outdated(s, r, inst, cells.get((code, t, inst)), fps)
+        run = runs.get((t, r["slug"]))
+        inst = self.narrow_run(s, run, json.loads(r["points"] or "null"))[0] if run else None  # (a trial of some of its points: their builds)
+        why = self.run_outdated(s, r, inst, None, fps)
         if why:
           old[r["id"]] = why
         else:
@@ -1728,7 +1866,7 @@ rm -rf "$d"
       more = sorted(names - set(key) - {"code", "variant"})
       if more:
         why.append(f"the study now varies {', '.join(more)} too")
-    if row["rep"] > s.repeats:
+    if s.trial and row["rep"] > s.repeats:  # (a real run's repeat: the next of its point, as many as it ran)
       why.append(f"repeat {row['rep']}: the study has {s.repeats} now")
     return "; ".join(why) or "its point is not one of the study's now (what varies, or how its runs are made, changed)"
 
@@ -1758,18 +1896,26 @@ rm -rf "$d"
     rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (s.key,))}
     if s.trial:  # (every repeat tried: also of a Try with more repeats than the last)
       s.repeats = max([s.repeats] + [k[2] for k in rows])
-    runs, problems = self.runs_of(s)
+    plan, problems = self.runs_of(s)
+    fps = {}
+    if s.trial:  # (a run per repeat of each point: as tried)
+      runs, gone_rows = [dict(r, warm=r["rep"] <= s.warmup, row=rows.get((r["target"], r["point"]["key"], r["rep"]))) for r in plan], None
+    else:  # (the runs kept, and those Run would submit: each point up to its repeats of current runs)
+      runs, gone_rows = self.real_plan(s, plan, list(rows.values()), "fill", fps=fps)
     for k, r in rows.items():  # (a run that failed before shipyard said why: from what was copied back, once)
       if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"] and self.local_run_dir(s, r).is_dir():
         why = failure_reason(self.local_run_dir(s, r), r["exit_code"])
         if why:
           self.x("UPDATE runs SET error=? WHERE id=?", (why, r["id"]))
           rows[k] = {**r, "error": why}
+          for e in runs:
+            if e["row"] is not None and e["row"]["id"] == r["id"]:
+              e["row"] = rows[k]
     builds, memo, hours, checked = {}, {}, defaultdict(float), set()
     out_runs, shared_used = [], False
     for run in runs:
       t, p = run["target"], run["point"]
-      row = rows.get((t, p["key"], run["rep"]))
+      row = run["row"]
       code = run["code"]
       for key in cells_of(code, t, run["instance"]) if run["instance"] else []:
         if key not in builds:
@@ -1785,7 +1931,7 @@ rm -rf "$d"
           builds[key] = {"code": kc, "target": t, "variant": ki, "state": state,
                          "reasons": reasons, **more, "runs": 0, "params": self.render_params(s, ki)}
         builds[key]["runs"] += 1
-      if run["node_hours"] and not run["problem"]:
+      if run["node_hours"] and not run["problem"] and (s.trial or row is None):  # (real runs: of those Run would submit)
         hours[base_of(t)] += run["node_hours"]
       if run["instance"] and not run["problem"] and (code, t, run["variant"]) not in checked:
         checked.add((code, t, run["variant"]))
@@ -1800,22 +1946,21 @@ rm -rf "$d"
           run["problem"] = str(e)
       out_runs.append({"code": code, "target": t, "variant": run["variant"], "slug": p["slug"], "key": p["key"], "values": p["values"],
                        **({"npoints": len(p["subs"]), "subs": [x["slug"] for x in p["subs"]]} if p.get("subs") else {}),
-                       "rep": run["rep"], "instance": run["instance"], "problem": run["problem"],
+                       "rep": run["rep"], "warm": run["warm"], "instance": run["instance"], "problem": run["problem"],
                        "res": run["res"], "node_hours": run["node_hours"],
                        "in": s.run_in(t, run["point"]["slug"], run["rep"]),
-                       "run": self.run_brief(row) if row else None, "row": row})
+                       "run": dict(self.run_brief(row), warm=run["warm"]) if row else None, "row": row,
+                       **({"outdated": run["outdated"], "subs_gone": run["subs_gone"]} if "outdated" in run else {})})
     cells = builds  # ((code, target, instance): its build's state)
-    insts = {(r["target"], r["slug"]): (r["code"], r["instance"]) for r in out_runs}
-    fps = {}
     used = {(r["target"], r["key"], r["rep"]) for r in out_runs}
     gone = []  # (runs kept of a point, machine or run group the study no longer has: shown apart, why)
     for k, row in rows.items():
-      if k not in used:
+      if k not in used and (gone_rows is None or row["id"] in {x["id"] for x in gone_rows}):
         vals = json.loads(row["point"] or "{}")
         gone.append({"code": vals.get("code"), "target": row["target"], "variant": row["variant"], "slug": row["slug"], "key": row["pkey"],
-                     "values": vals, "rep": row["rep"], "instance": None, "problem": None, "res": None, "node_hours": row["node_hours"],
-                     "in": s.run_in(row["target"], row["slug"], row["rep"]), "gone": self.gone_why(s, row, runs),
-                     "run": self.run_brief(row), "row": row})
+                     "values": vals, "rep": row["rep"], "warm": is_warm(row, s.warmup), "instance": None, "problem": None, "res": None, "node_hours": row["node_hours"],
+                     "in": s.run_in(row["target"], row["slug"], row["rep"]), "gone": self.gone_why(s, row, plan),
+                     "run": dict(self.run_brief(row), warm=is_warm(row, s.warmup)), "row": row})
     gone.sort(key=lambda r: (r["target"], r["slug"], r["rep"]))
     for r in out_runs + gone:  # (a run not as it would be submitted now: why)
       row = r.pop("row")
@@ -1827,12 +1972,16 @@ rm -rf "$d"
           got, why = derive_values(s.derive_cols, row_env(vals, x.get("metrics") or {}, rd))
           x["metrics"] = {**(x.get("metrics") or {}), **got}
           x["problems"] = [*(x.get("problems") or []), *why]
-      if r["run"] and row["state"] not in ("waiting", "submitting") and not r.get("gone"):
+      if r["run"] and "outdated" in r:  # (a real run: worked out with the plan)
+        r["run"]["outdated"], r["run"]["subs_gone"] = r.pop("outdated"), r.pop("subs_gone")
+      elif r["run"] and row["state"] not in ("waiting", "submitting") and not r.get("gone"):
         r["run"]["outdated"] = self.run_outdated(s, row, r["instance"], cells.get((r["code"], r["target"], r["instance"])), fps)
+      else:
+        r.pop("outdated", None), r.pop("subs_gone", None)
     for r in out_runs + gone:  # (a run of several points: whether each is in the results)
       for x in (r["run"] or {}).get("points") or []:
         x["in"] = s.run_in(r["target"], x["slug"], r["rep"])
-    points = self.try_points(runs if not getattr(s, "try_values", None) else
+    points = self.try_points(plan if not getattr(s, "try_values", None) else
                              self.runs_of(self.study(name).as_trial(s.repeats, s.warmup))[0])  # (Try: of every value)
     every = out_runs
     if s.trial:  # (only the runs tried; their node-hours)
@@ -1873,7 +2022,7 @@ rm -rf "$d"
         warnings += [f"{s.group_name(u)}: {x}" if len(s.units) > 1 else x for x in env_levels(sv.script_text, sv.several)]
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
-    trials = self.trial_states(self.study(name), insts, cells)
+    trials = self.trial_states(self.study(name), plan)
     return {"name": s.name, "trial": s.trial, "kept": s.kept, "kept_trials": self.kept_trials(self.study(name)) if s.trial else [],
             "kept_info": ({k: v for k, v in (self.kept_info(s, s.kept) or {}).items() if k != "files"} if s.kept is not None else None),
             "trial_runs": sum(x["runs"] for x in trials.values()), "trials": trials,
@@ -1881,7 +2030,7 @@ rm -rf "$d"
             "trial_repeats": self.trial_view(s).repeats, "trial_warmup": self.trial_view(s).warmup,
             "trial_values": self.trial_view(self.study(name)).try_values, "values_tried": getattr(s, "try_values", None),
             "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in every)),
-            "per_run": {f"{r['target']} {r['slug']}": r["node_hours"] for r in every if r["rep"] == 1},
+            "per_run": {f"{r['target']} {r['point']['slug']}": r["node_hours"] for r in plan if r["rep"] == 1},
             "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
             "codes": s.codes, "variants_of": s.variants_of, "targets_of": s.targets_of,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
@@ -2008,12 +2157,15 @@ rm -rf "$d"
     self.wake.set()
     return {"builds": ids, "total": len(want), "problems": problems}
 
-  def submit_study(self, name, mode="both", repin=False, only=None, runs_=None, on=None, trial=None) -> dict:
-    """Submit the runs that were never submitted (missing), those that failed (failed), or both; again: the
-    finished ones (completed too), whose data the new run replaces (what was copied back, their row in the
-    results: gone until it is done). Their builds are requested (the study builds, with the codes they need)
-    and each group goes in once its build is done. only: [slugs] (default: all points); runs_: [{target, slug,
-    rep}] (only these); on: [targets or machines] (default: all; e.g. not again on a machine added later).
+  def submit_study(self, name, mode="both", repin=False, only=None, runs_=None, on=None, trial=None, batch=None) -> dict:
+    """Submit runs. The real runs are kept (each new one the next repeat of its point; Delete removes runs): both or
+    missing (Run): each point up to the study's repeats of current runs (real_plan: fill); failed: so, the points
+    whose last run failed; again: a batch of each point (batch: {runs, warmup}; default the study's repeats and
+    warm-up); runs_: [{target, slug, rep}]: each of these again (one run). Trial runs: those never submitted
+    (missing), those that failed (failed), or both; again: the finished ones (completed too), whose data the new run
+    replaces (what was copied back, their row in the results: gone until it is done). Their builds are requested
+    (the study builds, with the codes they need) and each group goes in once its build is done. only: [slugs]
+    (default: all points); on: [targets or machines] (default: all; e.g. not again on a machine added later).
     trial: the study's trial runs (True: as they are; {repeats, warmup}: those of this Try, kept for the next ones);
     mode try: the runs chosen that are not under way (never submitted, or ended: the new one replaces it)."""
     if mode not in ("both", "missing", "failed", "again", "try"):
@@ -2046,7 +2198,16 @@ rm -rf "$d"
       runs, problems = self.runs_of(s)
       rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (s.key,))}
       chosen, skipped, want = [], 0, set()
-      for run in runs:
+      if not s.trial:  # (real runs are kept: those that go in are new, each the next repeat of its point)
+        how = "fill" if mode in ("both", "missing") else None if pick else mode
+        for run in self.real_plan(s, runs, list(rows.values()), how, pick or None, batch=batch)[0]:
+          if run["row"] is not None or (only and run["point"]["slug"] not in only) or not on_target(run["target"], on):
+            continue
+          if run["problem"]:
+            skipped += 1
+            continue
+          chosen.append(run)
+      for run in runs if s.trial else []:
         if (only and run["point"]["slug"] not in only) or not on_target(run["target"], on):
           continue
         if pick and (run["target"], run["point"]["slug"], run["rep"]) not in pick:
@@ -2058,26 +2219,27 @@ rm -rf "$d"
           continue
         if (mode in ("both", "missing") and state is None) or (mode in ("both", "failed") and state in FAILED) \
            or (mode == "again" and state in FINAL) or (mode == "try" and (state is None or state in FINAL)):
-          chosen.append(run)
+          chosen.append(dict(run, warm=run["rep"] <= s.warmup))
       if s.trial and any((rows.get((run["target"], run["point"]["key"], run["rep"])) or {"state": None})["state"] in FINAL for run in chosen):
         n = sum((rows.get((run["target"], run["point"]["key"], run["rep"])) or {"state": None})["state"] in FINAL for run in chosen)
         self.keep_trial(s, f"before {n} of its runs {'were' if n > 1 else 'was'} tried again")  # (nothing lost)
       now = time.time()
-      for run in chosen:  # (what a run before it copied back: away, the new one replaces it)
+      for run in chosen if s.trial else []:  # (what a trial run before it copied back: away, the new one replaces it)
         old = s.runs_dir / run_dir_name(run["target"]) / run["point"]["slug"] / f"r{run['rep']}"
         if old.is_dir():
           shutil.rmtree(old, ignore_errors=True)
       for run in chosen:
         p = run["point"]
-        self.x("INSERT INTO runs (study, target, pkey, rep, slug, point, points, variant, state, attempt, queued) "
-               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 1, ?) ON CONFLICT(study, target, pkey, rep) DO UPDATE SET "
+        self.x("INSERT INTO runs (study, target, pkey, rep, slug, point, points, variant, state, attempt, queued, warm, group_inst) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 1, ?, ?, ?) ON CONFLICT(study, target, pkey, rep) DO UPDATE SET "
                "slug=excluded.slug, point=excluded.point, points=excluded.points, variant=excluded.variant, state='waiting', attempt=attempt+1, "
-               "queued=excluded.queued, build=NULL, builds=NULL, array=NULL, task=NULL, job=NULL, submitted=NULL, started=NULL, "
+               "queued=excluded.queued, warm=excluded.warm, group_inst=excluded.group_inst, build=NULL, builds=NULL, array=NULL, task=NULL, job=NULL, submitted=NULL, started=NULL, "
                "finished=NULL, exit_code=NULL, nodelist=NULL, nnodes=NULL, elapsed=NULL, node_hours=NULL, est_start=NULL, "
                "reason=NULL, metrics=NULL, problems=NULL, error=NULL",
                (s.key, run["target"], p["key"], run["rep"], p["slug"], json.dumps(p["values"]),
                 json.dumps([{"slug": x["slug"], "values": x["values"]} for x in p["subs"]]) if p.get("subs") else None,
-                run["instance"], now))
+                run["instance"], now, int(bool(run["warm"])),
+                run.get("group_inst") if run.get("group_inst") and run.get("group_inst") != run["instance"] else None))
         want.update(cells_of(run["code"], run["target"], run["instance"]))
       memo, requested = {}, []
       for key in sorted(want):
@@ -2085,7 +2247,7 @@ rm -rf "$d"
         if c["state"] not in ("up to date", "running", "starting", "queued"):
           requested.append(key)
       ids = self.request(requested) if requested else []
-    if chosen and mode in ("again", "both", "failed", "try"):  # (their old values: out of the results until they are done)
+    if chosen and s.trial and mode in ("again", "both", "failed", "try"):  # (their old values: out of the results until they are done)
       try:
         self.write_results(s)
       except Exception as e:
@@ -2195,6 +2357,9 @@ rm -rf "$d"
       for row in rows:
         run = {"target": target, "instance": inst, "rep": row["rep"], "build": build_id,
                "point": {"slug": row["slug"], "values": json.loads(row["point"]), "subs": json.loads(row["points"] or "null")}}
+        if row["group_inst"] and split_multi(row["group_inst"]):  # (a run of some of a group's builds: {shared_dir} the group's, of its first build)
+          first = self.output(*[(c, target, i) for c, i in split_multi(row["group_inst"])][0])
+          run["shared_build"] = first["id"] if first else build_id
         run["res"] = {}
         rr = self.resolve_run(s, run, root, snap)
         rr["env_sh"] = f"{snap_dir}/env.sh"
@@ -2211,11 +2376,11 @@ rm -rf "$d"
           continue
         shapes[(rr["launcher"], tuple(rr["sbatch"]), tuple(rr["requires_run_env"]))].append((row, rr))
       for (launcher, sbatch, req), items in shapes.items():
-        arrays = [(items, None)]
-        if s.warmup and launcher == "slurm":
-          arrays = warmup_arrays(s.warmup, items)
-        elif s.warmup:  # (the shell launcher runs its tasks one after another: the warm-up repeats first)
-          arrays = [(sorted(items, key=lambda it: it[0]["rep"]), None)]
+        arrays, warm = [(items, None)], lambda r: is_warm(r, s.warmup)  # noqa: E731
+        if any(warm(it[0]) for it in items) and launcher == "slurm":
+          arrays = batch_arrays(items, warm)
+        elif any(warm(it[0]) for it in items):  # (the shell launcher runs its tasks one after another: the warm-up runs first)
+          arrays = [(sorted(items, key=lambda it: (not warm(it[0]), it[0]["rep"])), None)]
         jobs = []
         for its, after in arrays:
           dep = f"{after[1]}:{jobs[after[0]]}" if after else None
@@ -2553,6 +2718,9 @@ fi
   def _write_results(self, s: Study, again=False) -> bool:
     rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep",
                   (s.key, *FINAL))
+    cur = self.run_currency(s)  # (real runs: only those as they would run now, of points the study has)
+    if cur is not None:
+      rows = [r for r in rows if r["id"] in cur and not cur[r["id"]]["outdated"]]
     whole = [col_of(e) for e in s.extract if e.get("how") == "file"]
     keep = set()
     builds = {}
@@ -2568,6 +2736,8 @@ fi
       ps = r.get("point_slug") or r["slug"]
       if not s.run_in(r["target"], ps, r["rep"]):  # (the runs selected: Post-process)
         continue
+      if cur is not None and r.get("point_slug") and cur[r["id"]]["subs"] is not None and ps not in cur[r["id"]]["subs"]:
+        continue  # (a point of a run the study no longer has)
       local = self.local_run_dir(s, r)
       metrics = json.loads(r["metrics"] or "{}")
       if again and local.is_dir() and not r.get("point_slug"):
@@ -2595,7 +2765,8 @@ fi
       if r["build"] and b is None:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
       b = b or {}
-      out.append({"target": r["target"], "values": {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, "rep": r["rep"], "state": r["state"],
+      out.append({"target": r["target"], "values": {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, "rep": r["rep"],
+                  "warm": is_warm(r, s.warmup), "state": r["state"],
                   "build": r["build"], "commit": b.get("sha"),
                   "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
                   "job": r["job"], "nnodes": r["nnodes"], "elapsed": r["elapsed"], "node_hours": r["node_hours"],
@@ -2626,13 +2797,14 @@ fi
       (r for r in mine if fits(r)), None) or next(iter(mine), None)
 
   def process_preview(self, name, post, run_id=None, file=None, sample=None, every=False, rel=None, heads=None, trial=False,
-                      target=None, reps=None, code=None) -> dict:
+                      target=None, reps=None, code=None, outdated=False) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
     back files (the first 200), or on a sample (text: as the file): {runs: [{id, target, slug, rep, state, values,
     metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes,
     columns: {each file of heads (those CSV values read): {rel, run, cols: [[name, first value]]}}}. every:
     all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
-    too long). trial: on the trial runs. target: those of one target only (targets: the finished runs of each). reps
+    too long). trial: on the trial runs. target: those of one target only (targets: the finished runs of each).
+    outdated: real runs not as they would run now too (default: only those that are; each run's why: outdated). reps
     (a study with warm-up repeats): "repeats" (default: without the warm-up ones, as summary.csv), "warmup" (those
     only) or "both"; the summary of the page combines those."""
     s = self.study(name, trial)
@@ -2646,6 +2818,7 @@ fi
                              "axis_names": s.axis_names, "extract_stale": s.stale_extract(extract)})()
     name_of = str(file or "stdout")
     tmp = None
+    n_old, warm_any = 0, False
     if sample is not None:
       tmp = tempfile.TemporaryDirectory(prefix="shipyard-sample-")
       rel = re.sub(r"\{[^{}]*\}|[*?]|\[[^\]]*\]", "x", re.sub(r"\{point_dir\}/*", "", s.output_paths.get(name_of, name_of))).replace("**/", "")
@@ -2656,14 +2829,19 @@ fi
                "node_hours": None, "nnodes": None, "local": tmp.name}]
       total = 1
     else:
-      rows = [dict(x, local=str(self.local_run_dir(s, r))) for r in self.q(
+      cur = self.run_currency(s) or {}  # (real runs: why each is not as it would run now; a point the study no longer has)
+      why = lambda x: (cur.get(x["id"]) or {}).get("outdated") or ([f"{x['point_slug']} is no longer one of the study's points"] if x.get(  # noqa: E731
+        "point_slug") and (cur.get(x["id"]) or {}).get("subs") is not None and x["point_slug"] not in cur[x["id"]]["subs"] else [])
+      rows = [dict(x, local=str(self.local_run_dir(s, r)), warm=is_warm(r, s.warmup), outdated=why(x)) for r in self.q(
         f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (s.key, *FINAL))
         for x in point_rows(r)]  # (a run of several points: a row per point)
-      if s.warmup and reps in ("warmup", "both"):  # (the warm-up repeats too, or only: combined like the others)
-        rows = [r for r in rows if reps == "both" or r["rep"] <= s.warmup]
-        stub.warmup = 0
-      elif s.warmup and not every:
-        rows = [r for r in rows if r["rep"] > s.warmup]
+      n_old, warm_any = sum(1 for r in rows if r["outdated"]), any(r["warm"] for r in rows)
+      if not outdated:
+        rows = [r for r in rows if not r["outdated"]]
+      if reps in ("warmup", "both") and any(r["warm"] for r in rows):  # (the warm-up runs too, or only: combined like the others)
+        rows = [r for r in rows if reps == "both" or r["warm"]]
+      elif not every:
+        rows = [r for r in rows if not r["warm"]]
       for r in rows:
         targets[r["target"]] = targets.get(r["target"], 0) + 1
       if target in targets:
@@ -2679,7 +2857,8 @@ fi
         metrics, problems = extract_metrics(stub, local, values, point_dir_of(r)) if local.is_dir() else ({}, ["its files are not copied back"])
         derived, more = derive_values(derive, row_env(values, metrics, r))
         ps = r.get("point_slug") or r["slug"]  # (a point of a run of several: its own; the run's in run_slug)
-        out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["rep"], "state": r["state"],
+        out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["rep"], "state": r["state"], "warm": r.get("warm", False),
+                    "outdated": r.get("outdated") or [],
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,
                     "elapsed": r["elapsed"], "node_hours": r["node_hours"], "nnodes": r["nnodes"], "name": run_name(r["target"], ps, r["rep"]),
                     **({"run_slug": r["slug"], "sub": r["sub"]} if r.get("point_slug") else {}),
@@ -2736,8 +2915,9 @@ fi
           columns[str(h)] = {"rel": str(found[0].relative_to(local)), "run": pick["id"], "cols": cols[:500]}
       summary = None
       if combine and out and not every:
-        summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}) for x in out if x["in"]], combine))))
-      return {"runs": out, "total": total, "file": shown, "summary": summary, "axes": s.axis_names(), "warmup": s.warmup,
+        summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}, warm=False) for x in out if x["in"]], combine))))
+      return {"runs": out, "total": total, "file": shown, "summary": summary, "axes": s.axis_names(), "warmup": s.warmup or int(warm_any),
+              "outdated": n_old,
               "same_file": [{k: x[k] for k in ("name", "code", "pattern", "why")} for x in s.same_file_values(extract)],
               "columns": columns, "targets": targets, "target": target if target in targets else None}
     try:

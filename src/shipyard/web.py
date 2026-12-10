@@ -320,7 +320,8 @@ class Handler(BaseHandler):
 
   def post_study_submit(self, arg, name):
     self.send_json(self.hub.submit_study(name, arg.get("mode", "both"), bool(arg.get("repin")), arg.get("points") or None,
-                                         arg.get("runs") or None, arg.get("on") or None, arg.get("trial") or None))
+                                         arg.get("runs") or None, arg.get("on") or None, arg.get("trial") or None,
+                                         arg.get("batch") or None))
 
   def post_study_build_runs(self, arg, name):
     self.send_json(self.hub.build_runs(name, bool(arg.get("repin")), arg.get("points") or None, arg.get("on") or None,
@@ -330,7 +331,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),
                                             bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None, trial_arg(arg.get("trial")),
                                             arg.get("target") or None, arg.get("reps") or None,
-                                            arg.get("code") or None))
+                                            arg.get("code") or None, bool(arg.get("outdated"))))
 
   def post_study_shared(self, arg, name):
     self.send_json(self.hub.study_shared(name, arg.get("delete") or None))

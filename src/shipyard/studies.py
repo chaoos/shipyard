@@ -1158,7 +1158,7 @@ class Study:
     of its builds too."""
     want, base = set(builds), self.base or self
     k = next((k for k, g in enumerate(base.groups) if set(g["builds"]) == want), None)
-    if k is None and want and {"code", "variant"} & set(getattr(base, "try_values", None) or {}):
+    if k is None and want:  # (a run of some of its points only: of a Try, or a run that adds a code's points)
       k = next((k for k, g in enumerate(base.groups) if want <= set(g["builds"])), None)
     return k
 
@@ -2956,6 +2956,13 @@ def run_selected(only: list, leave_out: list, target, slug, rep) -> bool:
   return (not only or any(hit(p) for p in only)) and n not in leave_out
 
 
+def is_warm(r, warmup: int) -> bool:
+  """Whether a run (a row of runs, or a run of the results) is a warm-up run: as it was submitted (warm), or (a run
+  from before that was kept) its repeat one of the study's first warmup."""
+  w = r["warm"] if "warm" in r.keys() else None
+  return bool(w) if w is not None else (r["rep"] or 1) <= warmup
+
+
 def summary_csv(study, runs: list[dict], how: str) -> str:
   """The repeats of each point combined (its completed runs, per machine; the warm-up repeats left out): each number
   the mean, median, min or max of its repeats (with mean: NAME_std too), and repeats: how many there were."""
@@ -2963,7 +2970,7 @@ def summary_csv(study, runs: list[dict], how: str) -> str:
   derived = sorted({k for r in runs for k in r["values"] if k not in axes})
   groups = {}
   for r in runs:
-    if r["state"] == "completed" and (r.get("rep") or 1) > getattr(study, "warmup", 0):
+    if r["state"] == "completed" and not is_warm(r, getattr(study, "warmup", 0)):
       groups.setdefault((r["target"], json.dumps(r["values"], sort_keys=True)), []).append(r)
   num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
   nums = lambda r: {**{k: v for k, v in r["metrics"].items() if num(v)},  # noqa: E731
@@ -3471,7 +3478,8 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   metrics = list(dict.fromkeys([col_of(e) for e in study.extract] + [col_of(x) for x in getattr(study, "derive_cols", [])]
                                + [k for r in runs for k in r["metrics"]]))
   prof = ["profiled"] if study.profile else []
-  head = ["target", *axes, *derived, "repeat", *prof, "state", "build", "commit", "fingerprint", "job", "nodes",
+  warm = ["warmup"] if any(r.get("warm") for r in runs) or getattr(study, "warmup", 0) else []  # (a warm-up run: yes)
+  head = ["target", *axes, *derived, "repeat", *warm, *prof, "state", "build", "commit", "fingerprint", "job", "nodes",
           "elapsed_s", "node_hours", *metrics]
   buf = io.StringIO()
   w = csv.writer(buf, lineterminator="\n")
@@ -3479,7 +3487,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   for r in runs:
     v, m = r["values"], r["metrics"]
     w.writerow([r["target"], *[value_text(v.get(k, "")) for k in axes + derived], r["rep"],
-                *(["yes" if study.profiled(r["rep"]) else "no"] if prof else []), r["state"], r["build"] or "",
+                *(["yes" if r.get("warm") else "no"] if warm else []), *(["yes" if study.profiled(r["rep"]) else "no"] if prof else []), r["state"], r["build"] or "",
                 r["commit"] or "", r["fingerprint"] or "", r["job"] or "", r["nnodes"] or "",
                 "" if r["elapsed"] is None else round(r["elapsed"]),
                 "" if r["node_hours"] is None else f"{r['node_hours']:.4f}",

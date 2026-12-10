@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS checks (
   PRIMARY KEY (code, machine, variant));
 -- studies: the commits they pinned ({code:variant: sha})
 CREATE TABLE IF NOT EXISTS studies (name TEXT PRIMARY KEY, path TEXT, pins TEXT, created REAL);
--- a study's runs: one per (target, point, repeat), its latest attempt
+-- a study's runs: one per (target, point, repeat); a study's real runs are kept (a run again: the next repeat),
+-- its trial runs one per repeat of the Try (a Try again: its latest attempt)
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY, study TEXT NOT NULL, target TEXT NOT NULL, pkey TEXT NOT NULL, rep INTEGER NOT NULL,
   slug TEXT, point TEXT,   -- point: JSON of its values
@@ -116,5 +117,7 @@ COLUMNS = [("runs", "computed", "TEXT"),  # JSON: the study's computed values of
            ("versions", "path", "TEXT"),
            # the versions (history) it was made from: a build's JSON {code, machine: id, needs: {code: id}}; a run's
            # (as submitted) its study's version id
-           ("builds", "settings", "TEXT"), ("runs", "settings", "INTEGER")]  # the file it was in (a study: its study.toml): one removed outside shipyard is gone  # a Build of some targets only (build_target): them, separated by spaces
+           ("builds", "settings", "TEXT"), ("runs", "settings", "INTEGER"),
+           ("runs", "warm", "INTEGER"),
+           ("runs", "group_inst", "TEXT")]  # a run of some of a run group's builds (some of its points): the group's instance ({shared_dir}: the group's)  # 1: a warm-up run (of its batch: the first runs of a point submitted together); NULL: by its repeat (rep <= warmup)  # the file it was in (a study: its study.toml): one removed outside shipyard is gone  # a Build of some targets only (build_target): them, separated by spaces
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last

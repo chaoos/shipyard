@@ -785,7 +785,10 @@ def print_runs(runs, args, metrics=()):
 
 def cmd_study_submit(y: Yard, args):
   mode = "missing" if args.missing else "failed" if args.failed else "again" if args.again else "both"
-  r = y.submit_study(args.study, mode, repin=args.repin, only=args.point or None, on=args.on or None)
+  batch = {k: v for k, v in (("runs", args.runs), ("warmup", args.warmup)) if v is not None} or None
+  if batch and not args.again:
+    raise SystemExit("--runs and --warmup: with --again")
+  r = y.submit_study(args.study, mode, repin=args.repin, only=args.point or None, on=args.on or None, batch=batch)
   return wait_submitted(y, args, r, args.study)
 
 
@@ -937,7 +940,7 @@ def cmd_study_log(y: Yard, args):
 def cmd_study_reset(y: Yard, args):
   r = find_run(y, args.study, args.point, args.target, args.rep, args.trial)
   out = y.reset_run(r["id"])
-  print(f"{args.study}: {r['target']} {r['slug']} r{r['rep']} reset (new)" + (paint(f"; {out['error']}", "failed") if out["error"] else ""))
+  print(f"{args.study}: {r['target']} {r['slug']} r{r['rep']} deleted" + (paint(f"; {out['error']}", "failed") if out["error"] else ""))
   return 1 if out["error"] else 0
 
 
@@ -949,14 +952,19 @@ def add_study_parser(sub):
   q = ss.add_parser("plan", help="Its runs, the builds they need, node-hours, problems (submits nothing).")
   q.add_argument("study")
   q.set_defaults(fn=cmd_study_plan)
-  q = ss.add_parser("submit", help="Build what its runs need and submit them as their builds finish (again: only the "
-                    "missing and failed ones).")
+  q = ss.add_parser("submit", help="Build what its runs need and submit them as their builds finish: each point up to "
+                    "the study's repeats of current runs (under way, or completed and not outdated). The runs there are "
+                    "stay as they ran: a new one is the next repeat of its point.")
   q.add_argument("study")
   g = q.add_mutually_exclusive_group()
-  g.add_argument("--missing", action="store_true", help="Only runs never submitted.")
-  g.add_argument("--failed", action="store_true", help="Only runs that failed (or timed out, were cancelled, lost).")
-  g.add_argument("--again", action="store_true", help="The finished runs again, completed ones too (with --point: of "
-                 "those points); what they copied back and their results are replaced.")
+  g.add_argument("--missing", action="store_true", help="As without: the runs each point is short of.")
+  g.add_argument("--failed", action="store_true", help="Only of the points whose last run failed (or timed out, was "
+                 "cancelled, lost).")
+  g.add_argument("--again", action="store_true", help="A batch more of each point (with --point: of those points): the "
+                 "study's repeats (warm-up ones first); the runs there are stay.")
+  q.add_argument("--runs", type=int, metavar="N", help="With --again: N runs of each point (default: the study's "
+                 "repeats but its warm-up ones).")
+  q.add_argument("--warmup", type=int, metavar="N", help="With --again: N warm-up runs first (default: the study's).")
   q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
   q.add_argument("--point", action="append", help="Only this point (its name in status; several: repeat).")
   q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (several: repeat; "
@@ -1015,8 +1023,9 @@ def add_study_parser(sub):
   q.add_argument("--bytes", type=int, default=20000, help="How much of the end (default 20000).")
   q.add_argument("--trial", action="store_true", help="A trial run.")
   q.set_defaults(fn=cmd_study_log)
-  q = ss.add_parser("reset", help="A run back to new: its directory on the machine, its files copied back, its row in the "
-                    "results and its state removed (not while it is under way).")
+  q = ss.add_parser("reset", help="Delete a run: its directory on the machine, its files copied back, its row in the "
+                    "results and its state removed (not while it is under way); the other runs of its point stay (a "
+                    "real run: submit runs the point anew if it is then short of its repeats).")
   q.add_argument("study")
   q.add_argument("point", help="Its point as status names it (or the run's id).")
   q.add_argument("--target", help="The machine or MACHINE%%ENV (if it runs on several).")
