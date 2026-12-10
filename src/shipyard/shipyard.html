@@ -2834,7 +2834,7 @@ document.addEventListener('click', ev => {
   const t = ev.target;
   if (t.closest('[data-cmd-open]')) { cmdOpen = !cmdOpen; renderCfgEditorKeep(); return; }
   if (t.closest('[data-cmd-close]')) { cmdOpen = false; renderCfgEditorKeep(); return; }
-  const xp = t.closest('.xpl [data-xph]');
+  const xp = !t.closest('[data-jenv], [data-jblk], .jfile') && t.closest('.xpl [data-xph]');  // (a caret in it, or the file it opened: theirs only)
   if (xp) {  // (a placeholder in a command: its row under Placeholders, highlighted)
     const row = [...xp.closest('.xpl').querySelectorAll('tr[data-xphrow]')].find(r => r.dataset.xphrow === xp.dataset.xph);
     if (row) { row.scrollIntoView({behavior: 'smooth', block: 'center'}); row.classList.remove('xhl'); void row.offsetWidth; row.classList.add('xhl'); }
