@@ -526,7 +526,7 @@ examples:
    results, `code` and `variant` its columns); a value taken with `code = …` comes from that code's
    lines (two builds writing to one stdout: patterns that tell them apart, or a file of each). The run
    waits for each of its builds and runs on the machines where all of them are built; the record
-   `shipyard-run.txt` has each build's environment. Not yet: flags or files of one code only.
+   `shipyard-run.txt` has each build's environment (the first in the job script begins it, the others add theirs). Not yet: flags or files of one code only.
 2. **Patch:** edits of the code's files. Choose a file of the source at the commit the study's builds
    use (its first variant's, pinned or as it is now): *Browse…* its tree of folders, or find it by a
    part of its path. Edit it in the page, *Save edit*: the edit is its

@@ -1380,7 +1380,7 @@ rm -rf "$d"
               for c, m in merged_of.items()}
     req = list(dict.fromkeys(x for q in req_of.values() for x in q))
     if insts:  # ({CODE.env}: each build's env.sh and run settings)
-      blocks = {sl: env_block((snap or {}).get(f"_env_sh:{sl}") or f"{root}/snapshots/b…/env.sh", env_of[sl], req_of[sl], code=sl, first=sl == sl0)
+      blocks = {sl: env_block((snap or {}).get(f"_env_sh:{sl}") or f"{root}/snapshots/b…/env.sh", env_of[sl], req_of[sl], code=sl)
                 for sl in insts}
       sc["text"] = put_env(sc["text"], {env_token(sl): b for sl, b in blocks.items()})
       block = blocks[sl0]

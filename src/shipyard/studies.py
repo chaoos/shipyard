@@ -365,10 +365,10 @@ def env_problem(text: str, codes=(), own: str | None = None) -> str | None:
   return None
 
 
-def env_block(env_sh: str, run_env: list[str], requires: list[str], code: str | None = None, first=True) -> list[str]:
+def env_block(env_sh: str, run_env: list[str], requires: list[str], code: str | None = None) -> list[str]:
   """The lines {env} is: the build's env.sh, the run settings, a stop if a variable they must set is not set, and a
   record of the environment as it then is (shipyard-run.txt, in the directory it runs in). code: {CODE.env}, of a
-  run of several codes (first: the first of them; the others add to the record)."""
+  run of several codes: added to the record (put_env: the first in the job script begins it)."""
   name = f"{{{code}.env}}" if code else "{env}"  # ({CODE:VARIANT.env}: of that build, also written by a # shipyard: for CODE block)
   out = [f"# {name}: the build's environment (its env.sh), then the run settings (machine, environment, codes, study)",
          f"source {shlex.quote(env_sh)}", *run_env]
@@ -378,7 +378,7 @@ def env_block(env_sh: str, run_env: list[str], requires: list[str], code: str | 
              '${SLURM_ARRAY_TASK_ID:+_$SLURM_ARRAY_TASK_ID}"; echo "modules: $(module -t list 2>&1 | tr \'\\n\' \' \')"; '
              'echo "--- environment"; env | sort; } > shipyard-run.txt 2>/dev/null || :')
   if code:  # (each code's environment in the record, after the others')
-    out[-1] = out[-1].replace("{ echo \"nodes:", f"{{ echo \"=== {code}\"; echo \"nodes:").replace("> shipyard-run.txt", "> shipyard-run.txt" if first else ">> shipyard-run.txt")
+    out[-1] = out[-1].replace("{ echo \"nodes:", f"{{ echo \"=== {code}\"; echo \"nodes:").replace("> shipyard-run.txt", ">> shipyard-run.txt")
   return out
 
 
@@ -386,7 +386,7 @@ def put_env(text: str, block) -> str:
   """A job script filled with ENV_TOKEN for {env} (env_token(CODE) for {CODE.env}): each such line becomes the block
   (block: its lines, or {token: lines}), indented as the line was."""
   blocks = block if isinstance(block, dict) else {ENV_TOKEN: block}
-  out = []
+  out, begun = [], False  # (the record of the environment: the first block in the script begins it, the others add to it)
   for line in text.splitlines(keepends=True):
     tok = next((k for k in blocks if k in line), None)
     if tok is None:
@@ -395,7 +395,11 @@ def put_env(text: str, block) -> str:
     pre, _, rest = line.partition(tok)
     if pre.strip() or rest.strip():
       raise ValueError("the job script: {env} stands on a line of its own (it is several lines)")
-    out += [pre + x + "\n" for x in blocks[tok]]
+    for x in blocks[tok]:
+      if x.endswith("shipyard-run.txt 2>/dev/null || :"):
+        x = x.replace(">> shipyard-run.txt", "> shipyard-run.txt") if not begun else x
+        begun = True
+      out.append(pre + x + "\n")
   return "".join(out)
 
 
