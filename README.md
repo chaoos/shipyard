@@ -354,8 +354,21 @@ is kept while the page refreshes, and in the browser.
   *Environment*, *Build* (the build system and its settings, the commands, tests), *By property*
   (machines whose var has a value), *On a machine*, *Variants*, *Runs*; each ends with a *Summary*: what it will be, what is
   still missing, and the TOML it is saved as (checked against the whole configuration). Each is kept in its own `machines/NAME.toml` or `codes/NAME.toml`; every change is
-  checked against the whole configuration first, and can be committed to git. A machine's *Test*
+  checked against the whole configuration first. A machine's *Test*
   checks ssh, the root, `git`, and that each environment loads.
+- **History:** each save of a machine, code or study is a version of it, kept in shipyard's
+  database (`versions`, the texts in `blobs`, each once): a machine's or code's TOML; a study's
+  study.toml, job scripts and the files it names (not its results). Before a save, what is there
+  is compared with the last version: the first time it is kept *as found*, a change made outside
+  shipyard (an editor) as *changed outside shipyard*. Tab *History* (of a machine or a code; a
+  study's *Settings* → *History*) lists them, newest first: when, how (form, TOML, Post-process,
+  Plot, build type, restored, …) and what changed, key by key (`targets: + benchmarks`,
+  `vars.n: "4" → "8"`, `job.sh: +2 −0 lines`); a version shows what it changed (against the one
+  before it) or itself against now, as diffs. *Restore…* loads a version into the TOML tab (a
+  study: into its form; into its TOML if only study.toml differs, its comments stay), not saved:
+  *Save* makes it the current one, checked as a whole as any change. A renamed machine or code
+  takes its history along (a version from before is restored under its name now). A removed one's
+  history ends with *deleted*; a new one of that name starts its own.
 - **Renaming** a code, variant, machine or environment takes its builds along; the next build of a
   renamed code or variant starts in the new directories. After renaming by hand in the TOML:
   `shipyard renamed quda:old quda:new`, `renamed old new`, `renamed @old @new`,
@@ -386,8 +399,8 @@ form writes, later the outputs and results), under the directory chosen the firs
 is its id (the directory, its runs, its paths on the machines, `shipyard study submit 3`, the
 page's address) and never changes; its *name* is only what is shown (`title = "…"` in study.toml),
 any text, changed whenever you like, runs or not. The study's page and *What runs where* show its
-directory, with *Copy* (to the clipboard). *Settings* is a form, or (*Form* | *TOML*, as a machine's
-and a code's) its study.toml as text: comments stay, *Save* checks it as a whole first (nothing is
+directory, with *Copy* (to the clipboard). *Settings* is a form, or (*Form* | *TOML* | *History*, as a
+machine's and a code's) its study.toml as text: comments stay, *Save* checks it as a whole first (nothing is
 written if it is wrong; its id stays) and takes the values anew from the runs' files; a study.toml
 that does not read as TOML opens there, to put it right. Older studies keep their directory's name as their id.
 The form is a row of numbered tabs

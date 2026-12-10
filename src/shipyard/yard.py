@@ -18,11 +18,12 @@ from .names import base_of
 from .params import base_variant, split_instance
 from .remotes import Remotes
 from .runs import Runs
+from .history import History
 from .render import Render
 from .status import Status
 
 
-class Yard(Editing, Render, Remotes, Status, Jobs, Runs):
+class Yard(Editing, Render, Remotes, Status, Jobs, Runs, History):
   def __init__(self, state_dir: Path, config_path: Path):
     self.dir, self.config_path = state_dir, config_path
     self.logs = state_dir / "logs"
@@ -43,7 +44,6 @@ class Yard(Editing, Render, Remotes, Status, Jobs, Runs):
     self.version = 0  # changes whenever something the page shows changed
     self.version_cv = threading.Condition()  # (waited on by the page's event streams)
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
-    self.commit_note = None  # what went wrong committing the last change of the configuration
     self._config, self.config_error = None, None
     self.db = sqlite3.connect(state_dir / "shipyard.sqlite", check_same_thread=False, timeout=30)
     self.db.row_factory = sqlite3.Row

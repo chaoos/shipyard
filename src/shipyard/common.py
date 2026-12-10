@@ -72,6 +72,11 @@ CREATE INDEX IF NOT EXISTS runs_state ON runs (state);
 -- a study's changes to a build (an instance VARIANT[...,+HASH]): {cmake: [args], make: [args], edits: [...]}
 CREATE TABLE IF NOT EXISTS recipes (hash TEXT PRIMARY KEY, data TEXT, created REAL);
 -- a job array (Slurm) or a sequence of runs (the shell launcher)
+-- the history of machines, codes and studies (history.py): a version per save; files: JSON {name: hash of its text}
+CREATE TABLE IF NOT EXISTS versions (
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, at REAL, origin TEXT, note TEXT,
+  as_name TEXT, files TEXT, UNIQUE (kind, name, n));
+CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, text TEXT);
 CREATE TABLE IF NOT EXISTS arrays (
   id INTEGER PRIMARY KEY, study TEXT, target TEXT, variant TEXT, build INTEGER, launcher TEXT, job TEXT, jobdir TEXT,
   script TEXT, submitted REAL);

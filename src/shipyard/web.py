@@ -156,13 +156,11 @@ class Handler(BaseHandler):
     self.send_json(self.hub.config_view())
 
   def post_config_create(self, arg, kind):
-    r = self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"), create=True)
-    self.send_json(dict(r, note=self.hub.commit_note))
+    self.send_json(self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"), create=True))
 
   def post_config_save(self, arg, kind, name):
-    r = self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"),
-                             renames=(arg.get("form") or {}).get("renames"))
-    self.send_json(dict(r, note=self.hub.commit_note))
+    self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"),
+                                        renames=(arg.get("form") or {}).get("renames"), restore=arg.get("restore") or None))
 
   def post_cmake_cache(self, arg):
     """Read CMake's cache in a build's directory on the machine now."""
@@ -185,12 +183,16 @@ class Handler(BaseHandler):
                                         renames=(arg.get("form") or {}).get("renames"), dry=True))
 
   def post_config_delete(self, arg, kind, name):
-    r = self.hub.delete_entity(kind, name)
-    self.send_json(dict(r, note=self.hub.commit_note))
+    self.send_json(self.hub.delete_entity(kind, name))
 
-  def post_config_commit(self, arg):
-    self.hub.set_commit(bool(arg.get("on")))
-    self.send_json({})
+  def get_history(self, arg, kind, name):  # (the versions of a machine, code or study)
+    self.send_json(self.hub.history(kind, name))
+
+  def get_history_diff(self, arg, kind, name, n):
+    self.send_json(self.hub.history_diff(kind, name, int(n), arg.get("against") or "prev"))
+
+  def get_history_restore(self, arg, kind, name, n):
+    self.send_json(self.hub.history_restore(kind, name, int(n)))
 
   def post_machine_test(self, arg, name):
     self.send_json({"output": self.hub.test_machine(name)})
@@ -290,10 +292,10 @@ class Handler(BaseHandler):
     self.send_json(self.hub.study_form(name))
 
   def post_study_form(self, arg, name):
-    self.send_json(self.hub.save_study(name, arg.get("form") or {}))
+    self.send_json(self.hub.save_study(name, arg.get("form") or {}, restore=arg.get("restore") or None))
 
   def post_study_toml(self, arg, name):
-    self.send_json(self.hub.save_study_raw(name, arg.get("raw")))
+    self.send_json(self.hub.save_study_raw(name, arg.get("raw"), restore=arg.get("restore") or None))
 
   def post_study_delete(self, arg, name):
     self.send_json(self.hub.delete_study(name))
@@ -442,7 +444,9 @@ Handler.ROUTES = [
   ("POST", r"/api/run/(\d+)/reset", Handler.post_run_reset),
   ("GET", r"/api/instances", Handler.get_instances),
   ("GET", r"/api/config", Handler.get_config),
-  ("POST", r"/api/config/commit", Handler.post_config_commit),
+  ("GET", r"/api/history/(machines|codes|studies)/([\w.-]+)", Handler.get_history),
+  ("GET", r"/api/history/(machines|codes|studies)/([\w.-]+)/(\d+)/diff", Handler.get_history_diff),
+  ("GET", r"/api/history/(machines|codes|studies)/([\w.-]+)/(\d+)/restore", Handler.get_history_restore),
   ("POST", r"/api/config/explain", Handler.post_config_explain),
   ("POST", r"/api/cmake-cache", Handler.post_cmake_cache),
   ("GET", r"/api/project-names", Handler.get_project_names),

@@ -369,7 +369,7 @@ class Runs:
       raise ValueError(f"{f} has studies = [...] already: add the glob there")
     new = f"studies = [{json.dumps(pattern)}]\n" + ("\n" if text.strip() else "") + text
     Config(f, {f: new})  # (checked first)
-    self.write_config({f: new}, f"shipyard: studies in {pattern}")
+    self.write_config({f: new})
     return {"locations": self.study_locations()}
 
   def study_entry(self, name) -> tuple[Path, dict | Study]:
@@ -442,13 +442,18 @@ class Runs:
     finally:
       shutil.rmtree(check, ignore_errors=True)
 
-  def save_study(self, name, form, location=None, results=True) -> dict:
+  def save_study(self, name, form, location=None, results=True, origin="form", restore=None) -> dict:
     """Create (name None: in location, a studies glob) or change a study from the page's form: its study.toml, job
-    script, files and hooks. Checked as a whole first (in a scratch directory); nothing is written if it is wrong."""
+    script, files and hooks. Checked as a whole first (in a scratch directory); nothing is written if it is wrong.
+    Each save is a version of it (history): origin, restore (the version it restores)."""
     dr = self.study_draft(name, form, location)
     f, target, data, files, old = dr["f"], dr["target"], dr["data"], dr["files"], dr["old"]
     with self.draft_study(dr) as s:
       s.points()
+    if name:
+      self.history_sync("studies", name)  # (as it was: if the history does not have it yet)
+    else:
+      self.history_aside("studies", dr["new"])
     if target != f:
       f.parent.rename(target.parent)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -460,6 +465,8 @@ class Runs:
       tmp = p.with_name(f".{p.name}.tmp")
       tmp.write_text(t)
       tmp.replace(p)
+    self.history_saved("studies", dr["new"], "restore" if restore else origin if name else "created",
+                       f"restored version {int(restore)}" if restore else None)
     self.changed()
     if name and results:  # (the values taken may have changed: anew from the runs' files)
       try:
@@ -470,7 +477,7 @@ class Runs:
         log.warning(f"study {dr['new']}: results not rewritten: {e}")
     return {"name": dr["new"], "path": str(target)}
 
-  def save_study_raw(self, name, raw: str) -> dict:
+  def save_study_raw(self, name, raw: str, restore=None) -> dict:
     """A study's study.toml as typed (tab TOML: its comments stay): checked as a whole first (a file of its own next to
     it, its job script and files where they are); nothing is written if it is wrong. Its id (name, or its
     directory's) stays; the results anew (the values taken may have changed)."""
@@ -490,9 +497,11 @@ class Runs:
       s.points()
     finally:
       check.unlink(missing_ok=True)
+    self.history_sync("studies", name)
     tmp = f.with_name(f".{f.name}.tmp")
     tmp.write_text(raw)
     tmp.replace(f)
+    self.history_saved("studies", name, "restore" if restore else "TOML", f"restored version {int(restore)}" if restore else None)
     self.changed()
     try:  # (the values taken may have changed: anew from the runs' files)
       self.write_results(self.study(name), again=True)
@@ -985,7 +994,9 @@ rm -rf "$d"
       self.x("DELETE FROM runs WHERE study IN (?, ?) OR substr(study, 1, ?)=?", (name, name + TRIAL, len(name + KEPT), name + KEPT))
       self.x("DELETE FROM settings WHERE key=?", (f"trial:{name}",))
       self.x("DELETE FROM studies WHERE name=?", (name,))
+      self.history_sync("studies", name)
     shutil.rmtree(f.parent)
+    self.history_record("studies", name, {}, "deleted")
     self.changed()
     return {"removed": str(f.parent)}
 
@@ -2824,7 +2835,7 @@ fi
     form = self.form_to_change(name)
     form.update(extract=post.get("extract") or [], derive=post.get("derive") or [], combine=str(post.get("combine") or ""),
                 only=str(post.get("only") or ""), leave_out=list(post.get("leave_out") or []))
-    return self.save_study(name, form)
+    return self.save_study(name, form, origin="post-process")
 
   def save_plots(self, name, plots, show_repeats=None) -> dict:
     """The study's plots (tab Plot) saved into its study.toml, with show_repeats if given (the runs the plots, results and
@@ -2833,7 +2844,7 @@ fi
     form["plots"] = list(plots or [])
     if show_repeats is not None:
       form["show_repeats"] = show_repeats
-    return self.save_study(name, form, results=False)
+    return self.save_study(name, form, results=False, origin="plots")
 
   def keep_files(self, s: Study, local: Path, under: str, rels, keep: set, point_dir: str | None = None):
     """A run's files kept whole (rels: a path in its copied-back directory, or a list) into the results folder, under

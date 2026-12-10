@@ -1,0 +1,282 @@
+"""The history of machines, codes and studies: a version per save (form, TOML, …), kept in the database.
+
+A version is the files of the thing as they were then: a machine's or code's own TOML (key "TOML"), a study's
+study.toml and the files it names (job scripts, files, hooks, patches). Their texts are in blobs (each once, by its
+hash); versions has, per thing, its number n (1, 2, …), when, how it came about (origin) and its files' hashes.
+Before a save, what is there now is compared with the last version: the first time it is kept as found, a change
+made outside shipyard as such. A renamed machine or code takes its history along."""
+
+from __future__ import annotations
+import difflib
+import hashlib
+import json
+import re
+import tempfile
+import time
+import tomllib
+from pathlib import Path
+
+from .forms import entity_text
+from .hub import NotFound
+
+KINDS = ("machines", "codes", "studies")
+# origin: how a version came about (shown as such)
+ORIGINS = {"found": "as found", "outside": "changed outside shipyard", "form": "form", "TOML": "TOML",
+           "created": "created", "restore": "restored", "build type": "build type", "post-process": "Post-process",
+           "plots": "Plot", "deleted": "deleted"}
+TOML_KEY = "TOML"  # (a machine's or code's file in a version)
+
+
+def blob_hash(text: str) -> str:
+  return hashlib.sha1(text.encode()).hexdigest()
+
+
+def study_files_of(f: Path) -> dict[str, str]:
+  """{path in the study's directory: text} of a study: its study.toml and the files it names (that are there)."""
+  from .studies import study_sources
+  text = f.read_text()
+  out = {f.name: text}
+  try:
+    data = tomllib.loads(text)
+  except tomllib.TOMLDecodeError:
+    return out
+  for rel in sorted(study_sources(data)):
+    p = f.parent / rel
+    try:
+      if p.is_file():
+        out[rel] = p.read_text()
+    except (OSError, UnicodeDecodeError):
+      pass
+  return out
+
+
+def flat(d, pre="") -> dict:
+  """{dotted key: value} of a TOML's data (a list of tables: KEY[i].…)."""
+  out = {}
+  if isinstance(d, dict) and d:
+    for k, v in d.items():
+      out.update(flat(v, f"{pre}.{k}" if pre else str(k)))
+  elif isinstance(d, list) and d and all(isinstance(x, dict) for x in d):
+    for i, x in enumerate(d):
+      out.update(flat(x, f"{pre}[{i}]"))
+  else:
+    out[pre] = d
+  return out
+
+
+def value_text(v) -> str:
+  if isinstance(v, str) and "\n" in v.strip():
+    return f"({len(v.strip().splitlines())} lines)"
+  t = json.dumps(v, ensure_ascii=False)
+  return t if len(t) <= 40 else t[:37] + "…"
+
+
+def toml_changes(a: str, b: str, kind: str) -> list[str] | None:
+  """What changed between two TOMLs, key by key (a machine's or code's: its keys without [kind.NAME]); None: one of
+  them does not read."""
+  try:
+    da, db = tomllib.loads(a), tomllib.loads(b)
+  except tomllib.TOMLDecodeError:
+    return None
+  if kind in ("machines", "codes"):  # (its one table, whatever its name was)
+    da, db = (next(iter((d.get(kind) or {}).values()), {}) for d in (da, db))
+  fa, fb = flat(da), flat(db)
+  out = []
+  for k in list(dict.fromkeys([*fb, *fa])):
+    if k in fa and k in fb:
+      x, y = fa[k], fb[k]
+      if x == y:
+        continue
+      if isinstance(x, list) and isinstance(y, list) and not any(isinstance(e, (dict, list)) for e in x + y):
+        plus = [value_text(e) for e in y if e not in x]
+        minus = [value_text(e) for e in x if e not in y]
+        out.append(f"{k}: " + " ".join([f"+ {e}" for e in plus] + [f"− {e}" for e in minus] or ["order"]))
+      else:
+        out.append(f"{k}: {value_text(x)} → {value_text(y)}")
+    elif k in fb:
+      out.append(f"{k} = {value_text(fb[k])}")
+    else:
+      out.append(f"{k} removed")
+  return out
+
+
+def changes(kind: str, a: dict, b: dict, renamed: str | None = None) -> list[str]:
+  """What changed from files a to files b ({name: text}), as short lines (renamed: "OLD → NEW", a machine or code)."""
+  out = [f"renamed {renamed}"] if renamed else []
+  for k in list(dict.fromkeys([*b, *a])):
+    if k not in a:
+      out.append(f"{k} added")
+    elif k not in b:
+      out.append(f"{k} removed")
+    elif a[k] != b[k]:
+      t = toml_changes(a[k], b[k], kind) if k == TOML_KEY or k.endswith(".toml") else None
+      if t is not None:
+        out += t or ([] if renamed else ["only comments or layout"])
+      else:
+        d = list(difflib.unified_diff(a[k].splitlines(), b[k].splitlines(), lineterm="", n=0))
+        plus = sum(1 for x in d if x.startswith("+") and not x.startswith("+++"))
+        minus = sum(1 for x in d if x.startswith("-") and not x.startswith("---"))
+        out.append(f"{k}: +{plus} −{minus} lines")
+  return out
+
+
+class History:
+  """Yard: the versions of machines, codes and studies."""
+
+  def history_now(self, kind, name) -> dict[str, str] | None:
+    """The files of a machine, code or study as they are now (None: there is none)."""
+    if kind in ("machines", "codes"):
+      cfg = self.config()
+      if (kind, name) not in cfg.origin:
+        return None
+      text = cfg.read(cfg.origin[(kind, name)])
+      return {TOML_KEY: text if cfg.alone(kind, name) else entity_text(text, kind, name)[0]}
+    try:
+      f, _ = self.study_entry(name)
+    except NotFound:
+      return None
+    try:
+      return study_files_of(f)
+    except OSError:
+      return None
+
+  def history_last(self, kind, name) -> dict | None:
+    rows = self.q("SELECT * FROM versions WHERE kind=? AND name=? ORDER BY n DESC LIMIT 1", (kind, name))
+    return rows[0] if rows else None
+
+  def history_files(self, v: dict) -> dict[str, str]:
+    """{name: text} of a version."""
+    hashes = json.loads(v["files"] or "{}")
+    texts = {r["hash"]: r["text"] for r in self.q(
+      f"SELECT hash, text FROM blobs WHERE hash IN ({','.join('?' * len(hashes))})", tuple(hashes.values()))} if hashes else {}
+    return {k: texts.get(h, "") for k, h in hashes.items()}
+
+  def history_record(self, kind, name, files: dict[str, str], origin: str, note: str | None = None) -> int | None:
+    """A new version of it (files as they are now; not if they are those of its last version, unless deleted):
+    its number."""
+    hashes = {k: blob_hash(t) for k, t in files.items()}
+    with self.lock:
+      last = self.history_last(kind, name)
+      if last and origin != "deleted" and last["origin"] != "deleted" and json.loads(last["files"] or "{}") == hashes:
+        return None
+      for k, t in files.items():
+        self.db.execute("INSERT OR IGNORE INTO blobs (hash, text) VALUES (?, ?)", (hashes[k], t))
+      n = (last["n"] if last else 0) + 1
+      self.db.execute("INSERT INTO versions (kind, name, n, at, origin, note, as_name, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                      (kind, name, n, time.time(), origin, note, name, json.dumps(hashes)))
+      self.db.commit()
+    return n
+
+  def history_sync(self, kind, name):
+    """Before a change: what is there now kept as a version first if the history does not have it (the first
+    time: as found; else changed outside shipyard)."""
+    now = self.history_now(kind, name)
+    if now is None:
+      return
+    last = self.history_last(kind, name)
+    origin = "found" if last is None or last["origin"] == "deleted" else "outside"
+    self.history_record(kind, name, now, origin)
+
+  def history_aside(self, kind, name):
+    """The history a name has from before (a machine, code or study of that name removed): kept apart, the new one's
+    starts anew."""
+    last = self.history_last(kind, name)
+    if last:
+      self.x("UPDATE versions SET name=? WHERE kind=? AND name=?", (f"{name}#{last['id']}", kind, name))
+
+  def history_rename(self, kind, old, new):
+    """A renamed machine or code takes its history along."""
+    if old == new:
+      return
+    with self.lock:
+      self.history_aside(kind, new)
+      self.x("UPDATE versions SET name=? WHERE kind=? AND name=?", (new, kind, old))
+
+  def history_saved(self, kind, name, origin, note=None, files=None):
+    """After a save: the version it made (files: as written; else read)."""
+    files = files if files is not None else self.history_now(kind, name)
+    if files is not None:
+      self.history_record(kind, name, files, origin, note)
+
+  # the page
+  def history(self, kind, name) -> dict:
+    """{versions: [{n, at, origin, how, note, as_name, files [names], changes [lines: from the one before]}], newest
+    first}. What is there now is kept first if the history does not have it yet."""
+    if kind not in KINDS:
+      raise NotFound(kind)
+    if self.history_now(kind, name) is None:
+      raise NotFound(f"{kind[:-1]} {name}")
+    self.history_sync(kind, name)
+    rows = self.q("SELECT * FROM versions WHERE kind=? AND name=? ORDER BY n", (kind, name))
+    out, prev, prev_name = [], {}, None
+    for v in rows:
+      files = self.history_files(v)
+      first = not out or out[-1]["origin"] == "deleted"
+      out.append({"n": v["n"], "at": v["at"], "origin": v["origin"], "how": ORIGINS.get(v["origin"], v["origin"]),
+                  "note": v["note"], "as_name": v["as_name"], "files": list(files),
+                  "changes": [] if first or v["origin"] == "deleted" else changes(
+                    kind, prev, files, f"{prev_name} → {v['as_name']}" if prev_name and prev_name != v["as_name"] else None)})
+      prev, prev_name = files, v["as_name"]
+    return {"kind": kind, "name": name, "versions": out[::-1]}
+
+  def history_version(self, kind, name, n) -> dict:
+    rows = self.q("SELECT * FROM versions WHERE kind=? AND name=? AND n=?", (kind, name, int(n)))
+    if not rows:
+      raise NotFound(f"version {n} of {kind[:-1]} {name}")
+    return rows[0]
+
+  def history_diff(self, kind, name, n, against="prev") -> dict:
+    """The files of version n against the version before it (against prev), another version (a number) or what is
+    there now (now): {a, b (what each side is), files: [{name, status (added, removed, changed, same), diff
+    [lines], text}]}."""
+    v = self.history_version(kind, name, n)
+    new = self.history_files(v)
+    if against == "now":
+      old, new = new, self.history_now(kind, name) or {}
+      a, b = f"version {n}", "now"
+    else:
+      m = int(n) - 1 if against in ("prev", None, "") else int(against)
+      rows = self.q("SELECT * FROM versions WHERE kind=? AND name=? AND n=?", (kind, name, m)) if m > 0 else []
+      old = self.history_files(rows[0]) if rows else {}
+      a, b = (f"version {m}" if rows else "nothing"), f"version {n}"
+    files = []
+    for k in list(dict.fromkeys([*new, *old])):
+      x, y = old.get(k), new.get(k)
+      status = "added" if x is None else "removed" if y is None else "same" if x == y else "changed"
+      diff = [] if status == "same" else list(difflib.unified_diff(
+        (x or "").splitlines(), (y or "").splitlines(), fromfile=f"{k} ({a})", tofile=f"{k} ({b})", lineterm="", n=3))[2:]
+      files.append({"name": k, "status": status, "diff": diff, "text": y if y is not None else x})
+    return {"a": a, "b": b, "files": files}
+
+  def history_restore(self, kind, name, n) -> dict:
+    """What the page loads to restore version n (not saved: it is saved as any change, checked as a whole):
+    {raw: the TOML (a study: its study.toml), toml_only: a study whose other files are as they are now (its TOML
+    is enough: its comments stay), form: else the study's form of that version}."""
+    v = self.history_version(kind, name, n)
+    if v["origin"] == "deleted":
+      raise ValueError(f"version {n} is the removal: restore the one before it")
+    files = self.history_files(v)
+    if kind in ("machines", "codes"):  # (one of before a rename: under the name it has now, as saving it renames it)
+      raw = files.get(TOML_KEY, "")
+      if v["as_name"] != name:
+        raw = re.sub(rf"^(\s*\[\[?\s*{kind}\.){re.escape(v['as_name'])}(?=\s*[\].])", lambda m: m[1] + name, raw, flags=re.M)
+      return {"raw": raw}
+    from .studies import study_to_form
+    now = self.history_now(kind, name) or {}
+    f, _ = self.study_entry(name)
+    raw = files.get(f.name, next(iter(files.values()), ""))
+    rest = lambda d: {k: t for k, t in d.items() if k != f.name}  # noqa: E731
+    if rest(files) == rest(now):
+      return {"raw": raw, "toml_only": True}
+    try:
+      data = tomllib.loads(raw)
+    except tomllib.TOMLDecodeError as e:
+      raise ValueError(f"its {f.name} does not read as TOML ({e}), and its other files are not those of now") from None
+    with tempfile.TemporaryDirectory() as d:
+      for k, t in rest(files).items():
+        p = Path(d) / k
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(t)
+      form = study_to_form(data, Path(d))
+    form["name"] = name
+    return {"raw": raw, "toml_only": False, "form": form}

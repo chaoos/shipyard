@@ -613,8 +613,6 @@ def cmd_build_type(y: Yard, args):
     where = {"code": f"codes.{code}", "machine": f"codes.{code}.on.{machine}", "variant": f"codes.{code}.variants.{variant}"}
     print(f"{name}: build type {r['value'] or 'removed'} in {where[r['scope']]} ({r['file']})"
           + ("" if r["kept_comments"] else ", written anew") + "; the next build configures with it")
-    if y.commit_note:
-      print(y.commit_note)
 
 
 def cmd_prune(y: Yard, args):

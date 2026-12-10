@@ -9,7 +9,7 @@ import tomllib
 from pathlib import Path
 
 from .clones import clone_refs
-from .hub import EOF, NotFound, git
+from .hub import EOF, NotFound
 from .common import ACTIVE, HUB_DIR, MARK, log
 from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, as_lines, elements_of, expand_patterns, text_of
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
@@ -25,8 +25,7 @@ class Editing:
   # editing the configuration (the page)
   def config_view(self) -> dict:
     out = {"path": str(self.config_path), "dir": str(self.config_path.parent), "error": None, "machines": {},
-           "codes": {}, "git": self.config_git() is not None, "commit": self.setting("commit_config") == "1",
-           "example": str(HUB_DIR / "shipyard.example.toml")}
+           "codes": {}, "example": str(HUB_DIR / "shipyard.example.toml")}
     try:
       cfg = self.config()
     except ValueError as e:
@@ -50,13 +49,6 @@ class Editing:
           out[kind][name]["targets_known"] = {"configured": configured_targets(d), "listed": listed[:3000]}
     out["standard_build_types"], out["ssh_hosts"] = STANDARD_BUILD_TYPES, ssh_hosts()
     return out
-
-  def config_git(self) -> Path | None:
-    """The top of the git repository the configuration is in, if any."""
-    try:
-      return Path(git("rev-parse", "--show-toplevel", cwd=self.config_path.parent, timeout=10))
-    except Exception:
-      return None
 
   def references(self, cfg: Config, kind, name) -> list[str]:
     out = []
@@ -89,13 +81,14 @@ class Editing:
     return f, rest
 
   def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False, data=None, renames=None,
-                  explain=None, dry=False) -> dict:
+                  explain=None, dry=False, origin=None, restore=None) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<name>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written. Renaming it (or
     variants of a code, environments of a machine: renames {old: new}; "": the machine without environments)
     moves its builds to the new name (rename_history). dry: nothing written, the TOML it would write, where, and
-    what would be wrong with the configuration then (error: None if nothing)."""
+    what would be wrong with the configuration then (error: None if nothing). Each save is a version of it (history):
+    origin (default: TOML or form), restore: the version it restores."""
     if kind not in ("machines", "codes"):
       raise NotFound(kind)
     with self.lock:
@@ -164,8 +157,17 @@ class Editing:
         return self.explain_draft(cfg, overrides, new, explain)
       after = Config(cfg.path, overrides)
       self.check_renders(cfg, after)  # (raises if the configuration would not be valid)
-      self.write_config(overrides, f"shipyard: {'add' if create else 'edit'} {kind[:-1]} {new}"
-                        + (f" (was {name})" if not create and new != name else ""))
+      if not create:
+        self.history_sync(kind, name)  # (as it was: if the history does not have it yet)
+      self.write_config(overrides)
+      if create:
+        self.history_aside(kind, new)
+      else:
+        self.history_rename(kind, name, new)
+      notes = [f"restored version {int(restore)}"] if restore else []
+      notes += [f"renamed from {name}"] if not create and new != name else []
+      self.history_saved(kind, new, "restore" if restore else "created" if create else origin or ("TOML" if raw is not None else "form"),
+                         "; ".join(notes) or None, {"TOML": text})
       moved = []
       if not create and new != name:
         moved.append(f"{name} → {new}: {self.rename_history(kind, name, new)} builds")
@@ -652,7 +654,7 @@ true""", timeout=60).decode("utf-8", "replace")
         ok = new_text is not None and tomllib.loads(new_text) == {"codes": {code: data}}
       except tomllib.TOMLDecodeError:
         ok = False
-      r = self.save_entity("codes", code, raw=new_text) if ok else self.save_entity("codes", code, data=data)
+      r = self.save_entity("codes", code, raw=new_text, origin="build type") if ok else self.save_entity("codes", code, data=data, origin="build type")
       return dict(r, scope=scope, value=value or None, kept_comments=ok)
 
   def delete_entity(self, kind, name) -> dict:
@@ -667,10 +669,12 @@ true""", timeout=60).decode("utf-8", "replace")
         raise ValueError(f"{name} is named in {', '.join(refs)}: change those first")
       f, rest = self.without(cfg, kind, name)
       Config(cfg.path, {f: rest})
-      self.write_config({f: rest}, f"shipyard: remove {kind[:-1]} {name}")
+      self.history_sync(kind, name)
+      self.write_config({f: rest})
+      self.history_record(kind, name, {}, "deleted")
       return {"file": str(f)}
 
-  def write_config(self, files: dict, message: str):
+  def write_config(self, files: dict):
     for f, text in files.items():
       f = Path(f)
       if text is None:
@@ -680,24 +684,9 @@ true""", timeout=60).decode("utf-8", "replace")
       tmp = f.with_name(f".{f.name}.tmp")
       tmp.write_text(text)
       tmp.replace(f)
-    self.commit_note = None
-    top = self.config_git() if self.setting("commit_config") == "1" else None
-    if top:
-      try:
-        paths = [str(Path(f).resolve().relative_to(top)) for f in files]
-        git("add", "-A", "--", *paths, cwd=top)
-        if git("diff", "--cached", "--name-only", "--", *paths, cwd=top):
-          git("commit", "-q", "-m", message, "--", *paths, cwd=top)
-      except Exception as e:
-        self.commit_note = f"Saved, but committing failed: {e}"
     self._config = None
     self.snapshots.clear()
     self.changed()
-
-  def set_commit(self, on: bool):
-    if on and self.config_git() is None:
-      raise ValueError(f"{self.config_path.parent} is not in a git repository (git init it first)")
-    self.set_setting("commit_config", "1" if on else "0")
 
   def test_machine(self, name) -> str:
     """Whether shipyard can work there: ssh, the root, git, and the environment (with its wrapper)."""

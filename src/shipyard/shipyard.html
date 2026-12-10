@@ -404,6 +404,17 @@ pre.loadlog { color: var(--muted); }
 .pop { position: fixed; z-index: 10; top: 52px; right: 16px; width: min(460px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
 .pop pre { white-space: pre-wrap; word-break: break-all; margin: 8px 0; }
 .diff .add { color: var(--ok); } .diff .del { color: var(--err); }
+/* History: the versions of a machine, code or study */
+.vhist { display: grid; gap: 10px; }
+.vhbox { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.vhlist { border-collapse: collapse; width: 100%; }
+.vhlist td { padding: 4px 8px; font-size: 12.5px; vertical-align: top; cursor: pointer; border-bottom: 1px solid var(--line); }
+.vhlist tr:last-child td { border-bottom: none; }
+.vhlist tr:hover td, .vhlist tr.on td { background: var(--code); }
+.vhlist td.vhsum { color: var(--muted); }
+.vhlist td:not(.vhsum) { width: 1%; white-space: nowrap; }
+.vhfile { margin: 8px 0 0; }
+.vhfile pre { margin: 4px 0 0; max-height: 420px; overflow: auto; }
 nav { display: flex; gap: 4px; }
 nav a { padding: 5px 10px; border-radius: 6px; color: var(--fg); }
 nav a.active { background: var(--code); font-weight: 600; }
@@ -2313,6 +2324,7 @@ function fromHash() {
 
 // --- configuration ---------------------------------------------------------------------------------------
 let view = 'builds', cfgData = null, cfgSel = null, cfgTab = 'form', cfgDirty = false, cfgShown = null, cfgOut = '';
+let cfgRestore = null;  // (a version loaded into the TOML tab, not saved: {key KIND/NAME, n, raw})
 const KINDS = {machines: 'Machine', codes: 'Code'};
 
 async function loadConfig() {
@@ -2335,10 +2347,7 @@ function renderCfgList() {
     <h4>${ico('code')}Codes <button class="small" data-cfg-new="codes" ${Object.keys(d.machines).length ? '' : 'disabled title="Add a machine first"'}>+ Add</button></h4>
     ${Object.entries(d.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     <div class="sep"></div>
-    <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/NAME.toml</code>, <code>codes/NAME.toml</code>).</div>
-    <div class="sep"></div>
-    ${d.git ? `<label class="help" style="display:flex;gap:6px;align-items:flex-start"><input type="checkbox" id="cfg-commit" ${d.commit ? 'checked' : ''}>Commit every change to git</label>`
-            : `<div class="help">Make <code>${esc(d.dir)}</code> a git repository (<code>git init</code>) to commit every change.</div>`}`;
+    <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/NAME.toml</code>, <code>codes/NAME.toml</code>). Each save is a version of it: its History.</div>`;
 }
 
 // The environments of a machine (its form's), and what is built on: a machine, or each of its environments (M%E).
@@ -3746,6 +3755,7 @@ function renderCfgEditor() {
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; return; }
   const key = `${kind}/${name}/${cfgTab}`;
   if (cfgShown === key) return;  // (keeps what is being typed)
+  if (cfgRestore && (cfgRestore.key !== `${kind}/${name}` || cfgTab !== 'toml')) cfgRestore = null;
   cfgShown = key; cfgDirty = false; cfgOut = '';
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
   if (cfgStepOf !== kind + '/' + name) { cfgStep = ''; cfgStepOf = kind + '/' + name; }
@@ -3755,10 +3765,14 @@ function renderCfgEditor() {
     : `<div class="meta">defined in <code>${esc(e.file)}</code> with others: saving moves it into <code>${esc(cfgData.dir)}/${kind}/${esc(name)}.toml</code> (the rest of that file stays as it is)</div>`)
     : `<div class="meta">goes into <code>${esc(cfgData.dir)}/${kind}/NAME.toml</code></div>`;
   let body;
-  if (cfgTab === 'toml') {
-    const raw = e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.NAME.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n'
+  if (cfgTab === 'history') {
+    body = `<p class="help">Each save of the ${kind.slice(0, -1)} is a version (from the form, the TOML, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the TOML tab, not saved: <b>Save</b> there makes it the current one (checked as a whole first).</p>
+      <div class="vhist">${vhistHtml(kind, name)}</div>`;
+  } else if (cfgTab === 'toml') {
+    const raw = cfgRestore ? cfgRestore.raw : e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.NAME.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n'
       : '[codes.NAME]\npath = "~/projects/NAME"\nbuild = \'\'\'\n\n\'\'\'\n');
-    body = `<p class="help">The ${kind.slice(0, -1)} as TOML: comments stay. The tables must all be <code>[${kind}.NAME…]</code> of one ${kind.slice(0, -1)} (renaming it here renames it).</p>
+    body = `${cfgRestore ? `<div class="banner info" style="margin:8px 0">Version ${cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a></div>` : ''}
+      <p class="help">The ${kind.slice(0, -1)} as TOML: comments stay. The tables must all be <code>[${kind}.NAME…]</code> of one ${kind.slice(0, -1)} (renaming it here renames it).</p>
       <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>`;
   } else if (kind === 'machines') {
     body = cfgStepsHtml(kind, isNew, {machine: `<div class="fields">
@@ -3804,13 +3818,15 @@ function renderCfgEditor() {
         ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
         ${kind === 'codes' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
         ${!isNew ? '<button data-cfg="delete">Delete</button>' : ''}
-        <button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button></span></div>
+        ${cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
     ${file}
-    <div class="tabs"><a class="${cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a></div>
+    <div class="tabs"><a class="${cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a>${isNew ? '' : `<a class="${cfgTab === 'history' ? 'on' : ''}" data-ctab="history" title="Its versions: each save one, what it changed, restoring one">History</a>`}</div>
     ${cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
     ${kind === 'codes' && cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
     <div id="cfg-clean"></div><div id="cfg-out"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
   ed.querySelectorAll('.fields').forEach(syncSource);
+  if (cfgTab === 'history') vhistLoad(kind, name);
+  if (cfgRestore) cfgDirty = true;
   bsMode();
   if (kind === 'codes' && name) bsOffer(name);
   validateCfg(); cfgStepMarks(); subSumAll(ed);
@@ -3980,18 +3996,18 @@ async function cfgAction(what) {
   try {
     if (what === 'save') {
       let body;
-      if (cfgTab === 'toml') body = {raw: $('#cfg-raw').value};
+      if (cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: cfgRestore ? cfgRestore.n : null};
       else { const f = gatherForm(); body = {form: f, name: f.name}; }
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
-      cfgDirty = false; cfgShown = null;
+      cfgDirty = false; cfgShown = null; cfgRestore = null;
       const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
-      toast((r.note || `Saved ${r.file}.`) + moved, r.note || moved ? 8000 : 3000);
+      toast(`Saved ${r.file}.` + moved, moved ? 8000 : 3000);
       await loadConfig();
       if (r.name !== name) cfgHash(kind, r.name);
     } else if (what === 'delete') {
       if (!confirm(`Delete ${kind.slice(0, -1)} ${name}? (Its builds stay on the machines and in the history.)`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
-      toast(r.note || `Removed from ${r.file}`); cfgDirty = false; cfgShown = null; cfgHash(); await loadConfig();
+      toast(`Removed from ${r.file}`); cfgDirty = false; cfgShown = null; cfgHash(); await loadConfig();
     } else if (what === 'test') {
       cfgShowOut('<p class="meta">Testing…</p>');
       const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
@@ -4005,7 +4021,6 @@ function leaveCfg() { return !cfgDirty || confirm('Discard the changes you have 
 document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) cfgDirty = true; });
 document.addEventListener('change', ev => {
   if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) cfgDirty = true;  // (what to clean up: no setting)
-  if (ev.target.id === 'cfg-commit') api('/api/config/commit', {on: ev.target.checked}).then(loadConfig).catch(e => { toast(e.message, 6000); loadConfig(); });
 });
 document.addEventListener('click', ev => {
   const t = ev.target;
@@ -4014,6 +4029,7 @@ document.addEventListener('click', ev => {
   if (n) { if (leaveCfg()) { cfgTab = 'form'; cfgShown = null; cfgHash(n.dataset.cfgNew); } return; }
   const ct = t.closest('[data-ctab]');
   if (ct) { if (ct.dataset.ctab !== cfgTab && leaveCfg()) { cfgTab = ct.dataset.ctab; renderCfgEditor(); } return; }
+  if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { cfgRestore = null; cfgShown = null; renderCfgEditor(); } return; }
   const c = t.closest('[data-cfg]');
   if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(cfgSel.name); return; }  // (in the background: cleanLoad follows it)
   if (c) { if (c.classList.contains('busy')) return; pulse(c, true); cfgAction(c.dataset.cfg).finally(() => pulse(c, false)); return; }
@@ -4145,7 +4161,7 @@ async function loadRun(now) {
   renderRunInnerKeep();
 }
 async function loadStudyForm() {
-  runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null;
+  runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null; runRestore = null;
   runPrev = null; runPrevPick = null; runTest = null;
   runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
   const tomlOn = !!(runToml && runToml.on && runToml.name === runSel);
@@ -4159,13 +4175,23 @@ async function loadStudyForm() {
 // The study's study.toml as text (Settings → TOML, as a code's or a machine's): comments stay; saved as typed, checked
 // as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file)}
 let runToml = null;
-const studyTomlSeg = on => `<span class="segs" style="margin:0 0 0 10px"><a class="${on ? '' : 'on'}" data-stoml="form" title="${runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${on ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a></span>`;
+const studyTomlSeg = mode => `<span class="segs" style="margin:0 0 0 10px"><a class="${mode === 'form' ? 'on' : ''}" data-stoml="form" title="${runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${mode === 'toml' ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a><a class="${mode === 'history' ? 'on' : ''}" data-stoml="history" title="Its versions: each save one, what it changed, restoring one">History</a></span>`;
+let runRestore = null;  // (a version loaded into the form or the TOML, not saved: its number)
+const restoreBanner = () => runRestore ? `<div class="banner info" style="margin-top:8px">Version ${runRestore} of the study, not saved: <b>Save</b> makes it the current one (checked as a whole first); <b>Revert</b> goes back to how it is now.</div>` : '';
+function studyHistHtml() {
+  return `<div class="editor" id="study-hist" style="margin-top:8px">
+    <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('history')}
+      <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button></span></div>
+    <p class="help">Each save of the study is a version: its study.toml, job script and the files it names (from the form, the TOML, Post-process, Plot, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the form (or the TOML, if only study.toml differs: its comments stay), not saved: <b>Save</b> makes it the current one.</p>
+    <div class="vhist">${vhistHtml('studies', runSel)}</div></div>`;
+}
 function studyTomlHtml() {
   const T = runToml, dirty = T.text !== T.orig, err = runFormInfo.toml_error;
   return `<div class="editor" id="study-toml" style="margin-top:8px">
-    <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg(true)}<span class="meta" data-stomlstate>${dirty ? 'changed' : ''}</span>
+    <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('toml')}<span class="meta" data-stomlstate>${dirty ? 'changed' : ''}</span>
       <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
         <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div>
+    ${restoreBanner()}
     ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
     ${err ? `<div class="banner err" style="margin-top:8px">${esc(err)}<br>It does not read as TOML, so the form cannot show it: put it right here.</div>` : ''}
     <p class="help">The study's <code>${esc(runFormInfo.path || 'study.toml')}</code> as it is in the file: its comments stay (the form's Save writes it anew, without them). <b>Save</b> checks it as a whole first, as the form's (nothing is written if it is wrong), then takes the values anew from the runs' files. Its id <code>${esc(runSel)}</code> stays (the name shown: <code>title = "…"</code>); the job script and the files it names are files of their own, next to it.</p>
@@ -4181,25 +4207,110 @@ $('#run-view').addEventListener('input', ev => { if (ev.target.id === 'study-raw
 $('#run-view').addEventListener('click', async ev => {
   const t = ev.target, sw = t.closest('[data-stoml]');
   if (sw && runToml) {
-    const on = sw.dataset.stoml === 'toml';
-    if (on === runToml.on) return;
-    if (!on && runFormInfo.toml_error) return toast('The file does not read as TOML: put it right first (Save), then the form shows it', 6000);
-    if (runFormDirty && !confirm(on ? 'The form has changes not saved: the TOML is the file as saved. Discard them?' : 'The TOML has changes not saved. Discard them?')) return;
-    runToml.on = on; runFormDirty = false; runFormErr = null;
+    const mode = sw.dataset.stoml, cur = runToml.hist ? 'history' : runToml.on ? 'toml' : 'form';
+    if (mode === cur) return;
+    if (mode === 'form' && runFormInfo.toml_error) return toast('The file does not read as TOML: put it right first (Save), then the form shows it', 6000);
+    if (runFormDirty && !confirm(cur === 'form' ? (mode === 'toml' ? 'The form has changes not saved: the TOML is the file as saved. Discard them?' : 'The form has changes not saved. Discard them?') : 'The TOML has changes not saved. Discard them?')) return;
+    runToml.on = mode === 'toml'; runFormDirty = false; runFormErr = null;
     await loadStudyForm();  // (as in the file now: the form, its TOML)
+    runToml.hist = mode === 'history';
+    if (runToml.hist) vhistLoad('studies', runSel);
     return renderRunInnerKeep();
   }
-  if (t.closest('[data-stomlrevert]') && runToml) { runToml.text = runToml.orig; runFormErr = null; runFormDirty = false; return renderRunInnerKeep(); }
+  if (t.closest('[data-stomlrevert]') && runToml) { runToml.text = runToml.orig; runFormErr = null; runFormDirty = false; runRestore = null; return renderRunInnerKeep(); }
   const sv = t.closest('[data-stomlsave]');
   if (sv && runToml) {
     sv.disabled = true; sv.classList.add('busy');
     try {
-      await api(`/api/study/${encodeURIComponent(runSel)}/toml`, {raw: runToml.text});
+      await api(`/api/study/${encodeURIComponent(runSel)}/toml`, {raw: runToml.text, restore: runRestore});
       runFormDirty = false; runFormErr = null; toast('Saved');
       await loadStudyForm();
       return loadRun(true);
     } catch (e) { runFormErr = e.message; renderRunInnerKeep(); const ed = $('#study-toml'); if (ed) ed.scrollIntoView({block: 'start'}); }
   }
+});
+// --- History: the versions of a machine, code or study (a save each), what each changed, restoring one ----------------
+// vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now), diff, err}
+let vhist = null;
+async function vhistLoad(kind, name) {
+  const was = vhist && vhist.kind === kind && vhist.name === name ? vhist : null;
+  const h = vhist = {kind, name, data: was ? was.data : null, sel: was ? was.sel : null, against: was ? was.against : 'prev', diff: was ? was.diff : null, err: null};
+  try { h.data = await api(`/api/history/${kind}/${encodeURIComponent(name)}`); }
+  catch (e) { h.err = e.message; }
+  if (vhist !== h) return;
+  const vs = h.data ? h.data.versions : [];
+  if (!vs.some(v => v.n === h.sel)) h.sel = vs.length ? vs[0].n : null;
+  vhistRender();
+  if (h.sel) vhistDiff();
+}
+async function vhistDiff() {
+  const h = vhist, want = `${h.sel}/${h.against}`;
+  h.want = want;
+  if (!h.diff || h.diff.key !== want) { h.diff = null; vhistRender(); }
+  let d;
+  try { d = await api(`/api/history/${h.kind}/${encodeURIComponent(h.name)}/${h.sel}/diff?against=${h.against}`); } catch (e) { d = {error: e.message}; }
+  if (vhist !== h || h.want !== want) return;
+  h.diff = {...d, key: want};
+  vhistRender();
+}
+function vhistRender() {  // (in the view it is of: the configuration's editor stays in the page, hidden, as the study's)
+  const h = vhist, box = h && $(h.kind === 'studies' ? '#run-view .vhist' : '#cfg-editor .vhist');
+  if (box) box.innerHTML = vhistHtml(h.kind, h.name);
+}
+function vhistHtml(kind, name) {
+  const h = vhist;
+  if (!h || h.kind !== kind || h.name !== name) return '<p class="meta pulse">loading…</p>';
+  if (h.err) return `<div class="err-inline">${esc(h.err)}</div>`;
+  if (!h.data) return '<p class="meta pulse">loading…</p>';
+  const vs = h.data.versions, newest = vs.length ? vs[0].n : 0;
+  const sum = v => v.origin === 'deleted' ? 'removed' : !v.changes.length ? '' : esc(v.changes.slice(0, 3).join(' · ')) + (v.changes.length > 3 ? ` <span class="meta">+${v.changes.length - 3} more</span>` : '');
+  const list = `<div class="vhbox"><table class="vhlist">${vs.map(v => `<tr data-hv="${v.n}" class="${v.n === h.sel ? 'on' : ''}" title="${esc(v.changes.join('\n'))}">
+    <td class="mono">v${v.n}</td><td class="meta" style="white-space:nowrap">${esc(fmtWhen(v.at))}</td>
+    <td style="white-space:nowrap">${esc(v.how)}${v.n === newest ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta">· ${esc(v.note)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
+  const v = vs.find(x => x.n === h.sel);
+  if (!v) return list;
+  const label = f => f === 'TOML' ? `${h.name}.toml` : f;
+  const d = h.diff, line = l => `<span class="${l[0] === '+' ? 'da' : l[0] === '-' ? 'dr' : 'dl'}">${esc(l)}</span>`;
+  let body = '<p class="meta pulse">loading…</p>';
+  if (d && d.error) body = `<div class="err-inline">${esc(d.error)}</div>`;
+  else if (d) {
+    const ch = d.files.filter(f => f.status !== 'same'), same = d.files.filter(f => f.status === 'same');
+    body = (ch.length ? ch.map(f => `<div class="vhfile"><code>${esc(label(f.name))}</code> <span class="meta">${f.status}${f.status === 'added' && d.a === 'nothing' ? '' : ''}</span>
+        <pre class="log sdiff">${f.diff.map(line).join('\n')}</pre></div>`).join('')
+      : `<p class="meta">${h.against === 'now' ? 'The same as now.' : 'Nothing changed in its files.'}</p>`)
+      + (same.length ? `<p class="meta">unchanged: ${same.map(f => esc(label(f.name))).join(', ')}</p>` : '');
+  }
+  const first = d && d.a === 'nothing';
+  return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b><span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${ago(v.at)})${v.note ? ' · ' + esc(v.note) : ''}</span>
+      <span class="segs" style="margin:0"><a class="${h.against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && h.against === 'prev' ? 'Its files' : 'What it changed'}</a><a class="${h.against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a></span>
+      <span style="margin-left:auto"><button data-hrestore="${v.n}" ${v.n === newest || v.origin === 'deleted' ? `disabled title="${v.origin === 'deleted' ? 'The removal: restore the one before it' : 'This is how it is now'}"` : 'title="Load it into the editor, not saved: Save makes it the current one"'}>Restore…</button></span></div>
+    ${body}</div>`;
+}
+async function vhistRestore(n) {
+  const h = vhist;
+  const r = await api(`/api/history/${h.kind}/${encodeURIComponent(h.name)}/${n}/restore`);
+  if (h.kind === 'studies') {
+    if (runSel !== h.name || !runToml) return;
+    runRestore = n; runToml.hist = false; runFormErr = null;
+    if (r.toml_only) { runToml.on = true; runToml.text = r.raw; runFormDirty = runToml.text !== runToml.orig; }
+    else { runToml.on = false; runForm = r.form; runFormDirty = true; }
+    renderRunInnerKeep();
+    if (!r.toml_only) schedulePreview(50);
+    toast(`Version ${n} loaded${r.toml_only ? ' into the TOML (only study.toml differs: its comments stay)' : ' into the form'}: not saved yet`, 5000);
+  } else {
+    cfgRestore = {key: `${h.kind}/${h.name}`, n, raw: r.raw};
+    cfgTab = 'toml'; cfgShown = null; renderCfgEditor();
+  }
+}
+document.addEventListener('click', ev => {
+  const t = ev.target;
+  if (!vhist || !t.closest('.vhist')) return;
+  const row = t.closest('[data-hv]');
+  if (row) { vhist.sel = +row.dataset.hv; return vhistDiff(); }
+  const ag = t.closest('[data-hagainst]');
+  if (ag) { vhist.against = ag.dataset.hagainst; return vhistDiff(); }
+  const rs = t.closest('[data-hrestore]');
+  if (rs && !rs.disabled) { pulse(rs, true); vhistRestore(+rs.dataset.hrestore).catch(e => toast(e.message, 6000)).finally(() => pulse(rs, false)); }
 });
 // --- trial runs (Try) and the real runs: the dialogs ---------------------------------------------------------------
 // Try: the points, the machines and the repeats, asked each time (nothing chosen beforehand): null, or {points, on,
@@ -6157,6 +6268,7 @@ const step = (n, title, help, body, extra = '') => `<section class="step"><h4><s
 function studyEditorHtml(isNew) {
   const f = runForm, L = runMeta.locations || [], codes = runMeta.codes || {};
   if (!f) return runFormInfo.loadError ? `<div class="banner err">${esc(runFormInfo.loadError)}</div>` : '<p class="meta pulse">loading…</p>';
+  if (!isNew && runToml && runToml.hist && runToml.name === runSel) return studyHistHtml();
   if (!isNew && runToml && runToml.on && runToml.name === runSel) return studyTomlHtml();
   const close = isNew ? '<button data-rnew-cancel title="Close without creating">✕</button>' : '';
   if (isNew && !L.length) return `<div class="editor"><div class="row"><h3>${ico('study')}New study</h3><span style="margin-left:auto">${close}</span></div>
@@ -6376,9 +6488,10 @@ function studyEditorHtml(isNew) {
   const at = sections.findIndex(x => x[0] === runFormTab), changed = formChangedTabs();
   const nav = (i, label) => i >= 0 && i < sections.length ? `<button data-sftab="${sections[i][0]}">${label}</button>` : '';
   return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
-    <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg(false) : ''}${runFormDirty ? '<span class="meta">changed</span>' : ''}
+    <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg('form') : ''}${runFormDirty ? '<span class="meta">changed</span>' : ''}
       <span style="margin-left:auto" class="row">${!isNew ? `<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>` : ''}
         ${runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
+    ${isNew ? '' : restoreBanner()}
     ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
     <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div>
     <div class="sgrid"><div class="smain">
@@ -7525,7 +7638,7 @@ async function saveStudy(btn) {
   btn.disabled = true; btn.classList.add('busy');
   try {
     const r = runNew ? await api('/api/studies', {location: runLoc, form: runForm})
-      : await api(`/api/study/${encodeURIComponent(runSel)}/form`, {form: runForm});
+      : await api(`/api/study/${encodeURIComponent(runSel)}/form`, {form: runForm, restore: runRestore});
     const created = runNew;
     runFormDirty = false; runFormErr = null; runNew = false;
     toast(created ? `Study ${r.name} created: ${r.path.replace(/\/[^/]*$/, '')}` : 'Saved');
