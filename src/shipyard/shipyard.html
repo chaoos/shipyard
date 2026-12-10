@@ -4387,7 +4387,7 @@ function renderRunInner(v) {
       <span style="margin-left:auto" class="row">
         ${targetsOf.length > 1 ? `<label class="meta" title="What Build, Run, Rerun failed, Run again and Cancel act on: every machine, or one (e.g. one added later, without running the others again)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, t])].map(([v, l]) => `<option value="${esc(v)}" ${v === runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
         ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? (chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`) : building ? 'Builds are under way (tab Builds)' : chosenB.length ? 'The chosen builds are built (or under way)' : 'Everything the runs need is built', !toBuild)}
-        ${d.kept ? '' : trial ? `${btn('try', 'Try…', 'Trial runs: choose the points, the machines and the repeats (asked each time). They run in their own directories and are never in the results of the study', false, true)}
+        ${d.kept ? btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), `Try again the runs of kept trial ${d.kept}${sel || ' (all: tick points to choose)'} as trial runs of the trial now: with the study as it is now, the repeats and warm-up of then (the trial now is kept first, if they replace runs of it)`, !nDone) : trial ? `${btn('try', 'Try…', 'Trial runs: choose the points, the machines and the repeats (asked each time). They run in their own directories and are never in the results of the study', false, true)}
         ${btn('failed', 'Try failed again' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the trial runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
         ${btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished trial runs' + (sel || ' (all: tick points to choose)') + ': each new one replaces the old one', !nDone)}`
         : `${btn('missing', 'Run' + (nNew ? ` ${nNew}` : ''), 'Submit the runs never submitted' + sel + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !nNew, true)}
@@ -7605,7 +7605,7 @@ function runLogHtml(d) {
   const x = r.run, L = runLog || {};
   return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${d.repeats > 1 ? ' · rep ' + r.rep : ''}</b>${warmBadge(d, r.rep)}${badge(x.state)}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
-      <span style="margin-left:auto" class="row">${(busy => `${d.kept ? '' : `<button class="small" data-run="cancel1" ${busy ? '' : 'disabled'} title="${busy ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
+      <span style="margin-left:auto" class="row">${(busy => `${d.kept ? `<button class="small" data-run="again1" title="Try this run again as a trial run of the trial now: with the study as it is now (the trial now is kept first, if it replaces a run of it)">Try again</button>` : `<button class="small" data-run="cancel1" ${busy ? '' : 'disabled'} title="${busy ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : `Submit this ${d.trial ? 'trial ' : ''}run again: the new run replaces its data (the files copied back, its values in the results)`}">${d.trial ? 'Try again' : 'Run again'}</button>`}
         <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : d.kept ? `Delete this run from kept trial ${d.kept}: its files copied back here and its values (the trial now and the other kept trials keep theirs)` : d.trial ? 'Delete the trial data of this run: its directory on the machine, its files copied back, its row in the trial results and its state (asks first); the point is new again in the trials' : 'Back to new, as if never submitted: its directory on the machine, its files copied back, its row in the results and its state go (asks first)'}">${d.trial ? 'Delete trial data' : 'Reset'}</button>`)(UNDER_WAY.includes(x.state))}
         <button class="small" data-run="closelog">✕</button></span></div>
@@ -7930,6 +7930,23 @@ $('#run-view').addEventListener('click', async ev => {
   const trial = !!(runData && runData.trial), tw = trial ? 'trial ' : '';
   if (act === 'cancel' && !confirm(`Cancel the ${tw}runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
   const one = ['again1', 'reset1', 'cancel1'].includes(act) && runData && (runData.runs.find(x => x.run && x.run.id === runPick) || null);
+  if (runData && runData.kept && ['again', 'again1'].includes(act)) {  // (a kept trial's runs: tried again in the trial now)
+    const d = runData, k = d.kept, ki = d.kept_info || {};
+    const runs = act === 'again1' ? (one && one.run ? [one] : []) : d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r));
+    if (!runs.length) return;
+    const reps = Math.max(ki.repeats || d.trial_repeats || 1, ...runs.map(r => r.rep)), warm = Math.min(ki.warmup ?? d.trial_warmup ?? 0, reps - 1);
+    const what = runs.length === 1 ? `${runs[0].target} · ${runs[0].slug}${reps > 1 ? ' · rep ' + runs[0].rep : ''}` : `the ${runs.length} runs${points.length ? ' of the chosen points' : ''}${onText}`;
+    if (!confirm(`Try again ${what} of kept trial ${k} as trial runs of the trial now? They run with the study as it is now (${reps} repeat${reps > 1 ? 's' : ''}${warm ? `, ${warm} warm-up` : ''}, as kept trial ${k}). Kept trial ${k} stays as it is; the trial now is kept first if they replace runs of it.`)) return;
+    runBusy.add(act); renderRun();
+    try {
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: reps, warmup: warm}, runs: runs.map(x => ({target: x.target, slug: x.slug, rep: x.rep})), on: [...new Set(runs.map(x => x.target))], repin: runRepin});
+      toast(`${r.runs} trial run(s) queued in the trial now${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+      runRepin = false; delete runKept[runSel]; runPick = null; runLog = null; runLogTab = null;
+      if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; } if (runPlot) { runPlot.out = null; runPlot.cache = []; }
+    } catch (e) { toast(e.message, 6000); }
+    finally { runBusy.delete(act); await loadRun(true); }
+    return;
+  }
   if (act === 'again' && trial && !confirm(`Try again the ${b.textContent.replace(/\D/g, '')} finished trial runs${points.length ? ' of the chosen points' : ''}${onText}? Each new one replaces the old one.`)) return;
   if (!trial && ['missing', 'failed', 'again'].includes(act)) {  // (the real runs: what goes in, the trials, the shared data)
     const d = runData, want = {missing: x => !x, failed: x => x && RUN_FAILED.includes(x.state), again: x => x && (x.state === 'completed' || RUN_FAILED.includes(x.state))}[act];

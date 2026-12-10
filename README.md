@@ -823,7 +823,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   kept first, as a **kept trial** (`trial/kept/K/`, here only; the directories on the machines are the trial's
   again). The choice beside *Trials* (*the trial now*, *kept K · when · runs*) shows one: its Runs, Post-process
   (tried live with the post-processing as it is now), Plot and Results (*Download*), as it is, nothing runs in it;
-  its runs of points the study no longer has are not shown, and *the study.toml then* is in its banner. Trial
+  its runs of points the study no longer has are not shown, and *the study.toml then* is in its banner. Its *Try
+  again* (of the ticked points, or all; in a run's view: that run) tries its runs again as trial runs of the trial
+  now, with the study as it is now and the repeats and warm-up of then (the trial now kept first, if they replace
+  some of its runs); the kept trial stays as it is, and the page shows the trial now. Trial
   data stays until **Delete trial data…**: it lists the trial now (its runs, files and results here, its
   directories on each machine) and each kept trial, with sizes, each ticked, and deletes those ticked (the trial
   now not while some of its runs are under way; `shipyard study trials NAME [--delete]`: all). In a run's view,

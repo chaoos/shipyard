@@ -293,6 +293,7 @@ class Runs:
       if info is None:
         continue
       x = {k: info.get(k) for k in ("k", "at", "why", "runs", "repeats", "warmup")}
+      x["runs"] = self.one("SELECT COUNT(*) AS n FROM runs WHERE study=?", (f"{s.name}{KEPT}{info['k']}",))["n"]  # (as it is now: some deleted)
       if sizes:
         x["kb"] = dir_kb(d)
       out.append(x)
