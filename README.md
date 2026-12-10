@@ -374,6 +374,11 @@ is kept while the page refreshes, and in the browser.
   and of the studies' list shows it, and *Restore…* there loads a version into a new one, not
   saved: creating it makes it again, its history going on. A machine or code made again under its
   name goes on in its history too; a new study that gets a removed one's id starts its own.
+  What was made from them says which versions: a build (as it starts) the versions of its code,
+  machine and the codes it is built against (the build's details: *made from code grid v7 (now
+  v9), machine qbig18 v3*); a run (as it is submitted) its study's (the run's details: *study v5
+  (now v7)*); a kept trial the study's then (instead of a copy of its study.toml and job scripts;
+  older ones keep theirs). A click shows that version against now, *Open in History* goes there.
 - **Renaming** a code, variant, machine or environment takes its builds along; the next build of a
   renamed code or variant starts in the new directories. After renaming by hand in the TOML:
   `shipyard renamed quda:old quda:new`, `renamed old new`, `renamed @old @new`,

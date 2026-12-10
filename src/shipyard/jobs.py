@@ -267,6 +267,7 @@ class Jobs:
       m = self.machine(b["machine"])
       root = self.root(m)
       r = self.render(b["code"], b["machine"], b["variant"], root, build_id)
+      self.x("UPDATE builds SET settings=? WHERE id=?", (self.build_settings(b["code"], b["machine"], r["needs"]), build_id))
       run_tests = bool(r["test_sh"]) and (bool(b["run_tests"]) or r["test_on_build"])
       deps = {}
       for d, dv in r["needs"].items():
@@ -308,6 +309,7 @@ class Jobs:
       m = self.machine(b["machine"])
       root = self.root(m)
       r = self.render(b["code"], b["machine"], b["variant"], root, build_id, targets=(b["target"] or "").split() or None)
+      self.x("UPDATE builds SET settings=? WHERE id=?", (self.build_settings(b["code"], b["machine"], r["needs"]), build_id))
       repo, jobdir = f"{root}/repos/{b['code']}.git", f"{root}/jobs/{build_id}"
       if kind in ("configure", "compile"):
         deps = {}
@@ -364,6 +366,7 @@ class Jobs:
       if not ok:
         raise RuntimeError("nothing built: nothing to test")
       r = self.render(b["code"], b["machine"], b["variant"], root, b["id"], test=b["target"])
+      self.x("UPDATE builds SET settings=? WHERE id=?", (self.build_settings(b["code"], b["machine"], r["needs"]), b["id"]))
       if not r["test_sh"]:
         raise RuntimeError(f"no test step (codes.{b['code']}.test)")
       self.x("UPDATE builds SET sha=?, base=?, branch=?, dirty=?, subject=?, tests_of=?, env_sh=?, test_sh=?, wrapper=?, "

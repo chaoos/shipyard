@@ -281,8 +281,9 @@ class Runs:
 
   # kept trials: the trial runs as they were before a Try replaced some of them (always: nothing is lost by trying)
   def kept_info(self, s: Study, k: int) -> dict | None:
-    """What kept trial k of the study is (trial/kept/K/kept.json): {k, at, why, runs, repeats, warmup, study (its
-    study.toml then), files ({name: text}: its job scripts …, then)}; None: there is none."""
+    """What kept trial k of the study is (trial/kept/K/kept.json): {k, at, why, runs, repeats, warmup, version (the
+    id of the study's version then, in its history); before: study (its study.toml then), files ({name: text}: its
+    job scripts …, then)}; None: there is none."""
     f = s.dir / "trial" / "kept" / str(int(k)) / "kept.json"
     try:
       return json.loads(f.read_text())
@@ -339,8 +340,12 @@ class Runs:
         files[str(Path(f).relative_to(s.dir))] = Path(f).read_text()
       except (OSError, ValueError, UnicodeDecodeError):
         pass
-    info = {"k": k, "at": time.time(), "why": why, "runs": len(rows), "repeats": st.get("repeats") or 1, "warmup": st.get("warmup") or 0,
-            "study": s.path.read_text() if s.path.is_file() else "", "files": files}
+    info = {"k": k, "at": time.time(), "why": why, "runs": len(rows), "repeats": st.get("repeats") or 1, "warmup": st.get("warmup") or 0}
+    vid = self.history_current_id("studies", s.name)
+    if vid is not None:  # (the study then: its version in the history)
+      info["version"] = vid
+    else:  # (no history to point to: a copy, as before)
+      info.update({"study": s.path.read_text() if s.path.is_file() else "", "files": files})
     (s.dir / "trial" / "kept" / str(k)).mkdir(parents=True, exist_ok=True)
     (s.dir / "trial" / "kept" / str(k) / "kept.json").write_text(json.dumps(info, indent=1))
     try:
@@ -1838,6 +1843,7 @@ rm -rf "$d"
     return {"name": s.name, "trial": s.trial, "kept": s.kept, "kept_trials": self.kept_trials(self.study(name)) if s.trial else [],
             "kept_info": ({k: v for k, v in (self.kept_info(s, s.kept) or {}).items() if k != "files"} if s.kept is not None else None),
             "trial_runs": sum(x["runs"] for x in trials.values()), "trials": trials,
+            "versions": self.history_ids("studies", s.name),  # (its runs' settings: vN of its history)
             "trial_repeats": self.trial_view(s).repeats, "trial_warmup": self.trial_view(s).warmup,
             "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in every)),
             "per_run": {f"{r['target']} {r['slug']}": r["node_hours"] for r in every if r["rep"] == 1},
@@ -1870,7 +1876,7 @@ rm -rf "$d"
   def run_brief(r) -> dict:
     return {k: r[k] for k in ("id", "state", "reason", "build", "array", "task", "job", "attempt", "queued", "submitted",
                               "started", "finished", "exit_code", "nodelist", "nnodes", "elapsed", "node_hours", "est_start",
-                              "error", "run_dir")} | {"metrics": json.loads(r["metrics"] or "{}"),
+                              "error", "run_dir", "settings")} | {"metrics": json.loads(r["metrics"] or "{}"),
                                                      "problems": json.loads(r["problems"] or "[]"),
                                                      **({"points": json.loads(r["points"])} if r["points"] else {})}
 
@@ -2079,8 +2085,8 @@ rm -rf "$d"
       by_code = ({sl: outs[k]["id"] for (sl, _, _), k in zip(build_slots([(k[0], k[2]) for k in cells]), cells)}
                  if len(cells) > 1 else None)  # (each build by its slot: the code, or CODE:VARIANT)
       self.submitting_ids.update(ids)
-      if self.x(f"UPDATE runs SET state='submitting', build=?, builds=?, submitted=? WHERE state='waiting' AND id IN ({','.join('?' * len(ids))})",
-                (first, json.dumps(by_code) if by_code else None, time.time(), *ids))[1]:
+      if self.x(f"UPDATE runs SET state='submitting', build=?, builds=?, submitted=?, settings=? WHERE state='waiting' AND id IN ({','.join('?' * len(ids))})",
+                (first, json.dumps(by_code) if by_code else None, time.time(), self.history_current_id("studies", s.name), *ids))[1]:
         t = threading.Thread(target=self.submit_group, args=(s, target, inst, by_code or first, ids), daemon=True)
         self.starting = [x for x in self.starting if x.is_alive()] + [t]
         t.start()

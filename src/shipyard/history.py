@@ -308,6 +308,54 @@ class History:
     if files is not None:
       self.history_record(kind, name, files, origin, note)
 
+  # what builds and runs were made from
+  def history_current_id(self, kind, name) -> int | None:
+    """The id of its version as it is now (kept first if the history does not have it)."""
+    try:
+      self.history_sync(kind, name)
+      last = self.history_last(kind, name)
+      return last["id"] if last and last["origin"] != "deleted" else None
+    except Exception as e:
+      log.warning(f"history: {kind} {name}: {e}")
+      return None
+
+  def build_settings(self, code, machine, needs) -> str:
+    """JSON {code, machine: version id, needs: {code: version id}} of a build starting now."""
+    from .names import base_of
+    return json.dumps({"code": self.history_current_id("codes", code), "machine": self.history_current_id("machines", base_of(machine)),
+                       "needs": {d: self.history_current_id("codes", d) for d in needs or {}}})
+
+  def history_ref(self, vid) -> dict | None:
+    """A version by its id: {kind, key (its history's, as it is now), shown (the name), n, now (the last n),
+    deleted (the history ends with the removal)}."""
+    if vid is None:
+      return None
+    rows = self.q("SELECT * FROM versions WHERE id=?", (int(vid),))
+    if not rows:
+      return None
+    v = rows[0]
+    last = self.history_last(v["kind"], v["name"])
+    return {"kind": v["kind"], "key": v["name"], "shown": v["as_name"] or v["name"].split("~")[0], "n": v["n"],
+            "now": last["n"] if last else v["n"], "deleted": bool(last and last["origin"] == "deleted")}
+
+  def build_settings_view(self, b) -> list[dict]:
+    """The versions a build was made from (history_ref, with role: code, machine, needs)."""
+    try:
+      d = json.loads(b.get("settings") or "{}")
+    except ValueError:
+      return []
+    out = []
+    for role, vid in [("code", d.get("code")), ("machine", d.get("machine")), *[("needs", x) for x in (d.get("needs") or {}).values()]]:
+      ref = self.history_ref(vid)
+      if ref:
+        out.append({"role": role, **ref})
+    return out
+
+  def history_ids(self, kind, name) -> dict:
+    """{ids: {version id: n}, now: the last n} of its history (a study's: its runs' settings shown as vN)."""
+    rows = self.q("SELECT id, n FROM versions WHERE kind=? AND name=? ORDER BY n", (kind, name))
+    return {"ids": {str(r["id"]): r["n"] for r in rows}, "now": rows[-1]["n"] if rows else None}
+
   # the page
   def history(self, kind, name) -> dict:
     """{versions: [{n, at, origin, how, note, as_name, files [names], changes [lines: from the one before]}], newest

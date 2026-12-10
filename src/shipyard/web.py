@@ -71,6 +71,7 @@ class Handler(BaseHandler):
   def get_build(self, arg, bid):
     b = self.hub.one("SELECT * FROM builds WHERE id=?", (int(bid),))
     b["after"], b["deps"] = json.loads(b["after"] or "[]"), json.loads(b["deps"] or "{}")
+    b["settings"] = self.hub.build_settings_view(b)  # (the versions of the code, machine, … it was made from)
     self.send_json(b)
 
   def get_diagnostics(self, arg, bid):
