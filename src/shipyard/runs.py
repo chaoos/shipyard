@@ -1857,15 +1857,21 @@ rm -rf "$d"
             "runs": out_runs, "gone": gone, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),
-            "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])), "counts": self.counts(out_runs),
+            "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])), "counts": self.counts(out_runs, *(gone + self.kept_rows(s) if s.trial and s.kept is None else [])),  # (trial: all its trial runs)
             "units": column_units([*s.extract, *s.derive_cols]), "split": split_names([*s.extract, *s.derive_cols])}
 
   @staticmethod
-  def counts(runs) -> dict:
+  def counts(runs, *more) -> dict:
+    """Runs by state (more: other runs counted too)."""
     out = defaultdict(int)
-    for r in runs:
+    for r in [*runs, *more]:
       out[(r["run"] or {}).get("state") or ("problem" if r["problem"] else "new")] += 1
     return dict(out)
+
+  def kept_rows(self, s: Study) -> list:
+    """The runs of the study's kept trials, as counts() takes them."""
+    return [{"run": r, "problem": None} for r in
+            self.q("SELECT state FROM runs WHERE substr(study, 1, ?)=?", (len(s.name + KEPT), s.name + KEPT))]
 
   def render_params(self, s: Study, inst) -> str:
     commit = split_instance(inst or "")[2]
