@@ -530,6 +530,10 @@ dialog.ask.wide { max-width: min(760px, calc(100vw - 32px)); width: 760px; }
 dialog.ask .picklist { max-height: 34vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 4px 0 10px; }
 dialog.ask .picklist label { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; cursor: pointer; }
 dialog.ask .picklist label.off { opacity: .5; cursor: default; }
+dialog.ask .tvals { margin: 4px 0 10px; }
+dialog.ask .tvals > div { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; padding: 2px 0; }
+dialog.ask .tvals > div > b { min-width: 7em; font-weight: 500; }
+dialog.ask .tvals label { display: inline-flex; gap: 5px; align-items: baseline; cursor: pointer; }
 dialog.ask .tgrid { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; margin: 4px 0 10px; }
 dialog.ask .nums { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin: 4px 0 10px; }
 dialog.ask .nums input { width: 70px; }
@@ -4392,34 +4396,67 @@ function askTry(d) {
   return new Promise(res => {
     const dl = document.createElement('dialog');
     dl.className = 'ask wide';
-    const pts = d.points || [], ts = d.all_targets || [], axes = Object.keys(d.axes || {});
+    const pts = d.points || [], ts = d.all_targets || [], axes = Object.keys(d.axes || {}), J = v => JSON.stringify(v);
+    const oneRun = d.one_run || [], was = d.trial_values || {}, CVG = (d.run_groups || []).length ? ['code', 'variant'] : [];
+    const vary = Object.entries(d.axes || {}).filter(([, vs]) => (vs || []).length > 1);  // (the values to choose of)
     const resText = r => !r ? '' : [r.nodes ? `${r.nodes} node${r.nodes > 1 ? 's' : ''}` : '', r.ntasks ? `${r.ntasks} task${r.ntasks > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
-    const valsText = p => (axes.length ? axes : Object.keys(p.values)).filter(n => !(d.one_run || []).includes(n)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(p.values[n])}`).join('  ')
-      + (p.npoints ? `  (${p.npoints} points: ${(d.one_run || []).join(', ')})` : '');
+    const valsText = p => (axes.length ? axes : Object.keys(p.values)).filter(n => !oneRun.includes(n)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(p.values[n])}`).join('  ');
     dl.innerHTML = `<form method="dialog"><h4>Try ${esc(d.title || d.name)}</h4>
       <p class="meta">Trial runs, to check that the study runs and its values come back: in directories of their own (<code>trial/</code>, here and on the machines), never in the study's results. They stay until <b>Delete trial data…</b>.</p>
+      ${vary.length ? `<div class="row"><b>Values</b><span class="meta">tried: the points of those only; of values in one run, a run has only those ticked (<a href="#" data-tvall="1">all</a>)</span></div>
+      <div class="tvals">${vary.map(([n, vs]) => `<div><b class="mono" title="${CVG.includes(n) ? 'run groups: a run has the builds ticked (the blocks of the others not written: # shipyard: for CODE)' : oneRun.includes(n) ? 'in one run: each run has its values (those ticked)' : 'a run each'}">${esc(n)}${CVG.includes(n) ? ' <span class="meta">(run groups)</span>' : oneRun.includes(n) ? ' <span class="meta">(in one run)</span>' : ''}</b>${vs.map((v, i) =>
+        `<label><input type="checkbox" data-tval="${esc(n)}" data-ti="${i}" ${!was[n] || was[n].some(x => J(x) === J(v)) ? 'checked' : ''}><span class="mono">${esc(valText(v))}</span></label>`).join('')}</div>`).join('')}</div>` : ''}
       <div class="row"><b>Points</b><span class="meta">(<a href="#" data-tall="1">all</a> · <a href="#" data-tall="">none</a>)</span></div>
-      <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(p.problem || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span class="mono">${esc(valsText(p))}</span><span class="meta">${esc(p.problem || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}</div>
+      <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(p.problem || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span class="mono">${esc(valsText(p))}<span data-tnp></span></span><span class="meta">${esc(p.problem || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}<p class="meta" data-tnone hidden>No point has the values ticked.</p></div>
       <b>Machines</b>
       <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}"><span>${esc(t)}</span><span class="meta">${esc(((d.trials || {})[t] || {}).text || '')}</span></label>`).join('')}</div>
       <div class="nums"><label>repeats <input type="number" min="1" step="1" data-trep placeholder="1, 2 …"></label><label>of them warm-up <input type="number" min="0" step="1" data-twarm placeholder="none"></label><span class="meta" data-tsum></span></div>
+      <p class="meta" data-tanew hidden></p>
       <div class="row" style="justify-content:flex-end"><button value="no">Cancel</button><button value="ok" class="primary" data-tgo disabled>Try</button></div></form>`;
+    const chosen = () => {  // ({name: [values ticked]} of the names not all ticked; null: all)
+      const out = {};
+      for (const [n, vs] of vary) {
+        const on = [...dl.querySelectorAll(`[data-tval="${CSS.escape(n)}"]`)].filter(x => x.checked).map(x => vs[+x.dataset.ti]);
+        if (on.length < vs.length) out[n] = on;
+      }
+      return Object.keys(out).length ? out : null;
+    };
+    const has = (sel, a) => Object.entries(sel || {}).every(([n, vs]) => !(n in a) || vs.some(v => J(v) === J(a[n])));
+    const inPoint = (p, sel) => !has(sel, p.axes || {}) ? 0 : p.subs ? p.subs.filter(a => has(sel, a)).length : 1;  // (its points of the values ticked)
     const pick = () => {
-      const P = [...dl.querySelectorAll('[data-tpt]:checked')].map(x => x.dataset.tpt), T = [...dl.querySelectorAll('[data-ton]:checked')].map(x => x.dataset.ton);
+      const P = [...dl.querySelectorAll('[data-tpt]:checked')].filter(x => !x.closest('label').hidden).map(x => x.dataset.tpt), T = [...dl.querySelectorAll('[data-ton]:checked')].map(x => x.dataset.ton);
       const rv = dl.querySelector('[data-trep]').value.trim(), wv = dl.querySelector('[data-twarm]').value.trim();
       const r = /^\d+$/.test(rv) ? +rv : 0, w = wv === '' ? 0 : /^\d+$/.test(wv) ? +wv : -1;
-      return {points: P, on: T, repeats: r, warmup: w};
+      return {points: P, on: T, repeats: r, warmup: w, values: chosen()};
     };
     const upd = () => {
+      const sel = chosen(), empty = vary.find(([n]) => sel && sel[n] && !sel[n].length);
+      let shown = 0;
+      for (const p of pts) {
+        const lab = dl.querySelector(`[data-tpt="${CSS.escape(p.slug)}"]`).closest('label'), k = empty ? 0 : inPoint(p, sel);
+        lab.hidden = !k;
+        shown += !!k;
+        lab.querySelector('[data-tnp]').textContent = p.npoints ? `  (${k < p.npoints ? `${k} of ` : ''}${p.npoints} points: ${oneRun.join(', ')})` : '';
+      }
+      const none = dl.querySelector('[data-tnone]');
+      if (none) none.hidden = !!shown || !pts.length;
       const x = pick(), n = x.points.length * x.on.length * x.repeats;
       const nh = x.points.reduce((a, p) => a + x.on.reduce((b, t) => b + ((d.per_run || {})[t + ' ' + p] || 0), 0), 0) * x.repeats;
-      const why = !x.points.length ? 'choose the points' : !x.on.length ? 'choose the machines' : x.repeats < 1 ? 'how many repeats?' : x.warmup < 0 || x.warmup >= x.repeats ? 'the warm-up: fewer than the repeats' : '';
-      dl.querySelector('[data-tsum]').textContent = why || `${n} trial run${n > 1 ? 's' : ''}${nh ? `, about ${fmtH(nh)} node-hours (time limits)` : ''}`;
+      const why = empty ? `${empty[0]}: tick at least one value` : !x.points.length ? 'choose the points' : !x.on.length ? 'choose the machines' : x.repeats < 1 ? 'how many repeats?' : x.warmup < 0 || x.warmup >= x.repeats ? 'the warm-up: fewer than the repeats' : '';
+      dl.querySelector('[data-tsum]').textContent = why || `${n} trial run${n > 1 ? 's' : ''}${nh && !sel ? `, about ${fmtH(nh)} node-hours (time limits)` : ''}`;
       dl.querySelector('[data-tgo]').disabled = !!why;
+      const anew = d.trial_runs && J(sel) !== J(d.trial_values || null), a = dl.querySelector('[data-tanew]');
+      a.hidden = !anew;
+      a.innerHTML = anew ? `Other values than the trial now's (${d.trial_values ? esc(valuesText(d.trial_values)) : 'all'}): it is kept first (a kept trial, beside <i>Trials</i>) and this Try begins it anew, ${sel ? 'with only these values' : 'of all values'}.` : '';
     };
     dl.addEventListener('input', upd);
     dl.addEventListener('change', upd);
-    dl.addEventListener('click', ev => { const a = ev.target.closest('[data-tall]'); if (!a) return; ev.preventDefault(); dl.querySelectorAll('[data-tpt]:not(:disabled)').forEach(x => { x.checked = !!a.dataset.tall; }); upd(); });
+    dl.addEventListener('click', ev => {
+      const v = ev.target.closest('[data-tvall]');
+      if (v) { ev.preventDefault(); dl.querySelectorAll('[data-tval]').forEach(x => { x.checked = true; }); upd(); return; }
+      const a = ev.target.closest('[data-tall]'); if (!a) return; ev.preventDefault();
+      dl.querySelectorAll('[data-tpt]:not(:disabled)').forEach(x => { if (!x.closest('label').hidden) x.checked = !!a.dataset.tall; }); upd();
+    });
     dl.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.preventDefault(); });  // (not a submit: the Cancel button)
     dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? pick() : null); dl.remove(); });
     document.body.append(dl);
@@ -4427,6 +4464,8 @@ function askTry(d) {
     upd();
   });
 }
+// a Try's values ({name: [values]}): "name=a,b  name2=c"
+const valuesText = vs => Object.entries(vs || {}).map(([n, xs]) => `${n}=${xs.map(valText).join(',')}`).join('  ');
 const kbText = k => k == null ? '' : fmtBytes(k * 1024);
 // Delete trial data…: the trial now and each kept trial, with what goes (looked up first), each ticked; then asked:
 // the ones to delete (trial, kept:K), or null
@@ -4614,9 +4653,10 @@ function renderRunInner(v) {
     <div class="row rmode"><span class="seg"><a class="${trial ? '' : 'on'}" data-rmode="real" title="The study's runs: its results (results/)">Real runs</a><a class="${trial ? 'on' : ''}" data-rmode="trial" title="Trial runs (Try): to check that the study runs and its values come back; in trial/, never in the study's results">Trials${d.trial_runs ? ` (${d.trial_runs})` : ''}</a></span>
       ${keptHtml(d)}${d.kept ? '' : trialStatesHtml(d)}</div>
     ${d.kept ? `<div class="banner trial">Kept trial ${d.kept}${d.kept_info ? `, kept ${esc(fmtWhen(d.kept_info.at))} ${esc(d.kept_info.why || '')}` : ''}: the trial runs as they were then, as they are (nothing runs in it). Post-process, Plot and Results show them, with the study's post-processing as it is now. Its runs of points the study no longer has are not shown.
+      ${d.values_tried ? `<div style="margin-top:4px">Of these values only: <span class="mono">${esc(valuesText(d.values_tried))}</span></div>` : ''}
       ${d.kept_info && d.kept_info.version && d.versions && d.versions.ids[d.kept_info.version] ? `<div style="margin-top:4px">Its settings then: ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[d.kept_info.version], now: d.versions.now}, 'study')}</div>` : ''}
       ${d.kept_info && d.kept_info.study ? `<details style="margin-top:4px"><summary>the study.toml then</summary><pre class="log" data-lang="toml" style="max-height:40vh;overflow:auto;white-space:pre-wrap">${esc(d.kept_info.study)}</pre></details>` : ''}</div>`
-      : trial ? `<div class="banner trial">Trials: the tabs show and act on the trial runs, their Post-process, Plot and Results as for real runs (results in <code>trial/results/</code>, never in the study's). Trying runs again keeps the trial as it was first (a kept trial, chosen beside <i>Trials</i>); Delete trial data… removes them.</div>` : ''}
+      : trial ? `<div class="banner trial">Trials: the tabs show and act on the trial runs, their Post-process, Plot and Results as for real runs (results in <code>trial/results/</code>, never in the study's). Trying runs again keeps the trial as it was first (a kept trial, chosen beside <i>Trials</i>); Delete trial data… removes them.${d.values_tried ? `<div style="margin-top:4px">The trial now is of these values only (Try…): <span class="mono">${esc(valuesText(d.values_tried))}</span></div>` : ''}</div>` : ''}
     <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
       ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}
       ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a data-run="clearbuilds">all</a></span>` : ''}</div>
@@ -7763,7 +7803,7 @@ function goneHtml(d) {
   const tw = d.trial ? 'trial ' : '';
   return `<div class="subhead" style="margin-top:14px">Runs no longer in the study (${g.length}) <span class="help">${tw}runs kept of a point, a machine or a run group the study does not have now (it changed since they ran): their values are in the ${tw}results while they are kept; click one for its output, its files and ${d.kept ? 'Delete trial data (from this kept trial)' : d.trial ? 'Delete trial data' : 'Reset'}${d.kept ? '' : `. The study as it is now: ${d.trial ? '<b>Try…</b>' : '<b>Run</b>'}`}</span></div>
     <table class="runs gone"><tr><th>machine</th><th>run</th>${g.some(r => r.rep > 1) ? '<th>rep</th>' : ''}<th>state</th><th>why it is not in the study now</th></tr>
-    ${g.map(r => `<tr><td>${esc(r.target)}</td><td class="mono" title="${esc(Object.entries(r.values || {}).map(([k, v]) => `${k} = ${valText(v)}`).join('\n'))}">${esc(r.slug)}${r.run.points ? ` <span class="meta">(${r.run.points.length} points)</span>` : ''}${String(r.variant || '').includes('|') ? `<div class="meta">${esc(r.variant.split('|').join(' + '))}</div>` : ''}</td>${g.some(x => x.rep > 1) ? `<td>${r.rep}</td>` : ''}${runCell(r)}<td class="meta">${esc(r.gone)}</td></tr>`).join('')}</table>`;
+    ${g.map(r => `<tr><td>${esc(r.target)}</td><td class="mono" title="${esc(Object.entries(r.values || {}).map(([k, v]) => `${k} = ${valText(v)}`).join('\n'))}">${esc(r.slug)}${r.run.points ? ` <span class="meta">(${r.run.points.length} points)</span>` : ''}${String(r.variant || '').includes('|') ? `<div class="meta">${esc(r.variant.split('|').filter(Boolean).join(' + '))}</div>` : ''}</td>${g.some(x => x.rep > 1) ? `<td>${r.rep}</td>` : ''}${runCell(r)}<td class="meta">${esc(r.gone)}</td></tr>`).join('')}</table>`;
 }
 function runCell(r) {
   if (!r) return '<td></td>';
@@ -8244,10 +8284,11 @@ $('#run-view').addEventListener('click', async ev => {
     if (!runs.length) return;
     const reps = Math.max(ki.repeats || d.trial_repeats || 1, ...runs.map(r => r.rep)), warm = Math.min(ki.warmup ?? d.trial_warmup ?? 0, reps - 1);
     const what = runs.length === 1 ? `${runs[0].target} · ${runs[0].slug}${reps > 1 ? ' · rep ' + runs[0].rep : ''}` : `the ${runs.length} runs${points.length ? ' of the chosen points' : ''}${onText}`;
-    if (!confirm(`Try again ${what} of kept trial ${k} as trial runs of the trial now? They run with the study as it is now (${reps} repeat${reps > 1 ? 's' : ''}${warm ? `, ${warm} warm-up` : ''}, as kept trial ${k}). Kept trial ${k} stays as it is; the trial now is kept first if they replace runs of it.`)) return;
+    const anew = d.trial_runs && JSON.stringify(ki.values || null) !== JSON.stringify(d.trial_values || null);
+    if (!confirm(`Try again ${what} of kept trial ${k} as trial runs of the trial now? They run with the study as it is now (${reps} repeat${reps > 1 ? 's' : ''}${warm ? `, ${warm} warm-up` : ''}${ki.values ? `, only ${valuesText(ki.values)}` : ''}, as kept trial ${k}). Kept trial ${k} stays as it is; ${anew ? `the trial now (of other values) is kept first and begun anew` : 'the trial now is kept first if they replace runs of it'}.`)) return;
     runBusy.add(act); renderRun();
     try {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: reps, warmup: warm}, runs: runs.map(x => ({target: x.target, slug: x.slug, rep: x.rep})), on: [...new Set(runs.map(x => x.target))], repin: runRepin});
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: reps, warmup: warm, values: ki.values || null}, runs: runs.map(x => ({target: x.target, slug: x.slug, rep: x.rep})), on: [...new Set(runs.map(x => x.target))], repin: runRepin});
       toast(`${r.runs} trial run(s) queued in the trial now${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
       runRepin = false; delete runKept[runSel]; runPick = null; runLog = null; runLogTab = null;
       if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; } if (runPlot) { runPlot.out = null; runPlot.cache = []; }
@@ -8297,7 +8338,7 @@ $('#run-view').addEventListener('click', async ev => {
     if (!x) return;
     runBusy.add(act); renderRun();
     try {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: x.repeats, warmup: x.warmup}, points: x.points, on: x.on, repin: runRepin});
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: x.repeats, warmup: x.warmup, values: x.values}, points: x.points, on: x.on, repin: runRepin});
       toast(`${r.runs} trial run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
       runRepin = false;
     } catch (e) { toast(e.message, 6000); }

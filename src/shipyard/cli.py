@@ -791,8 +791,14 @@ def cmd_study_submit(y: Yard, args):
 
 def cmd_study_try(y: Yard, args):
   """Trial runs: the points and machines named, with their own repeats (never in the results; study trials)."""
+  values = {}
+  for x in args.values or []:
+    n, eq, vs = x.partition("=")
+    if not eq or not n.strip() or not vs.strip():
+      raise SystemExit(f"--values {x}: NAME=VALUE,VALUE …")
+    values.setdefault(n.strip(), []).extend(v.strip() for v in vs.split(",") if v.strip())
   r = y.submit_study(args.study, "try", repin=args.repin, only=args.point, on=args.on,
-                     trial={"repeats": args.repeats, "warmup": args.warmup})
+                     trial={"repeats": args.repeats, "warmup": args.warmup, "values": values or None})
   return wait_submitted(y, args, r, args.study + TRIAL, "trial ")
 
 
@@ -964,6 +970,9 @@ def add_study_parser(sub):
   q.add_argument("--on", action="append", required=True, metavar="MACHINE", help="On this machine or MACHINE%%ENV (several: repeat).")
   q.add_argument("--repeats", type=int, required=True, help="How many repeats of each.")
   q.add_argument("--warmup", type=int, default=0, help="Of them, the warm-up repeats (default none).")
+  q.add_argument("--values", action="append", metavar="NAME=V,V", help="Only these values of NAME (also of the code, the "
+                 "variant, values in one run: a run has only those); several names: repeat. The trial is of these values: "
+                 "other values than the trial now's keep it first (a kept trial) and begin it anew.")
   q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
   q.set_defaults(fn=cmd_study_try)

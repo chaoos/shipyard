@@ -136,17 +136,19 @@ def multi_inst(insts) -> str:
 
 
 def split_multi(inst) -> list[tuple[str, str]] | None:
-  """[(code, instance)] of a run of several builds; None: a run of one."""
+  """[(code, instance)] of a run of several builds (a run group; of one of them: CODE:INSTANCE|, a trial of
+  some codes only); None: a run of one."""
   if not inst or "|" not in inst:
     return None
-  return [tuple(x.split(":", 1)) for x in inst.split("|")]
+  return [tuple(x.split(":", 1)) for x in inst.split("|") if x]
 
 
-def build_slots(pairs) -> list[tuple[str, str, str]]:
+def build_slots(pairs, several=()) -> list[tuple[str, str, str]]:
   """[(slot, code, instance)] of a run of several builds: the slot names each build, its code (one build of the
-  code in the run) or CODE:VARIANT (several: each a variant of it)."""
+  code in the run) or CODE:VARIANT (several: each a variant of it; or its run group has several, several: those
+  codes, a trial of some of them only)."""
   n = Counter(c for c, _ in pairs)
-  return [(c if n[c] == 1 else f"{c}:{split_instance(i)[0]}", c, i) for c, i in pairs]
+  return [(c if n[c] == 1 and c not in several else f"{c}:{split_instance(i)[0]}", c, i) for c, i in pairs]
 
 
 def build_id(code: str, variant: str) -> str:
@@ -394,6 +396,20 @@ def put_env(text: str, block) -> str:
 # value's placeholders; outside such a block such a value is all of them, separated by spaces (for a loop of one's own)
 BLOCK_FOR = re.compile(r"^[ \t]*#[ \t]*shipyard:[ \t]*for[ \t]+(.*?)[ \t]*$")
 BLOCK_END = re.compile(r"^[ \t]*#[ \t]*shipyard:[ \t]*end[ \t]*$")
+
+
+def outside_blocks_of(text: str, code: str) -> bool:
+  """Whether a job script uses the code's placeholders ({CODE.env}, {CODE.prefix} …) outside its # shipyard: for
+  CODE blocks (a run without a build of the code could not leave them out)."""
+  def uses(nodes):
+    for x in nodes:
+      if isinstance(x, str):
+        if re.search(r"(?<!\{)\{" + re.escape(code) + r"[.:]", x):
+          return True
+      elif code not in x["names"] and uses(x["body"]):
+        return True
+    return False
+  return uses(script_blocks(text.splitlines(keepends=True)))
 
 
 def script_blocks(lines: list[str], at: int = 0) -> list:
@@ -1127,9 +1143,13 @@ class Study:
     return self.group_view(unit) if isinstance(unit, int) else self.view(unit[0])
 
   def group_of_builds(self, builds) -> int | None:
-    """The group whose builds these are ([(code, variant)]), or None."""
-    want = set(builds)
-    return next((k for k, g in enumerate((self.base or self).groups) if set(g["builds"]) == want), None)
+    """The group whose builds these are ([(code, variant)]), or None. A trial of some codes or variants only: some
+    of its builds too."""
+    want, base = set(builds), self.base or self
+    k = next((k for k, g in enumerate(base.groups) if set(g["builds"]) == want), None)
+    if k is None and want and {"code", "variant"} & set(getattr(base, "try_values", None) or {}):
+      k = next((k for k, g in enumerate(base.groups) if want <= set(g["builds"])), None)
+    return k
 
   def lead_values(self) -> dict:
     """The code and variant as values of the points (code: of several codes; variant: of several variants):
@@ -1146,16 +1166,19 @@ class Study:
     lead = self.lead_values()
     return [{k: x for k, x in (("code", c), ("variant", v)) if k in lead} for c in self.codes for v in self.variants_of[c]] or [{}]
 
-  def as_trial(self, repeats=None, warmup=None, kept: int | None = None) -> Study:
+  def as_trial(self, repeats=None, warmup=None, kept: int | None = None, values: dict | None = None) -> Study:
     """The study's trial runs (Try): the same study, its runs under key NAME#trial, in trial/runs (copied back) and
     <root>/studies/NAME/trial/runs on the machines, its results in trial/results; with the repeats and warm-up
-    asked for at the last Try (default: one, none). kept: a kept trial K instead (runs under NAME#kept:K, in
-    trial/kept/K/runs, its results in trial/kept/K/results; nothing runs in it)."""
+    asked for at the last Try (default: one, none) and the values it is of (values: {name: [its values tried]}, of
+    the names not all tried: its points only those, a run of values in one run only those of them; None: all).
+    kept: a kept trial K instead (runs under NAME#kept:K, in trial/kept/K/runs, its results in
+    trial/kept/K/results; nothing runs in it)."""
     if self.base:  # (a code's view, a group's: of the trial study)
-      t = self.base.as_trial(repeats, warmup, kept)
+      t = self.base.as_trial(repeats, warmup, kept, values)
       return t.group_view(self.group) if self.group is not None else t.view(self.view_code)
     t = copy.copy(self)
     t.key, t.trial, t.remote, t.views, t.kept = self.name + TRIAL, True, "trial/", {}, None
+    t.try_values = {k: list(v) for k, v in values.items()} if values else None
     t.runs_dir, t.results_dir = self.dir / "trial" / "runs", self.dir / "trial" / "results"
     if kept is not None:
       t.key, t.kept = f"{self.name}{KEPT}{int(kept)}", int(kept)
@@ -1165,6 +1188,34 @@ class Study:
     if t.warmup >= t.repeats:
       t.warmup = 0
     return t
+
+  def all_values(self) -> dict:
+    """{name: its values}: those the points go through (the code and variant of several, the scaling's, the study's
+    own, its paired values)."""
+    return {**self.lead_values(), **self.lead_axes(), **self.axes, **self.zip}
+
+  def check_try_values(self, raw) -> dict | None:
+    """The values a Try is of ({name: [values]}; a value as it is, or as written), checked: {name: [its values,
+    in order]} of the names not all of whose values are tried; None: all."""
+    if not raw:
+      return None
+    if not isinstance(raw, dict):
+      raise ValueError("Try: the values tried, {name: [values]}")
+    axes, out = self.all_values(), {}
+    for n, vs in raw.items():
+      if n not in axes:
+        raise ValueError(f"Try: {n} is not a value the points go through ({', '.join(axes) or 'none'})")
+      vs = vs if isinstance(vs, list) else [vs]
+      same = lambda a, b: a == b or value_text(a) == str(b) if isinstance(b, str) else a == b  # noqa: E731
+      bad = [v for v in vs if not any(same(a, v) for a in axes[n])]
+      if bad:
+        raise ValueError(f"Try: {n} = {value_text(bad[0])} is not one of its values ({', '.join(value_text(a) for a in axes[n])})")
+      keep = [a for a in axes[n] if any(same(a, v) for v in vs)]
+      if not keep:
+        raise ValueError(f"Try: {n}: none of its values (at least one)")
+      if len(keep) < len(axes[n]):
+        out[n] = keep
+    return out or None
 
   def value_names(self) -> list[str]:
     """Every value a point has by name: the code and variant (of several), the scaling's (with what it works out)
@@ -1575,9 +1626,12 @@ class Study:
     groups = [[dict(zip(g, row)) for row in zip(*g.values())] for g in self.zip_groups.values() if g]
     rows = [{k: v for part in parts for k, v in part.items()} for parts in itertools.product(*groups)]  # (each group's rows, crossed)
     out, problems = [], []
+    tv = getattr(self, "try_values", None) or {}  # (a trial of some values only: the points of those)
     for cv, combo in itertools.product(self.lead_pairs(), itertools.product(*lead.values(), *self.axes.values())):
       for row in rows:
         axes = cv | dict(zip(names, combo)) | row
+        if tv and any(n in axes and axes[n] not in vs for n, vs in tv.items()):
+          continue
         p, problem = dict(axes), None
         try:
           self.derive(p)
@@ -1765,7 +1819,7 @@ class Study:
       x.update(self.computed_of({k: v for k, v in x.items() if k not in self.computed}, partial=lenient)[0])
       x["args"] = self.runtime_of(x, lenient)["args"]
       points.append(x)
-    vary = set(self.one_run) | {k for k in set().union(*points) if len({json.dumps(x.get(k), default=str) for x in points}) > 1} if points else set(self.one_run)
+    vary = set(self.one_run) | {k for k in set().union(*points) if k not in vals or len({json.dumps(x.get(k), default=str) for x in points}) > 1} if points else set(self.one_run)  # (and the points' own: {CODE.env} of its build …, also of one point)
     groups = {n: dim for dim in self.one_run_dims for n in dim}
 
     def here(ctx):

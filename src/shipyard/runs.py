@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (TRIAL, KEPT, kept_of, column_units, col_of, split_names, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (TRIAL, KEPT, outside_blocks_of, kept_of, column_units, col_of, split_names, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped, point_dir_of)
@@ -275,13 +275,14 @@ class Runs:
       info = self.kept_info(s, kept)
       if info is None:
         raise NotFound(f"{s.name}: no kept trial {kept} (kept: {', '.join(str(x['k']) for x in self.kept_trials(s)) or 'none'})")
-      return s.as_trial(info.get("repeats"), info.get("warmup"), kept)
+      return s.as_trial(info.get("repeats"), info.get("warmup"), kept, info.get("values"))
     st = json.loads(self.setting(f"trial:{s.name}") or "{}")
-    return s.as_trial(st.get("repeats"), st.get("warmup"))
+    return s.as_trial(st.get("repeats"), st.get("warmup"), values=st.get("values"))
 
   # kept trials: the trial runs as they were before a Try replaced some of them (always: nothing is lost by trying)
   def kept_info(self, s: Study, k: int) -> dict | None:
-    """What kept trial k of the study is (trial/kept/K/kept.json): {k, at, why, runs, repeats, warmup, version (the
+    """What kept trial k of the study is (trial/kept/K/kept.json): {k, at, why, runs, repeats, warmup, values (those
+    it was of, of the names not all tried; none: all), version (the
     id of the study's version then, in its history); before: study (its study.toml then), files ({name: text}: its
     job scripts …, then)}; None: there is none."""
     f = s.dir / "trial" / "kept" / str(int(k)) / "kept.json"
@@ -303,6 +304,27 @@ class Runs:
         x["kb"] = dir_kb(d)
       out.append(x)
     return out
+
+  def trial_anew(self, s: Study, why: str):
+    """The trial now begun anew (a Try of other values): its runs kept first (a kept trial), then out of it (here: its
+    rows, its files copied back and results; on the machines its directories stay, the new runs' replace them). Not
+    while runs of it are under way."""
+    key = s.name + TRIAL
+    with self.lock:
+      rows = self.q("SELECT state FROM runs WHERE study=?", (key,))
+      busy = sum(r["state"] in UNDER_WAY for r in rows)
+      if busy:
+        raise ValueError(f"{busy} trial run(s) of {s.name} are under way, of the values tried before: cancel them first "
+                         f"(or wait), or Try the same values")
+    if not rows:
+      return
+    self.keep_trial(self.trial_view(s), why)
+    with self.lock:
+      self.x("DELETE FROM arrays WHERE study=? OR id IN (SELECT array FROM runs WHERE study=?)", (key, key))
+      self.x("DELETE FROM runs WHERE study=?", (key,))
+    for d in ("runs", "results"):
+      shutil.rmtree(s.dir / "trial" / d, ignore_errors=True)
+    log.info(f"study {s.name}: the trial now begun anew ({why})")
 
   def keep_trial(self, s: Study, why: str) -> int | None:
     """The study's trial runs that ended, as they are, kept (before a Try replaces some of them): their rows under
@@ -341,6 +363,8 @@ class Runs:
       except (OSError, ValueError, UnicodeDecodeError):
         pass
     info = {"k": k, "at": time.time(), "why": why, "runs": len(rows), "repeats": st.get("repeats") or 1, "warmup": st.get("warmup") or 0}
+    if st.get("values"):
+      info["values"] = st["values"]
     vid = self.history_current_id("studies", s.name)
     if vid is not None:  # (the study then: its version in the history)
       info["version"] = vid
@@ -1076,6 +1100,7 @@ rm -rf "$d"
         problems.append(f"{x}: not every build of {base.group_name(g.group)} is built there "
                         f"({', '.join(build_id(c, v) for c, v in bs if x not in base.targets_of[c][v])} is not): no runs there")
     commits = {}
+    narrow = bool({"code", "variant"} & set(getattr(base, "try_values", None) or {}))
 
     def commit_of(c, v, p):
       sv = base.view(c)
@@ -1095,8 +1120,16 @@ rm -rf "$d"
         pass
       for p in points:
         problem, insts, res = p["problem"], [], {}
+        mine = bs
+        if narrow:  # (a trial of some codes or variants only: the builds of the run's points; the others' blocks not written)
+          have = {base.build_of(x["values"]) for x in p.get("subs") or []}
+          mine = [b for b in bs if b in have] or bs
+          left = [c for c in dict.fromkeys(c for c, _ in bs if c not in {x for x, _ in mine}) if outside_blocks_of(g.script_raw, c)]
+          if left and not problem:
+            problem = (f"{', '.join(left)} not tried, but the job script uses {'their' if len(left) > 1 else 'its'} placeholders "
+                       f"outside a # shipyard: for {left[0]} block (put {'their' if len(left) > 1 else 'its'} lines in one to try without {'them' if len(left) > 1 else 'it'})")
         try:
-          for c, v in bs:
+          for c, v in mine:
             if problem:
               break
             sha, problem = commit_of(c, v, p)
@@ -1112,7 +1145,7 @@ rm -rf "$d"
                          f"or #SBATCH --ntasks (or --ntasks-per-node, or --gpus with --gpus-per-task)")
         except ValueError as e:
           problem = str(e)
-        inst = multi_inst(insts) if not problem else None
+        inst = multi_inst(insts) + ("|" if len(insts) == 1 else "") if not problem else None  # (one: still a group's run)
         for rep in range(1, base.repeats + 1):
           out.append({"code": None, "variant": multi_inst([(c, v) for c, v in bs]), "target": t, "point": p, "rep": rep, "instance": inst,
                       "problem": problem, "res": res, "node_hours": base.node_hours(res) if res else None})
@@ -1264,7 +1297,7 @@ rm -rf "$d"
     s = view_of(s, run)  # (a study of several codes: as the run's code sees it; several builds: as their group does)
     t, inst, p = run["target"], run["instance"], run["point"]
     pairs = split_multi(inst)  # (a run of several builds, a run group: [(code, its instance)])
-    slots = build_slots(pairs) if pairs else []  # ([(slot, code, instance)]: the code, or CODE:VARIANT of a code with several there)
+    slots = build_slots(pairs, getattr(s, "several", ())) if pairs else []  # ([(slot, code, instance)]: the code, or CODE:VARIANT of a code with several there)
     insts, code_at = {sl: i for sl, _, i in slots}, {sl: c for sl, c, _ in slots}
     c0, i0 = (slots[0][1], slots[0][2]) if slots else (s.code, inst)
     sl0 = slots[0][0] if slots else c0
@@ -1673,8 +1706,8 @@ rm -rf "$d"
     inst = str(row["variant"] or "")
     group = "|" in inst
     if group:
-      codes = [x.split(":")[0] for x in inst.split("|")]
-      if not any(set(codes) == {x.split(":")[0] for x in str(r.get("variant") or "").split("|")} for r in runs if "|" in str(r.get("variant") or "")):
+      codes = [x.split(":")[0] for x in inst.split("|") if x]
+      if not any(set(codes) == {x.split(":")[0] for x in str(r.get("variant") or "").split("|") if x} for r in runs if "|" in str(r.get("variant") or "")):
         why.append(f"a run of {', '.join(codes)} together (a run group); the study now runs "
                    + ("each code alone" if not s.groups else "other run groups"))
     def kd(k):  # (a point's key: its values as JSON, maybe more after them: a build's mark)
@@ -1798,8 +1831,8 @@ rm -rf "$d"
     for r in out_runs + gone:  # (a run of several points: whether each is in the results)
       for x in (r["run"] or {}).get("points") or []:
         x["in"] = s.run_in(r["target"], x["slug"], r["rep"])
-    points = list({r["slug"]: {"slug": r["slug"], "values": r["values"], "res": r["res"], "problem": r["problem"],
-                               **({"npoints": r["npoints"]} if "npoints" in r else {})} for r in out_runs}.values())
+    points = self.try_points(runs if not getattr(s, "try_values", None) else
+                             self.runs_of(self.study(name).as_trial(s.repeats, s.warmup))[0])  # (Try: of every value)
     every = out_runs
     if s.trial:  # (only the runs tried; their node-hours)
       out_runs = [r for r in out_runs if r["run"]]
@@ -1845,6 +1878,7 @@ rm -rf "$d"
             "trial_runs": sum(x["runs"] for x in trials.values()), "trials": trials,
             "versions": self.history_ids("studies", s.name),  # (its runs' settings: vN of its history)
             "trial_repeats": self.trial_view(s).repeats, "trial_warmup": self.trial_view(s).warmup,
+            "trial_values": self.trial_view(self.study(name)).try_values, "values_tried": getattr(s, "try_values", None),
             "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in every)),
             "per_run": {f"{r['target']} {r['slug']}": r["node_hours"] for r in every if r["rep"] == 1},
             "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
@@ -1852,13 +1886,24 @@ rm -rf "$d"
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
             "warmup": s.warmup, "show_repeats": s.show_repeats,
             "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()],
-            "axes": {**s.lead_values(), **s.lead_axes(), **s.axes, **s.zip}, "zip": s.zip_groups, "one_run": sorted(s.one_run | ({"code", "variant"} if s.groups else set())),
+            "axes": s.all_values(), "zip": s.zip_groups, "one_run": sorted(s.one_run | ({"code", "variant"} if s.groups else set())),
             "run_groups": [[build_id(*b) for b in g["builds"]] for g in s.groups], "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "gone": gone, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),
             "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])), "counts": self.counts(out_runs, *(gone + self.kept_rows(s) if s.trial and s.kept is None else [])),  # (trial: all its trial runs)
             "units": column_units([*s.extract, *s.derive_cols]), "split": split_names([*s.extract, *s.derive_cols])}
+
+  @staticmethod
+  def try_points(runs) -> list[dict]:
+    """The points of the runs, as Try chooses them: [{slug, values, res, problem, axes (its values the points go
+    through), npoints, subs (values in one run: those of each point it has)}]."""
+    out = {}
+    for r in runs:
+      p = r["point"]
+      out[p["slug"]] = {"slug": p["slug"], "values": p["values"], "res": r["res"], "problem": r["problem"], "axes": p.get("axes") or {},
+                        **({"npoints": len(p["subs"]), "subs": [json.loads(x["key"]) for x in p["subs"]]} if p.get("subs") else {})}
+    return list(out.values())
 
   @staticmethod
   def counts(runs, *more) -> dict:
@@ -1985,8 +2030,11 @@ rm -rf "$d"
       if reps < 1 or warm < 0 or warm >= reps:
         raise ValueError(f"Try: {reps} repeat(s), {warm} warm-up: the repeats 1 or more, the warm-up fewer than them")
       name = split_key(name)[0]
-      self.study(name)  # (it is one)
-      self.set_setting(f"trial:{name}", json.dumps({"repeats": reps, "warmup": warm}))
+      base = self.study(name)
+      values = base.check_try_values(trial.get("values"))
+      if (json.loads(self.setting(f"trial:{name}") or "{}").get("values") or None) != values:
+        self.trial_anew(base, "before a Try of other values")  # (the trial now: only what was tried of these values)
+      self.set_setting(f"trial:{name}", json.dumps({"repeats": reps, "warmup": warm, **({"values": values} if values else {})}))
     s = self.study(name, bool(trial))
     if mode == "try" and not (only or pick) or mode == "try" and not on:
       raise ValueError("Try: choose the points and the machines")
@@ -2088,8 +2136,8 @@ rm -rf "$d"
         continue
       ids = [r["id"] for r in rs]
       first = outs[cells[0]]["id"]
-      by_code = ({sl: outs[k]["id"] for (sl, _, _), k in zip(build_slots([(k[0], k[2]) for k in cells]), cells)}
-                 if len(cells) > 1 else None)  # (each build by its slot: the code, or CODE:VARIANT)
+      by_code = ({sl: outs[k]["id"] for (sl, _, _), k in zip(build_slots([(k[0], k[2]) for k in cells], getattr(s, "several", ())), cells)}
+                 if split_multi(inst) else None)  # (each build by its slot: the code, or CODE:VARIANT)
       self.submitting_ids.update(ids)
       if self.x(f"UPDATE runs SET state='submitting', build=?, builds=?, submitted=?, settings=? WHERE state='waiting' AND id IN ({','.join('?' * len(ids))})",
                 (first, json.dumps(by_code) if by_code else None, time.time(), self.history_current_id("studies", s.name), *ids))[1]:

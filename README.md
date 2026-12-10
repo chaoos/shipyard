@@ -849,7 +849,15 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
 - **Trials first:** to check that a study runs and its values come back before it runs as a whole
   (e.g. overnight): *Trials* (next to *Real runs*, above the tabs) → **Try…** asks each time, nothing chosen
   beforehand, for the points, the machines and the repeats (and warm-up repeats) of trial runs, with how many runs
-  and node-hours that is (`shipyard study try NAME --point P --on M --repeats N`). They are runs as any other
+  and node-hours that is (`shipyard study try NAME --point P --on M --repeats N`). Its **Values** narrow it: each
+  value the points go through (the code and the variant of several, the scaling's, the study's own, those in one
+  run), all ticked at first; unticked ones are not tried: the points only of those ticked, and a run of values in
+  one run (`one_run`) has only those of them, its job script written for them; a run of a run group only the builds
+  ticked (code, variant), the `# shipyard: for CODE` blocks of the others not written (a code whose placeholders
+  the job script uses outside its block cannot be left out: said). The trial is of those values (said in its
+  banner; `--values NAME=V,V`): its runs, Post-process, Plot and Results only of them. A Try of other values than
+  the trial now's keeps it first (a kept trial, below) and begins it anew (not while runs of it are under way);
+  a kept trial's *Try again* is of its values. They are runs as any other
   (built, submitted, followed, copied back, their values taken), but of their own: in `trial/runs/` here and
   `<root>/studies/NAME/trial/` on the machines, their results in `trial/results/`, never in the study's.
   With *Trials* chosen, every tab shows and acts on them: Runs (*Try failed again*, *Try again*, *Cancel*),
