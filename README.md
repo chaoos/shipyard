@@ -336,8 +336,8 @@ builds of that machine only, and Build, Run and the others act on it only. Numbe
 its numbers too (`r2` before `r10`), empty cells last; in the matrix, builds by state (failed first). It
 is kept while the page refreshes, and in the browser.
 
-- **Filtering:** the CLI's spelling (`quda`, `@daint`, `@*%gnu`, `*`, `?`) and state chips (stale,
-  failed, running, never built, remote ahead); click a name to filter to it. Below them a chip per
+- **Filtering:** the CLI's spelling (`quda`, `@daint`, `@*%gnu`, `*`, `?`) and state chips (new: a build
+  finished since you last clicked the cell, in this browser; stale, failed, running, never built, remote ahead); click a name to filter to it. Below them a chip per
   machine and per code (with how many builds each has within the other filters): click some to see
   only them (none: all), kept in the browser like the rest of the view. Codes' variants and
   machines' environments can be collapsed; *compact* shows a square per build. `description`s are

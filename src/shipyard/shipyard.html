@@ -1181,7 +1181,9 @@ if (!Array.isArray(mv.ms)) mv.ms = [];
 if (!Array.isArray(mv.cs)) mv.cs = [];
 function saveMv() { try { localStorage.setItem(MV_KEY, JSON.stringify(mv)); } catch { } }
 const ACTIVE_STATES = ['running', 'starting', 'queued'];
-const ST_CHIPS = [['stale', 'stale', c => c.state === 'stale'], ['failed', 'failed', c => ['failed', 'lost', 'skipped'].includes(c.state)],
+// (new: a build finished since the cell was last looked at; one looked at while the chip is on stays shown while it is
+// on: newShown)
+const ST_CHIPS = [['new', 'new', c => isNew(c) || newShown.has(seenKey(c))], ['stale', 'stale', c => c.state === 'stale'], ['failed', 'failed', c => ['failed', 'lost', 'skipped'].includes(c.state)],
   ['running', 'running', c => ACTIVE_STATES.includes(c.state) || (c.active && c.active.length > 0)], ['never', 'never built', c => c.state === 'never built'],
   ['remote', 'remote ahead', c => !!c.remote_behind]];
 const RANK = {failed: 0, lost: 0, skipped: 0, stale: 1, running: 2, starting: 2, queued: 2, 'never built': 3, configured: 4, cleaned: 4, checking: 5, 'up to date': 6};
@@ -1281,6 +1283,7 @@ try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || 'null'); } catch { }
 const seenKey = c => `${c.code}@${c.machine}:${c.variant}`;
 const lastDone = c => Math.max(0, ...[c.ok, c.last, c.partial].filter(b => b && b.finished).map(b => b.id));
 const isNew = c => !!seen && lastDone(c) > (seen[seenKey(c)] || 0);
+const newShown = new Set();
 const matrixCell = s => { for (const r of (state && state.rows) || []) for (const c of Object.values(r.cells)) if (c.code === s.code && c.machine === s.machine && c.variant === s.variant) return c; return null; };
 function markUnread(s) {  // (a cell's finished builds as not looked at: new again, yellow, until it is clicked)
   const c = matrixCell(s);
@@ -1295,7 +1298,10 @@ function syncSeen() {
   for (const r of state.rows || []) for (const c of Object.values(r.cells)) {
     const k = seenKey(c), n = lastDone(c);
     const look = view === 'builds' && sel && k === `${sel.code}@${sel.machine}:${sel.variant}`;
-    if ((!(k in seen) || look) && seen[k] !== n) { seen[k] = n; changed = true; }
+    if ((!(k in seen) || look) && seen[k] !== n) {
+      if (look && mv.st === 'new' && isNew(c)) newShown.add(k);
+      seen[k] = n; changed = true;
+    }
   }
   if (changed) try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
 }
@@ -1500,8 +1506,8 @@ function renderMatrix() {
 document.addEventListener('click', ev => {
   const t = ev.target;
   const set = (k, v) => { mv[k] = v; saveMv(); renderMatrix(); };
-  const a = t.closest('[data-mst]'); if (a) return set('st', a.dataset.mst === mv.st ? 'all' : a.dataset.mst);
-  if (t.closest('[data-mclear]')) { mv.st = 'all'; mv.ms = []; mv.cs = []; $('#mq').value = ''; return set('q', ''); }
+  const a = t.closest('[data-mst]'); if (a) { newShown.clear(); return set('st', a.dataset.mst === mv.st ? 'all' : a.dataset.mst); }
+  if (t.closest('[data-mclear]')) { newShown.clear(); mv.st = 'all'; mv.ms = []; mv.cs = []; $('#mq').value = ''; return set('q', ''); }
   const pk = t.closest('[data-mpick]');
   if (pk) {  // (a machine or code: in or out of those shown; all: none picked)
     const k = pk.dataset.mpick, n = pk.dataset.name;
