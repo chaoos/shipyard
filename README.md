@@ -419,7 +419,10 @@ The form is a row of numbered tabs
 examples:
 
 1. **What runs where:** the code, its variants, the machines (or `M%E`) where they are built, and the
-   commit: *pinned* (the one at the first submit) or *follow* the code. *Advanced:* the scheduler (Slurm or none; the launcher, `{launcher}`, is per machine), an
+   commit: *pinned* (the one at the first submit) or *follow* the code. A pinned study whose clone has moved
+   on since says so by its commit (*the clone has moved on: SHA*); *Run…* and *Build* then offer, per code
+   and variant, to use the clone's newer commit (pinned anew: the runs of the older one are then outdated,
+   kept; *Run…* fills them with the newer one, and Plot can set them side by side by `commit`). *Advanced:* the scheduler (Slurm or none; the launcher, `{launcher}`, is per machine), an
    array limit, Python hooks (skip or check points, extract more).
 
    **Several codes** (tick several under *codes*; `code = ["kronos", "quda"]` in study.toml): each code
@@ -851,7 +854,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   named in it: start it first). The run's panel on the page shows the line to source, with *Copy*
   (for runs from before: its task file, the snapshot's `env.sh`, `shipyard_run_env`). `--missing` only what was never submitted,
   `--failed` reruns what failed, timed out, was cancelled or lost; `--repin` takes the clone's commit
-  as it is now.
+  as it is now (all the study's pins; the runs of the older ones are then outdated).
 - **Trials first:** to check that a study runs and its values come back before it runs as a whole
   (e.g. overnight): *Trials* (next to *Real runs*, above the tabs) → **Try…** asks each time, nothing chosen
   beforehand, for the points, the machines and the repeats (and warm-up repeats) of trial runs, with how many runs

@@ -1654,7 +1654,8 @@ rm -rf "$d"
     """Why a run (row) is not as it would be submitted now (none: it is, or it was submitted before fingerprints):
     the build it runs (inst: its instance now, of the run's points), built anew since (another build of its instance,
     other than it: its environment's fingerprint differs), its job script and files, run environment, sbatch options.
-    A build not up to date (e.g. its commit moved on) is the build's: its runs are outdated once it is built anew.
+    A build not up to date (e.g. its clone moved on) is the build's: its runs are outdated once it is built anew;
+    a study that pins its commits and was pinned anew since: at once (the commit it ran is not the study's).
     cell: unused (kept for callers). fps: {(target, slug, rep): the fingerprint now} (worked out once)."""
     fp = json.loads(row["run_env"] or "{}").get("fp")
     if not fp or not inst:
@@ -1671,6 +1672,13 @@ rm -rf "$d"
           f"SELECT id, fingerprint FROM builds WHERE id IN ({','.join('?' * len(ids))})", ids))
         if fpr([b["id"] for b in now]) != fpr(then):
           why.append(f"built anew since: build {', '.join(str(b['id']) for b in now)} (it ran build {', '.join(str(x) for x in then)})")
+      if then and s.commit == "pin" and not why:  # (its build of another commit than the study's pin now: pinned anew since)
+        pins = self.pins((s.base or s).name)
+        shas = {x["code"]: x["sha"] for x in self.q(f"SELECT code, sha FROM builds WHERE id IN ({','.join('?' * len(then))})", then)}
+        for c, i in pairs:
+          want, had = pins.get(f"{c}:{split_instance(i)[0]}"), shas.get(c)
+          if want and had and want != had:
+            why.append(f"pinned anew since: {c} at {want[:12]} (it ran {had[:12]})")
     k = (row["target"], row["slug"], row["rep"])
     cache = getattr(self, "_fp_now", {})  # (until the configuration or the study changes)
     cfg = self.config()  # (the run itself too: a trial run of the same slug and repeat (trial_states, as the study is now) has other points)
@@ -1950,7 +1958,7 @@ rm -rf "$d"
       out_runs.append({"code": code, "target": t, "variant": run["variant"], "slug": p["slug"], "key": p["key"], "values": p["values"],
                        **({"npoints": len(p["subs"]), "subs": [x["slug"] for x in p["subs"]]} if p.get("subs") else {}),
                        "rep": run["rep"], "warm": run["warm"], "instance": run["instance"], "problem": run["problem"],
-                       **({"have": run["have"]} if run.get("have") is not None else {}),
+                       **({"have": run["have"]} if run.get("have") is not None else {}), "pins": self.run_pins(s, code, run),
                        "res": run["res"], "node_hours": run["node_hours"],
                        "in": s.run_in(t, run["point"]["slug"], run["rep"]),
                        "run": dict(self.run_brief(row), warm=run["warm"]) if row else None, "row": row,
@@ -2005,7 +2013,11 @@ rm -rf "$d"
           k = (f"{c}:" if s.multi else "") + (v if ref is None else f"{v}@{ref}")
           try:
             sha, pinned = self.pin_of(sv, v, ref=ref)
-            pins[k] = {"sha": sha, "pinned": pinned}
+            pins[k] = {"sha": sha, "pinned": pinned, "key": f"{c}:{v}" + (f"@{ref}" if ref else "")}
+            if pinned and s.commit == "pin":  # (the clone now: its commit, if it moved on since)
+              now = self.ref_snapshot(c, ref) if ref else self.snapshot(c, v)
+              if now.get("sha") and now["sha"] != sha:
+                pins[k].update(now=now["sha"], subject=now.get("subject"))
           except ValueError as e:
             pins[k] = {"error": str(e)}
     warnings = []  # (what may go wrong, but need not: shown, nothing refused)
@@ -2121,9 +2133,24 @@ rm -rf "$d"
     return out
 
   # submit
+  @staticmethod
+  def run_pins(s: Study, code, run) -> list[str]:
+    """The pins (CODE:VARIANT[@REF], as pin_study names them) a run's builds are of: none, unless the study pins."""
+    if s.commit != "pin":
+      return []
+    out = []
+    for c, v in split_multi(run.get("group_inst") or run.get("instance") or "") or [(code, run["variant"])]:
+      try:
+        ref = s.view(c).ref_of(run["point"]["values"]) if c in s.codes else None
+      except ValueError:
+        ref = None
+      out.append(f"{c}:{split_instance(v)[0]}" + (f"@{ref}" if ref else ""))
+    return out
+
   def pin_study(self, s: Study, repin=False):
-    """(under the lock) The study recorded; a study that pins its commits: those not pinned yet (or all: repin)
-    pinned as the clone is now (and the branches it compares)."""
+    """(under the lock) The study recorded; a study that pins its commits: those not pinned yet (and those of repin:
+    True all, or a list of CODE:VARIANT[@REF] as the plan's pins name them, key) pinned as the clone is now (and the
+    branches it compares)."""
     name = s.name
     if s.commit == "pin":
       pins = self.pins(name)
@@ -2132,7 +2159,7 @@ rm -rf "$d"
         for v in s.variants_of[c]:
           for ref in refs or [None]:
             key = f"{c}:{v}" + (f"@{ref}" if ref else "")
-            if repin or not pins.get(key):
+            if repin is True or isinstance(repin, (list, set, tuple)) and key in repin or not pins.get(key):
               snap = self.ref_snapshot(c, ref, fresh=True) if ref else self.snapshot(c, v, fresh=True)
               if "error" in snap:
                 raise ValueError(f"{c}:{v}{'@' + ref if ref else ''}: {snap['error']}")

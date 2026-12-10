@@ -23,6 +23,11 @@ def trial_arg(v):
   return v if isinstance(v, str) and re.fullmatch(r"kept:\d+", v) else False
 
 
+def repin_arg(x):
+  """repin: true (all the study's pins), a list of them (CODE:VARIANT[@REF]), or none."""
+  return [str(k) for k in x] if isinstance(x, list) else bool(x)
+
+
 class Handler(BaseHandler):
   server_version = "shipyard"
   ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
@@ -319,12 +324,12 @@ class Handler(BaseHandler):
     self.send_path(p, "text/csv; charset=utf-8", name=f"{name}-{tag}{file}", attachment=True)
 
   def post_study_submit(self, arg, name):
-    self.send_json(self.hub.submit_study(name, arg.get("mode", "both"), bool(arg.get("repin")), arg.get("points") or None,
+    self.send_json(self.hub.submit_study(name, arg.get("mode", "both"), repin_arg(arg.get("repin")), arg.get("points") or None,
                                          arg.get("runs") or None, arg.get("on") or None, arg.get("trial") or None,
                                          arg.get("batch") or None))
 
   def post_study_build_runs(self, arg, name):
-    self.send_json(self.hub.build_runs(name, bool(arg.get("repin")), arg.get("points") or None, arg.get("on") or None,
+    self.send_json(self.hub.build_runs(name, repin_arg(arg.get("repin")), arg.get("points") or None, arg.get("on") or None,
                                        [list(x) for x in arg.get("builds") or []] or None))
 
   def post_study_process(self, arg, name):
