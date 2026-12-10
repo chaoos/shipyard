@@ -107,18 +107,6 @@ def git(*args, cwd=None, timeout=120, env=None) -> str:
   return r.stdout.strip()
 
 
-def is_git_dir(path) -> bool:
-  return Path(path, ".git").exists()
-
-
-def shpath(p: str) -> str:
-  """A path for a shell script: absolute as it is, ~ and relative paths relative to $HOME."""
-  if p.startswith("/"):
-    return shlex.quote(p)
-  p = p[2:] if p.startswith("~/") else "" if p == "~" else p
-  return '"$HOME"' + ("/" + shlex.quote(p) if p else "")
-
-
 # --- Machines over ssh ----------------------------------------------------------------------------
 
 class SshTarget:
@@ -302,18 +290,6 @@ class BaseHandler(BaseHTTPRequestHandler):
     self.send_header("Content-Type", "application/json")
     self.send_header("Content-Length", str(len(data)))
     self.send_header("Cache-Control", "no-store")
-    self.end_headers()
-    self.wfile.write(data)
-
-  def send_bytes(self, data, ctype, name, attachment=False):
-    """data (a version from the archive: never changes) as a file."""
-    self.send_response(200)
-    self.send_header("Content-Type", ctype)
-    self.send_header("Content-Length", str(len(data)))
-    ascii_name = re.sub(r'[^\w.+-]', "_", name)
-    self.send_header("Content-Disposition", f'{"attachment" if attachment else "inline"}; filename="{ascii_name}"; '
-                                            f"filename*=UTF-8''{quote(name)}")
-    self.send_header("Cache-Control", "max-age=31536000, immutable")
     self.end_headers()
     self.wfile.write(data)
 

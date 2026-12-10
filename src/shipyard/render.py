@@ -1,11 +1,9 @@
 """Rendering a build: the env.sh and build.sh it runs."""
 
 from __future__ import annotations
-import hashlib
 import json
 import re
 import shlex
-from pathlib import Path
 
 from .buildsys import (FLAGS as CMAKE_FLAGS, FLAG_PLACEHOLDERS, MACHINE_FLAGS, env_notes, machine_flags_table, SPEC, scan_cmake, scan_project, visible_presets, PH, cmake_commands, decided_by, merge_cmake, merge_system,
                        system_commands)

@@ -302,10 +302,6 @@ def scan_diagnostics(data: bytes) -> dict:
           "errors": sum(1 for d in vals if d["kind"] == "error"), "cmake_warnings": cmake, "items": vals}
 
 
-def diag_key(d) -> tuple:
-  return (d["kind"], d["file"], d["line"], d["msg"])
-
-
 CTEST_SUMMARY_RE = re.compile(r"(\d+)% tests passed, (\d+) tests? failed out of (\d+)")
 CTEST_FAILED_RE = re.compile(r"^\s*(\d+) - (\S+) \(([^)]*)\)")
 
@@ -334,10 +330,6 @@ def parse_tests(log: bytes, exit_code) -> dict:
       elif l.strip():
         failing = False
   return out
-
-
-def tests_ok(t) -> bool:
-  return bool(t) and t.get("exit") == 0 and not t.get("failed")
 
 
 def tests_text(t) -> str:

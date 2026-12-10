@@ -89,10 +89,6 @@ class Handler(BaseHandler):
     text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)), arg.get("part"))
     self.send_json({"text": text, "offset": offset, "state": state, "size": size})
 
-  def get_explain(self, arg):
-    """How the commands of a build come about (render(explain=True))."""
-    self.send_json(self.hub.render(arg["code"], arg["machine"], arg.get("variant", "default"), explain=True)["explain"])
-
   def get_cell(self, arg):
     key = (arg["code"], arg["machine"], arg.get("variant", "default"))
     builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
@@ -124,10 +120,6 @@ class Handler(BaseHandler):
                                     config_log=(self.hub.logs / f"{b['id']}.config.log").exists())  # (autotools: its configure's)
                                for b in builds],
                     "preview": preview, "error": error})
-
-  def get_preview(self, arg):
-    r = self.hub.render(arg["code"], arg["machine"], arg.get("variant", "default"))
-    self.send_json({k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "wrapper", "needs", "recipe")})
 
   def post_build(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
@@ -402,9 +394,7 @@ Handler.ROUTES = [
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),
   ("GET", r"/api/build/(\d+)/config_log", Handler.get_config_log),
   ("GET", r"/api/build/(\d+)/diagnostics", Handler.get_diagnostics),
-  ("GET", r"/api/preview", Handler.get_preview),
   ("GET", r"/api/cell", Handler.get_cell),
-  ("GET", r"/api/explain", Handler.get_explain),
   ("POST", r"/api/build", Handler.post_build),
   ("POST", r"/api/test", Handler.post_test),
   ("POST", r"/api/stage", Handler.post_stage),
