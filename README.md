@@ -405,9 +405,10 @@ examples:
    left out: its `default`) and its own job script (`script = { kronos = "job.kronos.sbatch", quda =
    "job.quda.sbatch" }`, so two codes may ask for different `#SBATCH` options; one `script = "…"` is
    for all codes). `code = "…"` on a `[[use]]`, `[[patch]]`, `[[files]]`, `[[extract]]` or `[[derive]]` makes it
-   that code's only (a value taken, or a derived column, under the same name of each code is one column; in units of their
-   own, `unit = "s"` of kronos, `unit = "µs"` of quda: in the first's, the others' values converted, `× 1e-06`;
-   units that cannot be, `s` and `GB/s`, are an error: two names then); a use compiled
+   that code's only (a value taken, or a derived column, under the same name of each code is one column when they are
+   all in the same unit in the results (`show`, below): `unit = "MFlop/s"` of grid with `show = "GFlop/s"`, read
+   in MFlop/s, `× 0.001`, is one column with kronos's in `GFlop/s`; in different units, one column of each,
+   `Gflops_M [GFlop/s]` and `Gflops_M [MFlop/s]`, a run's in its code's, the others `-`); a use compiled
    in and a patch must name their code. Each run builds and runs only its own code. On the form: the
    variants of each code under *variants*; *Job script* has a tab per code (*Copy from* another);
    a use, a file of *Input* and a value taken (Post-process) have a *code* (every code by default);
@@ -861,11 +862,19 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`, `prod`: the arithmetic of
   placeholders, `{…}`, with `/` as usual; a grid value, `16x16x8`, is its parts, part by part: `volume = prod(lattice)`,
   `lattice[0]`), each with an
-  optional unit (`unit = "GB/s"`: in the tables, and in the plots' axis labels, `bw [GB/s]`) and code
-  (`code = "quda"`: worked out for that code's runs only; under the name of a value taken, or of a derived
-  column, of another code it is one column with it, as values taken of each code are: e.g. `time` taken from
-  kronos's output, and of quda `time = iters * t_iter` in `ms`, converted into the first's unit; a name of
-  every code, without `code`, is its only one), and the
+  optional unit and code. Each value taken and derived column has two units: `unit`, the number as it is read (or
+  as the expression gives it), and `show`, the unit it is in in the results (default: `unit`): the number is
+  converted into it when it is read, so results.csv, summary.csv, the tables, the plots (`bw [GB/s]` on the axis)
+  and the derived columns that use it all have it in `show` (`unit = "µs"`, `show = "s"`: `× 1e-06`; `s` and
+  `GB/s` cannot be: an error). `code = "quda"`: worked out (or taken) for that code's runs only; the same name
+  of each code (values taken and derived columns: `time` taken from kronos's output, and of quda `time = iters *
+  t_iter`) is one column when they all `show` the same unit, else one column of each unit, `time [s]` and
+  `time [ms]`: Post-process says so at each, with a button per unit they can all be in (*all in s*: each
+  `show = "s"`); a plot of `time` then plots neither (it says why: plot `time [s]`, or give them one unit). A
+  derived column uses a name in one unit only: of every code, a name in several units is an error (its numbers
+  would be of different units), of one code (`code = "grid"`) it is that code's. Values kept from before a name
+  was in several units are taken anew once (results.csv). A name of every code, without `code`, is its only
+  one. And the
   repeats of each point combined (mean with its standard deviation, median, min or max:
   `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs (or pasted output): a run's file
   with each match marked (the `( )` and the match used in their own colours; a CSV column faint, the

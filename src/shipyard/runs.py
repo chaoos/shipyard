@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (TRIAL, KEPT, kept_of, column_units, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (TRIAL, KEPT, kept_of, column_units, col_of, split_names, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped, point_dir_of)
@@ -1630,11 +1630,29 @@ rm -rf "$d"
       out[t] = {**e, "runs": len(rs)}
     return out
 
+  def retake_stale(self, s: Study):
+    """The values taken anew from the runs' files (write_results again), once, when those kept are under a name now in
+    several units (NAME [UNIT] columns: taken before, one column of the first's unit; or study.toml changed by hand)."""
+    split = split_names([*s.extract, *s.derive_cols])
+    done = self.__dict__.setdefault("_retaken", set())
+    sig = (s.key, json.dumps(split, sort_keys=True))
+    if not split or sig in done:
+      return
+    rows = self.q(f"SELECT metrics, points FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))})", (s.key, *FINAL))
+    keys = {k for r in rows for m in [json.loads(r["metrics"] or "{}"), *(x.get("metrics") or {} for x in json.loads(r["points"] or "[]"))] for k in m}
+    done.add(sig)
+    if keys & set(split):
+      try:
+        self.write_results(s, again=True)
+      except Exception as e:
+        log.warning(f"study {s.key}: results not rewritten: {e}")
+
   def study_plan(self, name, trial=False) -> dict:
     """What the study is, and what submitting it would do: its runs (with their state so far), the builds they need,
     node-hours per machine, problems. Submits nothing. trial: its trial runs (only those tried; points: every point)."""
     s = self.study(name, trial)
     name = s.name
+    self.retake_stale(s)
     rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (s.key,))}
     if s.trial:  # (every repeat tried: also of a Try with more repeats than the last)
       s.repeats = max([s.repeats] + [k[2] for k in rows])
@@ -1687,7 +1705,6 @@ rm -rf "$d"
     cells = builds  # ((code, target, instance): its build's state)
     insts = {(r["target"], r["slug"]): (r["code"], r["instance"]) for r in out_runs}
     fps = {}
-    units = column_units([*s.extract, *s.derive_cols])
     for r in out_runs:  # (a run not as it would be submitted now: why)
       row = r.pop("row")
       if r["run"] and s.derive_cols:  # (its derived columns, as results.csv has them: with its values taken; of each point)
@@ -1695,7 +1712,7 @@ rm -rf "$d"
         for x in r["run"].get("points") or [r["run"]]:
           vals = {**json.loads(rd["point"] or "{}"), **json.loads(rd.get("computed") or "{}")} if x is r["run"] else \
             {**x["values"], **json.loads(rd.get("computed") or "{}"), **x.get("computed", {})}  # (as point_rows)
-          got, why = derive_values(s.derive_cols, row_env(vals, x.get("metrics") or {}, rd), units)
+          got, why = derive_values(s.derive_cols, row_env(vals, x.get("metrics") or {}, rd))
           x["metrics"] = {**(x.get("metrics") or {}), **got}
           x["problems"] = [*(x.get("problems") or []), *why]
       if r["run"] and row["state"] not in ("waiting", "submitting"):
@@ -1761,8 +1778,8 @@ rm -rf "$d"
             "runs": out_runs, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),
-            "metrics": list(dict.fromkeys([e["name"] for e in s.extract] + [x["name"] for x in s.derive_cols])), "counts": self.counts(out_runs),
-            "units": column_units([*s.extract, *s.derive_cols])}
+            "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])), "counts": self.counts(out_runs),
+            "units": column_units([*s.extract, *s.derive_cols]), "split": split_names([*s.extract, *s.derive_cols])}
 
   @staticmethod
   def counts(runs) -> dict:
@@ -2398,7 +2415,7 @@ fi
     (after the values taken changed)."""
     rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep",
                   (s.key, *FINAL))
-    whole = [e["name"] for e in s.extract if e.get("how") == "file"]
+    whole = [col_of(e) for e in s.extract if e.get("how") == "file"]
     keep = set()
     builds = {}
     out, expanded = [], []
@@ -2422,7 +2439,7 @@ fi
       under_point = f"files/{run_dir_name(r['target'])}/{ps}/r{r['rep']}"
       under_run = f"files/{run_dir_name(r['target'])}/{r['slug']}/r{r['rep']}"  # (a file all the points of a run share: once)
       rc = json.loads(r["point"] or "{}").get("code")
-      ex_file = {e["name"]: e.get("file") or "stdout" for e in s.extract if e.get("code") in (None, rc)}
+      ex_file = {col_of(e): e.get("file") or "stdout" for e in s.extract if e.get("code") in (None, rc)}
       dep = s.one_run_dep | ({"code", "variant"} if r.get("point_slug") and s.groups else set()) | ({"point_dir"} if r.get("point_slug") else set())  # (a run of several builds: each its code, variant)
       under = lambda name: under_point if ph_names(s.output_paths.get(name, name)) & dep else under_run  # noqa: E731
       for name in whole:
@@ -2435,8 +2452,7 @@ fi
           if rels:
             metrics[name] = self.keep_files(s, local, under(name), rels[0] if len(rels) == 1 else rels, keep, r.get("point_slug") if under(name) == under_point else None)
       if s.derive_cols:  # (the derived columns: of the values taken and the run's)
-        metrics.update(derive_values(s.derive_cols, row_env({**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, metrics, dict(r)),
-                                     column_units([*s.extract, *s.derive_cols]))[0])
+        metrics.update(derive_values(s.derive_cols, row_env({**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, metrics, dict(r)))[0])
       b = builds.get(r["build"])
       if r["build"] and b is None:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
@@ -2512,7 +2528,7 @@ fi
       for r in rows:
         values, local = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, Path(r["local"])  # (and the computed values)
         metrics, problems = extract_metrics(stub, local, values, point_dir_of(r)) if local.is_dir() else ({}, ["its files are not copied back"])
-        derived, more = derive_values(derive, row_env(values, metrics, r), column_units([*extract, *derive]))
+        derived, more = derive_values(derive, row_env(values, metrics, r))
         ps = r.get("point_slug") or r["slug"]  # (a point of a run of several: its own; the run's in run_slug)
         out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["rep"], "state": r["state"],
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,

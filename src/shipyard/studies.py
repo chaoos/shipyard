@@ -33,7 +33,7 @@ STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "com
               "show_repeats", "one_run", "run_groups"}  # (command, resources, run, inputs: studies written before the job script)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
-EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit", "code", "where"}  # (code: of that code's runs only; where: a CSV value's rows)
+EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit", "show", "code", "where"}  # (code: of that code's runs only; where: a CSV value's rows)
 EXTRACT_FILES = ("all", "first", "last", "newest")
 BIG_FILE = 100_000_000  # (a file copied back this big: the page warns of it)  # (a pattern that matches several files: which the value is read from)  # (unit: e.g. s, GB/s)
 EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
@@ -2316,8 +2316,10 @@ def set_lines(text: str, lines: list[tuple[str, str]]) -> str:
   return "\n".join(out) + "\n"
 
 
-# A value's unit (a name taken of each code, in units of their own: one column, in the unit of the first): SI and binary
-# prefixes on s, min, h, B, bit, Flop, flops, Hz, …; a rate X/Y.
+# A value's unit (unit: the number as read, or as a derived column's expression gives it) and the unit it is in in
+# the results (show; default: unit): converted when it is read. A name taken of each code (or a derived column of it) is
+# one column when they all show the same unit; else one column of each (NAME [UNIT]). SI and binary prefixes on s, min,
+# h, B, bit, Flop, flops, Hz, …; a rate X/Y.
 UNIT_PREFIX = {"": 1, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "P": 1e15, "E": 1e18, "m": 1e-3, "u": 1e-6, "µ": 1e-6,
                "μ": 1e-6, "n": 1e-9, "p": 1e-12, "f": 1e-15, "Ki": 2 ** 10, "Mi": 2 ** 20, "Gi": 2 ** 30, "Ti": 2 ** 40, "Pi": 2 ** 50}
 UNIT_BASE = {"s": ("s", 1), "sec": ("s", 1), "min": ("s", 60), "h": ("s", 3600), "B": ("B", 1), "byte": ("B", 1), "bytes": ("B", 1),
@@ -2350,13 +2352,47 @@ def unit_factor(src, dst) -> float | None:
   return a[1] / b[1] if a and b and a[0] == b[0] else None
 
 
+def show_unit(x) -> str:
+  """The unit a value taken or derived column is in in the results: its show, else its unit ("": none)."""
+  return str(x.get("show") or x.get("unit") or "").strip()
+
+
+def column_keys(cols) -> list[str]:
+  """The column of each value taken and derived column (in order): its name, or (a name in more than one unit in the
+  results, show_unit: one column of each) NAME [UNIT] (the one without a unit: NAME)."""
+  shows = {}
+  for x in cols:
+    shows.setdefault(x["name"], set()).add(show_unit(x))
+  return [f"{x['name']} [{show_unit(x)}]" if len(shows[x["name"]]) > 1 and show_unit(x) else x["name"] for x in cols]
+
+
+def set_columns(cols):
+  """Each value taken and derived column: its column (_col, column_keys)."""
+  for x, k in zip(cols, column_keys(cols)):
+    x["_col"] = k
+
+
+def col_of(x) -> str:
+  """The column of a value taken or derived column (set_columns; else its name)."""
+  return x.get("_col") or x["name"]
+
+
 def column_units(cols) -> dict:
-  """{name: its unit}: that of the first with one (a name taken of each code: its column in that unit)."""
+  """{column: its unit in the results} (column_keys, show_unit)."""
+  return {k: show_unit(x) for x, k in zip(cols, column_keys(cols)) if show_unit(x)}
+
+
+def split_names(cols) -> dict:
+  """{name: {unit in the results: [the codes of those in it ("" of every code)]}} of the names in more than one."""
   out = {}
-  for e in cols:
-    if str(e.get("unit") or "").strip() and e["name"] not in out:
-      out[e["name"]] = str(e["unit"]).strip()
-  return out
+  for x in cols:
+    out.setdefault(x["name"], {}).setdefault(show_unit(x), []).append(str(x.get("code") or ""))
+  return {n: us for n, us in out.items() if len(us) > 1}
+
+
+def units_text(us: dict) -> str:
+  """GFlop/s: kronos, quda; MFlop/s: grid (split_names)."""
+  return "; ".join(f"{u or 'no unit'}: {', '.join(c or 'every code' for c in cs)}" for u, cs in us.items())
 
 
 def check_extract(rows, where: str) -> list[dict]:
@@ -2399,8 +2435,9 @@ def check_extract(rows, where: str) -> list[dict]:
       check_path(e["file"], f"{where}: {e['name']}: the file")
     if e.get("type", "float") not in ("float", "int", "str"):
       raise ValueError(f"{where}: {e['name']}: type = float, int or str")
-    if "unit" in e and (not isinstance(e["unit"], str) or "\n" in e["unit"]):
-      raise ValueError(f"{where}: {e['name']}: unit = a text (e.g. \"s\", \"GB/s\")")
+    for k in ("unit", "show"):
+      if k in e and (not isinstance(e[k], str) or "\n" in e[k]):
+        raise ValueError(f"{where}: {e['name']}: {k} = a text (e.g. \"s\", \"GB/s\")")
     fs = e.get("files", "all")
     if fs not in EXTRACT_FILES and not (isinstance(fs, int) and not isinstance(fs, bool) and fs >= 0):
       raise ValueError(f"{where}: {e['name']}: files = {', '.join(EXTRACT_FILES)} or a number n (the n-th, from 0; "
@@ -2408,15 +2445,11 @@ def check_extract(rows, where: str) -> list[dict]:
     m = e.get("match", "last")
     if m not in ("first", "last", "all") and not (isinstance(m, int) and not isinstance(m, bool) and m >= 0):
       raise ValueError(f"{where}: {e['name']}: match = first, last (default), all, or a number n (the n-th, from 0)")
-  units = column_units(rows)  # (a name of each code in units of their own: one column, converted into the first's)
-  for e in rows:
-    u = str(e.get("unit") or "").strip()
-    if e.get("type", "float") != "str" and unit_factor(u, units.get(e["name"])) is None:
-      first = next(x for x in rows if x["name"] == e["name"] and str(x.get("unit") or "").strip())
-      of = lambda x: f" (of {x['code']})" if x.get("code") else ""  # noqa: E731
-      raise ValueError(f"{where}: {e['name']}: its unit {u}{of(e)} cannot be converted into {units[e['name']]}{of(first)}, the unit "
-                       f"of its column (the first {e['name']}'s): not the same kind (s, ms, µs, min, h; GB/s, MiB/s; GFlop/s …), "
-                       "or one not known. Give it another name, or the same unit")
+  for e in rows:  # (the number read, in unit, converted into show)
+    if e.get("type", "float") != "str" and unit_factor(e.get("unit"), e.get("show")) is None:
+      raise ValueError(f"{where}: {e['name']}{' (of ' + e['code'] + ')' if e.get('code') else ''}: its unit {str(e['unit']).strip()} cannot be "
+                       f"converted into {str(e['show']).strip()} (in the results): not the same kind (s, ms, µs, min, h; GB/s, MiB/s; "
+                       "GFlop/s …), or one not known")
   return rows
 
 
@@ -2556,25 +2589,31 @@ def check_derive(rows, where: str) -> list[dict]:
     raise ValueError(f"{where}: [[derive]] tables (name, expr)")
   out = []
   for x in rows:
-    if not isinstance(x, dict) or set(x) - {"name", "expr", "unit", "code"} or not str(x.get("name") or "").strip() or not str(x.get("expr") or "").strip():
+    if not isinstance(x, dict) or set(x) - {"name", "expr", "unit", "show", "code"} or not str(x.get("name") or "").strip() or not str(x.get("expr") or "").strip():
       raise ValueError(f"{where}: each derived column needs a name and an expression: {x}")
     n = str(x["name"]).strip()
     if not re.fullmatch(r"[A-Za-z_]\w*", n):
       raise ValueError(f"{where}: derived column {n!r}: a name (letters, digits, _)")
     check_calc(str(x["expr"]), f"{where}: derived column {n}")
-    if "unit" in x and (not isinstance(x["unit"], str) or "\n" in x["unit"]):
-      raise ValueError(f"{where}: derived column {n}: unit = a text (e.g. \"GFlop/s\")")
+    for k in ("unit", "show"):
+      if k in x and (not isinstance(x[k], str) or "\n" in x[k]):
+        raise ValueError(f"{where}: derived column {n}: {k} = a text (e.g. \"GFlop/s\")")
+    if unit_factor(x.get("unit"), x.get("show")) is None:
+      raise ValueError(f"{where}: derived column {n}: its unit {x['unit'].strip()} cannot be converted into {x['show'].strip()} (in the "
+                       "results): not the same kind (s, ms, µs, min, h; GB/s, MiB/s; GFlop/s …), or one not known")
     if "code" in x and not isinstance(x["code"], str):
       raise ValueError(f"{where}: derived column {n}: code = the code whose runs it is of (a text)")
-    out.append({"name": n, "expr": str(x["expr"]).strip(), **({"unit": x["unit"].strip()} if str(x.get("unit") or "").strip() else {}),
+    out.append({"name": n, "expr": str(x["expr"]).strip(), **{k: x[k].strip() for k in ("unit", "show") if str(x.get(k) or "").strip()},
                 **({"code": x["code"].strip()} if str(x.get("code") or "").strip() else {})})
   return out
 
 
 def check_columns(extract: list, derive: list, codes: list, where: str):
   """The columns of the values taken and the derived columns: a name once, or once of each code (code = …; one
-  without a code is of every code: then it is the only one of its name), its units convertible into the column's (the
-  first's with a unit): one column, each code's rows by its own definition."""
+  without a code is of every code: then it is the only one of its name); those of a name showing the same unit in the
+  results (show_unit) one column, each code's rows by its own definition, else one of each unit (column_keys). A
+  derived column uses a name in one unit only (of its code: that code's), not values of several units at once. Each
+  its column: _col (set_columns)."""
   seen = []
   for kind, x in [("value taken", e) for e in extract] + [("derived column", d) for d in derive]:
     c = x.get("code") or None
@@ -2587,13 +2626,17 @@ def check_columns(extract: list, derive: list, codes: list, where: str):
       raise ValueError(f"{where}: {x['name']}: a column twice ({k}{of(y)}, {kind}{of(x)}): a name is one column of values taken and "
                        f"derived columns each of another code (code = …), or one of every code alone")
     seen.append((kind, x))
-  units = column_units([*extract, *derive])
+  cols = [*extract, *derive]
   for d in derive:
-    u = str(d.get("unit") or "").strip()
-    if u and unit_factor(u, units.get(d["name"])) is None:
-      raise ValueError(f"{where}: derived column {d['name']}: its unit {u} cannot be converted into {units[d['name']]}, the unit of its "
-                       f"column (the first {d['name']}'s): not the same kind (s, ms, µs, min, h; GB/s, MiB/s; GFlop/s …), or one not known. "
-                       "Give it another name, or the same unit")
+    c = d.get("code") or None
+    for n in dict.fromkeys(calc_names(d["expr"])):
+      mine = [x for x in cols if x["name"] == n and x is not d and (c is None or (x.get("code") or None) in (None, c))]
+      us = split_names(mine).get(n)
+      if us:
+        raise ValueError(f"{where}: derived column {d['name']}{' (of ' + c + ')' if c else ''}: {n} is in {len(us)} units in the results "
+                         f"({units_text(us)}): it would work with numbers of different units. Give {n} one unit in the results "
+                         "(show), or make this column of one code")
+  set_columns(cols)
 
 
 SHOW_REPEATS = ("repeats", "warmup", "both")  # (show_repeats: the default first)
@@ -2713,11 +2756,11 @@ def plots_from_form(rows) -> list[dict]:
   return check_plots(out, "plots")
 
 
-def derive_values(derive: list, env: dict, units: dict | None = None) -> tuple[dict, list[str]]:
+def derive_values(derive: list, env: dict) -> tuple[dict, list[str]]:
   """({column: value}, problems): the derived columns of a run, one after another (a later one can use an earlier):
   the arithmetic of placeholders (calc: a grid, 16x16x8, part by part; prod, sum, min, max …; a value taken with
-  "all" is a list, as a grid), / as usual. One of a code (code = …): of that code's runs only. units: {column: its
-  unit} (column_units): a value in a unit of its own converted into its column's."""
+  "all" is a list, as a grid), / as usual. One of a code (code = …): of that code's runs only. Its value (in its unit)
+  converted into the unit it shows (show), under its column (col_of); a later one uses it by its name."""
   env, out, problems = dict(env), {}, []
   for x in derive:
     if x.get("code") and env.get("code", x["code"]) != x["code"]:  # (of another code's runs)
@@ -2734,19 +2777,24 @@ def derive_values(derive: list, env: dict, units: dict | None = None) -> tuple[d
       v = float(f"{v:.12g}")
     if isinstance(v, list) and not any(isinstance(env.get(n), list) for n in calc_names(x["expr"])):
       v = grid_text(v)  # (of grids, 16x16 * 2: a grid, 32x32, as a placeholder gives; of a list taken with "all": a list)
-    k = unit_factor(x.get("unit"), (units or {}).get(x["name"]))
-    if k not in (1.0, None) and isinstance(v, (int, float)) and not isinstance(v, bool):  # (e.g. µs, its column in s: × 1e-06)
+    k = unit_factor(x.get("unit"), x.get("show"))
+    if k not in (1.0, None) and isinstance(v, (int, float)) and not isinstance(v, bool):  # (e.g. µs, shown in s: × 1e-06)
       v = float(f"{v * k:.12g}")
-    env[x["name"]] = out[x["name"]] = v
+    env[x["name"]] = out[col_of(x)] = v
   return out, problems
 
 
 def row_env(values: dict, metrics: dict, run: dict) -> dict:
   """The names a derived column can use: the run's values, the values taken, its repeat, elapsed_s, node_hours
-  and nodes (unless a value has the name)."""
+  and nodes (unless a value has the name); a value taken whose name is in several units (NAME [UNIT]) by its name too
+  (a run has one of them: its code's)."""
   env = {k: v for k, v in (("repeat", run.get("rep")), ("elapsed_s", run.get("elapsed")),
                            ("node_hours", run.get("node_hours")), ("nodes", run.get("nnodes"))) if v is not None}
-  return {**env, **values, **metrics}
+  split = {m[1]: v for k, v in metrics.items() if (m := SPLIT_COL.fullmatch(k))}
+  return {**env, **values, **split, **metrics}
+
+
+SPLIT_COL = re.compile(r"(.+) \[[^\[\]]*\]")  # (NAME [UNIT]: a name in several units, column_keys)
 
 
 def run_name(target, slug, rep) -> str:
@@ -2774,7 +2822,7 @@ def summary_csv(study, runs: list[dict], how: str) -> str:
   num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
   nums = lambda r: {**{k: v for k, v in r["metrics"].items() if num(v)},  # noqa: E731
                     **{k: v for k, v in (("elapsed_s", r.get("elapsed")), ("node_hours", r.get("node_hours"))) if num(v)}}
-  cols = list(dict.fromkeys([e["name"] for e in study.extract] + [x["name"] for x in study.derive_cols]
+  cols = list(dict.fromkeys([col_of(e) for e in study.extract] + [col_of(x) for x in study.derive_cols]
                             + [k for r in runs for k in nums(r)]))
   cols = [c for c in cols if any(c in nums(r) for rs in groups.values() for r in rs)]
   stat = {"mean": statistics.fmean, "median": statistics.median, "min": min, "max": max}[how]
@@ -2805,8 +2853,9 @@ def derive_from_form(rows: list) -> list[dict]:
       continue
     if not n or not e:
       raise ValueError(f"derived column {n or e!r}: " + ("an expression (e.g. flops / elapsed / 1e9)" if n else "a name"))
-    unit, code = str(x.get("unit") or "").strip(), str(x.get("code") or "").strip()
-    out.append({"name": n, "expr": e, **({"unit": unit} if unit else {}), **({"code": code} if code else {})})
+    unit, show, code = (str(x.get(k) or "").strip() for k in ("unit", "show", "code"))
+    out.append({"name": n, "expr": e, **({"unit": unit} if unit else {}), **({"show": show} if show and show != unit else {}),
+                **({"code": code} if code else {})})
   return out
 
 
@@ -2873,7 +2922,6 @@ def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | 
   column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point)."""
   out, problems = {}, []
   outputs = getattr(study, "output_paths", {})
-  units = column_units(study.extract)  # (a name of each code in units of their own: in the first's)
   stale = getattr(study, "extract_stale", {})
   for i, e in enumerate(study.extract):
     if e.get("code") and values.get("code", e["code"]) != e["code"]:  # (of another code's runs)
@@ -2891,7 +2939,7 @@ def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | 
       continue
     if how == "file":  # (kept whole, each file it matches: its path in the run's directory; several: a list)
       rels = [str(x.relative_to(run_dir)) for x in files]
-      out[e["name"]] = rels[0] if len(rels) == 1 else rels
+      out[col_of(e)] = rels[0] if len(rels) == 1 else rels
       continue
     found, why = [], None
     for f in files:
@@ -2914,17 +2962,17 @@ def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | 
     except ValueError:
       problems.append(f"{e['name']}: {found[-1]!r} is not a {e.get('type', 'float')}")
       continue
-    k = unit_factor(e.get("unit"), units.get(e["name"])) if conv is not str else 1.0
-    if k not in (1.0, None):  # (e.g. µs, its column in s: × 1e-06)
+    k = unit_factor(e.get("unit"), e.get("show")) if conv is not str else 1.0
+    if k not in (1.0, None):  # (e.g. µs, shown in s: × 1e-06)
       vals = [float(f"{v * k:.12g}") for v in vals]
     m = e.get("match", "last")
     if isinstance(m, int):  # (the n-th, from 0)
       if m >= len(vals):
         problems.append(f"{e['name']}: found {len(vals)} time{'s' if len(vals) != 1 else ''}, so there is no number {m} (from 0)")
         continue
-      out[e["name"]] = vals[m]
+      out[col_of(e)] = vals[m]
       continue
-    out[e["name"]] = {"first": vals[0], "last": vals[-1], "all": vals}[m]
+    out[col_of(e)] = {"first": vals[0], "last": vals[-1], "all": vals}[m]
   try:
     more = study.hook("extract", run_dir, dict(values))
     if more:
@@ -3239,7 +3287,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   """The results table: one row per finished run, with its point, provenance and metrics."""
   axes = study.axis_names()
   derived = sorted({k for r in runs for k in r["values"] if k not in axes})
-  metrics = list(dict.fromkeys([e["name"] for e in study.extract] + [x["name"] for x in getattr(study, "derive_cols", [])]
+  metrics = list(dict.fromkeys([col_of(e) for e in study.extract] + [col_of(x) for x in getattr(study, "derive_cols", [])]
                                + [k for r in runs for k in r["metrics"]]))
   prof = ["profiled"] if study.profile else []
   head = ["target", *axes, *derived, "repeat", *prof, "state", "build", "commit", "fingerprint", "job", "nodes",
@@ -3451,9 +3499,10 @@ def study_to_form(data: dict, d: Path) -> dict:
     "extract": [{"name": e.get("name", ""), "file": str(e.get("file", "")), "files": str(e.get("files", "all")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
-                 "unit": str(e.get("unit", "")), "where": where_text(e.get("where")), **of(e)}
+                 "unit": str(e.get("unit", "")), "show": str(e.get("show", "")), "where": where_text(e.get("where")), **of(e)}
                 for e in data.get("extract", []) if e.get("how") != "file"],
-    "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", "")), "code": str(x.get("code", "") or "")} for x in data.get("derive", [])],
+    "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", "")), "show": str(x.get("show", "")),
+                "code": str(x.get("code", "") or "")} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
     "plots": [plot_form(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
     "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],
@@ -3515,6 +3564,8 @@ def extract_from_form(rows: list) -> list[dict]:
       item["files"] = int(fs) if fs.isdigit() else fs
     if what and t("unit", e):
       item["unit"] = t("unit", e)
+    if what and t("show", e) and t("show", e) != t("unit", e):  # (the unit in the results: default its unit)
+      item["show"] = t("show", e)
     if what == "regex" and t("group", e):
       item["group"] = int(t("group", e)) if t("group", e).isdigit() else t("group", e)
     if how == "csv" and where_text(e.get("where")):

@@ -626,7 +626,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .ppf > .meta { font-size: 12px; }
 .ppf.grow { flex: 1; min-width: 240px; }
 .ppf select { width: auto; min-width: 150px; }
-.srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) 110px auto auto; gap: 8px; align-items: center; }
+.srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) 110px auto 110px auto auto; gap: 8px; align-items: center; }
 .srow.derive > .ppwarn { grid-column: 1 / -1; }
 .srow.derive > .ppwarn:empty { display: none; }
 mark.pm { background: color-mix(in srgb, var(--run) 18%, transparent); color: inherit; border-radius: 2px; }
@@ -4461,8 +4461,8 @@ async function loadPost() {
   runPost = {name, busy: true, file: 'stdout', run: null, sample: '', seq: 0};
   try {
     const r = await api(`/api/study/${encodeURIComponent(name)}/form`), f = r.form;
-    const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', files: e.files || 'all', code: e.code || '', where: e.where || ''})),
-                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || '', code: x.code || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || [],
+    const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', show: e.show || '', files: e.files || 'all', code: e.code || '', where: e.where || ''})),
+                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || '', show: x.show || '', code: x.code || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || [],
                   codes: formCodes(f)};
     Object.assign(runPost, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
     try { runPost.captured = (await api(`/api/study/${encodeURIComponent(name)}/captured`)).files || {}; } catch (e) { runPost.captured = {}; }
@@ -4579,7 +4579,8 @@ function postHtml() {
       <div class="ppline">${fld('name', `<input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">`, ' grow')}
       ${(c => c ? fld('of the code', c) : '')(codeSelHtml(f, e.code, 'taken from the runs of which code (all: every code\'s); the same name of each code is one column'))}
       ${fld('type', `<select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([k, l]) => opt(k, e.type || 'float', l)).join('')}</select>`)}
-      ${fld('unit', comboHtml('pp-unit-' + i, e.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "its unit (e.g. s, GB/s, GFlop/s): shown in the tables and the plots' axis labels (bw [GB/s]); pick one or type any"}))}
+      ${fld('unit', comboHtml('pp-unit-' + i, e.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "the unit of the number as it is read (e.g. s, µs, MFlop/s); pick one or type any"}))}
+      ${fld('in the results', comboHtml('pp-show-' + i, e.show || '', () => unitOpts(readPost() || f), e.unit || 'as read', false, {attrs: 'data-r="show"', full: true, title: "the unit it is in in the results (results.csv, the tables, the plots, derived columns): the number read converted into it (MFlop/s read, GFlop/s here: × 0.001); empty: its unit as read. The same name of each code is one column when they are all in the same unit here, else one column of each unit (NAME [UNIT])"}))}
       <button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>
       <div class="ppline">${fld('in the file', `<span class="ppfile">${comboHtml('pp-file-' + i, e.file || 'stdout', ppFileOpts, 'stdout, out.json, bench_out/*.csv', false, {attrs: 'data-r="file"', full: true, paths: true, title: "the file of the run it is in: stdout, stderr, an output file, one of the files an output captured, or a path in the run's directory, with wildcards (bench_out/*.csv: which of the files it matches, below) and the run's values ({N}); a file no output captures is copied back too, from the runs after saving"})}${ppFilesPick(e.files, !pick)}</span>`, ' grow')}</div>
       <div class="ppline">${fld('read as', `<select data-r="how" title="how to read it">${Object.entries(PP_HOW).map(([k, [l]]) => opt(k, how, l)).join('')}</select>`)}
@@ -4594,7 +4595,8 @@ function postHtml() {
   };
   const dvRow = (x, i) => `<div class="srow derive" data-pprow="derive"><input type="text" data-r="name" value="${esc(x.name)}" placeholder="gflops" spellcheck="false" class="mono" title="its name: a column of results.csv">
     <span class="meta">=</span><input type="text" data-r="expr" value="${esc(x.expr)}" placeholder="flops / elapsed / 1e9" spellcheck="false" class="mono" title="as in a placeholder {…}: numbers, names, grids (16x16x8: part by part), + - * / // % **, ( ), x[0], prod, sum, len, mean, min, max (of a grid, or part by part), abs, round, int, float, sqrt, log, log2, log10, exp (prod(lattice): 16x16x8 → 2048)">
-    ${comboHtml('pp-dunit-' + i, x.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "its unit (e.g. GFlop/s): shown in the tables and the plots' axis labels; pick one or type any"})}
+    ${comboHtml('pp-dunit-' + i, x.unit || '', () => unitOpts(readPost() || f), 'unit', false, {attrs: 'data-r="unit"', full: true, title: "the unit of what the expression gives (e.g. GFlop/s; of the values it uses as they are in the results); pick one or type any"})}
+    <span class="meta">in the results</span>${comboHtml('pp-dshow-' + i, x.show || '', () => unitOpts(readPost() || f), x.unit || 'as it is', false, {attrs: 'data-r="show"', full: true, title: "the unit it is in in the results (results.csv, the tables, the plots, later derived columns): converted into it; empty: its unit. The same name of another code is one column when it is in the same unit here, else one of each unit (NAME [UNIT])"})}
     <span>${codeSelHtml(f, x.code, 'worked out for the runs of which code (every code: all runs); the same name of another code, a value taken or a derived column, is one column')}</span>
     <button class="small" data-pprm="derive" data-i="${i}">Remove</button>
     <div class="ppwarn" data-ppdwarn="${i}">${ppColHtml('derive', i)}</div></div>`;
@@ -4618,7 +4620,12 @@ function postHtml() {
 function ppExSum(e) {
   const how = PP_HOW[e.how] ? e.how : 'regex', d = String(how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key || '');
   const what = !d ? '<span class="bad">nothing to read yet</span>' : how === 'regex' ? `<code>${esc(d)}</code>` : `${how === 'csv' ? 'column' : 'key'} <code>${esc(d)}</code>`;
-  return `<b class="mono">${String(e.name || '').trim() ? esc(e.name) : '<span class="meta">&lt;unnamed&gt;</span>'}</b><span class="ppmore meta">${e.code ? ` · of ${esc(e.code)}` : ''} · ${esc(e.file || 'stdout')} · ${what}${e.unit ? ` · ${esc(e.unit)}` : ''}${e.match === 'all' ? ' · all' : ''}</span>`;
+  return `<b class="mono">${String(e.name || '').trim() ? esc(e.name) : '<span class="meta">&lt;unnamed&gt;</span>'}</b><span class="ppmore meta">${e.code ? ` · of ${esc(e.code)}` : ''} · ${esc(e.file || 'stdout')} · ${what}${unitsSum(e)}${e.match === 'all' ? ' · all' : ''}</span>`;
+}
+// its unit, and the one in the results if another: · MFlop/s → GFlop/s
+function unitsSum(e) {
+  const u = String(e.unit || '').trim(), sh = String(e.show || '').trim();
+  return sh && sh !== u ? (u ? ` · ${esc(u)} → ${esc(sh)}` : ` · ${esc(sh)}`) : u ? ` · ${esc(u)}` : '';
 }
 // The names the values go by in the preview: their own, else valueN (one not named yet is tried too), each once.
 function ppNames(f) {
@@ -4657,8 +4664,10 @@ function ppLiveHtml() {
   const f = runPost.form, keys = ppNames(f), noName = (f.extract || []).filter(e => !String(e.name || '').trim()).length;
   const vals = (f.extract || []).map((e, i) => ({e, n: keys[i], label: String(e.name || '').trim() || (noName > 1 ? `<unnamed ${(f.extract.slice(0, i + 1).filter(x => !String(x.name || '').trim()).length)}>` : '<unnamed>'), unnamed: !String(e.name || '').trim()})).filter(v => v.e.regex || v.e.column || v.e.key);
   const vLabel = v => v.unnamed ? `<span title="no name yet: give it one (in the results under that name)">${esc(v.label)}</span>` : esc(v.label);
-  const cols = vals.filter((v, i) => vals.findIndex(w => w.n === v.n) === i);  // (the same name of each code: one column)
-  const names = cols.map(v => v.n), dnames = [...new Set((f.derive || []).map(x => x.name).filter(n => n && !names.includes(n)))];  // (a derived column of a value's name: in its column)
+  const pp = ppPost(f), ck = colKeys([...pp.extract, ...pp.derive]);  // (each one's column, as the server has them: NAME, or NAME [UNIT] of a name in several units)
+  vals.forEach((v, j) => { v.k = ck[j]; });
+  const cols = vals.filter((v, i) => vals.findIndex(w => w.k === v.k) === i);  // (the same name of each code in one unit: one column)
+  const ckeys = cols.map(v => v.k), dcols = pp.derive.map((x, j) => ({x, k: ck[pp.extract.length + j]})).filter((d, j, a) => !ckeys.includes(d.k) && a.findIndex(z => z.k === d.k) === j);  // (a derived column of a value's name and unit: in its column)
   const runs = o.runs || [], pasted = runPost.sample !== '' || !runs.length || (runs.length === 1 && runs[0].id === 0);
   const fs = o.file;
   const pick = `<div class="row" style="margin:6px 0">
@@ -4668,7 +4677,7 @@ function ppLiveHtml() {
   const sample = pasted ? `<textarea id="pp-sample" class="mono" rows="6" spellcheck="false" placeholder="paste what a run prints (or a file it writes), e.g.\nIteration 10: residual 1e-9\nElapsed: 12.3 s">${esc(runPost.sample)}</textarea>` : '';
   const sel = r => r.id ? ppSelected(f, r.name) : {only: true, left: false}, isIn = r => { const s = sel(r); return s.only && !s.left; };
   const inRuns = runs.filter(isIn), real = runs.filter(r => r.id), unticked = (f.leave_out || []).length;
-  const counts = cols.map(v => [v, inRuns.filter(r => r.metrics[v.n] !== undefined || (r.derived || {})[v.n] !== undefined).length]);
+  const counts = cols.map(v => [v, inRuns.filter(r => r.metrics[v.k] !== undefined || (r.derived || {})[v.k] !== undefined).length]);
   const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (runPost.file || 'stdout')).map(v => {
     const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`, rd = (fs.reads || {})[n];
     if (rd && !rd.includes(fs.rel)) return `<span class="meta">${c}: not read from this file: ${rd.length ? `it reads ${rd.slice(0, 3).map(x => `<code>${esc(x)}</code>`).join(', ')}${rd.length > 3 ? ` and ${rd.length - 3} more` : ''}` : `<span class="bad">there is no file number ${esc(e.files)}</span> (${fs.files.length} match, from 0)`}</span>`;
@@ -4683,13 +4692,13 @@ function ppLiveHtml() {
   // (a run of several points whose points all got the same value: marked, said why if its file is the same for each)
   const grp = r => `${r.id}\u0000${(r.values || {}).code || ''}`, inGrp = {};
   for (const r of runs) if (r.run_slug) (inGrp[grp(r)] = inGrp[grp(r)] || []).push(r);
-  const sameAll = (r, n) => { const g = r.run_slug && inGrp[grp(r)]; return !!g && g.length > 1 && g.every(x => x.metrics[n] !== undefined && JSON.stringify(x.metrics[n]) === JSON.stringify(r.metrics[n])); };
+  const sameAll = (r, k) => { const g = r.run_slug && inGrp[grp(r)]; return !!g && g.length > 1 && g.every(x => x.metrics[k] !== undefined && JSON.stringify(x.metrics[k]) === JSON.stringify(r.metrics[k])); };
   const sameWhy = (r, n) => { const x = (o.same_file || []).find(y => y.name === n && (!y.code || y.code === (r.values || {}).code)); return x ? `it ${x.why}` : 'do they read the same file?'; };
-  const cell = (r, n, v, kind) => v !== undefined && !kind && sameAll(r, n) ? `<td class="num mono same" title="${esc(`the same in all ${inGrp[grp(r)].length} points of run ${r.id}: ${sameWhy(r, n)}`)}">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))} ⚠</td>` : v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
+  const cell = (r, n, k, v, kind) => v !== undefined && !kind && sameAll(r, k) ? `<td class="num mono same" title="${esc(`the same in all ${inGrp[grp(r)].length} points of run ${r.id}: ${sameWhy(r, n)}`)}">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))} ⚠</td>` : v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
   const allIn = real.length && real.every(r => !sel(r).only || isIn(r));
   const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${real.length ? ` · <b>${inRuns.length} in the results</b>` : ''}${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
-    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num">${vLabel(v)}${v.e.unit ? `<br><span class="meta">${esc(v.e.unit)}</span>` : ''}</th>`).join('')}${dnames.map(n => `<th class="num" title="derived">${esc(n)}${unitOf(n) ? `<br><span class="meta">${esc(unitOf(n))}</span>` : ''}</th>`).join('')}</tr>
-    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(o, r.rep)}</td>${names.map(n => r.metrics[n] === undefined && r.derived && r.derived[n] !== undefined ? cell(r, n, r.derived[n], 'derived') : cell(r, n, r.metrics[n])).join('')}${dnames.map(n => cell(r, n, r.derived[n], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
+    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th>${real.length ? `<input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none">` : ''}</th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num" title="${esc(v.k)}">${vLabel(v)}${showUnit(v.e) ? `<br><span class="meta">${esc(showUnit(v.e))}</span>` : ''}</th>`).join('')}${dcols.map(d => `<th class="num" title="derived: ${esc(d.k)}">${esc(d.x.name)}${showUnit(d.x) ? `<br><span class="meta">${esc(showUnit(d.x))}</span>` : ''}</th>`).join('')}</tr>
+    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${r.id}" class="${fs && fs.run === r.id ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td>${r.id ? `<input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}">` : ''}</td><td>${r.id || '–'}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(o, r.rep)}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
   return errNow + pick + sample + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${probs.slice(0, 8).map(esc).join('\n')}${probs.length > 8 ? `\n… and ${probs.length - 8} more` : ''}</div>` : '') + sum;
@@ -4699,10 +4708,10 @@ function readPost() {
   if (!ed || !runPost || !runPost.form) return runPost && runPost.form;
   const rows = k => [...ed.querySelectorAll(`[data-pprow="${k}"]`)], val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? e.value : ''; };
   const extract = rows('extract').map(r => { const how = val(r, 'how') || 'regex', d = val(r, 'detail');
-    return {name: val(r, 'name').trim(), file: val(r, 'file').trim() || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(),
+    return {name: val(r, 'name').trim(), file: val(r, 'file').trim() || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(), show: val(r, 'show').trim(),
       files: ppIsPattern(val(r, 'file').trim()) ? (val(r, 'files') === 'nth' ? String(Math.max(0, parseInt(val(r, 'filesnth'), 10) || 0)) : val(r, 'files')) : 'all',
       group: how === 'regex' && val(r, 'group') !== (rxGroups(d).length ? '1' : '0') ? val(r, 'group') : '', code: val(r, 'code'), where: how === 'csv' ? val(r, 'where').trim() : ''}; });
-  const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim(), code: val(r, 'code')}));
+  const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim(), show: val(r, 'show').trim(), code: val(r, 'code')}));
   const c = ed.querySelector('[data-ppcombine]');
   const sel = ed.querySelector('[data-ppsel]');
   return {extract, derive, combine: c ? c.value : runPost.form.combine, only: sel ? sel.value : runPost.form.only || '', leave_out: runPost.form.leave_out || [], codes: runPost.form.codes || []};
@@ -4712,9 +4721,8 @@ async function loadPostPreview() {
   if (!runPost || !runPost.form || runPost.name !== runSel) return;
   const seq = ++runPost.seq, sampleMode = runPost.sample !== '' || runPost.run === 'sample';
   runPost.busy = true;
-  const nm = ppNames(runPost.form);
   const heads = [...new Set(runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
-  const post = {extract: runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: runPost.form.derive.filter(x => x.name && x.expr), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
+  const post = {...ppPost(runPost.form), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
   let out;
   try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run && runPost.run !== 'sample' ? runPost.run : null, file: runPost.file, rel: runPost.rel || null, sample: sampleMode ? runPost.sample : null, heads, trial: trialArg(), target: runPost.target || null, reps: repsArg()}); }
   catch (e) { out = {error: e.message}; }
@@ -4783,8 +4791,32 @@ function unitFactor(src, dst) {  // (a value in src × this: in dst; 1: the same
   const a = unitScale(src), b = unitScale(dst);
   return a && b && a[0] === b[0] ? a[1] / b[1] : null;
 }
+// The values taken and derived columns tried (as sent to the server: each value by the name it goes by, ppNames; those
+// with something to read; derived columns with a name and an expression)
+function ppPost(f) {
+  const nm = ppNames(f);
+  return {extract: ((f && f.extract) || []).map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key),
+          derive: ((f && f.derive) || []).filter(x => x.name && x.expr)};
+}
+// (as the server: show_unit, column_keys, split_names) the unit in the results: show, else unit; the column of each:
+// its name, or of a name in several units in the results NAME [UNIT]; {name: {unit: [codes ('' every code)]}} of those
+const showUnit = x => String((x && (x.show || x.unit)) || '').trim();
+function colKeys(xs) {
+  const sh = {};
+  for (const x of xs) (sh[x.name] = sh[x.name] || new Set()).add(showUnit(x));
+  return xs.map(x => sh[x.name].size > 1 && showUnit(x) ? `${x.name} [${showUnit(x)}]` : x.name);
+}
+function splitNames(xs) {
+  const out = {};
+  for (const x of xs) { const u = showUnit(x); ((out[x.name] = out[x.name] || {})[u] = out[x.name][u] || []).push(x.code || ''); }
+  return Object.fromEntries(Object.entries(out).filter(([, us]) => Object.keys(us).length > 1));
+}
+const unitsText = (n, us) => Object.entries(us).map(([u, cs]) => `<code>${esc(u ? `${n} [${u}]` : n)}</code> (${cs.map(c => esc(c || 'every code')).join(', ')})`).join(', ');
+const exprNames = ex => [...new Set((String(ex || '').match(/\b[A-Za-z_]\w*\b(?!\s*\()/g) || []))];
 // a value taken or a derived column of a name an earlier one has too (as the server's check_columns): of another code,
-// one column, in the unit of the first with one (in another unit: converted); of the same code or of every code: an error
+// one column if in the same unit in the results, else one of each unit (a click: all in one unit); of the same code or
+// of every code: an error. Its unit not convertible into the one in the results, a derived column using a name in
+// several units: an error
 function ppColHtml(kind, i) {
   const f = runPost.form || {}, all = [...(f.extract || []).map(x => ['value taken', x]), ...(f.derive || []).map(x => ['derived column', x])];
   const at = (kind === 'derive' ? (f.extract || []).length : 0) + i, [, e] = all[at] || [], n = e && String(e.name || '').trim();
@@ -4792,14 +4824,28 @@ function ppColHtml(kind, i) {
   const same = all.filter(([, x]) => String(x.name || '').trim() === n), of = x => x.code ? ` of ${esc(x.code)}` : ' of every code';
   const clash = all.slice(0, at).find(([, x]) => String(x.name || '').trim() === n && (!e.code || !x.code || x.code === e.code));
   if (clash) return `<div class="banner err" style="margin:0"><code>${esc(n)}</code> twice: the ${clash[0]} <code>${esc(n)}</code>${of(clash[1])} has the name too. A name is one column of values taken and derived columns each of another code (choose the code), or of one of every code alone</div>`;
-  const u = String(e.unit || '').trim(), first = same.map(([, x]) => x).find(x => String(x.unit || '').trim());
-  const others = same.filter(([, x]) => x !== e);
-  if (!others.length) return '';
-  if (!u || e.type === 'str' || !first || first === e || String(first.unit).trim() === u)
-    return kind === 'derive' || same[0][1] !== e ? `<div class="meta">One column with ${others.map(([k, x]) => `the ${k} <code>${esc(n)}</code>${of(x)}`).join(', ')}${first ? ` (in ${esc(String(first.unit).trim())})` : ''}</div>` : '';
-  const cu = String(first.unit).trim(), k = unitFactor(u, cu);
-  return k === null ? `<div class="banner err" style="margin:0"><code>${esc(n)}</code>${of(e)} in ${esc(u)} cannot be in one column with <code>${esc(n)}</code>${of(first)} in ${esc(cu)} (the column's unit: the first's): not the same kind of unit (s, ms, µs, min, h; GB/s, MiB/s; GFlop/s …), or one not known. Give it another name, or the same unit</div>`
-    : `<div class="meta">One column with <code>${esc(n)}</code>${of(first)}, in its unit ${esc(cu)}: these values (in ${esc(u)}) × ${esc(String(+k.toPrecision(12)))}</div>`;
+  const u = String(e.unit || '').trim(), sh = String(e.show || '').trim(), k = e.type === 'str' ? 1 : unitFactor(u, sh);
+  if (k === null) return `<div class="banner err" style="margin:0"><code>${esc(n)}</code>${of(e)} in ${esc(u)} cannot be in ${esc(sh)} in the results: not the same kind of unit (s, ms, µs, min, h; GB/s, MiB/s; GFlop/s …), or one not known</div>`;
+  const conv = u && sh && sh !== u && e.type !== 'str' ? `the number ${kind === 'derive' ? 'it gives' : 'read'} (in ${esc(u)}) × ${esc(String(+k.toPrecision(12)))} in the results` : '';
+  const cols = [...(f.extract || []), ...(f.derive || [])].filter(x => String(x.name || '').trim()).map(x => ({...x, name: String(x.name).trim(), src: x}));
+  let bad = '';
+  if (kind === 'derive') {  // (a name it uses in several units, of the runs it is of)
+    const mine = m => cols.filter(x => x.name === m && x.src !== e && (!e.code || !x.code || x.code === e.code));
+    const n2 = exprNames(e.expr).find(m => splitNames(mine(m))[m]);
+    if (n2) { const us = splitNames(mine(n2))[n2];
+      bad = `<div class="banner err" style="margin:0">It uses <code>${esc(n2)}</code>, which is in ${Object.keys(us).length} units in the results: ${unitsText(n2, us)}; it would work with numbers of different units. Give <code>${esc(n2)}</code> one unit in the results${ppOneUnitBtns(n2)}, or make this column of one code</div>`; }
+  }
+  const others = same.filter(([, x]) => x !== e), us = splitNames(cols.filter(x => x.name === n))[n];
+  if (us) return bad + `<div class="meta"><code>${esc(n)}</code> is in ${Object.keys(us).length} units in the results, so ${Object.keys(us).length} columns: ${unitsText(n, us)}${conv ? `; ${conv}` : ''}. A run has its code's, the others “-”. One column:${ppOneUnitBtns(n) || ' give them one unit in the results (none converts all: not the same kind)'}</div>`;
+  const note = others.length && (kind === 'derive' || same[0][1] !== e) ? `One column with ${others.map(([w, x]) => `the ${w} <code>${esc(n)}</code>${of(x)}`).join(', ')}${showUnit(e) ? ` (in ${esc(showUnit(e))})` : ''}` : '';
+  return bad + (note || conv ? `<div class="meta">${[note, conv].filter(Boolean).join('; ')}</div>` : '');
+}
+// buttons putting each value taken and derived column of a name in one unit in the results: those all can be in
+function ppOneUnitBtns(n) {
+  const f = runPost.form || {}, xs = [...(f.extract || []), ...(f.derive || [])].filter(x => String(x.name || '').trim() === n && x.type !== 'str');
+  const cand = [...new Set(xs.flatMap(x => [showUnit(x), String(x.unit || '').trim()]).filter(Boolean))];
+  const ok = cand.filter(c => xs.every(x => (String(x.unit || '').trim() || showUnit(x)) && unitFactor(String(x.unit || '').trim() || showUnit(x), c) !== null));
+  return ok.map(c => ` <button class="small" data-ppshow="${esc(n)}" data-u="${esc(c)}" title="each ${esc(n)} in ${esc(c)} in the results (converted); then Save">all in ${esc(c)}</button>`).join('');
 }
 function ppWarnHtml(i) {
   return ppColHtml('extract', i) + ppSameHtml(i);
@@ -4867,6 +4913,12 @@ $('#run-view').addEventListener('click', async ev => {
     if (inp) { inp.value = uf.dataset.ppusefile; inp.dispatchEvent(new Event('input', {bubbles: true})); }
     return;
   }
+  const one = t.closest('[data-ppshow]');
+  if (one) {  // (each of the name in this unit in the results: as read when that is its unit)
+    runPost.form = readPost();
+    for (const x of [...runPost.form.extract, ...runPost.form.derive]) if (String(x.name || '').trim() === one.dataset.ppshow && x.type !== 'str') x.show = String(x.unit || '').trim() === one.dataset.u ? '' : one.dataset.u;
+    rerenderPost(); return schedulePostPreview(100);
+  }
   const add = t.closest('[data-ppadd]'), rm = t.closest('[data-pprm]'), row = t.closest('[data-pprun]'), tog = !rm && t.closest('[data-pptog]');
   if (tog) {  // (a value taken: opened, its file shown; or closed, its line as it is now)
     const i = +tog.dataset.pptog, r = tog.closest('.srow.ppex'), op = runPost.exOpen = runPost.exOpen || [];
@@ -4880,7 +4932,7 @@ $('#run-view').addEventListener('click', async ev => {
     runPost.form = readPost();
     const k = (add || rm).dataset[add ? 'ppadd' : 'pprm'], op = runPost.exOpen = runPost.exOpen || [];
     if (k === 'extract') { if (add) op[runPost.form.extract.length] = true; else op.splice(+rm.dataset.i, 1); }
-    if (add) runPost.form[k] = [...runPost.form[k], k === 'extract' ? {name: '', file: runPost.file || 'stdout', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last', group: '', where: ''} : {name: '', expr: ''}];
+    if (add) runPost.form[k] = [...runPost.form[k], k === 'extract' ? {name: '', file: runPost.file || 'stdout', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last', group: '', where: '', unit: '', show: ''} : {name: '', expr: '', unit: '', show: ''}];
     else runPost.form[k] = runPost.form[k].filter((_, i) => i !== +rm.dataset.i);
     rerenderPost(); return schedulePostPreview(100);
   }
@@ -5021,6 +5073,8 @@ function plotData(p) {
   if (ofFailed.size) out.note = `${ofFailed.size} run${ofFailed.size > 1 ? 's' : ''} that did not complete (failed, timeout …): ${ofFailed.size > 1 ? 'their' : 'its'} points with numbers are shown, the others not`;
   out.mixed = [...mixed];
   if (out.mixed.length) out.warn.push(`a point mixes runs with different ${out.mixed.map(a => `<code>${esc(a)}</code>`).join(', ')}: fix ${out.mixed.length > 1 ? 'them' : 'it'} (below) or use ${out.mixed.length > 1 ? 'one' : 'it'} as series`);
+  const sp = runPost && runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(runPost.form)) : {};
+  for (const y of [p.x, ...(p.y || [])]) if (sp[y]) out.warn.push(`<code>${esc(y)}</code> is in ${Object.keys(sp[y]).length} units in the results, so ${Object.keys(sp[y]).length} columns: ${unitsText(y, sp[y])}. Plot one of them, or give <code>${esc(y)}</code> one unit in the results (Post-process)`);
   if (!out.lines.length) out.none = `No numbers of ${(p.y || []).map(y => `<code>${esc(y)}</code>`).join(', ') || 'y'} over <code>${esc(p.x)}</code> in these runs.`;
   return out;
 }
@@ -5106,17 +5160,17 @@ function plotLogTicks(a, b, two) {  // (a log axis over [a, b]: powers of 2, or 
 const plotFmt = v => { if (!plotNum(v)) return String(v); const a = Math.abs(v); return a && (a >= 1e5 || a < 1e-3) ? v.toExponential(a >= 1e5 && Number.isInteger(v / 10 ** Math.floor(Math.log10(a))) ? 0 : 1).replace('e+', 'e') : String(+v.toPrecision(4)); };
 // Units of the values (Post-process: unit of a value taken or a derived column; as edited there), for labels: bw [GB/s]
 function unitOf(k) {
-  const f = runPost && runPost.name === runSel && runPost.form, xs = f ? [...(f.extract || []), ...(f.derive || [])] : [], e = xs.find(x => x.name === k && x.unit) || xs.find(x => x.name === k);  // (a name of each code: its column's unit, the first's)
-  if (e) return e.unit || '';
+  const f = runPost && runPost.name === runSel && runPost.form, p = f ? ppPost(f) : {extract: [], derive: []}, xs = [...p.extract, ...p.derive], i = colKeys(xs).indexOf(k);
+  if (i >= 0) return showUnit(xs[i]);  // (its column's: the unit in the results)
   const u = (runData && runData.units) || {};
   return u[k] || {elapsed_s: 's', elapsed: 's'}[k] || '';
 }
-const withUnit = (n, u) => u ? `${n} [${u}]` : n;
+const withUnit = (n, u) => u && !String(n).endsWith(` [${u}]`) ? `${n} [${u}]` : n;  // (time_M [µs], a name in several units: as it is)
 // the units a unit field offers: those of the study's other values first, then common ones
 const UNITS = [['time', ['s', 'ms', 'µs', 'ns', 'min', 'h']], ['rate', ['GB/s', 'MB/s', 'GiB/s', 'TB/s', 'MFlop/s', 'GFlop/s', 'TFlop/s', 'Flop/s', 'it/s', 'sites/s']],
                ['size', ['B', 'kB', 'MB', 'GB', 'GiB', 'TB']], ['other', ['%', 'W', 'J', 'Hz', 'GHz', 'iterations']]];
 function unitOpts(f) {
-  const used = [...new Set([...(f.extract || []), ...(f.derive || [])].map(x => x.unit).filter(Boolean))];
+  const used = [...new Set([...(f.extract || []), ...(f.derive || [])].flatMap(x => [x.unit, x.show]).filter(Boolean))];
   return [...used.map(u => [u, 'in this study']), ...UNITS.flatMap(([g, us]) => us.filter(u => !used.includes(u)).map(u => [u, g]))];
 }
 function plotYUnits(p) {  // (a plot's y label with units: one shared unit at the end, else each its own)
@@ -5361,7 +5415,7 @@ function plotCardHtml(p, i) {
   runPlot.cache[i] = P;
   const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && a !== p.panels && plotDistinct(runs, a).length > 1), ...Object.keys(p.fixed || {}).filter(a => a !== p.panels)])];
   const fixedHtml = others.map(a => `<label title="only the runs with this ${esc(a)} (all: they are mixed into the points)">${esc(a)} <select data-pfix="${esc(a)}" style="width:auto">${opt('', (p.fixed || {})[a] ?? '', 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String((p.fixed || {})[a] ?? ''), String(v))).join('')}</select></label>`).join('');
-  const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (not in the runs)`)}</select>`}${p.y.length > 1 ? `<button class="small" data-pyrm="${j}" title="Remove this y">✕</button>` : ''}</span>`).join('');
+  const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (${(sp => sp ? `in ${Object.keys(sp).length} units: choose one` : 'not in the runs')((runPost && runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(runPost.form)) : {})[y])})`)}</select>`}${p.y.length > 1 ? `<button class="small" data-pyrm="${j}" title="Remove this y">✕</button>` : ''}</span>`).join('');
   const has = k => p[k] && Object.keys(p[k]).length;
   const colors = P.lines.length > 1 || has('colors') || has('labels') || has('offsets') ? P.lines.map((l, li) => `<span class="row" style="gap:3px"><input type="number" data-poff="${esc(l.label)}" value="${esc(String((p.offsets || {})[l.label] || 0))}" step="1" min="-200" max="200" class="poff${(p.offsets || {})[l.label] ? ' on' : ''}" title="move ${esc(l.label)} sideways by this many pixels (negative: left), e.g. when its markers lie on top of another line's; its values stay as they are"><input type="color" data-pcol="${esc(l.label)}" value="${plotColor(p, l, li, plotDark() ? 'dark' : 'light')}" title="the colour of ${esc(l.label)}" style="width:26px;height:20px;padding:0;border:0;background:none"><input type="text" data-plabel="${esc(l.label)}" value="${esc((p.labels || {})[l.label] || '')}" placeholder="${esc(l.text)}" style="width:${Math.min(220, Math.max(90, 12 + 7 * l.text.length))}px" spellcheck="false" title="its label in the legend (empty: the line label below, ${esc(p.label || plotLineLabel(p))}); {NAME} of a value is filled in"></span>`).join('')
     + (has('offsets') ? '<button class="small" data-poffreset title="Every line where its values are again">no shifts</button>' : '')
@@ -7529,13 +7583,16 @@ function resultsTable(d) {
   if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : 'Every completed run is left out (Post-process → Runs).') : 'No completed runs yet.'}</p>`;
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
-  return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num">${esc(m)}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
+  return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
     ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(d, r.rep)}${r.run.state !== 'completed' ? ' ' + badge(r.run.state) : ''}</td>
       <td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }
 // why a value of a row of the results is missing: its problem (Post-process could not take it), the run's state
+// a column's name without its unit (a name in several units: NAME [UNIT], its unit shown below it)
+const colName = m => (u => u && m.endsWith(` [${u}]`) ? m.slice(0, -u.length - 3) : m)(unitOf(m));
 function missingWhy(r, m) {
+  m = colName(m);
   const pr = (r.run.problems || []).find(x => String(x).startsWith(m + ':'));
   return pr ? String(pr) : r.run.state !== 'completed' ? `no ${m}: the run ${r.run.state}` : `no ${m}`;
 }
