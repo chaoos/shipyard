@@ -230,6 +230,9 @@ pre.jobscript .jrep { color: var(--muted); font-size: 11.5px; user-select: none;
 pre.jobscript .jcaret { cursor: pointer; color: var(--accent); user-select: none; display: inline-block; width: 2ch; }
 pre.jobscript .jcaret::before, pre.jobscript .jblkh::before { content: attr(data-d); }
 pre.jobscript .jcaret:hover { color: var(--fg); }
+/* a line that sources an env.sh: the whole line opens or closes the file under it, as its caret does */
+pre.jobscript .jenvl { cursor: pointer; border-radius: 3px; }
+pre.jobscript .jenvl:hover { background: var(--code); text-decoration: underline dotted; }
 pre.jobscript .jblkh { color: var(--muted); font-style: italic; user-select: none; }
 pre.jobscript .jbl { display: block; }
 /* the env.sh a source line of an environment loads: shown under it when its caret is opened (not part of the script) */
@@ -6965,13 +6968,14 @@ function jobHtml(p) {
   let envN = 0;
   const envFile = (slot, line) => {
     const text = (j.env_files || {})[slot];
-    if (text == null) return {caret: '', box: ''};
+    if (text == null) return {caret: '', box: '', wrap: h => h};
     const key = `${slot}#${envN++}`, open = jobEnvOpen.has(key), path = line.replace(/^source\s+/, '').replace(/^'(.*)'$/, '$1');
     return {caret: `<span class="jcaret" data-jenv="${esc(key)}" data-d="${open ? '▾' : '▸'}" title="${open ? 'Close' : 'Show'} what it loads: the env.sh of the build${slot === 'env' ? '' : ' ' + esc(slot)} (as its recipe writes it)"></span>`,
-            box: open ? `<span class="jfile" data-d="${esc(path)}:">${esc(String(text).replace(/\n$/, ''))}</span>` : ''};
+            box: open ? `<span class="jfile" data-d="${esc(path)}:">${esc(String(text).replace(/\n$/, ''))}</span>` : '',
+            wrap: h => `<span class="jenvl" data-jenv="${esc(key)}" title="click: ${open ? 'close' : 'show'} what it loads (the env.sh of the build${slot === 'env' ? '' : ' ' + esc(slot)})">${h}</span>`};
   };
   const envLines = pre => { const f = envFile('env', 'source ' + j.env_sh); return [`<span class="jc"># {env}: the build's environment (its env.sh), then the run settings</span>`,
-    `${f.caret}<span class="tk" style="--c:var(${col(bl)})" title="the env.sh of the build (when submitted: of its snapshot)">source ${esc(j.env_sh)}</span>${f.box}`,
+    `${f.caret}<span class="tk" style="--c:var(${col(bl)})" title="the env.sh of the build (when submitted: of its snapshot)">${f.wrap('source ' + esc(j.env_sh))}</span>${f.box}`,
     ...j.env.map(e => `<span class="tk" style="--c:var(${col(e.layer)})" title="${esc(e.why || (e.layer !== null ? 'from ' + L[e.layer].name : ''))}">${toks(e.tokens)}</span>`),
     ...(j.requires.length ? [`<span class="jc"># it stops if one of these is not set: ${esc(j.requires.join(' '))} (requires_run_env)</span>`] : []),
     `<span class="jc"># (then the environment as it is now, its nodes and modules: into shipyard-run.txt)</span>`].join('\n' + pre).replace(/(class="jfile"[^>]*>[^<]*<\/span>)\n/, '$1'); };
@@ -6985,8 +6989,8 @@ function jobHtml(p) {
       const ls = String(t.value).split('\n'), slot = ((ls[0] || '').match(/^# \{(.+?)\.env\}/) || [])[1];
       let boxed = false;
       body = ls.map((l, k) => {
-        const f = slot && /^source\s/.test(l) ? envFile(slot, l) : {caret: '', box: ''};
-        const s = (k ? (boxed ? indent : '\n' + indent) : '') + f.caret + esc(l) + f.box;
+        const f = slot && /^source\s/.test(l) ? envFile(slot, l) : {caret: '', box: '', wrap: h => h};
+        const s = (k ? (boxed ? indent : '\n' + indent) : '') + f.caret + f.wrap(esc(l)) + f.box;
         boxed = !!f.box;
         return s;
       }).join('');
