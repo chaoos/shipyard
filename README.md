@@ -361,7 +361,12 @@ is kept while the page refreshes, and in the browser.
   `shipyard renamed quda:old quda:new`, `renamed old new`, `renamed @old @new`,
   `renamed @daint @daint%gnu`.
 - **Cleaning up:** directories a machine no longer builds stay until *Clean up…* or
-  `shipyard prune MACHINE` lists them with sizes and removes the chosen ones.
+  `shipyard prune MACHINE` lists them with sizes and file counts and removes the chosen ones. On the
+  page it runs in the background: looking (the sizes take a while) and removing go on while the page
+  shows something else, and the machine shows it as it is when you come back (what was found stays
+  until *✕ Close*). Removing shows a bar, the files and directories removed of those found (and
+  about how much of the size), and the path it is at; *Cancel* stops it (what is removed by then is
+  gone, the rest stays: *Look again* for the sizes now).
 - **Remotes:** *⟳ Check remotes* (`shipyard remote`) asks each code's remote with `git ls-remote`,
   on demand: commits on the remote (↓), not pushed (↑), local changes (✎). While it runs, each code's
   badge says *checking…* until its remote has answered (a few codes at once; *checking remotes: 2 of

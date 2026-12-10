@@ -186,11 +186,20 @@ class Handler(BaseHandler):
   def post_machine_test(self, arg, name):
     self.send_json({"output": self.hub.test_machine(name)})
 
-  def post_orphans(self, arg, name):
-    self.send_json({"items": self.hub.orphans(name, int(arg.get("days", 30)))})
+  def post_orphans(self, arg, name):  # (the clean-up: in the background; its state, as get_cleanup)
+    self.send_json(self.hub.cleanup_look(name, int(arg.get("days", 30))))
 
   def post_prune(self, arg, name):
-    self.send_json({"removed": self.hub.prune(name, arg.get("items") or [], int(arg.get("days", 30)))})
+    self.send_json(self.hub.cleanup_remove(name, arg.get("items") or [], int(arg.get("days", 30))))
+
+  def get_cleanup(self, arg, name):
+    self.send_json(self.hub.cleanup_state(name))
+
+  def post_cleanup_cancel(self, arg, name):
+    self.send_json(self.hub.cleanup_cancel(name))
+
+  def post_cleanup_close(self, arg, name):
+    self.send_json(self.hub.cleanup_close(name))
 
   @staticmethod
   def refs_of(path) -> dict:  # (refs: the names, ref_kinds: [name, branch | origin | tag])
@@ -369,6 +378,9 @@ Handler.ROUTES = [
   ("POST", r"/api/machine/([^/]+)/test", Handler.post_machine_test),
   ("POST", r"/api/machine/([^/]+)/orphans", Handler.post_orphans),
   ("POST", r"/api/machine/([^/]+)/prune", Handler.post_prune),
+  ("GET", r"/api/machine/([^/]+)/cleanup", Handler.get_cleanup),
+  ("POST", r"/api/machine/([^/]+)/cleanup/cancel", Handler.post_cleanup_cancel),
+  ("POST", r"/api/machine/([^/]+)/cleanup/close", Handler.post_cleanup_close),
   ("GET", r"/api/studies", Handler.get_studies),
   ("POST", r"/api/studies", Handler.post_study_create),
   ("POST", r"/api/studies/glob", Handler.post_studies_glob),

@@ -2293,6 +2293,7 @@ function fromHash() {
   $('#nav-run').classList.toggle('active', view === 'run');
   $('#nav-builds').classList.toggle('active', view === 'builds');
   $('#nav-config').classList.toggle('active', view === 'config');
+  if (view === 'config' && cfgSel && cfgSel.kind === 'machines' && cfgSel.name) cleanLoad(cfgSel.name);  // (back: its clean-up as it is now)
   if (state) renderNav();
 }
 
@@ -3732,6 +3733,7 @@ function renderCfgEditor() {
   const key = `${kind}/${name}/${cfgTab}`;
   if (cfgShown === key) return;  // (keeps what is being typed)
   cfgShown = key; cfgDirty = false; cfgOut = '';
+  if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
   if (cfgStepOf !== kind + '/' + name) { cfgStep = ''; cfgStepOf = kind + '/' + name; }
   const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
     : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
@@ -3793,7 +3795,7 @@ function renderCfgEditor() {
     <div class="tabs"><a class="${cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a></div>
     ${cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
     ${kind === 'codes' && cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
-    <div id="cfg-out"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
+    <div id="cfg-clean"></div><div id="cfg-out"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
   ed.querySelectorAll('.fields').forEach(syncSource);
   bsMode();
   if (kind === 'codes' && name) bsOffer(name);
@@ -3885,7 +3887,78 @@ function gatherForm() {
   return f;
 }
 
-let cfgOrphans = [];
+// --- a machine's clean-up (Clean up…): on the server, in the background; shown as it is whenever the machine is, its
+// state followed while it looks or removes (the page may show something else meanwhile and come back)
+const cleanSt = {};  // {machine: its state (the server's cleanup_state)}
+let cleanTimer = null;
+const cleanBusy = st => st && (st.state === 'looking' || st.state === 'removing');
+const cleanShown = name => view === 'config' && cfgSel && cfgSel.kind === 'machines' && cfgSel.name === name;
+async function cleanLoad(name) {
+  clearTimeout(cleanTimer);
+  try { cleanSt[name] = await api(`/api/machine/${encodeURIComponent(name)}/cleanup`); } catch (e) { return; }
+  if (!cleanShown(name)) return;
+  cleanRender(name);
+  if (cleanBusy(cleanSt[name])) cleanTimer = setTimeout(() => cleanShown(name) && cleanLoad(name), 1000);
+}
+function cleanRender(name) {
+  const el = $('#cfg-clean'), st = cleanSt[name] || {state: 'none'}, b = $('[data-cfg=orphans]');
+  if (b) { b.classList.toggle('busy', cleanBusy(st)); b.disabled = cleanBusy(st); }
+  if (!el) return;
+  const h = cleanHtml(name, st);
+  if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; }  // (unchanged: left alone, its boxes as ticked)
+}
+async function cleanStart(name) {
+  try { cleanSt[name] = await api(`/api/machine/${encodeURIComponent(name)}/orphans`, {}); } catch (e) { return toast(e.message, 8000); }
+  cleanLoad(name);
+}
+async function cleanAct(what, name) {
+  if (!name) return;
+  const st = cleanSt[name] || {}, url = `/api/machine/${encodeURIComponent(name)}`;
+  try {
+    if (what === 'remove') {
+      const items = [...document.querySelectorAll('#cfg-clean [data-orphan]')].filter(c => c.checked).map(c => st.items[+c.dataset.orphan]);
+      if (!items.length) return toast('Nothing ticked');
+      const kb = items.reduce((a, i) => a + (i.kb || 0), 0);
+      if (!confirm(`Remove on ${name} (${fmtMem(kb)}): ${items.map(cleanName).join(', ')}?`)) return;
+      cleanSt[name] = await api(`${url}/prune`, {items: items.map(i => ({code: i.code, dir: i.dir, env: i.env}))});
+    } else if (what === 'cancel') {
+      if (!confirm(`Stop removing on ${name}? What is removed by then stays removed; the rest stays.`)) return;
+      cleanSt[name] = await api(`${url}/cleanup/cancel`, {});
+    } else if (what === 'close') cleanSt[name] = await api(`${url}/cleanup/close`, {});
+    else if (what === 'again') return cleanStart(name);
+  } catch (e) { toast(e.message, 8000); }
+  cleanLoad(name);
+}
+const cleanName = i => i.kind === 'snapshot' ? `snapshot of build ${i.build}` : i.whole ? `${i.code} (the whole code)` : `${i.code}:${i.variant || i.dir}${i.env ? ' in ' + i.env : ''}`;
+const nfmt = n => Number(n || 0).toLocaleString('en-US');
+function cleanHtml(name, st) {
+  if (!st || st.state === 'none') return '';
+  const close = cleanBusy(st) ? '' : '<button class="small" data-clean="close" title="Close: forget what was found (Clean up… looks again)">✕ Close</button>';
+  const head = (text, extra = '') => `<div class="row" style="margin-top:10px"><b>Clean up ${esc(name)}</b><span class="meta">${text}</span><span style="margin-left:auto" class="row">${extra}${close}</span></div>`;
+  const since = t => t ? `${Math.max(0, Math.round(Date.now() / 1000 - t))} s` : '';
+  if (st.state === 'looking') return head(`looking… (${since(st.started)}: the sizes of its directories; you may go elsewhere meanwhile, it goes on)`) + '<div class="pbar busy"><div></div></div>';
+  if (st.state === 'error') return head('') + `<div class="err-inline">${esc(st.error || 'failed')}</div>`;
+  if (st.state === 'removing') {
+    const p = st.progress || {}, pct = p.files ? Math.min(100, Math.round(100 * p.done / p.files)) : undefined;
+    const what = (st.items || []).filter(i => (st.chosen || []).some(([c, d, e]) => c === i.code && d === i.dir && e === i.env));
+    return head(st.cancel ? 'cancelling…' : `removing… (${since(st.removing_since)}; you may go elsewhere meanwhile, it goes on)`,
+        `<button class="small" data-clean="cancel" ${st.cancel ? 'disabled' : ''} title="Stop removing: what is removed by then stays removed">Cancel</button>`)
+      + progBar({pct}) + `<div class="meta">${p.files ? `${nfmt(p.done)} of ${nfmt(p.files)} files and directories (${pct}%) · about ${fmtMem(p.kb * Math.min(1, p.done / p.files))} of ${fmtMem(p.kb)}` : `${nfmt(p.done)} files and directories`}: ${what.map(i => esc(cleanName(i))).join(', ')}</div>`
+      + (p.current ? `<div class="meta mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(p.current)}">${esc(p.current)}</div>` : '');
+  }
+  const items = st.items || [], total = items.reduce((a, i) => a + (i.kb || 0), 0);
+  const note = st.state === 'removed' ? `<div class="banner info" style="margin:6px 0">Removed ${(st.removed || []).map(i => esc(cleanName(i))).join(', ')} (${fmtMem((st.removed || []).reduce((a, i) => a + (i.kb || 0), 0))}).</div>`
+    : st.state === 'cancelled' ? `<div class="banner warn" style="margin:6px 0">Cancelled after ${nfmt((st.progress || {}).done)} of ${nfmt((st.progress || {}).files)} files and directories: what was removed by then is gone, the rest is still there. The sizes below are from before: <a data-clean="again">look again</a>.</div>` : '';
+  if (!items.length) return head('') + note + `<p class="help">Nothing ${st.state === 'found' ? '' : 'more '}to clean up on ${esc(name)}: every directory there belongs to a code and variant built there.</p>`;
+  return head(st.looked ? `looked ${ago(st.looked)}` : '', `<button class="small" data-clean="again" title="Look again (the sizes now)">Look again</button>`) + note
+    + `<p class="help">On ${esc(name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
+    <table class="orphans"><tr><th></th><th>code, variant</th><th class="num">size</th><th class="num">files</th><th>last build</th></tr>${items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
+      <td><b>${esc(i.code || 'snapshot')}</b>${i.kind === 'snapshot' ? ` <span class="meta">of build ${esc(String(i.build))}</span>` : i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant || i.dir) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
+        <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
+      <td class="num">${fmtMem(i.kb)}</td><td class="num">${i.files ? nfmt(i.files) : ''}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${ago(i.last.finished)}` : ''}</td></tr>`).join('')}
+      <tfoot><tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td class="num">${nfmt(items.reduce((a, i) => a + (i.files || 0), 0))}</td><td></td></tr></tfoot></table>
+    <button class="primary" data-clean="remove">Remove selected</button>`;
+}
 function cfgShowOut(html) { cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
 
 async function cfgAction(what) {
@@ -3905,27 +3978,6 @@ async function cfgAction(what) {
       if (!confirm(`Delete ${kind.slice(0, -1)} ${name}? (Its builds stay on the machines and in the history.)`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
       toast(r.note || `Removed from ${r.file}`); cfgDirty = false; cfgShown = null; cfgHash(); await loadConfig();
-    } else if (what === 'orphans') {
-      cfgShowOut(`<p class="meta">Looking at ${esc(name)}…</p>`);
-      const r = await api(`/api/machine/${encodeURIComponent(name)}/orphans`, {});
-      if (!r.items.length) return cfgShowOut(`<p class="help">Nothing to clean up on ${esc(name)}: every directory there belongs to a code and variant built there.</p>`);
-      const total = r.items.reduce((a, i) => a + i.kb, 0);
-      cfgShowOut(`<p class="help">On ${esc(name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
-        <table class="orphans"><tr><th></th><th>code, variant</th><th class="num">size</th><th>last build</th></tr>${r.items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
-          <td><b>${esc(i.code)}</b>${i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
-            <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
-          <td class="num">${fmtMem(i.kb)}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${ago(i.last.finished)}` : ''}</td></tr>`).join('')}
-          <tfoot><tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td></td></tr></tfoot></table>
-        <button class="primary" data-cfg="prune">Remove selected</button>`);
-      cfgOrphans = r.items;
-    } else if (what === 'prune') {
-      const items = [...document.querySelectorAll('[data-orphan]')].filter(c => c.checked).map(c => cfgOrphans[+c.dataset.orphan]);
-      if (!items.length) return;
-      if (!confirm(`Remove on ${name}: ${items.map(i => i.whole ? i.code + ' (the whole code)' : i.code + ':' + i.variant + (i.env ? ' in ' + i.env : '')).join(', ')}?`)) return;
-      const b = document.querySelector('[data-cfg=prune]'); pulse(b, true);
-      const r = await api(`/api/machine/${encodeURIComponent(name)}/prune`, {items: items.map(i => ({code: i.code, dir: i.dir, env: i.env}))});
-      toast(`Removed ${r.removed.length} on ${name}`);
-      return cfgAction('orphans');
     } else if (what === 'test') {
       cfgShowOut('<p class="meta">Testing…</p>');
       const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
@@ -3936,9 +3988,9 @@ async function cfgAction(what) {
 
 function leaveCfg() { return !cfgDirty || confirm('Discard the changes you have not saved?'); }
 
-document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor')) cfgDirty = true; });
+document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) cfgDirty = true; });
 document.addEventListener('change', ev => {
-  if (ev.target.closest('#cfg-editor')) cfgDirty = true;
+  if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) cfgDirty = true;  // (what to clean up: no setting)
   if (ev.target.id === 'cfg-commit') api('/api/config/commit', {on: ev.target.checked}).then(loadConfig).catch(e => { toast(e.message, 6000); loadConfig(); });
 });
 document.addEventListener('click', ev => {
@@ -3949,7 +4001,10 @@ document.addEventListener('click', ev => {
   const ct = t.closest('[data-ctab]');
   if (ct) { if (ct.dataset.ctab !== cfgTab && leaveCfg()) { cfgTab = ct.dataset.ctab; renderCfgEditor(); } return; }
   const c = t.closest('[data-cfg]');
+  if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(cfgSel.name); return; }  // (in the background: cleanLoad follows it)
   if (c) { if (c.classList.contains('busy')) return; pulse(c, true); cfgAction(c.dataset.cfg).finally(() => pulse(c, false)); return; }
+  const cl = t.closest('[data-clean]');
+  if (cl && !cl.disabled) { cleanAct(cl.dataset.clean, cfgSel && cfgSel.name); return; }
   const add = t.closest('[data-cfg-add]');
   if (add) {
     cfgDirty = true;

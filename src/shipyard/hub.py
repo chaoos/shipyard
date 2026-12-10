@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import secrets
+import selectors
 import shlex
 import shutil
 import subprocess
@@ -152,6 +153,64 @@ class SshTarget:
     if not self.local:
       self.hub.contact_ok(self.name)
     return r.stdout
+
+  def sh_lines(self, script, on_line, cancelled=lambda: False, timeout=86400) -> bool:
+    """Run a bash script on the target, each line it prints passed to on_line as it comes. cancelled(): checked
+    while it runs; true: the script is stopped (its process group, there too) and this returns False."""
+    if self.disconnected and not self.local:
+      raise Disconnected(f"{self.name} is disconnected (connect it in the connection overlay)")
+    # (the script's process group, to stop it: its first line, pgid N)
+    script = "echo pgid $(ps -o pgid= $$ | tr -d ' ')\n" + script
+    cmd = ["bash", "-s"] if self.local else [*SSH, self.host, "bash -s"]
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=Path.home(),
+                         start_new_session=self.local)
+    p.stdin.write(script.encode()); p.stdin.close()
+    sel, buf, pgid, err, start = selectors.DefaultSelector(), b"", None, b"", time.time()
+    sel.register(p.stdout, selectors.EVENT_READ); sel.register(p.stderr, selectors.EVENT_READ)
+    stop = False
+    while sel.get_map():
+      if cancelled() or time.time() - start > timeout:
+        stop = True
+        break
+      for k, _ in sel.select(0.5):
+        data = os.read(k.fd, 65536)
+        if not data:
+          sel.unregister(k.fileobj)
+          continue
+        if k.fileobj is p.stderr:
+          err = (err + data)[-4000:]
+          continue
+        buf += data
+        *lines, buf = buf.split(b"\n")
+        for line in lines:
+          text = line.decode(errors="replace")
+          if pgid is None and text.startswith("pgid "):
+            pgid = text[5:].strip()
+          else:
+            on_line(text)
+    if stop:
+      if pgid and pgid.isdigit():
+        try:
+          if self.local:
+            os.killpg(int(pgid), 15)
+          else:
+            subprocess.run([*SSH, self.host, f"kill -TERM -- -{pgid} 2>/dev/null; true"], capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+          pass
+      p.kill()
+      p.wait()
+      return False
+    if buf:
+      on_line(buf.decode(errors="replace"))
+    rc = p.wait()
+    if rc:
+      msg = err.decode(errors="replace").strip() or f"exit code {rc}"
+      if not self.local and rc == 255:
+        self.hub.contact_failed(self.name, msg)
+      raise RuntimeError(f"{self.name}: {msg}")
+    if not self.local:
+      self.hub.contact_ok(self.name)
+    return True
 
   def connected(self) -> int | None:
     """The pid of the shared ssh connection if it is open (asks the local master, never logs in)."""

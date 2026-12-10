@@ -241,12 +241,102 @@ class Editing:
     log.info(f"machine {old} renamed to {new}: {n} builds moved")
     return n
 
+  # the clean-up of a machine in the background (the page: it goes on while the page shows something else)
+  def cleanup_state(self, name) -> dict:
+    """{state: none, looking, found, removing, removed, cancelled, error; items (found); removed; error; progress:
+    {files, done, kb, current}; started}: the clean-up of machine name as it is now."""
+    with self.lock:
+      st = getattr(self, "_cleanups", {}).get(name)
+      return json.loads(json.dumps(st)) if st else {"state": "none"}
+
+  def _cleanup_set(self, name, **kw):
+    with self.lock:
+      if not hasattr(self, "_cleanups"):
+        self._cleanups = {}
+      st = self._cleanups.setdefault(name, {})
+      if kw.pop("fresh", False):
+        st.clear()
+      st.update(kw)
+      return st
+
+  def cleanup_look(self, name, days=30) -> dict:
+    """Starts looking at machine name for what is left (orphans), in the background."""
+    import threading
+    self.machine(name)
+    with self.lock:
+      if self.cleanup_state(name)["state"] in ("looking", "removing"):
+        return self.cleanup_state(name)
+      self._cleanup_set(name, fresh=True, state="looking", started=time.time())
+
+    def work():
+      try:
+        self._cleanup_set(name, state="found", items=self.orphans(name, days), looked=time.time())
+      except Exception as e:  # noqa: BLE001
+        self._cleanup_set(name, state="error", error=str(e))
+    threading.Thread(target=work, daemon=True, name=f"cleanup-look-{name}").start()
+    return self.cleanup_state(name)
+
+  def cleanup_remove(self, name, chosen: list[dict], days=30) -> dict:
+    """Starts removing the chosen of what was found on machine name, in the background, its progress counted by
+    the files and directories found (cleanup_state)."""
+    import threading
+    with self.lock:
+      st = self.cleanup_state(name)
+      if st["state"] in ("looking", "removing"):
+        raise ValueError(f"{name}: the clean-up is busy ({st['state']})")
+      want = {(c.get("code"), c.get("dir"), c.get("env")) for c in chosen}
+      items = [i for i in st.get("items") or [] if (i["code"], i["dir"], i["env"]) in want]
+      if not items:
+        raise ValueError("Nothing chosen (look again: Clean up…)")
+      self._cleanup_set(name, state="removing", chosen=[[i["code"], i["dir"], i["env"]] for i in items], error=None, cancel=False,
+                        progress={"files": sum(i.get("files") or 0 for i in items), "kb": sum(i.get("kb") or 0 for i in items),
+                                  "done": 0, "current": ""}, removing_since=time.time())
+
+    def progress(n, path):
+      with self.lock:
+        p = self._cleanups[name]["progress"]
+        p.update(done=n, current=path or p["current"])
+
+    def work():
+      try:
+        got = self.prune(name, [{"code": c, "dir": d, "env": e} for c, d, e in self._cleanups[name]["chosen"]], days, progress,
+                         lambda: self._cleanups[name].get("cancel"))
+        if got is None:
+          self._cleanup_set(name, state="cancelled")
+        else:
+          gone = {(i["code"], i["dir"], i["env"]) for i in got}
+          with self.lock:
+            st = self._cleanups[name]
+            st["removed"] = [i for i in st.get("items") or [] if (i["code"], i["dir"], i["env"]) in gone]
+            st["items"] = [i for i in st.get("items") or [] if (i["code"], i["dir"], i["env"]) not in gone]
+            st["state"], st["finished"] = "removed", time.time()
+      except Exception as e:  # noqa: BLE001
+        self._cleanup_set(name, state="error", error=str(e))
+    threading.Thread(target=work, daemon=True, name=f"cleanup-remove-{name}").start()
+    return self.cleanup_state(name)
+
+  def cleanup_cancel(self, name) -> dict:
+    with self.lock:
+      if self.cleanup_state(name)["state"] == "removing":
+        self._cleanup_set(name, cancel=True)
+    return self.cleanup_state(name)
+
+  def cleanup_close(self, name) -> dict:
+    """Forgets the clean-up of machine name (not while it is busy)."""
+    with self.lock:
+      st = self.cleanup_state(name)
+      if st["state"] in ("looking", "removing"):
+        raise ValueError(f"{name}: the clean-up is busy ({st['state']}): wait, or cancel it")
+      getattr(self, "_cleanups", {}).pop(name, None)
+    return {"state": "none"}
+
   # directories on a machine of codes and variants it no longer builds
-  def orphans(self, name, days=30) -> list[dict]:
+  def orphans(self, name, days=30, sizes=True) -> list[dict]:
     """What is left on machine name of codes and variants no longer built there (renamed, removed, no longer
-    on it, or in an environment it no longer has): [{code, dir, variant, env, whole, paths, kb}]; whole: the
+    on it, or in an environment it no longer has): [{code, dir, variant, env, whole, paths, kb, files}]; whole: the
     code is not built there at all (its repository goes too, and its directories in every environment).
-    Also study builds (kind params) and snapshots (kind snapshot) no study has used for days."""
+    Also study builds (kind params) and snapshots (kind snapshot) no study has used for days. files: how many
+    files and directories (what removing them goes through). sizes: False: without kb, files (quick)."""
     cfg, m = self.config(), self.machine(name)
     root = self.root(m)
     keep = {(variant_dir(env_of(t) or ""), c, variant_dir(v)) for c in cfg.codes for v in cfg.variants(c)
@@ -315,16 +405,20 @@ true""", timeout=60).decode("utf-8", "replace")
         items.append({"code": None, "dir": path, "env": None, "variant": None, "whole": False, "kind": "snapshot",
                       "build": bid, "paths": [path]})
     paths = [p for i in items for p in i["paths"]]
-    sizes = {}
-    if paths:
-      du = m.sh(f"cd {shlex.quote(root)} && du -sk -- {' '.join(shlex.quote(p) for p in paths)} 2>/dev/null; true",
-                timeout=300).decode("utf-8", "replace")
+    kbs, counts = {}, {}
+    if paths and sizes:  # (the size; and how many files and directories, which removing goes through)
+      qp = " ".join(shlex.quote(p) for p in paths)
+      du = m.sh(f"cd {shlex.quote(root)} && du -sk -- {qp} 2>/dev/null; du -s --inodes -- {qp} 2>/dev/null | sed 's/^/n /'; true",
+                timeout=3600).decode("utf-8", "replace")
       for line in du.splitlines():
-        kb, _, p = line.partition("\t")
-        if kb.isdigit():
-          sizes[p] = int(kb)
+        n, _, p = line.partition("\t")
+        if n.startswith("n ") and n[2:].isdigit():
+          counts[p] = int(n[2:])
+        elif n.isdigit():
+          kbs[p] = int(n)
     for i in items:
-      i["kb"] = sum(sizes.get(p, 0) for p in i["paths"])
+      i["kb"] = sum(kbs.get(p, 0) for p in i["paths"])
+      i["files"] = sum(counts.get(p, 0) for p in i["paths"])
       i.setdefault("kind", "code" if i["whole"] else "variant")
       if i["kind"] == "snapshot":
         i["last"] = dict(self.one("SELECT id, finished, state FROM builds WHERE id=?", (i["build"],))) if \
@@ -346,20 +440,32 @@ true""", timeout=60).decode("utf-8", "replace")
       i["last"] = dict(last[0]) if last else None
     return items
 
-  def prune(self, name, chosen: list[dict] | None = None, days=30) -> list[dict]:
+  def prune(self, name, chosen: list[dict] | None = None, days=30, progress=None, cancelled=lambda: False) -> list[dict]:
     """Removes on machine name what orphans finds (chosen: [{code, dir}] of those; None: all), not while a
-    build runs there. Returns what was removed."""
+    build runs there. Returns what was removed. progress(n, path): every so many files and directories removed
+    (how many so far, the last); cancelled(): true: stopped (what is removed by then is gone; returns None)."""
     with self.lock:
       if any(base_of(r["machine"]) == name for r in
              self.q(f"SELECT machine FROM builds WHERE state IN ({','.join('?' * len(ACTIVE))})", ACTIVE)):
         raise ValueError(f"Builds are queued or running on {name}: clean up when they are done")
-    items = self.orphans(name, days)
+    items = self.orphans(name, days, sizes=False)
     if chosen is not None:
       want = {(c.get("code"), c.get("dir"), c.get("env")) for c in chosen}
       items = [i for i in items if (i["code"], i["dir"], i["env"]) in want]
     if not items:
       return []
     m, root = self.machine(name), self.root(self.machine(name))
+    paths = [p for i in items for p in i["paths"]]
+    if paths:  # (first their files, counted as they go: the most of the time; then the rest, as before)
+      def line(text):
+        n, _, p = text.partition(" ")
+        if progress and n.isdigit():
+          progress(int(n), re.sub(r"^removed (directory )?'(.*)'$", r"\2", p))
+      done = m.sh_lines(f"cd {shlex.quote(root)} || exit 1\nLC_ALL=C rm -rfv -- {' '.join(shlex.quote(p) for p in paths)} | "
+                        "awk '{n++} n % 200 == 0 {print n, $0; fflush()} END {print n + 0, \"\"}'\n", line, cancelled)
+      if not done:
+        log.info(f"cleaning up on {name}: cancelled")
+        return None
     lines = [f"cd {shlex.quote(root)} || exit 1"]
     for i in items:
       if i.get("kind") == "snapshot":
