@@ -650,7 +650,7 @@ examples:
    `--dependency=aftercorr`, so each point waits only for its own warm-up; one that fails cancels the
    runs waiting for it, *Run* then runs both; the shell launcher just runs them first), and they
    are left out of `summary.csv` (still in `results.csv`, column `warmup`). Each run records whether it is a
-   warm-up run: of each batch of runs of a point (*Run*, *Run again*) the first ones. The page marks them *warm-up* (a tinted row in
+   warm-up run: of each batch of runs of a point (*Run…*) the first ones. The page marks them *warm-up* (a tinted row in
    Runs, a badge by their repeat there, in a run's details, Results and Post-process → Runs).
    Plot, Results and Post-process have two boxes, *warm-up runs* and *repeat runs* (the same for the
    three; by default repeat runs only): the runs they use, e.g. to plot the warm-up runs alone or
@@ -886,8 +886,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   Each run records what it was submitted with (its job script and files, run environment, sbatch options, its
   build); one that would be submitted differently now is marked **outdated**, with why (*the job script or its
   files changed*, *built anew since*, …). Next to the switch, each machine shows how its trials went, as the study
-  is now: *✓ ok* (completed, values found), *no values*, *outdated*, *failed*, *under way* or *none*. *Run*,
-  and *Run again* ask first, with the runs and node-hours per machine, the builds still to make,
+  is now: *✓ ok* (completed, values found), *no values*, *outdated*, *failed*, *under way* or *none*. *Run…*
+  asks first, with the runs and node-hours, the builds still to make,
   how the trials went on those machines, and the shared data still on them (sizes; tick and delete it there,
   or run with it). A study's job script or patch changed by hand (not through the page) is read anew.
 - **Following:** `squeue`/`sacct` per machine, every 20 s while something runs and 90 s while
@@ -989,14 +989,17 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   state, progress, errors, and a link to each in the Builds view, `#/build/ID`: its log, scripts, diagnostics; tick some there and *Build* builds only those), so you can check them first; *Run* submits (and builds what
   is still missing first), using those builds;
   **Real runs are kept** as they ran: a new run is the next repeat of its point (its own directory), never
-  in place of one. *Run* fills each point up to the study's repeats (but the warm-up ones) of *current* runs:
+  in place of one. *Run…* asks what goes in: the points (of a run of several: each run) and the machines, a
+  table of each with how many runs it has that count (hover: of each of its points), and how many go in, up
+  to the study's repeats or N more of each, W warm-up runs first (default the study's), with the runs and
+  node-hours that makes; then how the trials went on those machines and the shared data still there. Up to
+  the study's repeats (`shipyard study submit`) fills each point up to the study's repeats (but the warm-up ones) of *current* runs:
   under way, or completed and not outdated (a failed or outdated run does not count), with the warm-up runs
   first; so after adding a value (`value = 1, 2, 3, 4`), a code, a variant or a machine, *Run* runs only
   what is new. A run of several points ("in one run", run groups) runs only the points it is short of: with
   `value` in one run and `4` added, one run (or one batch) of just `value = 4`; with a code added to a run
-  group, runs of that code alone (its `{shared_dir}` the group's). *Run again* adds a batch of every point
-  (or of those chosen): the study's repeats, warm-up ones first (`shipyard study submit --again [--runs N]
-  [--warmup N]`); one run: *Run again* in its details (a new run of it). A run that would be submitted
+  group, runs of that code alone (its `{shared_dir}` the group's). N more of each: `shipyard study submit
+  --again [--runs N] [--warmup N]`; one run: *Run again* in its details (a new run of it). A run that would be submitted
   differently now (the study, its build or its job script changed; a point the study no longer has) is
   **outdated**: kept, marked, out of `results.csv`, and Results, Post-process and Plot leave it out unless
   *N outdated runs* is ticked (a box beside the warm-up ones). *Cancel* acts on all points or the chosen

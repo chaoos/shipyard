@@ -544,7 +544,8 @@ dialog.ask .tvals > div > b { min-width: 7em; font-weight: 500; }
 dialog.ask .tvals label { display: inline-flex; gap: 5px; align-items: baseline; cursor: pointer; }
 dialog.ask .tgrid { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; margin: 4px 0 10px; }
 dialog.ask .nums { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin: 4px 0 10px; }
-dialog.ask .nums input { width: 70px; }
+dialog.ask .nums input[type=number] { width: 70px; }
+dialog.ask td .ok { color: var(--ok); font-weight: 600; }
 #matrix th.envh { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 600; font-size: 12.5px; }
 .sub { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
 .sub .row b { font-size: 13px; }
@@ -4542,34 +4543,76 @@ function askDeleteTrials(d) {
     }).catch(e => { const box = dl.querySelector('[data-tlist]'); if (box) box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
   });
 }
-// Before real runs are submitted (Run, Rerun failed, Run again): what goes in, how the trials went on those machines,
-// and the shared data ({shared_dir}) still on them, which can be deleted here first. true: submit
-// Run again (real runs): a batch more of each point (of a run of several: of each run) chosen, the study's repeats
-// (warm-up ones first): its runs, as the plan has the last of each (for the machines and node-hours they take)
-function againRuns(d) {
-  const last = new Map();
-  for (const r of d.runs) if (runIn(r) && !r.problem && r.instance) last.set(r.target + '\u0000' + r.key, r);
-  return [...last.values()].flatMap(r => Array(d.repeats || 1).fill(r));
-}
-function askStart(d, act, runs, toBuild) {
+// Run… (real runs): the points (of a run of several: each run) and machines, each with how many runs it has that count
+// (current: under way, or completed and not outdated; warm-up runs not), and how many go in: up to the study's
+// repeats (fill: those short of them), or N more of each, with W warm-up runs first; how the trials went on those
+// machines, and the shared data ({shared_dir}) still on them, which can be deleted here first. {mode: missing (fill) or
+// again, points ([] all), on (null all), batch: {runs, warmup}}, or null
+function askRun(d, how, toBuild) {
   return new Promise(res => {
     const dl = document.createElement('dialog');
     dl.className = 'ask wide';
-    const label = {missing: 'Run', failed: 'Rerun failed', again: 'Run again'}[act];
-    const targets = [...new Set(runs.map(r => r.target))], machines = [...new Set(targets.map(t => t.split('%')[0]))];
-    const hours = {};
-    for (const r of runs) if (r.node_hours) hours[r.target.split('%')[0]] = (hours[r.target.split('%')[0]] || 0) + r.node_hours;
+    const R = Math.max(1, (d.repeats || 1) - (d.warmup || 0)), targets = [...new Set(d.runs.map(r => r.target))], machines = [...new Set(targets.map(t => t.split('%')[0]))];
+    const slots = new Map(), pts = new Map(), one = d.one_run || [], axes = Object.keys(d.axes || {});
+    for (const r of d.runs) {
+      const k = r.target + '\u0000' + r.key;
+      if (!slots.has(k)) slots.set(k, {target: r.target, slug: r.slug, have: r.have || {'': 0}, problem: r.problem});
+      if (!pts.has(r.slug)) pts.set(r.slug, r);
+    }
+    const valsOf = r => (axes.length ? axes : Object.keys(r.values || {})).filter(n => !one.includes(n)).map(n => `${n}=${r.values[n] === undefined ? '' : valText(r.values[n])}`).join('  ') || r.slug;
+    const low = x => Math.min(...Object.values(x.have));
+    const ptOn = runPoints.size ? new Set(runPoints) : new Set(pts.keys()), tOn = new Set(runOn ? [runOn] : targets);
     const trials = targets.map(t => [t, (d.trials || {})[t] || {state: 'none', text: 'not tried'}]);
     const notOk = trials.filter(([, x]) => x.state !== 'ok');
-    dl.innerHTML = `<form method="dialog"><h4>${label}: ${runs.length} run${runs.length !== 1 ? 's' : ''} of ${esc(d.title || d.name)}</h4>
-      <p>${machines.map(m => `${esc(m)}${hours[m] ? ` (about ${fmtH(hours[m])} node-hours, time limits)` : ''}`).join(', ')}${toBuild ? `; ${toBuild} build${toBuild > 1 ? 's' : ''} first (not up to date)` : ''}.
-        The runs there are stay as they ran: each new one is the next repeat of its point${act === 'again' ? ` (${d.repeats} more of each${d.warmup ? `, ${d.warmup} warm-up first` : ''})` : ''}.</p>
+    dl.innerHTML = `<form method="dialog"><h4>Run ${esc(d.title || d.name)}</h4>
+      <p class="meta">The runs there are stay as they ran: a new one is the next repeat of its point. A cell: the runs of the point that count (under way, or completed and not outdated; warm-up runs not) of the study's ${R}${one.length ? `; a run of several points (${esc(one.join(', '))}): the fewest of its points (hover: each), the runs only of those short of them` : ''}.</p>
+      <div class="nums"><label><input type="radio" name="rhow" value="fill" ${how === 'fill' ? 'checked' : ''}> up to the study's ${R} run${R > 1 ? 's' : ''}</label>
+        <label><input type="radio" name="rhow" value="more" ${how === 'more' ? 'checked' : ''}> <input type="number" min="1" step="1" data-rn value="${R}"> more of each</label>
+        <label>warm-up runs first <input type="number" min="0" step="1" data-rw value="${d.warmup || 0}"></label></div>
+      <div class="wrap" style="max-height:40vh;overflow:auto;margin:4px 0 10px"><table class="runs"><tr><th><input type="checkbox" data-rpall title="all the points, or none"></th><th>point</th>${one.length ? '<th>points</th>' : ''}${targets.map(t => `<th><label><input type="checkbox" data-ron="${esc(t)}" ${tOn.has(t) ? 'checked' : ''}> ${esc(t)}</label></th>`).join('')}</tr>
+        ${[...pts.values()].map(r => `<tr><td><input type="checkbox" data-rpt="${esc(r.slug)}" ${ptOn.has(r.slug) ? 'checked' : ''}></td><td class="mono">${esc(valsOf(r))}</td>${one.length ? `<td class="meta">${Math.max(...[...slots.values()].filter(x => x.slug === r.slug).map(x => Object.keys(x.have).length))}</td>` : ''}${targets.map(t => `<td data-rc="${esc(t + '\u0000' + r.key)}"></td>`).join('')}</tr>`).join('')}</table></div>
+      <p><b data-rsum></b> <span class="meta" data-rhours></span>${toBuild ? `<span class="meta">; ${toBuild} build${toBuild > 1 ? 's' : ''} first (not up to date)</span>` : ''}</p>
       <b>Trials</b> <span class="meta">(as the study is now)</span>
       <div class="tgrid">${trials.map(([t, x]) => `<span>${esc(t)} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span><span class="meta">${esc(x.text)}</span>`).join('')}</div>
       ${notOk.length ? `<div class="banner warn" style="margin:0 0 10px">${notOk.length === trials.length ? 'No machine has' : `${notOk.map(([t]) => esc(t)).join(', ')} ${notOk.length > 1 ? 'have' : 'has'} no`} trial run that completed with the study as it is now${d.trial_runs ? '' : ' (Trials → Try…)'}.</div>` : ''}
       <b>Shared data</b> <span class="meta">(<code>{shared_dir}</code>: what runs leave there for later runs, e.g. a tune cache; trial runs use it too)</span>
       <div data-shbox><p class="meta pulse">looking on ${machines.map(esc).join(', ')}…</p></div>
-      <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary">${label}</button></div></form>`;
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-rgo>Run</button></div></form>`;
+    const pick = () => {
+      const P = [...dl.querySelectorAll('[data-rpt]:checked')].map(x => x.dataset.rpt), T = [...dl.querySelectorAll('[data-ron]:checked')].map(x => x.dataset.ron);
+      const nv = dl.querySelector('[data-rn]').value.trim(), wv = dl.querySelector('[data-rw]').value.trim();
+      return {how: dl.querySelector('[name=rhow]:checked').value, points: P, on: T, n: /^\d+$/.test(nv) ? +nv : -1, w: wv === '' ? 0 : /^\d+$/.test(wv) ? +wv : -1};
+    };
+    const runsOf = (x, c) => {  // (how many runs go in of a point on a machine)
+      if (x.problem) return 0;
+      const top = c.how === 'more' ? c.n : Math.max(0, R - low(x));
+      return top > 0 ? top + c.w : 0;
+    };
+    const upd = () => {
+      const c = pick(), P = new Set(c.points), T = new Set(c.on);
+      let n = 0, nh = 0;
+      for (const [k, x] of slots) {
+        const cell = dl.querySelector(`[data-rc="${CSS.escape(k)}"]`);
+        if (!cell) continue;
+        const go = P.has(x.slug) && T.has(x.target) && c.n >= 0 && c.w >= 0 ? runsOf(x, c) : 0, h = low(x);
+        n += go; nh += go * ((d.per_run || {})[x.target + ' ' + x.slug] || 0);
+        const each = Object.entries(x.have).filter(([s]) => s).map(([s, v]) => `${s}: ${v}`).join('\n');
+        cell.innerHTML = x.problem ? `<span class="bad" title="${esc(x.problem)}">problem</span>` : `<span class="${h >= R ? 'ok' : ''}" title="${esc(`${h} of ${R} runs that count${each ? '\n' + each : ''}`)}">${h}/${R}</span>${go ? ` <b>+${go}</b>` : ''}`;
+      }
+      const why = c.how === 'more' && c.n < 1 ? 'how many more?' : c.w < 0 ? 'the warm-up runs: a whole number' : !c.points.length ? 'choose the points' : !c.on.length ? 'choose the machines' : !n ? (c.how === 'fill' ? 'each has its runs: nothing to run (more of each?)' : 'nothing to run') : '';
+      dl.querySelector('[data-rsum]').textContent = why || `${n} run${n > 1 ? 's' : ''}`;
+      dl.querySelector('[data-rhours]').textContent = !why && nh ? `about ${fmtH(nh)} node-hours (time limits)` : '';
+      const go = dl.querySelector('[data-rgo]');
+      go.disabled = !!why; go.textContent = why ? 'Run' : `Run ${n}`;
+      const all = dl.querySelector('[data-rpall]');
+      all.checked = c.points.length === pts.size; all.indeterminate = !!c.points.length && c.points.length < pts.size;
+    };
+    dl.addEventListener('input', ev => { if (ev.target.matches('[data-rn]')) dl.querySelector('[name=rhow][value=more]').checked = true; upd(); });
+    dl.addEventListener('change', ev => {
+      if (ev.target.matches('[data-rpall]')) dl.querySelectorAll('[data-rpt]').forEach(x => { x.checked = ev.target.checked; });
+      upd();
+    });
+    dl.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.preventDefault(); });
     const show = o => {
       const box = dl.querySelector('[data-shbox]');
       if (!box) return;
@@ -4590,9 +4633,15 @@ function askStart(d, act, runs, toBuild) {
       dl.querySelector('[data-shbox]').innerHTML = '<p class="meta pulse">deleting…</p>';
       look({machine: m, paths});
     });
-    dl.addEventListener('close', () => { res(dl.returnValue === 'ok'); dl.remove(); });
+    dl.addEventListener('close', () => {
+      const c = pick();
+      res(dl.returnValue === 'ok' ? {mode: c.how === 'more' ? 'again' : 'missing', points: c.points.length === pts.size ? [] : c.points, on: c.on.length === targets.length ? null : c.on,
+        batch: {warmup: c.w, ...(c.how === 'more' ? {runs: c.n} : {})}} : null);
+      dl.remove();
+    });
     document.body.append(dl);
     dl.showModal();
+    upd();
     look();
   });
 }
@@ -4658,7 +4707,6 @@ function renderRunInner(v) {
   const nNew = d.runs.filter(r => !r.run && !r.problem && runIn(r)).length;
   const nFailed = d.runs.filter(r => r.run && RUN_FAILED.includes(r.run.state) && runIn(r)).length;
   const nDone = d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r)).length;
-  const nAgain = trial ? 0 : againRuns(d).length;  // (real runs: a batch more of each point)
   const needed = new Set(d.runs.filter(r => r.instance && !r.problem && runIn(r)).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
   for (const k of [...runBuildSel]) if (!d.builds.some(b => bselKey(b) === k)) runBuildSel.delete(k);  // (no longer the study's)
   const chosenB = d.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b));
@@ -4685,8 +4733,7 @@ function renderRunInner(v) {
         ${d.kept ? btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), `Try again the runs of kept trial ${d.kept}${sel || ' (all: tick points to choose)'} as trial runs of the trial now: with the study as it is now, the repeats and warm-up of then (the trial now is kept first, if they replace runs of it)`, !nDone) : trial ? `${btn('try', 'Try…', 'Trial runs: choose the points, the machines and the repeats (asked each time). They run in their own directories and are never in the results of the study', false, true)}
         ${btn('failed', 'Try failed again' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the trial runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
         ${btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished trial runs' + (sel || ' (all: tick points to choose)') + ': each new one replaces the old one', !nDone)}`
-        : `${btn('missing', 'Run' + (nNew ? ` ${nNew}` : ''), `Submit the runs each point is short of${sel}: up to the study's ${d.repeats - (d.warmup || 0)} repeat${d.repeats - (d.warmup || 0) > 1 ? 's' : ''} of runs that are current (under way, or completed and not outdated; failed ones do not count)${d.warmup ? `, its ${d.warmup} warm-up run${d.warmup > 1 ? 's' : ''} first` : ''}. The runs there are stay: a new one is the next repeat of its point` + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !nNew, true)}
-        ${btn('again', 'Run again' + (nAgain ? ` ${nAgain}` : ''), `Run each point once more as the study says${sel || ' (all: tick points to choose)'}: ${d.repeats} run${d.repeats > 1 ? 's' : ''} of it${d.warmup ? ` (${d.warmup} warm-up first)` : ''}, its next repeats; the runs there are stay (their values: in the results while they are current). One run: its details (click it)`, !nAgain)}`}
+        : btn('run', `Run${nNew ? ` ${nNew}` : ''}…`, `Choose what runs${nNew ? ` (${nNew} the points are short of)` : ''}: the points and machines, each with how many runs it has, and how many go in: up to the study's ${d.repeats - (d.warmup || 0)} run${d.repeats - (d.warmup || 0) > 1 ? 's' : ''} of each (runs that count: under way, or completed and not outdated; failed ones and warm-up ones not), or more of each, warm-up runs first. The runs there are stay: a new one is the next repeat of its point` + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !d.runs.length, true)}
         ${d.commit === 'pin' ? `<label class="meta" title="Pin the commit of the clone as it is now (new builds of the study)"><input type="checkbox" id="run-repin" ${runRepin ? 'checked' : ''}> re-pin</label>` : ''}
         ${d.kept ? '' : btn('cancel', 'Cancel', `Cancel the ${trial ? 'trial ' : ''}runs under way` + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
         ${trial ? btn('deltrials', 'Delete trial data…', 'Delete trial data: the trial now (its runs, their files copied back, their results and their directories on the machines) and the kept trials, those you choose (asks first, with what goes)', !d.trial_runs && !(d.kept_trials || []).length) : ''}
@@ -8543,11 +8590,19 @@ $('#run-view').addEventListener('click', async ev => {
     return;
   }
   if (act === 'again' && trial && !confirm(`Try again the ${b.textContent.replace(/\D/g, '')} finished trial runs${points.length ? ' of the chosen points' : ''}${onText}? Each new one replaces the old one.`)) return;
-  if (!trial && ['missing', 'failed', 'again'].includes(act)) {  // (the real runs: what goes in, the trials, the shared data)
-    const d = runData, want = {missing: x => !x, failed: x => x && RUN_FAILED.includes(x.state)}[act];
-    const runs = act === 'again' ? againRuns(d) : d.runs.filter(r => runIn(r) && !r.problem && want(r.run));
-    const needed = new Set(runs.filter(r => r.instance).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
-    if (!(await askStart(d, act, runs, d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length))) return;
+  if (act === 'run') {  // (the real runs: Run…: what goes in, the trials, the shared data)
+    const d = runData, news = d.runs.filter(r => !r.run && !r.problem);
+    const needed = new Set(d.runs.filter(r => r.instance && !r.problem).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
+    const c = await askRun(d, news.length ? 'fill' : 'more', d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length);
+    if (!c) return;
+    runBusy.add(act); renderRun();
+    try {
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: c.mode, repin: runRepin, points: c.points, on: c.on, batch: c.batch});
+      toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+      runRepin = false;
+    } catch (e) { toast(e.message, 6000); }
+    finally { runBusy.delete(act); await loadRun(true); }
+    return;
   }
   if (act === 'again1' && (!one || !confirm(trial ? `Try ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`
     : `Run ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''} once more? A new run of it (of its points the study has), the next repeat of its point; this one stays as it ran.`))) return;

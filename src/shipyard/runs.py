@@ -1733,7 +1733,7 @@ rm -rf "$d"
     reps = int((batch or {}).get("runs") or target)
     for k, run in slots.items():
       p, planned = run["point"], run["point"].get("subs")
-      have = sorted(by.get(k, []), key=lambda r: r["rep"])
+      have, start = sorted(by.get(k, []), key=lambda r: r["rep"]), len(out)
 
       def entry(rep, subs, warm, row=None):
         inst, problem = self.narrow_run(s, run, subs) if planned is not None else (run["instance"], None)
@@ -1762,6 +1762,9 @@ rm -rf "$d"
             out.append(entry(nxt, subs, is_warm(r, s.warmup)))
             nxt += 1
       slugs = [x["slug"] for x in planned] if planned is not None else [""]
+      tally = {x: counts[x] for x in slugs}  # (of each point: its runs that count now; a run of one point: "")
+      for e in out[start:]:
+        e["have"] = tally
       if mode == "fill" or mode == "failed" and have and have[-1]["state"] in FAILED:
         need = {x: max(0, target - counts[x]) for x in slugs}
       elif mode == "again":
@@ -1772,7 +1775,7 @@ rm -rf "$d"
       for i in range(warmup + top if top else 0):  # (the batch: its warm-up runs, then the runs each point is short of)
         warm = i < warmup
         subs = [x for x in planned if need[x["slug"]] >= (1 if warm else i - warmup + 1)] if planned is not None else None
-        out.append(entry(nxt, subs, warm))
+        out.append(dict(entry(nxt, subs, warm), have=tally))
         nxt += 1
     return out, gone
 
@@ -1947,6 +1950,7 @@ rm -rf "$d"
       out_runs.append({"code": code, "target": t, "variant": run["variant"], "slug": p["slug"], "key": p["key"], "values": p["values"],
                        **({"npoints": len(p["subs"]), "subs": [x["slug"] for x in p["subs"]]} if p.get("subs") else {}),
                        "rep": run["rep"], "warm": run["warm"], "instance": run["instance"], "problem": run["problem"],
+                       **({"have": run["have"]} if run.get("have") is not None else {}),
                        "res": run["res"], "node_hours": run["node_hours"],
                        "in": s.run_in(t, run["point"]["slug"], run["rep"]),
                        "run": dict(self.run_brief(row), warm=run["warm"]) if row else None, "row": row,
