@@ -817,9 +817,16 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   `<root>/studies/NAME/trial/` on the machines, their results in `trial/results/`, never in the study's.
   With *Trials* chosen, every tab shows and acts on them: Runs (*Try failed again*, *Try again*, *Cancel*),
   Post-process (tried live, *Save*), Plot and Results (*Download*) as for the real runs; *Real runs* goes back.
-  A study that has only trial runs opens on them. They stay until **Delete trial data…** (asks first, with what
-  goes: the trial runs, their files and results here, their directories on each machine with sizes; not while
-  some are under way; `shipyard study trials NAME [--delete]`). The shared directories (`{shared_dir}`) are the
+  A study that has only trial runs opens on them. Trying runs again never loses the ones before: the trial as
+  it is (its ended runs, their files copied back, as hard links, with the study.toml and job scripts of then) is
+  kept first, as a **kept trial** (`trial/kept/K/`, here only; the directories on the machines are the trial's
+  again). The choice beside *Trials* (*the trial now*, *kept K · when · runs*) shows one: its Runs, Post-process
+  (tried live with the post-processing as it is now), Plot and Results (*Download*), as it is, nothing runs in it;
+  its runs of points the study no longer has are not shown, and *the study.toml then* is in its banner. Trial
+  data stays until **Delete trial data…**: it lists the trial now (its runs, files and results here, its
+  directories on each machine) and each kept trial, with sizes, each ticked, and deletes those ticked (the trial
+  now not while some of its runs are under way; `shipyard study trials NAME [--delete]`: all). In a run's view,
+  *Delete trial data* deletes only that run's (of a kept trial: only from it). The shared directories (`{shared_dir}`) are the
   same for trial and real runs: a tune cache a trial run made is there for the real ones.
   Each run records what it was submitted with (its job script and files, run environment, sbatch options, its
   build); one that would be submitted differently now is marked **outdated**, with why (*the job script or its

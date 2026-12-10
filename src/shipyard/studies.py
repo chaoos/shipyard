@@ -78,11 +78,22 @@ PROFILE_KEYS = {"tool", "options", "setup", "runs", "collect"}
 ENV_NAME = re.compile(r"[A-Za-z_]\w*")
 NAME_RE = re.compile(r"[\w][\w.-]*")
 TRIAL = "#trial"  # a study's trial runs: in the state under NAME#trial (not a study name: # is not in one)
+KEPT = "#kept:"  # a kept trial (the trial runs as they were before others replaced them): NAME#kept:K, K = 1, 2 …
 
 
-def split_key(key: str) -> tuple[str, bool]:
-  """(study name, trial) of a study's key in the state (its runs): NAME or NAME#trial."""
-  return (key[:-len(TRIAL)], True) if key.endswith(TRIAL) else (key, False)
+def split_key(key: str) -> tuple[str, bool | str]:
+  """(study name, trial) of a study's key in the state (its runs): NAME (False), NAME#trial (True) or NAME#kept:K
+  ("kept:K")."""
+  if key.endswith(TRIAL):
+    return key[:-len(TRIAL)], True
+  m = re.fullmatch(r"(.+)#kept:(\d+)", key)
+  return (m[1], f"kept:{m[2]}") if m else (key, False)
+
+
+def kept_of(trial) -> int | None:
+  """K of a kept trial ("kept:K"), None of anything else (False, True: the current trial)."""
+  m = re.fullmatch(r"kept:(\d+)", trial) if isinstance(trial, str) else None
+  return int(m[1]) if m else None
 # {name}, {code.name}, {name[0]} (a part of 4x4x2), and {{name}}: {name} as it is; never ${VAR} (the shell's)
 # {CODE:VARIANT.prefix}: of one build of a code that has several in a run (a run group; .env .prefix .build .src .variant)
 BUILD_NAME = r"[A-Za-z_][\w-]*:[\w-]+\.(?:env|prefix|build|src|variant)"
@@ -672,7 +683,7 @@ class Study:
       raise ValueError(f"{self.path}: name {self.name!r}: letters, digits, _, - and . (not first)")
     # its runs: in the state's runs under key, in runs_dir (copied back) and <root>/studies/NAME/<remote>runs on the
     # machines; a trial run (as_trial): of its own, never in the real runs' results
-    self.key, self.trial, self.runs_dir, self.remote = self.name, False, self.dir / "runs", ""
+    self.key, self.trial, self.runs_dir, self.remote, self.kept = self.name, False, self.dir / "runs", "", None
     self.read = []  # (the files of the study read besides study.toml: the job script, patches; changed: read anew)
     if not isinstance(d.get("title", ""), str):
       raise ValueError(f"{self.path}: title = a text (the name shown)")
@@ -1133,16 +1144,20 @@ class Study:
     lead = self.lead_values()
     return [{k: x for k, x in (("code", c), ("variant", v)) if k in lead} for c in self.codes for v in self.variants_of[c]] or [{}]
 
-  def as_trial(self, repeats=None, warmup=None) -> Study:
+  def as_trial(self, repeats=None, warmup=None, kept: int | None = None) -> Study:
     """The study's trial runs (Try): the same study, its runs under key NAME#trial, in trial/runs (copied back) and
     <root>/studies/NAME/trial/runs on the machines, its results in trial/results; with the repeats and warm-up
-    asked for at the last Try (default: one, none)."""
+    asked for at the last Try (default: one, none). kept: a kept trial K instead (runs under NAME#kept:K, in
+    trial/kept/K/runs, its results in trial/kept/K/results; nothing runs in it)."""
     if self.base:  # (a code's view, a group's: of the trial study)
-      t = self.base.as_trial(repeats, warmup)
+      t = self.base.as_trial(repeats, warmup, kept)
       return t.group_view(self.group) if self.group is not None else t.view(self.view_code)
     t = copy.copy(self)
-    t.key, t.trial, t.remote, t.views = self.name + TRIAL, True, "trial/", {}
+    t.key, t.trial, t.remote, t.views, t.kept = self.name + TRIAL, True, "trial/", {}, None
     t.runs_dir, t.results_dir = self.dir / "trial" / "runs", self.dir / "trial" / "results"
+    if kept is not None:
+      t.key, t.kept = f"{self.name}{KEPT}{int(kept)}", int(kept)
+      t.runs_dir, t.results_dir = self.dir / "trial" / "kept" / str(int(kept)) / "runs", self.dir / "trial" / "kept" / str(int(kept)) / "results"
     t.results = t.results_dir / "results.csv"
     t.repeats, t.warmup = max(1, int(repeats or 1)), max(0, int(warmup or 0))
     if t.warmup >= t.repeats:

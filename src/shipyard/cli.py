@@ -838,6 +838,8 @@ def cmd_study_trials(y: Yard, args):
   print(f"  here: {r['local']['dir']} ({kb(r['local']['kb'])})")
   for m in r["machines"]:
     print(f"  {m['machine']}: {m.get('dir', '')} " + (paint(m["error"], "failed") if m.get("error") else "(none)" if m["kb"] is None else f"({kb(m['kb'])})"))
+  for x in r.get("kept") or []:  # (the trial as it was before a Try replaced some of its runs)
+    print(f"  kept trial {x['k']}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(x['at']))} {x.get('why') or ''}: {x['runs']} runs, {x['dir']} ({kb(x['kb'])})")
   return 0
 
 
@@ -967,8 +969,9 @@ def add_study_parser(sub):
   q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
   q.set_defaults(fn=cmd_study_try)
-  q = ss.add_parser("trials", help="Its trial data: the trial runs, their files here and their directories on the machines "
-                    "(sizes); --delete removes all of it.")
+  q = ss.add_parser("trials", help="Its trial data: the trial runs, their files here and their directories on the machines, "
+                    "and its kept trials (the trial as it was before a Try replaced some of its runs), with sizes; --delete "
+                    "removes all of it.")
   q.add_argument("study")
   q.add_argument("--delete", action="store_true", help="Delete the trial data (not while trial runs are under way).")
   q.set_defaults(fn=cmd_study_trials)

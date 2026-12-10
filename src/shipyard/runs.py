@@ -27,7 +27,7 @@ from .config import Config, text_of
 from .names import base_of
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (TRIAL, column_units, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (TRIAL, KEPT, kept_of, column_units, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, summary_csv, FAILED, FINAL, NAME_RE, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped, point_dir_of)
@@ -75,6 +75,20 @@ def run_limited(fn, timeout: float):
   return res
 # a program of a build the job script runs: {prefix}/bin/app, {build}/app, {CODE.prefix}/bin/tool (up to a space, ;, |, &, …)
 PROGRAM_RE = re.compile(r"\{(?:prefix|build|[A-Za-z_][\w-]*\.(?:prefix|build))\}/[^\s;|&<>()'\"`]+")
+
+
+def dir_kb(d: Path) -> int:
+  """The size of the files in directory d, in kB (a file with several links in it: once)."""
+  seen, n = set(), 0
+  for f in d.rglob("*") if d.is_dir() else []:
+    try:
+      st = f.lstat()
+    except OSError:
+      continue
+    if f.is_file() and (st.st_dev, st.st_ino) not in seen:
+      seen.add((st.st_dev, st.st_ino))
+      n += st.st_size
+  return n // 1024
 
 
 def cells_of(code, target, inst) -> list[tuple]:
@@ -239,19 +253,97 @@ class Runs:
     return out
 
   def study(self, name, trial=False) -> Study:
-    """The study name (its trial runs: trial, or its key NAME#trial)."""
+    """The study name (its trial runs: trial, or its key NAME#trial; a kept trial: trial "kept:K", or its key
+    NAME#kept:K)."""
     name, t = split_key(name)
     s = self.studies().get(name)
     if s is None:
       raise NotFound(f"No study {name!r} (studies: {', '.join(self.studies()) or 'none: studies = [globs] in the configuration'})")
     if not isinstance(s, Study):
       raise ValueError(s["error"])
-    return self.trial_view(s) if trial or t else s
+    t = trial or t
+    return self.trial_view(s, kept_of(t)) if t else s
 
-  def trial_view(self, s: Study) -> Study:
-    """The study's trial runs (Study.as_trial), with the repeats and warm-up of the last Try."""
+  def trial_view(self, s: Study, kept: int | None = None) -> Study:
+    """The study's trial runs (Study.as_trial), with the repeats and warm-up of the last Try; kept: a kept trial K,
+    with those it had."""
+    if kept is not None:
+      info = self.kept_info(s, kept)
+      if info is None:
+        raise NotFound(f"{s.name}: no kept trial {kept} (kept: {', '.join(str(x['k']) for x in self.kept_trials(s)) or 'none'})")
+      return s.as_trial(info.get("repeats"), info.get("warmup"), kept)
     st = json.loads(self.setting(f"trial:{s.name}") or "{}")
     return s.as_trial(st.get("repeats"), st.get("warmup"))
+
+  # kept trials: the trial runs as they were before a Try replaced some of them (always: nothing is lost by trying)
+  def kept_info(self, s: Study, k: int) -> dict | None:
+    """What kept trial k of the study is (trial/kept/K/kept.json): {k, at, why, runs, repeats, warmup, study (its
+    study.toml then), files ({name: text}: its job scripts …, then)}; None: there is none."""
+    f = s.dir / "trial" / "kept" / str(int(k)) / "kept.json"
+    try:
+      return json.loads(f.read_text())
+    except (OSError, ValueError):
+      return None
+
+  def kept_trials(self, s: Study, sizes=False) -> list[dict]:
+    """The study's kept trials, the newest first: [{k, at, why, runs, repeats, warmup, kb (sizes)}]."""
+    base, out = s.dir / "trial" / "kept", []
+    for d in sorted(base.iterdir() if base.is_dir() else [], key=lambda p: -int(p.name) if p.name.isdigit() else 0):
+      info = self.kept_info(s, int(d.name)) if d.name.isdigit() else None
+      if info is None:
+        continue
+      x = {k: info.get(k) for k in ("k", "at", "why", "runs", "repeats", "warmup")}
+      if sizes:
+        x["kb"] = dir_kb(d)
+      out.append(x)
+    return out
+
+  def keep_trial(self, s: Study, why: str) -> int | None:
+    """The study's trial runs that ended, as they are, kept (before a Try replaces some of them): their rows under
+    NAME#kept:K, their files copied back (hard links) in trial/kept/K/runs, with the study.toml and the files it
+    read (job scripts …) as they are now; their results written there. K (None: no ended trial runs)."""
+    base = s.as_trial()
+    with self.lock:
+      rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))})", (base.key, *FINAL))
+      if not rows:
+        return None
+      have = [int(split_key(r["study"])[1][5:]) for r in self.q("SELECT DISTINCT study FROM runs WHERE substr(study, 1, ?)=?",
+                                                               (len(s.name + KEPT), s.name + KEPT))]
+      kdir = s.dir / "trial" / "kept"
+      have += [int(p.name) for p in (kdir.iterdir() if kdir.is_dir() else []) if p.name.isdigit()]
+      k = max(have, default=0) + 1
+      st = json.loads(self.setting(f"trial:{s.name}") or "{}")
+      cols = [c["name"] for c in self.q("PRAGMA table_info(runs)") if c["name"] not in ("id", "study")]
+      self.x(f"INSERT INTO runs (study, {', '.join(cols)}) SELECT ?, {', '.join(cols)} FROM runs WHERE study=? AND state IN "
+             f"({','.join('?' * len(FINAL))})", (f"{s.name}{KEPT}{k}", base.key, *FINAL))
+    kept = base.as_trial(st.get("repeats"), st.get("warmup"), k)
+    for r in rows:  # (their files: hard links, cheap; a file the next run writes anew is a new file)
+      src = self.local_run_dir(base, r)
+      if src.is_dir():
+        dest = self.local_run_dir(kept, r)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        def link(a, b):
+          try:
+            os.link(a, b)
+          except OSError:
+            shutil.copy2(a, b)
+        shutil.copytree(src, dest, copy_function=link, dirs_exist_ok=True)
+    files = {}
+    for f in [p for p in getattr(s, "read", []) if p != s.path]:
+      try:
+        files[str(Path(f).relative_to(s.dir))] = Path(f).read_text()
+      except (OSError, ValueError, UnicodeDecodeError):
+        pass
+    info = {"k": k, "at": time.time(), "why": why, "runs": len(rows), "repeats": st.get("repeats") or 1, "warmup": st.get("warmup") or 0,
+            "study": s.path.read_text() if s.path.is_file() else "", "files": files}
+    (s.dir / "trial" / "kept" / str(k)).mkdir(parents=True, exist_ok=True)
+    (s.dir / "trial" / "kept" / str(k) / "kept.json").write_text(json.dumps(info, indent=1))
+    try:
+      self.write_results(kept)
+    except Exception as e:
+      log.warning(f"study {s.name}: kept trial {k}: results not written: {e}")
+    log.info(f"study {s.name}: trial kept as {k} ({len(rows)} runs; {why})")
+    return k
 
   # creating and editing studies (the page)
   def study_locations(self) -> list[dict]:
@@ -889,7 +981,7 @@ rm -rf "$d"
       raise ValueError(f"{name} has runs under way (or trial runs): cancel them first")
     with self.lock:
       self.x("DELETE FROM arrays WHERE study IN (?, ?) OR id IN (SELECT array FROM runs WHERE study IN (?, ?))", (name, name + TRIAL) * 2)
-      self.x("DELETE FROM runs WHERE study IN (?, ?)", (name, name + TRIAL))
+      self.x("DELETE FROM runs WHERE study IN (?, ?) OR substr(study, 1, ?)=?", (name, name + TRIAL, len(name + KEPT), name + KEPT))
       self.x("DELETE FROM settings WHERE key=?", (f"trial:{name}",))
       self.x("DELETE FROM studies WHERE name=?", (name,))
     shutil.rmtree(f.parent)
@@ -1653,7 +1745,9 @@ rm -rf "$d"
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
     trials = self.trial_states(self.study(name), insts, cells)
-    return {"name": s.name, "trial": s.trial, "trial_runs": sum(x["runs"] for x in trials.values()), "trials": trials,
+    return {"name": s.name, "trial": s.trial, "kept": s.kept, "kept_trials": self.kept_trials(self.study(name)) if s.trial else [],
+            "kept_info": ({k: v for k, v in (self.kept_info(s, s.kept) or {}).items() if k != "files"} if s.kept is not None else None),
+            "trial_runs": sum(x["runs"] for x in trials.values()), "trials": trials,
             "trial_repeats": self.trial_view(s).repeats, "trial_warmup": self.trial_view(s).warmup,
             "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in every)),
             "per_run": {f"{r['target']} {r['slug']}": r["node_hours"] for r in every if r["rep"] == 1},
@@ -1778,6 +1872,8 @@ rm -rf "$d"
       raise ValueError(f"mode {mode!r}: both, missing, failed, again or try")
     if mode == "try" and not trial:
       raise ValueError("mode try: trial runs only")
+    if kept_of(trial) is not None or kept_of(split_key(name)[1]) is not None:
+      raise ValueError("A kept trial is as it was: nothing runs in it (the trial runs: Try)")
     pick = {(str(x.get("target")), str(x.get("slug")), int(x.get("rep") or 1)) for x in runs_ or []}
     if isinstance(trial, dict):
       try:
@@ -1812,6 +1908,9 @@ rm -rf "$d"
         if (mode in ("both", "missing") and state is None) or (mode in ("both", "failed") and state in FAILED) \
            or (mode == "again" and state in FINAL) or (mode == "try" and (state is None or state in FINAL)):
           chosen.append(run)
+      if s.trial and any((rows.get((run["target"], run["point"]["key"], run["rep"])) or {"state": None})["state"] in FINAL for run in chosen):
+        n = sum((rows.get((run["target"], run["point"]["key"], run["rep"])) or {"state": None})["state"] in FINAL for run in chosen)
+        self.keep_trial(s, f"before {n} of its runs {'were' if n > 1 else 'was'} tried again")  # (nothing lost)
       now = time.time()
       for run in chosen:  # (what a run before it copied back: away, the new one replaces it)
         old = s.runs_dir / run_dir_name(run["target"]) / run["point"]["slug"] / f"r{run['rep']}"
@@ -2560,11 +2659,12 @@ fi
       out.append(e)
     return {"machines": out}
 
-  def study_trials(self, name, delete=False) -> dict:
-    """The study's trial data: its trial runs, their files copied back and results (trial/ in the study's directory)
-    and their directories on each machine (<root>/studies/NAME/trial), with sizes: {runs, local: {dir, kb},
-    machines: [{machine, dir, kb, error}]}. delete: all of it removed first (not while trial runs are under way); a
-    machine not reached keeps its directory (said; Delete again later)."""
+  def study_trials(self, name, delete=None) -> dict:
+    """The study's trial data: the trial (its runs, their files copied back and results in trial/, their directories on
+    each machine, <root>/studies/NAME/trial) and its kept trials (trial/kept/K: here only), with sizes: {runs,
+    under_way, local: {dir, kb}, machines: [{machine, dir, kb, error}], kept: [{k, at, why, runs, kb, dir}]}. delete:
+    True: all of it; or a list of "trial" (the trial: not its kept ones) and "kept:K": those removed first (not the
+    trial while runs of it are under way); a machine not reached keeps its directory (said; Delete again later)."""
     s = self.study(name)
     q, key = shlex.quote, s.name + TRIAL
     rows = self.q("SELECT target, state FROM runs WHERE study=?", (key,))
@@ -2572,24 +2672,38 @@ fi
     local = s.dir / "trial"
     errors = {}
     if delete:
-      busy = [r for r in rows if r["state"] in UNDER_WAY]
-      if busy:
-        raise ValueError(f"{len(busy)} trial run(s) of {name} are under way: cancel them first (or wait)")
-      for mname in machines:
-        try:
-          m = self.machine(mname)
-          m.sh(f"rm -rf -- {q(self.root(m) + '/studies/' + s.name + '/trial')}", timeout=600)
-        except Exception as e:  # (not reached: its directory stays, said)
-          errors[mname] = f"not deleted: {e}"
-      with self.lock:
-        self.x("DELETE FROM arrays WHERE study=? OR id IN (SELECT array FROM runs WHERE study=?)", (key, key))
-        self.x("DELETE FROM runs WHERE study=?", (key,))
-        self.x("DELETE FROM settings WHERE key=?", (f"trial:{s.name}",))
-      shutil.rmtree(local, ignore_errors=True)
-      log.info(f"study {name}: trial data deleted" + (f" ({'; '.join(f'{k}: {v}' for k, v in errors.items())})" if errors else ""))
+      which = {"trial", *(f"kept:{x['k']}" for x in self.kept_trials(s))} if delete is True else {str(x) for x in delete}
+      bad = [w for w in which if w != "trial" and kept_of(w) is None]
+      if bad:
+        raise ValueError(f"{', '.join(bad)}: not a trial of {name} (trial, kept:K)")
+      if "trial" in which:
+        busy = [r for r in rows if r["state"] in UNDER_WAY]
+        if busy:
+          raise ValueError(f"{len(busy)} trial run(s) of {name} are under way: cancel them first (or wait)")
+        for mname in machines:
+          try:
+            m = self.machine(mname)
+            m.sh(f"rm -rf -- {q(self.root(m) + '/studies/' + s.name + '/trial')}", timeout=600)
+          except Exception as e:  # (not reached: its directory stays, said)
+            errors[mname] = f"not deleted: {e}"
+        with self.lock:
+          self.x("DELETE FROM arrays WHERE study=? OR id IN (SELECT array FROM runs WHERE study=?)", (key, key))
+          self.x("DELETE FROM runs WHERE study=?", (key,))
+          self.x("DELETE FROM settings WHERE key=?", (f"trial:{s.name}",))
+        for d in ("runs", "results"):
+          shutil.rmtree(local / d, ignore_errors=True)
+        rows = []
+      for w in sorted(which - {"trial"}):
+        k = kept_of(w)
+        with self.lock:
+          self.x("DELETE FROM runs WHERE study=?", (f"{s.name}{KEPT}{k}",))
+        shutil.rmtree(local / "kept" / str(k), ignore_errors=True)
+      for d in (local / "kept", local):  # (left empty: away)
+        with contextlib.suppress(OSError):
+          d.rmdir()
+      log.info(f"study {name}: trial data deleted: {', '.join(sorted(which))}" + (f" ({'; '.join(f'{k}: {v}' for k, v in errors.items())})" if errors else ""))
       self.changed()
-      rows = []
-    kb = sum(f.stat().st_size for f in local.rglob("*") if f.is_file()) // 1024 if local.is_dir() else 0
+    kb = sum(dir_kb(local / d) for d in ("runs", "results"))
     out = []
     for mname in machines:
       e = {"machine": mname, "kb": None}
@@ -2603,8 +2717,9 @@ fi
       if mname in errors:
         e["error"] = errors[mname] + (f"; {e['error']}" if e.get("error") else "")
       out.append(e)
+    kept = [{**x, "dir": str(local / "kept" / str(x["k"]))} for x in self.kept_trials(s, sizes=True)]
     return {"runs": len(rows), "under_way": sum(r["state"] in UNDER_WAY for r in rows), "deleted": bool(delete),
-            "local": {"dir": str(local), "kb": kb}, "machines": out}
+            "local": {"dir": str(local), "kb": kb}, "machines": out, "kept": kept}
 
   def captured_files(self, name) -> dict:
     """The files each output file's path captured in the study's finished runs (copied back): {files: {output: [{name,
@@ -2744,7 +2859,7 @@ fi
       raise ValueError(f"run {run_id} is {r['state']}: cancel it first")
     s = self.study(r["study"])
     error = None
-    if r["run_dir"]:
+    if r["run_dir"] and s.kept is None:  # (a kept trial's run: its directory there is the trial's again, not its own)
       try:
         m = self.machine(r["target"])
         if not r["run_dir"].startswith(f"{self.root(m)}/studies/{s.name}/"):

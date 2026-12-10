@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import json
+import re
 import time
 
 from .buildsys import configured_targets
@@ -13,6 +14,13 @@ from .status import brief
 
 
 # --- Web server ---------------------------------------------------------------------------------------
+
+def trial_arg(v):
+  """The trial a request is of: False (the study's runs), True (its trial: 1, true) or "kept:K" (a kept trial)."""
+  if v is True or v in ("1", "true"):
+    return True
+  return v if isinstance(v, str) and re.fullmatch(r"kept:\d+", v) else False
+
 
 class Handler(BaseHandler):
   server_version = "shipyard"
@@ -291,17 +299,18 @@ class Handler(BaseHandler):
 
   def get_study(self, arg, name):
     try:
-      self.send_json(self.hub.study_plan(name, arg.get("trial") in ("1", "true")))
+      self.send_json(self.hub.study_plan(name, trial_arg(arg.get("trial"))))
     except ValueError as e:
       self.send_json({"name": name, "error": str(e)})
 
   def get_study_download(self, arg, name, file):
     """The study's results.csv or summary.csv, as a file to save (STUDY-results.csv)."""
-    trial = arg.get("trial") in ("1", "true")
+    trial = trial_arg(arg.get("trial"))
     p = self.hub.study(name, trial).results_dir / file
     if not p.is_file():
       raise NotFound(f"{name}: no {file} yet")
-    self.send_path(p, "text/csv; charset=utf-8", name=f"{name}-{'trial-' if trial else ''}{file}", attachment=True)
+    tag = f"trial-{trial.replace(':', '')}-" if isinstance(trial, str) else "trial-" if trial else ""
+    self.send_path(p, "text/csv; charset=utf-8", name=f"{name}-{tag}{file}", attachment=True)
 
   def post_study_submit(self, arg, name):
     self.send_json(self.hub.submit_study(name, arg.get("mode", "both"), bool(arg.get("repin")), arg.get("points") or None,
@@ -313,7 +322,7 @@ class Handler(BaseHandler):
 
   def post_study_process(self, arg, name):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"), arg.get("sample"),
-                                            bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None, bool(arg.get("trial")),
+                                            bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None, trial_arg(arg.get("trial")),
                                             arg.get("target") or None, arg.get("reps") or None))
 
   def post_study_shared(self, arg, name):
@@ -332,11 +341,12 @@ class Handler(BaseHandler):
     self.send_json(self.hub.save_post(name, arg.get("post") or {}))
 
   def post_study_cancel(self, arg, name):
-    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None, bool(arg.get("trial")),
+    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None, trial_arg(arg.get("trial")) is True,
                                                        [int(x) for x in arg.get("ids") or []] or None)})
 
   def post_study_trials(self, arg, name):
-    self.send_json(self.hub.study_trials(name, bool(arg.get("delete"))))
+    d = arg.get("delete")  # (true: all; a list: those of trial, kept:K)
+    self.send_json(self.hub.study_trials(name, [str(x) for x in d] if isinstance(d, list) else bool(d)))
 
   def post_study_poll(self, arg, name):
     self.hub.poll_runs(name)
