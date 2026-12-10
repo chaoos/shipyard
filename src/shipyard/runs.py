@@ -2198,15 +2198,13 @@ rm -rf "$d"
     """Submit runs. The real runs are kept (each new one the next repeat of its point; Delete removes runs): fill
     (Run): each point up to the study's repeats of current runs (real_plan); again: a batch of each point (batch:
     {runs, warmup}; default the study's repeats and warm-up); runs_: [{target, slug, rep}]: each of these again (one
-    run). Trial runs: fill: those never submitted or that failed; failed: those that failed; again: the finished
-    ones (completed too), whose data the new run replaces (what was copied back, their row in the results: gone
-    until it is done). Their builds are requested
-    (the study builds, with the codes they need) and each group goes in once its build is done. only: [slugs]
-    (default: all points); on: [targets or machines] (default: all; e.g. not again on a machine added later).
-    trial: the study's trial runs (True: as they are; {repeats, warmup}: those of this Try, kept for the next ones);
-    mode try: the runs chosen that are not under way (never submitted, or ended: the new one replaces it)."""
-    if mode not in (("fill", "failed", "again", "try") if trial else ("fill", "again")):
-      raise ValueError(f"mode {mode!r}: " + ("fill, failed, again or try (trial runs)" if trial else "fill or again (failed, try: trial runs)"))
+    run). Trial runs: try: the runs chosen not under way (never submitted, or ended: the new one replaces it, what
+    was copied back and its row in the results gone until it is done); again (of a kept trial): its finished ones.
+    Their builds are requested (the study builds, with the codes they need) and each group goes in once its build is
+    done. only: [slugs] (default: all points); on: [targets or machines] (default: all). trial: the study's trial
+    runs (True: as they are; {repeats, warmup}: those of this Try, kept for the next ones)."""
+    if mode not in (("again", "try") if trial else ("fill", "again")):
+      raise ValueError(f"mode {mode!r}: " + ("try or again (trial runs)" if trial else "fill or again (try: trial runs)"))
     if kept_of(trial) is not None or kept_of(split_key(name)[1]) is not None:
       raise ValueError("A kept trial is as it was: nothing runs in it (the trial runs: Try)")
     pick = {(str(x.get("target")), str(x.get("slug")), int(x.get("rep") or 1)) for x in runs_ or []}
@@ -2252,8 +2250,7 @@ rm -rf "$d"
         if run["problem"]:
           skipped += 1
           continue
-        if (mode == "fill" and state is None) or (mode in ("fill", "failed") and state in FAILED) \
-           or (mode == "again" and state in FINAL) or (mode == "try" and (state is None or state in FINAL)):
+        if (mode == "again" and state in FINAL) or (mode == "try" and (state is None or state in FINAL)):
           chosen.append(dict(run, warm=run["rep"] <= s.warmup))
       if s.trial and any((rows.get((run["target"], run["point"]["key"], run["rep"])) or {"state": None})["state"] in FINAL for run in chosen):
         n = sum((rows.get((run["target"], run["point"]["key"], run["rep"])) or {"state": None})["state"] in FINAL for run in chosen)

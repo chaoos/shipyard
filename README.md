@@ -871,7 +871,9 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   a kept trial's *Try again* is of its values. They are runs as any other
   (built, submitted, followed, copied back, their values taken), but of their own: in `trial/runs/` here and
   `<root>/studies/NAME/trial/` on the machines, their results in `trial/results/`, never in the study's.
-  With *Trials* chosen, every tab shows and acts on them: Runs (*Try failed again*, *Try again*, *Cancel*),
+  With *Trials* chosen, every tab shows and acts on them: Runs (*Try…* is the one way to try runs, again too: its
+  *as tried* ticks the points and machines of the trial now, with its repeats, *failed* those of its failed runs;
+  *Cancel*),
   Post-process (tried live, *Save*), Plot and Results (*Download*) as for the real runs; *Real runs* goes back.
   The counts beside the study's title are then of all its trial runs: the trial now's and those of the
   kept trials (a kept trial chosen: its runs). A study that has only trial runs opens on them. Trying runs again never loses the ones before: the trial as

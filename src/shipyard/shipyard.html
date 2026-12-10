@@ -4450,6 +4450,7 @@ function askTry(d) {
     const pts = d.points || [], ts = d.all_targets || [], axes = Object.keys(d.axes || {}), J = v => JSON.stringify(v);
     const oneRun = d.one_run || [], was = d.trial_values || {}, CVG = (d.run_groups || []).length ? ['code', 'variant'] : [];
     const vary = Object.entries(d.axes || {}).filter(([, vs]) => (vs || []).length > 1);  // (the values to choose of)
+    const tried = (d.runs || []).filter(r => r.run), failed = tried.filter(r => RUN_FAILED.includes(r.run.state));  // (the trial now's runs: as tried, failed)
     const resText = r => !r ? '' : [r.nodes ? `${r.nodes} node${r.nodes > 1 ? 's' : ''}` : '', r.ntasks ? `${r.ntasks} task${r.ntasks > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
     const valsText = p => (axes.length ? axes : Object.keys(p.values)).filter(n => !oneRun.includes(n)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(p.values[n])}`).join('  ');
     dl.innerHTML = `<form method="dialog"><h4>Try ${esc(d.title || d.name)}</h4>
@@ -4457,7 +4458,7 @@ function askTry(d) {
       ${vary.length ? `<div class="row"><b>Values</b><span class="meta">tried: the points of those only; of values in one run, a run has only those ticked (<a href="#" data-tvall="1">all</a>)</span></div>
       <div class="tvals">${vary.map(([n, vs]) => `<div><b class="mono" title="${CVG.includes(n) ? 'run groups: a run has the builds ticked (the blocks of the others not written: # shipyard: for CODE)' : oneRun.includes(n) ? 'in one run: each run has its values (those ticked)' : 'a run each'}">${esc(n)}${CVG.includes(n) ? ' <span class="meta">(run groups)</span>' : oneRun.includes(n) ? ' <span class="meta">(in one run)</span>' : ''}</b><span class="meta">(<a href="#" data-tvn="${esc(n)}" data-on="1" title="tick every value of ${esc(n)}">all</a> · <a href="#" data-tvn="${esc(n)}" data-on="" title="untick every value of ${esc(n)} (then tick the ones to try)">none</a>)</span>${vs.map((v, i) =>
         `<label><input type="checkbox" data-tval="${esc(n)}" data-ti="${i}" ${!was[n] || was[n].some(x => J(x) === J(v)) ? 'checked' : ''}><span class="mono">${esc(valText(v))}</span></label>`).join('')}</div>`).join('')}</div>` : ''}
-      <div class="row"><b>Points</b><span class="meta">(<a href="#" data-tall="1">all</a> · <a href="#" data-tall="">none</a>)</span></div>
+      <div class="row"><b>Points</b><span class="meta">(<a href="#" data-tall="1">all</a> · <a href="#" data-tall="">none</a>${tried.length ? ` · <a href="#" data-tlast="" title="the points and machines of the trial now, its repeats and warm-up">as tried</a>` : ''}${failed.length ? ` · <a href="#" data-tlast="1" title="the points and machines of its trial runs that failed (timed out, were cancelled or lost), the trial's repeats and warm-up">failed</a>` : ''})</span></div>
       <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(p.problem || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span class="mono">${esc(valsText(p))}<span data-tnp></span></span><span class="meta">${esc(p.problem || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}<p class="meta" data-tnone hidden>No point has the values ticked.</p></div>
       <b>Machines</b>
       <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}"><span>${esc(t)}</span><span class="meta">${esc(((d.trials || {})[t] || {}).text || '')}</span></label>`).join('')}</div>
@@ -4478,7 +4479,7 @@ function askTry(d) {
       const P = [...dl.querySelectorAll('[data-tpt]:checked')].filter(x => !x.closest('label').hidden).map(x => x.dataset.tpt), T = [...dl.querySelectorAll('[data-ton]:checked')].map(x => x.dataset.ton);
       const rv = dl.querySelector('[data-trep]').value.trim(), wv = dl.querySelector('[data-twarm]').value.trim();
       const r = /^\d+$/.test(rv) ? +rv : 0, w = wv === '' ? 0 : /^\d+$/.test(wv) ? +wv : -1;
-      return {points: P, on: T, repeats: r, warmup: w, values: chosen()};
+      return {points: P, on: T, repeats: r, warmup: w, values: chosen(), runs: exact};
     };
     const upd = () => {
       const sel = chosen(), empty = vary.find(([n]) => sel && sel[n] && !sel[n].length);
@@ -4500,13 +4501,28 @@ function askTry(d) {
       a.hidden = !anew;
       a.innerHTML = anew ? `Other values than the trial now's (${d.trial_values ? esc(valuesText(d.trial_values)) : 'all'}): it is kept first (a kept trial, beside <i>Trials</i>) and this Try begins it anew, ${sel ? 'with only these values' : 'of all values'}.` : '';
     };
-    dl.addEventListener('input', upd);
-    dl.addEventListener('change', upd);
+    let exact = null;  // (the failed runs, as the link ticked them: only those go in)
+    dl.addEventListener('input', () => { exact = null; upd(); });
+    dl.addEventListener('change', () => { exact = null; upd(); });
     dl.addEventListener('click', ev => {
       const v = ev.target.closest('[data-tvall]');
       if (v) { ev.preventDefault(); dl.querySelectorAll('[data-tval]').forEach(x => { x.checked = true; }); upd(); return; }
       const vn = ev.target.closest('[data-tvn]');  // (one value's: all or none of it)
       if (vn) { ev.preventDefault(); dl.querySelectorAll(`[data-tval="${CSS.escape(vn.dataset.tvn)}"]`).forEach(x => { x.checked = !!vn.dataset.on; }); upd(); return; }
+      const tl = ev.target.closest('[data-tlast]');  // (as tried, or its failed runs': their points and machines, the trial's repeats)
+      if (tl) {
+        ev.preventDefault();
+        const rs = tl.dataset.tlast ? failed : tried, P = new Set(rs.map(r => r.slug)), T = new Set(rs.map(r => r.target));
+        dl.querySelectorAll('[data-tpt]:not(:disabled)').forEach(x => { x.checked = P.has(x.dataset.tpt); });
+        dl.querySelectorAll('[data-ton]').forEach(x => { x.checked = T.has(x.dataset.ton); });
+        const R = Math.max(d.trial_repeats || 1, ...rs.map(r => r.rep || 1));
+        dl.querySelector('[data-trep]').value = R;
+        dl.querySelector('[data-twarm]').value = d.trial_warmup && d.trial_warmup < R ? d.trial_warmup : '';
+        upd();
+        exact = tl.dataset.tlast ? failed.map(r => ({target: r.target, slug: r.slug, rep: r.rep || 1})) : null;  // (failed: those runs only, until a tick changes)
+        if (exact) dl.querySelector('[data-tsum]').textContent = `${exact.length} trial run${exact.length > 1 ? 's' : ''}: the failed one${exact.length > 1 ? 's' : ''}, again`;
+        return;
+      }
       const a = ev.target.closest('[data-tall]'); if (!a) return; ev.preventDefault();
       dl.querySelectorAll('[data-tpt]:not(:disabled)').forEach(x => { if (!x.closest('label').hidden) x.checked = !!a.dataset.tall; }); upd();
     });
@@ -4789,7 +4805,6 @@ function renderRunInner(v) {
   const sel = runPoints.size || runOn ? ` (${[runPoints.size ? `${runPoints.size} point${runPoints.size > 1 ? 's' : ''}` : '', runOn ? 'on ' + runOn : ''].filter(Boolean).join(', ')})` : '';
   const underWay = d.runs.some(r => r.run && UNDER_WAY.includes(r.run.state) && runIn(r));
   const nNew = d.runs.filter(r => !r.run && !r.problem && runIn(r)).length;
-  const nFailed = d.runs.filter(r => r.run && RUN_FAILED.includes(r.run.state) && runIn(r)).length;
   const nDone = d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r)).length;
   const needed = new Set(d.runs.filter(r => r.instance && !r.problem && runIn(r)).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
   for (const k of [...runBuildSel]) if (!d.builds.some(b => bselKey(b) === k)) runBuildSel.delete(k);  // (no longer the study's)
@@ -4812,11 +4827,10 @@ function renderRunInner(v) {
   v.innerHTML = `<div class="detail">
     <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${countChips(d.counts, d.trial && d.kept == null ? "all its trial runs: the trial now's, those of the kept trials" : '')}
       <span style="margin-left:auto" class="row">
-        ${targetsOf.length > 1 ? `<label class="meta" title="What Build, Run, Rerun failed, Run again and Cancel act on: every machine, or one (e.g. one added later, without running the others again)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, t])].map(([v, l]) => `<option value="${esc(v)}" ${v === runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
+        ${targetsOf.length > 1 ? `<label class="meta" title="What Build and Cancel act on: every machine, or one (Run… and Try… ask which)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, t])].map(([v, l]) => `<option value="${esc(v)}" ${v === runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
         ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? (chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`) : building ? 'Builds are under way (tab Builds)' : chosenB.length ? 'The chosen builds are built (or under way)' : 'Everything the runs need is built', !toBuild)}
-        ${d.kept ? btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), `Try again the runs of kept trial ${d.kept}${sel || ' (all: tick points to choose)'} as trial runs of the trial now: with the study as it is now, the repeats and warm-up of then (the trial now is kept first, if they replace runs of it)`, !nDone) : trial ? `${btn('try', 'Try…', 'Trial runs: choose the points, the machines and the repeats (asked each time). They run in their own directories and are never in the results of the study', false, true)}
-        ${btn('failed', 'Try failed again' + (nFailed ? ` ${nFailed}` : ''), 'Submit again the trial runs that failed, timed out, were cancelled or lost' + sel, !nFailed)}
-        ${btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), 'Submit again the finished trial runs' + (sel || ' (all: tick points to choose)') + ': each new one replaces the old one', !nDone)}`
+        ${d.kept ? btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), `Try again the runs of kept trial ${d.kept}${sel || ' (all: tick points to choose)'} as trial runs of the trial now: with the study as it is now, the repeats and warm-up of then (the trial now is kept first, if they replace runs of it)`, !nDone) : trial ? `${btn('try', 'Try…', 'Trial runs: choose the values, the points, the machines and the repeats (asked each time; those of the trial now, or its failed ones: a click). A run tried again replaces the one there was. They run in their own directories and are never in the results of the study', false, true)}
+`
         : btn('run', `Run${nNew ? ` ${nNew}` : ''}…`, `Choose what runs${nNew ? ` (${nNew} the points are short of)` : ''}: the points and machines, each with how many runs it has, and how many go in: up to the study's ${d.repeats - (d.warmup || 0)} run${d.repeats - (d.warmup || 0) > 1 ? 's' : ''} of each (runs that count: under way, or completed and not outdated; failed ones and warm-up ones not), or more of each, warm-up runs first. The runs there are stay: a new one is the next repeat of its point` + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !d.runs.length, true)}
         ${d.kept ? '' : btn('cancel', 'Cancel', `Cancel the ${trial ? 'trial ' : ''}runs under way` + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
         ${trial ? '' : btn('delruns', 'Delete runs…', 'Delete runs: choose them (the outdated ones, those that failed, …), with what each takes here and on the machine (asks first)', ![...d.runs, ...(d.gone || [])].some(r => r.run && !UNDER_WAY.includes(r.run.state)))}
@@ -8794,7 +8808,7 @@ $('#run-view').addEventListener('click', async ev => {
     if (!x) return;
     runBusy.add(act); renderRun();
     try {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: x.repeats, warmup: x.warmup, values: x.values}, points: x.points, on: x.on});
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: x.repeats, warmup: x.warmup, values: x.values}, points: x.points, on: x.on, ...(x.runs ? {runs: x.runs} : {})});
       toast(`${r.runs} trial run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
     } catch (e) { toast(e.message, 6000); }
     finally { runBusy.delete(act); await loadRun(true); }
@@ -8838,7 +8852,7 @@ $('#run-view').addEventListener('click', async ev => {
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/build`, chosen.length ? {repin, builds: chosen} : {repin, points, on});
       toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
       runTab = 'builds';
-    } else if (act === 'failed' || act === 'again' || act === 'again1') {
+    } else if (act === 'again' || act === 'again1') {
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {...(act === 'again1' ? {mode: 'again', runs: [{target: one.target, slug: one.slug, rep: one.rep}]} : {mode: act, points, on}), ...(trial ? {trial: true} : {})});
       toast(`${r.runs} ${tw}run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
     } else if (act === 'cancel') {
