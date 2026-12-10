@@ -4590,7 +4590,7 @@ function askDeleteTrials(d) {
 // Run… (real runs): the points (of a run of several: each run) and machines, each with how many runs it has that count
 // (current: under way, or completed and not outdated; warm-up runs not), and how many go in: up to the study's
 // repeats (fill: those short of them), or N more of each, with W warm-up runs first; how the trials went on those
-// machines, and the shared data ({shared_dir}) still on them, which can be deleted here first. {mode: missing (fill) or
+// machines, and the shared data ({shared_dir}) still on them, which can be deleted here first. {mode: fill or
 // again, points ([] all), on (null all), batch: {runs, warmup}}, or null
 // The study's pinned commits whose clone has moved on since (commit = "pin"): each with a box to build the newer one
 // instead (re-pin); none: ''. commitsPicked: the keys ticked
@@ -4706,7 +4706,7 @@ function askRun(d, how, toBuild) {
     });
     dl.addEventListener('close', () => {
       const c = pick();
-      res(dl.returnValue === 'ok' ? {mode: c.how === 'more' ? 'again' : 'missing', points: c.points.length === pts.size ? [] : c.points, on: c.on.length === targets.length ? null : c.on,
+      res(dl.returnValue === 'ok' ? {mode: c.how === 'more' ? 'again' : 'fill', points: c.points.length === pts.size ? [] : c.points, on: c.on.length === targets.length ? null : c.on,
         batch: {warmup: c.w, ...(c.how === 'more' ? {runs: c.n} : {})}, repin: [...repin]} : null);
       dl.remove();
     });
@@ -8757,7 +8757,7 @@ $('#run-view').addEventListener('click', async ev => {
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/build`, chosen.length ? {repin, builds: chosen} : {repin, points, on});
       toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
       runTab = 'builds';
-    } else if (act === 'missing' || act === 'failed' || act === 'again' || act === 'again1') {
+    } else if (act === 'failed' || act === 'again' || act === 'again1') {
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {...(act === 'again1' ? {mode: 'again', runs: [{target: one.target, slug: one.slug, rep: one.rep}]} : {mode: act, points, on}), ...(trial ? {trial: true} : {})});
       toast(`${r.runs} ${tw}run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
     } else if (act === 'cancel') {

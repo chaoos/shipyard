@@ -27,7 +27,7 @@ shipyard explain kronos@daint       # how each command came about: layers, flags
 shipyard remote -v                 # new commits on the remotes? not pushed, uncommitted (--fetch)
 shipyard study plan strong-daint   # a study: its runs, the builds they need, node-hours, problems
 shipyard study try strong-daint --point nodes=1 --on daint --repeats 1  # trial runs first (study trials --delete)
-shipyard study submit strong-daint # builds what is missing, then submits the job arrays (--failed, --point)
+shipyard study submit strong-daint # builds what is missing, then submits the job arrays (--again, --point)
 shipyard study status strong-daint # where each run is (pending, running, failed …); results: the table
 shipyard serve                     # the same as a page: http://localhost:8766/?token=…
 ```
@@ -840,7 +840,7 @@ of yours has the name), `{launcher}`, the run's `{study}`, `{target}`, `{repeat}
 run vars (each with where it is set). `{NAME[0]}` is the first part of
 a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 
-- **Submitting** (`shipyard study submit`, *Submit* on the page) requests the builds each
+- **Submitting** (`shipyard study submit`, *Run…* on the page) requests the builds each
   point needs (with the codes they need), and, once a build is done, freezes it into a snapshot
   (`<root>/snapshots/b<id>`, with an `env.sh` pointing at its dependencies' snapshots) so that later
   builds don't change what queued jobs run. Then one Slurm array per target, build and set of
@@ -849,8 +849,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   picks the task) and a `shipyard.env.sh`: the environment the job had before its launch (the
   snapshot's `env.sh`, then the run environment), to `source` by hand on the machine, on a login
   node or in an allocation of your own (it runs nothing; a uenv the job ran in, `#SBATCH --uenv`, is
-  named in it: start it first). The run's panel on the page shows the line to source, with *Copy*. `--missing` only what was never submitted,
-  `--failed` reruns what failed, timed out, was cancelled or lost; `--repin` takes the clone's commit
+  named in it: start it first). The run's panel on the page shows the line to source, with *Copy*. Without options each point up to the study's repeats of current runs;
+  `--again` a batch more of each (*Run…* below); `--repin` takes the clone's commit
   as it is now (all the study's pins; the runs of the older ones are then outdated).
 - **Trials first:** to check that a study runs and its values come back before it runs as a whole
   (e.g. overnight): *Trials* (next to *Real runs*, above the tabs) → **Try…** asks each time, nothing chosen

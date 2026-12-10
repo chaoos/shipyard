@@ -784,7 +784,7 @@ def print_runs(runs, args, metrics=()):
 
 
 def cmd_study_submit(y: Yard, args):
-  mode = "missing" if args.missing else "failed" if args.failed else "again" if args.again else "both"
+  mode = "again" if args.again else "fill"
   batch = {k: v for k, v in (("runs", args.runs), ("warmup", args.warmup)) if v is not None} or None
   if batch and not args.again:
     raise SystemExit("--runs and --warmup: with --again")
@@ -956,11 +956,7 @@ def add_study_parser(sub):
                     "the study's repeats of current runs (under way, or completed and not outdated). The runs there are "
                     "stay as they ran: a new one is the next repeat of its point.")
   q.add_argument("study")
-  g = q.add_mutually_exclusive_group()
-  g.add_argument("--missing", action="store_true", help="As without: the runs each point is short of.")
-  g.add_argument("--failed", action="store_true", help="Only of the points whose last run failed (or timed out, was "
-                 "cancelled, lost).")
-  g.add_argument("--again", action="store_true", help="A batch more of each point (with --point: of those points): the "
+  q.add_argument("--again", action="store_true", help="A batch more of each point (with --point: of those points): the "
                  "study's repeats (warm-up ones first); the runs there are stay.")
   q.add_argument("--runs", type=int, metavar="N", help="With --again: N runs of each point (default: the study's "
                  "repeats but its warm-up ones).")

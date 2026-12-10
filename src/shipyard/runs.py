@@ -1732,10 +1732,9 @@ rm -rf "$d"
     outdated: why it is not as it would run now; subs_gone: its points the study no longer has) and the new ones
     (row None) mode asks for: fill (Run): each point (of a run of several: each of its points) up to the study's
     repeats but its warm-up ones of current runs (under way, or completed and not outdated; warm-up runs do not
-    count), a batch with the points short of them, the study's warm-up runs first; failed: so, the runs whose last
-    run failed; again: a batch of every point (batch: {runs: those that count, warmup}, default the study's); None:
-    none. pick: {(target,
-    slug, rep)}: those runs again (each one run, of its points the study has; a warm-up run again one too). gone: the
+    count), a batch with the points short of them, the study's warm-up runs first; again: a batch of every point
+    (batch: {runs: those that count, warmup}, default the study's); None: none. pick: {(target, slug, rep)}: those
+    runs again (each one run, of its points the study has; a warm-up run again one too). gone: the
     rows of runs the study no longer has (a point, machine or run group)."""
     fps = {} if fps is None else fps
     slots, by, gone, out = {}, defaultdict(list), [], []
@@ -1780,7 +1779,7 @@ rm -rf "$d"
       tally = {x: counts[x] for x in slugs}  # (of each point: its runs that count now; a run of one point: "")
       for e in out[start:]:
         e["have"] = tally
-      if mode == "fill" or mode == "failed" and have and have[-1]["state"] in FAILED:
+      if mode == "fill":
         need = {x: max(0, target - counts[x]) for x in slugs}
       elif mode == "again":
         need = dict.fromkeys(slugs, reps)
@@ -2195,21 +2194,19 @@ rm -rf "$d"
     self.wake.set()
     return {"builds": ids, "total": len(want), "problems": problems}
 
-  def submit_study(self, name, mode="both", repin=False, only=None, runs_=None, on=None, trial=None, batch=None) -> dict:
-    """Submit runs. The real runs are kept (each new one the next repeat of its point; Delete removes runs): both or
-    missing (Run): each point up to the study's repeats of current runs (real_plan: fill); failed: so, the points
-    whose last run failed; again: a batch of each point (batch: {runs, warmup}; default the study's repeats and
-    warm-up); runs_: [{target, slug, rep}]: each of these again (one run). Trial runs: those never submitted
-    (missing), those that failed (failed), or both; again: the finished ones (completed too), whose data the new run
-    replaces (what was copied back, their row in the results: gone until it is done). Their builds are requested
+  def submit_study(self, name, mode="fill", repin=False, only=None, runs_=None, on=None, trial=None, batch=None) -> dict:
+    """Submit runs. The real runs are kept (each new one the next repeat of its point; Delete removes runs): fill
+    (Run): each point up to the study's repeats of current runs (real_plan); again: a batch of each point (batch:
+    {runs, warmup}; default the study's repeats and warm-up); runs_: [{target, slug, rep}]: each of these again (one
+    run). Trial runs: fill: those never submitted or that failed; failed: those that failed; again: the finished
+    ones (completed too), whose data the new run replaces (what was copied back, their row in the results: gone
+    until it is done). Their builds are requested
     (the study builds, with the codes they need) and each group goes in once its build is done. only: [slugs]
     (default: all points); on: [targets or machines] (default: all; e.g. not again on a machine added later).
     trial: the study's trial runs (True: as they are; {repeats, warmup}: those of this Try, kept for the next ones);
     mode try: the runs chosen that are not under way (never submitted, or ended: the new one replaces it)."""
-    if mode not in ("both", "missing", "failed", "again", "try"):
-      raise ValueError(f"mode {mode!r}: both, missing, failed, again or try")
-    if mode == "try" and not trial:
-      raise ValueError("mode try: trial runs only")
+    if mode not in (("fill", "failed", "again", "try") if trial else ("fill", "again")):
+      raise ValueError(f"mode {mode!r}: " + ("fill, failed, again or try (trial runs)" if trial else "fill or again (failed, try: trial runs)"))
     if kept_of(trial) is not None or kept_of(split_key(name)[1]) is not None:
       raise ValueError("A kept trial is as it was: nothing runs in it (the trial runs: Try)")
     pick = {(str(x.get("target")), str(x.get("slug")), int(x.get("rep") or 1)) for x in runs_ or []}
@@ -2237,7 +2234,7 @@ rm -rf "$d"
       rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (s.key,))}
       chosen, skipped, want = [], 0, set()
       if not s.trial:  # (real runs are kept: those that go in are new, each the next repeat of its point)
-        how = "fill" if mode in ("both", "missing") else None if pick else mode
+        how = None if pick else mode
         for run in self.real_plan(s, runs, list(rows.values()), how, pick or None, batch=batch)[0]:
           if run["row"] is not None or (only and run["point"]["slug"] not in only) or not on_target(run["target"], on):
             continue
@@ -2255,7 +2252,7 @@ rm -rf "$d"
         if run["problem"]:
           skipped += 1
           continue
-        if (mode in ("both", "missing") and state is None) or (mode in ("both", "failed") and state in FAILED) \
+        if (mode == "fill" and state is None) or (mode in ("fill", "failed") and state in FAILED) \
            or (mode == "again" and state in FINAL) or (mode == "try" and (state is None or state in FINAL)):
           chosen.append(dict(run, warm=run["rep"] <= s.warmup))
       if s.trial and any((rows.get((run["target"], run["point"]["key"], run["rep"])) or {"state": None})["state"] in FINAL for run in chosen):
@@ -2285,7 +2282,7 @@ rm -rf "$d"
         if c["state"] not in ("up to date", "running", "starting", "queued"):
           requested.append(key)
       ids = self.request(requested) if requested else []
-    if chosen and s.trial and mode in ("again", "both", "failed", "try"):  # (their old values: out of the results until they are done)
+    if chosen and s.trial:  # (their old values: out of the results until they are done)
       try:
         self.write_results(s)
       except Exception as e:
