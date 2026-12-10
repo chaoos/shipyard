@@ -852,7 +852,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   beforehand, for the points, the machines and the repeats (and warm-up repeats) of trial runs, with how many runs
   and node-hours that is (`shipyard study try NAME --point P --on M --repeats N`). Its **Values** narrow it: each
   value the points go through (the code and the variant of several, the scaling's, the study's own, those in one
-  run), all ticked at first; unticked ones are not tried: the points only of those ticked, and a run of values in
+  run), all ticked at first (each with *all* · *none*); unticked ones are not tried: the points only of those ticked, and a run of values in
   one run (`one_run`) has only those of them, its job script written for them; a run of a run group only the builds
   ticked (code, variant), the `# shipyard: for CODE` blocks of the others not written (a code whose placeholders
   the job script uses outside its block cannot be left out: said). The trial is of those values (said in its
