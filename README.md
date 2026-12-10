@@ -669,15 +669,14 @@ examples:
    values stay in the results (results.csv, Post-process, Plot, Results) while they are kept; a click
    shows them as any run (output, files), with *Reset* (*Delete trial data*), not *Run again* (*Try
    again*): the study has no such run now. A run's details
-   (click it) have tabs for stdout, stderr, up to three more (the file where a failed run's reason is,
-   and the study's output files, the first ones), the files opened, and **Files ▸**: a browser of the run's files, one directory at a time (its directories
+   (click it) have tabs for stdout, stderr, the files opened (a failed run whose reason is in a file of
+   it: that file, opened at first) and **Files ▸**: a browser of the run's files, one directory at a time (its directories
    first, each with how many entries; each file with its size and when it changed, marked as the tabs
    are: *output* (an output file of the study), *shared* (of its shared directory); a path to go back
    up; a filter of the names, *below too*: the names below it, the first 500), *copied back* (the files
    here; a finished run's default), *on the machine* (its directory there: all it wrote, those not
    copied back marked *machine only*; a running run's default, listed anew while it runs) or its *shared
-   directory* (read from the machine, as it is now). A file opened is a tab of its own (✕ closes it; one
-   the tabs have already: that tab):
+   directory* (read from the machine, as it is now). A file opened is a tab of its own (✕ closes it):
    a text file its end (20 kB; *the start*, *more*), another what it is (as `file` says); a file copied
    back can be downloaded (*Download*). A kept trial's runs: only what was copied back.
 5. **Build:** the builds the runs need on each machine, one per combination of

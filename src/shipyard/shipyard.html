@@ -4512,12 +4512,10 @@ function askStart(d, act, runs, toBuild) {
 }
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
 const logFileQ = f => f && f !== 'stdout' && f !== 'stderr' && !brOf(f) ? `?file=${encodeURIComponent(f)}` : '';
-function runLogTabOf(x, L) {
-  const names = (L.files || []).map(f => f.name);
-  if (runLogTab === 'stdout' || runLogTab === 'stderr' || names.includes(runLogTab)) return runLogTab;
+function runLogTabOf(x, L) {  // (the tabs: stdout, stderr, and the files opened from Files)
+  if (runLogTab === 'stdout' || runLogTab === 'stderr') return runLogTab;
   if (brOf(runLogTab) && runBr && runBr.run === runPick && runBr.tabs.includes(runLogTab)) return runLogTab;
-  const failed = RUN_FAILED.includes(x.state), m = failed && /\(in (.+)\)$/.exec(x.error || '');
-  if (m && names.includes(m[1])) return m[1];
+  const failed = RUN_FAILED.includes(x.state);
   return failed && L.stderr ? 'stderr' : !L.stdout && L.stderr ? 'stderr' : 'stdout';
 }
 async function loadRunLog() {
@@ -4528,6 +4526,15 @@ async function loadRunLog() {
     const r = runById(runData, runPick), tab = r ? runLogTabOf(r.run, L) : 'stdout';
     if (logFileQ(tab) && L.file !== tab) L = await api(`/api/run/${runPick}/log${logFileQ(tab)}`);
     runLog = L;
+    // (a failed run whose reason is in a file of it: that file opened, once, as from Files)
+    const m = r && RUN_FAILED.includes(r.run.state) && /\(in (.+)\)$/.exec(r.run.error || ''), B = r && brState();
+    if (m && !B.auto && (L.files || []).some(f => f.name === m[1])) {
+      B.auto = true;
+      const k = brKey('local', m[1]);
+      if (!B.tabs.includes(k)) B.tabs.push(k);
+      runLogTab = k;
+      await brLoadFile(k);
+    }
   } catch (e) { runLog = {error: e.message}; }
 }
 function renderRun() { renderRunList(); renderRunInnerKeep(); }
@@ -7917,23 +7924,16 @@ function brFileHtml(k) {
   if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.${o.where === 'local' ? '' : ' Download: only the files copied back.'}</p>`;
   return head + (f.text ? logView(f.text, `style="max-height:50vh" data-keep="log:${B.run}:${esc(k)}"`) : '<p class="meta">(empty)</p>');
 }
-// The files the tabs show besides stdout and stderr (the others: Files ▸): the one shown and the one a failed run's
-// reason is in, and output files of the study up to LOG_TABS in all, in their order
-const LOG_TABS = 3;
-function logTabFiles(x, L, tab) {
-  const m = RUN_FAILED.includes(x.state) && /\(in (.+)\)$/.exec(x.error || ''), must = f => f.name === tab || (m && m[1] === f.name);
-  let room = Math.max(0, LOG_TABS - (L.files || []).filter(must).length);
-  return (L.files || []).filter(f => must(f) || (f.output && room-- > 0));
-}
+// The tabs: stdout, stderr, the files opened from Files (each with ✕; the one a failed run's reason is in opened at first)
 function runLogFilesHtml(x, L) {
   const tab = runLogTabOf(x, L), files = L.files || [], m = RUN_FAILED.includes(x.state) && /\(in (.+)\)$/.exec(x.error || '');
   const text = tab === 'stdout' || tab === 'stderr' ? L[tab] : L.file === tab ? L.text : null, B = brState();
   const nAll = files.length + ((L.more || {}).over || 0) + ((L.more || {}).other || 0);
-  const tabA = (name, label, title, pre = '') => `<a href="#" class="${name === tab ? 'on' : ''}${m && m[1] === name ? ' bad' : ''}" data-logtab="${esc(name)}" title="${esc(title)}">${pre}${esc(label)}</a>`;
+  const reasonIn = k => m && brOf(k) && brOf(k).where === 'local' && brOf(k).path === m[1];  // (where the reason it failed is)
+  const tabA = (name, label, title, pre = '') => `<a href="#" class="${name === tab ? 'on' : ''}${reasonIn(name) ? ' bad' : ''}" data-logtab="${esc(name)}" title="${esc(title)}">${pre}${esc(label)}</a>`;
   return `<div class="tabs" style="flex-wrap:wrap">${tabA('stdout', 'stdout' + (L.stdout ? '' : ' (empty)'), "the run's standard output")}${tabA('stderr', 'stderr' + (L.stderr ? '' : ' (empty)'), "the run's standard error")}
-      ${logTabFiles(x, L, tab).map(f => tabA(f.name, f.name, `${f.output ? `the output file ${f.output} (Settings → Output: ${f.output_path})` : 'a file the run wrote'}, ${fmtBytes(f.size)}${m && m[1] === f.name ? ': where the reason it failed is' : ''}`,
-        f.output ? `<span class="shared outtag" title="${esc(`the output file ${f.output} of the study (Settings → Output: ${f.output_path})`)}">output</span>` : '')).join('')}${B.tabs.map(k => { const o = brOf(k);
-          return tabA(k, o.path, `${o.path}: ${BR_WHY[o.where]}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])) + `<span class="brx" data-brclose="${esc(k)}" title="Close this tab">✕</span>`; }).join('')}
+      ${B.tabs.map(k => { const o = brOf(k);
+          return tabA(k, o.path, `${o.path}: ${BR_WHY[o.where]}${reasonIn(k) ? ': where the reason it failed is' : ''}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])) + `<span class="brx" data-brclose="${esc(k)}" title="Close this tab">✕</span>`; }).join('')}
       <a href="#" data-brtog class="${B.open ? 'on' : ''}" title="Browse the run's files: copied back, in its directory on the machine${L.more && L.more.where ? '' : ''}, its shared directory">Files${nAll ? ` (${nAll})` : ''} ${B.open ? '▾' : '▸'}</a></div>${brPanelHtml(x)}
     ${!files.length && RUN_FAILED.concat(['completed']).includes(x.state) ? `<p class="meta">No other files${x.state === 'completed' || RUN_FAILED.includes(x.state) ? ' copied back: the study\'s collect names the files to copy back; the others stay in its directory on the machine' : ''}.</p>` : ''}
     ${brOf(tab) ? brFileHtml(tab) : text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>'}`;
@@ -8219,10 +8219,6 @@ $('#run-view').addEventListener('click', async ev => {
   if (bd) { const B = brState(); B.dir = bd.dataset.brdir; if (B.deep && B.q.trim()) B.q = ''; renderRun(); await brList(); return renderRun(); }
   if (t.closest('[data-brref]')) { renderRun(); await brList(); return renderRun(); }
   const bo = t.closest('[data-bropen]');
-  if (bo) {  // (a file the tabs have already, from where they read it: that tab)
-    const B = brState(), pr = runById(runData, runPick), from = pr && UNDER_WAY.includes(pr.run.state) ? 'machine' : 'local';
-    if (B.where === from && runLog && pr && logTabFiles(pr.run, runLog, runLogTabOf(pr.run, runLog)).some(f => f.name === bo.dataset.bropen)) { runLogTab = bo.dataset.bropen; renderRun(); await loadRunLog(); return renderRun(); }
-  }
   if (bo) { const B = brState(), k = brKey(B.where, bo.dataset.bropen); if (!B.tabs.includes(k)) B.tabs.push(k); runLogTab = k; renderRun(); await brLoadFile(k); return renderRun(); }
   const bc = t.closest('[data-brclose]');
   if (bc) { const B = brState(), k = bc.dataset.brclose; B.tabs = B.tabs.filter(x => x !== k); delete B.files[k]; if (runLogTab === k) runLogTab = null; renderRun(); if (!runLogTab) { await loadRunLog(); renderRun(); } return; }
