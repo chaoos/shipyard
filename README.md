@@ -952,8 +952,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   linear within ± `x_linthresh`, none: 2; and a base), logit (fractions between 0 and 1) or asinh
   (like symlog, smooth; linear within about ± `x_linthresh`, none: 1); a scale its values cannot have
   (log of 0 or less, logit outside 0 to 1) is drawn linear (`x_log = true`, as before: log), a series (a line and
-  colour per value, or per machine) and the other values fixed to one each (a warning when a point
-  would mix runs that differ in a value). A plot series (`panels = "NAME"`) draws a plot per value of NAME,
+  colour per value, or per machine, `commit` (of the run's build) or `version` (the study's settings it ran
+  with, vN of History), those when they differ between the runs: e.g. the runs of an older commit and of the
+  new one side by side) and the other values fixed to one each (a warning when a point would mix runs that
+  differ in a value). A plot series (`panels = "NAME"`) draws a plot per value of NAME,
   side by side, `columns` of them in a row (none: up to 3), each with the series' lines (one colour and
   marker per line in all of them; the legend in the first), titled `panel_title` (none: `NAME = {NAME}`)
   under the plot's title; `share_x`, `share_y`: one range on that axis in all of them, its numbers and
@@ -1005,7 +1007,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   *N outdated runs* is ticked (a box beside the warm-up ones). *Cancel* acts on all points or the chosen
   ones, on all machines or one (*on*, `--on MACHINE`); a run's details (click it) have *Cancel*, *Run
   again* (*Try again*) and *Delete* (a trial run: *Delete trial data*), each enabled when it applies;
-  *Delete* (`shipyard study reset NAME POINT`) deletes one run: its directory on the machine, its files
+  **Delete runs…** lists the runs kept (not under way), each with what it takes here (its files copied back) and
+  on the machine (its directory), the outdated ones ticked (tick: outdated, failed, warm-up, all, none),
+  and deletes those ticked after asking, as *Delete* each; a run's *Delete*
+  (`shipyard study reset NAME POINT`) deletes one run: its directory on the machine, its files
   copied back, its row in the results and its state go, after asking (not while it is under way; the
   shared directory stays); the study's *Delete* removes a study with its results (not while runs are under
   way). Every change is checked as a whole before it is saved.

@@ -2854,6 +2854,16 @@ fi
     pick = None if every else self.preview_pick(rows, run_id, code or next(
       (e.get("code") for e in extract if (e.get("file") or "stdout") == name_of and e.get("code")), None))
 
+    shas, vers = {}, self.history_ids("studies", split_key(s.name)[0])["ids"] if sample is None else {}
+
+    def commit_of(r):  # (the commit its build is of; of a run of several builds: CODE:SHA of each)
+      ids = [(c, b) for c, b in json.loads(r.get("builds") or "{}").items() if b] or ([("", r["build"])] if r.get("build") else [])
+      for _, b in ids:
+        if b not in shas:
+          shas[b] = (self.q("SELECT sha FROM builds WHERE id=?", (b,)) or [{"sha": None}])[0]["sha"]
+      return " ".join((f"{c}:" if len(ids) > 1 else "") + shas[b][:10] for c, b in ids if shas[b]) or None
+    rows = [dict(r, commit=commit_of(r), version=vers.get(str(r.get("settings"))) if r.get("settings") is not None else None) for r in rows]
+
     def work():
       out = []
       for r in rows:
@@ -2862,7 +2872,7 @@ fi
         derived, more = derive_values(derive, row_env(values, metrics, r))
         ps = r.get("point_slug") or r["slug"]  # (a point of a run of several: its own; the run's in run_slug)
         out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["rep"], "state": r["state"], "warm": r.get("warm", False),
-                    "outdated": r.get("outdated") or [],
+                    "outdated": r.get("outdated") or [], "commit": r["commit"], "version": r["version"],
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,
                     "elapsed": r["elapsed"], "node_hours": r["node_hours"], "nnodes": r["nnodes"], "name": run_name(r["target"], ps, r["rep"]),
                     **({"run_slug": r["slug"], "sub": r["sub"]} if r.get("point_slug") else {}),
@@ -3069,6 +3079,78 @@ fi
     kept = [{**x, "dir": str(local / "kept" / str(x["k"]))} for x in self.kept_trials(s, sizes=True)]
     return {"runs": len(rows), "under_way": sum(r["state"] in UNDER_WAY for r in rows), "deleted": bool(delete),
             "local": {"dir": str(local), "kb": kb}, "machines": out, "kept": kept}
+
+  def runs_kept(self, name, delete=None) -> dict:
+    """The study's real runs kept that are not under way, with what each takes: {runs: [{id, target, slug, rep, state,
+    warm, outdated: why it is not as it would run now, npoints, kb: its files copied back, remote_kb: its directory on
+    the machine}], machines: [{machine, error}]}. delete: [run ids]: those deleted first, each as reset_run (its
+    directory on the machine, its files copied back, its row in the results and its state; the shared directory
+    stays), one command per machine, the results written anew once; deleted: how many. A machine not reached keeps
+    their directories (said)."""
+    s = self.study(name)
+    if s.trial:
+      raise ValueError("trial runs: Delete trial data")
+    q = shlex.quote
+    errors = {}
+
+    def rows_of():
+      return self.q(f"SELECT * FROM runs WHERE study=? AND state NOT IN ({','.join('?' * len(UNDER_WAY))}) ORDER BY target, slug, rep",
+                    (s.key, *UNDER_WAY))
+    n = 0
+    if delete:
+      ids = {int(x) for x in delete}
+      rows = [r for r in rows_of() if r["id"] in ids]
+      if len(rows) < len(ids):
+        raise ValueError(f"{len(ids) - len(rows)} of the runs: not runs of {name}, or under way (cancel them first)")
+      for t in dict.fromkeys(r["target"] for r in rows):
+        dirs = [r["run_dir"] for r in rows if r["target"] == t and r["run_dir"]]
+        if not dirs:
+          continue
+        try:
+          m = self.machine(t)
+          top = f"{self.root(m)}/studies/{s.name}/"
+          bad = [d for d in dirs if not d.startswith(top) or "/../" in d]
+          if bad:
+            raise ValueError(f"{bad[0]}: not in the study's directory there")
+          for i in range(0, len(dirs), 200):  # (and each one's point directory, if empty now)
+            part = " ".join(q(d) for d in dirs[i:i + 200])
+            m.sh(f"rm -rf -- {part}; for d in {part}; do rmdir -- \"$(dirname -- \"$d\")\" 2>/dev/null; done; true", timeout=600)
+        except Exception as e:  # (not reached: their directories stay there, said; deleted here anyway)
+          errors[base_of(t)] = f"their directories there stay: {e}"
+      for r in rows:
+        local = self.local_run_dir(s, r)
+        shutil.rmtree(local, ignore_errors=True)
+        for d in (local.parent, local.parent.parent):
+          with contextlib.suppress(OSError):
+            d.rmdir()
+      with self.lock:
+        self.x(f"DELETE FROM runs WHERE id IN ({','.join('?' * len(rows))}) AND state NOT IN ({','.join('?' * len(UNDER_WAY))})",
+               (*[r["id"] for r in rows], *UNDER_WAY))
+      n = len(rows)
+      try:
+        self.write_results(s)
+      except Exception as e:
+        log.warning(f"study {s.name}: results not rewritten: {e}")
+      log.info(f"study {name}: {n} run(s) deleted" + (f" ({'; '.join(f'{k}: {v}' for k, v in errors.items())})" if errors else ""))
+      self.changed()
+    rows, cur = rows_of(), self.run_currency(s) or {}
+    there = {}
+    for t in dict.fromkeys(r["target"] for r in rows):
+      dirs = [r["run_dir"] for r in rows if r["target"] == t and r["run_dir"]]
+      try:
+        m = self.machine(t)
+        for i in range(0, len(dirs), 200):
+          text = m.sh(f"du -sk -- {' '.join(q(d) for d in dirs[i:i + 200])} 2>/dev/null; true", timeout=300).decode("utf-8", "replace")
+          for line in text.splitlines():
+            kb, _, d = line.partition("\t")
+            if kb.strip().isdigit():
+              there[(t, d)] = int(kb)
+      except Exception as e:
+        errors.setdefault(base_of(t), str(e))
+    out = [{"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": r["rep"], "state": r["state"], "warm": is_warm(r, s.warmup),
+            "outdated": (cur.get(r["id"]) or {}).get("outdated") or [], "npoints": len(json.loads(r["points"])) if r["points"] else None,
+            "kb": dir_kb(self.local_run_dir(s, r)), "remote_kb": there.get((r["target"], r["run_dir"]))} for r in rows]
+    return {"runs": out, "deleted": n, "machines": [{"machine": k, "error": v} for k, v in errors.items()]}
 
   def captured_files(self, name) -> dict:
     """The files each output file's path captured in the study's finished runs (copied back): {files: {output: [{name,
