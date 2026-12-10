@@ -319,6 +319,7 @@ details.bsys[open] > summary::before, details.bs-shared[open] > summary::before 
 .editor.is-generated .lfadd-bh > .help { display: inline; }
 .editor details.bsys.has:not(.on) > summary::after { content: ' — not used: the build system is another'; color: var(--warn); font-size: 12px; }
 .flash { animation: flash 1.2s ease-out; }
+.errgo { white-space: nowrap; cursor: pointer; font-weight: 600; }
 @keyframes flash { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 3px transparent; } }
 .bt { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: var(--info-bg); color: var(--info); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .bt.change { background: var(--warn-bg); color: var(--warn); }
@@ -4232,7 +4233,7 @@ function studyTomlHtml() {
       <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
         <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div>
     ${restoreBanner()}
-    ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
+    ${runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(runFormErr)}</div>` : ''}
     ${err ? `<div class="banner err" style="margin-top:8px">${esc(err)}<br>It does not read as TOML, so the form cannot show it: put it right here.</div>` : ''}
     <p class="help">The study's <code>${esc(runFormInfo.path || 'study.toml')}</code> as it is in the file: its comments stay (the form's Save writes it anew, without them). <b>Save</b> checks it as a whole first, as the form's (nothing is written if it is wrong), then takes the values anew from the runs' files. Its id <code>${esc(runSel)}</code> stays (the name shown: <code>title = "…"</code>); the job script and the files it names are files of their own, next to it.</p>
     <textarea class="raw" id="study-raw" data-lang="toml" spellcheck="false">${esc(T.text)}</textarea></div>`;
@@ -4776,7 +4777,7 @@ function renderRunInner(v) {
   if (!runSel) { v.innerHTML = `<div class="detail"><p class="meta">Choose a study, or make one with <b>+ New</b>: a program, where it runs, what varies from run to run (e.g. a strong or weak scaling), the job script and files of a run, and what to take from its output.</p></div>`; return; }
   const d = runData;
   if (!d) { v.innerHTML = '<div class="detail"><p class="meta pulse">loading…</p></div>'; return; }
-  if (d.error) { v.innerHTML = `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${esc(d.error)}</div>${studyEditorHtml(false)}</div>`; return; }
+  if (d.error) { v.innerHTML = `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${errHtml(d.error)}</div>${studyEditorHtml(false)}</div>`; return; }
   const trial = !!d.trial, targetsOf = trial ? d.all_targets || [] : [...new Set(d.runs.map(r => r.target))];
   if (runOn && !targetsOf.includes(runOn)) runOn = '';
   const sel = runPoints.size || runOn ? ` (${[runPoints.size ? `${runPoints.size} point${runPoints.size > 1 ? 's' : ''}` : '', runOn ? 'on ' + runOn : ''].filter(Boolean).join(', ')})` : '';
@@ -4819,7 +4820,7 @@ function renderRunInner(v) {
     <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.join(', '))} (${(d.run_groups || []).length ? runGroupsText(d) : 'a run of each'}) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].join(', '))}` : `${esc(d.code)} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.join(', ')).join(' · '))}${(d.run_groups || []).length ? ' (' + runGroupsText(d) + ')' : ''}`} · ${trial ? `${d.runs.length} trial run${d.runs.length !== 1 ? 's' : ''} (the last Try: ${d.trial_repeats} repeat${d.trial_repeats > 1 ? 's' : ''}${d.trial_warmup ? `, ${d.trial_warmup} warm-up` : ''})` : `${d.runs.length} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}`}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(m)} ${fmtH(h)}`).join(', ') || '–'}</div>
     <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
-    ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(esc).join('\n')}</div>` : ''}
+    ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${d.problems.map(errHtml).join('\n')}</div>` : ''}
     ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${d.warnings.map(esc).join('\n')}</div>` : ''}
     <div class="row rmode"><span class="seg"><a class="${trial ? '' : 'on'}" data-rmode="real" title="The study's runs: its results (results/)">Real runs</a><a class="${trial ? 'on' : ''}" data-rmode="trial" title="Trial runs (Try): to check that the study runs and its values come back; in trial/, never in the study's results">Trials${d.trial_runs ? ` (${d.trial_runs})` : ''}</a></span>
       ${keptHtml(d)}${d.kept ? '' : trialStatesHtml(d)}</div>
@@ -6514,6 +6515,76 @@ function sfld(label, key, value, o = {}) {
 // The fields a problem names (*tasks per run*): a link to it, and the field marked while the preview has the problem
 const FIELD_LINKS = {'tasks per run': ['script', 'tasks']};
 const probHtml = text => esc(text).replace(/\*([^*]+)\*/g, (m, n) => FIELD_LINKS[n] ? `<a data-sffield="${FIELD_LINKS[n][1]}" data-sftab="${FIELD_LINKS[n][0]}" title="Go to the field">${n}</a>` : m);
+// Where a problem is in the study's form, from its text: the job script (a line of it), a machine's sbatch options or env
+// lines, an output file, a computed value, an input file, a value's use, a patch, and the field with an unknown
+// {placeholder} (where the text names no field, or within the one it names). {css | row, name, key, field; line; ph
+// (the placeholder's name), bare (it is a name in an expression), tab (only the tab), label}; null: none
+function errSpot(msg) {
+  const s = String(msg || ''), ph = (s.match(/unknown placeholder \{([^}\[\s]+)/) || [])[1] || null;
+  let m, at = null;
+  if (/\*tasks per run\*/.test(s)) at = {css: '[data-s="tasks"]', label: 'tasks per run'};
+  else if ((m = s.match(/job script(?:, line (\d+))?/))) at = {css: '[data-s="script"]', line: m[1] ? +m[1] : null, label: 'job script' + (m[1] ? `, line ${m[1]}` : '')};
+  else if ((m = s.match(/\bon\.(\S+?) (env|sbatch)\b/))) at = {css: `[data-srow="on"][data-key="${CSS.escape(m[1])}"] [data-r="${m[2]}"]`, label: `${m[2] === 'env' ? 'env lines' : 'sbatch options'} on ${m[1]}`};
+  else if ((m = s.match(/output file ([^\s:]+)/))) at = {row: 'outputs', name: m[1], field: 'path', label: `output file ${m[1]}`};
+  else if ((m = s.match(/computed value ([^\s:=]+)/))) at = {row: 'computed', name: m[1], field: 'expr', bare: true, label: `computed value ${m[1]}`};
+  else if ((m = s.match(/(?:^|: )file ([^\s:]+)/))) at = {row: 'files', name: m[1], field: 'text', label: `input file ${m[1]}`};
+  else if ((m = s.match(/(?:^|: )(\w+) used as /))) at = {row: 'uses', key: 'value', name: m[1], field: 'text', label: `${m[1]} used as …`};
+  else if ((m = s.match(/patch of ([^\s:]+)/))) at = {tab: 'patch', label: `patch of ${m[1]}`};
+  if (!at && !ph) return null;
+  return {...(at || {label: `the field with {${ph}}`}), ph};
+}
+// The field of a spot in the form shown, and what to select in it: {el, a, b (the line, the placeholder in it), tab}
+function errField(sp) {
+  const form = $('#study-form');
+  if (!form) return null;
+  const re = sp.ph ? new RegExp(sp.bare ? `\\b${sp.ph.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b` : `\\{${sp.ph.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\[[^\\]]*\\])?\\}`) : null;
+  let el = null;
+  if (sp.css) el = form.querySelector(sp.css);
+  else if (sp.row) {
+    const r = [...form.querySelectorAll(`[data-srow="${sp.row}"]`)].find(x => ((x.querySelector(`[data-r="${sp.key || 'name'}"]`) || {}).value || '').trim() === sp.name);
+    el = r && (r.querySelector(`[data-r="${sp.field}"]`) || r.querySelector(`[data-r="${sp.key || 'name'}"]`));
+  }
+  if ((!el || (re && !sp.line && !re.test(el.value || ''))) && re && !sp.bare) {  // (named nowhere, or not in the field named: the field that has it)
+    el = [...form.querySelectorAll('textarea, input[type=text]')].find(e => re.test(e.value)) || el;
+  }
+  if (!el) return sp.tab ? {tab: sp.tab} : null;
+  const v = el.value || '';
+  let a = 0, b = 0;
+  if (sp.line) { const ls = v.split('\n'); a = ls.slice(0, sp.line - 1).reduce((n, l) => n + l.length + 1, 0); b = a + (ls[sp.line - 1] || '').length; }
+  const hit = re && re.exec(sp.line ? v.slice(a, b) : v);
+  if (hit) { a += hit.index; b = a + hit[0].length; }
+  return {el, a, b, tab: (el.closest('[data-sfpanel]') || {dataset: {}}).dataset.sfpanel};
+}
+// A problem's text, with a link to where it is in the form (errSpot)
+const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp ? ` <a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: Settings, the field">→ ${esc(sp.label)}</a>` : ''); };
+async function errGo(sp) {  // (Settings, the form, the field: the line or the placeholder selected)
+  if (runTab !== 'settings' && !(runData && runData.error)) {
+    if (runTab === 'process' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
+    if (runTab === 'plot' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; runPlot.plots = JSON.parse(runPlot.orig); runPlot.pick = null; }
+    runTab = 'settings';
+    if (runFormFor !== runSel) { renderRun(); await loadStudyForm(); }
+    renderRun();
+  }
+  if (runToml && (runToml.on || runToml.hist)) {  // (the TOML or the history: the form instead)
+    if (runFormInfo.toml_error) return toast('The file does not read as TOML: put it right in the TOML first', 6000);
+    if (runFormDirty && !confirm('The TOML has changes not saved. Discard them?')) return;
+    runToml.on = false; runToml.hist = false; runFormDirty = false; runFormErr = null;
+    renderRun();
+  }
+  await new Promise(r => setTimeout(r, 30));  // (the code editors set up first: they move their textarea)
+  const at = errField(sp);
+  if (!at) return toast(sp.ph ? `{${sp.ph}} is not in the study's settings: it is in the configuration (the machine's or the code's run settings)` : 'Not found in the study\'s settings', 7000);
+  if (at.tab) showFormTab(at.tab);
+  if (!at.el) return;
+  const row = at.el.closest('.srow.fcoll.closed');
+  if (row) { const tg = row.querySelector('.subtog'); if (tg) tg.click(); }
+  const box = at.el.closest('.ced') || at.el;
+  at.el.focus({preventScroll: true});
+  if (at.b > at.a) at.el.setSelectionRange(at.a, at.b);
+  const n = at.b > at.a ? at.el.value.slice(0, at.a).split('\n').length : 0, line = n && box !== at.el ? box.querySelector(`.ced-hl .l[data-n="${n}"]`) : null;
+  (line || box).scrollIntoView({block: 'center'});
+  box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash');
+}
 function fieldProblems() {  // ({field: the first problem naming it} of the preview)
   const p = runPrev, out = {};
   if (!p) return out;
@@ -6980,7 +7051,7 @@ function studyEditorHtml(isNew) {
       <span style="margin-left:auto" class="row">${!isNew ? `<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>` : ''}
         ${runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
     ${restoreBanner()}
-    ${runFormErr ? `<div class="banner err" style="margin-top:8px">${esc(runFormErr)}</div>` : ''}
+    ${runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(runFormErr)}</div>` : ''}
     <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div>
     <div class="sgrid"><div class="smain">
     ${sections.map(([k, , title, help, body, extra], i) => `<div data-sfpanel="${k}" ${k === runFormTab ? '' : 'hidden'}>${step(i + 1, title, help, `<div id="sf-flow-${k}">${phFlowHtml(k, f)}</div>` + body, extra)}
@@ -7535,7 +7606,7 @@ function placeholdersHtml(f = runForm) {
 function previewHtml() {
   const p = runPrev;
   if (!p) return `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : 'Shown as soon as the form gives a run.'}</p>`;
-  if (p.error && !p.script) return `<div class="banner err">${probHtml(p.error)}</div>`;
+  if (p.error && !p.script) return `<div class="banner err">${errHtml(p.error)}</div>`;
   const opts = (p.runs || []).filter(r => r.target);
   const key = r => [r.target, r.slug, r.rep].map(x => encodeURIComponent(x)).join(' '), cur = key(p.pick);  // (not \0: an attribute cannot hold it)
   const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ...(p.build ? [['build', 'the build (compile-time values)']] : []), ...((p.build && p.build.edits) || runSrc.out || runSrc.busy ? [['source', 'changes to the source']] : [])];
@@ -8017,7 +8088,7 @@ function buildsHtml() {
     <button class="primary${runBuilds.busy ? ' busy' : ''}" data-sbuild ${todo.length && !runBuilds.busy ? '' : 'disabled'} title="Build what is not up to date (with the codes it needs)">${todo.length ? `Build ${todo.length === bs.length ? 'all' : 'the rest'} (${todo.length})` : bs.some(b => (b.active || []).length) ? 'Building…' : 'All built'}</button>
     <button class="small" data-sbreload title="Look at the state again">Refresh</button>
     <span class="meta">${bs.length} build${bs.length !== 1 ? 's' : ''}: ${[['up to date', 'up to date'], ['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed'], ['never built', 'not built']].map(([s, l]) => n(s) ? `${n(s)} ${l}` : '').filter(Boolean).join(', ') || '–'}${o.compile.length ? ` · compile-time values: ${o.compile.map(x => `<code>${esc(x)}</code>`).join(', ')}` : ''}</span></div>`;
-  if (!bs.length) return head + `<p class="meta">No builds: ${o.problems && o.problems.length ? esc(o.problems[0]) : 'no runs yet (choose a code and machines)'}.</p>`;
+  if (!bs.length) return head + `<p class="meta">No builds: ${o.problems && o.problems.length ? errHtml(o.problems[0]) : 'no runs yet (choose a code and machines)'}.</p>`;
   const cols = o.compile.length ? o.compile : [], multi = (o.codes || []).length > 1;
   const vcol = bs.some(b => (b.base || 'default') !== 'default');  // (a variant other than default: which one each build is)
   const row = b => {
@@ -8028,7 +8099,7 @@ function buildsHtml() {
         <a class="small" href="${href}" target="_blank" title="The build view of ${esc(code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
   };
   return head + `<table class="runs"><tr>${multi ? '<th>code</th>' : ''}${vcol ? '<th>variant</th>' : ''}<th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
-    + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${o.problems.slice(0, 4).map(esc).join('\n')}</div>` : '');
+    + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${o.problems.slice(0, 4).map(errHtml).join('\n')}</div>` : '');
 }
 async function loadBuilds(build = null) {  // build: [[target, instance]] to build, or [] (all that are not up to date)
   if (!$('#study-form') || !runForm) return;
@@ -8174,7 +8245,7 @@ function goneHtml(d) {
 function runCell(r, warm) {  // (warm: a warm-up run marked)
   if (!r) return '<td></td>';
   const x = r.run;
-  if (!x) return `<td>${r.problem ? `${badge('problem')}<span class="bad" title="${esc(r.problem)}">${esc(r.problem)}</span>` : `${badge('new')}${r.node_hours ? ` <span class="meta">${fmtH(r.node_hours)} nh</span>` : ''}`}</td>`;
+  if (!x) return `<td>${r.problem ? `${badge('problem')}<span class="bad" title="${esc(r.problem)}">${errHtml(r.problem)}</span>` : `${badge('new')}${r.node_hours ? ` <span class="meta">${fmtH(r.node_hours)} nh</span>` : ''}`}</td>`;
   const info = x.state === 'running' ? (x.started ? fmtSecs(Date.now() / 1000 - x.started) : '') + (x.nodelist ? ' · ' + x.nodelist : '')
     : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours ? ` · ${fmtH(x.node_hours)} nh` : '')
@@ -8490,6 +8561,8 @@ $('#run-view').addEventListener('click', async ev => {
     catch (e) { toast(e.message, 8000); }
     return loadRun(true);
   }
+  const eg = t.closest('[data-errgo]');
+  if (eg) return errGo(JSON.parse(eg.dataset.errgo));
   const sft = t.closest('[data-sftab]');
   if (sft && $('#study-form')) {
     showFormTab(sft.dataset.sftab);
