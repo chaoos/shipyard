@@ -1637,7 +1637,8 @@ rm -rf "$d"
       why.append(f"built anew since: build {cell['ok']['id']} (it ran build {row['build']})")
     k = (row["target"], row["slug"], row["rep"])
     cache = getattr(self, "_fp_now", {})  # (until the configuration or the study changes)
-    ck = (s.key, k, inst, id(self.config()), s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])))
+    cfg = self.config()  # (the run itself too: a trial run of the same slug and repeat (trial_states, as the study is now) has other points)
+    ck = (s.key, row["study"], k, row["point"], row["points"], inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])))
     if k not in fps and ck in cache:
       fps[k] = cache[ck]
     if k not in fps:
