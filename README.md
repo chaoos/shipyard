@@ -69,8 +69,7 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   (*build only these targets*, e.g. `["check2"]`) makes every build of the code, variant or machine
   such a build: the most specific layer that sets it wins, `[]` (`*` in the form) builds all of
   them again. A study's own targets (below) replace them. Like `build` they can be set per layer.
-  (`{target}` is the machine target `M%E`, hence `{build_target}`.) `build_targets` is no longer
-  used (it is read and ignored).
+  (`{target}` is the machine target `M%E`, hence `{build_target}`.)
   To run single tests: `test_target` (a test command with `{test_target}`, the test name or regex,
   shell-quoted: e.g. `ctest --test-dir {build} --output-on-failure -R {test_target}`) and
   `test_targets` (tests or regexes offered first, e.g. `["invert_test.*"]`). The names offered come
@@ -231,12 +230,11 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   runs share it, so nothing runs beside a timed run; *runs at once* (`parallel`, default 1) allows more),
   the *launcher*, the launch command a job script gets as `{launcher}` (`launch = "…"`: default `srun` with
   Slurm, none without; e.g. `mpirun -n {ntasks}`, with `{nodes}` and `{ntasks}` of the job script's
-  `#SBATCH` lines; plus a rank wrapper; `{srun}`, its old name, still works), env lines before a run,
+  `#SBATCH` lines; plus a rank wrapper), env lines before a run,
   sbatch options that come before the job script's own (`--account=s1234`), variables the run must
   have, and run vars (`vars = { ranks_per_gpu = 2, input = "{root}/inputs" }`: placeholders of the
   job script, input files and run settings; they may use the build's and the run's placeholders, win
-  over a build var of the same name, and may not have the name of one of shipyard's). (Their old names, `launcher = "slurm" | "shell"` and `srun`, are still read; a study's
-  `launcher` likewise, now `scheduler`.)
+  over a build var of the same name, and may not have the name of one of shipyard's).
   With Slurm, Slurm places the jobs: `--exclusive` in the sbatch options gives each one whole nodes,
   so no other job shares them. Machine, environment, the codes it
   needs, then the code: env lines and sbatch options add up, run vars are merged (the more specific
@@ -954,7 +952,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   base: `x_base`, 10, 2 or e; none: 10, on x 2 where the x are powers of 2), symlog (log both ways,
   linear within ± `x_linthresh`, none: 2; and a base), logit (fractions between 0 and 1) or asinh
   (like symlog, smooth; linear within about ± `x_linthresh`, none: 1); a scale its values cannot have
-  (log of 0 or less, logit outside 0 to 1) is drawn linear (`x_log = true`, as before: log), a series (a line and
+  (log of 0 or less, logit outside 0 to 1) is drawn linear, a series (a line and
   colour per value, or per machine, `commit` (of the run's build) or `version` (the study's settings it ran
   with, vN of History), those when they differ between the runs: e.g. the runs of an older commit and of the
   new one side by side) and the other values fixed to one each (a warning when a point would mix runs that

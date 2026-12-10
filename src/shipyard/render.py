@@ -384,19 +384,15 @@ class Render:
     for i, layer in enumerate(layers):
       raw.update({k: text_of(v) for k, v in layer.get("vars", {}).items()})
       raw_src.update({k: i for k in layer.get("vars", {})})
-    # build_type (the most specific layer that sets it; formerly a var of that name): {build_type},
-    # and {cmake_build_type}, -DCMAKE_BUILD_TYPE=... or nothing
+    # build_type (the most specific layer that sets it): {build_type}, and {cmake_build_type}, -DCMAKE_BUILD_TYPE=...
+    # or nothing
     build_type, bt_events = None, []
-    for i, layer in enumerate(layers):  # (the most specific layer wins, whichever way it sets it)
-      lv = layer.get("vars", {})
-      if "build_type" in layer and "build_type" in lv:
-        raise ValueError(f"{code}: build_type is set, and also as vars.build_type in the same table: keep build_type")
-      for how, v in (("vars.build_type", lv.get("build_type")), ("build_type", layer.get("build_type") if layer is not mc else None)):
-        if v is not None:
-          bt_events.append({"layer": i, "action": "set" if build_type is None else "same" if build_type == text_of(v) else "change",
-                            "value": text_of(v), "before": build_type, "why": how})
-          build_type = text_of(v)
-    raw.pop("build_type", None)
+    for i, layer in enumerate(layers):
+      v = layer.get("build_type") if layer is not mc else None
+      if v is not None:
+        bt_events.append({"layer": i, "action": "set" if build_type is None else "same" if build_type == text_of(v) else "change",
+                          "value": text_of(v), "before": build_type, "why": "build_type"})
+        build_type = text_of(v)
     lists = {}  # (for {name|pattern}: the elements of each var, the most specific layer's)
     for layer in layers:
       lists.update({k: elements_of(v) for k, v in layer.get("vars", {}).items()})

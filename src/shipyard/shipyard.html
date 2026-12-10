@@ -5698,14 +5698,14 @@ function plotMark(shape, x, y, r, fill, ring) {
   if (shape === 'cross') return `<path d="M${x - r},${y - r}L${x + r},${y + r}M${x - r},${y + r}L${x + r},${y - r}" stroke="${fill}" stroke-width="2.2" fill="none"/>`;
   return `<circle cx="${x}" cy="${y}" r="${r}" ${st}/>`;
 }
-// An axis's scale, as matplotlib's (x_scale, y_scale; x_log as before: log): linear, log (base: x_base; none: 10, x: 2
+// An axis's scale, as matplotlib's (x_scale, y_scale): linear, log (base: x_base; none: 10, x: 2
 // where the x are powers of 2), symlog (log both ways, linear within ±linthresh: none 2), logit (0 to 1), asinh
 // (smooth, linear within about ±linear_width: none 1)
 const PLOT_SCALES = [['linear', 'linear'], ['log', 'log'], ['symlog', 'symlog'], ['logit', 'logit'], ['asinh', 'asinh']];
 const PLOT_SCALE_TIP = 'the axis scale (as matplotlib\'s): linear; log (positive values only); symlog: log both ways, linear around 0 (within ± the linear range), for values of both signs; logit: for fractions between 0 and 1 (log of p/(1−p)); asinh: like symlog, but smooth';
 const PLOT_BASES = [['', 'auto'], ['10', '10'], ['2', '2'], [String(Math.E), 'e']];
 function plotScale(p, ax) {
-  const kind = p[ax + '_scale'] || (p[ax + '_log'] ? 'log' : 'linear');
+  const kind = p[ax + '_scale'] || 'linear';
   return {kind: PLOT_SCALES.some(x => x[0] === kind) ? kind : 'linear', base: +p[ax + '_base'] || 0, lin: +p[ax + '_linthresh'] || 0};
 }
 // a non-linear axis over the values vs: {kind, f (value → axis units), ticks, lo, hi (axis units), label}; null: linear
@@ -6191,7 +6191,7 @@ function plotSet(i, k, v) {
   if (k === 'panels' && old && v !== old && String(p.panel_title || '').includes(`{${old}`)) delete p.panel_title;  // (its title: of the plot series before)
   if (/^[xy]_(base|linthresh)$/.test(k) && v !== '' && v !== undefined) v = +v > 0 ? +v : '';
   if (v === '' || v === undefined) delete p[k]; else p[k] = v;
-  if (/^[xy]_scale$/.test(k)) { delete p[k[0] + '_log']; if (v === 'linear') delete p[k]; }
+  if (/^[xy]_scale$/.test(k) && v === 'linear') delete p[k];
   if (k === 'columns' && p.columns !== undefined) { const c = Math.round(+p.columns); if (c >= 1) p.columns = c; else delete p.columns; }
   if ((k === 'x' || k === 'series') && p.panels === v) delete p.panels;  // (x, series: not also a plot each)
   if (k === 'x' || k === 'series' || k === 'panels') {  // (what is x, series or a plot each is no longer fixed)
@@ -8544,7 +8544,7 @@ $('#run-view').addEventListener('click', async ev => {
   if (t.closest('[data-sprofput]')) {
     runForm = readStudyForm(); runFormDirty = true;
     const sc = runForm.script || '';
-    const ln = ['{launcher} ', '{srun} '].find(x => sc.includes(x));
+    const ln = ['{launcher} '].find(x => sc.includes(x));
     runForm.script = ln ? sc.replace(ln, ln + '{profile} ') : sc.includes('{prefix}/bin/') ? sc.replace('{prefix}/bin/', '{profile} {prefix}/bin/') : sc.replace(/\n?$/, '\n{profile} # (before the program)\n');
     renderRunInnerKeep();
     return schedulePreview(100);

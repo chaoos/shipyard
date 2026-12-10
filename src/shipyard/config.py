@@ -33,12 +33,12 @@ LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "t
 # the targets (e.g. make -j {jobs} {build_target}); without install_target such a build has no install step.
 # targets: build only these, always (the most specific layer's; [] = all of them again): the build step is the
 # build_target command (generated: cmake --build … --target, meson compile …, make …); a study's build_target and a
-# Build of some targets replace them. build_targets: formerly the names a study offers (read, no longer used)
+# Build of some targets replace them.
 TARGET_NAME = r"[\w.+/:-]+"  # (a target: cmake's, make's, meson's path/name:type)
 # build_system = "cmake" (or "make", "autotools", "meson"): configure, build, install, test, … generated from the
 # [cmake] ([make], …) tables of the code's layers (buildsys.py); "custom" (the default): written as commands
 CODE_KEYS = LAYER_KEYS | {"build_system", "path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
-                         "run", "build_targets", "test_targets"}
+                         "run", "test_targets"}
 # test_target: a test run of some tests only, {test_target} the name or regex (shell-quoted; e.g.
 # ctest --test-dir {build} -R {test_target}); test_targets: the names (or regexes) offered
 VARIANT_KEYS = LAYER_KEYS | {"machines", "envs", "branch", "current", "description"}
@@ -48,21 +48,16 @@ ON_KEYS = LAYER_KEYS | {"envs"}
 # rank_wrapper and launcher are replaced. launcher: slurm (default) or shell (a workstation: runs one after another;
 # parallel: how many at once on the machine, of all studies: 1 by default). vars: run vars, placeholders of the
 # job script, the study's input files and the run settings (not of the build); the more specific layer's win.
-RUN_KEYS = {"env", "launch", "sbatch", "rank_wrapper", "requires_run_env", "scheduler", "parallel", "vars",
-            "srun", "launcher"}  # (srun, launcher: the old names of launch, scheduler; still read)
-LAUNCHERS = ("slurm", "shell")  # (the scheduler inside: slurm, or shell = none, one run after another)
+RUN_KEYS = {"env", "launch", "sbatch", "rank_wrapper", "requires_run_env", "scheduler", "parallel", "vars"}
 SCHEDULERS = ("slurm", "none")
 BUILD_SYSTEMS = ("custom", "cmake", "make", "autotools", "meson")
 SYSTEM_TABLES = ("cmake", "make", "autotools", "meson")
 
 
 def run_table(r: dict | None, where: str = "run") -> dict:
-  """A run table with the old names as the code has them: scheduler (slurm, none) as launcher (slurm, shell), launch
-  as srun. Both names of one key: an error."""
+  """A run table with the names the code has inside: scheduler (slurm, none) as launcher (slurm, shell), launch as
+  srun."""
   r = dict(r or {})
-  for new, old in (("scheduler", "launcher"), ("launch", "srun")):
-    if new in r and old in r:
-      raise ValueError(f"{where}: {new} and {old} (its old name): only {new}")
   if "scheduler" in r:
     sched = r.pop("scheduler")
     r["launcher"] = "shell" if sched == "none" else sched
@@ -97,13 +92,11 @@ TYPES = {  # key: (check, what it should be)
   "variants": (lambda v: isinstance(v, dict), "tables [codes.C.variants.VARIANT]"),
   "run": (lambda v: isinstance(v, dict), "a table [... .run] (scheduler, launch, env, sbatch, rank_wrapper, requires_run_env, parallel, vars)"),
   "launch": (lambda v: isinstance(v, str), "a string (the launch command, {launcher}: e.g. srun --cpu-bind=socket, mpirun -n {ntasks})"),
-  "srun": (lambda v: isinstance(v, str), "a string (the launch command: its new name is launch)"),
   "build_target": (lambda v: isinstance(v, str) and "{build_target}" in v,
                    "shell lines with {build_target}, the targets a study builds (e.g. make -j {jobs} {build_target})"),
   "install_target": (lambda v: isinstance(v, str), "shell lines: the install step of a build of some targets ({build_target})"),
   "targets": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(TARGET_NAME, x) for x in v),
               "a list of target names, built instead of everything (e.g. [\"dslash_test\", \"invert_test\"]; [] = all of them)"),
-  "build_targets": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of target names (no longer used: targets)"),
   "test_target": (lambda v: isinstance(v, str) and "{test_target}" in v,
                   "shell lines with {test_target}, the test (a name or regex) a test run runs (e.g. ctest --test-dir {build} -R {test_target})"),
   "test_targets": (lambda v: isinstance(v, list) and all(isinstance(x, str) and x.strip() and "\n" not in x for x in v),
@@ -120,7 +113,6 @@ TYPES = {  # key: (check, what it should be)
   "sbatch": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "a list of sbatch options"),
   "requires_run_env": (lambda v: isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z_]\w*", x) for x in v),
                        "a list of names of environment variables"),
-  "launcher": (lambda v: v in LAUNCHERS, " or ".join(LAUNCHERS) + " (its new name: scheduler = slurm or none)"),
   "parallel": (lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
                "a number, 1 or more (the shell launcher: how many runs at once on the machine, of all studies)"),
 }
@@ -179,9 +171,7 @@ class Config:
         self.targets[f"{name}%{e}"] = dict(t, _machine=name, _env=e, _env_description=ec.get("description", ""),
                                            _env_run=ec.get("run", {}))
         self.check_keys(ec.get("run", {}), RUN_KEYS, f"machines.{name}.envs.{e}.run")
-        run_table(ec.get("run"), f"machines.{name}.envs.{e}.run")
       self.check_keys(m.get("run", {}), RUN_KEYS, f"machines.{name}.run")
-      run_table(m.get("run"), f"machines.{name}.run")
     env_names = {t["_env"] for t in self.targets.values() if t["_env"]}
     known = lambda m: m in self.machines or m in self.targets  # noqa: E731
     for name, c in self.codes.items():
@@ -189,7 +179,6 @@ class Config:
       if not c.get("path"):
         raise ValueError(f"codes.{name}: path (the local clone) is missing")
       self.check_keys(c.get("run", {}), RUN_KEYS, f"codes.{name}.run")
-      run_table(c.get("run"), f"codes.{name}.run")
       for where, layer in [(f"codes.{name}", c), *[(f"codes.{name}.variants.{v}", l) for v, l in c.get("variants", {}).items()]]:
         if layer.get("branch") and layer.get("current"):
           raise ValueError(f"{where}: branch or current = true (the current state of the clone), not both")

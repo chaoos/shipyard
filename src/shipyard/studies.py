@@ -25,14 +25,14 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
-from .config import LAUNCHERS, RUN_KEYS, SCHEDULERS, TARGET_NAME, Config, as_lines, run_table
+from .config import SCHEDULERS, TARGET_NAME, Config, as_lines, run_table
 from .names import variant_dir
 from .params import instance_name, split_instance, value_text
 
-STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "launcher", "build_target", "tasks", "hooks", "collect",
+STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
-              "command", "resources", "run", "inputs", "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on", "shared",
-              "show_repeats", "one_run", "run_groups"}  # (command, resources, run, inputs: studies written before the job script)
+              "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on", "shared",
+              "show_repeats", "one_run", "run_groups"}
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit", "show", "code", "where"}  # (code: of that code's runs only; where: a CSV value's rows)
@@ -51,7 +51,7 @@ PLOT_CHOICES = {"as": ("value", "speedup", "efficiency", "per_x"), "scaling": ("
                 "template": ("strong", "weak", "throughput", "free"),
                 "x_scale": PLOT_SCALES, "y_scale": PLOT_SCALES}
 PLOT_TEXT = ("name", "x", "series", "title", "xlabel", "ylabel", "label", "panels", "panel_title")  # (title, labels: {NAME} of the values filled in)
-PLOT_FLAGS = ("x_log", "y_log", "ideal", "lines", "markers", "share_x", "share_y")  # (x_log, y_log: as before x_scale, y_scale; log)
+PLOT_FLAGS = ("ideal", "lines", "markers", "share_x", "share_y")
 PLOT_PANEL = ("columns", "share_x", "share_y", "panel_title")  # (a plot series: a plot per value of panels, side by side; columns per row)
 PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | set(PLOT_NUMS) | {"y", "fixed", "colors", "labels", "offsets", "columns",
                                                                                  "line_styles", "marker_styles", "functions"}
@@ -681,18 +681,6 @@ def resources_of(opts: list[str]) -> dict:
   return {"nodes": nodes, "ntasks": ntasks, "ntasks_from": src, "time": d.get("--time")}
 
 
-def legacy_script(d: dict) -> str:
-  """The job script of a study written before there was one: its [resources], [run] and command."""
-  opt = {"nodes": "--nodes", "ntasks": "--ntasks", "ntasks_per_node": "--ntasks-per-node", "cpus_per_task": "--cpus-per-task",
-         "gpus_per_task": "--gpus-per-task", "gpus_per_node": "--gpus-per-node", "time": "--time", "mem": "--mem"}
-  res, run = d.get("resources", {}) or {}, run_table(d.get("run", {}) or {})
-  lines = ["#!/bin/bash"] + [f"#SBATCH {o}={res[k]}" for k, o in opt.items() if str(res.get(k, "")) != ""]
-  lines += [f"#SBATCH {o}" for o in run.get("sbatch", [])] + ["", "{env}"] + as_lines(run.get("env"))
-  launch = [str(run["srun"]) if "srun" in run else "{launcher}", str(run.get("rank_wrapper", "")), str(d.get("command") or "")]
-  lines.append(" ".join(x for x in launch if x.strip()))
-  return "\n".join(lines) + "\n"
-
-
 class Study:
   """A study as its files define it. Raises ValueError for what is wrong with the definition itself; problems
   of single points (a check that fails, a value that does not divide) are collected in problems."""
@@ -802,13 +790,9 @@ class Study:
       raise ValueError(f"{self.name}: [shared] scope = {' | '.join(repr(x) for x in SHARED_SCOPES)} (who shares "
                        "{shared_dir}; default point), per_build = true | false (a new one for each build; default true)")
     self.shared = {"scope": sh.get("scope", "point"), "per_build": sh.get("per_build", True)}
-    if "scheduler" in d and "launcher" in d:
-      raise ValueError(f"{self.name}: scheduler and launcher (its old name): only scheduler")
     if "scheduler" in d and d["scheduler"] not in SCHEDULERS:
       raise ValueError(f"{self.name}: scheduler = {' or '.join(SCHEDULERS)} (none: one run after another)")
-    self.launcher = {"none": "shell"}.get(d["scheduler"], d["scheduler"]) if "scheduler" in d else d.get("launcher")  # (inside: slurm, shell)
-    if self.launcher is not None and self.launcher not in LAUNCHERS:
-      raise ValueError(f"{self.name}: launcher = {' or '.join(LAUNCHERS)} (its new name: scheduler = slurm or none)")
+    self.launcher = {"none": "shell"}.get(d["scheduler"], d["scheduler"]) if "scheduler" in d else None  # (inside: slurm, shell)
     self.collect = d.get("collect", [])
     if not isinstance(self.collect, list) or not all(isinstance(x, str) for x in self.collect):
       raise ValueError(f"{self.name}: collect = [patterns of files in a run's directory to copy back]")
@@ -821,7 +805,7 @@ class Study:
     if "params" in d:
       raise ValueError(f"{self.name}: [params] (values of the code's build parameters) is gone: vary what is compiled in with a patch "
                        "(tab Patch: {NAME} in the lines it adds), a marker, a script, a CMake flag or a make variable")
-    for k in ("axes", "zip", "scaling", "computed", "resources", "run", "inputs", "about"):
+    for k in ("axes", "zip", "scaling", "computed", "about"):
       if not isinstance(d.get(k, {}), dict):
         raise ValueError(f"{self.name}: [{k}] must be a table")
     self.about = {str(k): str(v) for k, v in d.get("about", {}).items()}  # (what a value is: its description)
@@ -901,7 +885,7 @@ class Study:
       self.scripts = {c: read_script(sc[c], f" of {c}") for c in solo}
       shared = None
     else:
-      shared = read_script(sc) if sc else legacy_script(d) if d.get("command") else ""
+      shared = read_script(sc) if sc else ""
       self.scripts = {c: shared for c in solo}
     for k, g in enumerate(self.groups):
       if g["file"]:
@@ -919,13 +903,9 @@ class Study:
       lines = text.splitlines()
       if script_header_end(lines) >= len(lines):
         raise ValueError(f"{self.name}: the job script{what} runs nothing (e.g. {{launcher}} {{prefix}}/bin/program)")
-    for k in ("resources", "run", "inputs", "command"):
-      if k in d and d.get("script"):
-        raise ValueError(f"{self.name}: {k} and a job script: the job script has it")
-    Config.check_keys(d.get("run", {}), RUN_KEYS, f"{self.name}: run")
     # the files of each run
     self.files = []
-    rows = [{"name": k, "source": v} for k, v in d.get("inputs", {}).items()] + list(d.get("files", []))
+    rows = list(d.get("files", []))
     for f in rows:
       if not isinstance(f, dict) or not f.get("name") or not f.get("source") or set(f) - {"name", "source", "fill", "code"}:
         raise ValueError(f"{self.name}: [[files]] name, source (a file of the study) and fill (true: the placeholders)")
@@ -1973,7 +1953,7 @@ def run_layers(cfg: Config, code: str, target: str, variant: str, needs_order: l
   return out
 
 
-ON_KEYS = {"sbatch", "env", "launch", "srun"}  # (srun: the old name of launch)
+ON_KEYS = {"sbatch", "env", "launch"}
 # (what the job script sets for every machine: {nodes}, {ntasks} and the node-hours come from it)
 ON_SCRIPT_OPTIONS = {"--nodes", "--ntasks", "--ntasks-per-node", "--time"}
 
@@ -2761,6 +2741,10 @@ def check_plots(rows, where: str) -> list[dict]:
     if n in names:
       raise ValueError(f"{where}: plot {n} twice")
     names.add(n)
+    old = sorted(k for k in p if k in ("x_log", "y_log"))
+    if old:  # (their old names)
+      new = " and ".join(k[0] + '_scale = "log"' for k in old)
+      raise ValueError(f"{w}: {', '.join(old)}: write {new} instead (false: leave it out, linear)")
     unknown = set(p) - PLOT_KEYS
     if unknown:
       raise ValueError(f"{w}: unknown key(s) {', '.join(sorted(unknown))} (allowed: {', '.join(sorted(PLOT_KEYS))})")
@@ -2824,12 +2808,8 @@ def check_plots(rows, where: str) -> list[dict]:
 
 
 def plot_form(p: dict) -> dict:
-  """A [[plot]] as the page has it: x_log, y_log (as before) as x_scale, y_scale = "log"."""
-  d = dict(p)
-  for ax in ("x", "y"):
-    if d.pop(f"{ax}_log", False) and not d.get(f"{ax}_scale"):
-      d[f"{ax}_scale"] = "log"
-  return d
+  """A [[plot]] as the page has it."""
+  return dict(p)
 
 
 def plots_from_form(rows) -> list[dict]:
@@ -2847,9 +2827,7 @@ def plots_from_form(rows) -> list[dict]:
     for k in PLOT_FLAGS:
       if k in d:
         d[k] = bool(d[k])
-    for ax in ("x", "y"):  # (the scale: x_log as before, log; the base and linear range only where the scale has them)
-      if d.pop(f"{ax}_log", False) and not d.get(f"{ax}_scale"):
-        d[f"{ax}_scale"] = "log"
+    for ax in ("x", "y"):  # (the scale; the base and linear range only where the scale has them)
       sc = d.get(f"{ax}_scale") or "linear"
       if sc == "linear":
         d.pop(f"{ax}_scale", None)
@@ -3616,7 +3594,7 @@ def study_to_form(data: dict, d: Path) -> dict:
   grouped = {x for g in together for x in g["builds"]}
   solo = [c for c in codes if any(build_id(c, v) not in grouped for v in variants_of[c])]
   tabs = solo + [f"group:{k + 1}" for k in range(len(together))]
-  shared = read(sd) if isinstance(sd, str) and sd else legacy_script(data) if data.get("command") and not sd else ""
+  shared = read(sd) if isinstance(sd, str) and sd else ""
   scripts = None
   one = len(tabs) > 1 and not isinstance(sd, dict) and not any(tg_files)  # (one job script for all runs: each code's lines in its block)
   if len(tabs) > 1 and not one:
@@ -3624,8 +3602,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     scripts.update({f"group:{k + 1}": read(tg_files[k]) if tg_files[k] else shared for k in range(len(together))})
   of = lambda x: {"code": str(x["code"])} if x.get("code") else {}  # noqa: E731  (a row of one code: a study of several)
   sc = data.get("scaling") or {}
-  files = [{"name": k, "source": v, "text": read(v), "fill": True} for k, v in data.get("inputs", {}).items()]
-  files += [{"name": f.get("name", ""), "source": f.get("source", ""), "text": read(f.get("source", "")),
+  files = [{"name": f.get("name", ""), "source": f.get("source", ""), "text": read(f.get("source", "")),
              "fill": f.get("fill", True) is not False, **of(f)} for f in data.get("files", [])]
   outputs = [{"name": str(o.get("name") or o.get("path", "")), "path": str(o.get("path", "")), "about": str(o.get("about", ""))}
              for o in data.get("output", [])]
@@ -3658,9 +3635,9 @@ def study_to_form(data: dict, d: Path) -> dict:
     **({"build_targets": {c: " ".join(x) if isinstance(x, list) else str(x) for c, x in data["build_target"].items()}}
        if isinstance(data.get("build_target"), dict) else {}),
     "tasks": str(data.get("tasks", "")),
-    "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")) or data.get("launcher", ""),
+    "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")),
     "on": [{"key": str(k), "sbatch": "\n".join(str(o) for o in (x or {}).get("sbatch", [])), "env": "\n".join(as_lines((x or {}).get("env"))),
-            "srun": str((x or {}).get("launch", (x or {}).get("srun", "")))} for k, x in (data.get("on") or {}).items()],
+            "srun": str((x or {}).get("launch", ""))} for k, x in (data.get("on") or {}).items()],
     "outputs": [dict(o, keep=o["name"] in keep or any(out_name(e.get("file") or "stdout") == o["name"] for e in whole)) for o in outputs],
     "read_files": [{"path": p, "by": by} for p, by in read_files.items()],
     "keep_std": {k: k in keep or any((e.get("file") or "stdout") == k for e in whole) for k in STD_FILES},

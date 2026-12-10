@@ -639,11 +639,6 @@ true""", timeout=60).decode("utf-8", "replace")
       layer = data
       for k in path[2:]:
         layer = layer.setdefault(k, {})
-      legacy = "build_type" in layer.get("vars", {})
-      if legacy:
-        del layer["vars"]["build_type"]
-        if not layer["vars"]:
-          del layer["vars"]
       if value:
         layer["build_type"] = value
       else:
@@ -654,7 +649,7 @@ true""", timeout=60).decode("utf-8", "replace")
           del data["on"]
       f = cfg.origin[("codes", code)]
       text = cfg.read(f) if cfg.alone("codes", code) else entity_text(cfg.read(f), "codes", code)[0]
-      new_text = None if legacy else set_toml_key(text, path, "build_type", value)
+      new_text = set_toml_key(text, path, "build_type", value)
       try:
         ok = new_text is not None and tomllib.loads(new_text) == {"codes": {code: data}}
       except tomllib.TOMLDecodeError:

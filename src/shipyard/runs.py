@@ -1355,7 +1355,7 @@ rm -rf "$d"
     on = on_settings(s.on, t)  # (the study's own on this machine: over the configuration's and the job script's)
     launcher = s.launcher or merged["launcher"] or "slurm"
     srun = on["srun"] if on["srun"] is not None else merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
-    values["launcher"] = values["srun"] = ""  # (filled with the job script: {nodes}, {ntasks} of its #SBATCH lines, e.g. mpirun -n {ntasks}; {srun}: its old name)
+    values["launcher"] = ""  # (filled with the job script: {nodes}, {ntasks} of its #SBATCH lines, e.g. mpirun -n {ntasks})
     # run vars ([... .run] vars of the machine, environment, codes): over a build var of the name, not over shipyard's own
     rv = {k: text_of(x) for k, x in merged["vars"].items()}
     own = (set(values) - set(r["var_src"])) | {"nodes", "ntasks", "args", "profile"}
@@ -1384,7 +1384,7 @@ rm -rf "$d"
         return y
       subs = [own(x) for x in subs]
     tree = [] if explain else None  # (the page: the job script's blocks with their copies)
-    sc = s.script_of(values, late={"launcher": launch, "srun": launch}, subs=subs, tree=tree)
+    sc = s.script_of(values, late={"launcher": launch}, subs=subs, tree=tree)
     values = sc["values"]
     fill = lambda text, where: s.fill(text, values, where)  # noqa: E731
     env_of = {c: [fill(line, "run env") for line in m["env"]] + [fill(line, f"on.{t} env") for line in on["env"]] + sc["runtime"]["env"]
@@ -1623,8 +1623,8 @@ rm -rf "$d"
         src, n = "--nodes of the job script's #SBATCH lines (1 without)", js
       elif k == "ntasks":
         src, n = (f"the job script: {res['ntasks_from']}" if res.get("ntasks_from") else "a guess: nothing gives the number of tasks (tasks per run, or --ntasks …)"), js
-      elif k in ("launcher", "srun"):
-        src, n = launch_src + (" ({srun}: the old name of {launcher})" if k == "srun" else ""), srun_l if srun_l is not None else rw_l
+      elif k == "launcher":
+        src, n = launch_src, srun_l if srun_l is not None else rw_l
       elif k == "args":
         src, n = "the values used as flags (Values: used as a flag)", pl
       elif k == "profile":
