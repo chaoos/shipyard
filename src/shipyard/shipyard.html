@@ -740,6 +740,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .brpanel { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 0 0 8px; }
 .brpanel .brbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
 .brpanel .brbar button.on { background: var(--code); font-weight: 600; }
+.brpanel .brfull { font-size: 12px; margin: 0 0 4px; word-break: break-all; } .brpanel .brfull .mono { color: var(--muted); }
 .brpanel .brpath a { cursor: pointer; font-family: var(--mono, monospace); }
 .brlist { max-height: 40vh; overflow: auto; }
 .brlist table { width: 100%; }
@@ -8657,6 +8658,7 @@ function brPanelHtml(x) {  // (the tab Files)
       <span style="margin-left:auto" class="row"><input type="text" id="br-q" value="${esc(B.q)}" placeholder="filter names" spellcheck="false" style="width:180px" title="the names of this directory that have this in them (below too: of all below it)">
       <label class="meta" title="search the directories below too (the first ${500} names found)"><input type="checkbox" id="br-deep" ${B.deep ? 'checked' : ''}> below too</label>
       <button class="small" data-brref title="List it anew">⟳</button></span></div>
+    <div class="brfull">${pathCopy(d.root.replace(/\/+$/, '') + (d.dir ? '/' + d.dir : ''), `the directory (${BR_WHERE[d.where]}${d.where === 'local' ? ', on this computer' : ''})`)}</div>
     ${B.err ? `<div class="banner err" style="margin:4px 0">${esc(B.err)}</div>` : ''}<div class="brlist" id="br-list" data-keep="br:${B.run}:${esc(d.where)}:${esc(d.dir)}">${brListHtml()}</div></div>`;  // (where it was scrolled to: kept as it is listed anew)
 }
 function brListHtml() {

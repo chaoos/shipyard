@@ -680,7 +680,7 @@ examples:
    it: that file, opened at first) and **Files** (a tab as the others): a browser of the run's files, one directory at a time (its directories
    first, each with how many entries; each file with its size and when it changed, marked as the tabs
    are: *output* (an output file of the study), *shared* (of its shared directory); a path to go back
-   up; a filter of the names, *below too*: the names below it, the first 500), *copied back* (the files
+   up, and the directory's full path with *Copy* (copied back: here, on this computer); a filter of the names, *below too*: the names below it, the first 500), *copied back* (the files
    here; a finished run's default), *on the machine* (its directory there: all it wrote, those not
    copied back marked *machine only*; a running run's default, listed anew while it runs) or its *shared
    directory* (read from the machine, as it is now). A file opened is a tab of its own (✕ closes it):
