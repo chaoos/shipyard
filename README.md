@@ -895,7 +895,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   picks the task) and a `shipyard.env.sh`: the environment the job had before its launch (the
   snapshot's `env.sh`, then the run environment), to `source` by hand on the machine, on a login
   node or in an allocation of your own (it runs nothing; a uenv the job ran in, `#SBATCH --uenv`, is
-  named in it: start it first). The run's panel on the page shows the line to source, with *Copy*. Without options each point up to the study's repeats of current runs;
+  named in it: start it first). The run's panel on the page shows the line to source, with *Copy*. A run
+  *waiting* for its builds says for which (in its cell and its panel): each build of it, linked to Builds,
+  how far it is (building 45% · ~7m left; queued, after the build of a code it needs; built: it goes in
+  next). Without options each point up to the study's repeats of current runs;
   `--again` a batch more of each (*Run…* below); `--repin` takes the clone's commit
   as it is now (all the study's pins; the runs of the older ones are then outdated).
 - **Trials first:** to check that a study runs and its values come back before it runs as a whole

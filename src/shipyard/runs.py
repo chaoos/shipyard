@@ -2156,7 +2156,7 @@ rm -rf "$d"
           for e in runs:
             if e["row"] is not None and e["row"]["id"] == r["id"]:
               e["row"] = rows[k]
-    builds, memo, hours, checked = {}, {}, defaultdict(float), set()
+    builds, memo, hours, checked, waits = {}, {}, defaultdict(float), set(), {}
     out_runs, shared_used = [], False
     for run in runs:
       t, p = run["target"], run["point"]
@@ -2218,6 +2218,8 @@ rm -rf "$d"
           got, why = derive_values(s.derive_cols, row_env(vals, x.get("metrics") or {}, rd))
           x["metrics"] = {**(x.get("metrics") or {}), **got}
           x["problems"] = [*(x.get("problems") or []), *why]
+      if r["run"] and row["state"] == "waiting":  # (what it waits for: its builds)
+        r["run"]["waits"] = self.run_waits(row, r["code"] or code_of(row) or s.code, waits)
       if r["run"] and "outdated" in r:  # (a real run: worked out with the plan)
         r["run"]["outdated"], r["run"]["subs_gone"] = r.pop("outdated"), r.pop("subs_gone")
       elif r["run"] and row["state"] not in ("waiting", "submitting") and not r.get("gone"):
@@ -2322,6 +2324,24 @@ rm -rf "$d"
     commit = split_instance(inst or "")[2]
     rid = recipe_id(inst or "")
     return (recipe_text(self.recipe_data(rid)) if rid else "") + (f" @ {commit}" if commit else "")
+
+  def run_waits(self, row, code, memo: dict) -> list[dict]:
+    """The builds a run waiting for them waits for: [{code, variant, id, state (queued, starting, running; done:
+    built, the run goes in next; none: not requested yet, it will be), progress, after (the builds it waits for in
+    turn: of the codes it needs)}]. memo: {(code, target, variant): that} of the runs before."""
+    out = []
+    for k in cells_of(code, row["target"], row["variant"]):
+      if k not in memo:
+        b = self.last(*k, ACTIVE, kind=None)
+        if b:
+          w = {"id": b["id"], "state": b["state"], "progress": self.progress_of(b) if b["state"] == "running" else None,
+               "after": [x for x in json.loads(b["after"] or "[]") if (self.one("SELECT state FROM builds WHERE id=?", (x,)) or {}).get("state") in ACTIVE]}
+        else:
+          o = self.output(*k)
+          w = {"id": o["id"] if o else None, "state": "done" if o else "none"}
+        memo[k] = {"code": k[0], "variant": k[2], **w}
+      out.append(memo[k])
+    return out
 
   @staticmethod
   def run_brief(r) -> dict:

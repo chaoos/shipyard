@@ -61,6 +61,8 @@ pre .e { color: var(--err); }
 pre .cap { color: var(--muted); }
 pre .cap.e { color: var(--err); }
 .capmeta { margin: 0 0 4px; }
+.waits .run { color: var(--run); }
+.runs .why.waits { white-space: normal; max-width: 340px; overflow: visible; }
 /* ANSI colors in logs (compilers, cmake, ninja), readable in both themes */
 :root { --a0: #1d1d1f; --a1: #c0262d; --a2: #1d7a3e; --a3: #8a6100; --a4: #2f5fd0; --a5: #a2329e; --a6: #0f7c86; --a7: #6b6b70;
         --a8: #55555a; --a9: #e0443e; --a10: #2e9e52; --a11: #a87b00; --a12: #4a78e8; --a13: #c04cc0; --a14: #1a9aa5; --a15: #1d1d1f; }
@@ -8476,6 +8478,20 @@ function goneHtml(d) {
     <table class="runs gone"><tr><th>machine</th><th>run</th>${g.some(r => r.rep > 1) ? '<th>rep</th>' : ''}<th>state</th><th>why it is not in the study now</th></tr>
     ${g.map(r => `<tr><td>${esc(r.target)}</td><td class="mono" title="${esc(Object.entries(r.values || {}).map(([k, v]) => `${k} = ${valText(v)}`).join('\n'))}">${esc(r.slug)}${r.run.points ? ` <span class="meta">(${r.run.points.length} points)</span>` : ''}${String(r.variant || '').includes('|') ? `<div class="meta">${esc(r.variant.split('|').filter(Boolean).join(' + '))}</div>` : ''}</td>${g.some(x => x.rep > 1) ? `<td>${r.rep}</td>` : ''}${runCell(r)}<td class="meta">${esc(r.gone)}</td></tr>`).join('')}</table>`;
 }
+// what a run waiting for its builds waits for (waits: of the server): each build, its state (building: how far),
+// linked to it in Builds; long: a sentence (the run's view), else short (its cell)
+const WAIT_STATE = {queued: 'queued', starting: 'starting', done: 'built: it goes in next', none: 'not requested yet'};
+function waitsHtml(ws, long = false) {
+  if (!ws || !ws.length) return long ? 'Waiting for its build.' : 'its build';
+  const one = w => {
+    const st = w.state === 'running' ? progText(w.progress) || 'building' : WAIT_STATE[w.state] || w.state;
+    const after = (w.after || []).length ? ` after build${w.after.length > 1 ? 's' : ''} ${w.after.map(i => `<a href="#/build/${i}">${i}</a>`).join(', ')} (a code it needs)` : '';
+    return `${ws.length > 1 || long ? `<b>${esc(w.code)}:${esc(w.variant)}</b> ` : ''}${w.id && w.state !== 'none' ? `<a href="#/build/${w.id}" title="Build ${w.id} in the Builds view: its log and progress">build ${w.id}</a> ` : ''}<span class="${w.state === 'running' ? 'run' : ''}">${esc(st)}</span>${after}`;
+  };
+  const left = ws.filter(w => w.state !== 'done');
+  return long ? `Waiting for ${ws.length > 1 ? `its builds (${left.length} of ${ws.length} not done)` : 'its build'}: ${ws.map(one).join(' · ')}.`
+    : `waiting for ${left.length ? left.map(one).join(' · ') : ws.map(one).join(' · ')}`;
+}
 function runCell(r, warm) {  // (warm: a warm-up run marked)
   if (!r) return '<td></td>';
   const x = r.run;
@@ -8483,11 +8499,11 @@ function runCell(r, warm) {  // (warm: a warm-up run marked)
   const info = x.state === 'running' ? (x.started ? fmtSecs(Date.now() / 1000 - x.started) : '') + (x.nodelist ? ' · ' + x.nodelist : '')
     : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours ? ` · ${fmtH(x.node_hours)} nh` : '')
-    : x.state === 'waiting' ? (x.build ? `build ${x.build}` : 'its build') : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
+    : x.state === 'waiting' ? null : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
   const metrics = Object.entries(x.metrics || {}).map(([k, v]) => `${k}=${typeof v === 'number' ? +v.toPrecision(5) : v}`).join(' ');
   const old = (x.outdated || []).length ? ' ' + oldBadge(x.id, x.outdated) : '';
   return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${warm ? warmBadge(r) : ''}${old}
-    <span class="${RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}">${esc(info)}</span>${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
+    ${info === null ? `<span class="why waits">${waitsHtml(x.waits)}</span>` : `<span class="${RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}">${esc(info)}</span>`}${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
 // the tabs Runs and Builds: their machine select is the study's "on" (what the actions act on: they show that)
 function onFilter(items, what) {
@@ -8547,6 +8563,7 @@ function runLogHtml(d) {
         <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? 'It is under way: Cancel it first' : d.kept ? `Delete this run from kept trial ${d.kept}: its files copied back here and its values (the trial now and the other kept trials keep theirs)` : d.trial ? 'Delete the trial data of this run: its directory on the machine, its files copied back, its row in the trial results and its state (asks first); the point is new again in the trials' : 'Delete this run: its directory on the machine, its files copied back, its row in the results and its state go (asks first); the other runs of its point stay'}">${d.trial ? 'Delete trial data' : 'Delete'}</button>`)(UNDER_WAY.includes(x.state))}
         <button class="small" data-run="closelog">✕</button></span></div>
     ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files${d.trial ? ', its values in the trial results' : ''}) until ${d.trial ? 'Delete trial data' : 'Delete'}; it cannot be ${d.trial ? 'tried' : 'run'} again as it is.</div>` : ''}
+    ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true)}${x.reason ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}
     <div class="meta mono">${esc(x.run_dir || '')}${r.instance ? ' · ' + esc(r.instance) : ''}</div>
     ${runSourceHtml(r, L.source)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${esc(x.error).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
