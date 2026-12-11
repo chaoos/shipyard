@@ -363,7 +363,7 @@ true""", timeout=60).decode("utf-8", "replace")
       if base_of(r["machine"]) == name:
         known[(variant_dir(env_of(r["machine"]) or ""), r["code"], f"{variant_dir(base_variant(r['variant']))}/{instance_dir(r['variant'])}")] = r
     pfound: dict = {}  # (env dir, code, variant dir/p-HASH) -> paths, of study builds that may go
-    snaps = []
+    snaps, left = [], []  # (snapshots; ones cut short or replaced)
     name_ok, dir_ok = re.compile(r"[\w-]+").fullmatch, re.compile(r"[\w.+=-]+").fullmatch
     for line in out.splitlines():
       what, _, rest = line.partition(" ")
@@ -389,6 +389,8 @@ true""", timeout=60).decode("utf-8", "replace")
         bid = rest[len("snapshots/b"):]
         if bid.isdigit():
           snaps.append((int(bid), rest))
+        elif (mt := re.fullmatch(r"(\d+)\.(tmp|old)(\.\w+)?", bid)) and not self.snap_lock(m.name, int(mt[1])).locked():
+          left.append((int(mt[1]), rest))  # (one being made cut short, an incomplete one replaced: no one makes it now)
       elif what == "ref":  # (a variant only pushed so far)
         repo, ref = rest.split(" ", 1)
         c, (d, _, e) = repo[len("repos/"):-len(".git")], ref[len("refs/shipyard/"):].partition("%")
@@ -402,6 +404,8 @@ true""", timeout=60).decode("utf-8", "replace")
       items.append({"code": c, "dir": d, "env": dir_name(e) or None, "variant": r["variant"] if r else None, "whole": False,
                     "kind": "params", "paths": sorted(ps)})
     cutoff = time.time() - days * 86400
+    items += [{"code": None, "dir": path, "env": None, "variant": None, "whole": False, "kind": "snapshot", "build": bid, "partial": True,
+               "paths": [path]} for bid, path in left]
     for bid, path in snaps:  # (snapshots: of builds no run under way uses, not used for days)
       used = self.q("SELECT MAX(COALESCE(finished, submitted, queued)) AS t, SUM(state IN ('waiting', 'submitting', 'pending', "
                     "'running')) AS busy FROM runs WHERE build=?", (bid,))[0]

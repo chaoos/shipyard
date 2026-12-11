@@ -4134,7 +4134,7 @@ async function cleanAct(what, name) {
   } catch (e) { toast(e.message, 8000); }
   cleanLoad(name);
 }
-const cleanName = i => i.kind === 'snapshot' ? `snapshot of build ${i.build}` : i.whole ? `${i.code} (the whole code)` : `${i.code}:${i.variant || i.dir}${i.env ? ' in ' + i.env : ''}`;
+const cleanName = i => i.kind === 'snapshot' ? `${i.partial ? 'incomplete ' : ''}snapshot of build ${i.build}` : i.whole ? `${i.code} (the whole code)` : `${i.code}:${i.variant || i.dir}${i.env ? ' in ' + i.env : ''}`;
 const nfmt = n => Number(n || 0).toLocaleString('en-US');
 function cleanHtml(name, st) {
   if (!st || st.state === 'none') return '';
@@ -4159,7 +4159,7 @@ function cleanHtml(name, st) {
   return head(st.looked ? `looked ${ago(st.looked)}` : '', `<button class="small" data-clean="again" title="Look again (the sizes now)">Look again</button>`) + note
     + `<p class="help">On ${esc(name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
     <table class="orphans"><tr><th></th><th>code, variant</th><th class="num">size</th><th class="num">files</th><th>last build</th></tr>${items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
-      <td><b>${esc(i.code || 'snapshot')}</b>${i.kind === 'snapshot' ? ` <span class="meta">of build ${esc(String(i.build))}</span>` : i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant || i.dir) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
+      <td><b>${esc(i.code || 'snapshot')}</b>${i.kind === 'snapshot' ? ` <span class="meta">of build ${esc(String(i.build))}${i.partial ? ' (incomplete: one cut short or replaced)' : ''}</span>` : i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant || i.dir) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
         <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
       <td class="num">${fmtMem(i.kb)}</td><td class="num">${i.files ? nfmt(i.files) : ''}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${ago(i.last.finished)}` : ''}</td></tr>`).join('')}
       <tfoot><tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td class="num">${nfmt(items.reduce((a, i) => a + (i.files || 0), 0))}</td><td></td></tr></tfoot></table>

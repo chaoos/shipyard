@@ -932,7 +932,11 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
 - **Submitting** (`shipyard study submit`, *Run…* on the page) requests the builds each
   point needs (with the codes they need), and, once a build is done, freezes it into a snapshot
   (`<root>/snapshots/b<id>`, with an `env.sh` pointing at its dependencies' snapshots) so that later
-  builds don't change what queued jobs run. Then one Slurm array per target, build and set of
+  builds don't change what queued jobs run. Each is made in a directory of its own and moved in whole (one
+  submission at a time makes a build's snapshot, the others wait for it), and a snapshot that lacks a program
+  the build itself has (one cut short) is made again before the runs go in. A run cancelled while it is
+  being submitted (or tried anew) stays so: that submission goes on without it (its array task, if it
+  went in already, cancelled). Then one Slurm array per target, build and set of
   `#SBATCH` options (an array limit throttles it), each task in
   `<root>/studies/NAME/runs/TARGET/POINT/rN` with its `job.sh` and files (`$SLURM_ARRAY_TASK_ID`
   picks the task) and a `shipyard.env.sh`: the environment the job had before its launch (the
@@ -1125,7 +1129,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   shared directory stays); the study's *Delete* removes a study with its results (not while runs are under
   way). Every change is checked as a whole before it is saved.
 - **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the study builds and
-  snapshots no study has used for that many days.
+  snapshots no study has used for that many days, and snapshots cut short or replaced
+  (`b<id>.tmp…`, `b<id>.old…`) that nothing is making now.
 
 ## ssh
 
