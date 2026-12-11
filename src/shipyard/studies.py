@@ -27,6 +27,7 @@ from pathlib import Path
 
 from .config import SCHEDULERS, TARGET_NAME, Config, as_lines, run_table
 from .names import variant_dir
+from .capture import MANIFEST as CAPTURES, capture_problem
 from .params import instance_name, split_instance, value_text
 
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "build_target", "tasks", "hooks", "collect",
@@ -118,13 +119,13 @@ SCALING_KINDS = ("strong", "weak")
 RUN_SCRIPT = "job.sh"  # (the job script of a run, in its directory)
 SHARED_SCOPES = ("point", "target", "study")  # ({shared_dir}: the repeats of a point on a machine; its points; the study's runs there)
 ENV_FILE = "shipyard.env.sh"  # (in a run's directory: its environment, to source by hand on the machine)
-RESERVED_FILES = {RUN_SCRIPT, "stdout", "stderr", "shipyard-run.txt", "shipyard.exit", "shipyard.started", "shipyard.cancel", ENV_FILE}
+RESERVED_FILES = {RUN_SCRIPT, "stdout", "stderr", "shipyard-run.txt", "shipyard.exit", "shipyard.started", "shipyard.cancel", ENV_FILE, CAPTURES}
 # sbatch options of the job script that shipyard sets itself (an array per group of runs): left out
 OWN_OPTIONS = {"--array", "--output", "--error", "--job-name", "--chdir", "--comment", "--parsable", "--wait", "--test-only"}
 SHORT_OPTIONS = {"-N": "--nodes", "-n": "--ntasks", "-t": "--time", "-c": "--cpus-per-task", "-p": "--partition",
                  "-A": "--account", "-o": "--output", "-e": "--error", "-J": "--job-name", "-a": "--array", "-D": "--chdir",
                  "-G": "--gpus", "-q": "--qos", "-C": "--constraint", "-W": "--wait", "-w": "--nodelist", "-x": "--exclude"}
-ALWAYS_COLLECT = ["stdout", "stderr", "shipyard-run.txt", "shipyard.exit"]
+ALWAYS_COLLECT = ["stdout", "stderr", "shipyard-run.txt", "shipyard.exit", CAPTURES]
 # {env} in the job script: the environment of the run (the build's env.sh, the run settings of machine, environment,
 # codes and study, the variables they must set), on a line of its own, before the first launch; the environment's name
 # (MACHINE%ENV: ENV) is {env_name} there (in the configuration's texts it stays {env})
@@ -981,7 +982,8 @@ class Study:
     for c in solo:  # (each code's job script of its builds that run alone: checked as the first's)
       if c != self.code:
         self.view(c).check_one_run(self.one_run_names)
-    self.script_problems = {c: env_problem(self.view(c).script_text, self.codes, c) or self.view(c).one_run_problem() for c in solo}
+    self.script_problems = {c: env_problem(self.view(c).script_text, self.codes, c) or capture_problem(self.view(c).script_text)
+                            or self.view(c).one_run_problem() for c in solo}
     self.group_problems = {k: self.group_view(k).script_problem for k in range(len(self.groups))}  # (each group's job script)
     self.script_problem = next((f"{c}: {x}" if len(self.units) > 1 else x for c, x in self.script_problems.items() if x), None) or next(
       (f"{self.group_name(k)}: {x}" if len(self.units) > 1 else x for k, x in self.group_problems.items() if x), None)  # (its runs are not submitted while there is one)
@@ -1076,7 +1078,7 @@ class Study:
       except ValueError as e:
         del base.views[key]
         raise ValueError(f"{e}".replace(f"{base.name}: ", f"{base.name}: {base.group_name(k)}: ", 1)) from None
-      v.script_problem = codes_env_problem(v.script_text, gc, v.several, v.unit, base.codes) or v.one_run_problem()
+      v.script_problem = codes_env_problem(v.script_text, gc, v.several, v.unit, base.codes) or capture_problem(v.script_text) or v.one_run_problem()
     return base.views[key]
 
   def check_ph(self, text: str, where: str):

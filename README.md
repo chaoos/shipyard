@@ -768,6 +768,39 @@ examples:
    which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
    *Check on the machines* looks for it in a run's environment on each machine (login node). The
    reports (`*.nsys-rep`, `*.ncu-rep`) are copied back with the outputs.
+   **`shipyard_capture`** (optional; a script that does not use it runs as written): a command's stdout
+   and/or stderr into a file, each line marked as one or the other and, if asked, timed:
+   ```bash
+   shipyard_capture -f FILE [-o | -e | -b] [-a] [-t] [-u] -- COMMAND [ARGS…]
+   shipyard_capture -f {point_dir}/binary1.log -t -- {launcher} {prefix}/bin/binary1 {args}
+   ```
+   `-f`/`--file` (required): the file, relative to where the script is (or `{point_dir}/…`); `-o`/`--out`,
+   `-e`/`--err`, `-b`/`--both` (the default): which streams; `-a`/`--append`: as `>>`; `-t`/`--timestamp`:
+   each line begins with its time, in seconds since the job script started; `-u`/`--unbuffered`: asks
+   the program to write line by line (`PYTHONUNBUFFERED`, `GFORTRAN_UNBUFFERED_PRECONNECTED`, and
+   `stdbuf -oL -eL` for a program file; a program's own buffering decides). Its exit code is the
+   command's. The file:
+
+   | call | the file |
+   |---|---|
+   | `-o`, `-e` | exactly as `> FILE`, `2> FILE` |
+   | `-o -t` | `1.904 setup done` |
+   | `-b` | `out\| setup done`, `err\| warning: …` |
+   | `-b -t` | `1.904 out\| setup done` |
+
+   With both streams a line one of them had begun when the other wrote is written as a line of its
+   own, its rest on the next (`out+|`, `err+|`); lines the two write within the same moment (well under
+   a millisecond) may come in either order: two streams have no common order. Shipyard puts the function
+   into the run's `job.sh` below the `#SBATCH` lines when the script calls it (it does not count for
+   whether a run is outdated); a small perl program (`IO::Select`, `Time::HiRes`, in any perl 5.8 or
+   newer) writes the file. Without perl on the node it is a plain redirect (`> FILE 2>&1`, `>>` with
+   `-a`): no marks, no times. Each call is recorded in the run's `shipyard.capture` (copied back, one of
+   the run's files: its start and end in seconds, exit code, file and flags), and the run view shows a
+   capture file with its streams (stderr red), its times under the timestamps box and the call above
+   it (flags, exit code, how long). It is an ordinary file otherwise: an output (Output), read by
+   Post-process with a regex like any other (`^([0-9.]+) out\| solve done` for a time; a derived column
+   for the time between two lines). A call without `-f`, with an unknown option, two of `-o -e -b` or
+   no `--` before the command is a problem of the study, as is a function of that name of its own.
 8. **Preview and test:** any run's job script and files with the values filled in, the node-hours,
    and *Test with Slurm*: `sbatch --test-only` on the machine (whether Slurm accepts it and when it
    would start; nothing runs). *Job script* is the one view of what is submitted, for the run picked,
@@ -816,7 +849,10 @@ examples:
    and the profiler's reports. *In results/* (default: each): also in the results folder
    (`files/MACHINE/POINT/rN/…`, hard links where it can), its path a column of `results.csv`
    (`keep = [...]` in study.toml). The values are taken from these files afterwards, in the study's
-   *Post-process* tab. The results folder (default `results`) is chosen here too.
+   *Post-process* tab. The results folder (default `results`) is chosen here too. *▾* beside a path
+   lists the files the job script (and the input files) write: each `shipyard_capture -f FILE` and
+   each redirect (`> FILE`, `2> FILE`, `>> FILE`, `2>> FILE`, `&> FILE`; not `/dev/…`, a shell
+   variable's or an absolute path), with its line.
 10. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning

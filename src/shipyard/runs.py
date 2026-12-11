@@ -27,6 +27,7 @@ from .common import ACTIVE, BAD, MARK, log
 from .config import Config, text_of
 from .names import base_of
 from .logs import fingerprint_diff
+from .capture import MANIFEST as CAPTURES, add_capture, parse_captures, strip_capture
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
 from .studies import (TRIAL, KEPT, outside_blocks_of, kept_of, column_units, col_of, split_names, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv, FAILED, FINAL, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
@@ -233,13 +234,18 @@ def run_norm(run_dir, shared_dir, root):
 def run_fp(rr: dict, root: str) -> dict:
   norm = run_norm(rr["run_dir"], rr["shared_dir"], root)
   h = lambda x: hashlib.sha1(norm(json.dumps(x, sort_keys=True)).encode()).hexdigest()[:16]  # noqa: E731
-  return {"script": h(rr["files"]), "env": h(rr["run_env"]), "sbatch": h(rr["sbatch"])}
+  return {"script": h(own_files(rr)), "env": h(rr["run_env"]), "sbatch": h(rr["sbatch"])}
+
+
+def own_files(rr: dict) -> dict:
+  """A run's files as the study has them: its job script without shipyard_capture's function (shipyard's)."""
+  return {k: strip_capture(v) if k == RUN_SCRIPT else v for k, v in rr["files"].items()}
 
 
 def run_texts(rr: dict, root: str) -> dict:
   """What the fingerprint of a run is of, as text (to show how it changed): {files: {name: text}, env, sbatch}."""
   norm = run_norm(rr["run_dir"], rr["shared_dir"], root)
-  return {"files": {k: norm(v) for k, v in rr["files"].items()}, "env": [norm(x) for x in rr["run_env"]],
+  return {"files": {k: norm(v) for k, v in own_files(rr).items()}, "env": [norm(x) for x in rr["run_env"]],
           "sbatch": [norm(x) for x in rr["sbatch"]]}
 
 
@@ -1456,6 +1462,7 @@ rm -rf "$d"
       block = env_block(env_sh, run_env, req)
       blocks = None
       sc["text"] = put_env(sc["text"], block)
+    sc["text"] = add_capture(sc["text"], script_header_end)  # (shipyard_capture: its function, if the script uses it)
     files[RUN_SCRIPT] = sc["text"]
     groups = {"run": list(run_vals), "launch": [*(list(dict.fromkeys([*(f"{c}.env" for c in code_at.values()), *(f"{sl}.env" for sl in many)])) if insts else ["env"]),
                                                 "launcher", "nodes", "ntasks", "args"],
@@ -3783,8 +3790,9 @@ fi
     return f
 
   def run_files_log(self, run_id, nbytes=20000, file=None) -> dict:
-    """The end of a run's stdout and stderr, the other text files it wrote (files: name, size) and, with file, the end
-    of that one: what was collected once it ended, else from its machine."""
+    """The end of a run's stdout and stderr, the other text files it wrote (files: name, size), its shipyard_capture
+    calls (captures: parse_captures) and, with file, the end of that one: what was collected once it ended, else from its
+    machine."""
     r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
     out = {"state": r["state"], "stdout": "", "stderr": "", "files": [], "source": self.run_source(r)}
     if file and (file.startswith("/") or ".." in Path(file).parts or file in RESERVED_FILES):
@@ -3800,6 +3808,8 @@ fi
         files = log_files(local, RUN_FILES_SHOWN, more) if local.is_dir() else []
         out["files"] = self.output_of(r, [{"name": str(f.relative_to(local)), "size": f.stat().st_size} for f in files])
         out["more"] = more  # (the files not shown: text files past the first RUN_FILES_SHOWN, the others)
+        if (local / CAPTURES).is_file():  # (shipyard_capture: its calls, each file it wrote)
+          out["captures"] = parse_captures((local / CAPTURES).read_text(errors="replace"))
         if out["stdout"] or out["stderr"] or files:
           if file:
             f = local / file
@@ -3821,8 +3831,10 @@ fi
     tail = f'tail -c {int(nbytes)} {d}/{shlex.quote(file)} 2>/dev/null; ' if file else ""
     text = self.machine(r["target"]).sh(f'tail -c {int(nbytes)} {d}/stdout 2>/dev/null; echo "{MARK}"; '
                                         f'tail -c {int(nbytes)} {d}/stderr 2>/dev/null; echo "{MARK}"; ({ls}); echo "{MARK}"; '
-                                        f'{tail}true', timeout=60).decode("utf-8", "replace")
-    out["stdout"], out["stderr"], listing, ftext = (text.split(MARK + "\n", 3) + ["", "", ""])[:4]
+                                        f'tail -c 1000000 {d}/{CAPTURES} 2>/dev/null; echo "{MARK}"; {tail}true', timeout=60).decode("utf-8", "replace")
+    out["stdout"], out["stderr"], listing, caps, ftext = (text.split(MARK + "\n", 4) + ["", "", "", ""])[:5]
+    if caps.strip():
+      out["captures"] = parse_captures(caps)
     files, more = [], {"over": 0, "other": 0, "where": "in its directory on the machine"}
     for ln in listing.splitlines():
       size, t, name = (ln.split("\t", 2) + ["", ""])[:3]

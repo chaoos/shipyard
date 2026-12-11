@@ -58,6 +58,9 @@ pre.log.lnum .ll::before { content: counter(ln); display: inline-block; min-widt
 .logopts label.dis { opacity: .5; cursor: default; }
 pre .sy { color: var(--accent); }
 pre .e { color: var(--err); }
+pre .cap { color: var(--muted); }
+pre .cap.e { color: var(--err); }
+.capmeta { margin: 0 0 4px; }
 /* ANSI colors in logs (compilers, cmake, ninja), readable in both themes */
 :root { --a0: #1d1d1f; --a1: #c0262d; --a2: #1d7a3e; --a3: #8a6100; --a4: #2f5fd0; --a5: #a2329e; --a6: #0f7c86; --a7: #6b6b70;
         --a8: #55555a; --a9: #e0443e; --a10: #2e9e52; --a11: #a87b00; --a12: #4a78e8; --a13: #c04cc0; --a14: #1a9aa5; --a15: #1d1d1f; }
@@ -985,6 +988,33 @@ function logView(text, attrs = '', from = 0) {
   const n = from + text.replace(/\n$/, '').split('\n').length;
   return `<div class="logbox">${logOptsHtml(html.includes('class="ts"'))}<pre class="${logPreCls()}" data-logv style="--lnw:${String(n).length}ch" ${attrs}>${logChunks(html, from)}</pre></div>`;
 }
+// a file shipyard_capture wrote (caps: its calls, of the run's shipyard.capture): with -b each line marked out| or
+// err| (err: red; out+| err+|: the rest of a line the other stream broke), with -t each with its time (s since the run
+// started: the timestamps box); -o or -e alone, or no perl on the node: as plain as a redirect writes it
+const CAP_MODE = {o: 'stdout', e: 'stderr', b: 'stdout and stderr'};
+function captureHead(caps) {
+  const c = caps[caps.length - 1], plain = !c.perl || (c.mode !== 'b' && !c.timestamp);
+  const flags = c => ['-' + c.mode, c.append && '-a', c.timestamp && '-t', c.unbuffered && '-u'].filter(Boolean).join(' ');
+  const call = c => `${c.exit == null ? '<span class="pulse">under way</span>' : c.exit === 0 ? 'exit 0' : `<span class="cellerr">exit ${esc(String(c.exit))}</span>`}${c.start != null ? ` · from ${c.start.toFixed(1)} s${c.end != null ? ` to ${c.end.toFixed(1)} s (${(d => d < 90 ? d.toFixed(d < 10 ? 2 : 1) + ' s' : fmtSecs(d))(c.end - c.start)})` : ''}` : ''}`;
+  const how = !c.perl ? ' · <span class="warn" title="perl (with IO::Select and Time::HiRes) was not there on the node: a plain redirect wrote it">no perl: plain, no marks, no times</span>'
+    : c.mode === 'b' ? ` · each line: ${c.timestamp ? 'its time, ' : ''}<code>out|</code> or <code>err|</code>` : c.timestamp ? ' · each line: its time' : '';
+  return `<div class="meta capmeta" title="written by shipyard_capture (the run's shipyard.capture)"><b>shipyard_capture</b> ${esc(flags(c))}: ${CAP_MODE[c.mode] || ''}${how}
+    · ${caps.length > 1 ? `${caps.length} calls (the last: ${call(c)})` : call(c)}</div>`;
+}
+function captureView(text, caps, attrs = '') {
+  const c = caps[caps.length - 1];
+  if (!c.perl || (c.mode !== 'b' && !c.timestamp)) return captureHead(caps) + logView(text, attrs);
+  const lines = text.replace(/\n$/, '').split('\n'), re = /^(?:(\d+\.\d+) )?(?:(out|err)(\+?)\| )?/;
+  const w = Math.max(0, ...lines.map(l => (re.exec(l)[1] || '').length));
+  const html = lines.map(l => {
+    const m = re.exec(l), rest = l.slice(m[0].length);
+    const ts = m[1] ? `<span class="ts" data-ts="${m[1].padStart(w)} "></span>` : '';
+    const mk = m[2] ? `<span class="cap${m[2] === 'err' ? ' e' : ''}">${m[2]}${m[3]}| </span>` : '';
+    return `<span class="ll">${ts}${mk}${m[2] === 'err' ? `<span class="e">${esc(rest)}</span>` : esc(rest)}</span>`;
+  }).join('\n');
+  return captureHead(caps) + `<div class="logbox">${logOptsHtml(!!w)}<pre class="${logPreCls()}" data-logv style="--lnw:${String(lines.length).length}ch" ${attrs}>${logChunks(html)}</pre></div>`;
+}
+const capsOf = (L, path) => ((L && L.captures) || []).filter(c => c.file === path);
 const logFollow = root => { if (autoScroll) (root || document).querySelectorAll('pre[data-logv]').forEach(p => { p.scrollTop = p.scrollHeight; }); };
 document.addEventListener('change', ev => {
   const pv = ev.target.closest && ev.target.closest('[data-partver]');
@@ -5035,6 +5065,33 @@ function outMatchHead() {
   return `what each path matches in run ${pick}, ${runOutM.remote ? '<b>in its directory on the machine</b>' : '<b>in its files copied back</b>'}${runOutM.busy ? ' <span class="pulse">…</span>' : ''}
     <button class="small" data-omremote title="${runOutM.remote ? 'what was copied back of it (a path changed after the run: only once it runs again)' : "list the run's directory on the machine (ssh): what a new path would copy back"}">${runOutM.remote ? 'show the files copied back' : 'look on the machine'}</button>`;
 }
+// the files a job script (and the run's files) write, as suggestions of an output's path: [path, where, line]: each
+// shipyard_capture -f FILE and each redirect (> >> 2> 2>> &> FILE); not /dev/…, a shell variable's or an absolute path;
+// {run_dir}/, $RUN_DIR/, ./ at the start left out (the path is relative to the run's directory)
+function scriptOutPaths(f) {
+  const out = [], srcs = [...(f.scripts && typeof f.scripts === 'object' ? Object.entries(f.scripts).map(([k, t]) => [t, `the job script${Object.keys(f.scripts).length > 1 ? ` (${k})` : ''}`]) : [[f.script, 'the job script']]),
+    ...(f.files || []).filter(x => x.name && x.text).map(x => [x.text, `file ${x.name}`])];
+  const unq = x => x.replace(/^(["'])(.*)\1$/, '$2');
+  const take = (p, where, how, n) => {
+    p = unq(p).replace(/^(?:\{run_dir\}|\$\{?RUN_DIR\}?|\.)\/+/, '');
+    if (!p || /^\/|\$|^\d+$/.test(p) || out.some(([x]) => x === p)) return;  // (a number: [ a > 1 ])
+    out.push([p, `${how}: ${where}`, `line ${n + 1}`]);
+  };
+  for (const [text, where] of srcs) String(text || '').split('\n').forEach((l, n) => {
+    if (/^\s*#/.test(l)) return;
+    for (const m of l.matchAll(/(?:^|[;&|(){}!]|\b(?:then|do|else|time)\b)\s*shipyard_capture\s+(.*)/g)) {
+      const ts = m[1].match(/"[^"]*"|'[^']*'|\S+/g) || [];
+      for (let i = 0; i < ts.length && ts[i] !== '--'; i++) {
+        if (/^--file=/.test(ts[i])) take(ts[i].slice(7), where, 'shipyard_capture -f', n);
+        else if (/^(?:--file|-[oebatu]*f)$/.test(ts[i]) && ts[i + 1]) take(ts[++i], where, 'shipyard_capture -f', n);
+      }
+    }
+    for (const m of l.replace(/shipyard_capture\s.*?\s--\s/, ' ').matchAll(/(?:^|[^<>&=\-\w$])(?:&|[12])?>>?(?![&>(=|])\s*("[^"]*"|'[^']*'|[^\s;&|<>()'"]+)/g))
+      if (!/^\/dev\//.test(unq(m[1]))) take(m[1], where, 'redirects', n);
+  });
+  const rank = g => (g.startsWith('shipyard') ? 0 : 2) + (g.includes(': the job script') ? 0 : 1);
+  return out.sort((a, b) => rank(a[1]) - rank(b[1]) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));  // (a group's together: shipyard_capture first, the job script's first)
+}
 function outMatchHtml(o) {
   const out = runOutM.study === runSel ? runOutM.out : null, n = (o.name || '').trim() || (o.path || '').trim();
   if (!out || !out.run || !(o.path || '').trim()) return '';
@@ -7056,7 +7113,7 @@ function studyEditorHtml(isNew) {
     <button class="small" data-srm="extract" data-i="${i}">Remove</button></div>`;
   };
   const outRow = (o, i) => `<div class="srow outfile" data-srow="outputs"><input type="text" data-r="name" value="${esc(o.name)}" placeholder="${esc(outName(o.path) || 'timings')}" spellcheck="false" class="mono" title="its name: for Post-process and the results (empty: the path)">
-    <input type="text" data-r="path" value="${esc(o.path)}" placeholder="out/timings_{N}.json" spellcheck="false" class="mono" title="its path relative to the run's directory: wildcards (*, ?, **/) and the run's values ({N}) can be used">
+    ${comboHtml('sf-outpath-' + i, o.path, () => scriptOutPaths(readStudyForm()), 'out/timings_{N}.json', false, {attrs: 'data-r="path"', full: true, paths: true, none: 'the job script writes no file: no shipyard_capture -f FILE, no > FILE', title: "its path relative to the run's directory: wildcards (*, ?, **/) and the run's values ({N}) can be used; ▾: the files the job script writes (shipyard_capture -f, > 2> >> 2>> &>)"})}
     <input type="text" data-r="about" value="${esc(o.about || '')}" placeholder="what is in it (optional)" spellcheck="false">
     <label class="meta" title="also in the results folder"><input type="checkbox" data-r="keep" ${o.keep !== false ? 'checked' : ''}> in results/</label>
     <button class="small" data-srm="outputs" data-i="${i}">Remove</button><div class="omatch meta" data-omatch="${i}">${outMatchHtml(o)}</div></div>`;
@@ -8539,7 +8596,9 @@ function brFileHtml(k) {
   const head = `<div class="row meta" style="margin-bottom:4px"><code>${esc(o.path)}</code> · ${BR_WHERE[o.where]} · ${fmtSize(f.size)}${f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
     ${f.cut ? `<button class="small" data-brfrom="${f.start ? 'end' : 'start'}">${f.start ? 'the end' : 'the start'}</button>${f.bytes < 4000000 ? `<button class="small" data-brmore title="4 times as much">more</button>` : ''}` : ''}${f.busy ? ' <span class="pulse">…</span>' : ''}${dl}</div>`;
   if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.${o.where === 'local' ? '' : ' Download: only the files copied back.'}</p>`;
-  return head + (f.text ? logView(f.text, `style="max-height:50vh" data-keep="log:${B.run}:${esc(k)}"`) : '<p class="meta">(empty)</p>');
+  const caps = o.where === 'shared' ? [] : capsOf(runLog, o.path), at = `style="max-height:50vh" data-keep="log:${B.run}:${esc(k)}"`;
+  if (caps.length) return head + (f.text ? captureView(f.text, caps, at) : captureHead(caps) + '<p class="meta">(empty)</p>');
+  return head + (f.text ? logView(f.text, at) : '<p class="meta">(empty)</p>');
 }
 // The tabs: stdout, stderr, the files opened from Files (each with ✕; the one a failed run's reason is in opened at first)
 function runLogFilesHtml(x, L) {
