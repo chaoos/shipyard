@@ -89,6 +89,9 @@ class Handler(BaseHandler):
     text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)), arg.get("part"))
     self.send_json({"text": text, "offset": offset, "state": state, "size": size})
 
+  def get_stale(self, arg):  # (why a build is stale: what changed)
+    self.send_json(self.hub.stale_detail(arg["code"], arg["machine"], arg.get("variant") or "default"))
+
   def get_cell(self, arg):
     key = (arg["code"], arg["machine"], arg.get("variant", "default"))
     builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
@@ -398,6 +401,7 @@ Handler.ROUTES = [
   ("GET", r"/api/build/(\d+)/config_log", Handler.get_config_log),
   ("GET", r"/api/build/(\d+)/diagnostics", Handler.get_diagnostics),
   ("GET", r"/api/cell", Handler.get_cell),
+  ("GET", r"/api/stale", Handler.get_stale),
   ("POST", r"/api/build", Handler.post_build),
   ("POST", r"/api/test", Handler.post_test),
   ("POST", r"/api/stage", Handler.post_stage),

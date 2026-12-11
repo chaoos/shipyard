@@ -542,8 +542,8 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .tstates { display: inline-flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 12.5px; }
 .banner.trial { background: var(--run-bg); color: var(--run); margin: 6px 0 0; padding: 6px 10px; white-space: normal; }  /* (its text written over several lines of the page's code: not kept) */
 dialog.ask.wide { max-width: min(760px, calc(100vw - 32px)); width: 760px; }
-.badge.oldb { cursor: pointer; }
-.badge.oldb:hover { text-decoration: underline; }
+.badge.oldb, .badge.staleb { cursor: pointer; }
+.badge.oldb:hover, .badge.staleb:hover { text-decoration: underline; }
 #old-dlg { width: 900px; max-width: min(900px, calc(100vw - 32px)); }
 #old-dlg .olditem { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
 #old-dlg .oldwhy { font-weight: 600; margin-bottom: 4px; }
@@ -919,9 +919,14 @@ const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...(r.run.outdated 
 document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-outdated]');
   if (b) { ev.stopPropagation(); ev.preventDefault(); openOutdated(b.dataset.outdated); return; }
+  const sb = ev.target.closest('[data-stale]');
+  if (sb) { ev.stopPropagation(); ev.preventDefault(); openStale(...JSON.parse(sb.dataset.stale)); return; }
   if (ev.target.closest('#old-dlg [data-oldclose]')) $('#old-dlg').close();
 }, true);
 // the outdated badge of a run: click, what changed (openOutdated)
+// a build's state; stale: click, why (what changed: openStale)
+const buildBadge = (state, code, machine, variant, reasons) => state === 'stale' && code && machine
+  ? `<span class="badge ${cls('stale')} staleb" data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
 const oldBadge = (id, why) => `<span class="badge s-stale oldb" data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
 const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has): left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
 const ACTIVE = ['queued', 'starting', 'running'];
@@ -1421,7 +1426,7 @@ function cellHtml(c, dim) {
     return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}" title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
   }
   return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}"${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
-    <div class="row">${badge(c.state)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
+    <div class="row">${buildBadge(c.state, c.code, c.machine, c.variant, c.reasons)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
       <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
     ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
     ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
@@ -1789,7 +1794,7 @@ function renderDetail() {
   const foId = fo && fo.id;
   const foSel = fo ? [fo.selectionStart, fo.selectionEnd] : null;
   $('#detail').innerHTML = `<div class="detail">
-    <div class="row"><h3>${ico('code', 'code')}${esc(sel.code)}<span class="dsep">@</span>${ico(sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${esc(sel.machine)}${sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(sel.variant)}` : ''}</h3>${c ? badge(c.state) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
+    <div class="row"><h3>${ico('code', 'code')}${esc(sel.code)}<span class="dsep">@</span>${ico(sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${esc(sel.machine)}${sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(sel.variant)}` : ''}</h3>${c ? buildBadge(c.state, sel.code, sel.machine, sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
         ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), stageLabel('update', 'Update'), c && c.stages ? c.stages.update : null)}
@@ -4541,6 +4546,47 @@ function outdatedHtml(d) {
   };
   return head + d.items.map(item).join('');
 }
+async function openStale(code, machine, variant) {  // (why a build is stale: each reason, what changed)
+  const old = $('#old-dlg'); if (old) old.remove();
+  const dl = document.createElement('dialog'), name = `${code}@${machine}${variant !== 'default' ? ':' + variant : ''}`;
+  dl.id = 'old-dlg'; dl.className = 'ask wide';
+  dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(name)}: why it is stale</h4><span style="margin-left:auto"><button data-oldclose title="Close">✕</button></span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
+  document.body.appendChild(dl);
+  dl.addEventListener('close', () => dl.remove());
+  dl.showModal();
+  let d;
+  try { d = await api('/api/stale?' + q({code, machine, variant})); } catch (e) { dl.querySelector('.oldbody').innerHTML = `<div class="err-inline">${esc(e.message)}</div>`; return; }
+  const body = dl.querySelector('.oldbody');
+  if (body) body.innerHTML = staleHtml(d);
+}
+function staleHtml(d) {
+  const b = d.build;
+  const head = `<p class="meta">${b ? `built: ${buildHtml(b)} · <a href="#/build/${b.id}" data-oldclose title="Its log, scripts and diagnostics in the Builds view">its log →</a>` : 'not built'}</p>`;
+  if (!d.items.length) return head + `<p>Not stale (any more): ${esc(d.state)}.</p>`;
+  const box = ls => ls && ls.length ? udiffBox(ls, false) : '<p class="meta">No difference in the lines (as kept).</p>';
+  const bref = x => x ? `build <b>${x.id}</b>${x.finished ? ` <span class="meta">finished ${ago(x.finished)}</span>` : ''}` : '<span class="meta">none</span>';
+  const item = e => {
+    let h = '';
+    if (e.kind === 'code') {
+      h = `<div class="vhfile">${commitHtml(e.then)} → ${commitHtml(e.now)}${e.dirty ? ' <span class="meta">(with the clone\'s uncommitted changes)</span>' : ''}${betweenHtml(e.between)}</div><p class="meta">The code's local clone is at another commit than the one built.</p>`;
+    } else if (e.kind === 'scripts') {
+      h = `<p class="meta">What the build runs, as build ${e.build || '…'} had it (−) against as it would be now (+): the configuration of machine, environment and code (Configuration).</p>`
+        + (e.files.map(f => `<div class="vhfile"><code>${esc(f.name)}</code> <span class="meta">${f.status === 'not kept' ? 'not kept with that build' : f.status === 'new now' ? 'new now' : f.status === 'removed' ? 'not there now' : ''}</span>${f.diff.length ? box(f.diff) : ''}</div>`).join('')
+          || '<p class="meta">Its scripts are the same (as kept): what changed is in its prepare step.</p>');
+    } else if (e.kind === 'env') {
+      h = `<p class="meta">The environment on the machine (modules, compilers, MPI, …), as the build found it (−) against the last check${e.at ? ` (${ago(e.at)})` : ''} (+):</p>${box(e.diff)}`;
+    } else if (e.kind === 'dep') {
+      h = `<div class="vhfile">${esc(e.code)}${e.variant !== 'default' ? ':' + esc(e.variant) : ''}: built against ${bref(e.then)} → now ${bref(e.now)}</div>`
+        + ((e.reasons || []).length ? `<div class="meta">${esc(e.code)} is stale itself: ${buildBadge('stale', e.code, e.machine, e.variant, e.reasons)} ${esc(e.reasons.join(', '))}</div>` : '');
+    } else if (/^renamed/.test(e.why)) {
+      h = '<p class="meta">Built under its old name: its directories on the machine have that name. Update builds it under the new one.</p>';
+    } else if (e.why === 'not installed') {
+      h = '<p class="meta">Built since it was last installed: the install step has not run for this build.</p>';
+    }
+    return `<div class="olditem"><div class="oldwhy">${esc(e.why)}</div>${h}</div>`;
+  };
+  return head + d.items.map(item).join('');
+}
 function openDeletedHist(kind, key, label, sel, against) {  // (a removed one's history; or a version a build or run was made from: sel, against now)
   const old = $('#vhist-dlg'); if (old) old.remove();
   const dl = document.createElement('dialog');
@@ -4948,7 +4994,7 @@ function renderRunInner(v) {
   if (runTab === 'runs') body = runsTable(d);
   else if (runTab === 'builds') body = (multiB => `<table class="runs"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(b => bOn(b) && needsBuild(b)).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(b => bOn(b) && needsBuild(b)).length)}</th>${multiB ? '<th>code</th>' : ''}<th>${onFilter(d.builds, 'builds')}</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.filter(bOn).map(b => {
     const id = ((b.active || [])[0] || b.last || {}).id;  // (its log, scripts, diagnostics: in the Builds view)
-    return `<tr><td>${b.state === 'error' ? '' : `<input type="checkbox" data-bsel="${esc(bselKey(b))}" ${runBuildSel.has(bselKey(b)) ? 'checked' : ''} title="Build: only the builds ticked here${needsBuild(b) ? '' : ` (this one is ${esc(b.state)}: Build leaves it)`}">`}</td>${multiB ? `<td class="mono">${esc(b.code || d.code)}</td>` : ''}<td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${badge(b.state)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
+    return `<tr><td>${b.state === 'error' ? '' : `<input type="checkbox" data-bsel="${esc(bselKey(b))}" ${runBuildSel.has(bselKey(b)) ? 'checked' : ''} title="Build: only the builds ticked here${needsBuild(b) ? '' : ` (this one is ${esc(b.state)}: Build leaves it)`}">`}</td>${multiB ? `<td class="mono">${esc(b.code || d.code)}</td>` : ''}<td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${buildBadge(b.state, b.code || d.code, b.target, b.variant, b.reasons)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
       <td>${id ? `<a href="#/build/${id}" title="Build ${id} in the Builds view: its log, scripts and diagnostics">build ${id} →</a>` : ''}</td></tr>`;
   }).join('') || `<tr><td colspan="${multiB ? 7 : 6}" class="meta">none</td></tr>`}</table>`)((d.codes || []).length > 1);
   else if (runTab === 'results') body = resultsTable(d);
@@ -8354,7 +8400,7 @@ function buildsHtml() {
   const row = b => {
     const info = buildInfo(b), code = b.code || o.code;
     const base = b.base || 'default', href = `#${esc(code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
-    return `<tr>${multi ? `<td class="mono">${esc(code)}</td>` : ''}${vcol ? `<td class="mono">${esc(base)}</td>` : ''}<td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${badge(b.state)} ${info}</td><td class="num">${b.runs}</td>
+    return `<tr>${multi ? `<td class="mono">${esc(code)}</td>` : ''}${vcol ? `<td class="mono">${esc(base)}</td>` : ''}<td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${buildBadge(b.state, code, b.target, b.variant, b.reasons)} ${info}</td><td class="num">${b.runs}</td>
       <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant, b.code].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
         <a class="small" href="${href}" target="_blank" title="The build view of ${esc(code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
   };

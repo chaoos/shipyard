@@ -301,7 +301,11 @@ of the build. Without an install step, studies run the build directory (`{build}
 - **Stale or not:** each build records the commit, the resolved scripts, the builds it was built
   against and a fingerprint of the environment (modules, compilers, MPI, CUDA/ROCm, cmake, uenv). A
   cell is stale when the code changed, the recipe changed, a code it needs was rebuilt or is stale,
-  or *Check* found the environment changed (e.g. maintenance changed default modules).
+  or *Check* found the environment changed (e.g. maintenance changed default modules). On the page
+  the *stale* badge (the matrix, a cell, a study's builds) opens what changed, reason by reason: the
+  commits between the one built and the clone's now, the scripts as built against as they would be
+  now (env.sh, configure.sh, build.sh, install.sh, the wrapper), the environment's difference, the
+  build of a code it needs then and now (stale itself: its own badge).
 - **Logs** are split into *Preparation*, *Configure*, *Build*, *Install*, *Test*; a part the shown
   job did not run comes from the last job that did, older versions can be chosen, and outdated parts
   are marked. Colors are forced (`CLICOLOR_FORCE`, `CMAKE_COLOR_DIAGNOSTICS`, `FORCE_COLOR`; plain

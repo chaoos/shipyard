@@ -1,7 +1,9 @@
 """What is built where: cells and the matrix."""
 
 from __future__ import annotations
+import difflib
 import json
+import re
 
 from .common import ACTIVE, BAD, BUILT, JOB_KINDS
 from .config import text_of
@@ -180,6 +182,65 @@ class Status:
                                   "machine=b.machine AND variant=b.variant)", (code, machine, len(variant) + 1, variant + "["))["n"]
     memo[key] = out
     return out
+
+  STALE_SCRIPTS = (("env_sh", "env.sh"), ("configure_sh", "configure.sh"), ("build_sh", "build.sh"),
+                   ("install_sh", "install.sh"), ("wrapper", "the wrapper"))
+
+  def stale_detail(self, code, machine, variant) -> dict:
+    """Why a build is stale, and of each reason what changed (as the cell has the reasons): {code, machine, variant,
+    state, build (the one built), items [{why, kind: text, code (commits), scripts (each script's diff, as built
+    against now), env (the environment check's diff), dep (the build of a code it needs: then, now, its reasons)}]}."""
+    c = self.cell(code, machine, variant)
+    ok = self.built(code, machine, variant)
+    try:
+      r = self.render(code, machine, variant)
+    except Exception:
+      r = None
+    own = lambda t: re.sub(r"^(# shipyard: .*?) \(build \d+\)$", r"\1", t or "", flags=re.M)  # noqa: E731  (its header: the build's id)
+    diff = lambda a, b: list(difflib.unified_diff(own(a).splitlines(), own(b).splitlines(), lineterm="", n=3))[2:]  # noqa: E731
+    commit = lambda x: {"sha": x.get("sha"), "subject": x.get("subject")} if x and x.get("sha") else None  # noqa: E731
+    built_against = json.loads((ok or {}).get("deps") or "{}")
+    items = []
+    for why in c["reasons"]:
+      it = {"why": why, "kind": "text"}
+      if why == "code changed":
+        snap = self.snapshot(code, variant)
+        it.update(kind="code", then=commit(ok), now=commit(snap), dirty=bool(snap.get("dirty")),
+                  between=self.commits_between(code, ok["sha"], snap["sha"]) if ok and snap.get("sha") else None)
+      elif why in ("recipe changed", "configure changed") and r:
+        then = ok
+        if why == "configure changed":  # (the last job that configured: its configure script)
+          rows = self.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state='done' AND configured='ran' "
+                        "AND configure_sh IS NOT NULL ORDER BY id DESC LIMIT 1", (code, machine, variant))
+          then = rows[0] if rows else ok
+        keys = [("configure_sh", "configure.sh")] if why == "configure changed" else self.STALE_SCRIPTS
+        files = []
+        for k, name in keys:
+          a, b = (then or {}).get(k), r.get(k)
+          if a is None and not b:
+            continue
+          if a is None:
+            files.append({"name": name, "status": "not kept" if k == "build_sh" else "new now", "diff": []})
+          elif own(a) != own(b):
+            files.append({"name": name, "status": "removed" if not b else "changed", "diff": diff(a, b)})
+        it.update(kind="scripts", build=(then or {}).get("id"), files=files)
+      elif why == "environment changed":
+        chk = self.q("SELECT * FROM checks WHERE code=? AND machine=? AND variant=?", (code, machine, variant))
+        it.update(kind="env", diff=(chk[0]["diff"] or "").splitlines() if chk else [], at=chk[0]["at"] if chk else None)
+      elif r and why.split(" ")[0] in (r["needs"] or {}) and why.endswith((" not built", " rebuilt", " stale")):
+        d = why.split(" ")[0]
+        dv = r["needs"][d]
+        now = self.output(d, machine, dv)
+        then_id = built_against.get(d)
+        then_b = self.q("SELECT * FROM builds WHERE id=?", (then_id,)) if then_id else []
+        it.update(kind="dep", code=d, variant=dv, machine=machine,
+                  then={"id": then_id, "finished": then_b[0]["finished"] if then_b else None} if then_id else None,
+                  now={"id": now["id"], "finished": now["finished"]} if now else None,
+                  reasons=self.cell(d, machine, dv)["reasons"] if why.endswith(" stale") else [])
+      items.append(it)
+    return {"code": code, "machine": machine, "variant": variant, "state": c["state"],
+            "build": {"id": ok["id"], "finished": ok["finished"], "sha": ok["sha"], "subject": ok["subject"]} if ok else None,
+            "items": items}
 
   def plan_text(self, code, machine, variant, r, cfg_state, memo) -> str:
     """What an update would do now: the codes it needs first, configure (and why), build, install, test."""
