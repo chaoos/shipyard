@@ -2357,7 +2357,7 @@ rm -rf "$d"
   def run_brief(r) -> dict:
     return {k: r[k] for k in ("id", "state", "reason", "build", "array", "task", "job", "attempt", "queued", "submitted",
                               "started", "finished", "exit_code", "nodelist", "nnodes", "elapsed", "node_hours", "est_start",
-                              "error", "run_dir", "settings")} | {"metrics": json.loads(r["metrics"] or "{}"),
+                              "error", "run_dir", "settings", "copying")} | {"metrics": json.loads(r["metrics"] or "{}"),
                                                      "problems": json.loads(r["problems"] or "[]"),
                                                      **({"points": json.loads(r["points"])} if r["points"] else {})}
 
@@ -2845,6 +2845,14 @@ fi
     due = getattr(self, "_run_poll_at", {})
     self._run_poll_at = due
     now = time.time()
+    copying = getattr(self, "_copying", set())
+    for r in self.q("SELECT id, target FROM runs WHERE copying IS NOT NULL"):  # (a copy cut short: shipyard stopped)
+      try:
+        m = self.machine(base_of(r["target"]))
+        if r["id"] not in copying and not m.disconnected:
+          self.run_finished(m, r["id"])
+      except Exception as e:
+        log.warning(f"run {r['id']}: copying its files back: {e}")
     for name, rs in by_machine.items():
       forced = force_study and any(split_key(r["study"])[0] == force_study for r in rs)
       if not forced and now < due.get(name, 0):
@@ -2950,12 +2958,26 @@ fi
           upd = {"state": gone, "finished": now, "started": started,
                  "error": None if gone == "cancelled" else "the shell launcher ended without running it to the end"}
       if upd and any(r.get(k) != v for k, v in upd.items()):
+        if upd["state"] in FINAL:  # (it ended: its files being copied back, said with its state)
+          upd["copying"] = time.time()
         self.x(f"UPDATE runs SET {', '.join(f'{k}=?' for k in upd)} WHERE id=?", (*upd.values(), r["id"]))
         if upd["state"] in FINAL:
           self.run_finished(m, r["id"])
 
   def run_finished(self, m, run_id):
-    """A run ended: copy its outputs back (collect), extract its metrics, write the study's results table."""
+    """A run ended: copy its outputs back (collect), extract its metrics, write the study's results table; then it
+    is no longer copying (a copy cut short, shipyard stopped: done again, poll_runs)."""
+    self._copying = getattr(self, "_copying", set())
+    if run_id in self._copying:
+      return
+    self._copying.add(run_id)
+    try:
+      self.copy_back(m, run_id)
+    finally:
+      self._copying.discard(run_id)
+      self.x("UPDATE runs SET copying=NULL WHERE id=?", (run_id,))
+
+  def copy_back(self, m, run_id):
     r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
     try:
       s = self.study(r["study"])
@@ -3678,7 +3700,7 @@ fi
     wheres = self.browse_wheres(r)
     if not wheres:
       raise NotFound("no files yet: it has no directory on the machine, and nothing was copied back")
-    where = where or ("machine" if r["state"] not in FINAL and "machine" in wheres else wheres[0])
+    where = where or ("machine" if (r["state"] not in FINAL or r["copying"]) and "machine" in wheres else wheres[0])
     rel = self.browse_rel(rel)
     root, m = self.browse_root(r, where)
     q = str(q or "").strip()
@@ -3827,7 +3849,7 @@ fi
     out = {"state": r["state"], "stdout": "", "stderr": "", "files": [], "source": self.run_source(r)}
     if file and (file.startswith("/") or ".." in Path(file).parts or file in RESERVED_FILES):
       raise ValueError(f"not a file of the run: {file}")
-    if r["state"] in FINAL:
+    if r["state"] in FINAL and not r["copying"]:  # (being copied back: as it is on the machine, until it is here)
       try:
         local = self.local_run_dir(self.study(r["study"]), r)
         for k in ("stdout", "stderr"):

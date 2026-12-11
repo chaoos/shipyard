@@ -957,7 +957,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   `serve` does it, else `shipyard study submit -d` keeps a process at it until all runs are final.
   `shipyard study cancel` (scancel), `study log [-f]` (stdout and stderr).
 - **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the
-  output files), the values are extracted there, and the results folder (`<study>/results/`, or the
+  output files; meanwhile the run says so, *completed · copying back*, its files shown as they are on
+  the machine; a copy cut short, shipyard stopped, is done again), the values are extracted there, and the results folder (`<study>/results/`, or the
   folder chosen) gets them: `results.csv` has a row per finished run: target, point values, repeat,
   state, build, commit, parameters, environment fingerprint, job, nodes, elapsed, node-hours and
   metrics (rewritten only when it changes); `files/MACHINE/POINT/rN/…` has the files kept whole
