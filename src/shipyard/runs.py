@@ -3056,7 +3056,39 @@ fi
     if data:
       with tarfile.open(fileobj=io.BytesIO(data)) as tf:
         tf.extractall(local, filter="data")
+    copied = {}  # (what shipyard copied, as it then was: a file made or changed here later is told apart)
+    for f in local.rglob("*"):
+      if f.is_file() and not f.is_symlink():
+        st = f.stat()
+        copied[str(f.relative_to(local))] = [st.st_size, int(st.st_mtime)]
+    self.x("UPDATE runs SET copied=? WHERE id=?", (json.dumps(copied), r["id"]))
     return local
+
+  @staticmethod
+  def mark_made_here(r, root: Path, rel: str, entries: list) -> None:
+    """Entries of a run's files copied back that shipyard did not copy: here "made" (a script that read them wrote it
+    here, …; a directory: nothing copied in it), "changed" (copied, changed here since). Runs copied back before shipyard
+    kept what it copied: a file whose change time is its modification time was written here (what shipyard unpacked
+    has the time it had on the machine)."""
+    copied = json.loads(r.get("copied") or "null")
+    dirs = {str(p) for k in copied or {} for p in Path(k).parents} if copied is not None else set()
+    for e in entries:
+      p = f"{rel}/{e['name']}" if rel else e["name"]
+      if copied is not None:
+        if e["dir"]:
+          if p not in dirs:
+            e["here"] = "made"
+        elif p not in copied:
+          e["here"] = "made"
+        elif e.get("size") is not None and e.get("mtime") is not None and [e["size"], int(e["mtime"])] != copied[p]:
+          e["here"] = "changed"
+      else:  # (a directory: each file in it, the first 500, made here)
+        fs = [root / p] if not e["dir"] else list(itertools.islice((f for f in (root / p).rglob("*") if not f.is_dir()), 501))
+        try:
+          if 0 < len(fs) <= 500 and all((st := f.lstat()).st_mtime_ns == st.st_ctime_ns for f in fs):
+            e["here"] = "made"
+        except OSError:
+          continue
 
   def write_results(self, s: Study, again=False) -> bool:
     """The results folder: results.csv (a row per finished run) and files/TARGET/POINT/rN/… (the files kept whole;
@@ -3878,6 +3910,8 @@ fi
         local = self.local_run_dir(self.study(r["study"]), r) / rel
         for e in out["entries"]:
           e["local"] = (local / e["name"]).exists()
+    if where == "local":  # (what shipyard did not copy back: made here, changed here)
+      self.mark_made_here(r, Path(root), rel, out["entries"])
     if where != "shared":  # (an output file of the study: marked, as in the tabs)
       marks = self.output_of(r, [{"name": f"{rel}/{e['name']}" if rel else e["name"]} for e in out["entries"]])
       for e, x in zip(out["entries"], marks):

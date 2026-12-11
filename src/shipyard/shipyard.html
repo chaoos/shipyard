@@ -391,6 +391,7 @@ select.psel:not(.on) { color: var(--muted); }
 .tabs .shared, .brlist .shared { font-size: 11px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); margin-right: 4px; }
 .tabs .shared.outtag, .brlist .shared.outtag { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent); }  /* (a file an output names) */
 .tabs span.sharedfile { padding: 4px 10px; color: var(--muted); }
+.tabs .shared.heretag, .brlist .shared.heretag { border-style: dashed; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }  /* (not copied back by shipyard: made or changed here) */
 .tabs .tab-err { color: var(--err); }
 .segs { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; margin-bottom: 8px; }
 .segs a { padding: 3px 12px; color: var(--fg); font-size: 12.5px; border-right: 1px solid var(--line); }
@@ -8877,7 +8878,8 @@ function brListHtml() {
 const fmtSize = n => n < 1024 ? `${n} B` : fmtBytes(n);
 // its marks, as the tabs have them: shared (a file of the shared directory), output (an output file of the study)
 const brTags = (where, e) => (where === 'shared' ? `<span class="shared" title="${esc(BR_WHY.shared)}">shared</span>` : '')
-  + (e && e.output ? `<span class="shared outtag" title="${esc(`the output file ${e.output} of the study (Settings → Output: ${e.output_path})`)}">output</span>` : '');
+  + (e && e.output ? `<span class="shared outtag" title="${esc(`the output file ${e.output} of the study (Settings → Output: ${e.output_path})`)}">output</span>` : '')
+  + (e && e.here ? `<span class="shared heretag" title="${e.here === 'made' ? (e.dir ? 'nothing in it was copied back by shipyard: made here, after the run (by a script of yours …)' : 'not copied back by shipyard: made here, after the run (by a script of yours …); not on the machine') : 'copied back by shipyard, changed here since'}">${e.here === 'made' ? 'made here' : 'changed here'}</span>` : '');
 function brFileHtml(k) {
   const B = runBr, o = brOf(k), f = B && B.files[k];
   if (!f || (f.busy && f.text === undefined && !f.binary)) return '<p class="meta pulse">loading…</p>';

@@ -690,7 +690,10 @@ examples:
    first, each with how many entries; each file with its size and when it changed, marked as the tabs
    are: *output* (an output file of the study), *shared* (of its shared directory); a path to go back
    up, and the directory's full path with *Copy* (copied back: here, on this computer); a filter of the names, *below too*: the names below it, the first 500), *copied back* (the files
-   here; a finished run's default), *on the machine* (its directory there: all it wrote, those not
+   here; a finished run's default; what shipyard did not copy back marked *made here* (a script of yours
+   wrote it there after the run; a directory: nothing in it copied back) and a file copied back but changed since
+   *changed here*: shipyard keeps the size and time of each file it copies back; of runs copied back before it
+   did, a file is *made here* when it was last written here, as its change time says), *on the machine* (its directory there: all it wrote, those not
    copied back marked *machine only*; a running run's default, listed anew while it runs) or its *shared
    directory* (read from the machine, as it is now). A file opened is a tab of its own (✕ closes it):
    a text file its end (20 kB; *the start*, *more*), another what it is (as `file` says); a file copied
