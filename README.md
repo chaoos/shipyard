@@ -977,7 +977,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   *strong scaling* (time, log–log, and the efficiency), *weak scaling*, *throughput*, *free*.
   Title, axis labels, legend, colours, lines and markers can be set, and the label of each line in
   the legend: one for all (*line label*, e.g. `{SOLVER} solver`) or a line's own (beside its colour).
-  Where markers lie on top of each other, a line can be moved sideways by hand (the number before
+  Where markers lie on top of each other, a line can be moved sideways by hand (*x-shift*, after
   its colour: pixels, negative to the left; saved as `offsets = {"BRANCH=main" = 6}` in `[[plot]]`,
   also in the matplotlib script); its values stay as they are. Each line can have a line of its own (solid,
   dashed, dotted, dash-dot, none: `line_styles = {"solver=cg" = "dashed"}`) and a marker of its own (circle, square,
