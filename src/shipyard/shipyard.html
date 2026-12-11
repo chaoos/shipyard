@@ -641,7 +641,13 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .jcard { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 10px; }
 .jhead { gap: 8px; margin: 2px 0 6px; align-items: baseline; }
 .jpick { display: inline-block; }
-.jpick > summary { cursor: pointer; }
+.jcaret { cursor: pointer; text-decoration: none !important; width: 1em; display: inline-block; color: var(--muted); user-select: none; }
+.jcaret:hover { color: var(--fg); }
+.jpick > summary { cursor: pointer; list-style: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
+.jpick > summary::-webkit-details-marker { display: none; }
+.jpick > summary::after { content: ' ▾'; color: var(--muted); }
+.jpick[open] > summary::after { content: ' ▴'; }
+.jtitle { cursor: pointer; }
 .jpick-list { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 4px 0; background: var(--panel); }
 .jpick-list label { display: block; }
 pre.profis { white-space: pre-wrap; word-break: break-all; margin: 4px 0 0; padding: 6px 8px; background: rgba(127,127,127,.08); border-radius: 4px; }
@@ -4356,7 +4362,7 @@ async function loadRun(now) {
 async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null; runRestore = null; runRestoreOf = null;
   runPrev = null; runPrevPick = null; runTest = null;
-  runProf = {}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
+  runProf = {}; jobOpen = {}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
   const tomlOn = !!(runToml && runToml.on && runToml.name === runSel);
   runToml = null;
   try {
@@ -6746,7 +6752,7 @@ const STUDY_DEFAULTS = () => {
 };
 function startNewStudy() {
   runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null; runRestore = null; runRestoreOf = null;
-  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
+  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {}; jobOpen = {}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 // the names of the form's values, by where they are defined (to follow a renamed one)
@@ -6967,6 +6973,7 @@ async function errGo(sp) {  // (Settings, the form, the field: the line or the p
   if (!at.el) return;
   const row = at.el.closest('.srow.fcoll.closed');
   if (row) { const tg = row.querySelector('.subtog'); if (tg) tg.click(); }
+  const jb = at.el.closest('.jbody[hidden]'); if (jb) jobToggle(+jb.dataset.jbody, true);
   const box = at.el.closest('.ced') || at.el;
   at.el.focus({preventScroll: true});
   if (at.b > at.a) at.el.setSelectionRange(at.a, at.b);
@@ -7425,10 +7432,10 @@ function studyEditorHtml(isNew) {
       <li><code># shipyard: for NAME</code> … <code># shipyard: end</code>: lines shipyard writes several times into the script, one copy each; no loop variable of its own: in each copy the placeholders are that copy's. a copy per value the run has, so the script stays the same however the runs are made. NAME is
         a value (What varies): <i>in one run</i> a copy per value, <code>{NAME}</code> that value; otherwise written once, with the run's; or
         a code: written into the runs that have a build of it and left out of the others; in a run group a copy per build of the code (e.g. <code>kronos:a</code> and <code>kronos:b</code>), <code>{code}</code>, <code>{variant}</code>, <code>{kronos.env}</code>, <code>{kronos.prefix}</code>, <code>{kronos.build}</code>, <code>{kronos.src}</code>, <code>{kronos.variant}</code> that build's (each copy starts with a comment <code># kronos:a</code>); in the runs of a build alone written once, <code>{kronos.env}</code>, <code>{kronos.prefix}</code> its <code>{env}</code>, <code>{prefix}</code>. So one job script serves every run of a study of several codes, each code's lines in its block. Instead of a block: each build by name, <code>{kronos:a.env}</code>, <code>{kronos:a.prefix}</code> …. A study of one code needs no block (<code>{env}</code>, <code>{prefix}</code>).</li></ul>`,
-      `${jobsOf(f).length ? `<div class="row jhead"><b>Job script 1</b>${jobPickHtml(f, 0)}</div>` : ''}${scriptCodesHtml(f)}<textarea data-s="script" data-unit="${esc(curUnit(f).key)}" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
+      `${jobsOf(f).length ? `<div class="row jhead">${jobCaret(f, 0)}<b class="jtitle" data-jtoggle="0">Job script 1</b>${jobPickHtml(f, 0)}</div>` : ''}<div class="jbody" data-jbody="0" ${jobIsOpen(f, 0) ? '' : 'hidden'}>${scriptCodesHtml(f)}<textarea data-s="script" data-unit="${esc(curUnit(f).key)}" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
       <div class="fields" style="margin-top:8px">${sfld('tasks per run', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: `<div class="fielderr" data-ferr="tasks"></div>the number of tasks (MPI ranks) of a run: <code>{ntasks}</code> in the launch command (<code>mpirun -n {ntasks}</code>) and the script, and <code>--ntasks</code> for Slurm unless the script sets it. A number, or with the values: <code>{gpus}</code> (one per GPU), <code>{nodes} * 4</code>. Empty: from the <code>#SBATCH</code> lines (<code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--gpus</code> with <code>--gpus-per-task</code>)`})}</div>
       <div id="sf-progs">${progsHtml()}</div>
-      ${profileHtml(f)}
+      ${profileHtml(f)}</div>
       ${jobCardsHtml(f)}
       <div id="sf-profwarn">${profWarnHtml()}</div>`,
       `${jobAddHtml(f)}<button class="small" data-sexample="script" title="Replace it with an example that fits the study: its codes and how their builds share runs, the values (in one run or not), the scaling; only the PROGRAM line is yours to fill in">Example</button>`],
@@ -7933,12 +7940,20 @@ function jobPickHtml(f, k) {  // (the machines of job script k: ticking one take
     const mine = own.includes(t), o = owner(t);
     return `<label><input type="checkbox" data-jm="${esc(t)}" data-job="${k}" ${mine ? 'checked' : ''} ${!k && mine ? 'disabled title="Tick it in another job script to give it one of its own"' : ''}> ${esc(t)}${!mine ? ` <span class="meta">(now job script ${o + 1})</span>` : ''}</label>`; }).join('')}</div></details>`;
 }
+let jobOpen = {};  // (with several job scripts: k open (true); not set: closed. The only one: always open)
+const jobIsOpen = (f, k) => !jobsOf(f).length || !!jobOpen[k];
+const jobCaret = (f, k) => `<a class="jcaret" data-jtoggle="${k}" title="Open or close job script ${k + 1}">${jobIsOpen(f, k) ? '▾' : '▸'}</a>`;
+function jobToggle(k, open) {  // (without drawing the form anew: its fields stay as they are)
+  const b = $(`#study-form [data-jbody="${k}"]`); if (!b) return;
+  open = open ?? b.hidden; jobOpen[k] = open; b.hidden = !open;
+  const c = $(`#study-form a.jcaret[data-jtoggle="${k}"]`); if (c) c.textContent = open ? '▾' : '▸';
+}
 function jobCardsHtml(f) {  // (the job scripts of some machines: [[job]], each its script, tasks and profiling)
   const cards = jobsOf(f).map((j, i) => { const k = i + 1;
-    return `<div class="jcard" data-jcard="${k}"><div class="row jhead"><b>Job script ${k + 1}</b>${jobPickHtml(f, k)}<button class="small" data-jdel="${k}" style="margin-left:auto" title="Its machines take job script 1 again">✕ Remove</button></div>
-      <textarea data-j="script" data-lang="sh" class="mono" rows="${Math.max(8, Math.min(30, (j.script || '').split('\n').length + 2))}" spellcheck="false">${esc(j.script || '')}</textarea>
+    return `<div class="jcard" data-jcard="${k}"><div class="row jhead">${jobCaret(f, k)}<b class="jtitle" data-jtoggle="${k}">Job script ${k + 1}</b>${jobPickHtml(f, k)}<button class="small" data-jdel="${k}" style="margin-left:auto" title="Its machines take job script 1 again">✕ Remove</button></div>
+      <div class="jbody" data-jbody="${k}" ${jobIsOpen(f, k) ? '' : 'hidden'}><textarea data-j="script" data-lang="sh" class="mono" rows="${Math.max(8, Math.min(30, (j.script || '').split('\n').length + 2))}" spellcheck="false">${esc(j.script || '')}</textarea>
       <div class="fields" style="margin-top:8px"><label>tasks per run</label><div><input type="text" data-j="tasks" class="mono" value="${esc(j.tasks || '')}" spellcheck="false" placeholder="${esc(tasksHint(f))}"><div class="hint">as in job script 1, for these machines</div></div></div>
-      ${profileHtml(f, k)}</div>`; }).join('');
+      ${profileHtml(f, k)}</div></div>`; }).join('');
   return cards;
 }
 function jobAddHtml(f) {  // (another job script, for machines chosen: at the top of the tab, beside Example)
@@ -9075,6 +9090,7 @@ $('#run-view').addEventListener('click', async ev => {
   if (sft && $('#study-form')) {
     showFormTab(sft.dataset.sftab);
     const fe = sft.dataset.sffield && $(`#study-form [data-s="${sft.dataset.sffield}"]`);
+    const jb = fe && fe.closest('.jbody[hidden]'); if (jb) jobToggle(+jb.dataset.jbody, true);
     if (fe) { fe.scrollIntoView({block: 'center'}); fe.focus(); }
     return;
   }
@@ -9120,12 +9136,14 @@ $('#run-view').addEventListener('click', async ev => {
   if (pm) { const [target, slug, rep] = pm.dataset.spickm.split(' ').map(decodeURIComponent); runPrevPick = {target, slug, rep: +rep}; runTest = null; return loadPreview(); }
   if (t.closest('[data-stest]')) return testScript();
   if (t.closest('[data-stry]')) return tryExtract();
+  const jtg = t.closest('[data-jtoggle]');
+  if (jtg) return jobToggle(+jtg.dataset.jtoggle);
   const spf = t.closest('[data-sprof]');
   if (spf) return profCheck(+spf.dataset.sprof || 0);
   if (t.closest('[data-jadd]')) {  // (another job script: job script 1's to start from, its machines to choose)
     runForm = readStudyForm(); runFormDirty = true;
     runForm.jobs.push({machines: [], script: runForm.script || '', tasks: runForm.tasks || '', profile: {...(runForm.profile || {tool: ''})}});
-    jobPickOpen = runForm.jobs.length;
+    jobPickOpen = runForm.jobs.length; jobOpen[runForm.jobs.length] = true;
     renderRunInnerKeep();
     return schedulePreview(100);
   }
@@ -9136,6 +9154,7 @@ $('#run-view').addEventListener('click', async ev => {
     if (j && (j.script || '').trim() !== (runForm.script || '').trim() && !confirm(`Remove job script ${k + 1}? Its machines${j.machines.length ? ` (${j.machines.join(', ')})` : ''} then run job script 1.`)) return;
     runForm.jobs.splice(k - 1, 1); runFormDirty = true;
     runProf = {}; jobPickOpen = null;
+    jobOpen = Object.fromEntries(Object.entries(jobOpen).filter(([i]) => +i !== k).map(([i, o]) => [+i > k ? +i - 1 : +i, o]));
     renderRunInnerKeep();
     return schedulePreview(100);
   }

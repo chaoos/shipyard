@@ -796,7 +796,8 @@ examples:
    *Job script for other machines* (with several machines): another job script, for the machines ticked
    above it, each its own script, *tasks per run* and *Profiling* (e.g. `nsys` on the NVIDIA machines,
    `rocprofv3` on the AMD one); the first job script is that of the machines no other has (ticking a machine
-   in one takes it from the one that had it; *Remove*: its machines run the first again). In study.toml:
+   in one takes it from the one that had it; *Remove*: its machines run the first again). With several, each opens and
+   closes by its caret (or its title): all closed at first, a new one open; the only one always open. In study.toml:
    ```toml
    script = "job.sh"            # the machines no [[job]] names
 
