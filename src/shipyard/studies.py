@@ -77,14 +77,28 @@ USE_DEFAULT_TEXT = {"flag": "--{name} {}", "file": "{name} = {}", "env": "{name}
                     "template": "@{name}@", "branch": "{}", "patch": "{{name}}"}
 # Profilers ([profile]): {profile} in the job script is the tool and its options in the runs profiled (else empty);
 # their reports are copied back. %q{VAR} is the tool's (an environment variable in the report's name).
+# SHIPYARD_RANK: the rank, whatever the launcher (srun, mpirun, none): a command that names it is run with it set in
+# each rank, as the first of RANK_VARS that the launcher gives the rank (else 0).
 PROFILERS = {
   "nsys": {"label": "NVIDIA Nsight Systems", "exe": "nsys",
-           "options": "profile --trace=cuda,nvtx,mpi,osrt --output=profile.%q{SLURM_PROCID} --force-overwrite=true",
+           "options": "profile --trace=cuda,nvtx,mpi,osrt --output=profile.%q{SHIPYARD_RANK} --force-overwrite=true",
            "collect": ["*.nsys-rep", "*.qdrep"]},
   "ncu": {"label": "NVIDIA Nsight Compute", "exe": "ncu",
-          "options": "--set full --export profile.%q{SLURM_PROCID} --force-overwrite", "collect": ["*.ncu-rep"]},
+          "options": "--set full --export profile.%q{SHIPYARD_RANK} --force-overwrite", "collect": ["*.ncu-rep"]},
   "custom": {"label": "another tool", "exe": None, "options": "", "collect": []}}
 PROFILE_KEYS = {"tool", "options", "setup", "runs", "collect"}
+# (the MPI's own first: under mpirun in a Slurm job, SLURM_PROCID is the batch script's 0 in every rank)
+RANK_VARS = ("OMPI_COMM_WORLD_RANK", "PMIX_RANK", "PMI_RANK", "MV2_COMM_WORLD_RANK", "SLURM_PROCID")
+PER_RANK = re.compile(r"%q\{|%p|RANK|PROCID")  # (a report's name with a part per rank)
+
+
+def rank_wrap(command: str) -> str:
+  """The profiler's command as {profile} has it: one that names SHIPYARD_RANK run with it set (in each rank: {profile}
+  is after the launcher), as RANK_VARS give it; any other as it is."""
+  if "SHIPYARD_RANK" not in command:
+    return command
+  rank = "${" + ":-${".join(RANK_VARS) + ":-0" + "}" * len(RANK_VARS)
+  return f"bash -c {shlex.quote(f'export SHIPYARD_RANK={rank}; exec {command} \"$@\"')} profile"
 ENV_NAME = re.compile(r"[A-Za-z_]\w*")
 NAME_RE = re.compile(r"[\w][\w.-]*")
 TRIAL = "#trial"  # a study's trial runs: in the state under NAME#trial (not a study name: # is not in one)
@@ -1319,12 +1333,37 @@ class Study:
                        f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)")
     return {"tool": tool, "options": options, "setup": as_lines(d.get("setup")), "runs": runs,
             "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)),
-            "command": options if tool == "custom" else f"{PROFILERS[tool]['exe']} {options}",
+            "command": rank_wrap(options if tool == "custom" else f"{PROFILERS[tool]['exe']} {options}"),
             "exe": PROFILERS[tool]["exe"] or shlex.split(options)[0]}
 
   def run_in(self, target, slug, rep) -> bool:
     """Whether the run is in the results (results.csv, summary.csv; only, leave_out: Post-process)."""
     return run_selected(self.only, self.leave_out, target, slug, rep)
+
+  def profile_warnings(self, runs: list[dict], launchers: dict) -> list[str]:
+    """What may go wrong with the profiler's reports (runs: of the plan, {target, rep, res, problem}; launchers: of
+    each target): a rank number only Slurm's srun sets, on a machine without it; ranks writing the same report."""
+    pr, out = self.profile, []
+    if not pr:
+      return out
+    ph = "$SHIPYARD_RANK" if pr["tool"] == "custom" else "%q{SHIPYARD_RANK}"
+    what = "command" if pr["tool"] == "custom" else "options"
+    if "SLURM_PROCID" in pr["options"]:
+      no = [t for t, x in launchers.items() if x != "slurm"]
+      if no:
+        out.append(f"the profiler's {what} name SLURM_PROCID, which only srun sets: not on {', '.join(no)} (no Slurm), "
+                   f"so every rank writes the same report there: {ph} is the rank with any launcher")
+    elif not PER_RANK.search(pr["options"]):
+      many = {}
+      for r in runs:
+        n = (r.get("res") or {}).get("ntasks") or 1
+        if not r.get("problem") and n > 1 and self.profiled(r["rep"]):
+          many[r["target"]] = max(n, many.get(r["target"], 0))
+      if many:
+        out.append(f"the profiler's report has no part per rank in its name, and runs have several tasks "
+                   f"({', '.join(f'{t}: {n}' for t, n in many.items())}): the ranks write the same report, over each other "
+                   f"(e.g. {ph} in its name)")
+    return out
 
   def profiled(self, rep) -> bool:
     """Whether the run of this repeat (1, 2, …) is profiled."""

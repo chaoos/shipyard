@@ -765,8 +765,14 @@ examples:
    with a shell variable, `$EXE`, is not checked); the other runs are submitted.
    *Profiling* (optional): NVIDIA Nsight Systems (`nsys`), Nsight Compute (`ncu`) or another tool
    (its whole command: `perf record -o perf.data --`). `{profile}` is the tool and its options in a
-   profiled run, empty in the others: `{launcher} {profile} {prefix}/bin/app {args}` (a report per MPI
-   rank with `%q{SLURM_PROCID}`). By default only repeat 1 is profiled; the results table says
+   profiled run, empty in the others: `{launcher} {profile} {prefix}/bin/app {args}`. A report per MPI
+   rank: `%q{SHIPYARD_RANK}` in its name (the default; a custom command: `$SHIPYARD_RANK`), the rank with
+   any launcher (`srun`, `mpirun`, none: 0): a command that names it runs with it set in each rank
+   (`bash -c 'export SHIPYARD_RANK=…; exec nsys … "$@"' profile`), from the first of `OMPI_COMM_WORLD_RANK`,
+   `PMIX_RANK`, `PMI_RANK`, `MV2_COMM_WORLD_RANK`, `SLURM_PROCID` the launcher sets. Warned of: options
+   that name `SLURM_PROCID` (only `srun` sets it) on a machine without Slurm, and runs of several tasks
+   whose report has no part per rank in its name (the ranks would write one report, over each other).
+   By default only repeat 1 is profiled; the results table says
    which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
    *Check on the machines* looks for it on a login node of each machine, in the environment a profiled run
    of the study has there before its launch (the build's `env.sh`, the run settings of machine,

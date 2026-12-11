@@ -7626,6 +7626,7 @@ function summaryHtml(f = readStudyForm()) {
     : probs.length ? `<div class="banner err">${itemsHtml(probs, probHtml, 6)}</div>`
     : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${runTest ? ` · Slurm test: ${esc(runTest.ok ? 'accepted' : runTest.ok === false ? 'refused' : runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
+  const warns = !missing.length && p && (p.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(p.warnings, errHtml)}</div>` : '';
   const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (≤ ${fmtH(p.node_hours)} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(p.pick.target)}</span>` : '<span class="meta">see the preview</span>';
   const sb = n.script.split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => l.replace(/^#SBATCH\s+/, ''));
   const study = `<table class="kv">
@@ -7669,7 +7670,7 @@ ${forced.some(m => m.launcher === 'slurm') ? 'Without Slurm there, the runs cann
   const partly = partlyUsedValues(f);
   const warn2 = partly.length ? `<div class="banner warn">Only partly used: ${partly.map(x => `<a data-sftab="varies"><code>{${esc(x.name)}}</code></a> has ${x.parts} parts, only ${x.used.map(i => `<code>{${esc(x.name)}[${i}]}</code>`).join(', ')} ${x.used.length > 1 ? 'are' : 'is'} used (not ${[...Array(x.parts).keys()].filter(i => !x.used.includes(i)).map(i => `[${i}]`).join(', ')})`).join('; ')}.
 Runs whose values differ only in the other parts would be the same. Use the other parts too (parts count from 0), or the whole value.</div>` : '';
-  return `${status}${warn3}${warn}${warn2}${warn4}${warn5}${warn6}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f)}${inputFilePlaces(f).length ? `<div class="subhead">Where each input file is named</div><table class="kv vplaces">${inputFilePlaces(f).map(x => `<tr><th><code>${esc(x.name)}</code></th><td>${x.places.length ? x.places.map(y => `<div><a data-sftab="${y.tab}" title="Go to it">${esc(y.label)}</a>${y.line ? `: <code>${esc(y.line.length > 140 ? y.line.slice(0, 140) + '…' : y.line)}</code>` : ''}</div>`).join('') : '<span class="warnt">never named</span>'}</td></tr>`).join('')}</table>` : ''}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
+  return `${status}${warns}${warn3}${warn}${warn2}${warn4}${warn5}${warn6}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f)}${inputFilePlaces(f).length ? `<div class="subhead">Where each input file is named</div><table class="kv vplaces">${inputFilePlaces(f).map(x => `<tr><th><code>${esc(x.name)}</code></th><td>${x.places.length ? x.places.map(y => `<div><a data-sftab="${y.tab}" title="Go to it">${esc(y.label)}</a>${y.line ? `: <code>${esc(y.line.length > 140 ? y.line.slice(0, 140) + '…' : y.line)}</code>` : ''}</div>`).join('') : '<span class="warnt">never named</span>'}</td></tr>`).join('')}</table>` : ''}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
 }
 // a branch or tag added to the values of a value (a use "branch of the code")
 function addRefValue(name, r) {
@@ -7725,8 +7726,8 @@ function onScriptWide(f) {
 }
 // --- profiling of the runs ([profile]): a tool in {profile}, checked on the machines -----------------------------
 const PROFILERS = {
-  nsys: ['NVIDIA Nsight Systems (nsys): a timeline of CUDA, MPI, NVTX and the OS', 'profile --trace=cuda,nvtx,mpi,osrt --output=profile.%q{SLURM_PROCID} --force-overwrite=true', 'module load nsight-systems', '*.nsys-rep'],
-  ncu: ['NVIDIA Nsight Compute (ncu): each kernel in detail (much slower)', '--set full --export profile.%q{SLURM_PROCID} --force-overwrite', 'module load nsight-compute', '*.ncu-rep'],
+  nsys: ['NVIDIA Nsight Systems (nsys): a timeline of CUDA, MPI, NVTX and the OS', 'profile --trace=cuda,nvtx,mpi,osrt --output=profile.%q{SHIPYARD_RANK} --force-overwrite=true', 'module load nsight-systems', '*.nsys-rep'],
+  ncu: ['NVIDIA Nsight Compute (ncu): each kernel in detail (much slower)', '--set full --export profile.%q{SHIPYARD_RANK} --force-overwrite', 'module load nsight-compute', '*.ncu-rep'],
   custom: ['another tool (perf, VTune, rocprof, …): its whole command', 'perf record -o perf.data --', 'module load perf', '']};
 let runProf = {busy: false, out: null};
 let runShared = {busy: false, out: null, study: null};  // (the study's shared directories on its machines: Repeats)
@@ -7755,22 +7756,25 @@ function profileHtml(f) {
   const sel = `<select data-s="profile.tool"><option value="">none</option>${Object.entries(PROFILERS).map(([k, [l]]) => `<option value="${k}" ${k === tool ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   return `<div class="subhead">Profiling <span class="help">optional: runs with a profiler such as NVIDIA Nsight, its reports copied back with the outputs</span></div>
     <div class="fields">${sfld('profiler', '', '', {html: sel})}
-    ${tool ? `${sfld(tool === 'custom' ? 'command' : 'options', 'profile.options', pr.options || '', {mono: true, ph: T[1], hint: tool === 'custom' ? 'the tool and its options, put before the program (ending in -- if the tool needs it)' : `of ${tool}, after it (empty: <code>${esc(T[1])}</code>); <code>%q{SLURM_PROCID}</code>: a report per MPI rank`})}
+    ${tool ? `${sfld(tool === 'custom' ? 'command' : 'options', 'profile.options', pr.options || '', {mono: true, ph: T[1], hint: tool === 'custom' ? 'the tool and its options, put before the program (ending in -- if the tool needs it); <code>$SHIPYARD_RANK</code>: the MPI rank, e.g. a report per rank' : `of ${tool}, after it (empty: <code>${esc(T[1])}</code>); <code>%q{SHIPYARD_RANK}</code>: a report per MPI rank, with any launcher`})}
       ${sfld('setup', 'profile.setup', pr.setup || '', {area: true, mono: true, rows: 2, lang: 'sh', ph: T[2], hint: 'shell lines before a profiled run, to make the tool available (a module), after the run settings'})}
       ${sfld('which runs', '', '', {html: sselect('profile.runs', pr.runs || 'first', [['first', 'only repeat 1 (the other repeats give clean times: use 2 or more)'], ['all', 'every run']])})}
       ${sfld('on the machines', '', '', {html: `<div class="notform"><button data-sprof class="${runProf.busy ? 'busy' : ''}" ${runProf.busy ? 'disabled' : ''}>Check on the machines</button><div id="sf-profcheck">${profCheckHtml()}</div></div>`,
         hint: 'whether the tool is there: on a login node of each machine, in the environment a profiled run of the study has there before its launch (the build\'s env.sh, the run settings of machine, environment, codes and study, the setup above), in its uenv (<code>#SBATCH --uenv</code>) if it runs in one'})}` : ''}
     </div>
+    <div id="sf-profwarn">${profWarnHtml()}</div>
     ${missing ? `<div class="banner err" style="margin-top:6px">The job script has no <code>{profile}</code>: put it between the launcher and the program. <button class="small" data-sprofput>Put it in</button></div>` : ''}
     ${tool ? `<details style="margin-top:8px"><summary class="meta">How profiling works, and tips for ${esc(tool === 'custom' ? 'other tools' : tool)}</summary><div class="help"><ul>
       <li><code>{profile}</code> is <code>${esc(tool === 'custom' ? (pr.options || T[1]) : tool + ' ' + (pr.options || T[1]))}</code> in a profiled run and empty in the others. Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
+      <li><code>SHIPYARD_RANK</code> is the MPI rank with any launcher (<code>srun</code>, <code>mpirun</code>, none: 0): a command that names it runs with it set in each rank, as the launcher gives the rank (<code>OMPI_COMM_WORLD_RANK</code>, <code>PMIX_RANK</code>, <code>PMI_RANK</code>, <code>MV2_COMM_WORLD_RANK</code>, <code>SLURM_PROCID</code>): the job script has <code>bash -c 'export SHIPYARD_RANK=…; exec ${tool === 'custom' ? 'COMMAND' : tool + ' …'} "$@"' profile</code> there. <code>SLURM_PROCID</code> alone is set only by <code>srun</code>, not by <code>mpirun</code>.</li>
       <li>Profiling slows a run down: by default only repeat 1 is profiled, and the results table has a column <code>profiled</code> to leave those runs out of the timings.</li>
       ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/rN/</code>: open them with ${tool === 'nsys' ? 'Nsight Systems' : 'Nsight Compute'} on your computer.</li>` : '<li>Its reports: add them as <a data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
       ${tool === 'nsys' ? '<li>Long runs: limit it, e.g. <code>--duration=60</code>, or <code>--capture-range=cudaProfilerApi</code> with cudaProfilerStart/Stop in the code; <code>--trace=cuda,nvtx</code> alone keeps reports small.</li>' : ''}
       ${tool === 'ncu' ? '<li>Nsight Compute replays each kernel many times: choose a few, e.g. <code>--kernel-name regex:solve --launch-skip 10 --launch-count 3</code>, and profile a small run (one rank).</li>' : ''}
-      ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, <code>rocprofv3 --kernel-trace -d rocprof --</code>. A report per rank: a small wrapper script that names it by <code>$SLURM_PROCID</code>.</li>' : ''}
+      ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, <code>rocprofv3 --kernel-trace -d rocprof --</code>. A report per rank: <code>$SHIPYARD_RANK</code> in its name, e.g. <code>perf record -o perf.$SHIPYARD_RANK.data --</code>.</li>' : ''}
       <li>The tool has to be on the compute nodes: load it in <i>setup</i> (e.g. <code>${esc(T[2])}</code>; on some machines it comes with <code>cudatoolkit</code> or the NVIDIA HPC SDK). <b>Check on the machines</b> looks for it on a login node, in the environment a profiled run has (in its uenv, if it runs in one).</li></ul></div></details>` : ''}`;
 }
+const profWarnHtml = () => runPrev && (runPrev.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(runPrev.warnings, errHtml)}</div>` : '';
 function profCheckHtml() {
   const o = runProf.out;
   if (!o) return '';
@@ -8277,7 +8281,7 @@ function updatePreviewParts() {
     const inp = e.closest('[data-srow]').querySelector('[data-r=file]');
     e.innerHTML = srcCheckHtml(inp ? inp.value : e.dataset.srcfile);
   });
-  for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', () => placeholdersHtml(readStudyForm())], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml]]) { const e = $(id); if (e) e.innerHTML = fn(); }
+  for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', () => placeholdersHtml(readStudyForm())], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml], ['#sf-profwarn', profWarnHtml]]) { const e = $(id); if (e) e.innerHTML = fn(); }
   markFields();
 }
 function schedulePreview(ms = 700) {

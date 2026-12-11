@@ -678,6 +678,8 @@ class Runs:
                         ntasks=a["ntasks"], jobdir=a["jobdir"], env_sh=a["env_sh"], run_dir=rr["run_dir"], study=s.name,
                         task=task_file(rr), files=sorted(k for k in rr["files"] if k != RUN_SCRIPT))
       out["machines"] = self.machines_run(s)
+      out["warnings"] = s.profile_warnings([{"target": r["target"], "rep": r["rep"], "res": r["res"], "problem": r["problem"]}
+                                            for r in rr["all_runs"]], {m["target"]: m["launcher"] for m in out["machines"]})
       for mr in out["machines"]:  # (the run there: {launcher}, its job script; the point picked, else the first there)
         there = [r for r in rr["all_runs"] if r["target"] == mr["target"] and r["unit"] == mr.get("code", r["unit"])
                  and not r["problem"] and r["instance"]]
@@ -2274,6 +2276,8 @@ rm -rf "$d"
       if x["pattern"] not in seen:
         seen.add(x["pattern"])
         warnings.append(f"{x['name']} {x['why']}")
+    if s.profile:
+      warnings += s.profile_warnings(out_runs, {m["target"]: m["launcher"] for m in self.machines_run(s)})
     for u in s.units:
       sv = s.unit_view(u)
       if isinstance(u, int):  # (two environments in one shell)
