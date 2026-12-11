@@ -295,6 +295,7 @@ class Editing:
       items = [i for i in st.get("items") or [] if (i["code"], i["dir"], i["env"]) in want]
       if not items:
         raise ValueError("Nothing chosen (look again: Clean up…)")
+      self.prune_check(name)  # (an error to show; what was found stays as it is)
       self._cleanup_set(name, state="removing", chosen=[[i["code"], i["dir"], i["env"]] for i in items], error=None, cancel=False,
                         progress={"files": sum(i.get("files") or 0 for i in items), "kb": sum(i.get("kb") or 0 for i in items),
                                   "done": 0, "current": ""}, removing_since=time.time())
@@ -447,14 +448,18 @@ true""", timeout=60).decode("utf-8", "replace")
       i["last"] = dict(last[0]) if last else None
     return items
 
-  def prune(self, name, chosen: list[dict] | None = None, days=30, progress=None, cancelled=lambda: False) -> list[dict]:
-    """Removes on machine name what orphans finds (chosen: [{code, dir}] of those; None: all), not while a
-    build runs there. Returns what was removed. progress(n, path): every so many files and directories removed
-    (how many so far, the last); cancelled(): true: stopped (what is removed by then is gone; returns None)."""
+  def prune_check(self, name):
+    """Raises ValueError: builds are queued or running on machine name (no clean-up then)."""
     with self.lock:
       if any(base_of(r["machine"]) == name for r in
              self.q(f"SELECT machine FROM builds WHERE state IN ({','.join('?' * len(ACTIVE))})", ACTIVE)):
         raise ValueError(f"Builds are queued or running on {name}: clean up when they are done")
+
+  def prune(self, name, chosen: list[dict] | None = None, days=30, progress=None, cancelled=lambda: False) -> list[dict]:
+    """Removes on machine name what orphans finds (chosen: [{code, dir}] of those; None: all), not while a
+    build runs there. Returns what was removed. progress(n, path): every so many files and directories removed
+    (how many so far, the last); cancelled(): true: stopped (what is removed by then is gone; returns None)."""
+    self.prune_check(name)
     items = self.orphans(name, days, sizes=False)
     if chosen is not None:
       want = {(c.get("code"), c.get("dir"), c.get("env")) for c in chosen}
