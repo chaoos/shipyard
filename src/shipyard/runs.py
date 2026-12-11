@@ -153,6 +153,20 @@ def program_paths(s: Study, values: dict) -> list[tuple[str, str]]:
   return out
 
 
+def sacct_ids(job_id: str) -> list[str]:
+  """The jobs a line of sacct is of: an array's tasks that have not started (or were cancelled before they did) are
+  one line, 123_[0-3,5%2] (a limit after %): 123_0, 123_1, …"""
+  m = re.fullmatch(r"(\d+)_\[([\d,\-]+)(?:%\d+)?\]", job_id)
+  if not m:
+    return [job_id]
+  out = []
+  for part in m[2].split(","):
+    a, _, b = part.partition("-")
+    if a.isdigit() and (b.isdigit() or not b):
+      out += [f"{m[1]}_{i}" for i in range(int(a), int(b or a) + 1)]
+  return out
+
+
 def sacct_time(t) -> float | None:
   try:
     return time.mktime(time.strptime(t, "%Y-%m-%dT%H:%M:%S"))
@@ -2899,8 +2913,9 @@ fi
     for line in sa_text.splitlines():
       f = line.split("|")
       if len(f) >= 8:
-        sa[f[0]] = {"state": f[1].split()[0] if f[1] else "", "exit": f[2], "start": sacct_time(f[3]), "end": sacct_time(f[4]),
-                    "elapsed": int(f[5]) if f[5].isdigit() else None, "nodes": f[6], "nnodes": int(f[7]) if f[7].isdigit() else None}
+        for jid in sacct_ids(f[0]):
+          sa[jid] = {"state": f[1].split()[0] if f[1] else "", "exit": f[2], "start": sacct_time(f[3]), "end": sacct_time(f[4]),
+                      "elapsed": int(f[5]) if f[5].isdigit() else None, "nodes": f[6], "nnodes": int(f[7]) if f[7].isdigit() else None}
     marks, runner = {}, {}
     for line in files_text.splitlines():
       if line.startswith("R "):
@@ -2939,6 +2954,8 @@ fi
           end = mk.get("ended") or now
           upd = {"state": a, "exit_code": mk["exit"], "finished": end, "started": started,
                  "elapsed": end - started if started else None}
+        elif mk["cancel"]:
+          upd = {"state": "cancelled", "finished": now, "started": started}
         elif now - (r["submitted"] or now) > LOST_AFTER:
           upd = {"state": "lost", "error": "in neither squeue nor sacct", "finished": now}
       else:
@@ -3540,8 +3557,9 @@ fi
     for mname, rs in by_machine.items():
       m = self.machine(mname)
       cmds, slurm = [], [r["job"] for r in rs if r["launcher"] == "slurm"]
-      if slurm:
+      if slurm:  # (and the mark: gone from squeue without sacct saying how, it counts as cancelled)
         cmds.append(f"scancel {' '.join(q(j) for j in slurm)}")
+        cmds += [f"[ -d {q(r['run_dir'])} ] && touch {q(r['run_dir'])}/shipyard.cancel" for r in rs if r["launcher"] == "slurm" and r["run_dir"]]
       arrays = defaultdict(list)
       for r in rs:
         if r["launcher"] == "shell":
