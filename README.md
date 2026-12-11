@@ -763,10 +763,12 @@ examples:
    a program in a `bin/` an executable file, anything else there at all. A run whose script names
    one that is not fails before it is submitted, with what the directory has instead (a path
    with a shell variable, `$EXE`, is not checked); the other runs are submitted.
-   *Profiling* (optional): NVIDIA Nsight Systems (`nsys`), Nsight Compute (`ncu`) or another tool
-   (its whole command: `perf record -o perf.data --`). `{profile}` is the tool and its options in a
-   profiled run, empty in the others: `{launcher} {profile} {prefix}/bin/app {args}`. A report per MPI
-   rank: `%q{SHIPYARD_RANK}` in its name (the default; a custom command: `$SHIPYARD_RANK`), the rank with
+   *Profiling* (optional): NVIDIA Nsight Systems (`nsys`), Nsight Compute (`ncu`) or another tool, and
+   its *command*, the tool and its options (`perf record -o perf.data --`; choosing `nsys` or `ncu` fills
+   in its usual one, to adjust; `[profile] command`, before `options`: still read). `{profile}` is the
+   command in a profiled run, empty in the others: `{launcher} {profile} {prefix}/bin/app {args}`; the form
+   shows it as the job script has it (and the placeholders beside it). A report per MPI
+   rank: `%q{SHIPYARD_RANK}` in its name (the default; another tool's command: `$SHIPYARD_RANK`), the rank with
    any launcher (`srun`, `mpirun`, none: 0): a command that names it runs with it set in each rank
    (`bash -c 'export SHIPYARD_RANK=…; exec nsys … "$@"' profile`), from the first of `OMPI_COMM_WORLD_RANK`,
    `PMIX_RANK`, `PMI_RANK`, `MV2_COMM_WORLD_RANK`, `SLURM_PROCID` the launcher sets. Warned of: options

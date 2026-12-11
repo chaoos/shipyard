@@ -634,6 +634,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .srow.use select { width: auto; }
 .srow.use .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
 #sf-profcheck .good { color: var(--ok); } #sf-profcheck .bad { color: var(--err); }
+pre.profis { white-space: pre-wrap; word-break: break-all; margin: 4px 0 0; padding: 6px 8px; background: rgba(127,127,127,.08); border-radius: 4px; }
 .mval { position: relative; display: inline-block; }
 .mval > summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 3px 24px 3px 8px; background: var(--panel); min-width: 120px; position: relative; }
 .mval > summary::after { content: '▾'; position: absolute; right: 8px; color: var(--muted); }
@@ -3962,6 +3963,10 @@ function validateCfg() {
   }
 }
 document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor')) validateCfg(); });
+document.addEventListener('input', ev => {  // (the profiler's command: what {profile} is)
+  const o = $('#sf-profis');
+  if (o && ev.target.matches('[data-s="profile.command"], [data-s="profile.runs"]')) o.innerHTML = profIsHtml(readStudyForm().profile);
+});
 
 function gatherLayer(root) {
   const out = {};
@@ -6559,7 +6564,7 @@ let runBuilds = {busy: false, out: null, sent: null, timer: null};
 const STUDY_DEFAULTS = () => {
   const f = {name: '', title: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', warmup: '', shared: {scope: 'point', per_build: true}, launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '', tasks: '',
-    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', options: '', setup: '', runs: 'first'}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
+    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', command: '', setup: '', runs: 'first'}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
 };
@@ -6590,7 +6595,7 @@ function renameValue(f, a, b) {
   if (f._tmpl !== undefined) f._tmpl = ph(f._tmpl);
   for (const x of f.files || []) { x.text = ph(x.text); x.name = ph(x.name); }
   for (const o of f.outputs || []) o.path = ph(o.path);
-  if (f.profile) f.profile.options = ph(f.profile.options);
+  if (f.profile) f.profile.command = ph(f.profile.command);
   // Post-process and the plots: the files values are taken from, a CSV value's condition ({a}: not its columns), the
   // derived columns (a, {a}), the plots' x, series, panels, fixed values and texts ({a})
   const nm = x => typeof x === 'string' ? ph(x).replace(new RegExp(`(?<![\\w.])${q}(?![\\w(])`, 'g'), b) : x;
@@ -6652,7 +6657,7 @@ function exampleFile(f) {
 }
 const PH_HELP = {launcher: 'the launch command of the machine and code (Configuration → Runs; this study\'s own: Job script → On each machine): srun by default, empty without Slurm; {srun} is its old name',
   args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
-  profile: 'the profiler and its options in the runs profiled (Job script → Profiling), else empty: {launcher} {profile} {prefix}/bin/app',
+  profile: 'the profiler\'s command (Job script → Profiling) in the runs profiled (repeat 1, or every run), empty in the others and without a profiler: {launcher} {profile} {prefix}/bin/app',
   nodes: 'nodes of the run (its #SBATCH lines, unless a value of yours is called nodes)', ntasks: 'tasks of the run (its #SBATCH lines: --ntasks, or nodes × --ntasks-per-node)',
   size: 'the whole problem (a grid, 64x64x32: its parts are {size[0]}, {size[1]}, …)', local_size: 'the problem per one of the scaled resource (a grid: {local_size[0]}, …)',
   nodes_grid: 'how the nodes are split per direction, 2x3x4 (a count alone: the count); its parts: {nodes_grid[0]}, {nodes_grid[1]}, …',
@@ -7314,7 +7319,8 @@ function phCatalog(f) {
   for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : x.group === 'vars' || x.group === 'runvars' ? 'config' : 'where', [x.name]);  // (vars, …)
   const vals = Object.fromEntries(((p && p.placeholders) || []).map(x => [x.name, x]));
   const exprOf = Object.fromEntries(((f && f.computed) || []).map(c => [c.name.trim(), '= ' + String(c.expr || '').trim()]));  // (as typed: before the preview)
-  return out.map(x => ({...x, value: (vals[x.name] || {}).value, where: x.group === 'computed' ? exprOf[x.name] : (vals[x.name] || {}).where}));
+  const prof = f && f.profile && f.profile.tool ? rankWrap(profCommand(f.profile)) : '';  // (of a run profiled: as the form has it)
+  return out.map(x => ({...x, value: x.name === 'profile' ? prof : (vals[x.name] || {}).value, where: x.group === 'computed' ? exprOf[x.name] : (vals[x.name] || {}).where}));
 }
 const phHelp = n => PH_HELP[n] || (m => m ? {env: `the environment of ${m[1]}: its build's env.sh and run settings (a line of its own, before its launch; best in a subshell of its own)`,
   prefix: `where ${m[1]}'s build is installed`, build: `${m[1]}'s build directory`, src: `${m[1]}'s source`,
@@ -7365,7 +7371,7 @@ function normForm(f) {
     outputs: (f.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), about: t(o.about).trim(), keep: o.keep !== false})), results: t(f.results),
     keep_std: {stdout: (f.keep_std || {}).stdout !== false, stderr: (f.keep_std || {}).stderr !== false},
     patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff), code: t(p.code)})),
-    profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), options: t(f.profile.options).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''},
+    profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), command: t(f.profile.command).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''},
     shared: {scope: t((f.shared || {}).scope) || 'point', per_build: (f.shared || {}).per_build !== false}, one_script: !!f.one_script && formUnits(f).length > 1};
 }
 const FORM_TAB = {name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
@@ -7423,7 +7429,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
 const LABELS = {name: 'name', description: 'description', code: 'code', codes: 'codes', run_groups: 'run groups', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', on: 'run settings per machine', build_target: 'targets built',
   scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
-const profText = x => !x || !x.tool ? 'none' : `${x.tool}${x.options ? ' ' + x.options : ''} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
+const profText = x => !x || !x.tool ? 'none' : `${x.command || x.tool} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
 const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column + (e.where ? ' where ' + e.where : ''), json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.files ?? 'all') !== 'all' ? ` (${/^\d+$/.test(String(e.files)) ? 'file number ' + e.files + ' from 0' : e.files + ' file'})` : ''}${(e.match ?? 'last') !== 'last' && e.how !== 'file' ? ` (${/^\d+$/.test(String(e.match)) ? 'number ' + e.match + ' from 0' : e.match})` : ''}`;
 // Which one of a value found several times: last, first, the n-th (from 0; match = n in study.toml), or all.
 // The form has a select (data-r=match: last, first, nth, all) and the n beside it (data-r=nth), shown for n-th.
@@ -7525,7 +7531,7 @@ function inputFilePlaces(f) {
     lines('script', 'job script', f.script);
     for (const u of f.uses || []) if (u.as !== 'file' && re.test(String(u.text || ''))) places.push({tab: 'varies', label: (USE_KIND[u.as] || USE_KIND.flag)[2], line: useText(u)});
     for (const y of f.files || []) if (y !== x) lines('files', `input file ${y.name}`, y.text);
-    lines('script', 'profiling options', (f.profile || {}).options);
+    lines('script', 'profiling command', (f.profile || {}).command);
     lines('script', 'profiling setup', (f.profile || {}).setup);
     return {name: n, places};
   });
@@ -7546,7 +7552,7 @@ function valuePlaces(f) {
     lines('script', 'job script', f.script);
     for (const x of f.files || []) if (x.fill !== false) lines('files', `input file ${x.name || '(no name)'}`, x.text);
     for (const o of f.outputs || []) if (re.test(o.path || '')) places.push({tab: 'outputs', label: `output file ${o.name || o.path}`, line: o.path});
-    lines('script', 'profiling options', (f.profile || {}).options);
+    lines('script', 'profiling command', (f.profile || {}).command);
     lines('script', 'profiling setup', (f.profile || {}).setup);
     if (new RegExp(`["']${k(n)}["']`).test(String(f.hooks || ''))) places.push({tab: 'where', label: 'hooks', line: ''});
     return {name: n, what, places, used: places.some(x => !x.warn)};
@@ -7563,7 +7569,7 @@ function valuePlacesHtml(f) {
 function unusedValues(f) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const texts = [f.script, ...(f.files || []).filter(x => x.fill !== false).map(x => x.text), ...(f.uses || []).flatMap(u => [u.text, u.file]),
-    ...(f.outputs || []).map(o => o.path), (f.profile || {}).options, (f.profile || {}).setup,
+    ...(f.outputs || []).map(o => o.path), (f.profile || {}).command, (f.profile || {}).setup,
     ...(f.patches || []).flatMap(p => ptAdded(p.diff))].map(t => String(t || '')).join('\n');
   const used = n => (f.uses || []).some(u => useRefs(u).includes(n))
     || new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(texts)
@@ -7580,7 +7586,7 @@ function partlyUsedValues(f) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const names = [...(sc.kind ? [over, over + '_grid', 'size', 'local_size'] : []), ...(f.axes || []).map(a => a.name.trim()).filter(Boolean)];
   const texts = [f.script, ...(f.files || []).filter(x => x.fill !== false).map(x => x.text), ...(f.uses || []).flatMap(u => [u.text, u.file]),
-    ...(f.outputs || []).map(o => o.path), (f.profile || {}).options, (f.profile || {}).setup,
+    ...(f.outputs || []).map(o => o.path), (f.profile || {}).command, (f.profile || {}).setup,
     ...(f.patches || []).flatMap(p => ptAdded(p.diff))].map(t => String(t || '')).join('\n');
   const nparts = n => {  // (the most parts its values have: as typed, else the preview's runs)
     const ax = (f.axes || []).find(a => a.name.trim() === n);
@@ -7620,6 +7626,7 @@ function summaryHtml(f = readStudyForm()) {
   if (n.uses.some(u => u.as === 'flag') && !n.script.includes('{args}')) missing.push(['script', '{args} in the job script (where the flags go)']);
   for (const x of ((p && p.source_files) || []).filter(x => !x.ok)) missing.push(['varies', `${x.file} in the code's repository (at ${x.sha.slice(0, 10)})`]);
   if (n.profile.tool && !n.script.includes('{profile}')) missing.push(['script', '{profile} in the job script (where the profiler goes)']);
+  if (n.profile.tool === 'custom' && !(n.profile.command || '').trim()) missing.push(['script', 'the profiler\'s command']);
   if (runProf.out && runProf.out.results && runProf.out.results.some(r => !r.ok)) missing.push(['script', `${runProf.out.tool} on ${runProf.out.results.filter(r => !r.ok).map(r => r.target).join(', ')}`]);
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w]) => `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
@@ -7726,9 +7733,20 @@ function onScriptWide(f) {
 }
 // --- profiling of the runs ([profile]): a tool in {profile}, checked on the machines -----------------------------
 const PROFILERS = {
-  nsys: ['NVIDIA Nsight Systems (nsys): a timeline of CUDA, MPI, NVTX and the OS', 'profile --trace=cuda,nvtx,mpi,osrt --output=profile.%q{SHIPYARD_RANK} --force-overwrite=true', 'module load nsight-systems', '*.nsys-rep'],
-  ncu: ['NVIDIA Nsight Compute (ncu): each kernel in detail (much slower)', '--set full --export profile.%q{SHIPYARD_RANK} --force-overwrite', 'module load nsight-compute', '*.ncu-rep'],
-  custom: ['another tool (perf, VTune, rocprof, …): its whole command', 'perf record -o perf.data --', 'module load perf', '']};
+  nsys: ['NVIDIA Nsight Systems (nsys): a timeline of CUDA, MPI, NVTX and the OS', 'nsys profile --trace=cuda,nvtx,mpi,osrt --output=profile.%q{SHIPYARD_RANK} --force-overwrite=true', 'module load nsight-systems', '*.nsys-rep'],
+  ncu: ['NVIDIA Nsight Compute (ncu): each kernel in detail (much slower)', 'ncu --set full --export profile.%q{SHIPYARD_RANK} --force-overwrite', 'module load nsight-compute', '*.ncu-rep'],
+  custom: ['another tool (perf, VTune, rocprof, …)', '', 'module load perf', '']};
+// {profile} as the job script has it: a command that names SHIPYARD_RANK run with it set in each rank (as studies.py)
+const RANK_VARS = ['OMPI_COMM_WORLD_RANK', 'PMIX_RANK', 'PMI_RANK', 'MV2_COMM_WORLD_RANK', 'SLURM_PROCID'];
+const shq = x => /^[\w@%+=:,./-]+$/.test(x) ? x : `'${x.replace(/'/g, `'"'"'`)}'`;
+const rankWrap = c => !c.includes('SHIPYARD_RANK') ? c
+  : `bash -c ${shq(`export SHIPYARD_RANK=\${${RANK_VARS.join(':-${')}:-0${'}'.repeat(RANK_VARS.length)}; exec ${c} "$@"`)} profile`;
+const profCommand = pr => ((pr && pr.command) || '').trim() || (PROFILERS[(pr || {}).tool] || [])[1] || '';
+function profIsHtml(pr) {
+  const c = profCommand(pr);
+  return c ? `<code>{profile}</code> in the job script is, in ${(pr.runs || 'first') === 'all' ? 'every run' : 'repeat 1 (empty in the other repeats)'}:<pre class="mono profis">${esc(rankWrap(c))}</pre>`
+    : '<code>{profile}</code>: the command above, once there is one';
+}
 let runProf = {busy: false, out: null};
 let runShared = {busy: false, out: null, study: null};  // (the study's shared directories on its machines: Repeats)
 function sharedHtml() {
@@ -7756,7 +7774,8 @@ function profileHtml(f) {
   const sel = `<select data-s="profile.tool"><option value="">none</option>${Object.entries(PROFILERS).map(([k, [l]]) => `<option value="${k}" ${k === tool ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   return `<div class="subhead">Profiling <span class="help">optional: runs with a profiler such as NVIDIA Nsight, its reports copied back with the outputs</span></div>
     <div class="fields">${sfld('profiler', '', '', {html: sel})}
-    ${tool ? `${sfld(tool === 'custom' ? 'command' : 'options', 'profile.options', pr.options || '', {mono: true, ph: T[1], hint: tool === 'custom' ? 'the tool and its options, put before the program (ending in -- if the tool needs it); <code>$SHIPYARD_RANK</code>: the MPI rank, e.g. a report per rank' : `of ${tool}, after it (empty: <code>${esc(T[1])}</code>); <code>%q{SHIPYARD_RANK}</code>: a report per MPI rank, with any launcher`})}
+    ${tool ? `${sfld('command', 'profile.command', pr.command || '', {mono: true, ph: T[1] || 'perf record -o perf.$SHIPYARD_RANK.data --', hint: `the tool and its options, put where <code>{profile}</code> is: between the launcher and the program (ending in <code>--</code> if the tool needs it)${T[1] ? '; choosing the profiler fills in its usual one' : ''}. A report per MPI rank, with any launcher: <code>${tool === 'custom' ? '$SHIPYARD_RANK' : '%q{SHIPYARD_RANK}'}</code> in its name`})}
+      ${sfld('', '', '', {html: `<div class="notform meta" id="sf-profis">${profIsHtml(pr)}</div>`})}
       ${sfld('setup', 'profile.setup', pr.setup || '', {area: true, mono: true, rows: 2, lang: 'sh', ph: T[2], hint: 'shell lines before a profiled run, to make the tool available (a module), after the run settings'})}
       ${sfld('which runs', '', '', {html: sselect('profile.runs', pr.runs || 'first', [['first', 'only repeat 1 (the other repeats give clean times: use 2 or more)'], ['all', 'every run']])})}
       ${sfld('on the machines', '', '', {html: `<div class="notform"><button data-sprof class="${runProf.busy ? 'busy' : ''}" ${runProf.busy ? 'disabled' : ''}>Check on the machines</button><div id="sf-profcheck">${profCheckHtml()}</div></div>`,
@@ -7765,8 +7784,8 @@ function profileHtml(f) {
     <div id="sf-profwarn">${profWarnHtml()}</div>
     ${missing ? `<div class="banner err" style="margin-top:6px">The job script has no <code>{profile}</code>: put it between the launcher and the program. <button class="small" data-sprofput>Put it in</button></div>` : ''}
     ${tool ? `<details style="margin-top:8px"><summary class="meta">How profiling works, and tips for ${esc(tool === 'custom' ? 'other tools' : tool)}</summary><div class="help"><ul>
-      <li><code>{profile}</code> is <code>${esc(tool === 'custom' ? (pr.options || T[1]) : tool + ' ' + (pr.options || T[1]))}</code> in a profiled run and empty in the others. Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
-      <li><code>SHIPYARD_RANK</code> is the MPI rank with any launcher (<code>srun</code>, <code>mpirun</code>, none: 0): a command that names it runs with it set in each rank, as the launcher gives the rank (<code>OMPI_COMM_WORLD_RANK</code>, <code>PMIX_RANK</code>, <code>PMI_RANK</code>, <code>MV2_COMM_WORLD_RANK</code>, <code>SLURM_PROCID</code>): the job script has <code>bash -c 'export SHIPYARD_RANK=…; exec ${tool === 'custom' ? 'COMMAND' : tool + ' …'} "$@"' profile</code> there. <code>SLURM_PROCID</code> alone is set only by <code>srun</code>, not by <code>mpirun</code>.</li>
+      <li><code>{profile}</code> is the command in a profiled run and empty in the others. Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
+      <li><code>SHIPYARD_RANK</code> is the MPI rank with any launcher (<code>srun</code>, <code>mpirun</code>, none: 0): a command that names it runs with it set in each rank, as the launcher gives the rank (<code>OMPI_COMM_WORLD_RANK</code>, <code>PMIX_RANK</code>, <code>PMI_RANK</code>, <code>MV2_COMM_WORLD_RANK</code>, <code>SLURM_PROCID</code>): the job script has <code>bash -c 'export SHIPYARD_RANK=…; exec COMMAND "$@"' profile</code> there. <code>SLURM_PROCID</code> alone is set only by <code>srun</code>, not by <code>mpirun</code>.</li>
       <li>Profiling slows a run down: by default only repeat 1 is profiled, and the results table has a column <code>profiled</code> to leave those runs out of the timings.</li>
       ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/rN/</code>: open them with ${tool === 'nsys' ? 'Nsight Systems' : 'Nsight Compute'} on your computer.</li>` : '<li>Its reports: add them as <a data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
       ${tool === 'nsys' ? '<li>Long runs: limit it, e.g. <code>--duration=60</code>, or <code>--capture-range=cudaProfilerApi</code> with cudaProfilerStart/Stop in the code; <code>--trace=cuda,nvtx</code> alone keeps reports small.</li>' : ''}
@@ -8769,6 +8788,7 @@ $('#run-view').addEventListener('change', ev => {
       const oldOuts = ((runForm && runForm.outputs) || []).map(o => (o.name || '').trim() || (o.path || '').trim());
       const oldSlots = new Map(runForm ? valueSlots(runForm) : []);
       runForm = readStudyForm();
+      if (t.matches('[data-s="profile.tool"]')) runForm.profile.command = (PROFILERS[runForm.profile.tool] || [])[1] || '';  // (its usual command, to adjust)
       if (t.matches('[data-s="scaling.over"], [data-srow=axes] [data-r=name]')) {  // (a renamed value: what uses it follows)
         const now = valueSlots(runForm), taken = new Set(now.map(([, n]) => n));
         for (const [slot, b] of now) {

@@ -86,10 +86,19 @@ PROFILERS = {
   "ncu": {"label": "NVIDIA Nsight Compute", "exe": "ncu",
           "options": "--set full --export profile.%q{SHIPYARD_RANK} --force-overwrite", "collect": ["*.ncu-rep"]},
   "custom": {"label": "another tool", "exe": None, "options": "", "collect": []}}
-PROFILE_KEYS = {"tool", "options", "setup", "runs", "collect"}
+PROFILE_KEYS = {"tool", "command", "options", "setup", "runs", "collect"}
 # (the MPI's own first: under mpirun in a Slurm job, SLURM_PROCID is the batch script's 0 in every rank)
 RANK_VARS = ("OMPI_COMM_WORLD_RANK", "PMIX_RANK", "PMI_RANK", "MV2_COMM_WORLD_RANK", "SLURM_PROCID")
 PER_RANK = re.compile(r"%q\{|%p|RANK|PROCID")  # (a report's name with a part per rank)
+
+
+def profile_command(tool: str, d: dict) -> str:
+  """[profile]'s command: command (the whole, the tool's name first), else as before: options (custom: the whole;
+  else the tool's, after its name; else its default ones)."""
+  command, options = str(d.get("command") or "").strip(), str(d.get("options") or "").strip()
+  if command or tool == "custom":
+    return command or options
+  return f"{PROFILERS[tool]['exe']} {options or PROFILERS[tool]['options']}" if tool in PROFILERS else options
 
 
 def rank_wrap(command: str) -> str:
@@ -1310,17 +1319,22 @@ class Study:
     return out
 
   def check_profile(self, d) -> dict | None:
-    """[profile]: tool (nsys, ncu, custom), options (the tool's; custom: the whole command), setup (shell lines before a
-    profiled run, e.g. module load nsight-systems), runs (first: only repeat 1; all), collect (more report patterns)."""
+    """[profile]: tool (nsys, ncu, custom), command (the whole: the tool and its options; empty: the tool's default;
+    before, options: the tool's, custom: the whole), setup (shell lines before a profiled run, e.g. module load
+    nsight-systems), runs (first: only repeat 1; all), collect (more report patterns)."""
     if not d:
       return None
     if not isinstance(d, dict) or set(d) - PROFILE_KEYS:
-      raise ValueError(f"{self.name}: [profile]: tool, options, setup, runs, collect")
+      raise ValueError(f"{self.name}: [profile]: tool, command, setup, runs, collect")
     tool = d.get("tool")
     if tool not in PROFILERS:
       raise ValueError(f"{self.name}: profile: tool = {', '.join(PROFILERS)}")
-    options = str(d.get("options") or "").strip() or PROFILERS[tool]["options"]
-    if tool == "custom" and not options:
+    command = profile_command(tool, d)
+    try:
+      exe = shlex.split(command)[0] if command else None
+    except ValueError as e:
+      raise ValueError(f"{self.name}: profile: command: {e}") from None
+    if not exe:
       raise ValueError(f"{self.name}: profile: the command of the tool (e.g. perf record -o perf.data --)")
     runs = d.get("runs", "first")
     if runs not in ("first", "all"):
@@ -1331,10 +1345,8 @@ class Study:
     if any("{profile}" not in x for x in self.scripts.values()):
       raise ValueError(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
                        f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)")
-    return {"tool": tool, "options": options, "setup": as_lines(d.get("setup")), "runs": runs,
-            "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)),
-            "command": rank_wrap(options if tool == "custom" else f"{PROFILERS[tool]['exe']} {options}"),
-            "exe": PROFILERS[tool]["exe"] or shlex.split(options)[0]}
+    return {"tool": tool, "text": command, "setup": as_lines(d.get("setup")), "runs": runs,
+            "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)), "command": rank_wrap(command), "exe": exe}
 
   def run_in(self, target, slug, rep) -> bool:
     """Whether the run is in the results (results.csv, summary.csv; only, leave_out: Post-process)."""
@@ -1347,13 +1359,12 @@ class Study:
     if not pr:
       return out
     ph = "$SHIPYARD_RANK" if pr["tool"] == "custom" else "%q{SHIPYARD_RANK}"
-    what = "command" if pr["tool"] == "custom" else "options"
-    if "SLURM_PROCID" in pr["options"]:
+    if "SLURM_PROCID" in pr["text"]:
       no = [t for t, x in launchers.items() if x != "slurm"]
       if no:
-        out.append(f"the profiler's {what} name SLURM_PROCID, which only srun sets: not on {', '.join(no)} (no Slurm), "
+        out.append(f"the profiler's command names SLURM_PROCID, which only srun sets: not on {', '.join(no)} (no Slurm), "
                    f"so every rank writes the same report there: {ph} is the rank with any launcher")
-    elif not PER_RANK.search(pr["options"]):
+    elif not PER_RANK.search(pr["text"]):
       many = {}
       for r in runs:
         n = (r.get("res") or {}).get("ntasks") or 1
@@ -3703,7 +3714,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "script": scripts[tabs[0]] if scripts else (read(tg_files[0]) if together and tg_files[0] else read(sd[tabs[0]]) if isinstance(sd, dict) and sd.get(tabs[0]) else shared),
     **({"scripts": scripts} if scripts else {}), **({"one_script": one} if len(tabs) > 1 else {}),
     "files": files,
-    "profile": {"tool": (data.get("profile") or {}).get("tool", ""), "options": str((data.get("profile") or {}).get("options", "")),
+    "profile": {"tool": (data.get("profile") or {}).get("tool", ""), "command": profile_command((data.get("profile") or {}).get("tool", ""), data.get("profile") or {}),
                 "setup": "\n".join(as_lines((data.get("profile") or {}).get("setup"))), "runs": (data.get("profile") or {}).get("runs", "first")},
     "uses": [{"value": str(u["value"][0] if isinstance(u.get("value"), list) and u["value"] else u.get("value", "")),
               "values": [str(x) for x in u["value"]] if isinstance(u.get("value"), list) else [str(u.get("value", ""))],
@@ -4039,8 +4050,8 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   pr = f.get("profile") or {}
   if t("tool", pr):
     item = {"tool": t("tool", pr)}
-    if t("options", pr):
-      item["options"] = t("options", pr)
+    if t("command", pr):
+      item["command"] = t("command", pr).strip()
     setup = [x for x in str(pr.get("setup") or "").replace("\r\n", "\n").split("\n") if x.strip()]
     if setup:
       item["setup"] = setup
