@@ -102,7 +102,9 @@ def cells_of(code, target, inst) -> list[tuple]:
 
 def view_of(s: Study, run) -> Study:
   """The study as a run sees it (a run of runs_of or a row of runs): its code's view, or its group's (a run of
-  several builds: a run group)."""
+  several builds: a run group), with the job script of its machine."""
+  if "target" in run.keys() and run["target"]:
+    s = s.for_target(run["target"])
   c = code_of(run)
   if c:
     return s.view(c)
@@ -1043,22 +1045,27 @@ class Runs:
       files = sorted(str(f.relative_to(d)) for f in d.rglob("*") if f.is_file())
     return {"values": metrics, "problems": problems, "files": files[:200]}
 
-  def profile_check(self, name, form, location=None) -> dict:
+  def profile_check(self, name, form, location=None, job=0) -> dict:
     """Whether the study's profiler is on each of its machines, in the environment a profiled run of it has there,
     as its job has it before the launch: the build's env.sh, then the run environment (the machine's, its
     environment's, the codes', the study's, the profiler's setup), in its uenv (#SBATCH --uenv, --view), on a login
-    node. {tool, results: [{target, ok, path, version, text, uenv}]}."""
+    node. job: of the machines of that job script (0: the study's own). {tool, results: [{target, ok, path, version,
+    text, uenv}]}."""
     dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
     with self.draft_study(dr) as s:
-      if not s.profile:
+      job = int(job or 0)
+      if job > len(s.jobs):
+        raise ValueError(f"no job script {job + 1}")
+      js = s.job_study(job)
+      if not js.profile:
         raise ValueError("choose a profiler first")
-      pr, out, why = s.profile, [], {}
+      pr, out, why = js.profile, [], {}
       runs, _ = self.runs_of(s)
       for run in runs:
         t = run["target"]
-        if any(x["target"] == t for x in out):
+        if any(x["target"] == t for x in out) or s.job_of(t) != job:
           continue
-        if run["problem"] or not run["instance"] or not s.profiled(run["rep"]):
+        if run["problem"] or not run["instance"] or not js.profiled(run["rep"]):
           why.setdefault(t, run["problem"])
           continue
         wrap = None
@@ -1340,6 +1347,7 @@ rm -rf "$d"
 
   def ntasks_user(self, s: Study, target, inst) -> str | None:
     """What of a run on target uses {ntasks} (its launch command, or the job script itself), as words; None."""
+    s = s.for_target(target)
     try:
       layers = run_layers(self.config(), s.code, target, inst, [])
     except Exception:
@@ -1361,6 +1369,7 @@ rm -rf "$d"
   @staticmethod
   def run_resources(s: Study, target, values, tvars) -> dict:
     """{nodes, ntasks, time} of a point's job script (its #SBATCH lines; placeholders not known yet stay)."""
+    s = s.for_target(target)
     vals = {**tvars, **values, "study": s.name, "target": target}
     res = s.script_of(vals, lenient=True)["res"]
     if s.tasks and not (res.get("ntasks_from") or "").startswith("tasks"):  # (tasks per run that does not work out: why)
@@ -1577,9 +1586,10 @@ rm -rf "$d"
         cl.append(layer(f"code {c}", where, "the code the study runs" if c == s.code else "a code its build needs: its run settings come along",
                         ["code", c]))
     sd = s.data.get("script")
-    script_name = str((sd.get(s.code) if isinstance(sd, dict) else sd) or "") or "the job script"
-    js = layer(f"job script {script_name}" if s.data.get("script") else "the job script", f"{s.name}/{script_name}",
-               "the study's job script: its #SBATCH lines (and tasks per run), the script of each run", ["study", "script"])
+    script_name = s.script_file or str((sd.get(s.code) if isinstance(sd, dict) else sd) or "") or "the job script"
+    js = layer(f"job script {script_name}" if s.data.get("script") or s.script_file else "the job script", f"{s.name}/{script_name}",
+               "the study's job script" + (f" for {s.job_label(s.job)}" if s.jobs else "") + ": its #SBATCH lines (and tasks per run), the script of each run",
+               ["study", "script"])
     pl = layer(f"this point ({p['slug']})", f"{s.name}: values", "the study's values at this point (What varies, and the values worked out of them)",
                ["study", "values"])
     rl = layer(f"this run (repeat {run['rep']})", "", "the run itself: its own directory, its repeat")
@@ -2277,12 +2287,13 @@ rm -rf "$d"
       if x["pattern"] not in seen:
         seen.add(x["pattern"])
         warnings.append(f"{x['name']} {x['why']}")
-    if s.profile:
-      warnings += s.profile_warnings(out_runs, {m["target"]: m["launcher"] for m in self.machines_run(s)})
-    for u in s.units:
-      sv = s.unit_view(u)
-      if isinstance(u, int):  # (two environments in one shell)
-        warnings += [f"{s.group_name(u)}: {x}" if len(s.units) > 1 else x for x in env_levels(sv.script_text, sv.several)]
+    warnings += s.profile_warnings(out_runs, {m["target"]: m["launcher"] for m in self.machines_run(s)})
+    for j in s.all_jobs():
+      for u in s.units:
+        sv = j.unit_view(u)
+        if isinstance(u, int):  # (two environments in one shell)
+          warnings += [(f"the job script for {s.job_label(j.job)}: " if s.jobs else "") + (f"{s.group_name(u)}: {x}" if len(s.units) > 1 else x)
+                       for x in env_levels(sv.script_text, sv.several)]
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
     trials = self.trial_states(self.study(name), plan)

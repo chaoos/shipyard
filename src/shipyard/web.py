@@ -262,7 +262,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.try_extract(arg.get("name") or None, arg.get("form") or {}, arg.get("run"), arg.get("sample")))
 
   def post_study_profile_check(self, arg):
-    self.send_json(self.hub.profile_check(arg.get("name") or None, arg.get("form") or {}, arg.get("location")))
+    self.send_json(self.hub.profile_check(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), int(arg.get("job") or 0)))
 
   def post_study_builds(self, arg):
     self.send_json(self.hub.study_builds(arg.get("name") or None, arg.get("form") or {}, arg.get("location")))

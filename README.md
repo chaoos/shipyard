@@ -760,7 +760,8 @@ examples:
    the script uses `{ntasks}`, the runs are not submitted (the preview says why) — never a guess.
    What differs between machines (an account, a partition, modules, the launch command: `mpirun -n
    {ntasks}` on a machine without Slurm) goes in the configuration, the machine's or its environment's run
-   settings (Configuration → *Runs*), or in the script by `{machine}` (`case {machine} in …`); a study's
+   settings (Configuration → *Runs*), or in the script by `{machine}` (`case {machine} in …`), or in a
+   job script of its own for some machines (below); a study's
    own `[on."MACHINE"]` tables are no longer read (a study.toml with one is an error saying so). With several machines, the
    Summary warns about `--account`, `--partition`, `--qos`, `--constraint`, `--reservation` in the
    job script (every machine gets them), and about a launcher chosen for the study that a machine is
@@ -789,6 +790,24 @@ examples:
    environment, codes and study, the setup lines), inside its uenv (`#SBATCH --uenv`, `--view`) if it
    runs in one. The
    reports (`*.nsys-rep`, `*.ncu-rep`; the AMD tools' directories: `rocprof/`, `rocprof-sys/`, `workloads/`) are copied back with the outputs.
+   *Job script for other machines* (with several machines): another job script, for the machines ticked
+   above it, each its own script, *tasks per run* and *Profiling* (e.g. `nsys` on the NVIDIA machines,
+   `rocprofv3` on the AMD one); the first job script is that of the machines no other has (ticking a machine
+   in one takes it from the one that had it; *Remove*: its machines run the first again). In study.toml:
+   ```toml
+   script = "job.sh"            # the machines no [[job]] names
+
+   [[job]]
+   machines = ["beverin%rocm"]  # as in targets
+   script = "job.beverin.sh"    # a file of the study (the form names a new one job.MACHINE.sh)
+   tasks = "{gpus}"             # optional: else the study's
+
+   [job.profile]                # optional: as [profile], for these machines only
+   tool = "rocprofv3"
+   ```
+   A machine in two `[[job]]`, or not among the targets, is an error. The preview, Try, submitting,
+   *Check on the machines* and the results' `profiled` column each take the job script of the run's
+   machine; a run is outdated only when its own job script changes.
    **`shipyard_capture`** (optional; a script that does not use it runs as written): a command's stdout
    and/or stderr into a file, each line marked as one or the other and, if asked, timed:
    ```bash

@@ -636,7 +636,13 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .srow.use .row { gap: 8px; }
 .srow.use select { width: auto; }
 .srow.use .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
-#sf-profcheck .good { color: var(--ok); } #sf-profcheck .bad { color: var(--err); }
+.profcheck .good { color: var(--ok); } .profcheck .bad { color: var(--err); }
+.jcard { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 10px; }
+.jhead { gap: 8px; margin: 2px 0 6px; align-items: baseline; }
+.jpick { display: inline-block; }
+.jpick > summary { cursor: pointer; }
+.jpick-list { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 4px 0; background: var(--panel); }
+.jpick-list label { display: block; }
 pre.profis { white-space: pre-wrap; word-break: break-all; margin: 4px 0 0; padding: 6px 8px; background: rgba(127,127,127,.08); border-radius: 4px; }
 .mval { position: relative; display: inline-block; }
 .mval > summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 3px 24px 3px 8px; background: var(--panel); min-width: 120px; position: relative; }
@@ -4015,9 +4021,12 @@ function validateCfg() {
   }
 }
 document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor')) validateCfg(); });
+document.addEventListener('toggle', ev => { if (ev.target.matches && ev.target.matches('details.jpick')) jobPickOpen = ev.target.open ? +ev.target.dataset.job : jobPickOpen === +ev.target.dataset.job ? null : jobPickOpen; }, true);
 document.addEventListener('input', ev => {  // (the profiler's command: what {profile} is)
   const o = $('#sf-profis');
   if (o && ev.target.matches('[data-s="profile.command"], [data-s="profile.runs"]')) o.innerHTML = profIsHtml(readStudyForm().profile);
+  const c = ev.target.closest('[data-jcard]'), k = c && +c.dataset.jcard, oj = c && $(`#sf-profis${k}`);
+  if (oj && ev.target.matches('[data-j="profile.command"], [data-j="profile.runs"]')) oj.innerHTML = profIsHtml((readStudyForm().jobs[k - 1] || {}).profile || {});
 });
 
 function gatherLayer(root) {
@@ -4346,7 +4355,7 @@ async function loadRun(now) {
 async function loadStudyForm() {
   runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null; runRestore = null; runRestoreOf = null;
   runPrev = null; runPrevPick = null; runTest = null;
-  runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
+  runProf = {}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
   const tomlOn = !!(runToml && runToml.on && runToml.name === runSel);
   runToml = null;
   try {
@@ -6736,7 +6745,7 @@ const STUDY_DEFAULTS = () => {
 };
 function startNewStudy() {
   runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null; runRestore = null; runRestoreOf = null;
-  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {busy: false, out: null}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
+  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 // the names of the form's values, by where they are defined (to follow a renamed one)
@@ -7163,6 +7172,11 @@ function readStudyForm() {
     if (b) f[a][b] = v; else f[a] = v;
   }
   for (const k of ['variants', 'targets', 'codes']) if (k !== 'codes' || root.querySelector('[data-sl="codes"]')) f[k] = [...root.querySelectorAll(`[data-sl="${k}"]:checked`)].map(x => x.value);
+  f.jobs = jobsOf(runForm).map(j => ({...j, machines: (j.machines || []).filter(m => (f.targets || []).includes(m)), profile: {...(j.profile || {})}}));  // (a machine no longer run on: out of its job script)
+  root.querySelectorAll('[data-jcard]').forEach(c => {
+    const j = f.jobs[+c.dataset.jcard - 1];
+    if (j) c.querySelectorAll('[data-j]').forEach(el => { const [a, b] = el.dataset.j.split('.'); if (b) j[a][b] = el.value; else j[a] = el.value; });
+  });
   f.codes = (f.codes || []).length ? f.codes : formCodes(runForm);
   f.code = f.codes[0] || '';
   if (f.codes.length > 1) {  // (each code's variants; a code just ticked: its default)
@@ -7410,10 +7424,12 @@ function studyEditorHtml(isNew) {
       <li><code># shipyard: for NAME</code> … <code># shipyard: end</code>: lines shipyard writes several times into the script, one copy each; no loop variable of its own: in each copy the placeholders are that copy's. a copy per value the run has, so the script stays the same however the runs are made. NAME is
         a value (What varies): <i>in one run</i> a copy per value, <code>{NAME}</code> that value; otherwise written once, with the run's; or
         a code: written into the runs that have a build of it and left out of the others; in a run group a copy per build of the code (e.g. <code>kronos:a</code> and <code>kronos:b</code>), <code>{code}</code>, <code>{variant}</code>, <code>{kronos.env}</code>, <code>{kronos.prefix}</code>, <code>{kronos.build}</code>, <code>{kronos.src}</code>, <code>{kronos.variant}</code> that build's (each copy starts with a comment <code># kronos:a</code>); in the runs of a build alone written once, <code>{kronos.env}</code>, <code>{kronos.prefix}</code> its <code>{env}</code>, <code>{prefix}</code>. So one job script serves every run of a study of several codes, each code's lines in its block. Instead of a block: each build by name, <code>{kronos:a.env}</code>, <code>{kronos:a.prefix}</code> …. A study of one code needs no block (<code>{env}</code>, <code>{prefix}</code>).</li></ul>`,
-      `${scriptCodesHtml(f)}<textarea data-s="script" data-unit="${esc(curUnit(f).key)}" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
+      `${jobsOf(f).length ? `<div class="row jhead"><b>Job script 1</b>${jobPickHtml(f, 0)}</div>` : ''}${scriptCodesHtml(f)}<textarea data-s="script" data-unit="${esc(curUnit(f).key)}" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
       <div class="fields" style="margin-top:8px">${sfld('tasks per run', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: `<div class="fielderr" data-ferr="tasks"></div>the number of tasks (MPI ranks) of a run: <code>{ntasks}</code> in the launch command (<code>mpirun -n {ntasks}</code>) and the script, and <code>--ntasks</code> for Slurm unless the script sets it. A number, or with the values: <code>{gpus}</code> (one per GPU), <code>{nodes} * 4</code>. Empty: from the <code>#SBATCH</code> lines (<code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--gpus</code> with <code>--gpus-per-task</code>)`})}</div>
       <div id="sf-progs">${progsHtml()}</div>
-      ${profileHtml(f)}`,
+      ${profileHtml(f)}
+      ${jobCardsHtml(f)}
+      <div id="sf-profwarn">${profWarnHtml()}</div>`,
       `<button class="small" data-sexample="script" title="Replace it with an example that fits the study: its codes and how their builds share runs, the values (in one run or not), the scaling; only the PROGRAM line is yours to fill in">Example</button>`],
     ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script as shipyard submits it on each machine, with where each part comes from (the #SBATCH options of the machine, its environment, the code, the job script and the study; the run environment; every placeholder), and its files with the values filled in. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
       `<div id="sf-preview">${previewHtml()}</div>`],
@@ -7426,7 +7442,7 @@ function studyEditorHtml(isNew) {
         return `<div class="srow outfile head meta"><span>name</span><span>path in the run's directory</span><span>what is in it</span><span title="also in the results folder: results/files/MACHINE/POINT/rN/">in results/</span><span></span></div>
       <div class="srow outfile builtin"><code>stdout</code><span class="meta">what the run prints</span>${kb('stdout')}</div>
       <div class="srow outfile builtin"><code>stderr</code><span class="meta">its errors</span>${kb('stderr')}</div>`; })()}
-      ${f.profile && f.profile.tool && (PROFILERS[f.profile.tool] || [])[3] ? `<div class="srow outfile builtin"><code>${PROFILERS[f.profile.tool][3]}</code><span class="meta">the profiler's reports (Job script → Profiling)</span></div>` : ''}
+      ${[...new Set(jobProfiles(f).map(pr => (PROFILERS[pr.tool] || [])[3]).filter(Boolean))].map(x => `<div class="srow outfile builtin"><code>${x}</code><span class="meta">the profiler's reports (Job script → Profiling)</span></div>`).join('')}
       ${(f.outputs || []).length && !isNew ? `<div class="meta" id="sf-omhead" style="margin:6px 0">${outMatchHead()}</div>${runFormTab === 'outputs' ? (setTimeout(loadOutMatches, 0), '') : ''}` : ''}
       ${(f.outputs || []).map(outRow).join('')}
       ${(f.read_files || []).length ? `<p class="meta" style="margin:6px 0">Also copied back, as values of Post-process read them (as saved): ${f.read_files.map(x => `<code>${esc(x.path)}</code> (${x.by.map(esc).join(', ')})`).join(', ')}. No output file captures them: they are not in <code>results/</code>, and Post-process lists them only as the file each of those values reads; an output whose path captures them (e.g. <code>bench_out/*.csv</code>) does both.</p>` : ''}
@@ -7510,6 +7526,8 @@ function phFlowHtml(key, f) {
   const r = flows[key] || [];
   return r.length ? `<div class="phflow">${r.join('')}</div>` : '';
 }
+const normProf = pr => { const t = v => v === undefined || v === null ? '' : String(v); pr = pr || {};
+  return pr.tool ? {tool: t(pr.tool), command: t(pr.command).trim(), setup: t(pr.setup).trim(), runs: t(pr.runs) || 'first'} : {tool: ''}; };
 // what the form is: the same text for the same study (as loaded, as read back from the page)
 function normForm(f) {
   const t = v => v === undefined || v === null ? '' : String(v);
@@ -7533,10 +7551,11 @@ function normForm(f) {
     outputs: (f.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), about: t(o.about).trim(), keep: o.keep !== false})), results: t(f.results),
     keep_std: {stdout: (f.keep_std || {}).stdout !== false, stderr: (f.keep_std || {}).stderr !== false},
     patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff), code: t(p.code)})),
-    profile: (f.profile || {}).tool ? {tool: t(f.profile.tool), command: t(f.profile.command).trim(), setup: t(f.profile.setup).trim(), runs: t(f.profile.runs) || 'first'} : {tool: ''},
+    profile: normProf(f.profile),
+    jobs: jobsOf(f).map(j => ({machines: [...(j.machines || [])].sort(), script: t(j.script).replace(/\s+$/, ''), tasks: t(j.tasks).trim(), profile: normProf(j.profile)})),
     shared: {scope: t((f.shared || {}).scope) || 'point', per_build: (f.shared || {}).per_build !== false}, one_script: !!f.one_script && formUnits(f).length > 1};
 }
-const FORM_TAB = {name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', on: 'script', build_target: 'build',
+const FORM_TAB = {name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', jobs: 'script', build_target: 'build',
   scaling: 'varies', axes: 'varies', computed: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
@@ -7588,7 +7607,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   const plus = d.filter(r => r[0] === '+').length, minus = d.filter(r => r[0] === '-').length;
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
-const LABELS = {name: 'name', description: 'description', code: 'code', codes: 'codes', run_groups: 'run groups', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', on: 'run settings per machine', build_target: 'targets built',
+const LABELS = {name: 'name', description: 'description', code: 'code', codes: 'codes', run_groups: 'run groups', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', jobs: 'job scripts of some machines', build_target: 'targets built',
   scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 const profText = x => !x || !x.tool ? 'none' : `${x.command || x.tool} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
@@ -7789,7 +7808,14 @@ function summaryHtml(f = readStudyForm()) {
   for (const x of ((p && p.source_files) || []).filter(x => !x.ok)) missing.push(['varies', `${x.file} in the code's repository (at ${x.sha.slice(0, 10)})`]);
   if (n.profile.tool && !n.script.includes('{profile}')) missing.push(['script', '{profile} in the job script (where the profiler goes)']);
   if (n.profile.tool === 'custom' && !(n.profile.command || '').trim()) missing.push(['script', 'the profiler\'s command']);
-  if (runProf.out && runProf.out.results && runProf.out.results.some(r => !r.ok)) missing.push(['script', `${runProf.out.tool} on ${runProf.out.results.filter(r => !r.ok).map(r => r.target).join(', ')}`]);
+  jobsOf(n).forEach((j, i) => {
+    const w = `job script ${i + 2}`;
+    if (!(j.machines || []).length) missing.push(['script', `the machines of ${w}`]);
+    if (!(j.script || '').trim()) missing.push(['script', w]);
+    if (j.profile.tool && !(j.script || '').includes('{profile}')) missing.push(['script', `{profile} in ${w} (where the profiler goes)`]);
+    if (j.profile.tool === 'custom' && !(j.profile.command || '').trim()) missing.push(['script', `the profiler's command of ${w}`]);
+  });
+  for (const [k, P] of Object.entries(runProf)) if (P.out && P.out.results && P.out.results.some(r => !r.ok)) missing.push(['script', `${P.out.tool} on ${P.out.results.filter(r => !r.ok).map(r => r.target).join(', ')}`]);
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w]) => `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
     : probs.length ? `<div class="banner err">${itemsHtml(probs, probHtml, 6)}</div>`
@@ -7809,8 +7835,9 @@ function summaryHtml(f = readStudyForm()) {
     ${row('used as', 'varies', n.uses.length ? n.uses.map(u => `<code>${esc(useText(u))}</code>${USE_KIND[u.as] && USE_KIND[u.as][1] === 'build' ? ' <span class="pill build">a build per value</span>' : ''}`).join('<br>') : '<span class="meta">only as placeholders</span>')}
     ${row('runs', 'varies', pointCount(f) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
     ${row('builds', 'build', (o => !o || o.error || !o.builds ? '<span class="meta">see <a data-sftab="build">Build</a></span>' : (bs => `${bs.filter(b => b.state === 'up to date').length} of ${bs.length} built` + [['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed']].map(([s, l]) => (k => k ? `, ${k} ${l}` : '')(bs.filter(b => b.state === s).length)).join('') + (runBuilds.sent !== JSON.stringify(f) ? ' <span class="meta">(before your last changes)</span>' : ''))(o.builds))(runBuilds.out))}
-    ${row('job script', 'script', `${sb.length ? sb.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>'}<div>${res}</div>`)}
-    ${n.profile.tool ? row('profiling', 'script', `<code>${esc(profText(n.profile))}</code>${runProf.out && runProf.out.results ? ' · ' + runProf.out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(r.target)}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
+    ${row(jobsOf(n).length ? `job script 1` : 'job script', 'script', `${jobsOf(n).length ? `for ${jobMachines(n, 0).map(m => `<code>${esc(m)}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ` : ''}${sb.length ? sb.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>'}<div>${res}</div>`)}
+    ${n.profile.tool ? row(jobsOf(n).length ? 'profiling 1' : 'profiling', 'script', `<code>${esc(profText(n.profile))}</code>${profOf(0).out && profOf(0).out.results ? ' · ' + profOf(0).out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(r.target)}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
+    ${jobsOf(n).map((j, i) => row(`job script ${i + 2}`, 'script', `for ${(j.machines || []).map(m => `<code>${esc(m)}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ${(j.script || '').split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => `<code>${esc(l.replace(/^#SBATCH\s+/, ''))}</code>`).join(' ') || '<span class="meta">no #SBATCH lines</span>'}${j.tasks ? ` · tasks <code>${esc(j.tasks)}</code>` : ''}${j.profile.tool ? ` · profiled: <code>${esc(profText(j.profile))}</code>` : ''}`)).join('')}
     ${row('input files', 'files', n.files.length ? n.files.map(x => `<code>${esc(x.name)}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
     ${row('output files', 'outputs', `<code>stdout</code> <code>stderr</code> ${n.outputs.map(o => `<code>${esc(o.name === o.path ? o.path : o.name + ': ' + o.path)}</code>`).join(' ')} <span class="meta">(copied back)</span>`)}
     ${row('patch', 'patch', (n.patches || []).length ? `${n.patches.length} file${n.patches.length > 1 ? 's' : ''} of the code edited: ${n.patches.map(p => `<code>${esc(p.file)}</code>`).join(', ')}` : '<span class="meta">none: the code as it is</span>')}
@@ -7893,7 +7920,27 @@ function profIsHtml(pr) {
   return c ? `<code>{profile}</code> in the job script is, in ${(pr.runs || 'first') === 'all' ? 'every run' : 'repeat 1 (empty in the other repeats)'}:<pre class="mono profis">${esc(c)}</pre>`
     : '<code>{profile}</code>: the command above, once there is one';
 }
-let runProf = {busy: false, out: null};
+let runProf = {};  // (the profiler check of each job script: 0 the first, k the k-th of [[job]])
+const profOf = k => runProf[k] || (runProf[k] = {busy: false, out: null});
+let jobPickOpen = null;  // (the job script whose machine list is open)
+const jobsOf = f => (f && f.jobs) || [];
+const jobMachines = (f, k) => k ? (jobsOf(f)[k - 1] || {}).machines || [] : (f.targets || []).filter(t => !jobsOf(f).some(j => (j.machines || []).includes(t)));
+const jobProfiles = f => [f.profile || {}, ...jobsOf(f).map(j => j.profile || {})];
+function jobPickHtml(f, k) {  // (the machines of job script k: ticking one takes it from the job script that has it)
+  const own = jobMachines(f, k), owner = t => { const i = jobsOf(f).findIndex(j => (j.machines || []).includes(t)); return i + 1; };
+  return `<details class="jpick" data-job="${k}" ${jobPickOpen === k ? 'open' : ''}><summary>for ${own.length ? own.map(t => `<b>${esc(t)}</b>`).join(', ') : `<span class="meta">${k ? 'no machine yet: choose' : 'no machine: each has a job script of its own below'}</span>`}</summary><div class="jpick-list notform">${(f.targets || []).map(t => {
+    const mine = own.includes(t), o = owner(t);
+    return `<label><input type="checkbox" data-jm="${esc(t)}" data-job="${k}" ${mine ? 'checked' : ''} ${!k && mine ? 'disabled title="Tick it in another job script to give it one of its own"' : ''}> ${esc(t)}${!mine ? ` <span class="meta">(now job script ${o + 1})</span>` : ''}</label>`; }).join('')}</div></details>`;
+}
+function jobCardsHtml(f) {  // (the job scripts of some machines: [[job]], each its script, tasks and profiling)
+  const cards = jobsOf(f).map((j, i) => { const k = i + 1;
+    return `<div class="jcard" data-jcard="${k}"><div class="row jhead"><b>Job script ${k + 1}</b>${jobPickHtml(f, k)}<button class="small" data-jdel="${k}" style="margin-left:auto" title="Its machines take job script 1 again">✕ Remove</button></div>
+      <textarea data-j="script" data-lang="sh" class="mono" rows="${Math.max(8, Math.min(30, (j.script || '').split('\n').length + 2))}" spellcheck="false">${esc(j.script || '')}</textarea>
+      <div class="fields" style="margin-top:8px"><label>tasks per run</label><div><input type="text" data-j="tasks" class="mono" value="${esc(j.tasks || '')}" spellcheck="false" placeholder="${esc(tasksHint(f))}"><div class="hint">as in job script 1, for these machines</div></div></div>
+      ${profileHtml(f, k)}</div>`; }).join('');
+  const add = (f.targets || []).length > 1 ? `<div style="margin-top:12px"><button class="small" data-jadd title="Another job script, for machines you choose: they then no longer use job script 1">+ Job script for other machines</button>${!cards ? ' <span class="meta">e.g. one machine that needs other #SBATCH options, modules or a profiler</span>' : ''}</div>` : '';
+  return cards + add;
+}
 let runShared = {busy: false, out: null, study: null};  // (the study's shared directories on its machines: Repeats)
 function sharedHtml() {
   const o = runShared.study === runSel ? runShared.out : null;
@@ -7914,21 +7961,21 @@ async function sharedLoad(del) {
   const b2 = $('[data-shlist]'); if (b2) b2.classList.remove('busy');
   const o = $('#sf-shared'); if (o) o.innerHTML = sharedHtml();
 }
-function profileHtml(f) {
-  const pr = f.profile || {}, tool = PROFILERS[pr.tool] ? pr.tool : '', T = PROFILERS[tool];
-  const missing = tool && !(f.script || '').includes('{profile}');
+function profileHtml(f, k = 0) {  // (of job script k: 0 the first, k the k-th of [[job]]; its fields data-j in its card)
+  const jb = k ? jobsOf(f)[k - 1] || {} : f, P = profOf(k);
+  const pr = jb.profile || {}, tool = PROFILERS[pr.tool] ? pr.tool : '', T = PROFILERS[tool];
+  const missing = tool && !(jb.script || '').includes('{profile}');
   const sel = `<select data-s="profile.tool"><option value="">none</option>${Object.entries(PROFILERS).map(([k, [l]]) => `<option value="${k}" ${k === tool ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-  return `<div class="subhead">Profiling <span class="help">optional: runs with a profiler such as NVIDIA Nsight or AMD ROCprofiler, its reports copied back with the outputs</span></div>
+  const html = `<div class="subhead">Profiling${jobsOf(f).length ? ` of job script ${k + 1}` : ''} <span class="help">optional: runs with a profiler such as NVIDIA Nsight or AMD ROCprofiler, its reports copied back with the outputs</span></div>
     <div class="fields">${sfld('profiler', '', '', {html: sel})}
     ${tool ? `${sfld('command', 'profile.command', pr.command || '', {mono: true, ph: T[1] || 'perf record -o perf.data --', hint: `the tool and its options, put where <code>{profile}</code> is: between the launcher and the program (ending in <code>--</code> if the tool needs it)${T[1] ? '; choosing the profiler fills in its usual one' : ''}. A report per MPI rank, with any launcher: ${tool === 'custom' ? 'a name per process, as the tool has it' : ['rocprof-sys', 'rocprof-compute'].includes(tool) ? 'the tool names them per rank itself' : '<code>%p</code> (the process\'s id) in its name'}`})}
-      ${sfld('', '', '', {html: `<div class="notform meta" id="sf-profis">${profIsHtml(pr)}</div>`})}
+      ${sfld('', '', '', {html: `<div class="notform meta" id="sf-profis${k || ''}">${profIsHtml(pr)}</div>`})}
       ${sfld('setup', 'profile.setup', pr.setup || '', {area: true, mono: true, rows: 2, lang: 'sh', ph: T[2], hint: 'shell lines before a profiled run, to make the tool available (a module), after the run settings'})}
       ${sfld('which runs', '', '', {html: sselect('profile.runs', pr.runs || 'first', [['first', 'only repeat 1 (the other repeats give clean times: use 2 or more)'], ['all', 'every run']])})}
-      ${sfld('on the machines', '', '', {html: `<div class="notform"><button data-sprof class="${runProf.busy ? 'busy' : ''}" ${runProf.busy ? 'disabled' : ''}>Check on the machines</button><div id="sf-profcheck">${profCheckHtml()}</div></div>`,
+      ${sfld('on the machines', '', '', {html: `<div class="notform"><button data-sprof="${k}" class="${P.busy ? 'busy' : ''}" ${P.busy ? 'disabled' : ''}>Check on the machines</button><div id="sf-profcheck${k || ''}" class="profcheck">${profCheckHtml(k)}</div></div>`,
         hint: 'whether the tool is there: on a login node of each machine, in the environment a profiled run of the study has there before its launch (the build\'s env.sh, the run settings of machine, environment, codes and study, the setup above), in its uenv (<code>#SBATCH --uenv</code>) if it runs in one'})}` : ''}
     </div>
-    <div id="sf-profwarn">${profWarnHtml()}</div>
-    ${missing ? `<div class="banner err" style="margin-top:6px">The job script has no <code>{profile}</code>: put it between the launcher and the program. <button class="small" data-sprofput>Put it in</button></div>` : ''}
+    ${missing ? `<div class="banner err" style="margin-top:6px">The job script has no <code>{profile}</code>: put it between the launcher and the program. <button class="small" data-sprofput="${k}">Put it in</button></div>` : ''}
     ${tool ? `<details style="margin-top:8px"><summary class="meta">How profiling works, and tips for ${esc(tool === 'custom' ? 'other tools' : tool)}</summary><div class="help"><ul>
       <li><code>{profile}</code> is the command in a profiled run and empty in the others. Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
       ${tool.startsWith('roc') ? '' : `<li>A report per MPI rank: <code>%p</code> in its name, the process's id, which works with any launcher (<code>srun</code>, <code>mpirun</code>, none). <code>%q{SLURM_PROCID}</code> (the rank) only with <code>srun</code>: <code>mpirun</code> does not set it (Open MPI's own: <code>%q{OMPI_COMM_WORLD_RANK}</code>).</li>`}
@@ -7941,23 +7988,24 @@ function profileHtml(f) {
       ${tool === 'rocprof-compute' ? '<li>It runs the program once per group of counters (many times): profile a short run, and a few kernels (<code>-k NAME</code>). With MPI each rank its own directory under <code>workloads/profile/</code>.</li>' : ''}
       ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, the older ROCm <code>rocprof --hip-trace -d rocprof</code>. A report per rank: a name per process, as the tool has it.</li>' : ''}
       <li>The tool has to be on the compute nodes: load it in <i>setup</i> (e.g. <code>${esc(T[2])}</code>; ${tool.startsWith('roc') ? 'it comes with ROCm: <code>module load rocm</code>, or the machine\'s own module' : 'on some machines it comes with <code>cudatoolkit</code> or the NVIDIA HPC SDK'}). <b>Check on the machines</b> looks for it on a login node, in the environment a profiled run has (in its uenv, if it runs in one).</li></ul></div></details>` : ''}`;
+  return k ? html.replace(/ data-s="/g, ' data-j="') : html;
 }
 const profWarnHtml = () => runPrev && (runPrev.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(runPrev.warnings, errHtml)}</div>` : '';
-function profCheckHtml() {
-  const o = runProf.out;
+function profCheckHtml(k = 0) {
+  const o = profOf(k).out;
   if (!o) return '';
   if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
   return `<div style="margin-top:6px">${o.results.map(r => `<div>${r.ok ? '<span class="good">✓</span>' : '<span class="bad">✗</span>'} <b>${esc(r.target)}</b>: ${r.ok ? `<code>${esc(r.path)}</code> <span class="meta">${esc(r.version)}</span>`
     : `<span class="bad">no ${esc(o.tool)} there</span> <span class="meta">— load it in setup (a module), or ask the machine's admins${r.text ? ': ' + esc(r.text) : ''}</span>`}${r.uenv ? ` <span class="meta" title="it looked inside the uenv the runs have (#SBATCH --uenv, --view)">(in <code>${esc(r.uenv)}</code>)</span>` : ''}</div>`).join('')}</div>`;
 }
-async function profCheck() {
+async function profCheck(k = 0) {  // (the profiler of job script k, on its machines)
   runForm = readStudyForm();
-  runProf = {busy: true, out: null};
-  const b = $('[data-sprof]'); if (b) { b.disabled = true; b.classList.add('busy'); }
-  try { runProf.out = await api('/api/studies/profile-check', {name: runNew ? null : runSel, location: runLoc, form: runForm}); } catch (e) { runProf.out = {error: e.message}; }
-  runProf.busy = false;
-  const b2 = $('[data-sprof]'); if (b2) { b2.disabled = false; b2.classList.remove('busy'); }
-  const o = $('#sf-profcheck'); if (o) o.innerHTML = profCheckHtml();
+  const P = runProf[k] = {busy: true, out: null};
+  const b = $(`[data-sprof="${k}"]`); if (b) { b.disabled = true; b.classList.add('busy'); }
+  try { P.out = await api('/api/studies/profile-check', {name: runNew ? null : runSel, location: runLoc, form: runForm, job: k}); } catch (e) { P.out = {error: e.message}; }
+  P.busy = false;
+  const b2 = $(`[data-sprof="${k}"]`); if (b2) { b2.disabled = false; b2.classList.remove('busy'); }
+  const o = $(`#sf-profcheck${k || ''}`); if (o) o.innerHTML = profCheckHtml(k);
 }
 function tryHtml() {
   const o = runTry.out;
@@ -8928,6 +8976,15 @@ $('#run-view').addEventListener('change', ev => {
   if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; runForm = readStudyForm(); return renderRunInnerKeep(); }
   if (t.closest('#study-form')) {
     runFormDirty = true;
+    if (t.matches('[data-jm]')) {  // (a machine to a job script: out of the one that had it; unticked: to job script 1)
+      runForm = readStudyForm();
+      const k = +t.dataset.job, m = t.dataset.jm;
+      runForm.jobs.forEach((j, i) => { if (i + 1 !== k || !t.checked) j.machines = j.machines.filter(x => x !== m); });
+      if (k && t.checked) runForm.jobs[k - 1].machines.push(m);
+      jobPickOpen = k;
+      renderRunInnerKeep(); schedulePreview();
+      return;
+    }
     if (t.matches('[data-srow=axes] [data-r=one_run], [data-srow=axes] [data-r=zip]')) {  // (paired values: in one run together)
       const i = [...document.querySelectorAll('#study-form [data-srow=axes]')].indexOf(t.closest('[data-srow=axes]'));
       const untouched = runForm && runForm.script === runForm._tmpl;  // (the example as it was: it follows)
@@ -8938,12 +8995,13 @@ $('#run-view').addEventListener('change', ev => {
       renderRunInnerKeep(); schedulePreview();
       return;
     }
-    if (t.matches('[data-s=code], [data-sl=codes], [data-sl^="variants:"], [data-tg], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-srow=outputs] input, [data-s="one_script"]')) {
+    if (t.matches('[data-s=code], [data-sl=codes], [data-sl^="variants:"], [data-tg], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-j="profile.tool"], [data-srow=outputs] input, [data-s="one_script"]')) {
       const untouched = runForm && runForm.script === runForm._tmpl;
       const oldOuts = ((runForm && runForm.outputs) || []).map(o => (o.name || '').trim() || (o.path || '').trim());
       const oldSlots = new Map(runForm ? valueSlots(runForm) : []);
       runForm = readStudyForm();
       if (t.matches('[data-s="profile.tool"]')) runForm.profile.command = (PROFILERS[runForm.profile.tool] || [])[1] || '';  // (its usual command, to adjust)
+      if (t.matches('[data-j="profile.tool"]')) { const pj = runForm.jobs[+t.closest('[data-jcard]').dataset.jcard - 1].profile; pj.command = (PROFILERS[pj.tool] || [])[1] || ''; }
       if (t.matches('[data-s="scaling.over"], [data-srow=axes] [data-r=name]')) {  // (a renamed value: what uses it follows)
         const now = valueSlots(runForm), taken = new Set(now.map(([, n]) => n));
         for (const [slot, b] of now) {
@@ -9058,7 +9116,25 @@ $('#run-view').addEventListener('click', async ev => {
   if (pm) { const [target, slug, rep] = pm.dataset.spickm.split(' ').map(decodeURIComponent); runPrevPick = {target, slug, rep: +rep}; runTest = null; return loadPreview(); }
   if (t.closest('[data-stest]')) return testScript();
   if (t.closest('[data-stry]')) return tryExtract();
-  if (t.closest('[data-sprof]')) return profCheck();
+  const spf = t.closest('[data-sprof]');
+  if (spf) return profCheck(+spf.dataset.sprof || 0);
+  if (t.closest('[data-jadd]')) {  // (another job script: job script 1's to start from, its machines to choose)
+    runForm = readStudyForm(); runFormDirty = true;
+    runForm.jobs.push({machines: [], script: runForm.script || '', tasks: runForm.tasks || '', profile: {...(runForm.profile || {tool: ''})}});
+    jobPickOpen = runForm.jobs.length;
+    renderRunInnerKeep();
+    return schedulePreview(100);
+  }
+  const jdel = t.closest('[data-jdel]');
+  if (jdel) {
+    runForm = readStudyForm();
+    const k = +jdel.dataset.jdel, j = runForm.jobs[k - 1];
+    if (j && (j.script || '').trim() !== (runForm.script || '').trim() && !confirm(`Remove job script ${k + 1}? Its machines${j.machines.length ? ` (${j.machines.join(', ')})` : ''} then run job script 1.`)) return;
+    runForm.jobs.splice(k - 1, 1); runFormDirty = true;
+    runProf = {}; jobPickOpen = null;
+    renderRunInnerKeep();
+    return schedulePreview(100);
+  }
   if (t.closest('[data-shlist]')) return sharedLoad();
   const shd = t.closest('[data-shdel]');
   if (shd) {
@@ -9067,11 +9143,13 @@ $('#run-view').addEventListener('click', async ev => {
     if (!confirm(`Delete on ${m}, with all in them:\n${paths.join('\n')}\n\nRuns that read them (a tune cache …) then start without.`)) return;
     return sharedLoad({machine: m, paths});
   }
-  if (t.closest('[data-sprofput]')) {
+  const spp = t.closest('[data-sprofput]');
+  if (spp) {
     runForm = readStudyForm(); runFormDirty = true;
-    const sc = runForm.script || '';
+    const k = +spp.dataset.sprofput || 0, jb = k ? runForm.jobs[k - 1] : runForm;
+    const sc = jb.script || '';
     const ln = ['{launcher} '].find(x => sc.includes(x));
-    runForm.script = ln ? sc.replace(ln, ln + '{profile} ') : sc.includes('{prefix}/bin/') ? sc.replace('{prefix}/bin/', '{profile} {prefix}/bin/') : sc.replace(/\n?$/, '\n{profile} # (before the program)\n');
+    jb.script = ln ? sc.replace(ln, ln + '{profile} ') : sc.includes('{prefix}/bin/') ? sc.replace('{prefix}/bin/', '{profile} {prefix}/bin/') : sc.replace(/\n?$/, '\n{profile} # (before the program)\n');
     renderRunInnerKeep();
     return schedulePreview(100);
   }

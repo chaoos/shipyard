@@ -33,7 +33,8 @@ from .params import instance_name, split_instance, value_text
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
               "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "shared",
-              "show_repeats", "one_run", "run_groups"}
+              "show_repeats", "one_run", "run_groups", "job"}
+JOB_KEYS = {"machines", "script", "tasks", "profile"}  # ([[job]]: a job script of its own for some of the machines)
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit", "show", "code", "where"}  # (code: of that code's runs only; where: a CSV value's rows)
@@ -757,6 +758,7 @@ class Study:
     targets = d.get("targets")
     if not isinstance(targets, list) or not targets or not all(isinstance(t, str) for t in targets):
       raise ValueError(f"{self.name}: choose where it runs (targets: machines, or MACHINE%ENV)")
+    self.target_list = list(dict.fromkeys(targets))
     self.targets_of = {}  # code -> variant -> [targets]
     for c in self.codes:
       self.targets_of[c] = {}
@@ -873,14 +875,6 @@ class Study:
     self.computed = computed_order(d.get("computed", {}), set(self.axes) | set(self.zip) | (
       {sc["over"], f"{sc['over']}_grid", "size", "local_size"} if sc else set()), self.name)
     # the job script: written by the page (a file of the study), or made of what was there before it
-    def read_script(rel, who=""):
-      try:
-        text = (self.dir / str(rel)).read_text()
-      except OSError as e:
-        raise ValueError(f"{self.name}: the job script{who}: {e}") from None
-      if self.dir / str(rel) not in self.read:
-        self.read.append(self.dir / str(rel))
-      return text
     # the builds (CODE:VARIANT) and those that share runs (run_groups = [[…], …], a run has a build of each; one_run =
     # ["code"] of before: all of them); the others run alone
     self.builds = [(c, v) for c in self.codes for v in self.variants_of[c]]
@@ -901,32 +895,8 @@ class Study:
       k = self.group_of.get(b, b)
       if k not in self.units:
         self.units.append(k)
-    solo = list(dict.fromkeys(c for c, v in self.builds if (c, v) not in self.group_of))  # (the codes with builds that run alone)
-    if isinstance(sc, dict):  # (a job script per code: { kronos = "job.kronos.sbatch", … }: of its builds that run alone)
-      bad, missing = sorted(set(sc) - set(self.codes)), [c for c in solo if c not in sc]
-      if bad or missing:
-        raise ValueError(f"{self.name}: script = {{ CODE = \"file\" }} of each code: " + (f"{', '.join(bad)} is not a code of the study" if bad else f"no job script of {', '.join(missing)}"))
-      self.scripts = {c: read_script(sc[c], f" of {c}") for c in solo}
-      shared = None
-    else:
-      shared = read_script(sc) if sc else ""
-      self.scripts = {c: shared for c in solo}
-    for k, g in enumerate(self.groups):
-      if g["file"]:
-        g["script"] = read_script(g["file"], f" of {self.group_name(k)}")
-      elif shared is not None:
-        g["script"] = shared
-      else:
-        raise ValueError(f"{self.name}: {self.group_name(k)}: its job script: run_groups = [{{ builds = [{', '.join(repr(build_id(*b)) for b in g['builds'])}], "
-                         f"script = \"job.group{k + 1}.sbatch\" }}] (the builds that run alone: script = {{ CODE = … }})")
-    for c in self.codes:  # (a code whose builds are all in run groups: its first group's, where a code's own is asked for)
-      if c not in self.scripts:
-        self.scripts[c] = next(g["script"] for g in self.groups if any(x == c for x, _ in g["builds"]))
-    self.script_text = self.script_raw = self.scripts[self.code]
-    for what, text in [(f" of {c}" if len(self.units) > 1 else "", self.scripts[c]) for c in solo] + [(f" of {self.group_name(k)}", g["script"]) for k, g in enumerate(self.groups)]:
-      lines = text.splitlines()
-      if script_header_end(lines) >= len(lines):
-        raise ValueError(f"{self.name}: the job script{what} runs nothing (e.g. {{launcher}} {{prefix}}/bin/program)")
+    self.solo = list(dict.fromkeys(c for c, v in self.builds if (c, v) not in self.group_of))  # (the codes with builds that run alone)
+    self.read_scripts(sc)
     # the files of each run
     self.files = []
     rows = list(d.get("files", []))
@@ -999,8 +969,22 @@ class Study:
     self.hooks = self.load_hooks(d.get("hooks"))
     self.recipes = {}  # (the recipes of the instances worked out: runs.py keeps them)
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: runs.py looks)
-    self.views = {}
     self.one_run_names = [n for n in d.get("one_run", []) if n != "code"] if isinstance(d.get("one_run", []), list) else d.get("one_run")
+    # the job scripts of some machines ([[job]]): each a study of its own as their runs see it (job_study); the
+    # study's own job script: of the other machines
+    self.job, self.root, self.script_file, self._jobs, self.jobs = 0, None, None, {}, []
+    self.check_scripts()
+    self.jobs = self.check_jobs(d.get("job", []))
+    for k in range(1, len(self.jobs) + 1):
+      j = self.job_study(k)
+      if j.script_problem and not self.script_problem:
+        self.script_problem = f"the job script for {self.job_label(k)}: {j.script_problem}"
+
+  def check_scripts(self):
+    """The job scripts as the values in one run and the run groups need them; the problems of each (script_problem:
+    the first; its runs are not submitted while there is one)."""
+    solo = self.solo
+    self.views = {}
     self.check_one_run(self.one_run_names, script=solo[:1] == [self.code])
     for c in solo:  # (each code's job script of its builds that run alone: checked as the first's)
       if c != self.code:
@@ -1011,6 +995,145 @@ class Study:
     self.script_problem = next((f"{c}: {x}" if len(self.units) > 1 else x for c, x in self.script_problems.items() if x), None) or next(
       (f"{self.group_name(k)}: {x}" if len(self.units) > 1 else x for k, x in self.group_problems.items() if x), None)  # (its runs are not submitted while there is one)
     self.views = {}  # (made again with these)
+
+  def read_script(self, rel, who="") -> str:
+    """A job script of the study (a file of its directory), read; it is one of the files the study reads."""
+    try:
+      text = (self.dir / str(rel)).read_text()
+    except OSError as e:
+      raise ValueError(f"{self.name}: the job script{who}: {e}") from None
+    if self.dir / str(rel) not in self.read:
+      self.read.append(self.dir / str(rel))
+    return text
+
+  def read_scripts(self, sc, who=""):
+    """The job scripts (script = "file", or { CODE = "file" } of each code's builds that run alone; a run group's: its
+    own, or the one of all): self.scripts {code: text}, each group's script, script_text of the first code."""
+    solo = self.solo
+    if isinstance(sc, dict):  # (a job script per code: { kronos = "job.kronos.sbatch", … }: of its builds that run alone)
+      bad, missing = sorted(set(sc) - set(self.codes)), [c for c in solo if c not in sc]
+      if bad or missing:
+        raise ValueError(f"{self.name}: script = {{ CODE = \"file\" }} of each code: " + (f"{', '.join(bad)} is not a code of the study" if bad else f"no job script of {', '.join(missing)}"))
+      self.scripts = {c: self.read_script(sc[c], f"{who} of {c}") for c in solo}
+      shared = None
+    else:
+      shared = self.read_script(sc, who) if sc else ""
+      self.scripts = {c: shared for c in solo}
+    for k, g in enumerate(self.groups):
+      if g["file"]:
+        g["script"] = self.read_script(g["file"], f"{who} of {self.group_name(k)}")
+      elif shared is not None:
+        g["script"] = shared
+      else:
+        raise ValueError(f"{self.name}: {self.group_name(k)}: its job script: run_groups = [{{ builds = [{', '.join(repr(build_id(*b)) for b in g['builds'])}], "
+                         f"script = \"job.group{k + 1}.sbatch\" }}] (the builds that run alone: script = {{ CODE = … }})")
+    for c in self.codes:  # (a code whose builds are all in run groups: its first group's, where a code's own is asked for)
+      if c not in self.scripts:
+        self.scripts[c] = next(g["script"] for g in self.groups if any(x == c for x, _ in g["builds"]))
+    self.script_text = self.script_raw = self.scripts[self.code]
+    for what, text in [(f" of {c}" if len(self.units) > 1 else "", self.scripts[c]) for c in solo] + [(f" of {self.group_name(k)}", g["script"]) for k, g in enumerate(self.groups)]:
+      lines = text.splitlines()
+      if script_header_end(lines) >= len(lines):
+        raise ValueError(f"{self.name}: the job script{who}{what} runs nothing (e.g. {{launcher}} {{prefix}}/bin/program)")
+
+  # job scripts of some machines ([[job]] machines = […], script, tasks, [job.profile]): their runs see the study
+  # with that job script, tasks per run and profiler; the study's own (script, tasks, [profile]): the other machines'
+  def check_jobs(self, rows) -> list[dict]:
+    """[[job]]: [{machines (of the study's targets: a machine, or MACHINE%ENV), script (a file), tasks, profile}]."""
+    if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+      raise ValueError(f"{self.name}: [[job]] tables: machines = [the machines of this job script], script = \"file\"")
+    out, seen = [], {}
+    for n, x in enumerate(rows, 1):
+      w = f"{self.name}: job script {n + 1}"
+      if set(x) - JOB_KEYS:
+        raise ValueError(f"{w}: {', '.join(sorted(set(x) - JOB_KEYS))}: not a key of it ({', '.join(sorted(JOB_KEYS))})")
+      ms = x.get("machines")
+      if not isinstance(ms, list) or not ms or not all(isinstance(m, str) and m for m in ms):
+        raise ValueError(f"{w}: machines = [the machines it is of, of the study's: {', '.join(self.target_list)}]")
+      for m in ms:
+        if m not in self.target_list:
+          raise ValueError(f"{w}: {m} is not one of the study's machines ({', '.join(self.target_list)})")
+        if m in seen:
+          raise ValueError(f"{w}: {m} has a job script already (job script {seen[m] + 1})")
+        seen[m] = n
+      if not isinstance(x.get("script"), str) or not x["script"].strip():
+        raise ValueError(f"{w}: script = \"the file of the job script\"")
+      t = x.get("tasks", "")
+      if not isinstance(t, (str, int)) or isinstance(t, bool):
+        raise ValueError(f"{w}: tasks = the number of tasks of a run (MPI ranks), e.g. \"{{gpus}}\"")
+      t = str(t).strip()
+      if t:
+        parse_expr(ANY_PH.sub("1", t), "tasks")
+      out.append({"machines": list(dict.fromkeys(ms)), "script": x["script"].strip(), "tasks": t, "profile": x.get("profile")})
+    return out
+
+  def job_label(self, k: int) -> str:
+    """The machines of job script k (0: the study's own: the other machines)."""
+    root = self.job_root()
+    if k:
+      return ", ".join(root.jobs[k - 1]["machines"])
+    rest = [t for t in root.target_list if root.job_of(t) == 0]
+    return ", ".join(rest) if rest else "no machine"
+
+  def job_root(self) -> Study:
+    b = self.base or self
+    return b.root or b
+
+  def job_of(self, target: str) -> int:
+    """The job script a run on target has: k of [[job]] k (its machine, or MACHINE%ENV, named there), 0: the study's own."""
+    jobs = self.job_root().jobs
+    for k, x in enumerate(jobs, 1):
+      if target in x["machines"]:
+        return k
+    for k, x in enumerate(jobs, 1):
+      if target.partition("%")[0] in x["machines"]:
+        return k
+    return 0
+
+  def job_study(self, k: int) -> Study:
+    """The study as the runs of job script k see it: that job script, tasks per run and profiler (0: the study itself)."""
+    root = self.job_root()
+    if not k:
+      return root
+    if k in root._jobs:
+      return root._jobs[k]
+    card = root.jobs[k - 1]
+    j = copy.copy(root)
+    j.root, j.job, j.views, j._jobs, j.script_file = root, k, {}, {}, card["script"]
+    j.groups = [dict(g, file=None) for g in root.groups]
+    who = f" for {', '.join(card['machines'])}"
+    try:
+      j.read_scripts(card["script"], who)
+      j.tasks = card["tasks"]
+      j.check_args(j.uses)
+      j.profile = j.check_profile(card["profile"])
+      for pat in (j.profile or {}).get("collect", []):  # (its reports: copied back from every run, as the study's own)
+        if pat not in root.collect:
+          root.collect.append(pat)
+      j.check_scripts()
+    except ValueError as e:
+      raise ValueError(str(e).replace(f"{root.name}: ", f"{root.name}: the job script{who}: ", 1)) from None
+    root._jobs[k] = j
+    return j
+
+  def for_target(self, target: str) -> Study:
+    """The study (or this view of it: a code's, a run group's) as the runs on target see it: with their job script."""
+    b = self.base or self
+    root = b.root or b
+    k = root.job_of(target)
+    if k == b.job:
+      return self
+    j = root.job_study(k)
+    if self.group is not None:
+      return j.group_view(self.group)
+    if self.base is not None and self.view_code is not None:
+      return j.view(self.view_code)
+    return j
+
+  def all_jobs(self) -> list[Study]:
+    """The study as each of its job scripts' runs see it: its own, then each [[job]]'s."""
+    root = self.job_root()
+    return [root, *[root.job_study(k) for k in range(1, len(root.jobs) + 1)]]
 
   def group_name(self, k: int) -> str:
     """A group of builds that share runs, as named to the user: run group 1 (A:a1 + A:a2)."""
@@ -1193,7 +1316,7 @@ class Study:
       t = self.base.as_trial(repeats, warmup, kept, values)
       return t.group_view(self.group) if self.group is not None else t.view(self.view_code)
     t = copy.copy(self)
-    t.key, t.trial, t.remote, t.views, t.kept = self.name + TRIAL, True, "trial/", {}, None
+    t.key, t.trial, t.remote, t.views, t.kept, t._jobs = self.name + TRIAL, True, "trial/", {}, None, {}  # (its job scripts' studies: of it)
     t.try_values = {k: list(v) for k, v in values.items()} if values else None
     t.runs_dir, t.results_dir = self.dir / "trial" / "runs", self.dir / "trial" / "results"
     if kept is not None:
@@ -1313,10 +1436,15 @@ class Study:
     for c in self.codes:
       if sum(u["as"] == "branch" and u.get("code") in (None, c) for u in out) > 1:
         raise ValueError(f"{self.name}: only one value can be {c}'s branch (a build is of one commit)")
-      if any(u["as"] == "flag" and u.get("code") in (None, c) for u in out) and "{args}" not in self.scripts[c]:
+    self.check_args(out)
+    return out
+
+  def check_args(self, uses):
+    """Values used as flags: each job script with {args} (where they go)."""
+    for c in self.codes:
+      if any(u["as"] == "flag" and u.get("code") in (None, c) for u in uses) and "{args}" not in self.scripts[c]:
         raise ValueError(f"{self.name}: values are used as flags, but the job script{' of ' + c if self.multi else ''} has no "
                          f"{{args}} (where they go: e.g. {{launcher}} {{prefix}}/bin/program {{args}})")
-    return out
 
   def check_profile(self, d) -> dict | None:
     """[profile]: tool (nsys, ncu, custom), command (the whole: the tool and its options; empty: the tool's default;
@@ -1353,6 +1481,18 @@ class Study:
     return run_selected(self.only, self.leave_out, target, slug, rep)
 
   def profile_warnings(self, runs: list[dict], launchers: dict) -> list[str]:
+    """profile_warnings_of each job script's runs (several: each said of which)."""
+    jobs = self.all_jobs()
+    if len(jobs) == 1:
+      return self.profile_warnings_of(runs, launchers)
+    out = []
+    for j in jobs:
+      mine = [r for r in runs if self.job_of(r["target"]) == j.job]
+      for w in j.profile_warnings_of(mine, {t: x for t, x in launchers.items() if self.job_of(t) == j.job}):
+        out.append(f"the job script for {self.job_label(j.job)}: {w}")
+    return out
+
+  def profile_warnings_of(self, runs: list[dict], launchers: dict) -> list[str]:
     """What may go wrong with the profiler's reports (runs: of the plan, {target, rep, res, problem}; launchers: of
     each target): a rank number only Slurm's srun sets, on a machine without it; ranks writing the same report."""
     pr, out = self.profile, []
@@ -3460,7 +3600,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   derived = sorted({k for r in runs for k in r["values"] if k not in axes})
   metrics = list(dict.fromkeys([col_of(e) for e in study.extract] + [col_of(x) for x in getattr(study, "derive_cols", [])]
                                + [k for r in runs for k in r["metrics"]]))
-  prof = ["profiled"] if study.profile else []
+  prof = ["profiled"] if any(j.profile for j in study.all_jobs()) else []
   warm = ["warmup"] if any(r.get("warm") for r in runs) or getattr(study, "warmup", 0) else []  # (a warm-up run: yes)
   head = ["target", *axes, *derived, "repeat", *warm, *prof, "state", "build", "commit", "fingerprint", "job", "nodes",
           "elapsed_s", "node_hours", *metrics]
@@ -3470,7 +3610,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   for r in runs:
     v, m = r["values"], r["metrics"]
     w.writerow([r["target"], *[value_text(v.get(k, "")) for k in axes + derived], r["rep"],
-                *(["yes" if r.get("warm") else "no"] if warm else []), *(["yes" if study.profiled(r["rep"]) else "no"] if prof else []), r["state"], r["build"] or "",
+                *(["yes" if r.get("warm") else "no"] if warm else []), *(["yes" if study.for_target(r["target"]).profiled(r["rep"]) else "no"] if prof else []), r["state"], r["build"] or "",
                 r["commit"] or "", r["fingerprint"] or "", r["job"] or "", r["nnodes"] or "",
                 "" if r["elapsed"] is None else round(r["elapsed"]),
                 "" if r["node_hours"] is None else f"{r['node_hours']:.4f}",
@@ -3657,8 +3797,9 @@ def study_to_form(data: dict, d: Path) -> dict:
     "script": scripts[tabs[0]] if scripts else (read(tg_files[0]) if together and tg_files[0] else read(sd[tabs[0]]) if isinstance(sd, dict) and sd.get(tabs[0]) else shared),
     **({"scripts": scripts} if scripts else {}), **({"one_script": one} if len(tabs) > 1 else {}),
     "files": files,
-    "profile": {"tool": (data.get("profile") or {}).get("tool", ""), "command": profile_command((data.get("profile") or {}).get("tool", ""), data.get("profile") or {}),
-                "setup": "\n".join(as_lines((data.get("profile") or {}).get("setup"))), "runs": (data.get("profile") or {}).get("runs", "first")},
+    "profile": profile_form(data.get("profile")),
+    "jobs": [{"machines": [str(m) for m in j.get("machines") or []], "script": read(j.get("script") or "") if j.get("script") else "",
+              "tasks": str(j.get("tasks", "")), "profile": profile_form(j.get("profile"))} for j in data.get("job") or [] if isinstance(j, dict)],
     "uses": [{"value": str(u["value"][0] if isinstance(u.get("value"), list) and u["value"] else u.get("value", "")),
               "values": [str(x) for x in u["value"]] if isinstance(u.get("value"), list) else [str(u.get("value", ""))],
               "as": u.get("as", "flag"), "text": str(u.get("text", "")),
@@ -3861,6 +4002,9 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     was = old_sc.get(tabs[0]) if not together else old_tg[0] if len(together) == 1 and old_tg and old_tg[0] else None
     data["script"] = old.get("script") if isinstance(old.get("script"), str) and old.get("script") else was or SCRIPT_FILE  # (one now: its file of before)
     files[data["script"]] = script if script.endswith("\n") else script + "\n"
+  jobs = jobs_from_form(f.get("jobs") or [], old, files)  # (the job scripts of some machines)
+  if jobs:
+    data["job"] = jobs
   outputs = outputs_from_form(f.get("outputs") or [])
   if outputs:
     data["output"] = outputs
@@ -3977,17 +4121,9 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     files[src] = str(row.get("text") or "")
   if rows:
     data["files"] = rows
-  pr = f.get("profile") or {}
-  if t("tool", pr):
-    item = {"tool": t("tool", pr)}
-    if t("command", pr):
-      item["command"] = t("command", pr).strip()
-    setup = [x for x in str(pr.get("setup") or "").replace("\r\n", "\n").split("\n") if x.strip()]
-    if setup:
-      item["setup"] = setup
-    if t("runs", pr) and t("runs", pr) != "first":
-      item["runs"] = t("runs", pr)
-    data["profile"] = item
+  pr = profile_from_form(f.get("profile") or {})
+  if pr:
+    data["profile"] = pr
   uses = []
   for u in f.get("uses") or []:
     if not t("value", u):
@@ -4107,6 +4243,58 @@ def fill_patch(diff: str, values: dict, where: str) -> tuple[str, dict]:
   return "\n".join(out), used
 
 
+def profile_form(d) -> dict:
+  """[profile] (of the study, or of a job script's [job.profile]) as the form has it."""
+  d = d if isinstance(d, dict) else {}
+  return {"tool": d.get("tool", ""), "command": profile_command(d.get("tool", ""), d), "setup": "\n".join(as_lines(d.get("setup"))),
+          "runs": d.get("runs", "first")}
+
+
+def profile_from_form(pr: dict) -> dict | None:
+  """The form's profiler as [profile] (none: None)."""
+  t = lambda k: str(pr.get(k) or "")  # noqa: E731
+  if not t("tool"):
+    return None
+  item = {"tool": t("tool")}
+  if t("command"):
+    item["command"] = t("command").strip()
+  setup = [x for x in t("setup").replace("\r\n", "\n").split("\n") if x.strip()]
+  if setup:
+    item["setup"] = setup
+  if t("runs") and t("runs") != "first":
+    item["runs"] = t("runs")
+  return item
+
+
+def jobs_from_form(rows: list, old: dict, files: dict) -> list[dict]:
+  """The form's job scripts of some machines as [[job]] (machines, script: a file of the study, tasks, profile), their
+  texts into files: each the file it had (by its place), else job.MACHINE.sh."""
+  was = [j.get("script") for j in old.get("job") or [] if isinstance(j, dict)]
+  out = []
+  for n, j in enumerate(rows):
+    ms = [str(m).strip() for m in j.get("machines") or [] if str(m).strip()]
+    text = str(j.get("script") or "").replace("\r\n", "\n")
+    if not ms:
+      raise ValueError(f"job script {n + 2}: tick the machines it is of (or remove it)")
+    if not text.strip():
+      raise ValueError(f"the job script for {', '.join(ms)}: what each run runs (e.g. {{launcher}} {{prefix}}/bin/program)")
+    file = was[n] if n < len(was) and isinstance(was[n], str) and was[n] else None
+    if not file or file in files:
+      base = "job." + re.sub(r"[^\w.-]+", "_", ms[0]) + ".sh"
+      file, i = base, 2
+      while file in files:
+        file, i = base.replace(".sh", f".{i}.sh"), i + 1
+    files[file] = text if text.endswith("\n") else text + "\n"
+    item = {"machines": ms, "script": file}
+    if str(j.get("tasks") or "").strip():
+      item["tasks"] = str(j["tasks"]).strip()
+    pr = profile_from_form(j.get("profile") or {})
+    if pr:
+      item["profile"] = pr
+    out.append(item)
+  return out
+
+
 def patch_file(path: str, code: str = "") -> str:
   """Where the study keeps its patch of a file of the source (of a code: a study of several)."""
   return f"patches/{code + '/' if code else ''}{path}.diff"
@@ -4118,6 +4306,7 @@ def study_sources(data: dict) -> set[str]:
   out |= {x.get("diff") for x in data.get("patch", []) if x.get("diff")}
   sc = data.get("script")
   out |= {g["script"] for g in data.get("run_groups") or [] if isinstance(g, dict) and g.get("script")}  # (a group's job script)
+  out |= {j["script"] for j in data.get("job") or [] if isinstance(j, dict) and isinstance(j.get("script"), str)}  # (of some machines)
   return out | {data[k] for k in ("hooks",) if data.get(k)} | (set(sc.values()) if isinstance(sc, dict) else {sc} if sc else set())
 
 
@@ -4132,6 +4321,10 @@ def study_toml(data: dict) -> str:
       for g, vs in data[t].items() if t == "zip" else ():  # ([zip.A]: a group of paired values)
         if isinstance(vs, dict):
           lines += ["", f"[zip.{toml_key(g)}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in vs.items()]
+  for j in data.get("job") or []:  # (the job scripts of some machines: [[job]], its profiler [job.profile])
+    lines += ["", "[[job]]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in j.items() if k != "profile"]
+    if j.get("profile"):
+      lines += ["", "[job.profile]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in j["profile"].items()]
   for t in ("use", "patch", "files", "output", "extract", "derive", "plot"):
     for e in data.get(t, []):
       subs = {k: v for k, v in e.items() if t == "plot" and k == "functions" and isinstance(v, list) and all(isinstance(x, dict) for x in v)}
