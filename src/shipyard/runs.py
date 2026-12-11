@@ -2396,6 +2396,27 @@ rm -rf "$d"
     builds = {r["state"]: r["n"] for r in self.q(f"SELECT state, COUNT(*) AS n FROM builds WHERE state IN ({qs(ACTIVE)}) GROUP BY state", ACTIVE)}
     return {"builds": builds, "studies": dict(studies)}
 
+  def study_done(self, s: Study) -> bool:
+    """Whether the study has all the data it asks for: every point of every machine (one that cannot run too) its
+    repeats but the warm-up ones of completed runs as they would run now (Run… would fill nothing, the runs under way
+    left out). Kept until the study, the configuration, its runs, the builds or its pins change."""
+    rows = self.q("SELECT * FROM runs WHERE study=? AND state='completed'", (s.key,))
+    cfg = self.config()
+    sig = (s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), id(cfg), cfg.mtime,
+           tuple((r["id"], r["rep"], r["warm"], r["variant"]) for r in rows), self.one("SELECT MAX(id) AS n FROM builds")["n"],
+           json.dumps(self.pins(s.name), sort_keys=True) if s.commit == "pin" else None)
+    cache = self.__dict__.setdefault("_done", {})
+    if s.key in cache and cache[s.key][0] == sig:
+      return cache[s.key][1]
+    try:
+      plan, _ = self.runs_of(s)
+      done = bool(plan) and all(e["row"] is not None for e in self.real_plan(s, plan, rows, "fill")[0])
+    except Exception as e:  # (not worked out: not done)
+      log.debug(f"study {s.name}: whether it is done not worked out: {e}")
+      done = False
+    cache[s.key] = (sig, done)
+    return done
+
   def study_list(self) -> list[dict]:
     out = []
     for name, s in self.studies().items():
@@ -2406,7 +2427,7 @@ rm -rf "$d"
       for r in self.q("SELECT state FROM runs WHERE study=?", (name,)):
         counts[r["state"]] += 1
       out.append({"name": name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code, "codes": s.codes, "error": None,
-                  "counts": dict(counts), "targets": sorted({t for c in s.codes for ts in s.targets_of[c].values() for t in ts}),
+                  "counts": dict(counts), "done": self.study_done(s), "targets": sorted({t for c in s.codes for ts in s.targets_of[c].values() for t in ts}),
                   "node_hours": sum(r["node_hours"] or 0 for r in self.q("SELECT node_hours FROM runs WHERE study=?", (name,)))})
     return out
 

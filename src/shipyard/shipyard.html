@@ -442,7 +442,9 @@ nav a .nact:empty { display: none; }
 .nact .queued { background: var(--none-bg); color: var(--none); }
 .nact .ok { background: var(--ok-bg); color: var(--ok); box-shadow: inset 0 0 0 1.5px var(--new); }
 .nact .err { background: var(--err-bg); color: var(--err); box-shadow: inset 0 0 0 1.5px var(--new); }
+#run-list .item.done { box-shadow: inset 3px 0 0 var(--ok); }
 #run-list .item.new { box-shadow: inset 3px 0 0 var(--new); }
+.donechip { background: var(--ok-bg); color: var(--ok); }
 nav a:hover { text-decoration: none; background: var(--code); }
 .cfg-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 800px) { .cfg-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -4294,6 +4296,8 @@ function trialStatesHtml(d) {  // (each machine: how its trial runs went, as the
   if (!d.trial_runs) return `<span class="meta">${d.trial ? 'No trial runs yet: <b>Try…</b> chooses the points, machines and repeats.' : 'no trial runs (Trials → Try…)'}</span>`;
   return `<span class="tstates"><span class="meta">trials:</span>${ts.map(([t, x]) => `<span title="${esc(t)}: ${esc(x.text)}">${esc(t)} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span>`).join('')}</span>`;
 }
+// a study with all the data it asks for (the server's study_done): marked so in the list and its header
+const DONE_CHIP = '<span class="badge donechip" title="All the data the study asks for: each point of each machine has its repeats (but the warm-up ones) of completed runs that are not outdated">✓ done</span>';
 function countChips(counts, title) {
   const order = ['running', 'pending', 'submitting', 'waiting', 'completed', ...RUN_FAILED, 'problem', 'new'];
   return `<span class="chips counts"${title ? ` title="${esc(title)}"` : ''}>${Object.entries(counts || {}).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
@@ -5061,9 +5065,9 @@ async function loadRunLog() {
 }
 function renderRun() { renderRunList(); renderRunInnerKeep(); }
 function renderRunList() {
-  $('#run-list').innerHTML = `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
+  $('#run-list').innerHTML = `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}${st.done ? ' done' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc((st.codes || [st.code]).join(', '))} · ${esc(st.targets.join(', '))}`}</span>
-    ${st.counts && Object.keys(st.counts).length ? `<span class="meta">${Object.entries(st.counts).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}
+    ${st.counts && Object.keys(st.counts).length || st.done ? `<span class="meta">${st.done ? `${DONE_CHIP} ` : ''}${Object.entries(st.counts || {}).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}
     ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')
     || '<p class="meta" style="padding:0 8px">No studies yet: <b>+ New</b>.</p>'}${deletedHtml(runMeta.deleted)}`;
 }
@@ -5111,7 +5115,7 @@ function renderRunInner(v) {
   else if (runTab === 'plot') body = plotTabHtml();
   else body = null;
   v.innerHTML = `<div class="detail">
-    <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${countChips(d.counts, d.trial && d.kept == null ? "all its trial runs: the trial now's, those of the kept trials" : '')}
+    <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${(runList || []).some(x => x.name === d.name && x.done) ? DONE_CHIP : ''}${countChips(d.counts, d.trial && d.kept == null ? "all its trial runs: the trial now's, those of the kept trials" : '')}
       <span style="margin-left:auto" class="row">
         ${targetsOf.length > 1 ? `<label class="meta" title="What Build and Cancel act on: every machine, or one (Run… and Try… ask which)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, t])].map(([v, l]) => `<option value="${esc(v)}" ${v === runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
         ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? (chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`) : building ? 'Builds are under way (tab Builds)' : chosenB.length ? 'The chosen builds are built (or under way)' : 'Everything the runs need is built', !toBuild)}
