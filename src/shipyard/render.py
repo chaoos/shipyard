@@ -552,7 +552,7 @@ class Render:
             "build_type_unused": bool(build_type) and not uses_build_type
                                  and detect_build_type(configure_body, build_body) != build_type,
             "install_sh": install_sh, "test_sh": test_sh, "test_wrapper": test_wrapper, "test_on_build": bool(test_on_build),
-            "order": order, "variant": variant,
+            "order": order, "variant": variant, "tunnel": cfg.tunnel(code, machine, variant),
             "prepare_sh": prepare_sh, "study_recipe": rec,
             # (the recipe: what the build runs, its test step not: tests change nothing)
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body

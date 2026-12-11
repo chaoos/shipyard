@@ -26,7 +26,11 @@ ENV_KEYS = {"env", "vars", "wrapper", "jobs", "description", "run", "flags"}
 PRE_KEYS = ("pre_configure", "pre_build", "pre_install", "pre_test")  # (shell lines run before that step, in its script: any build system)
 LAYER_KEYS = {"env", "configure", "build", "install", "test", "test_wrapper", "test_on_build", "vars", "wrapper", "needs", *PRE_KEYS,
               "requires_env", "build_type", "build_target", "install_target", "test_target", "targets",
-              "list_targets", "list_tests", "cmake", "make", "autotools", "meson"}
+              "list_targets", "list_tests", "cmake", "make", "autotools", "meson", "tunnel"}
+# tunnel: downloads of the build go through shipyard (this computer): a list of hosts (git only: git's requests to
+# them, e.g. ["gitlab.example.org"], "*.example.org", "host:port"), or "all" (every http(s) download: http_proxy,
+# https_proxy); [] = none (the most specific layer's). tunnel.py
+TUNNEL_HOST = r"(\*\.)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d+)?"
 # list_targets, list_tests: commands that print the targets and tests of a build, run in its build directory
 # (e.g. cmake --build {build} --target help, ctest --test-dir {build} -N); the page offers what they print
 # build_target, install_target: what a build of only some targets runs instead of build and install, {build_target}
@@ -86,6 +90,8 @@ TYPES = {  # key: (check, what it should be)
                    "a list of names of environment variables"),
   "needs": (lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v) or isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
             "a list of codes, or a table {code = variant}"),
+  "tunnel": (lambda v: v == "all" or isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(TUNNEL_HOST, x) for x in v),
+             '"all", or a list of hosts (e.g. ["gitlab.example.org", "*.example.org", "host:8443"]; [] = none)'),
   "on": (lambda v: isinstance(v, dict), "tables [codes.C.on.MACHINE]"),
   "by": (lambda v: isinstance(v, dict) and all(isinstance(x, dict) and all(isinstance(y, dict) for y in x.values())
                                                for x in v.values()), "tables [codes.C.by.VAR.VALUE]"),
@@ -448,6 +454,14 @@ class Config:
     return [c, *[layer for *_, layer in self.by_layers(code, machine)], on.get(base_of(machine), {}),
             on.get(machine, {}) if machine != base_of(machine) else {},
             c.get("variants", {}).get(variant, {}) if variant != "default" else {}]
+
+  def tunnel(self, code, machine, variant) -> str | list[str]:
+    """What of the build's downloads goes through shipyard: "all", the hosts (git), or [] (none)."""
+    out = []
+    for layer in self.layers(code, machine, variant):
+      if "tunnel" in layer:
+        out = layer["tunnel"]
+    return out
 
   def needs(self, code, machine, variant) -> dict:
     """{code: variant} it is built against: the same variant if that code has it, else default."""

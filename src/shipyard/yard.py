@@ -21,9 +21,10 @@ from .runs import Runs
 from .history import History
 from .render import Render
 from .status import Status
+from .tunnel import Tunnels
 
 
-class Yard(Editing, Render, Remotes, Status, Jobs, Runs, History):
+class Yard(Editing, Render, Remotes, Status, Jobs, Runs, History, Tunnels):
   def __init__(self, state_dir: Path, config_path: Path):
     self.dir, self.config_path = state_dir, config_path
     self.logs = state_dir / "logs"

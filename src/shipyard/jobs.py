@@ -17,6 +17,7 @@ from .logs import (COUNT_SH, parse_listing, PROGRESS_GREP, fingerprint_diff, fin
 from .machines import Machine
 from .buildsys import cache_compare, parse_cache
 from .names import base_of, on_branch, parse_spec, ref_name
+from .tunnel import PREFLIGHT
 
 
 class Jobs:
@@ -393,9 +394,11 @@ echo "[shipyard] build directory: {v['build']}"
     finally:
       self.wake.set()
 
-  def start_job(self, m: Machine, build_id, jobdir, files: dict, wrapper) -> tuple[int, str]:
-    """Write files (with cmd.sh) into a fresh job directory on the machine and start the job detached."""
+  def start_job(self, m: Machine, build_id, jobdir, files: dict, wrapper, tunnel=None) -> tuple[int, str]:
+    """Write files (with cmd.sh) into a fresh job directory on the machine and start the job detached. tunnel:
+    its downloads through shipyard (the code's tunnel: "all" or hosts; tunnel.py), in the job's environment."""
     q = shlex.quote
+    tlines, tenv = self.tunnel_job(m, tunnel, f"build {build_id}") if tunnel else ("", None)
     writes = "".join(f"cat > \"$d/{name}\" <<'{EOF}'\n{text}{'' if text.endswith(chr(10)) else chr(10)}{EOF}\n"
                      for name, text in files.items())
     out = m.sh(f"""set -e
@@ -407,10 +410,10 @@ cat > "$d/job.sh" <<'{EOF}'
 {job_script(wrapper)}{EOF}
 cd "$d"
 touch heartbeat
-setsid nohup bash job.sh shipyard_build_{build_id}. </dev/null >/dev/null 2>&1 &
+{tlines}setsid nohup bash job.sh shipyard_build_{build_id}. </dev/null >/dev/null 2>&1 &
 echo "$! $(hostname)"
 (cd .. && for old in $(ls -1t | tail -n +{KEEP_JOBS + 1}); do [ -e "$old/exit" ] && rm -rf "$old"; done) || true  # (finished ones)
-""", timeout=120)
+""", timeout=120, env=tenv)
     pid, node = out.decode().split()[-2:]
     return int(pid), node
 
@@ -450,6 +453,9 @@ trap config_state EXIT
 echo "[shipyard] {label} {build_id}: {what}{desc}"
 set -e
 """]
+    tunnel = r.get("tunnel") if env else None
+    if tunnel:
+      cmd.append(PREFLIGHT)
     if checkout:
       sha = q(snap["sha"])
       cmd.append(f"""git --git-dir={q(repo)} worktree prune
@@ -503,7 +509,7 @@ export CLICOLOR_FORCE=1 CMAKE_COLOR_DIAGNOSTICS=ON FORCE_COLOR=1
              "install.sh": r["install_sh"] or "", "test.sh": r["test_sh"] or "",
              "fingerprint.sh": fingerprint_sh(r["requires_env"]), "cmd.sh": "".join(cmd),
              **({"prepare.sh": r["prepare_sh"]} if checkout and r.get("prepare_sh") else {})}
-    return self.start_job(m, build_id, jobdir, files, r["wrapper"] if env else "")
+    return self.start_job(m, build_id, jobdir, files, r["wrapper"] if env else "", tunnel)
 
   @staticmethod
   def require_configured(build, r) -> str:

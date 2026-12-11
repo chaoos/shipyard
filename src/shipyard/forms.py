@@ -5,7 +5,7 @@ import json
 import re
 import tomllib
 
-from .config import BY_DEFAULT, BY_UNSET, TARGET_NAME, as_lines
+from .config import BY_DEFAULT, BY_UNSET, TARGET_NAME, TUNNEL_HOST, as_lines
 from .names import VARIANT_RE, VARIANT_RULE
 
 
@@ -34,7 +34,7 @@ def toml_value(v, multiline=False) -> str:
   raise ValueError(f"Cannot write {v!r} as TOML")
 
 
-ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "build_type",
+ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "tunnel", "build_type",
          "requires_env", "env", "pre_configure", "configure", "pre_build", "build", "pre_install", "install", "targets", "build_target", "install_target", "pre_test", "test", "test_target", "test_targets", "list_targets", "list_tests", "test_wrapper",
          "test_on_build"]
 
@@ -328,6 +328,21 @@ def make_as_dirs(d: dict) -> dict:
   return d
 
 
+def tunnel_text(t) -> str:
+  """The tunnel as the form writes it: all, none ([]: none, over a less specific layer's), or the hosts."""
+  return "all" if t == "all" else " ".join(t) if t else "none"
+
+
+def parse_tunnel(text: str, where: str):
+  items = [x for x in re.split(r"[,\s]+", text.strip()) if x]
+  if items in (["all"], ["none"]):
+    return "all" if items == ["all"] else []
+  bad = [x for x in items if x in ("all", "none") or not re.fullmatch(TUNNEL_HOST, x)]
+  if bad:
+    raise ValueError(f"{where}: tunnel: {', '.join(bad)}: no host (all or none alone, or hosts: gitlab.example.org, *.example.org, host:8443)")
+  return list(dict.fromkeys(items))
+
+
 def to_form(kind: str, d: dict) -> dict:
   """A machine or code as the page's form shows it (texts)."""
   def layer(l):
@@ -341,6 +356,7 @@ def to_form(kind: str, d: dict) -> dict:
             "test_on_build": bool(l.get("test_on_build")),
             "wrapper": str(l.get("wrapper", "")), "vars": vars_text(l.get("vars", {})),
             "needs": needs_text(l.get("needs")) if "needs" in l else "",
+            "tunnel": tunnel_text(l["tunnel"]) if "tunnel" in l else "",
             "requires_env": ", ".join(l.get("requires_env", [])), "build_type": str(l.get("build_type", "")),
             **{k: json.dumps(l[k]) if l.get(k) else "" for k in ("cmake", "make", "autotools", "meson")}}  # (the page's fields of a build system)
   if kind == "machines":
@@ -405,6 +421,8 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["wrapper"] = text("wrapper", l).strip()
     if text("needs", l).strip():
       out["needs"] = parse_needs(l["needs"])
+    if text("tunnel", l).strip():
+      out["tunnel"] = parse_tunnel(text("tunnel", l), where)
     if text("build_type", l).strip():
       out["build_type"] = text("build_type", l).strip()
     for sysk in ("cmake", "make", "autotools", "meson"):  # (the page's fields of a build system, as JSON)

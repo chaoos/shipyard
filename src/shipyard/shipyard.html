@@ -770,6 +770,10 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .step h4 select + button:first-of-type { margin-left: 0; }
 .step > .help, .sph .help { color: var(--muted); font-size: 12.5px; }
 .step > .help ul, .sph .help ul { margin: 4px 0; padding-left: 18px; }
+.tunhelp { font-size: 13px; max-width: 900px; margin: 4px 0 12px; }
+.tunhelp p { margin: 6px 0; }
+.tunhelp ul { margin: 4px 0 8px; padding-left: 20px; }
+.tunhelp li { margin: 3px 0; }
 .choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
 @media (max-width: 700px) { .choices { grid-template-columns: minmax(0, 1fr); } }
 .choice { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 13px; }
@@ -3381,7 +3385,7 @@ function fld(label, key, value, o = {}) {
 // add the others (a table usually changes one or two things).
 const LAYER_FIELDS = [['env', 'env'], ['pre_configure', 'pre configure'], ['pre_build', 'pre build'], ['pre_install', 'pre install'], ['pre_test', 'pre test'], ['targets', 'build only targets'], ['configure', 'configure'], ['build', 'build'], ['install', 'install'], ['build_target', 'build target'], ['install_target', 'install target'], ['test', 'test'],
                       ['test_target', 'test target'], ['list_targets', 'list targets'], ['list_tests', 'list tests'], ['test_wrapper', 'test wrapper'], ['test_on_build', 'test on build'], ['wrapper', 'wrapper'], ['vars', 'build vars'],
-                      ['needs', 'needs'], ['build_type', 'build type'], ['requires_env', 'requires env']];
+                      ['needs', 'needs'], ['tunnel', 'tunnel'], ['build_type', 'build type'], ['requires_env', 'requires env']];
 const CODE_ENV_KEYS = ['env', 'wrapper', 'vars', 'needs', 'requires_env'];  // (the code's own: in its step Environment)
 const BH_KEYS = ['configure', 'build', 'install', 'build_target', 'install_target', 'test', 'test_target', 'list_targets', 'list_tests'];
 function layerFields(l, inherit) {
@@ -3398,9 +3402,12 @@ function layerFields(l, inherit) {
       if (key === 'list_tests') kids[i + 1].insertAdjacentHTML('afterend',  // (the code's own: what a test run of some tests offers)
         fld('tests', 'test_targets', l.test_targets || '', {area: true, mono: true, ph: 'invert_test\ndslash_.*', hint: 'tests (names or regexes, one per line) offered first to run alone, with the test target command'}));
     }
-    const env = kids.filter((e, i) => CODE_ENV_KEYS.includes(kids[i - i % 2 + 1].querySelector('[data-f]').dataset.f));
-    const envHtml = env.map(e => e.outerHTML).join(''); env.forEach(e => e.remove());
-    return {env: envHtml, build: buildSystemFld(l) + bsAll(l, false) + wrap.innerHTML};  // (the code's own: the steps Environment and Build)
+    const take = keys => {  // (label and field of these keys: out of the rest)
+      const els = kids.filter((e, i) => keys.includes(kids[i - i % 2 + 1].querySelector('[data-f]').dataset.f));
+      const h = els.map(e => e.outerHTML).join(''); els.forEach(e => e.remove()); return h;
+    };
+    const env = take(CODE_ENV_KEYS), tunnel = take(['tunnel']);
+    return {env, tunnel, build: buildSystemFld(l) + bsAll(l, false) + wrap.innerHTML};  // (the code's own: the steps Environment, Tunnel and Build)
   }
   const out = [], kids = [...wrap.children];
   for (let i = 0; i < kids.length; i += 2) {  // (label, field)
@@ -3437,6 +3444,34 @@ function knownTargetOpts(inherit) {
   const out = [...(inherit ? [['*', 'all of them again']] : []), ...(k.configured || []).map(x => [x, 'named in its configuration']), ...(k.listed || []).map(x => [x, 'listed by its builds'])];
   return out.filter((x, i) => out.findIndex(y => y[0] === x[0]) === i);
 }
+const tunnelHosts = () => [...new Set(Object.values((cfgData || {}).codes || {}).flatMap(c => [c.form || {}, ...Object.values((c.form || {}).variants || {}), ...Object.values((c.form || {}).on || {})])
+  .flatMap(l => (l.tunnel || '').split(/[\s,]+/)).filter(h => h && h !== 'all' && h !== 'none'))];
+const TUNNEL_HELP = `<div class="tunhelp">
+  <p>Some servers answer this computer but not the machines, e.g. a GitLab that turns away a cluster's addresses (git then fails with
+  <code>remote-curl: bad line length character: &lt;!do</code>: it got a web page). With a tunnel the build's downloads go out from this computer
+  instead, as if shipyard fetched them itself.</p>
+  <p><b>How.</b> shipyard runs a small proxy here and opens a port to it on the machine, on <code>127.0.0.1</code> there, over the ssh connection it
+  has anyway (<code>ssh -O forward -R</code>). The build's environment points to that port:</p>
+  <ul>
+    <li><b>hosts</b>, e.g. <code>gitlab.jsc.fz-juelich.de</code>: <b>git only</b>, to these hosts (git's <code>http.&lt;url&gt;.proxy</code>). That covers what
+      git fetches during the build: CMake's FetchContent and ExternalProject, submodules, … Everything else goes out from the machine, as before.
+      <code>*.example.org</code>: its subdomains; <code>host:8443</code>: another port than 443 and 80. Needs git 2.31 or newer on the machine.</li>
+    <li><b>all</b>: <b>every download</b> of programs that heed <code>http_proxy</code> and <code>https_proxy</code> (git, curl, wget, CMake's
+      <code>file(DOWNLOAD)</code>, pip, spack …), to any host; <code>localhost</code> not (<code>no_proxy</code>).</li>
+    <li><b>empty</b>: no tunnel. In a variant, by machine property or on a machine: empty is as for the code, <b>none</b> switches it off.</li>
+  </ul>
+  <p><b>Good to know.</b></p>
+  <ul>
+    <li>Builds only (update, configure, build, install): not test runs, not the runs of studies.</li>
+    <li>shipyard must run while the build downloads: the proxy is in it (the web page, or <code>shipyard update</code> following the build).
+      A build whose shipyard stopped meanwhile downloads nothing (<code>Connection refused</code>): build it again.</li>
+    <li>The port is on the node the build starts on (the login node): a wrapper that runs the build on another node (<code>srun …</code>) leaves it
+      behind; <code>uenv run …</code> stays on the node. The build's log says whether it answers there (<code>[shipyard] tunnel: …</code>).</li>
+    <li>The machine's ssh server must allow forwarding (<code>AllowTcpForwarding</code>, on by default); if not, the build fails and says so.</li>
+    <li>Only what the tunnel names gets through, and only with the build's password (random, in the build's environment only, in no file):
+      other users of the machine reach <code>127.0.0.1</code> too. shipyard's log lists each connection (<code>tunnel: build N: CONNECT host:443</code>).</li>
+    <li>Not part of the build's recipe: changing it makes no build stale.</li>
+  </ul></div>`;
 function layerFieldsAll(l, inherit) {
   const over = inherit ? ' (empty: as for the code)' : '';
   return fld('env', 'env', l.env, {area: true, ph: 'module load …', hint: 'shell lines that set up the environment' + (inherit ? ', added to those of the code' : '')})
@@ -3470,6 +3505,10 @@ function layerFieldsAll(l, inherit) {
     + fld('build vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: BUILD_VARS_HINT + (inherit ? ' Added to those of the machine and the code; of the same name: these win (the most specific table)' : ' Over those of the machine of the same name; a table below (by, on, variant) can override them')})
     + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', multi: true, combo: Object.entries((cfgData || {}).codes || {}).filter(([c]) => !(cfgSel && cfgSel.kind === 'codes' && cfgSel.name === c))
         .flatMap(([c, x]) => [[c, 'codes'], ...Object.keys((x.form || {}).variants || {}).map(v => [`${c}:${v}`, 'variants of codes'])]), hint: 'codes it is built against: {quda.prefix}, …' + over})
+    + fld('tunnel', 'tunnel', l.tunnel || '', {mono: true, ph: inherit ? 'empty: as for the code' : 'empty: none; all; or hosts: gitlab.example.org …',
+        combo: [['all', 'every download (http_proxy, https_proxy)'], ...(inherit ? [['none', 'no tunnel (over the code\'s)']] : []), ...tunnelHosts().map(h => [h, 'hosts of the tunnels of codes'])],
+        hint: inherit ? 'downloads of the build through shipyard (this computer), as in the step Tunnel: hosts (git to them only), or all; empty: as for the code; none: no tunnel'
+          : 'hosts, separated by spaces (git to them only), or all (every download); empty: none'})
     + fld('build type', 'build_type', l.build_type, {mono: true, ph: inherit ? '' : 'Release',
         combo: [...((cfgSel && cfgSel.kind === 'codes' && ((cfgData || {}).codes || {})[cfgSel.name] || {}).build_types || []).map(x => [x, 'the project\'s own']),
                 ...((cfgData || {}).standard_build_types || []).map(x => [x, 'CMake'])].filter((x, i, a) => a.findIndex(y => y[0] === x[0]) === i),
@@ -3623,7 +3662,7 @@ const runFields = (l, what) => fld('run vars', 'run_vars', l.run_vars || '', {ar
   + fld('sbatch options', 'run_sbatch', l.run_sbatch || '', {area: true, ph: '--account=s1234\n--partition=normal', hint: 'one per line (they add up)'})
   + fld('requires', 'run_requires_run_env', l.run_requires_run_env || '', {mono: true, ph: 'MPICH_GPU_SUPPORT_ENABLED', hint: 'environment variables the run settings must set (checked when a study is planned)'})
   + fld('runs at once', 'run_parallel', l.run_parallel || '', {mono: true, ph: what ? 'as set before (default 1)' : '1', hint: 'without a scheduler: how many runs at once on the machine, of all studies (1: one after another, nothing else running beside a timed run). With Slurm, Slurm decides: whole nodes for each job with <code>--exclusive</code> in the sbatch options'});
-const EMPTY_LAYER = {env: '', targets: '', pre_configure: '', pre_build: '', pre_install: '', pre_test: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
+const EMPTY_LAYER = {env: '', tunnel: '', targets: '', pre_configure: '', pre_build: '', pre_install: '', pre_test: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
 // page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
@@ -3640,6 +3679,7 @@ const CFG_STEPS = isNew => ({
     ['where', 'Where', 'Where it is built', 'The machines (and their environments) it is built on.'],
     ['env', 'Environment', 'Its environment', 'Shell lines that set up the environment, a command prefix, vars, the codes it is built against, and the variables the environment must set: for every build of it (the steps By property, On a machine and Variants add to them).'],
     ['build', 'Build', 'Build and test', 'How it is built, installed and tested: a build system the commands are generated from (CMake, make, autotools, meson), or the commands as you write them (custom). <b>Commands</b> (above) shows each command as it comes out.'],
+    ['tunnel', 'Tunnel', 'Downloads through shipyard', 'What of the build\'s downloads goes out through shipyard (this computer) instead of from the machine. Optional.'],
     ['by', 'By property', 'By machine property', 'Settings for the machines whose var has a value, e.g. <code>gpu = nvidia</code> (set the vars on the machines; <code>unset</code>: the machines that do not set the var at all; <code>default</code>: the other machines). They add to those of the code, or change them. Optional.',
       '<button class="small" data-cfg-add="by">+ Add</button>'],
     ['on', 'On a machine', 'On a machine', 'Settings for one machine only (a machine, or M%E: one of its environments), after those by property. They add to those of the code, or change them. Optional.',
@@ -3747,6 +3787,8 @@ async function cfgSummary() {
       + row(gen ? 'by hand' : 'commands', 'build', hand.map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])}${gen ? ' <span class="meta">(replaces the generated one)</span>' : ''} ${sumVal(f[k], 4)}</div>`).join('') || (gen ? '<span class="meta">none: all generated</span>' : ''))
       + (['pre_configure', 'pre_build', 'pre_install', 'pre_test'].some(k => isSet(f[k])) ? row('before the steps', 'build', ['pre_configure', 'pre_build', 'pre_install', 'pre_test'].filter(k => isSet(f[k])).map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])} ${sumVal(f[k], 4)}</div>`).join('')) : '')
       + (isSet(f.targets) ? row('builds only', 'build', sumVal(f.targets, 6)) : '')
+      + row('tunnel', 'tunnel', !isSet(f.tunnel) || f.tunnel.trim() === 'none' ? '<span class="meta">none: downloads go out from the machine</span>'
+        : f.tunnel.trim() === 'all' ? 'every download through shipyard <span class="meta">(http_proxy, https_proxy)</span>' : `git to ${sumVal(f.tunnel)} through shipyard`)
       + (isSet(f.test_targets) ? row('tests offered', 'build', sumVal(f.test_targets, 3)) : '')
       + (isSet(f.test_wrapper) || f.test_on_build ? row('tests', 'build', `${isSet(f.test_wrapper) ? 'in ' + sumVal(f.test_wrapper) : ''}${f.test_on_build ? ' after every build' : ''}`) : '')
       + row('by machine property', 'by', Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => `<div><b>${esc(v)} = ${esc(val)}</b>${layerSummary(l)}</div>`)).join(''))
@@ -3908,6 +3950,7 @@ function renderCfgEditor() {
       ${envChecks(f.envs, false)}</div>`,
       env: `<div class="fields">${lf.env}</div>`,
       build: `<div class="fields">${lf.build}</div>`,
+      tunnel: TUNNEL_HELP + `<div class="fields">${lf.tunnel}</div>`,
       by: `<div id="cfg-by">${Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => byBlock(v, val, l))).join('')}</div>`,
       on: `<div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>`,
       variants: `<div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>`,

@@ -83,6 +83,9 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   failing line fails the step, a `cd` carries over to the step's command). Like `build` they can be set per layer, the most specific one
   wins. Changing one makes the build stale (`pre_configure`: configured anew). A `pre_X` without an
   `X` step is an error.
+  `tunnel`: downloads of the build through shipyard (Tunnel, below): a list of hosts
+  (`["gitlab.jsc.fz-juelich.de"]`, `*.example.org`, `host:8443`: git to them only) or `"all"`; the
+  most specific layer that sets it wins, `[]` (`none` in the form) switches it off.
 - **Layers**, from general to specific: machine, environment, code, `[codes.C.by.VAR.VALUE]` (for the
   machines or environments whose var VAR has that value, e.g. the Kokkos backend by
   `vars = { gpu = "nvidia" }`; `unset` for those that do not set the var at all, `default` for the rest), `[codes.C.on.M]` or `[codes.C.on."M%E"]`,
@@ -353,7 +356,7 @@ is kept while the page refreshes, and in the browser.
   keeps comments). The form goes in steps, as a study's: a machine's *Machine* (host, root),
   *Builds* (wrapper, jobs, build vars, flags), *Build environments*, *Runs*, *Run environments* (the
   build environments again, each with how runs start in it); a code's *Code* (path, commit), *Where*,
-  *Environment*, *Build* (the build system and its settings, the commands, tests), *By property*
+  *Environment*, *Build* (the build system and its settings, the commands, tests), *Tunnel*, *By property*
   (machines whose var has a value), *On a machine*, *Variants*, *Runs*; each ends with a *Summary*: what it will be, what is
   still missing, and the TOML it is saved as (checked against the whole configuration). Each is kept in its own `machines/NAME.toml` or `codes/NAME.toml`; every change is
   checked against the whole configuration first. A machine's *Test*
@@ -1095,3 +1098,21 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
 No prompts (BatchMode) and one shared connection per host (ControlMaster, socket
 `~/.ssh/plot_hub-%C`, also used by plot_hub). For a password or MFA, run `shipyard connect daint`
 once: it asks in the terminal and keeps the connection open.
+
+### Tunnel
+
+For servers that answer this computer but not the machines (e.g. a GitLab that turns away a
+cluster's addresses: git fails with `remote-curl: bad line length character: <!do`), a code's
+`tunnel` sends the build's downloads out through shipyard. shipyard runs a small HTTP proxy on
+127.0.0.1 here and opens a port to it on 127.0.0.1 of the machine, on the shared connection
+(`ssh -O forward -R 127.0.0.1:0:…`; the machine's sshd must allow it, `AllowTcpForwarding`, the
+default). The build's environment points to it: hosts → git's `http.<url>.proxy` for those hosts
+(through `GIT_CONFIG_COUNT`, git 2.31 or newer; FetchContent, ExternalProject, submodules), git only;
+`"all"` → `http_proxy`, `https_proxy` (and upper case; `no_proxy` localhost), every program that heeds
+them. The proxy lets through only what the tunnel names, and only with the build's random password,
+which is in the build's environment only (not in its files, not on a command line): others on the
+machine reach its 127.0.0.1 too. Each connection is in shipyard's log (`tunnel: build N: CONNECT
+host:443`); the build's log says whether the tunnel answers where it runs (`[shipyard] tunnel: …`).
+Only builds (update, configure, build, install) use it, on the node they start on: a wrapper that
+moves the build elsewhere (`srun`) leaves it behind. shipyard must run while the build downloads (the
+web page, or `shipyard update` following it). Not part of the recipe: changing it makes nothing stale.

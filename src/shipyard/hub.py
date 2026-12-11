@@ -116,10 +116,14 @@ class SshTarget:
   hub = name = host = None
   local = disconnected = False
 
-  def sh(self, script, data: bytes | None = None, timeout=60) -> bytes:
-    """Run a bash script on the target (data goes to stdin, then the script must be one line)."""
+  def sh(self, script, data: bytes | None = None, timeout=60, env: dict | None = None) -> bytes:
+    """Run a bash script on the target (data goes to stdin, then the script must be one line). env: variables
+    for the script (not in any command line: over ssh, in the script on stdin; not with data)."""
     if self.disconnected and not self.local:
       raise Disconnected(f"{self.name} is disconnected (connect it in the connection overlay)")
+    if env and not self.local:
+      assert data is None
+      script = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()) + script
     if self.local:
       cmd, inp = ["bash", "-c", script], data
     elif data is None:
@@ -128,7 +132,8 @@ class SshTarget:
       cmd, inp = [*SSH, self.host, "bash -c " + shlex.quote(script)], data
     kw = {"input": inp} if inp is not None else {"stdin": subprocess.DEVNULL}
     try:
-      r = subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=Path.home(), **kw)
+      r = subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=Path.home(),
+                         env={**os.environ, **env} if env and self.local else None, **kw)
     except subprocess.TimeoutExpired:
       if not self.local:
         self.hub.contact_failed(self.name, f"no answer within {timeout} s")
