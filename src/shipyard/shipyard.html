@@ -7319,7 +7319,7 @@ function phCatalog(f) {
   for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : x.group === 'vars' || x.group === 'runvars' ? 'config' : 'where', [x.name]);  // (vars, …)
   const vals = Object.fromEntries(((p && p.placeholders) || []).map(x => [x.name, x]));
   const exprOf = Object.fromEntries(((f && f.computed) || []).map(c => [c.name.trim(), '= ' + String(c.expr || '').trim()]));  // (as typed: before the preview)
-  const prof = f && f.profile && f.profile.tool ? rankWrap(profCommand(f.profile)) : '';  // (of a run profiled: as the form has it)
+  const prof = f && f.profile && f.profile.tool ? profCommand(f.profile) : '';  // (of a run profiled: as the form has it)
   return out.map(x => ({...x, value: x.name === 'profile' ? prof : (vals[x.name] || {}).value, where: x.group === 'computed' ? exprOf[x.name] : (vals[x.name] || {}).where}));
 }
 const phHelp = n => PH_HELP[n] || (m => m ? {env: `the environment of ${m[1]}: its build's env.sh and run settings (a line of its own, before its launch; best in a subshell of its own)`,
@@ -7733,18 +7733,13 @@ function onScriptWide(f) {
 }
 // --- profiling of the runs ([profile]): a tool in {profile}, checked on the machines -----------------------------
 const PROFILERS = {
-  nsys: ['NVIDIA Nsight Systems (nsys): a timeline of CUDA, MPI, NVTX and the OS', 'nsys profile --trace=cuda,nvtx,mpi,osrt --output=profile.%q{SHIPYARD_RANK} --force-overwrite=true', 'module load nsight-systems', '*.nsys-rep'],
-  ncu: ['NVIDIA Nsight Compute (ncu): each kernel in detail (much slower)', 'ncu --set full --export profile.%q{SHIPYARD_RANK} --force-overwrite', 'module load nsight-compute', '*.ncu-rep'],
+  nsys: ['NVIDIA Nsight Systems (nsys): a timeline of CUDA, MPI, NVTX and the OS', 'nsys profile --trace=cuda,nvtx,mpi,osrt --output=profile.%p --force-overwrite=true', 'module load nsight-systems', '*.nsys-rep'],
+  ncu: ['NVIDIA Nsight Compute (ncu): each kernel in detail (much slower)', 'ncu --set full --export profile.%p --force-overwrite', 'module load nsight-compute', '*.ncu-rep'],
   custom: ['another tool (perf, VTune, rocprof, …)', '', 'module load perf', '']};
-// {profile} as the job script has it: a command that names SHIPYARD_RANK run with it set in each rank (as studies.py)
-const RANK_VARS = ['OMPI_COMM_WORLD_RANK', 'PMIX_RANK', 'PMI_RANK', 'MV2_COMM_WORLD_RANK', 'SLURM_PROCID'];
-const shq = x => /^[\w@%+=:,./-]+$/.test(x) ? x : `'${x.replace(/'/g, `'"'"'`)}'`;
-const rankWrap = c => !c.includes('SHIPYARD_RANK') ? c
-  : `bash -c ${shq(`export SHIPYARD_RANK=\${${RANK_VARS.join(':-${')}:-0${'}'.repeat(RANK_VARS.length)}; exec ${c} "$@"`)} profile`;
 const profCommand = pr => ((pr && pr.command) || '').trim() || (PROFILERS[(pr || {}).tool] || [])[1] || '';
 function profIsHtml(pr) {
   const c = profCommand(pr);
-  return c ? `<code>{profile}</code> in the job script is, in ${(pr.runs || 'first') === 'all' ? 'every run' : 'repeat 1 (empty in the other repeats)'}:<pre class="mono profis">${esc(rankWrap(c))}</pre>`
+  return c ? `<code>{profile}</code> in the job script is, in ${(pr.runs || 'first') === 'all' ? 'every run' : 'repeat 1 (empty in the other repeats)'}:<pre class="mono profis">${esc(c)}</pre>`
     : '<code>{profile}</code>: the command above, once there is one';
 }
 let runProf = {busy: false, out: null};
@@ -7774,7 +7769,7 @@ function profileHtml(f) {
   const sel = `<select data-s="profile.tool"><option value="">none</option>${Object.entries(PROFILERS).map(([k, [l]]) => `<option value="${k}" ${k === tool ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   return `<div class="subhead">Profiling <span class="help">optional: runs with a profiler such as NVIDIA Nsight, its reports copied back with the outputs</span></div>
     <div class="fields">${sfld('profiler', '', '', {html: sel})}
-    ${tool ? `${sfld('command', 'profile.command', pr.command || '', {mono: true, ph: T[1] || 'perf record -o perf.$SHIPYARD_RANK.data --', hint: `the tool and its options, put where <code>{profile}</code> is: between the launcher and the program (ending in <code>--</code> if the tool needs it)${T[1] ? '; choosing the profiler fills in its usual one' : ''}. A report per MPI rank, with any launcher: <code>${tool === 'custom' ? '$SHIPYARD_RANK' : '%q{SHIPYARD_RANK}'}</code> in its name`})}
+    ${tool ? `${sfld('command', 'profile.command', pr.command || '', {mono: true, ph: T[1] || 'perf record -o perf.data --', hint: `the tool and its options, put where <code>{profile}</code> is: between the launcher and the program (ending in <code>--</code> if the tool needs it)${T[1] ? '; choosing the profiler fills in its usual one' : ''}. A report per MPI rank, with any launcher: ${tool === 'custom' ? 'a name per process, as the tool has it' : '<code>%p</code> (the process\'s id) in its name'}`})}
       ${sfld('', '', '', {html: `<div class="notform meta" id="sf-profis">${profIsHtml(pr)}</div>`})}
       ${sfld('setup', 'profile.setup', pr.setup || '', {area: true, mono: true, rows: 2, lang: 'sh', ph: T[2], hint: 'shell lines before a profiled run, to make the tool available (a module), after the run settings'})}
       ${sfld('which runs', '', '', {html: sselect('profile.runs', pr.runs || 'first', [['first', 'only repeat 1 (the other repeats give clean times: use 2 or more)'], ['all', 'every run']])})}
@@ -7785,12 +7780,12 @@ function profileHtml(f) {
     ${missing ? `<div class="banner err" style="margin-top:6px">The job script has no <code>{profile}</code>: put it between the launcher and the program. <button class="small" data-sprofput>Put it in</button></div>` : ''}
     ${tool ? `<details style="margin-top:8px"><summary class="meta">How profiling works, and tips for ${esc(tool === 'custom' ? 'other tools' : tool)}</summary><div class="help"><ul>
       <li><code>{profile}</code> is the command in a profiled run and empty in the others. Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
-      <li><code>SHIPYARD_RANK</code> is the MPI rank with any launcher (<code>srun</code>, <code>mpirun</code>, none: 0): a command that names it runs with it set in each rank, as the launcher gives the rank (<code>OMPI_COMM_WORLD_RANK</code>, <code>PMIX_RANK</code>, <code>PMI_RANK</code>, <code>MV2_COMM_WORLD_RANK</code>, <code>SLURM_PROCID</code>): the job script has <code>bash -c 'export SHIPYARD_RANK=…; exec COMMAND "$@"' profile</code> there. <code>SLURM_PROCID</code> alone is set only by <code>srun</code>, not by <code>mpirun</code>.</li>
+      <li>A report per MPI rank: <code>%p</code> in its name, the process's id, which works with any launcher (<code>srun</code>, <code>mpirun</code>, none). <code>%q{SLURM_PROCID}</code> (the rank) only with <code>srun</code>: <code>mpirun</code> does not set it (Open MPI's own: <code>%q{OMPI_COMM_WORLD_RANK}</code>).</li>
       <li>Profiling slows a run down: by default only repeat 1 is profiled, and the results table has a column <code>profiled</code> to leave those runs out of the timings.</li>
       ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/rN/</code>: open them with ${tool === 'nsys' ? 'Nsight Systems' : 'Nsight Compute'} on your computer.</li>` : '<li>Its reports: add them as <a data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
       ${tool === 'nsys' ? '<li>Long runs: limit it, e.g. <code>--duration=60</code>, or <code>--capture-range=cudaProfilerApi</code> with cudaProfilerStart/Stop in the code; <code>--trace=cuda,nvtx</code> alone keeps reports small.</li>' : ''}
       ${tool === 'ncu' ? '<li>Nsight Compute replays each kernel many times: choose a few, e.g. <code>--kernel-name regex:solve --launch-skip 10 --launch-count 3</code>, and profile a small run (one rank).</li>' : ''}
-      ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, <code>rocprofv3 --kernel-trace -d rocprof --</code>. A report per rank: <code>$SHIPYARD_RANK</code> in its name, e.g. <code>perf record -o perf.$SHIPYARD_RANK.data --</code>.</li>' : ''}
+      ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, <code>rocprofv3 --kernel-trace -d rocprof --</code>. A report per rank: a name per process, as the tool has it (e.g. <code>rocprofv3 -d rocprof/%pid%</code>).</li>' : ''}
       <li>The tool has to be on the compute nodes: load it in <i>setup</i> (e.g. <code>${esc(T[2])}</code>; on some machines it comes with <code>cudatoolkit</code> or the NVIDIA HPC SDK). <b>Check on the machines</b> looks for it on a login node, in the environment a profiled run has (in its uenv, if it runs in one).</li></ul></div></details>` : ''}`;
 }
 const profWarnHtml = () => runPrev && (runPrev.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(runPrev.warnings, errHtml)}</div>` : '';

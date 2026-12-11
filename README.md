@@ -767,12 +767,10 @@ examples:
    its *command*, the tool and its options (`perf record -o perf.data --`; choosing `nsys` or `ncu` fills
    in its usual one, to adjust; `[profile] command`, before `options`: still read). `{profile}` is the
    command in a profiled run, empty in the others: `{launcher} {profile} {prefix}/bin/app {args}`; the form
-   shows it as the job script has it (and the placeholders beside it). A report per MPI
-   rank: `%q{SHIPYARD_RANK}` in its name (the default; another tool's command: `$SHIPYARD_RANK`), the rank with
-   any launcher (`srun`, `mpirun`, none: 0): a command that names it runs with it set in each rank
-   (`bash -c 'export SHIPYARD_RANK=…; exec nsys … "$@"' profile`), from the first of `OMPI_COMM_WORLD_RANK`,
-   `PMIX_RANK`, `PMI_RANK`, `MV2_COMM_WORLD_RANK`, `SLURM_PROCID` the launcher sets. Warned of: options
-   that name `SLURM_PROCID` (only `srun` sets it) on a machine without Slurm, and runs of several tasks
+   shows it as the job script has it (and the placeholders beside it). A report per MPI rank: `%p` in
+   its name, the process's id (the default of `nsys` and `ncu`: `--output=profile.%p`), with any
+   launcher; `%q{SLURM_PROCID}` (the rank) only with `srun`. Warned of: a command
+   that names `SLURM_PROCID` (only `srun` sets it) on a machine without Slurm, and runs of several tasks
    whose report has no part per rank in its name (the ranks would write one report, over each other).
    By default only repeat 1 is profiled; the results table says
    which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);

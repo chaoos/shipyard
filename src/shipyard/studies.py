@@ -77,18 +77,15 @@ USE_DEFAULT_TEXT = {"flag": "--{name} {}", "file": "{name} = {}", "env": "{name}
                     "template": "@{name}@", "branch": "{}", "patch": "{{name}}"}
 # Profilers ([profile]): {profile} in the job script is the tool and its options in the runs profiled (else empty);
 # their reports are copied back. %q{VAR} is the tool's (an environment variable in the report's name).
-# SHIPYARD_RANK: the rank, whatever the launcher (srun, mpirun, none): a command that names it is run with it set in
-# each rank, as the first of RANK_VARS that the launcher gives the rank (else 0).
+# A report per rank, whatever the launcher (srun, mpirun, none): %p, the process's id (SLURM_PROCID: only srun sets it).
 PROFILERS = {
   "nsys": {"label": "NVIDIA Nsight Systems", "exe": "nsys",
-           "options": "profile --trace=cuda,nvtx,mpi,osrt --output=profile.%q{SHIPYARD_RANK} --force-overwrite=true",
+           "options": "profile --trace=cuda,nvtx,mpi,osrt --output=profile.%p --force-overwrite=true",
            "collect": ["*.nsys-rep", "*.qdrep"]},
   "ncu": {"label": "NVIDIA Nsight Compute", "exe": "ncu",
-          "options": "--set full --export profile.%q{SHIPYARD_RANK} --force-overwrite", "collect": ["*.ncu-rep"]},
+          "options": "--set full --export profile.%p --force-overwrite", "collect": ["*.ncu-rep"]},
   "custom": {"label": "another tool", "exe": None, "options": "", "collect": []}}
 PROFILE_KEYS = {"tool", "command", "options", "setup", "runs", "collect"}
-# (the MPI's own first: under mpirun in a Slurm job, SLURM_PROCID is the batch script's 0 in every rank)
-RANK_VARS = ("OMPI_COMM_WORLD_RANK", "PMIX_RANK", "PMI_RANK", "MV2_COMM_WORLD_RANK", "SLURM_PROCID")
 PER_RANK = re.compile(r"%q\{|%p|RANK|PROCID")  # (a report's name with a part per rank)
 
 
@@ -101,13 +98,6 @@ def profile_command(tool: str, d: dict) -> str:
   return f"{PROFILERS[tool]['exe']} {options or PROFILERS[tool]['options']}" if tool in PROFILERS else options
 
 
-def rank_wrap(command: str) -> str:
-  """The profiler's command as {profile} has it: one that names SHIPYARD_RANK run with it set (in each rank: {profile}
-  is after the launcher), as RANK_VARS give it; any other as it is."""
-  if "SHIPYARD_RANK" not in command:
-    return command
-  rank = "${" + ":-${".join(RANK_VARS) + ":-0" + "}" * len(RANK_VARS)
-  return f"bash -c {shlex.quote(f'export SHIPYARD_RANK={rank}; exec {command} \"$@\"')} profile"
 ENV_NAME = re.compile(r"[A-Za-z_]\w*")
 NAME_RE = re.compile(r"[\w][\w.-]*")
 TRIAL = "#trial"  # a study's trial runs: in the state under NAME#trial (not a study name: # is not in one)
@@ -1346,7 +1336,7 @@ class Study:
       raise ValueError(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
                        f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)")
     return {"tool": tool, "text": command, "setup": as_lines(d.get("setup")), "runs": runs,
-            "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)), "command": rank_wrap(command), "exe": exe}
+            "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)), "command": command, "exe": exe}
 
   def run_in(self, target, slug, rep) -> bool:
     """Whether the run is in the results (results.csv, summary.csv; only, leave_out: Post-process)."""
@@ -1358,12 +1348,11 @@ class Study:
     pr, out = self.profile, []
     if not pr:
       return out
-    ph = "$SHIPYARD_RANK" if pr["tool"] == "custom" else "%q{SHIPYARD_RANK}"
     if "SLURM_PROCID" in pr["text"]:
       no = [t for t, x in launchers.items() if x != "slurm"]
       if no:
         out.append(f"the profiler's command names SLURM_PROCID, which only srun sets: not on {', '.join(no)} (no Slurm), "
-                   f"so every rank writes the same report there: {ph} is the rank with any launcher")
+                   f"so every rank writes the same report there: %p (the process's id) is one per rank with any launcher")
     elif not PER_RANK.search(pr["text"]):
       many = {}
       for r in runs:
@@ -1373,7 +1362,7 @@ class Study:
       if many:
         out.append(f"the profiler's report has no part per rank in its name, and runs have several tasks "
                    f"({', '.join(f'{t}: {n}' for t, n in many.items())}): the ranks write the same report, over each other "
-                   f"(e.g. {ph} in its name)")
+                   f"(e.g. %p, the process's id, in its name)")
     return out
 
   def profiled(self, rep) -> bool:
