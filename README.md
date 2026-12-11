@@ -766,7 +766,10 @@ examples:
    profiled run, empty in the others: `{launcher} {profile} {prefix}/bin/app {args}` (a report per MPI
    rank with `%q{SLURM_PROCID}`). By default only repeat 1 is profiled; the results table says
    which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
-   *Check on the machines* looks for it in a run's environment on each machine (login node). The
+   *Check on the machines* looks for it on a login node of each machine, in the environment a profiled run
+   of the study has there before its launch (the build's `env.sh`, the run settings of machine,
+   environment, codes and study, the setup lines), inside its uenv (`#SBATCH --uenv`, `--view`) if it
+   runs in one. The
    reports (`*.nsys-rep`, `*.ncu-rep`) are copied back with the outputs.
    **`shipyard_capture`** (optional; a script that does not use it runs as written): a command's stdout
    and/or stderr into a file, each line marked as one or the other and, if asked, timed:

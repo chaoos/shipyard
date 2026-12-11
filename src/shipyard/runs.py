@@ -30,7 +30,7 @@ from .logs import fingerprint_diff
 from .capture import MANIFEST as CAPTURES, add_capture, parse_captures, strip_capture
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
-from .studies import (TRIAL, KEPT, outside_blocks_of, kept_of, column_units, col_of, split_names, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv, FAILED, FINAL, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
+from .studies import (TRIAL, KEPT, outside_blocks_of, kept_of, column_units, col_of, split_names, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, uenv_run, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv, FAILED, FINAL, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
                       merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped, point_dir_of, is_warm)
@@ -1028,44 +1028,50 @@ class Runs:
     return {"values": metrics, "problems": problems, "files": files[:200]}
 
   def profile_check(self, name, form, location=None) -> dict:
-    """Whether the study's profiler is on each of its machines: in the environment a run has (the build's env.sh,
-    the run settings, the profiler's setup lines), on a login node. {tool, results: [{target, ok, path, version,
-    text}]}."""
+    """Whether the study's profiler is on each of its machines, in the environment a profiled run of it has there,
+    as its job has it before the launch: the build's env.sh, then the run environment (the machine's, its
+    environment's, the codes', the study's, the profiler's setup), in its uenv (#SBATCH --uenv, --view), on a login
+    node. {tool, results: [{target, ok, path, version, text, uenv}]}."""
     dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
     with self.draft_study(dr) as s:
       if not s.profile:
         raise ValueError("choose a profiler first")
-      pr, cfg, out = s.profile, self.config(), []
-      for c, v in [(c, v) for c in s.codes for v in s.variants_of[c]]:
-        for t in s.targets_of[c][v]:
-          if any(x["target"] == t for x in out):
-            continue
-          try:
-            m = self.machine(t)
-            root = self.root(m, resolve=False) or m.root_expr
-            r = self.render(c, t, v, root)
-            vals = {k: x for k, x in r["values"].items()}
-            mr = merge_run(run_layers(cfg, c, t, v, r["order"]))
-            vals.update({k: text_of(x) for k, x in mr["vars"].items()})
-            env = [s.fill(line, vals, "run env", lenient=True) for line in mr["env"]]
-            body = "\n".join([r["env_sh"], *env, *pr["setup"]])
-            exe = shlex.quote(pr["exe"])
-            text = m.sh(f"""d=$(mktemp -d) || exit 0
+      pr, out, why = s.profile, [], {}
+      runs, _ = self.runs_of(s)
+      for run in runs:
+        t = run["target"]
+        if any(x["target"] == t for x in out):
+          continue
+        if run["problem"] or not run["instance"] or not s.profiled(run["rep"]):
+          why.setdefault(t, run["problem"])
+          continue
+        wrap = None
+        try:
+          m = self.machine(t)
+          rr = self.resolve_run(s, run, self.root(m, resolve=False) or m.root_expr, None)
+          wrap = uenv_run(rr["sbatch"])
+          body = "\n".join([rr["env_sh"], *rr["run_env"]])
+          exe = shlex.quote(pr["exe"])
+          text = m.sh(f"""d=$(mktemp -d) || exit 0
 cat > "$d/check.sh" <<'{EOF}'
 {body}
 p=$(command -v {exe}) || {{ echo "shipyard-missing"; exit 0; }}
 echo "shipyard-path=$p"
 {exe} --version 2>&1 | head -4
 {EOF}
-bash -l "$d/check.sh" 2>&1 | tail -8; rm -rf "$d"
-""", timeout=120).decode("utf-8", "replace")
-            lines = text.splitlines()
-            at = next((k for k, line in enumerate(lines) if line.startswith("shipyard-path=")), None)
-            out.append({"target": t, "ok": at is not None, "path": lines[at].split("=", 1)[1] if at is not None else None,
-                        "version": next((x.strip() for x in lines[at + 1:] if x.strip()), "") if at is not None else "",
-                        "text": "" if at is not None else text.replace("shipyard-missing", "").strip()[-400:]})
-          except Exception as e:
-            out.append({"target": t, "ok": False, "path": None, "version": "", "text": str(e)})
+{wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1 | tail -8; rm -rf "$d"
+""", timeout=180).decode("utf-8", "replace")
+          lines = text.splitlines()
+          at = next((k for k, line in enumerate(lines) if line.startswith("shipyard-path=")), None)
+          out.append({"target": t, "ok": at is not None, "path": lines[at].split("=", 1)[1] if at is not None else None,
+                      "version": next((x.strip() for x in lines[at + 1:] if x.strip()), "") if at is not None else "",
+                      "text": "" if at is not None else text.replace("shipyard-missing", "").strip()[-400:], "uenv": wrap})
+        except Exception as e:
+          out.append({"target": t, "ok": False, "path": None, "version": "", "text": str(e), "uenv": wrap})
+      for t, p in why.items():  # (a machine with no run to look in: why)
+        if not any(x["target"] == t for x in out):
+          out.append({"target": t, "ok": False, "path": None, "version": "", "uenv": None,
+                      "text": f"no run of it to look in: {p}" if p else "no profiled run on it"})
     return {"tool": pr["exe"], "results": out}
 
   def test_study_script(self, name, form, location=None, pick=None) -> dict:

@@ -2289,6 +2289,18 @@ exit $rc
 
 def uenv_start(sbatch) -> str | None:
   """The uenv a job runs in (#SBATCH --uenv, --view), as the command that starts it by hand; None: none."""
+  u, view = uenv_of(sbatch)
+  return None if not u else f"uenv start {shlex.quote(u)}" + (f" --view={shlex.quote(view)}" if view else "")
+
+
+def uenv_run(sbatch) -> str | None:
+  """The uenv a job runs in, as the command that runs a command in it (… -- COMMAND); None: none."""
+  u, view = uenv_of(sbatch)
+  return None if not u else "uenv run" + (f" --view={shlex.quote(view)}" if view else "") + f" {shlex.quote(u)} --"
+
+
+def uenv_of(sbatch) -> tuple[str | None, str | None]:
+  """(the uenv, its view) of a job's sbatch options (--uenv, --view)."""
   opts, i, sb = {}, 0, list(sbatch or [])
   while i < len(sb):  # (--uenv=X, or --uenv X)
     k, eq, v = str(sb[i]).partition("=")
@@ -2296,9 +2308,7 @@ def uenv_start(sbatch) -> str | None:
       v, i = sb[i + 1], i + 1
     opts[k] = v
     i += 1
-  if not opts.get("--uenv"):
-    return None
-  return f"uenv start {shlex.quote(opts['--uenv'])}" + (f" --view={shlex.quote(opts['--view'])}" if opts.get("--view") else "")
+  return opts.get("--uenv") or None, opts.get("--view") or None
 
 
 def env_file(run_id, study: str, target: str, slug: str, rep, rr: dict, env_sh: str) -> str:
