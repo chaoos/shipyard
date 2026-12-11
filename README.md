@@ -685,7 +685,9 @@ examples:
    copied back marked *machine only*; a running run's default, listed anew while it runs) or its *shared
    directory* (read from the machine, as it is now). A file opened is a tab of its own (✕ closes it):
    a text file its end (20 kB; *the start*, *more*), another what it is (as `file` says); a file copied
-   back can be downloaded (*Download*). A kept trial's runs: only what was copied back.
+   back can be downloaded (*Download*). The tabs stdout and stderr are that file opened (copied back,
+   or on the machine while it is not), with all of it: its size, *the start*, *more*, *Download*;
+   opening one in Files goes to its tab. A kept trial's runs: only what was copied back.
 5. **Build:** the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log

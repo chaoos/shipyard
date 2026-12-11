@@ -8587,6 +8587,11 @@ const BR_WHERE = {local: 'copied back', machine: 'on the machine', shared: 'shar
 const BR_WHY = {local: 'the files copied back (here)', machine: "the run's directory on the machine (all it wrote, also what was not copied back)", shared: 'its shared directory on the machine ({shared_dir}: shared with other runs of the study, never copied back)'};
 const brKey = (w, p) => `@b:${w}:${p}`;
 const brOf = k => { const m = /^@b:(\w+):([\s\S]*)$/.exec(k || ''); return m ? {where: m[1], path: m[2]} : null; };
+// the tabs stdout and stderr: shortcuts to the file of that name in Files (copied back, or on the machine while it is
+// not: as the log has it), with all it has there; none (null) while the run has no directory yet
+const isStd = t => t === 'stdout' || t === 'stderr';
+const stdKey = (L, t) => isStd(t) && L && L.more ? brKey(L.more.where === 'copied back' ? 'local' : 'machine', t) : null;
+const shownKey = () => { const r = runById(runData, runPick), t = r && runLog ? runLogTabOf(r.run, runLog) : runLogTab; return brOf(t) ? t : stdKey(runLog, t); };
 function brState() {
   if (!runBr || runBr.run !== runPick) runBr = {run: runPick, where: null, dir: '', q: '', deep: false, data: null, busy: false, err: null, files: {}, tabs: []};
   return runBr;
@@ -8611,8 +8616,8 @@ async function brRefresh() {  // (a run under way: the directory shown and the f
   const r = runById(runData, runPick);
   if (!r || !UNDER_WAY.includes(r.run.state)) return;
   if (runLogTab === FILES_TAB && !(runBr.deep && runBr.q.trim())) await brList();
-  const o = brOf(runLogTab);
-  if (o && o.where !== 'local' && runBr.tabs.includes(runLogTab) && runBr.files[runLogTab] && !runBr.files[runLogTab].start) await brLoadFile(runLogTab);
+  const k = shownKey(), o = brOf(k);
+  if (o && o.where !== 'local' && (runBr.tabs.includes(k) || isStd(o.path)) && runBr.files[k] && !runBr.files[k].start) await brLoadFile(k);
 }
 function brPanelHtml(x) {  // (the tab Files)
   const B = brState();
@@ -8658,6 +8663,15 @@ function brFileHtml(k) {
   if (caps.length) return head + (f.text ? captureView(f.text, caps, at) : captureHead(caps) + '<p class="meta">(empty)</p>');
   return head + (f.text ? logView(f.text, at) : '<p class="meta">(empty)</p>');
 }
+// stdout, stderr: as opened from Files (loaded then, once; till then the log's end); '' while the run has no directory
+function stdView(tab, L) {
+  const k = stdKey(L, tab), B = brState();
+  if (!k) return '';
+  const f = B.files[k];
+  if (!f) { B.files[k] = {bytes: 20000, start: false}; brLoadFile(k).then(() => { if (runBr === B) renderRun(); }); }
+  if (f && (f.text !== undefined || f.binary || f.err)) return brFileHtml(k);
+  return '';  // (loading: the log's text meanwhile)
+}
 // The tabs: stdout, stderr, the files opened from Files (each with ✕; the one a failed run's reason is in opened at first)
 function runLogFilesHtml(x, L) {
   const tab = runLogTabOf(x, L), files = L.files || [], m = RUN_FAILED.includes(x.state) && /\(in (.+)\)$/.exec(x.error || '');
@@ -8670,7 +8684,7 @@ function runLogFilesHtml(x, L) {
           return tabA(k, o.path, `${o.path}: ${BR_WHY[o.where]}${reasonIn(k) ? ': where the reason it failed is' : ''}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])) + `<span class="brx" data-brclose="${esc(k)}" title="Close this tab">✕</span>`; }).join('')}
       ${tabA(FILES_TAB, `Files${nAll ? ` (${nAll})` : ''}`, "Browse the run's files: copied back, in its directory on the machine, its shared directory; a file opened is a tab of its own")}</div>
     ${!files.length && RUN_FAILED.concat(['completed']).includes(x.state) ? `<p class="meta">No other files${x.state === 'completed' || RUN_FAILED.includes(x.state) ? ' copied back: the study\'s collect names the files to copy back; the others stay in its directory on the machine' : ''}.</p>` : ''}
-    ${tab === FILES_TAB ? brPanelHtml(x) : brOf(tab) ? brFileHtml(tab) : text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>'}`;
+    ${tab === FILES_TAB ? brPanelHtml(x) : brOf(tab) ? brFileHtml(tab) : stdView(tab, L) || (text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>')}`;
 }
 $('#run-view').addEventListener('input', ev => {
   if ((ev.target.id === 'br-q' || ev.target.id === 'br-deep') && runBr) {  // (the names shown: at once in the directory; below too: asked, after a pause)
@@ -8958,11 +8972,16 @@ $('#run-view').addEventListener('click', async ev => {
   if (bd) { const B = brState(); B.dir = bd.dataset.brdir; if (B.deep && B.q.trim()) B.q = ''; renderRun(); await brList(); return renderRun(); }
   if (t.closest('[data-brref]')) { renderRun(); await brList(); return renderRun(); }
   const bo = t.closest('[data-bropen]');
-  if (bo) { const B = brState(), k = brKey(B.where, bo.dataset.bropen); if (!B.tabs.includes(k)) B.tabs.push(k); runLogTab = k; renderRun(); await brLoadFile(k); return renderRun(); }
+  if (bo) {
+    const B = brState(), k = brKey(B.where, bo.dataset.bropen);
+    if (isStd(bo.dataset.bropen) && stdKey(runLog, bo.dataset.bropen) === k) { runLogTab = bo.dataset.bropen; renderRun(); await brLoadFile(k); return renderRun(); }  // (its own tab)
+    if (!B.tabs.includes(k)) B.tabs.push(k); runLogTab = k; renderRun(); await brLoadFile(k); return renderRun();
+  }
   const bc = t.closest('[data-brclose]');
   if (bc) { const B = brState(), k = bc.dataset.brclose; B.tabs = B.tabs.filter(x => x !== k); delete B.files[k]; if (runLogTab === k) runLogTab = null; renderRun(); if (!runLogTab) { await loadRunLog(); renderRun(); } return; }
   const bf = t.closest('[data-brfrom]'), bm = t.closest('[data-brmore]');
-  if ((bf || bm) && brOf(runLogTab)) { const f = runBr.files[runLogTab]; await brLoadFile(runLogTab, bf ? {start: bf.dataset.brfrom === 'start', bytes: 20000} : {bytes: Math.min(f.bytes * 4, 4000000)}); return renderRun(); }
+  const fk = (bf || bm) && shownKey();
+  if (fk && runBr && runBr.files[fk]) { const f = runBr.files[fk]; await brLoadFile(fk, bf ? {start: bf.dataset.brfrom === 'start', bytes: 20000} : {bytes: Math.min(f.bytes * 4, 4000000)}); return renderRun(); }
   const lt = t.closest('[data-logtab]');
   if (lt) {
     ev.preventDefault(); runLogTab = lt.dataset.logtab; renderRun();
