@@ -6821,7 +6821,7 @@ function exampleFile(f) {
   if (lines.length === 1) lines.push('steps = 100', 'seed = {repeat}');
   return {name: 'input.txt', text: lines.join('\n') + '\n', fill: true, source: ''};
 }
-const PH_HELP = {launcher: 'the launch command of the machine and code (Configuration → Runs; this study\'s own: Job script → On each machine): srun by default, empty without Slurm; {srun} is its old name',
+const PH_HELP = {launcher: 'the launch command of the machine and code (Configuration → Runs): srun by default, empty without Slurm; {srun} is its old name',
   args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
   profile: 'the profiler\'s command (Job script → Profiling) in the runs profiled (repeat 1, or every run), empty in the others and without a profiler: {launcher} {profile} {prefix}/bin/app',
   nodes: 'nodes of the run (its #SBATCH lines, unless a value of yours is called nodes)', ntasks: 'tasks of the run (its #SBATCH lines: --ntasks, or nodes × --ntasks-per-node)',
@@ -7215,7 +7215,6 @@ function readStudyForm() {
   if (root.querySelector('[data-skeep]')) f.keep_std = Object.fromEntries([...root.querySelectorAll('[data-skeep]')].map(x => [x.dataset.skeep, x.checked]));
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || '', code: val(r, 'code')}));
   f.uses = rows('uses').map(r => ({...(r.querySelector('[data-mv]') ? (vs => ({value: vs[0] || '', values: vs}))([...r.querySelectorAll('[data-mv]:checked')].map(x => x.value)) : {value: val(r, 'value'), values: [val(r, 'value')]}), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here', patches: [...r.querySelectorAll('[data-upatch]:checked')].map(x => x.value), code: val(r, 'code')}));
-  if (root.querySelector('[data-srow="on"]')) f.on = rows('on').map(r => ({key: r.dataset.key, sbatch: val(r, 'sbatch'), env: val(r, 'env'), srun: val(r, 'srun')}));
   // (the values taken: the study's Post-process tab; the form keeps them as they are)
   const loc = $('#sf-location'); if (loc) runLoc = loc.value;
   return f;
@@ -7371,7 +7370,7 @@ function studyEditorHtml(isNew) {
     </div>
     <details style="margin-top:14px"${f.hooks || f.array_limit || f.launcher ? ' open' : ''}><summary class="meta">Advanced: how the runs are launched, hooks</summary><div class="fields">
       ${sfld('scheduler', '', '', {html: sselect('launcher', f.launcher, [['', 'as configured for each machine (default: Slurm)'], ['slurm', 'Slurm job arrays'], ['shell', 'none: one run after another']]),
-        hint: 'how the runs are queued. How each is started, the launcher (<code>{launcher}</code>: <code>mpirun -n {ntasks}</code>, <code>srun</code> …): Configuration → Runs, or this study\'s own: <a data-sftab="script">Job script → On each machine</a>'})}
+        hint: 'how the runs are queued. How each is started, the launcher (<code>{launcher}</code>: <code>mpirun -n {ntasks}</code>, <code>srun</code> …): Configuration → Runs (the machine\'s or its environment\'s)'})}
       ${sfld('array limit', 'array_limit', f.array_limit, {mono: true, ph: 'none', hint: 'at most this many runs of a job array at the same time'})}
       ${sfld('hooks (Python)', 'hooks', f.hooks, {area: true, mono: true, rows: 8, lang: 'py', ph: 'def check(p):\n    if p["nodes"] > 8 and p["size"] < 1000: return "too small for 8 nodes"', hint: 'optional: point(p) → p (changed values), None, or False (skip the point); check(p) → a problem (text) or None; extract(run_dir, p) → {name: value}'})}
     </div></details>`],
@@ -7413,7 +7412,6 @@ function studyEditorHtml(isNew) {
         a code: written into the runs that have a build of it and left out of the others; in a run group a copy per build of the code (e.g. <code>kronos:a</code> and <code>kronos:b</code>), <code>{code}</code>, <code>{variant}</code>, <code>{kronos.env}</code>, <code>{kronos.prefix}</code>, <code>{kronos.build}</code>, <code>{kronos.src}</code>, <code>{kronos.variant}</code> that build's (each copy starts with a comment <code># kronos:a</code>); in the runs of a build alone written once, <code>{kronos.env}</code>, <code>{kronos.prefix}</code> its <code>{env}</code>, <code>{prefix}</code>. So one job script serves every run of a study of several codes, each code's lines in its block. Instead of a block: each build by name, <code>{kronos:a.env}</code>, <code>{kronos:a.prefix}</code> …. A study of one code needs no block (<code>{env}</code>, <code>{prefix}</code>).</li></ul>`,
       `${scriptCodesHtml(f)}<textarea data-s="script" data-unit="${esc(curUnit(f).key)}" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
       <div class="fields" style="margin-top:8px">${sfld('tasks per run', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: `<div class="fielderr" data-ferr="tasks"></div>the number of tasks (MPI ranks) of a run: <code>{ntasks}</code> in the launch command (<code>mpirun -n {ntasks}</code>) and the script, and <code>--ntasks</code> for Slurm unless the script sets it. A number, or with the values: <code>{gpus}</code> (one per GPU), <code>{nodes} * 4</code>. Empty: from the <code>#SBATCH</code> lines (<code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--gpus</code> with <code>--gpus-per-task</code>)`})}</div>
-      ${onHtml(f)}
       <div id="sf-progs">${progsHtml()}</div>
       ${profileHtml(f)}`,
       `<button class="small" data-sexample="script" title="Replace it with an example that fits the study: its codes and how their builds share runs, the values (in one run or not), the scaling; only the PROGRAM line is yours to fill in">Example</button>`],
@@ -7521,8 +7519,6 @@ function normForm(f) {
     codes: fc, run_groups: JSON.stringify(tgGroups(f).filter(g => g.length > 1).map(g => [...g].sort())), variants_of: fc.length > 1 ? Object.fromEntries(fc.map(c => [c, [...(vo[c] || ['default'])].sort()])) : {}, targets: [...(f.targets || [])].sort(), commit: t(f.commit),
     launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
     build_target: fc.length > 1 ? JSON.stringify(Object.fromEntries(fc.map(c => [c, t((f.build_targets || {})[c]).split(/[,\s]+/).filter(Boolean).join(' ')]))) : t(f.build_target).split(/[,\s]+/).filter(Boolean).join(' '), tasks: t(f.tasks).trim(),
-    on: (f.on || []).map(x => ({key: t(x.key).trim(), sbatch: t(x.sbatch).split('\n').map(o => o.trim()).filter(o => o && !o.startsWith('#')).join('\n'),
-      env: t(x.env).split('\n').filter(l => l.trim()).join('\n'), srun: t(x.srun).trim()})).filter(x => x.key && (x.sbatch || x.env || x.srun)).sort((a, b) => a.key.localeCompare(b.key)),
     scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
     axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: zipOf(a), about: t(a.about).trim()})),
     computed: (f.computed || []).filter(c => t(c.name).trim() || t(c.expr).trim()).map(c => ({name: t(c.name).trim(), expr: t(c.expr).trim(), about: t(c.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
@@ -7836,7 +7832,7 @@ Write it in the use's text (<code>{NAME}</code>, <code>{NAME[0]}</code> …, <co
 ${lonely.length > 1 ? 'They are' : 'It is'} written into each run's directory, but the <a data-sftab="script">job script</a> does not name ${lonely.length > 1 ? 'them' : 'it'}: give ${lonely.length > 1 ? 'them' : 'it'} to the program (<code>{launcher} {prefix}/bin/app ${esc(lonely[0].name)}</code>). Fine if the program opens ${lonely.length > 1 ? 'them by their fixed names' : 'it by its fixed name'}; else remove ${lonely.length > 1 ? 'them' : 'it'}.</div>` : '';
   const ms = (p && p.machines) || [], wide = (f.targets || []).length > 1 || ms.length > 1 ? onScriptWide(f) : [];
   const warn5 = wide.length ? `<div class="banner warn">The job script sets ${wide.map(o => `<code>${esc(o)}</code>`).join(', ')} for every machine (${ms.map(m => `<code>${esc(m.target)}</code>`).join(', ') || 'all of them'}), over their own settings.
-If it differs between them, take it out of the <a data-sftab="script">job script</a> and set it per machine: <a data-sftab="script">On each machine</a> (this study), Configuration → Runs (every study), or a machine var (<code>#SBATCH --account={account}</code>).</div>` : '';
+If it differs between them, take it out of the <a data-sftab="script">job script</a> and set it per machine: Configuration → Runs (the machine's or its environment's), or a machine var (<code>#SBATCH --account={account}</code>).</div>` : '';
   const forced = ms.filter(m => m.launcher !== m.own);
   const warn6 = forced.length ? `<div class="banner warn">The study runs ${forced.map(m => `<code>${esc(m.target)}</code>`).join(', ')} with ${forced[0].launcher === 'slurm' ? 'Slurm' : 'no scheduler'} (<a data-sftab="where">Where → Advanced → scheduler</a>), but ${forced.length > 1 ? 'they are' : 'it is'} configured for ${forced.map(m => m.own === 'slurm' ? 'Slurm' : 'no scheduler').filter((x, i, a) => a.indexOf(x) === i).join(' / ')}.
 ${forced.some(m => m.launcher === 'slurm') ? 'Without Slurm there, the runs cannot be submitted. ' : ''}Leave the scheduler “as configured for each machine” to run each machine its own way.</div>` : '';
@@ -7875,23 +7871,6 @@ function buildTargetHtml(f) {
 }
 // --- the study's run settings on one machine ([on."M"], [on."M%E"]): over the configuration's and the job script's
 const ON_SCRIPT_WIDE = ['--account', '-A', '--partition', '-p', '--qos', '-q', '--constraint', '-C', '--reservation', '--clusters', '-M'];
-const onMachines = key => ((runPrev && runPrev.machines) || []).filter(m => m.target === key || m.target.startsWith(key + '%'));
-function onHtml(f) {
-  const have = f.on || [], keys = [...new Set([...(f.targets || []), ...have.map(x => x.key)])];
-  if (!keys.length) return '';
-  const row = k => {
-    const x = have.find(y => y.key === k) || {}, ms = onMachines(k), gone = !(f.targets || []).includes(k);
-    const cfgOpts = [...new Set(ms.flatMap(m => m.config_sbatch || []))], launchers = [...new Set(ms.map(m => m.launcher))];
-    return `<div class="srow" data-srow="on" data-key="${esc(k)}"><div class="row"><b class="mono">${esc(k)}</b>
-        <span class="meta">${launchers.length ? `runs with ${launchers.map(l => l === 'slurm' ? 'Slurm' : 'no scheduler (#SBATCH lines are comments)').join(' / ')}` : ''}${cfgOpts.length ? ` · its configuration gives <code>${esc(cfgOpts.join(' '))}</code>` : ''}</span>
-        ${gone ? '<span class="warnt">not a machine of the study any more: empty it, or choose the machine again (Where)</span>' : ''}</div>
-      <div class="row" style="align-items:flex-start;gap:8px">
-        <label class="meta" style="flex:1">sbatch options, one per line (win over the job script's)<textarea data-r="sbatch" class="mono" rows="${Math.max(2, String(x.sbatch || '').split('\n').length + 1)}" spellcheck="false" placeholder="--account=s1234\n--partition=normal">${esc(x.sbatch || '')}</textarea></label>
-        <label class="meta" style="flex:1">env lines (after the configuration's)<textarea data-r="env" data-lang="sh" class="mono" rows="${Math.max(2, String(x.env || '').split('\n').length + 1)}" spellcheck="false" placeholder="export OMP_NUM_THREADS=8">${esc(x.env || '')}</textarea></label>
-        <label class="meta" style="width:220px">launcher, {launcher} (empty: the configuration's)<input type="text" data-r="srun" value="${esc(x.srun || '')}" class="mono" spellcheck="false" placeholder="${launchers.includes('shell') ? 'mpirun -n {ntasks}' : 'srun --cpu-bind=cores'}"></label></div></div>`;
-  };
-  return `<div class="subhead">On each machine <span class="help">this study's own run settings on one machine (or environment), when they differ: e.g. the account or partition it uses there. Over the machine's and code's (Configuration → Runs) and the job script's; <code>--nodes</code>, <code>--ntasks</code>, <code>--time</code> stay the job script's. Empty: as configured. Kept as <code>[on."MACHINE"]</code> in study.toml</span></div>${keys.map(row).join('')}`;
-}
 // the job script's #SBATCH options that every machine gets (an account, a partition …): fine with one machine
 function onScriptWide(f) {
   const head = String(f.script || '').split('\n').filter(l => /^#SBATCH\s/.test(l)).join(' ');
@@ -7901,7 +7880,13 @@ function onScriptWide(f) {
 const PROFILERS = {
   nsys: ['NVIDIA Nsight Systems (nsys): a timeline of CUDA, MPI, NVTX and the OS', 'nsys profile --trace=cuda,nvtx,mpi,osrt --output=profile.%p --force-overwrite=true', 'module load nsight-systems', '*.nsys-rep'],
   ncu: ['NVIDIA Nsight Compute (ncu): each kernel in detail (much slower)', 'ncu --set full --export profile.%p --force-overwrite', 'module load nsight-compute', '*.ncu-rep'],
-  custom: ['another tool (perf, VTune, rocprof, …)', '', 'module load perf', '']};
+  rocprofv3: ['AMD ROCprofiler (rocprofv3): a trace of HIP, the kernels, copies and markers, with a summary (ROCm 6.2 and later)', 'rocprofv3 --runtime-trace --stats --output-format csv pftrace -d rocprof/%h.%p --', 'module load rocm', 'rocprof/'],
+  'rocprof-sys': ['AMD ROCm Systems Profiler (rocprof-sys, was Omnitrace): a timeline of CPU and GPU, MPI, by sampling', 'rocprof-sys-sample -o rocprof-sys --', 'module load rocm', 'rocprof-sys/'],
+  'rocprof-compute': ['AMD ROCm Compute Profiler (rocprof-compute, was Omniperf): each kernel in detail (runs the program several times)', 'rocprof-compute profile -n profile --', 'module load rocm', 'workloads/'],
+  custom: ['another tool (perf, VTune, the older rocprof, …)', '', 'module load perf', '']};
+// what opens a profiler's reports on your computer, and its tips (Profiling → How profiling works)
+const PROF_OPEN = {nsys: 'Nsight Systems', ncu: 'Nsight Compute', rocprofv3: 'Perfetto (<code>ui.perfetto.dev</code>: the <code>.pftrace</code> files) or a spreadsheet (the <code>.csv</code> summaries)',
+  'rocprof-sys': 'Perfetto (<code>ui.perfetto.dev</code>: the <code>.proto</code> files)', 'rocprof-compute': '<code>rocprof-compute analyze -p workloads/profile/…</code> (text, or its GUI with <code>--gui</code>)'};
 const profCommand = pr => ((pr && pr.command) || '').trim() || (PROFILERS[(pr || {}).tool] || [])[1] || '';
 function profIsHtml(pr) {
   const c = profCommand(pr);
@@ -7933,9 +7918,9 @@ function profileHtml(f) {
   const pr = f.profile || {}, tool = PROFILERS[pr.tool] ? pr.tool : '', T = PROFILERS[tool];
   const missing = tool && !(f.script || '').includes('{profile}');
   const sel = `<select data-s="profile.tool"><option value="">none</option>${Object.entries(PROFILERS).map(([k, [l]]) => `<option value="${k}" ${k === tool ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-  return `<div class="subhead">Profiling <span class="help">optional: runs with a profiler such as NVIDIA Nsight, its reports copied back with the outputs</span></div>
+  return `<div class="subhead">Profiling <span class="help">optional: runs with a profiler such as NVIDIA Nsight or AMD ROCprofiler, its reports copied back with the outputs</span></div>
     <div class="fields">${sfld('profiler', '', '', {html: sel})}
-    ${tool ? `${sfld('command', 'profile.command', pr.command || '', {mono: true, ph: T[1] || 'perf record -o perf.data --', hint: `the tool and its options, put where <code>{profile}</code> is: between the launcher and the program (ending in <code>--</code> if the tool needs it)${T[1] ? '; choosing the profiler fills in its usual one' : ''}. A report per MPI rank, with any launcher: ${tool === 'custom' ? 'a name per process, as the tool has it' : '<code>%p</code> (the process\'s id) in its name'}`})}
+    ${tool ? `${sfld('command', 'profile.command', pr.command || '', {mono: true, ph: T[1] || 'perf record -o perf.data --', hint: `the tool and its options, put where <code>{profile}</code> is: between the launcher and the program (ending in <code>--</code> if the tool needs it)${T[1] ? '; choosing the profiler fills in its usual one' : ''}. A report per MPI rank, with any launcher: ${tool === 'custom' ? 'a name per process, as the tool has it' : ['rocprof-sys', 'rocprof-compute'].includes(tool) ? 'the tool names them per rank itself' : '<code>%p</code> (the process\'s id) in its name'}`})}
       ${sfld('', '', '', {html: `<div class="notform meta" id="sf-profis">${profIsHtml(pr)}</div>`})}
       ${sfld('setup', 'profile.setup', pr.setup || '', {area: true, mono: true, rows: 2, lang: 'sh', ph: T[2], hint: 'shell lines before a profiled run, to make the tool available (a module), after the run settings'})}
       ${sfld('which runs', '', '', {html: sselect('profile.runs', pr.runs || 'first', [['first', 'only repeat 1 (the other repeats give clean times: use 2 or more)'], ['all', 'every run']])})}
@@ -7946,13 +7931,16 @@ function profileHtml(f) {
     ${missing ? `<div class="banner err" style="margin-top:6px">The job script has no <code>{profile}</code>: put it between the launcher and the program. <button class="small" data-sprofput>Put it in</button></div>` : ''}
     ${tool ? `<details style="margin-top:8px"><summary class="meta">How profiling works, and tips for ${esc(tool === 'custom' ? 'other tools' : tool)}</summary><div class="help"><ul>
       <li><code>{profile}</code> is the command in a profiled run and empty in the others. Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
-      <li>A report per MPI rank: <code>%p</code> in its name, the process's id, which works with any launcher (<code>srun</code>, <code>mpirun</code>, none). <code>%q{SLURM_PROCID}</code> (the rank) only with <code>srun</code>: <code>mpirun</code> does not set it (Open MPI's own: <code>%q{OMPI_COMM_WORLD_RANK}</code>).</li>
+      ${tool.startsWith('roc') ? '' : `<li>A report per MPI rank: <code>%p</code> in its name, the process's id, which works with any launcher (<code>srun</code>, <code>mpirun</code>, none). <code>%q{SLURM_PROCID}</code> (the rank) only with <code>srun</code>: <code>mpirun</code> does not set it (Open MPI's own: <code>%q{OMPI_COMM_WORLD_RANK}</code>).</li>`}
       <li>Profiling slows a run down: by default only repeat 1 is profiled, and the results table has a column <code>profiled</code> to leave those runs out of the timings.</li>
-      ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/rN/</code>: open them with ${tool === 'nsys' ? 'Nsight Systems' : 'Nsight Compute'} on your computer.</li>` : '<li>Its reports: add them as <a data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
+      ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/rN/</code>: open them with ${PROF_OPEN[tool] || 'the tool'} on your computer.</li>` : '<li>Its reports: add them as <a data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
       ${tool === 'nsys' ? '<li>Long runs: limit it, e.g. <code>--duration=60</code>, or <code>--capture-range=cudaProfilerApi</code> with cudaProfilerStart/Stop in the code; <code>--trace=cuda,nvtx</code> alone keeps reports small.</li>' : ''}
       ${tool === 'ncu' ? '<li>Nsight Compute replays each kernel many times: choose a few, e.g. <code>--kernel-name regex:solve --launch-skip 10 --launch-count 3</code>, and profile a small run (one rank).</li>' : ''}
-      ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, <code>rocprofv3 --kernel-trace -d rocprof --</code>. A report per rank: a name per process, as the tool has it (e.g. <code>rocprofv3 -d rocprof/%pid%</code>).</li>' : ''}
-      <li>The tool has to be on the compute nodes: load it in <i>setup</i> (e.g. <code>${esc(T[2])}</code>; on some machines it comes with <code>cudatoolkit</code> or the NVIDIA HPC SDK). <b>Check on the machines</b> looks for it on a login node, in the environment a profiled run has (in its uenv, if it runs in one).</li></ul></div></details>` : ''}`;
+      ${tool === 'rocprofv3' ? '<li>The command ends in <code>--</code> (the program follows). <code>-d rocprof/%h.%p</code>: a directory per host and process, so each MPI rank its own. Less: <code>--kernel-trace --stats</code> alone; more: <code>--sys-trace</code> (HSA too). Before ROCm 6.2: the older <code>rocprof</code> (another tool).</li>' : ''}
+      ${tool === 'rocprof-sys' ? '<li>The command ends in <code>--</code>. With MPI the sampler (<code>rocprof-sys-sample</code>) is the one to use: instrumenting at run time (<code>rocprof-sys-instrument</code>) can conflict with how MPI starts the ranks. Its settings: <code>ROCPROFSYS_*</code> variables in <i>setup</i> (e.g. <code>export ROCPROFSYS_USE_PID=ON</code> for a file per process).</li>' : ''}
+      ${tool === 'rocprof-compute' ? '<li>It runs the program once per group of counters (many times): profile a short run, and a few kernels (<code>-k NAME</code>). With MPI each rank its own directory under <code>workloads/profile/</code>.</li>' : ''}
+      ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, the older ROCm <code>rocprof --hip-trace -d rocprof</code>. A report per rank: a name per process, as the tool has it.</li>' : ''}
+      <li>The tool has to be on the compute nodes: load it in <i>setup</i> (e.g. <code>${esc(T[2])}</code>; ${tool.startsWith('roc') ? 'it comes with ROCm: <code>module load rocm</code>, or the machine\'s own module' : 'on some machines it comes with <code>cudatoolkit</code> or the NVIDIA HPC SDK'}). <b>Check on the machines</b> looks for it on a login node, in the environment a profiled run has (in its uenv, if it runs in one).</li></ul></div></details>` : ''}`;
 }
 const profWarnHtml = () => runPrev && (runPrev.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(runPrev.warnings, errHtml)}</div>` : '';
 function profCheckHtml() {

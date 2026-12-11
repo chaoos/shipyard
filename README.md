@@ -740,7 +740,7 @@ examples:
    step: `{build}`); a click writes `{prefix}/bin/app` into the script. It runs in the run's own
    directory. **`{env}`** loads its environment, on a line of its own before the first launch: the
    build's `env.sh` (of its snapshot), the run settings of machine, environment, code and study
-   (Configuration → *Runs*, *On each machine*, values used as environment variables, the profiler's
+   (Configuration → *Runs*, values used as environment variables, the profiler's
    setup lines), a stop if a variable they must set is not (`requires_run_env`), and a record of the
    environment as it then is (`shipyard-run.txt`). Nothing else loads it, so the run's `job.sh` is
    whole: `sbatch job.sh` (or `bash job.sh`) in its directory runs it as the job did. A script
@@ -758,12 +758,10 @@ examples:
    `--ntasks`, `--nodes × --ntasks-per-node`, `--gpus` (or `--gpus-per-node × --nodes`) / `--gpus-per-task`,
    or one per node with `--nodes` alone. When nothing gives it and the launch command, a rank wrapper or
    the script uses `{ntasks}`, the runs are not submitted (the preview says why) — never a guess.
-   *On each machine*: the study's own run settings on one machine (or `M%E`) when they differ there,
-   e.g. its account: sbatch options (over the configuration's and the job script's; `--nodes`,
-   `--ntasks`, `--time` stay the script's), env lines (after the configuration's) and `{launcher}`
-   (e.g. `mpirun -n {ntasks}` on a machine without Slurm; `{nodes}` and `{ntasks}` of the script's
-   `#SBATCH` lines, here and in the configuration's `launch`). Kept as `[on."daint"]` (`launch`, `sbatch`, `env`) in study.toml;
-   the environment's (`[on."daint%gnu"]`) win over the machine's. With several machines, the
+   What differs between machines (an account, a partition, modules, the launch command: `mpirun -n
+   {ntasks}` on a machine without Slurm) goes in the configuration, the machine's or its environment's run
+   settings (Configuration → *Runs*), or in the script by `{machine}` (`case {machine} in …`); a study's
+   own `[on."MACHINE"]` tables are no longer read (a study.toml with one is an error saying so). With several machines, the
    Summary warns about `--account`, `--partition`, `--qos`, `--constraint`, `--reservation` in the
    job script (every machine gets them), and about a launcher chosen for the study that a machine is
    not configured for.
@@ -772,13 +770,16 @@ examples:
    a program in a `bin/` an executable file, anything else there at all. A run whose script names
    one that is not fails before it is submitted, with what the directory has instead (a path
    with a shell variable, `$EXE`, is not checked); the other runs are submitted.
-   *Profiling* (optional): NVIDIA Nsight Systems (`nsys`), Nsight Compute (`ncu`) or another tool, and
-   its *command*, the tool and its options (`perf record -o perf.data --`; choosing `nsys` or `ncu` fills
+   *Profiling* (optional): NVIDIA Nsight Systems (`nsys`), Nsight Compute (`ncu`), AMD ROCprofiler
+   (`rocprofv3`, ROCm 6.2 and later), the ROCm Systems Profiler (`rocprof-sys`, was Omnitrace) and Compute
+   Profiler (`rocprof-compute`, was Omniperf), or another tool, and
+   its *command*, the tool and its options (`perf record -o perf.data --`; choosing one of those fills
    in its usual one, to adjust; `[profile] command`, before `options`: still read). `{profile}` is the
    command in a profiled run, empty in the others: `{launcher} {profile} {prefix}/bin/app {args}`; the form
    shows it as the job script has it (and the placeholders beside it). A report per MPI rank: `%p` in
-   its name, the process's id (the default of `nsys` and `ncu`: `--output=profile.%p`), with any
-   launcher; `%q{SLURM_PROCID}` (the rank) only with `srun`. Warned of: a command
+   its name, the process's id (the default of `nsys` and `ncu`: `--output=profile.%p`; of `rocprofv3`:
+   `-d rocprof/%h.%p`, a directory per host and process; `rocprof-sys` and `rocprof-compute` name theirs per
+   rank themselves), with any launcher; `%q{SLURM_PROCID}` (the rank) only with `srun`. Warned of: a command
    that names `SLURM_PROCID` (only `srun` sets it) on a machine without Slurm, and runs of several tasks
    whose report has no part per rank in its name (the ranks would write one report, over each other).
    By default only repeat 1 is profiled; the results table says
@@ -787,7 +788,7 @@ examples:
    of the study has there before its launch (the build's `env.sh`, the run settings of machine,
    environment, codes and study, the setup lines), inside its uenv (`#SBATCH --uenv`, `--view`) if it
    runs in one. The
-   reports (`*.nsys-rep`, `*.ncu-rep`) are copied back with the outputs.
+   reports (`*.nsys-rep`, `*.ncu-rep`; the AMD tools' directories: `rocprof/`, `rocprof-sys/`, `workloads/`) are copied back with the outputs.
    **`shipyard_capture`** (optional; a script that does not use it runs as written): a command's stdout
    and/or stderr into a file, each line marked as one or the other and, if asked, timed:
    ```bash

@@ -31,7 +31,7 @@ from .capture import MANIFEST as CAPTURES, add_capture, parse_captures, strip_ca
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
 from .studies import (TRIAL, KEPT, outside_blocks_of, kept_of, column_units, col_of, split_names, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, uenv_run, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv, FAILED, FINAL, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
-                      merge_run, on_settings, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
+                      merge_run, results_csv, run_dir_name, run_layers, set_lines, shell_runner, study_files, study_from_form,
                       study_sources, study_to_form, study_toml, task_file, write_if_changed, own_options, ph_tokens, sbatch_options,
                       script_header_end, as_lines, value_text, SHORT_OPTIONS, ENV_TOKEN, drop_skipped, point_dir_of, is_warm)
 from .config import PLACEHOLDER, run_table
@@ -757,10 +757,10 @@ class Runs:
         seen.add((label, t))
         ct = cfg.targets[t]
         layers = [(None, cfg.machines[ct["_machine"]].get("run", {})), (None, ct.get("_env_run", {})), (None, cfg.codes[c].get("run", {}))]
-        merged, on = merge_run(layers), on_settings(s.on, t)
+        merged = merge_run(layers)
         own = merged["launcher"] or "slurm"
-        out.append({"target": t, "launcher": s.launcher or own, "own": own, "sbatch": merge_options(merged["sbatch"] + on["sbatch"]),
-                    "config_sbatch": merged["sbatch"], "on": bool(on["sbatch"] or on["env"] or on["srun"] is not None)}
+        out.append({"target": t, "launcher": s.launcher or own, "own": own, "sbatch": merge_options(merged["sbatch"]),
+                    "config_sbatch": merged["sbatch"]}
                    | ({"code": label} if len(labels) > 1 else {}))
     return out
 
@@ -1344,9 +1344,9 @@ rm -rf "$d"
       layers = run_layers(self.config(), s.code, target, inst, [])
     except Exception:
       return None
-    merged, on = merge_run(layers), on_settings(s.on, target)
+    merged = merge_run(layers)
     launcher = s.launcher or merged["launcher"] or "slurm"
-    srun = on["srun"] if on["srun"] is not None else merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
+    srun = merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
     uses = lambda text: any(m[4] == "ntasks" or (m[2] and "ntasks" in (n for n, _ in EXPR_NAME.findall(m[2])))  # noqa: E731
                             for m in ANY_PH.finditer(text or ""))  # ({ntasks}, {ntasks / 4})
     script = s.script_text if isinstance(getattr(s, "script_text", None), str) else ""
@@ -1416,9 +1416,8 @@ rm -rf "$d"
     layers = run_layers(cfg, c0, t, i0, r["order"])
     merged = merge_run(layers)
     merged_of = {sl: merged if sl == sl0 else merge_run(run_layers(cfg, code_at[sl], t, insts[sl], renders[sl]["order"])) for sl in renders}
-    on = on_settings(s.on, t)  # (the study's own on this machine: over the configuration's and the job script's)
     launcher = s.launcher or merged["launcher"] or "slurm"
-    srun = on["srun"] if on["srun"] is not None else merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
+    srun = merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
     values["launcher"] = ""  # (filled with the job script: {nodes}, {ntasks} of its #SBATCH lines, e.g. mpirun -n {ntasks})
     # run vars ([... .run] vars of the machine, environment, codes): over a build var of the name, not over shipyard's own
     rv = {k: text_of(x) for k, x in merged["vars"].items()}
@@ -1451,11 +1450,10 @@ rm -rf "$d"
     sc = s.script_of(values, late={"launcher": launch}, subs=subs, tree=tree)
     values = sc["values"]
     fill = lambda text, where: s.fill(text, values, where)  # noqa: E731
-    env_of = {c: [fill(line, "run env") for line in m["env"]] + [fill(line, f"on.{t} env") for line in on["env"]] + sc["runtime"]["env"]
+    env_of = {c: [fill(line, "run env") for line in m["env"]] + sc["runtime"]["env"]
               for c, m in merged_of.items()}
     run_env = list(dict.fromkeys(x for e in env_of.values() for x in e))
-    sbatch = merge_options([fill(o, "sbatch") for m in merged_of.values() for o in m["sbatch"]] + sc["sbatch"]
-                           + [fill(o, f"on.{t} sbatch") for o in on["sbatch"]])
+    sbatch = merge_options([fill(o, "sbatch") for m in merged_of.values() for o in m["sbatch"]] + sc["sbatch"])
     files = {}
     for x in s.files:
       try:
@@ -1582,9 +1580,6 @@ rm -rf "$d"
     script_name = str((sd.get(s.code) if isinstance(sd, dict) else sd) or "") or "the job script"
     js = layer(f"job script {script_name}" if s.data.get("script") else "the job script", f"{s.name}/{script_name}",
                "the study's job script: its #SBATCH lines (and tasks per run), the script of each run", ["study", "script"])
-    keys = [mach] if t == mach else [mach, t]
-    on_l = {k: layer(f"the study on {k}", f"{s.name}: on.\"{k}\"", "the study's own settings on this machine (On each machine): they win",
-                     ["study", "on"]) for k in keys if s.on.get(k)}
     pl = layer(f"this point ({p['slug']})", f"{s.name}: values", "the study's values at this point (What varies, and the values worked out of them)",
                ["study", "values"])
     rl = layer(f"this run (repeat {run['rep']})", "", "the run itself: its own directory, its repeat")
@@ -1613,9 +1608,6 @@ rm -rf "$d"
       opt(tpls[i] if len(tpls) == len(own_js) else None, o, js)
     for o in sc["added"]:
       opt(None, o, js, f"of tasks per run ({s.tasks})")
-    for k in keys:
-      for o in (s.on.get(k) or {}).get("sbatch", []):
-        opt(o, fill(o, f"on.{k} sbatch"), on_l[k])
     opts = []
     for o in sbatch:
       e = ev[key(o)][-1]
@@ -1630,9 +1622,6 @@ rm -rf "$d"
         if line not in seen:
           seen.add(line)
           env_lines.append({"tokens": ph_tokens(line, values), "text": fill(line, "run env"), "layer": n})
-    for k in keys:
-      for line in as_lines((s.on.get(k) or {}).get("env")):
-        env_lines.append({"tokens": ph_tokens(line, values), "text": fill(line, f"on.{k} env"), "layer": on_l[k]})
     for line, v in zip(sc["runtime"]["env"], sc["runtime"]["env_from"]):
       env_lines.append({"tokens": [{"t": line}], "text": line, "layer": js if v == "profile" else pl,
                         "why": "the profiler's setup (Profile)" if v == "profile" else f"the value {v}, used as an environment variable"})
@@ -1641,9 +1630,7 @@ rm -rf "$d"
         L[e["layer"]]["decides"].append("run env")
 
     # {launcher}: the launch command and the rank wrapper
-    srun_l = next((on_l[k] for k in reversed(keys) if "srun" in (s.on.get(k) or {})), None)
-    if srun_l is None:
-      srun_l = next((n for (where, tbl), n in reversed(list(zip(layers, cl))) if "srun" in run_table(tbl, where)), None)
+    srun_l = next((n for (where, tbl), n in reversed(list(zip(layers, cl))) if "srun" in run_table(tbl, where)), None)
     rw_l = next((n for (where, tbl), n in reversed(list(zip(layers, cl))) if "rank_wrapper" in run_table(tbl, where)), None)
     for n, what in ((srun_l, "launch"), (rw_l, "rank_wrapper")):
       if n is not None:

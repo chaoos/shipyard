@@ -32,7 +32,7 @@ from .params import instance_name, split_instance, value_text
 
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
-              "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "on", "shared",
+              "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "shared",
               "show_repeats", "one_run", "run_groups"}
 OUTPUT_KEYS = {"name", "path", "about"}
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
@@ -77,13 +77,21 @@ USE_DEFAULT_TEXT = {"flag": "--{name} {}", "file": "{name} = {}", "env": "{name}
                     "template": "@{name}@", "branch": "{}", "patch": "{{name}}"}
 # Profilers ([profile]): {profile} in the job script is the tool and its options in the runs profiled (else empty);
 # their reports are copied back. %q{VAR} is the tool's (an environment variable in the report's name).
-# A report per rank, whatever the launcher (srun, mpirun, none): %p, the process's id (SLURM_PROCID: only srun sets it).
+# A report per rank, whatever the launcher (srun, mpirun, none): %p, the process's id (SLURM_PROCID: only srun sets it);
+# per_rank: the tool names them per rank itself.
 PROFILERS = {
   "nsys": {"label": "NVIDIA Nsight Systems", "exe": "nsys",
            "options": "profile --trace=cuda,nvtx,mpi,osrt --output=profile.%p --force-overwrite=true",
            "collect": ["*.nsys-rep", "*.qdrep"]},
   "ncu": {"label": "NVIDIA Nsight Compute", "exe": "ncu",
           "options": "--set full --export profile.%p --force-overwrite", "collect": ["*.ncu-rep"]},
+  # (AMD, ROCm: each writes a directory, copied back whole; %p, %h: rocprofv3's process id, host)
+  "rocprofv3": {"label": "AMD ROCprofiler (rocprofv3)", "exe": "rocprofv3",
+                "options": "--runtime-trace --stats --output-format csv pftrace -d rocprof/%h.%p --", "collect": ["rocprof"]},
+  "rocprof-sys": {"label": "AMD ROCm Systems Profiler (rocprof-sys)", "exe": "rocprof-sys-sample",
+                  "options": "-o rocprof-sys --", "collect": ["rocprof-sys", "rocprofsys-*-output"], "per_rank": True},
+  "rocprof-compute": {"label": "AMD ROCm Compute Profiler (rocprof-compute)", "exe": "rocprof-compute",
+                      "options": "profile -n profile --", "collect": ["workloads"], "per_rank": True},
   "custom": {"label": "another tool", "exe": None, "options": "", "collect": []}}
 PROFILE_KEYS = {"tool", "command", "options", "setup", "runs", "collect"}
 PER_RANK = re.compile(r"%q\{|%p|RANK|PROCID")  # (a report's name with a part per rank)
@@ -706,6 +714,9 @@ class Study:
     except tomllib.TOMLDecodeError as e:
       raise ValueError(f"{self.path}: {e}") from None
     self.mtime = self.path.stat().st_mtime
+    if "on" in d:  # (the study's run settings per machine, [on."M"]: gone; the configuration's per machine stay)
+      raise ValueError(f"{self.path}: [on.\"MACHINE\"] is no longer read: a machine's sbatch options, env lines and launch "
+                       f"command go in the configuration (Configuration → Runs: the machine's or its environment's)")
     unknown = set(d) - STUDY_KEYS
     if unknown:
       raise ValueError(f"{self.path}: unknown key(s) {', '.join(sorted(unknown))} (allowed: {', '.join(sorted(STUDY_KEYS))})")
@@ -767,7 +778,6 @@ class Study:
           raise ValueError(f"{self.name}: {c}:{v} is built on none of {', '.join(targets)}")
         self.targets_of[c][v] = list(dict.fromkeys(ts))
     self.variants, self.targets = self.variants_of[self.code], self.targets_of[self.code]  # variant -> [targets]
-    self.on = check_on(d.get("on", {}), list(dict.fromkeys(t for c in self.codes for ts in self.targets_of[c].values() for t in ts)), cfg, self.name)
     bt = d.get("build_target", [])  # (only these targets of the code are built: its build_target command; several codes: of each)
     if isinstance(bt, dict):
       bad = sorted(set(bt) - set(self.codes))
@@ -1353,7 +1363,7 @@ class Study:
       if no:
         out.append(f"the profiler's command names SLURM_PROCID, which only srun sets: not on {', '.join(no)} (no Slurm), "
                    f"so every rank writes the same report there: %p (the process's id) is one per rank with any launcher")
-    elif not PER_RANK.search(pr["text"]):
+    elif not PER_RANK.search(pr["text"]) and not (PROFILERS.get(pr["tool"]) or {}).get("per_rank"):
       many = {}
       for r in runs:
         n = (r.get("res") or {}).get("ntasks") or 1
@@ -1991,60 +2001,6 @@ def run_layers(cfg: Config, code: str, target: str, variant: str, needs_order: l
          (f"machines.{t['_machine']}.envs.{t['_env']}.run", t.get("_env_run", {}))]
   out += [(f"codes.{d}.run", cfg.codes[d].get("run", {})) for d, _ in needs_order]
   out.append((f"codes.{code}.run", cfg.codes[code].get("run", {})))
-  return out
-
-
-ON_KEYS = {"sbatch", "env", "launch"}
-# (what the job script sets for every machine: {nodes}, {ntasks} and the node-hours come from it)
-ON_SCRIPT_OPTIONS = {"--nodes", "--ntasks", "--ntasks-per-node", "--time"}
-
-
-def check_on(on, targets: list[str], cfg, where: str) -> dict:
-  """[on."M"] and [on."M%E"] of a study: its run settings on one machine (or environment of one), over the
-  configuration's and its job script's: sbatch options (they win), env lines (after the configuration's), srun."""
-  if not isinstance(on, dict):
-    raise ValueError(f"{where}: [on.\"MACHINE\"] tables (sbatch, env, launch)")
-  machines = {cfg.targets[t]["_machine"] for t in targets}
-  out = {}
-  for k, x in on.items():
-    w = f"{where}: on.{k}"
-    if k not in machines and k not in targets:
-      raise ValueError(f"{w}: not one of its machines ({', '.join(sorted(machines | set(targets)))})")
-    if not isinstance(x, dict) or set(x) - ON_KEYS:
-      raise ValueError(f"{w}: a table of sbatch, env, launch")
-    x = run_table(x, w)
-    item = {}
-    if "sbatch" in x:
-      if not isinstance(x["sbatch"], list) or not all(isinstance(o, str) for o in x["sbatch"]):
-        raise ValueError(f"{w}: sbatch = [\"--account=s1234\", …]")
-      opts, own = sbatch_options("".join(f"#SBATCH {o}\n" for o in x["sbatch"]))
-      if own:
-        raise ValueError(f"{w}: {', '.join(own)}: shipyard sets it")
-      script = [o for o in opts if o.split("=", 1)[0] in ON_SCRIPT_OPTIONS]
-      if script:
-        raise ValueError(f"{w}: {', '.join(script)}: the job script's (it gives {{nodes}}, {{ntasks}}, the node-hours)")
-      item["sbatch"] = opts
-    if "env" in x:
-      item["env"] = as_lines(x["env"])
-    if "srun" in x:
-      if not isinstance(x["srun"], str):
-        raise ValueError(f"{w}: launch = a text (the launch command, {{launcher}})")
-      item["srun"] = x["srun"]
-    out[k] = item
-  return out
-
-
-def on_settings(on: dict, target: str) -> dict:
-  """A study's run settings on a target: of its machine, then of the target itself (they win)."""
-  out = {"sbatch": [], "env": [], "srun": None}
-  for k in (target.partition("%")[0], target):
-    x = on.get(k) or {}
-    out["sbatch"] += x.get("sbatch", [])
-    out["env"] += x.get("env", [])
-    if "srun" in x:
-      out["srun"] = x["srun"]
-    if k == target:
-      break
   return out
 
 
@@ -3685,8 +3641,6 @@ def study_to_form(data: dict, d: Path) -> dict:
        if isinstance(data.get("build_target"), dict) else {}),
     "tasks": str(data.get("tasks", "")),
     "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")),
-    "on": [{"key": str(k), "sbatch": "\n".join(str(o) for o in (x or {}).get("sbatch", [])), "env": "\n".join(as_lines((x or {}).get("env"))),
-            "srun": str((x or {}).get("launch", ""))} for k, x in (data.get("on") or {}).items()],
     "outputs": [dict(o, keep=o["name"] in keep or any(out_name(e.get("file") or "stdout") == o["name"] for e in whole)) for o in outputs],
     "read_files": [{"path": p, "by": by} for p, by in read_files.items()],
     "keep_std": {k: k in keep or any((e.get("file") or "stdout") == k for e in whole) for k in STD_FILES},
@@ -3854,19 +3808,6 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
       data["build_target"] = list(dict.fromkeys(bt))
   if t("launcher"):  # (the page's launcher: slurm, shell; written as scheduler = slurm, none)
     data["scheduler"] = "none" if t("launcher") == "shell" else t("launcher")
-  on = {}
-  for x in f.get("on") or []:  # (the study's run settings on one machine: sbatch options one per line, env lines, srun)
-    k = str(x.get("key") or "").strip()
-    opts = [o.strip() for o in str(x.get("sbatch") or "").replace("\r\n", "\n").split("\n") if o.strip() and not o.strip().startswith("#")]
-    env = [ln for ln in str(x.get("env") or "").replace("\r\n", "\n").split("\n") if ln.strip()]
-    srun = str(x.get("srun") or "").strip()
-    if not k or not (opts or env or srun):
-      continue
-    if k in on:
-      raise ValueError(f"run settings on {k}: twice")
-    on[k] = {**({"sbatch": opts} if opts else {}), **({"env": env} if env else {}), **({"launch": srun} if srun else {})}
-  if on:
-    data["on"] = on
   files = {}
   # the run groups (each two builds or more), and the job scripts: one per code with builds that run
   # alone and one per group (job.CODE.sbatch, job.groupN.sbatch), or one for all
@@ -4191,8 +4132,6 @@ def study_toml(data: dict) -> str:
       for g, vs in data[t].items() if t == "zip" else ():  # ([zip.A]: a group of paired values)
         if isinstance(vs, dict):
           lines += ["", f"[zip.{toml_key(g)}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in vs.items()]
-  for k, x in (data.get("on") or {}).items():  # (the study's run settings on a machine: [on."M"])
-    lines += ["", f"[on.{toml_key(k)}]"] + [f"{toml_key(a)} = {toml_value(v, multiline=True)}" for a, v in x.items()]
   for t in ("use", "patch", "files", "output", "extract", "derive", "plot"):
     for e in data.get(t, []):
       subs = {k: v for k, v in e.items() if t == "plot" and k == "functions" and isinstance(v, list) and all(isinstance(x, dict) for x in v)}
