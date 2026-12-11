@@ -230,6 +230,18 @@ class History:
     except OSError:
       return None
 
+  def blob_put(self, text: str) -> str:
+    """A text into blobs (once, by its hash): its hash."""
+    h = blob_hash(text)
+    with self.lock:
+      self.db.execute("INSERT OR IGNORE INTO blobs (hash, text) VALUES (?, ?)", (h, text))
+      self.db.commit()
+    return h
+
+  def blob_get(self, h: str) -> str | None:
+    r = self.q("SELECT text FROM blobs WHERE hash=?", (h,))
+    return r[0]["text"] if r else None
+
   def history_last(self, kind, name) -> dict | None:
     rows = self.q("SELECT * FROM versions WHERE kind=? AND name=? ORDER BY n DESC LIMIT 1", (kind, name))
     return rows[0] if rows else None

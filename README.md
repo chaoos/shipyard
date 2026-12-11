@@ -1013,7 +1013,13 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   --again [--runs N] [--warmup N]`; one run: *Run again* in its details (a new run of it). A run that would be submitted
   differently now (the study, its build or its job script changed; a point the study no longer has) is
   **outdated**: kept, marked, out of `results.csv`, and Results, Post-process and Plot leave it out unless
-  *N outdated runs* is ticked (a box beside the warm-up ones). *Cancel* acts on all points or the chosen
+  *N outdated runs* is ticked (a box beside the warm-up ones). Click an *outdated* badge for what changed, of
+  each reason: the job script and its files, the run environment and the sbatch options as the run had them
+  against now (a diff; shipyard keeps them as submitted — of a run from before that, the files as written into
+  its directory on the machine, else the study's files of the version it was made from); built anew: the
+  environment of each build (modules, compilers, paths: − then, + now; a build on another login node with the
+  same environment is not new); the changes to the build (patches, CMake and make settings) or its commit, with
+  the commits between; pinned anew: the commits between. *Cancel* acts on all points or the chosen
   ones, on all machines or one (*on*, `--on MACHINE`); a run's details (click it) have *Cancel*, *Run
   again* (*Try again*) and *Delete* (a trial run: *Delete trial data*), each enabled when it applies;
   **Delete runs…** lists the runs kept (not under way), each with what it takes here (its files copied back) and

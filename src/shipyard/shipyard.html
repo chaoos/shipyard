@@ -537,6 +537,13 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .tstates { display: inline-flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 12.5px; }
 .banner.trial { background: var(--run-bg); color: var(--run); margin: 6px 0 0; padding: 6px 10px; white-space: normal; }  /* (its text written over several lines of the page's code: not kept) */
 dialog.ask.wide { max-width: min(760px, calc(100vw - 32px)); width: 760px; }
+.badge.oldb { cursor: pointer; }
+.badge.oldb:hover { text-decoration: underline; }
+#old-dlg { width: 900px; max-width: min(900px, calc(100vw - 32px)); }
+#old-dlg .olditem { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
+#old-dlg .oldwhy { font-weight: 600; margin-bottom: 4px; }
+#old-dlg .vhfile { margin: 6px 0; }
+#old-dlg .oldbetween { margin: 4px 0; }
 dialog.ask .picklist { max-height: 34vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 4px 0 10px; }
 dialog.ask .picklist label { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; cursor: pointer; }
 dialog.ask .picklist label.off { opacity: .5; cursor: default; }
@@ -901,6 +908,14 @@ const warmBadge = x => isWarm(x) ? ` <span class="badge warm" title="${esc(WARM_
 // study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
 let runOld = false;
 const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...(r.run.outdated || []), ...(r.run.points && (r.run.subs_gone || []).includes(r.slug) ? ['no longer one of the study\'s points'] : [])];
+// the outdated badge of a run: click, what changed (openOutdated; before the run's own click: its output)
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-outdated]');
+  if (b) { ev.stopPropagation(); ev.preventDefault(); openOutdated(b.dataset.outdated); return; }
+  if (ev.target.closest('#old-dlg [data-oldclose]')) $('#old-dlg').close();
+}, true);
+// the outdated badge of a run: click, what changed (openOutdated)
+const oldBadge = (id, why) => `<span class="badge s-stale oldb" data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
 const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has): left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
 const ACTIVE = ['queued', 'starting', 'running'];
 // the options of the log view (kept in the browser): autoscroll, timestamps, line numbers; by default timestamps only
@@ -4358,27 +4373,12 @@ function vhistHtml(kind, name) {
   if (!v) return list;
   const label = f => f === 'TOML' ? `${v.as_name || h.data.shown}.toml` : f;
   const d = h.diff;
-  const lines = ls => {  // (each line with the file's line number: of the new file, a removed line of the old one)
-    let a = 0, b = 0, w = 1;
-    const out = ls.map(l => {
-      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
-      let n = '';
-      if (m) { a = +m[1]; b = +m[2]; }
-      else if (l[0] === '-') n = a++;
-      else if (l[0] === '+') n = b++;
-      else { n = b++; a++; }
-      w = Math.max(w, String(n).length);
-      return `<span class="${m ? 'dl dh' : l[0] === '+' ? 'da' : l[0] === '-' ? 'dr' : 'dl'}"><span class="dn">${n}</span><span>${esc(l)}</span></span>`;
-    });
-    return {html: out.join(''), w};
-  };
-  const diffBox = ls => { const x = lines(ls); return `<div class="logbox">${lnOptsHtml()}<pre class="log sdiff vdiff${logOpt.ln ? ' lnum' : ''}" data-textv style="--lnw:${x.w}ch">${x.html}</pre></div>`; };
   let body = '<p class="meta pulse">loading…</p>';
   if (d && d.error) body = `<div class="err-inline">${esc(d.error)}</div>`;
   else if (d) {
     const ch = d.files.filter(f => f.status !== 'same'), same = d.files.filter(f => f.status === 'same');
     body = (ch.length ? ch.map(f => `<div class="vhfile"><code>${esc(label(f.name))}</code> <span class="meta">${f.status}${f.status === 'added' && d.a === 'nothing' ? '' : ''}</span>
-        ${diffBox(f.diff)}</div>`).join('')
+        ${udiffBox(f.diff)}</div>`).join('')
       : `<p class="meta">${h.against === 'now' ? 'The same as now.' : 'Nothing changed in its files.'}</p>`)
       + (same.length ? `<p class="meta">unchanged: ${same.map(f => esc(label(f.name))).join(', ')}</p>` : '');
   }
@@ -4426,6 +4426,78 @@ const deletedHtml = xs => !(xs || []).length ? '' : `<div class="sep"></div><det
   return `<a class="item" data-hdel="${x.kind}" data-hkey="${esc(x.key)}" data-hlabel="${esc(`Removed ${what} ${x.title || x.name}`)}" title="Its versions until it was removed; restore one">${ico(what)}${esc(x.title || x.name)}${x.title && x.title !== x.name ? ` <span class="meta mono">${esc(x.name)}</span>` : ''}
     <span class="meta">${what}, removed ${ago(x.at)}${x.note ? ' ' + esc(x.note) : ''}</span></a>`;
 }).join('')}</details>`;
+// A unified diff (its lines, without the file lines), each line with the file's line number: of the new file, a
+// removed line of the old one's (shown with Line numbers)
+function udiffBox(ls, opts = true) {
+  let a = 0, b = 0, w = 1;
+  const out = ls.map(l => {
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
+    let n = '';
+    if (m) { a = +m[1]; b = +m[2]; }
+    else if (l[0] === '-') n = a++;
+    else if (l[0] === '+') n = b++;
+    else { n = b++; a++; }
+    w = Math.max(w, String(n).length);
+    return `<span class="${m ? 'dl dh' : l[0] === '+' ? 'da' : l[0] === '-' ? 'dr' : 'dl'}"><span class="dn">${n}</span><span>${esc(l)}</span></span>`;
+  });
+  return `<div class="logbox">${opts ? lnOptsHtml() : ''}<pre class="log sdiff vdiff${logOpt.ln ? ' lnum' : ''}" data-textv style="--lnw:${w}ch">${out.join('')}</pre></div>`;
+}
+// Why a run is outdated, and of each reason what changed (/api/run/ID/outdated): its job script and files, run
+// environment, sbatch options (as it ran, against as it would run now), its builds (built anew: their environments;
+// another commit, other changes to the build), the study's pin, a point the study no longer has
+async function openOutdated(id) {
+  const old = $('#old-dlg'); if (old) old.remove();
+  const dl = document.createElement('dialog');
+  dl.id = 'old-dlg'; dl.className = 'ask wide';
+  dl.innerHTML = `<div class="row"><h4 style="margin:0">Run ${id}: why it is outdated</h4><span style="margin-left:auto"><button data-oldclose title="Close">✕</button></span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
+  document.body.appendChild(dl);
+  dl.addEventListener('close', () => dl.remove());
+  dl.showModal();
+  let d;
+  try { d = await api(`/api/run/${id}/outdated`); } catch (e) { dl.querySelector('.oldbody').innerHTML = `<div class="err-inline">${esc(e.message)}</div>`; return; }
+  const body = dl.querySelector('.oldbody');
+  if (body) body.innerHTML = outdatedHtml(d);
+}
+const commitHtml = c => !c ? '<span class="meta">none (follows the variant)</span>' : `<code>${esc(c.sha.slice(0, 12))}</code>${c.subject ? ` ${esc(c.subject)}` : ''}${c.date ? ` <span class="meta">${esc(c.date)}</span>` : ''}`;
+const betweenHtml = b => !b || !b.commits.length ? '' : `<details class="oldbetween"><summary class="meta">${b.commits.length + b.more} commit${b.commits.length + b.more > 1 ? 's' : ''} ${b.back ? 'back (now an older one)' : 'between them'}</summary>
+  <div class="mono" style="font-size:12px">${b.commits.map(c => `<div><code>${esc(c.sha)}</code> ${esc(c.subject)} <span class="meta">${esc(c.date)}</span></div>`).join('')}${b.more ? `<div class="meta">… and ${b.more} more</div>` : ''}</div></details>`;
+const buildHtml = b => `build <b>${b.id}</b> <span class="meta">${b.finished ? `finished ${ago(b.finished)}` : ''}${b.sha ? ` · <code>${esc(b.sha.slice(0, 12))}</code>` : ''}${b.subject ? ' ' + esc(b.subject) : ''}</span>`;
+function outdatedHtml(d) {
+  const r = d.run;
+  const head = `<p class="meta">${esc(r.target)} · <code>${esc(r.slug || '')}</code> · repeat ${r.rep}${r.submitted ? ` · submitted ${ago(r.submitted)}` : ''}${r.settings ? ` · ${versionRef(r.settings, 'study')}` : ''}</p>`;
+  if (!d.items.length) return head + '<p>Not outdated (any more): it is as it would run now.</p>';
+  const AS = {recorded: '', submitted: 'As it was submitted (the paths of its build\'s snapshot as <code>snapshots/b…</code>), against as it would be now:',
+    none: 'Not known how: the run is from before shipyard kept its job script, and from before the study\'s history.'};
+  const box = (ls, none = 'Only the paths differ (its directories, the root): they do not count.') => ls && ls.length ? udiffBox(ls, false) : `<p class="meta">${none}</p>`;
+  const item = e => {
+    let h = '';
+    if (e.kind === 'script') {
+      h = e.as === 'there' ? '<p class="meta">As written into its directory on the machine when it was submitted (the paths of its build\'s snapshot as <code>snapshots/b…</code>), against as it would run now:</p>'
+        : e.as === 'version' ? `<p class="meta">The job script as the run had it was not kept (runs from before shipyard kept it): the study's files of ${versionRef(e.version, 'study')} it was made from, against now (the job script as written, not as filled in).</p>`
+        : e.as === 'none' ? `<p class="meta">${AS.none}</p>` : '<p class="meta">As it ran (filled in), against as it would run now:</p>';
+      h += (e.files || []).map(f => `<div class="vhfile"><code>${esc(f.name)}</code> <span class="meta">${f.status === 'added' ? 'new now' : f.status === 'removed' ? 'not there now' : f.status}</span>${box(f.diff, 'Only the paths differ.')}</div>`).join('')
+        || (e.as === 'none' ? '' : '<p class="meta">No difference in its files (as kept).</p>');
+    } else if (e.kind === 'env' || e.kind === 'sbatch') {
+      h = `<p class="meta">${AS[e.as] || (e.kind === 'env' ? 'The lines of its run environment as it ran, against now:' : 'Its sbatch options as it ran, against now:')}</p>${box(e.diff)}`;
+    } else if (e.kind === 'build') {
+      h = e.builds.map(b => `<div class="vhfile">${esc(b.then.code)}: ${buildHtml(b.then)} → ${b.now ? buildHtml(b.now) : '<span class="meta">none of it now</span>'}
+        ${b.diff ? `<p class="meta">The environment of each (modules, compilers, MPI, …), as the build found it: − then, + now</p>${box(b.diff)}` : b.now ? '<p class="meta">Not known how their environments differ: one of them has no fingerprint.</p>' : ''}</div>`).join('');
+    } else if (e.kind === 'pin') {
+      h = `<div class="vhfile">${esc(e.code)}: ${commitHtml(e.then)} → ${commitHtml(e.now)}${betweenHtml(e.between)}</div>`;
+    } else if (e.kind === 'instance') {
+      h = e.builds.map(b => `<div class="vhfile"><b>${esc(b.code)}</b> <code>${esc(b.then || '')}</code> → <code>${esc(b.now)}</code>
+        ${b.variant ? `<div>variant <code>${esc(b.variant[0] || '')}</code> → <code>${esc(b.variant[1])}</code></div>` : ''}
+        ${b.commit ? `<div>commit ${commitHtml(b.commit[0])} → ${commitHtml(b.commit[1])}${betweenHtml(b.between)}</div>` : ''}
+        ${b.recipe ? `<div class="meta" style="margin-top:4px">The study's changes to the build (patches, CMake and make settings, …): − then, + now</div>${box(b.recipe, 'The same.')}` : ''}</div>`).join('');
+    } else if (e.kind === 'unknown') {
+      h = '<p class="meta">Its fingerprint (of its job script, run environment and sbatch options) was not recorded when it was submitted: whether it would run the same now is not known. Run it again to have one that is.</p>';
+    } else if (e.kind === 'gone') {
+      h = '<p class="meta">Its point, machine or run group is not one of the study\'s now: it stays as it ran (Delete runs… removes it).</p>';
+    }
+    return `<div class="olditem"><div class="oldwhy">${esc(e.why)}</div>${h}</div>`;
+  };
+  return head + d.items.map(item).join('');
+}
 function openDeletedHist(kind, key, label, sel, against) {  // (a removed one's history; or a version a build or run was made from: sel, against now)
   const old = $('#vhist-dlg'); if (old) old.remove();
   const dl = document.createElement('dialog');
@@ -4589,7 +4661,7 @@ function askDeleteRuns(d) {
         <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => (n => `<a href="#" data-dkind="${k}">${l} (${n})</a>`)(runs.filter(f).length)).join(' · ')} · <a href="#" data-dkind="none">none</a></div>
         <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>rep</th><th>state</th><th class="num">here</th><th class="num">there</th></tr>
         ${runs.map(r => `<tr><td><input type="checkbox" data-did="${r.id}" ${r.outdated.length ? 'checked' : ''}></td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} point${r.npoints > 1 ? 's' : ''})</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
-          <td>${badge(r.state)}${r.outdated.length ? ` <span class="badge s-stale" title="${esc(r.outdated.join('; '))}">outdated</span>` : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
+          <td>${badge(r.state)}${r.outdated.length ? ' ' + oldBadge(r.id, r.outdated) : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
       upd();
     }).catch(e => { const box = dl.querySelector('[data-dlist]'); if (box) box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
   });
@@ -5163,7 +5235,7 @@ function ppLiveHtml() {
   const allIn = runs.every(r => !sel(r).only || isIn(r));
   const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''} · <b>${inRuns.length} in the results</b>${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
     <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th><input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none"></th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num" title="${esc(v.k)}">${vLabel(v)}${showUnit(v.e) ? `<br><span class="meta">${esc(showUnit(v.e))}</span>` : ''}</th>`).join('')}${dcols.map(d => `<th class="num" title="derived: ${esc(d.k)}">${esc(d.x.name)}${showUnit(d.x) ? `<br><span class="meta">${esc(showUnit(d.x))}</span>` : ''}</th>`).join('')}</tr>
-    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td><input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}"></td><td>${r.id}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${(r.outdated || []).length ? ` <span class="badge s-stale" title="${esc('Not as it would run now: ' + r.outdated.join('; '))}">outdated</span>` : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
+    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td><input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}"></td><td>${r.id}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${(r.outdated || []).length ? ' ' + oldBadge(r.id, r.outdated) : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
   // (no runs shown: none finished yet, or outdated ones (or warm-up ones) left out: the boxes, to show them)
   const none = runs.length || o.error ? '' : `<div class="meta" style="margin:0 0 6px">No ${o.outdated && !runOld ? 'current ' : ''}finished runs${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''}${o.outdated || o.warmup ? '' : ' yet: the values are tried on their copied-back files once runs have finished'}</div>`;
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
@@ -8315,7 +8387,7 @@ function runCell(r, warm) {  // (warm: a warm-up run marked)
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours ? ` · ${fmtH(x.node_hours)} nh` : '')
     : x.state === 'waiting' ? (x.build ? `build ${x.build}` : 'its build') : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
   const metrics = Object.entries(x.metrics || {}).map(([k, v]) => `${k}=${typeof v === 'number' ? +v.toPrecision(5) : v}`).join(' ');
-  const old = (x.outdated || []).length ? ` <span class="badge s-stale" title="Not as it would be submitted now: ${esc(x.outdated.join('; '))}">outdated</span>` : '';
+  const old = (x.outdated || []).length ? ' ' + oldBadge(x.id, x.outdated) : '';
   return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${warm ? warmBadge(r) : ''}${old}
     <span class="${RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}">${esc(info)}</span>${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
@@ -8349,7 +8421,7 @@ function resultsTable(d) {
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
-    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${oldWhy(r).length ? ` <span class="badge s-stale" title="${esc('Not as it would run now: ' + oldWhy(r).join('; '))}">outdated</span>` : ''}${r.run.state !== 'completed' ? ' ' + badge(r.run.state) : ''}</td>
+    ${done.map(r => `<tr><td>${esc(r.target)}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(r.values[n]))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${oldWhy(r).length ? ' ' + oldBadge(r.run.id, oldWhy(r)) : ''}${r.run.state !== 'completed' ? ' ' + badge(r.run.state) : ''}</td>
       <td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }

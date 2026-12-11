@@ -367,6 +367,9 @@ class Handler(BaseHandler):
   def get_run_log(self, arg, rid):
     self.send_json(self.hub.run_log(int(rid), int(arg.get("bytes", 20000)), arg.get("file") or None))
 
+  def get_run_outdated(self, arg, rid):
+    self.send_json(self.hub.outdated_detail(int(rid)))
+
   def get_run_ls(self, arg, rid):
     self.send_json(self.hub.run_ls(int(rid), arg.get("where") or None, arg.get("dir") or "", arg.get("q") or "", arg.get("deep") in ("1", "true")))
 
@@ -444,6 +447,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/poll", Handler.post_study_poll),
   ("GET", r"/api/run/(\d+)/log", Handler.get_run_log),
   ("GET", r"/api/run/(\d+)/ls", Handler.get_run_ls),
+  ("GET", r"/api/run/(\d+)/outdated", Handler.get_run_outdated),
   ("GET", r"/api/run/(\d+)/file", Handler.get_run_file),
   ("GET", r"/api/run/(\d+)/download", Handler.get_run_download),
   ("POST", r"/api/run/(\d+)/reset", Handler.post_run_reset),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 import contextlib
 import csv
+import difflib
 import hashlib
 import io
 import itertools
@@ -25,6 +26,7 @@ from .hub import EOF, NotFound, git, TIMESTAMPER, job_script as detached_script,
 from .common import ACTIVE, BAD, MARK, log
 from .config import Config, text_of
 from .names import base_of
+from .logs import fingerprint_diff
 from .params import recipe_id, split_instance, value_text
 from .render import BUILTIN, build_paths, prepare_body, recipe_text, script_label, template_dest
 from .studies import (TRIAL, KEPT, outside_blocks_of, kept_of, column_units, col_of, split_names, build_id, build_slots, env_block, env_levels, env_token, multi_inst, split_multi, put_env, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, ANY_PH, csv_cells, csv_columns, ENV_FILE, env_file, uenv_start, BIG_FILE, check_path, glob_re, path_matches, pick_files, EXPR_NAME, calc_names, failure_reason, log_files, log_order, RESERVED_FILES, patch_names, source_path, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv, FAILED, FINAL, RUN_SCRIPT, Study, check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics, job_script, merge_options,
@@ -217,13 +219,42 @@ def batch_arrays(items: list, warm_of) -> list:
 FP_PARTS = {"script": "the job script or its files", "env": "the run environment", "sbatch": "the sbatch options"}
 
 
+def run_norm(run_dir, shared_dir, root):
+  """A text of a run without its directories and the root ({run_dir}, {shared_dir}, {root}: they never count)."""
+  pairs = [(a, b) for a, b in ((run_dir, "{run_dir}"), (shared_dir, "{shared_dir}"), (root, "{root}")) if a]
+
+  def f(text: str) -> str:
+    for a, b in pairs:
+      text = text.replace(a, b)
+    return text
+  return f
+
+
 def run_fp(rr: dict, root: str) -> dict:
-  def h(x):
-    text = json.dumps(x, sort_keys=True)
-    for a, b in ((rr["run_dir"], "{run_dir}"), (rr["shared_dir"], "{shared_dir}"), (root, "{root}")):
-      text = text.replace(a, b) if a else text
-    return hashlib.sha1(text.encode()).hexdigest()[:16]
+  norm = run_norm(rr["run_dir"], rr["shared_dir"], root)
+  h = lambda x: hashlib.sha1(norm(json.dumps(x, sort_keys=True)).encode()).hexdigest()[:16]  # noqa: E731
   return {"script": h(rr["files"]), "env": h(rr["run_env"]), "sbatch": h(rr["sbatch"])}
+
+
+def run_texts(rr: dict, root: str) -> dict:
+  """What the fingerprint of a run is of, as text (to show how it changed): {files: {name: text}, env, sbatch}."""
+  norm = run_norm(rr["run_dir"], rr["shared_dir"], root)
+  return {"files": {k: norm(v) for k, v in rr["files"].items()}, "env": [norm(x) for x in rr["run_env"]],
+          "sbatch": [norm(x) for x in rr["sbatch"]]}
+
+
+def udiff(a: list[str], b: list[str]) -> list[str]:
+  """The lines of a unified diff of a (then) and b (now), without its two file lines."""
+  return list(difflib.unified_diff(a, b, lineterm="", n=3))[2:]
+
+
+def recipe_lines(rec) -> list[str]:
+  """A study's changes to a build (a recipe), a line each (a text of one, e.g. a patch: its lines below it)."""
+  out = []
+  for x in rec or []:
+    out.append(recipe_text([x]))
+    out += [f"    {ln}" for k, v in sorted(x.items()) if isinstance(v, str) and "\n" in v for ln in v.splitlines()]
+  return out
 
 
 def mtime_of(p: Path):
@@ -1655,30 +1686,47 @@ rm -rf "$d"
     return {"layers": L, "sbatch": opts, "dropped": sc["dropped"], "env": env_lines, "requires": req, "script": script,
             "launch_source": launch_src, "placeholders": ph, "launcher": launcher}
 
-  def run_outdated(self, s: Study, row, inst, cell, fps) -> list[str]:
+  def run_outdated(self, s: Study, row, inst, cell, fps, detail: list | None = None) -> list[str]:
     """Why a run (row) is not as it would be submitted now (none: it is; one without a fingerprint: it never got as far):
     the build it runs (inst: its instance now, of the run's points), built anew since (another build of its instance,
     other than it: its environment's fingerprint differs), its job script and files, run environment, sbatch options.
     A build not up to date (e.g. its clone moved on) is the build's: its runs are outdated once it is built anew;
     a study that pins its commits and was pinned anew since: at once (the commit it ran is not the study's).
-    cell: unused (kept for callers). fps: {(target, slug, rep): the fingerprint now} (worked out once)."""
-    fp = json.loads(row["run_env"] or "{}").get("fp")
+    cell: unused (kept for callers). fps: {(target, slug, rep): the fingerprint now} (worked out once). detail: a
+    list to get, of each reason, what changed (outdated_detail: {why, kind, …})."""
+    run_env = json.loads(row["run_env"] or "{}")
+    fp = run_env.get("fp")
     if not inst:
       return []
     if not fp:  # (submitted before shipyard recorded how; none: never submitted, e.g. its build failed)
-      return ["submitted before shipyard recorded how: not known to be as it would be now"] if row["run_env"] else []
+      why = ["submitted before shipyard recorded how: not known to be as it would be now"] if row["run_env"] else []
+      if detail is not None and why:
+        detail.append({"why": why[0], "kind": "unknown"})
+      return why
     why = []
+    pairs = split_multi(inst) or [(code_of(row) or (s.base or s).code, inst)]
     if row["variant"] != inst:
       why.append("the build it runs changed (the commit, or the changes to the build)")
+      if detail is not None:
+        detail.append({"why": why[-1], "kind": "instance", "builds": self.instance_changes(s, row, pairs)})
     else:
       then = list(json.loads(row["builds"] or "{}").values()) or ([row["build"]] if row["build"] else [])
-      pairs = split_multi(inst) or [(code_of(row) or (s.base or s).code, inst)]
       now = [self.built(c, row["target"], i) for c, i in pairs]
       if then and now and all(now) and sorted(b["id"] for b in now) != sorted(then):
-        fpr = lambda ids: sorted((x["fingerprint"] or f"#{x['id']}") for x in self.q(  # noqa: E731
-          f"SELECT id, fingerprint FROM builds WHERE id IN ({','.join('?' * len(ids))})", ids))
-        if fpr([b["id"] for b in now]) != fpr(then):
+        rows = lambda ids: self.q(f"SELECT * FROM builds WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id", ids)  # noqa: E731
+        old, new = rows(then), rows([b["id"] for b in now])
+        changes = []  # (each build it ran and the one of its code and variant now, when their environments differ: as
+        for a in old:  # fingerprint_diff has it, not the host (login nodes differ) nor a path list's entry twice)
+          b = next((x for x in new if (x["code"], x["variant"]) == (a["code"], a["variant"])), None) or \
+            next((x for x in new if x["code"] == a["code"] and split_instance(x["variant"])[0] == split_instance(a["variant"])[0]), None)
+          diff = fingerprint_diff(a["fingerprint"] or "", b["fingerprint"] or "") if b and a["fingerprint"] and b["fingerprint"] else None
+          if b is None or diff != []:
+            changes.append((a, b, diff))
+        if changes:
           why.append(f"built anew since: build {', '.join(str(b['id']) for b in now)} (it ran build {', '.join(str(x) for x in then)})")
+          if detail is not None:
+            brief = lambda b: b and {k: b[k] for k in ("id", "code", "variant", "finished", "sha", "subject")}  # noqa: E731
+            detail.append({"why": why[-1], "kind": "build", "builds": [{"then": brief(a), "now": brief(b), "diff": d} for a, b, d in changes]})
       if then and s.commit == "pin" and not why:  # (its build of another commit than the study's pin now: pinned anew since)
         pins = self.pins((s.base or s).name)
         shas = {x["code"]: x["sha"] for x in self.q(f"SELECT code, sha FROM builds WHERE id IN ({','.join('?' * len(then))})", then)}
@@ -1686,19 +1734,24 @@ rm -rf "$d"
           want, had = pins.get(f"{c}:{split_instance(i)[0]}"), shas.get(c)
           if want and had and want != had:
             why.append(f"pinned anew since: {c} at {want[:12]} (it ran {had[:12]})")
+            if detail is not None:
+              detail.append({"why": why[-1], "kind": "pin", "code": c, "then": self.commit_brief(c, had), "now": self.commit_brief(c, want),
+                             "between": self.commits_between(c, had, want)})
     k = (row["target"], row["slug"], row["rep"])
     cache = getattr(self, "_fp_now", {})  # (until the configuration or the study changes)
     cfg = self.config()  # (the run itself too: a trial run of the same slug and repeat (trial_states, as the study is now) has other points)
     ck = (s.key, row["study"], k, row["point"], row["points"], inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])))
-    if k not in fps and ck in cache:
+    if k not in fps and ck in cache and detail is None:
       fps[k] = cache[ck]
-    if k not in fps:
+    rr = root = None
+    if k not in fps or detail is not None:
       try:
         m = self.machine(row["target"])
         root = self.root(m, resolve=False) or m.root_expr
         run = {"target": row["target"], "instance": inst, "rep": row["rep"], "res": {},
                "point": {"slug": row["slug"], "values": json.loads(row["point"] or "{}"), "subs": json.loads(row["points"] or "null")}}
-        fps[k] = run_fp(self.resolve_run(s, run, root, None), root)
+        rr = self.resolve_run(s, run, root, None)
+        fps[k] = run_fp(rr, root)
       except Exception:
         fps[k] = None
       if len(cache) > 20000:
@@ -1706,8 +1759,176 @@ rm -rf "$d"
       cache[ck] = fps[k]
       self._fp_now = cache
     if fps[k]:
-      why += [f"{label} changed" for part, label in FP_PARTS.items() if fp.get(part) != fps[k][part]]
+      changed = [part for part in FP_PARTS if fp.get(part) != fps[k][part]]
+      why += [f"{FP_PARTS[part]} changed" for part in changed]
+      if detail is not None and changed and rr:
+        detail += self.fp_changes(s, row, run_env, run_texts(rr, root), root, changed, pairs)
     return why
+
+  def fp_changes(self, s: Study, row, run_env, now: dict, root, parts, pairs) -> list[dict]:
+    """How the parts (FP_PARTS) of a run changed: of each {why, kind (script, env, sbatch), files (script: [{name,
+    status, diff}]) or diff, as: how the side then is known (recorded: as submitted; version: the study's files
+    of the version it was made from, the job script not resolved; submitted: as submitted, with the snapshot's
+    paths; none: not known)}. now: run_texts of the run as it would be submitted now."""
+    src, out = run_env.get("fp_src") or {}, []
+    norm = run_norm(row["run_dir"], run_env.get("shared_dir"), root)
+    builds = {}  # (as the plan has them, the builds' own directories: as a job has them, of their snapshot)
+    for c, i in pairs:
+      for k, path in build_paths(root, row["target"], c, i).items():
+        if k in ("prefix", "build"):
+          builds[norm(path)] = "{root}/snapshots/b…/" + k
+
+    def snap(x):  # (the snapshot of its build, b…: as the plan has it)
+      x = re.sub(r"/snapshots/b\d+", "/snapshots/b…", norm(x))
+      for a in sorted(builds, key=len, reverse=True):
+        x = x.replace(a, builds[a])
+      return x
+    for part in parts:
+      e = {"why": f"{FP_PARTS[part]} changed", "kind": part}
+      if part == "script":
+        if src.get("files") is not None:
+          then = {k: self.blob_get(h) for k, h in src["files"].items()}
+          e["as"], e["files"] = "recorded", []
+          for name in dict.fromkeys([*then, *now["files"]]):
+            a, b = then.get(name), now["files"].get(name)
+            if a != b:
+              e["files"].append({"name": name, "status": "added" if a is None else "removed" if b is None else "changed",
+                                 "diff": udiff((a or "").splitlines(), (b or "").splitlines())})
+        elif (there := self.run_files_there(row, list(now["files"]))) is not None:  # (from before shipyard kept them: as written there)
+          e["as"], e["files"] = "there", []
+          fix = lambda t: t if t.endswith("\n") else t + "\n"  # noqa: E731  (as written: a line end at the end)
+          for name, b in now["files"].items():
+            a, b = there.get(name), snap(fix(b))
+            a = snap(a) if a is not None else None
+            if a != b:
+              e["files"].append({"name": name, "status": "added" if a is None else "changed",
+                                 "diff": udiff((a or "").splitlines(), b.splitlines())})
+        else:  # (nor there: the study's files of the version it was made from, and now)
+          ref = self.history_ref(row.get("settings"))
+          if ref:
+            d = self.history_diff("studies", ref["key"], ref["n"], "now")
+            e["as"], e["version"] = "version", ref
+            e["files"] = [{k: f[k] for k in ("name", "status", "diff")} for f in d["files"] if f["status"] != "same"]
+          else:
+            e["as"] = "none"
+      else:
+        a = src[part] if part in src else [snap(x) for x in run_env.get(part) or []]
+        e["as"] = "recorded" if part in src else "submitted"
+        e["diff"] = udiff(a, now[part] if part in src else [snap(x) for x in now[part]])
+      out.append(e)
+    return out
+
+  def run_files_there(self, row, names) -> dict | None:
+    """The files of a run (names) as written into its directory on the machine when it was submitted: {name: text
+    (none: not there)}; None: its directory is not there (or another run's: a kept trial's), or the machine not
+    reachable."""
+    if KEPT in row["study"] or not row["run_dir"] or not names:
+      return None
+    q = shlex.quote
+    try:
+      text = self.machine(row["target"]).sh(f"cd {q(row['run_dir'])} 2>/dev/null || exit 0\n" + "".join(
+        f"echo {q(f'{MARK} {n}')}; cat {q(n)} 2>/dev/null || echo {q(MARK + '-missing')}\n" for n in names), timeout=30).decode("utf-8", "replace")
+    except Exception:
+      return None
+    out, cur = {}, None
+    for ln in text.splitlines(keepends=True):
+      if ln.rstrip("\n") == MARK + "-missing":
+        out.pop(cur, None)
+      elif ln.startswith(MARK + " "):
+        cur = ln[len(MARK) + 1:].rstrip("\n")
+        out[cur] = ""
+      elif cur is not None:
+        out[cur] += ln
+    return out or None
+
+  def instance_changes(self, s: Study, row, pairs) -> list[dict]:
+    """How the builds a run ran (its instance, row variant) differ from those it would run now (pairs [(code,
+    instance)]): of each code [{code, then, now (instances), variant (then, now: if it differs), commit (then, now:
+    commit_brief), recipe (diff of the study's changes to the build)}]."""
+    then = dict(split_multi(row["variant"]) or [(code_of(row) or (s.base or s).code, row["variant"])])
+    built = {x["code"]: x["sha"] for x in self.q(
+      f"SELECT code, sha FROM builds WHERE id IN ({','.join('?' * len(ids))})", ids)} if (
+      ids := list(json.loads(row["builds"] or "{}").values()) or ([row["build"]] if row["build"] else [])) else {}
+    out = []
+    for c, i in pairs:
+      a = then.get(c)
+      if a == i:
+        continue
+      e = {"code": c, "then": a, "now": i}
+      va, _, ca = split_instance(a) if a else (None, None, None)
+      vb, _, cb = split_instance(i)
+      if va != vb:
+        e["variant"] = [va, vb]
+      if ca != cb:
+        e["commit"] = [self.commit_brief(c, ca or built.get(c)), self.commit_brief(c, cb) if cb else None]
+        if ca and cb:
+          e["between"] = self.commits_between(c, ca, cb)
+      ra, rb = recipe_id(a) if a else None, recipe_id(i)
+      if ra != rb:
+        rec = lambda h: (s.recipes.get(h) if h in s.recipes else  # noqa: E731
+                         json.loads((self.q("SELECT data FROM recipes WHERE hash=?", (h,)) or [{"data": "[]"}])[0]["data"])) if h else []
+        e["recipe"] = udiff(recipe_lines(rec(ra)), recipe_lines(rec(rb)))
+      out.append(e)
+    return out
+
+  def commit_brief(self, code, sha) -> dict | None:
+    """{sha, subject, date} of a commit of the code (its local clone), as far as known."""
+    if not sha:
+      return None
+    out = {"sha": sha}
+    try:
+      text = git("show", "-s", "--format=%H%x00%s%x00%cs", sha, cwd=Path(self.config().codes[code]["path"]).expanduser(), timeout=10)
+      h, subj, date = (text.decode() if isinstance(text, bytes) else text).strip().split("\0")
+      out.update(sha=h, subject=subj, date=date)
+    except Exception:
+      pass
+    return out
+
+  def commits_between(self, code, a, b, limit=30) -> dict | None:
+    """The commits from a to b (b's, not a's: git log a..b; a after b: those back from a, back=True)."""
+    try:
+      path = Path(self.config().codes[code]["path"]).expanduser()
+      def log_of(x, y):
+        text = git("log", "--format=%h%x00%s%x00%cs", f"{x}..{y}", cwd=path, timeout=10)
+        return [dict(zip(("sha", "subject", "date"), ln.split("\0"))) for ln in (text.decode() if isinstance(text, bytes) else text).splitlines() if ln]
+      fwd = log_of(a, b)
+      back = [] if fwd else log_of(b, a)
+      xs = fwd or back
+      return {"commits": xs[:limit], "more": max(0, len(xs) - limit), "back": bool(back)}
+    except Exception:
+      return None
+
+  def outdated_detail(self, run_id) -> dict:
+    """Why a run is outdated, and of each reason what changed (run_outdated's detail): {run {id, target, slug, rep,
+    submitted, settings: the study's version it was made from (history_ref)}, items}."""
+    row = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),))
+    s = self.study(row["study"])
+    runs, _ = self.runs_of(s)
+    inst, gone, e = None, None, None
+    if s.trial:
+      run = next((r for r in runs if r["target"] == row["target"] and r["point"]["key"] == row["pkey"]), None) or \
+        next((r for r in runs if r["target"] == row["target"] and r["point"]["slug"] == row["slug"]), None)
+      if run:
+        inst = self.narrow_run(s, run, json.loads(row["points"] or "null"))[0]
+      else:
+        gone = self.gone_why(s, row, runs)
+    else:
+      entries, _ = self.real_plan(s, runs, [row], None)
+      e = next((x for x in entries if x["row"] is not None), None)
+      if e:
+        inst = e["instance"] or e["group_inst"]
+      else:
+        gone = self.gone_why(s, row, runs)
+    items = []
+    if gone:
+      items.append({"why": f"no longer in the study: {gone}", "kind": "gone"})
+    elif row["state"] not in ("waiting", "submitting"):
+      self.run_outdated(s, row, inst, None, {}, detail=items)
+      if e and e.get("subs_gone"):  # (a run of several points: of them, those the study no longer has)
+        items.append({"why": f"of its points, no longer the study's: {', '.join(e['subs_gone'])}", "kind": "gone"})
+    return {"run": {"id": row["id"], "target": row["target"], "slug": row["slug"], "rep": row["rep"], "state": row["state"],
+                    "submitted": row["submitted"], "variant": row["variant"], "settings": self.history_ref(row.get("settings"))},
+            "items": items}
 
   @staticmethod
   def narrow_run(s: Study, run, subs) -> tuple[str | None, str | None]:
@@ -2395,8 +2616,10 @@ rm -rf "$d"
         run["res"] = {}
         rr = self.resolve_run(s, run, root, snap)
         rr["env_sh"] = f"{snap_dir}/env.sh"
-        try:  # (as the plan works it out: the build's own paths, not the snapshot's)
-          rr["fp"] = run_fp(self.resolve_run(s, run, root, None), root)
+        try:  # (as the plan works it out: the build's own paths, not the snapshot's; what it is of kept: how it changed, later)
+          rp = self.resolve_run(s, run, root, None)
+          rr["fp"], t = run_fp(rp, root), run_texts(rp, root)
+          rr["fp_src"] = {"files": {k: self.blob_put(v) for k, v in t["files"].items()}, "env": t["env"], "sbatch": t["sbatch"]}
         except Exception as e:
           rr["fp"] = None
           log.warning(f"study {s.name}: run {row['id']}: no fingerprint: {e}")
@@ -2509,7 +2732,7 @@ echo "shell$!" """)
         self.x("UPDATE runs SET points=? WHERE id=?", (json.dumps([{**x, "computed": c} if c else x for x, c in zip(pts, rr["point_computed"])]), row["id"]))
       self.x("UPDATE runs SET state='pending', array=?, task=?, job=?, run_dir=?, run_env=?, submitted=?, computed=? WHERE id=?",
              (aid, i, f"{job}_{i}" if launcher == "slurm" else job, rr["run_dir"],
-              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True, "fp": rr.get("fp"),
+              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True, "fp": rr.get("fp"), "fp_src": rr.get("fp_src"),
                          **({"shared_dir": rr["shared_dir"]} if rr["shared_used"] else {})}), time.time(),
               json.dumps({k: rr["values"][k] for k in rr["groups"]["computed"]}) if rr["groups"]["computed"] else None, row["id"]))
     self._run_poll_at = {**getattr(self, "_run_poll_at", {}), m.name: 0}  # (look soon)
