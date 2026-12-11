@@ -4768,6 +4768,45 @@ function askTry(d) {
 // Delete runs… (real runs): the runs kept that are not under way, with what each takes (here: its files copied back;
 // there: its directory on the machine), looked up first; ticked by kind (outdated, failed, warm-up) or one by one;
 // then asked. The ids to delete, or null
+// the runs of the study as shown that ended (and are not being copied back): those Make real runs / Make trial runs moves
+const movable = d => [...(d.runs || []), ...(d.gone || [])].filter(r => r.run && !UNDER_WAY.includes(r.run.state) && !copyingBack(r.run));
+// Make real runs… (a trial's) / Make trial runs… (the real runs'): the runs that ended, to tick; then asked: their ids, or null
+function askMoveRuns(d) {
+  return new Promise(res => {
+    const toReal = !!d.trial, runs = movable(d).sort((a, b) => a.target.localeCompare(b.target) || a.slug.localeCompare(b.slug) || a.rep - b.rep);
+    const KINDS = [['completed', 'completed', r => r.run.state === 'completed'], ['current', 'completed and not outdated', r => r.run.state === 'completed' && !(r.outdated || []).length],
+      ['failed', 'failed', r => RUN_FAILED.includes(r.run.state)], ['all', 'all', () => true]];
+    const dl = document.createElement('dialog');
+    dl.className = 'ask wide';
+    dl.innerHTML = `<form method="dialog"><h4>${toReal ? `Make trial runs of ${esc(d.title || d.name)}${d.kept ? ` (kept trial ${esc(d.kept)})` : ''} real runs` : `Make real runs of ${esc(d.title || d.name)} trial runs`}</h4>
+      <p class="meta">${toReal ? `Each ticked one becomes a real run: the next repeat of its point there, in the results (outdated ones: only with <i>outdated</i> ticked there), and <b>Run…</b> counts it. ${d.kept ? `Its files copied back move along; its directory on the machine is the trial's now and stays.` : `Its directory on the machine and its files copied back move along.`} It keeps its state, values, log and warm-up flag; it is a trial run no more.`
+        : `Each ticked one becomes a trial run of the trial now: the first repeat of its point free there, out of the study's results. Its directory on the machine and its files copied back move along; it keeps its state, values, log and warm-up flag. A point then short of its runs: <b>Run…</b> runs it anew.`}</p>
+      <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => `<a href="#" data-mkind="${k}">${l} (${runs.filter(f).length})</a>`).join(' · ')} · <a href="#" data-mkind="none">none</a></div>
+      <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>rep</th><th>state</th></tr>
+      ${runs.map(r => `<tr><td><input type="checkbox" data-mid="${r.run.id}" ${toReal && runIn(r) && r.run.state === 'completed' && !(r.outdated || []).length ? 'checked' : ''}></td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} points)</span>` : ''}${r.gone ? ` <span class="meta" title="${esc(r.gone)}">(no longer in the study)</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
+        <td>${badge(r.run.state)}${(r.outdated || []).length ? ' ' + oldBadge(r.run.id, r.outdated) : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table></div>
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-msum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary" data-mgo disabled></button></div></form>`;
+    const chosen = () => [...dl.querySelectorAll('[data-mid]:checked')].map(x => +x.dataset.mid);
+    const upd = () => {
+      const n = chosen().length, b = dl.querySelector('[data-mgo]');
+      b.disabled = !n; b.textContent = `Make ${n || ''} ${toReal ? 'real' : 'trial'} run${n === 1 ? '' : 's'}`.replace(/\s+/g, ' ');
+      dl.querySelector('[data-msum]').textContent = n ? '' : 'tick the runs';
+    };
+    dl.addEventListener('change', upd);
+    dl.addEventListener('click', ev => {
+      const k = ev.target.closest('[data-mkind]');
+      if (!k) return;
+      ev.preventDefault();
+      const f = (KINDS.find(x => x[0] === k.dataset.mkind) || [, , () => false])[2];
+      dl.querySelectorAll('[data-mid]').forEach(x => { x.checked = !!f(runs.find(r => r.run.id === +x.dataset.mid)); });
+      upd();
+    });
+    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? chosen() : null); dl.remove(); });
+    document.body.append(dl);
+    dl.showModal();
+    upd();
+  });
+}
 function askDeleteRuns(d) {
   return new Promise(res => {
     const dl = document.createElement('dialog');
@@ -5081,6 +5120,7 @@ function renderRunInner(v) {
         : btn('run', `Run${nNew ? ` ${nNew}` : ''}…`, `Choose what runs${nNew ? ` (${nNew} the points are short of)` : ''}: the points and machines, each with how many runs it has, and how many go in: up to the study's ${d.repeats - (d.warmup || 0)} run${d.repeats - (d.warmup || 0) > 1 ? 's' : ''} of each (runs that count: under way, or completed and not outdated; failed ones and warm-up ones not), or more of each, warm-up runs first. The runs there are stay: a new one is the next repeat of its point` + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !d.runs.length, true)}
         ${d.kept ? '' : btn('cancel', 'Cancel', `Cancel the ${trial ? 'trial ' : ''}runs under way` + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
         ${trial ? '' : btn('delruns', 'Delete runs…', 'Delete runs: choose them (the outdated ones, those that failed, …), with what each takes here and on the machine (asks first)', ![...d.runs, ...(d.gone || [])].some(r => r.run && !UNDER_WAY.includes(r.run.state)))}
+        ${btn('move', trial ? 'Make real runs…' : 'Make trial runs…', trial ? `Make trial runs real runs: choose them (those that ended${d.kept ? `, of kept trial ${d.kept}` : ''}); each the next repeat of its point in the real runs, in the results (asks first)` : 'Make real runs trial runs of the trial now: choose them (those that ended); out of the results, each the first repeat of its point free in the trial (asks first)', !movable(d).length)}
         ${trial ? btn('deltrials', 'Delete trial data…', 'Delete trial data: the trial now (its runs, their files copied back, their results and their directories on the machines) and the kept trials, those you choose (asks first, with what goes)', !d.trial_runs && !(d.kept_trials || []).length) : ''}
         ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
     ${d.description ? `<div class="sdesc">${mdBlock(d.description)}</div>` : ''}
@@ -8703,6 +8743,7 @@ function runLogHtml(d) {
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone && d.kept ? '' : r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : d.kept ? `<button class="small" data-run="again1" title="Try this run again as a trial run of the trial now: with the study as it is now (the trial now is kept first, if it replaces a run of it)">Try again</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : d.trial ? 'Submit this trial run again: the new run replaces its data (the files copied back, its values in the results)' : 'Run it once more: a new run of its point (of its points the study has), the next repeat; this one stays as it ran'}">${d.trial ? 'Try again' : 'Run again'}</button>`}
+        <button class="small" data-run="move1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : d.trial ? `Make it a real run: the next repeat of its point in the real runs, in the results; ${d.kept ? 'its files copied back move along (its directory on the machine is the trial\'s now)' : 'its directory on the machine and its files copied back move along'} (asks first)` : 'Make it a trial run of the trial now: out of the results, the first repeat of its point free in the trial; its directory on the machine and its files copied back move along (asks first)'}">${d.trial ? 'Make real run' : 'Make trial run'}</button>
         <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : d.kept ? `Delete this run from kept trial ${d.kept}: its files copied back here and its values (the trial now and the other kept trials keep theirs)` : d.trial ? 'Delete the trial data of this run: its directory on the machine, its files copied back, its row in the trial results and its state (asks first); the point is new again in the trials' : 'Delete this run: its directory on the machine, its files copied back, its row in the results and its state go (asks first); the other runs of its point stay'}">${d.trial ? 'Delete trial data' : 'Delete'}</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}
         <button class="small" data-run="closelog">✕</button></span></div>
     ${copyingBack(x) ? `<div class="banner info" style="margin:6px 0">It ended ${ago(x.finished || x.copying)}: its files are being copied back (since ${fmtSecs(Date.now() / 1000 - x.copying)}), its values taken then. Until they are here: as they are on the machine.</div>` : ''}
@@ -9143,7 +9184,7 @@ $('#run-view').addEventListener('click', async ev => {
   if (act === 'clearbuilds') { runBuildSel.clear(); return renderRun(); }
   const trial = !!(runData && runData.trial), tw = trial ? 'trial ' : '';
   if (act === 'cancel' && !confirm(`Cancel the ${tw}runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
-  const one = ['again1', 'reset1', 'cancel1'].includes(act) && (runById(runData, runPick) || null);
+  const one = ['again1', 'reset1', 'cancel1', 'move1'].includes(act) && (runById(runData, runPick) || null);
   if (runData && runData.kept && ['again', 'again1'].includes(act)) {  // (a kept trial's runs: tried again in the trial now)
     const d = runData, k = d.kept, ki = d.kept_info || {};
     const runs = act === 'again1' ? (one && one.run ? [one] : []) : d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r));
@@ -9207,6 +9248,29 @@ $('#run-view').addEventListener('click', async ev => {
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: x.repeats, warmup: x.warmup, values: x.values}, points: x.points, on: x.on, ...(x.runs ? {runs: x.runs} : {})});
       toast(`${r.runs} trial run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
     } catch (e) { toast(e.message, 6000); }
+    finally { runBusy.delete(act); await loadRun(true); }
+    return;
+  }
+  if (act === 'move' || act === 'move1') {  // (trial runs real runs, or real runs trial runs)
+    const toReal = trial, what = toReal ? 'real' : 'trial';
+    let ids;
+    if (act === 'move1') {
+      if (!one || !one.run) return;
+      if (!confirm(`Make ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''} ${toReal ? `a real run? The next repeat of its point in the real runs, in the results; ${runData.kept ? 'its files copied back move along (its directory on the machine is the trial\'s now)' : 'its directory on the machine and its files copied back move along'}.` : 'a trial run of the trial now? Out of the results, the first repeat of its point free in the trial; its directory on the machine and its files copied back move along.'}`)) return;
+      ids = [one.run.id];
+    } else {
+      ids = await askMoveRuns(runData);
+      if (!ids || !ids.length) return;
+    }
+    runBusy.add(act); renderRun();
+    try {
+      const r = await api(`/api/study/${encodeURIComponent(runSel)}/move`, {ids, to: what});
+      const n = r.moved.length;
+      toast(`${n ? `${n === 1 && act === 'move1' ? `${one.target} · ${one.slug}: now ${what} run, rep ${r.moved[0].rep}` : `${n} run${n > 1 ? 's' : ''} made ${what} runs`}` : 'Nothing moved'}${r.errors.length ? `; ${r.errors.join('; ')}` : ''}`, r.errors.length ? 12000 : 4000);
+      if (r.moved.some(x => x.id === runPick)) { runPick = null; runLog = null; runLogTab = null; }
+      if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
+      if (runPlot) { runPlot.out = null; runPlot.cache = []; }
+    } catch (e) { toast(e.message, 8000); }
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }

@@ -1769,7 +1769,7 @@ rm -rf "$d"
     k = (row["target"], row["slug"], row["rep"])
     cache = getattr(self, "_fp_now", {})  # (until the configuration or the study changes)
     cfg = self.config()  # (the run itself too: a trial run of the same slug and repeat (trial_states, as the study is now) has other points)
-    ck = (s.key, row["study"], k, row["point"], row["points"], inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])))
+    ck = (s.key, row["study"], k, run_env.get("ran_rep"), row["point"], row["points"], inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])))
     if k not in fps and ck in cache and detail is None:
       fps[k] = cache[ck]
     rr = root = None
@@ -1777,7 +1777,7 @@ rm -rf "$d"
       try:
         m = self.machine(row["target"])
         root = self.root(m, resolve=False) or m.root_expr
-        run = {"target": row["target"], "instance": inst, "rep": row["rep"], "res": {},
+        run = {"target": row["target"], "instance": inst, "rep": run_env.get("ran_rep", row["rep"]), "res": {},
                "point": {"slug": row["slug"], "values": json.loads(row["point"] or "{}"), "subs": json.loads(row["points"] or "null")}}
         rr = self.resolve_run(s, run, root, None)
         fps[k] = run_fp(rr, root)
@@ -3390,6 +3390,118 @@ fi
     kept = [{**x, "dir": str(local / "kept" / str(x["k"]))} for x in self.kept_trials(s, sizes=True)]
     return {"runs": len(rows), "under_way": sum(r["state"] in UNDER_WAY for r in rows), "deleted": bool(delete),
             "local": {"dir": str(local), "kb": kb}, "machines": out, "kept": kept}
+
+  def move_runs(self, name, ids: list[int], to: str) -> dict:
+    """Runs of the study that ended made runs of the other side: to "real", trial runs (of the trial now or a kept
+    trial) real runs, each the next repeat of its point there; to "trial", real runs trial runs of the trial now, each
+    the first repeat of its point free there. Each keeps its id, state, values, log and warm-up flag; its files copied
+    back move along, its directory on the machine too (a kept trial's: only its files here, that directory is the
+    trial's now). A run whose directory there cannot move stays as it is (said). The results of both written anew.
+    {moved: [{id, from, to, rep}], errors: [text]}."""
+    if to not in ("real", "trial"):
+      raise ValueError(f"move to real or trial, not {to!r}")
+    s = self.study(name)
+    s = s.base or s
+    real, trial = self.study(s.name), self.trial_view(s)
+    dest = real if to == "real" else trial
+    froms = (lambda k: k == trial.key or k.startswith(s.name + KEPT)) if to == "real" else (lambda k: k == real.key)
+    want = {int(x) for x in ids or []}
+    if not want:
+      raise ValueError("no runs to move")
+    q = shlex.quote
+    with self.lock:
+      rows = self.q(f"SELECT * FROM runs WHERE id IN ({','.join('?' * len(want))})", tuple(want))
+      bad = [r for r in rows if not froms(r["study"])]
+      if bad or len(rows) < len(want):
+        raise ValueError(f"{len(want) - len(rows) + len(bad)} of the runs: not {'trial' if to == 'real' else 'real'} runs of {s.name}")
+      busy = [r for r in rows if r["state"] not in FINAL or r["copying"]]
+      if busy:
+        raise ValueError(f"{len(busy)} of the runs have not ended (or their files are being copied back): cancel them first, or wait")
+      taken = defaultdict(set)  # ((target, pkey): the repeats there)
+      for x in self.q("SELECT target, pkey, rep FROM runs WHERE study=?", (dest.key,)):
+        taken[(x["target"], x["pkey"])].add(x["rep"])
+      plan = []
+      for r in sorted(rows, key=lambda r: (r["target"], r["pkey"], r["rep"], r["id"])):
+        reps = taken[(r["target"], r["pkey"])]
+        rep = max(reps, default=0) + 1 if to == "real" else next(i for i in itertools.count(1) if i not in reps)
+        reps.add(rep)
+        plan.append((r, rep))
+    moved, errors, gone = [], [], set()  # (gone: ids not moved)
+    for t in dict.fromkeys(r["target"] for r, _ in plan):  # (their directories on the machine, each machine at once)
+      here = [(r, rep) for r, rep in plan if r["target"] == t]
+      mv = [(r, rep) for r, rep in here if r["run_dir"] and KEPT not in r["study"]]
+      if not mv:
+        continue
+      try:
+        m = self.machine(t)
+        top = f"{self.root(m)}/studies/{s.name}/"
+        lines = ["mv1() {", '  [ -d "$1" ] || { echo "none $3"; return; }',
+                 '  if [ -e "$2" ]; then [ "$4" = 1 ] && rm -rf -- "$2" || { echo "there $3"; return; }; fi',  # (the trial's: a directory no run has)
+                 '  mkdir -p -- "$(dirname -- "$2")" && mv -- "$1" "$2" && { rmdir -- "$(dirname -- "$1")" 2>/dev/null; echo "ok $3"; } || echo "failed $3"', "}"]
+        for r, rep in mv:
+          if not r["run_dir"].startswith(top) or "/../" in r["run_dir"]:
+            raise ValueError(f"{r['run_dir']}: not in the study's directory there")
+          new = f"{top}{dest.remote}runs/{run_dir_name(t)}/{r['slug']}/r{rep}"
+          lines.append(f"mv1 {q(r['run_dir'])} {q(new)} {r['id']} {int(to == 'trial')}")
+        out = m.sh("\n".join(lines) + "\ntrue\n", timeout=600).decode("utf-8", "replace")
+        said = dict(reversed(ln.split(" ", 1)) for ln in out.split("\n") if " " in ln)
+        for r, rep in mv:
+          how = said.get(str(r["id"]))
+          if how == "there":
+            errors.append(f"run {r['id']}: {top}{dest.remote}runs/{run_dir_name(t)}/{r['slug']}/r{rep} is already on {base_of(t)}: not moved")
+          elif how not in ("ok", "none"):
+            errors.append(f"run {r['id']}: its directory on {base_of(t)} could not move ({how or 'no answer'}): not moved")
+          else:
+            continue
+          gone.add(r["id"])
+      except Exception as e:  # (not reached: those runs stay as they are)
+        errors.append(f"{base_of(t)}: {e}: its runs not moved")
+        gone.update(r["id"] for r, _ in mv)
+    views, arrays = {}, {}
+    for r, rep in plan:
+      if r["id"] in gone:
+        continue
+      src = views.setdefault(r["study"], self.study(r["study"]))
+      m_root = None
+      try:
+        m_root = self.root(self.machine(r["target"]))
+      except Exception:  # (a machine no longer configured: its directory as it was)
+        pass
+      new_dir = f"{m_root}/studies/{s.name}/{dest.remote}runs/{run_dir_name(r['target'])}/{r['slug']}/r{rep}" if m_root else r["run_dir"]
+      env = json.loads(r["run_env"] or "{}")
+      if env:
+        env.setdefault("ran_rep", r["rep"])  # (the repeat it ran as: what its job script had, for outdated)
+      old_local, new_row = self.local_run_dir(src, r), {**dict(r), "rep": rep}
+      new_local = self.local_run_dir(dest, new_row)
+      with self.lock:
+        if r["array"] and r["array"] not in arrays:  # (its array: the side's own, gone with the side's runs)
+          a = self.one("SELECT * FROM arrays WHERE id=?", (r["array"],)) if self.q("SELECT 1 FROM arrays WHERE id=?", (r["array"],)) else None
+          if a:
+            cols = [k for k in a.keys() if k not in ("id", "study")]
+            arrays[r["array"]] = self.x(f"INSERT INTO arrays (study, {', '.join(cols)}) VALUES (?, {', '.join('?' * len(cols))})",
+                                        (dest.key, *[a[k] for k in cols]))[0]
+        n = self.x(f"UPDATE runs SET study=?, rep=?, run_dir=?, run_env=?, array=? WHERE id=? AND study=? AND state IN ({','.join('?' * len(FINAL))})",
+                   (dest.key, rep, new_dir, json.dumps(env) if env else r["run_env"], arrays.get(r["array"], r["array"]), r["id"], r["study"], *FINAL))[1]
+      if not n:
+        errors.append(f"run {r['id']}: changed meanwhile: not moved")
+        continue
+      if old_local.is_dir():
+        shutil.rmtree(new_local, ignore_errors=True)  # (the trial's: files of a run no longer there)
+        new_local.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(old_local, new_local)
+        for d in (old_local.parent, old_local.parent.parent):
+          with contextlib.suppress(OSError):
+            d.rmdir()
+      moved.append({"id": r["id"], "from": r["study"], "to": dest.key, "rep": rep})
+    for v in [*views.values(), dest] if moved else []:
+      try:
+        self.write_results(v)
+      except Exception as e:
+        log.warning(f"study {v.key}: results not rewritten: {e}")
+    if moved:
+      log.info(f"study {s.name}: {len(moved)} run(s) made {to} runs" + (f" ({'; '.join(errors)})" if errors else ""))
+      self.changed()
+    return {"moved": moved, "errors": errors}
 
   def runs_kept(self, name, delete=None) -> dict:
     """The study's real runs kept that are not under way, with what each takes: {runs: [{id, target, slug, rep, state,

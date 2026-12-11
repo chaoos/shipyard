@@ -953,6 +953,14 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   *Delete trial data* opens the same list with that run first, ticked alone: its data only (of a kept trial: only
   from it); tick its trial too and the run goes with it. The shared directories (`{shared_dir}`) are the
   same for trial and real runs: a tune cache a trial run made is there for the real ones.
+  **Make real runs…** (a trial's, the trial now or a kept one; in a run's view: *Make real run*) makes trial
+  runs that ended real runs: each the next repeat of its point there, in the results (as any real run: not
+  when outdated), counted by *Run…*; it keeps its id, state, values, log and warm-up flag, and its directory on
+  the machine and its files copied back move along (a kept trial's: only its files here; its directory there
+  is the trial's now). **Make trial runs…** (*Make trial run*) is the other way: real runs that ended become
+  trial runs of the trial now, the first repeat of their point free there, out of the results. A run whose
+  directory cannot move (the machine not reached, the place taken) stays as it is, said. Outdated compares
+  with the repeat a run ran as (a job script with `{repeat}`).
   Each run records what it was submitted with (its job script and files, run environment, sbatch options, its
   build); one that would be submitted differently now is marked **outdated**, with why (*the job script or its
   files changed*, *built anew since*, …). Next to the switch, each machine shows how its trials went, as the study
@@ -1083,7 +1091,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   same environment is not new); the changes to the build (patches, CMake and make settings) or its commit, with
   the commits between; pinned anew: the commits between. *Cancel* acts on all points or the chosen
   ones, on all machines or one (*on*, `--on MACHINE`); a run's details (click it) have *Cancel*, *Run
-  again* (*Try again*) and *Delete* (a trial run: *Delete trial data*), each enabled when it applies;
+  again* (*Try again*), *Make trial run* (*Make real run*) and *Delete* (a trial run: *Delete trial data*), each enabled when it applies;
   **Delete runs…** lists the runs kept (not under way), each with what it takes here (its files copied back) and
   on the machine (its directory), the outdated ones ticked (tick: outdated, failed, warm-up, all, none),
   and deletes those ticked after asking, as *Delete* each; a run's *Delete*

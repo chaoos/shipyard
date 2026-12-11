@@ -356,6 +356,9 @@ class Handler(BaseHandler):
     d = arg.get("delete")
     self.send_json(self.hub.runs_kept(name, [int(x) for x in d] if isinstance(d, list) else None))
 
+  def post_study_move(self, arg, name):
+    self.send_json(self.hub.move_runs(name, [int(x) for x in arg.get("ids") or []], str(arg.get("to") or "")))
+
   def post_study_trials(self, arg, name):
     d = arg.get("delete")  # (true: all; a list: those of trial, kept:K)
     self.send_json(self.hub.study_trials(name, [str(x) for x in d] if isinstance(d, list) else bool(d)))
@@ -440,6 +443,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/shared", Handler.post_study_shared),
   ("POST", r"/api/study/([\w.-]+)/trials", Handler.post_study_trials),
   ("POST", r"/api/study/([\w.-]+)/runs", Handler.post_study_runs),
+  ("POST", r"/api/study/([\w.-]+)/move", Handler.post_study_move),
   ("POST", r"/api/study/([\w.-]+)/cancel", Handler.post_study_cancel),
   ("POST", r"/api/study/([\w.-]+)/build", Handler.post_study_build_runs),
   ("POST", r"/api/study/([\w.-]+)/process", Handler.post_study_process),
