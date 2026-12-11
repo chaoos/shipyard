@@ -2625,11 +2625,16 @@ rm -rf "$d"
       by_code = ({sl: outs[k]["id"] for (sl, _, _), k in zip(build_slots([(k[0], k[2]) for k in cells], getattr(s, "several", ())), cells)}
                  if split_multi(inst) else None)  # (each build by its slot: the code, or CODE:VARIANT)
       self.submitting_ids.update(ids)
-      if self.x(f"UPDATE runs SET state='submitting', build=?, builds=?, submitted=?, settings=? WHERE state='waiting' AND id IN ({','.join('?' * len(ids))})",
+      if self.x(f"UPDATE runs SET state='submitting', reason='preparing', build=?, builds=?, submitted=?, settings=? WHERE state='waiting' AND id IN ({','.join('?' * len(ids))})",
                 (first, json.dumps(by_code) if by_code else None, time.time(), self.history_current_id("studies", s.name), *ids))[1]:
         t = threading.Thread(target=self.submit_group, args=(s, target, inst, by_code or first, ids), daemon=True)
         self.starting = [x for x in self.starting if x.is_alive()] + [t]
         t.start()
+
+  def submit_step(self, ids, text: str) -> None:
+    """What a submission is doing now (the runs' reason while submitting: shown beside them)."""
+    if ids:
+      self.x(f"UPDATE runs SET reason=? WHERE state='submitting' AND id IN ({','.join('?' * len(ids))})", (text, *ids))
 
   def still_submitting(self, rows) -> list:
     """Of the rows a submission began with, those still of it: submitting since then (not cancelled in between, nor
@@ -2670,26 +2675,29 @@ rm -rf "$d"
     build_id: {slot: build} for runs of several builds (a snapshot of each: {CODE.prefix}, {CODE.build}, {CODE.env}; the
     slot: the code, or CODE:VARIANT of a code with several builds there)."""
     rows = self.q(f"SELECT * FROM runs WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id", ids)
+    step = lambda text: self.submit_step(ids, text)  # noqa: E731
     try:
+      step(f"connecting to {base_of(target)}")
       m = self.machine(target)
       root = self.root(m)
       replace = {}  # (the build's own paths: their snapshot's)
       if isinstance(build_id, dict):
         done, snaps = {}, {}
         for c, bid in build_id.items():
-          snaps[c] = self.snapshot_build(m, root, bid, done)
+          snaps[c] = self.snapshot_build(m, root, bid, done, step=step)
           replace.update(snaps[c][1]["_replace"])
         snap = {k: v for _, sn in snaps.values() for k, v in sn.items() if "." in k and not k.startswith("_")}  # (the codes they need)
         for c, (d, sn) in snaps.items():  # (each code's own build in the run: over a build of it they need)
           snap.update({f"{c}.prefix": sn["prefix"], f"{c}.build": sn["build"], f"_env_sh:{c}": f"{d}/env.sh"})
         snap_dir, build_id = snaps[next(iter(snaps))][0], next(iter(build_id.values()))
       else:
-        snap_dir, snap = self.snapshot_build(m, root, build_id)
+        snap_dir, snap = self.snapshot_build(m, root, build_id, step=step)
         replace = snap["_replace"]
         snap = {k: v for k, v in snap.items() if k != "_replace"}
       rows = self.still_submitting(rows)  # (the snapshot takes a while: cancelled since, or tried anew, not this one's)
       if not rows:
         return
+      step("writing the job scripts")
       shapes, resolved = defaultdict(list), []
       for row in rows:
         run = {"target": target, "instance": inst, "rep": row["rep"], "build": build_id,
@@ -2708,12 +2716,13 @@ rm -rf "$d"
           rr["fp"] = None
           log.warning(f"study {s.name}: run {row['id']}: no fingerprint: {e}")
         resolved.append((row, rr))
+      step("checking the programs are in the build")
       missing, broken = self.missing_programs(m, s, build_id, resolved, replace)
       if broken:  # (in the build, not in its snapshot: one cut short; made again, looked at again)
         log.warning(f"study {s.name}: snapshot{'s' if len(broken) > 1 else ''} {', '.join(broken)} incomplete (a program of the build not in it): made again")
         for d in broken:
           bid = int(PurePosixPath(d).name[1:])
-          self.snapshot_build(m, root, bid, anew={bid})
+          self.snapshot_build(m, root, bid, anew={bid}, step=step)
         missing, _ = self.missing_programs(m, s, build_id, resolved, replace)
       for row, rr in resolved:
         if row["id"] in missing:
@@ -2734,6 +2743,7 @@ rm -rf "$d"
             jobs.append(None)
             continue
           dep = f"{after[1]}:{jobs[after[0]]}" if after and jobs[after[0]] else None
+          step(f"writing the run directories, submitting ({'sbatch' if launcher == 'slurm' else 'shell launcher'})")
           jobs.append(self.submit_array(m, s, target, inst, build_id, launcher, list(sbatch), list(req),
                                                      f"{snap_dir}/env.sh", its, dep))
     except Exception as e:
@@ -2840,7 +2850,7 @@ echo "shell$!" """)
               json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True, "fp": rr.get("fp"), "fp_src": rr.get("fp_src"),
                          **({"shared_dir": rr["shared_dir"]} if rr["shared_used"] else {})}), time.time(),
               json.dumps({k: rr["values"][k] for k in rr["groups"]["computed"]}) if rr["groups"]["computed"] else None, row["id"])
-      if not self.x("UPDATE runs SET state='pending', array=?, task=?, job=?, run_dir=?, run_env=?, submitted=?, computed=? "
+      if not self.x("UPDATE runs SET state='pending', reason=NULL, array=?, task=?, job=?, run_dir=?, run_env=?, submitted=?, computed=? "
                     "WHERE id=? AND state='submitting' AND submitted=?", (*args, row["submitted"]))[1]:
         gone.append(f"{job}_{i}" if launcher == "slurm" else None)
     if gone:  # (cancelled, or tried anew, while it went in: its task is not this run's)
@@ -2855,17 +2865,20 @@ echo "shell$!" """)
     return job
 
   # snapshots of builds (§5.3): what a job runs, immutable
-  def snapshot_build(self, m, root, build_id, done=None, anew=()) -> tuple[str, dict]:
+  def snapshot_build(self, m, root, build_id, done=None, anew=(), step=None) -> tuple[str, dict]:
+    """step: told what it does (a submission's runs: their reason)."""
     lock = self.snap_lock(m.name, build_id)  # (two submissions of runs of the same build: one makes it, the other waits)
+    if step and lock.locked():
+      step(f"waiting for the snapshot of build {build_id} (another submission makes it)")
     with lock:
-      return self._snapshot_build(m, root, build_id, done, anew)
+      return self._snapshot_build(m, root, build_id, done, anew, step)
 
   def snap_lock(self, machine: str, build_id) -> threading.Lock:
     with self.lock:
       locks = self.__dict__.setdefault("_snap_locks", {})
       return locks.setdefault((machine, build_id), threading.Lock())
 
-  def _snapshot_build(self, m, root, build_id, done=None, anew=()) -> tuple[str, dict]:
+  def _snapshot_build(self, m, root, build_id, done=None, anew=(), step=None) -> tuple[str, dict]:
     """<root>/snapshots/b<id>: a copy of the build's install prefix (of its build directory, if the code has no install
     step), its env.sh (pointing at the snapshots of the codes it was built against) and a manifest. Made once
     (also for the builds it needs, all levels). Returns (its directory, {prefix, build, CODE.prefix, ...})."""
@@ -2876,7 +2889,7 @@ echo "shell$!" """)
     deps = json.loads(b["deps"] or "{}")
     replace, values = {}, {}
     for d, did in deps.items():
-      ddir, dvals = self.snapshot_build(m, root, did, done, anew)
+      ddir, dvals = self.snapshot_build(m, root, did, done, anew, step)
       db = self.one("SELECT * FROM builds WHERE id=?", (did,))
       for k, path in build_paths(root, db["machine"], db["code"], db["variant"]).items():
         if k in ("prefix", "build"):
@@ -2905,6 +2918,10 @@ echo "shell$!" """)
     # (made in a directory of its own, moved in whole: never one another maker of it is still copying into or deleting;
     # anew: the one there is incomplete (a program of the build not in it): moved aside, made again, the old one removed)
     copy_build = "" if installed else f'[ -d {q(paths["build"])} ] && cp -a --reflink=auto {q(paths["build"])} "$t/build"\n'
+    if step:  # (made once: then only looked at)
+      there = build_id not in anew and m.sh(f'[ -e {q(s)}/manifest.json ] && echo yes; true', timeout=60).strip() == b"yes"
+      step(f"snapshot of build {build_id}: there already" if there else
+           f"snapshot of build {build_id}{' again (incomplete)' if build_id in anew else ''}: copying " + ("the install" if installed else "the build directory (no install step)"))
     m.sh(f"""set -e
 s={q(s)}
 {f'if [ -e "$s/manifest.json" ]; then old=$(mktemp -d "$s.old.XXXXXX"); mv -T "$s" "$old/s"; fi' if build_id in anew else ''}

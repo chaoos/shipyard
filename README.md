@@ -937,7 +937,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   submission at a time makes a build's snapshot, the others wait for it), and a snapshot that lacks a program
   the build itself has (one cut short) is made again before the runs go in. A run cancelled while it is
   being submitted (or tried anew) stays so: that submission goes on without it (its array task, if it
-  went in already, cancelled). Then one Slurm array per target, build and set of
+  went in already, cancelled). While *submitting*, a run shows what the submission does and for how long:
+  connecting, the snapshot of its build (copying the install, or the whole build directory of a build without
+  an install step: on a parallel file system the step that takes long; waiting for one another submission
+  makes; there already), checking the programs, writing the job scripts, submitting (`sbatch`). Then one Slurm array per target, build and set of
   `#SBATCH` options (an array limit throttles it), each task in
   `<root>/studies/NAME/runs/TARGET/POINT/rN` with its `job.sh` and files (`$SLURM_ARRAY_TASK_ID`
   picks the task) and a `shipyard.env.sh`: the environment the job had before its launch (the
