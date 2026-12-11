@@ -950,7 +950,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   data stays until **Delete trial data…**: it lists the trial now (its runs, files and results here, its
   directories on each machine) and each kept trial, with sizes, each ticked, and deletes those ticked (the trial
   now not while some of its runs are under way; `shipyard study trials NAME [--delete]`: all). In a run's view,
-  *Delete trial data* deletes only that run's (of a kept trial: only from it). The shared directories (`{shared_dir}`) are the
+  *Delete trial data* opens the same list with that run first, ticked alone: its data only (of a kept trial: only
+  from it); tick its trial too and the run goes with it. The shared directories (`{shared_dir}`) are the
   same for trial and real runs: a tune cache a trial run made is there for the real ones.
   Each run records what it was submitted with (its job script and files, run environment, sbatch options, its
   build); one that would be submitted differently now is marked **outdated**, with why (*the job script or its

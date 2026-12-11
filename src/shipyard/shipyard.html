@@ -4802,19 +4802,29 @@ function askDeleteRuns(d) {
 const valuesText = vs => Object.entries(vs || {}).map(([n, xs]) => `${n}=${xs.map(valText).join(',')}`).join('  ');
 const kbText = k => k == null ? '' : fmtBytes(k * 1024);
 // Delete trial data…: the trial now and each kept trial, with what goes (looked up first), each ticked; then asked:
-// the ones to delete (trial, kept:K), or null
-function askDeleteTrials(d) {
+// the ones to delete (trial, kept:K), or null. run (a run's Delete trial data): that run first, ticked alone (run;
+// in a trial ticked too: with it)
+function askDeleteTrials(d, run = null) {
   return new Promise(res => {
     const dl = document.createElement('dialog');
     dl.className = 'ask wide';
     dl.innerHTML = `<form method="dialog"><h4>Delete trial data of ${esc(d.title || d.name)}</h4><div data-tlist><p class="meta pulse">looking on the machines…</p></div>
       <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-tsum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary" data-tdel disabled>Delete</button></div></form>`;
     let under = 0;
-    const chosen = () => [...dl.querySelectorAll('[data-twhich]:checked')].map(x => x.dataset.twhich);
+    const home = d.kept ? `kept:${d.kept}` : 'trial';  // (the trial the run is in)
+    const chosen = () => [...dl.querySelectorAll('[data-twhich]:checked')].map(x => x.dataset.twhich).filter((w, i, a) => w !== 'run' || !a.includes(home));
     const upd = () => {
+      const rb = dl.querySelector('[data-twhich=run]'), hb = dl.querySelector(`[data-twhich="${home}"]`);
+      if (rb) {  // (its trial ticked: the run goes with it)
+        const with_ = !!(hb && hb.checked);
+        if (with_ && !rb.disabled) rb.dataset.was = rb.checked ? '1' : '';
+        if (!with_ && rb.disabled) rb.checked = !!rb.dataset.was;
+        rb.disabled = with_; if (with_) rb.checked = true;
+        rb.closest('label').querySelector('[data-twith]').hidden = !with_;
+      }
       const w = chosen(), b = dl.querySelector('[data-tdel]'), busy = under && w.includes('trial');
       b.disabled = !w.length || !!busy;
-      b.textContent = w.length && w.length === dl.querySelectorAll('[data-twhich]').length ? 'Delete all' : `Delete ${w.length || ''}`.trim();
+      b.textContent = !rb && w.length && w.length === dl.querySelectorAll('[data-twhich]').length ? 'Delete all' : `Delete ${w.length || ''}`.trim();
       dl.querySelector('[data-tsum]').textContent = busy ? 'the trial now has runs under way: cancel them first' : w.length ? '' : 'tick what goes';
     };
     dl.addEventListener('change', upd);
@@ -4826,11 +4836,16 @@ function askDeleteTrials(d) {
       if (!box) return;
       under = o.under_way;
       const now = o.runs || o.local.kb || o.machines.some(m => m.kb != null);
+      const rn = run && run.run, rname = run ? `${run.target} · ${run.slug}${manyReps(d) ? ' · rep ' + run.rep : ''}` : '';
       box.innerHTML = `<p>Each ticked one goes, and it cannot be undone:</p>
-        <div class="picklist" style="max-height:50vh">${now ? `<label style="align-items:flex-start"><input type="checkbox" data-twhich="trial" checked><span><b>the trial now</b>: its ${o.runs} trial run${o.runs !== 1 ? 's' : ''} (their state, values and logs), their files copied back and results <code>${esc(o.local.dir)}/runs, results</code> ${o.local.kb ? `(${kbText(o.local.kb)})` : '(nothing)'}
+        <div class="picklist" style="max-height:50vh">${rn ? `<label style="align-items:flex-start"><input type="checkbox" data-twhich="run" checked><span><b>this run</b>: ${esc(rname)}${d.kept
+            ? `, from kept trial ${esc(d.kept)}: its files copied back here and its values (the trial now and the other kept trials keep theirs)`
+            : `: its state, values and log, its files copied back, its row in the trial results<br><span class="meta">on ${esc(run.target.split('%')[0])}: ${rn.run_dir ? `<code>${esc(rn.run_dir)}</code>` : 'no directory'}</span><br><span class="meta">the point is new again in the trials</span>`}
+          <span class="meta" data-twith hidden><br>(goes with ${d.kept ? `kept trial ${esc(d.kept)}` : 'the trial now'}, ticked below)</span></span></label>` : ''}
+          ${now ? `<label style="align-items:flex-start"><input type="checkbox" data-twhich="trial" ${run ? '' : 'checked'}><span><b>the trial now</b>: its ${o.runs} trial run${o.runs !== 1 ? 's' : ''} (their state, values and logs), their files copied back and results <code>${esc(o.local.dir)}/runs, results</code> ${o.local.kb ? `(${kbText(o.local.kb)})` : '(nothing)'}
           ${o.machines.map(m => `<br><span class="meta">on ${esc(m.machine)}: ${m.error ? `<span class="bad">${esc(m.error)}</span>` : m.kb == null ? 'nothing there' : `<code>${esc(m.dir)}</code> (${kbText(m.kb)})`}</span>`).join('')}
           ${o.under_way ? `<br><span class="bad">${o.under_way} run${o.under_way > 1 ? 's' : ''} under way: cancel ${o.under_way > 1 ? 'them' : 'it'} first</span>` : ''}</span></label>` : ''}
-        ${(o.kept || []).map(x => `<label style="align-items:flex-start"><input type="checkbox" data-twhich="kept:${x.k}" checked><span><b>kept trial ${x.k}</b>, kept ${esc(fmtWhen(x.at))} ${esc(x.why || '')}: ${x.runs} run${x.runs !== 1 ? 's' : ''}, <code>${esc(x.dir)}</code> (${kbText(x.kb) || 'nothing'}; files it shares with the trial now or another kept trial stay with them)</span></label>`).join('')}</div>
+        ${(o.kept || []).map(x => `<label style="align-items:flex-start"><input type="checkbox" data-twhich="kept:${x.k}" ${run ? '' : 'checked'}><span><b>kept trial ${x.k}</b>, kept ${esc(fmtWhen(x.at))} ${esc(x.why || '')}: ${x.runs} run${x.runs !== 1 ? 's' : ''}, <code>${esc(x.dir)}</code> (${kbText(x.kb) || 'nothing'}; files it shares with the trial now or another kept trial stay with them)</span></label>`).join('')}</div>
         <p class="meta">The real runs, their results and the shared directories (<code>{shared_dir}</code>: Settings → Repeats → On the machines…) stay.</p>`;
       upd();
     }).catch(e => { const box = dl.querySelector('[data-tlist]'); if (box) box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
@@ -9159,20 +9174,12 @@ $('#run-view').addEventListener('click', async ev => {
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }
-  if (act === 'reset1' && runData.kept) {
-    if (!one || !confirm(`Delete ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''} from kept trial ${runData.kept}? Its files copied back and its values go; the trial now and the other kept trials keep theirs. It cannot be undone.`)) return;
-    runBusy.add(act); renderRun();
-    try { await api(`/api/run/${one.run.id}/reset`, {}); toast(`${one.target} · ${one.slug}: deleted from kept trial ${runData.kept}`); runPick = null; runLog = null; runLogTab = null; if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; } if (runPlot) { runPlot.out = null; runPlot.cache = []; } }
-    catch (e) { toast(e.message, 8000); }
-    finally { runBusy.delete(act); await loadRun(true); }
-    return;
-  }
-  if (act === 'reset1') {
-    if (!one || !confirm(`${trial ? 'Delete the trial data of the trial run' : 'Delete the run'} ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''}? It cannot be undone. Deleted: its directory on ${one.target.split('%')[0]} (${one.run.run_dir || 'none'}), its files copied back, its row in the ${trial ? 'trial ' : ''}results and its state (log, values). The shared directory stays.`)) return;
+  if (act === 'reset1' && !trial) {  // (a real run; a trial run's: Delete trial data, below)
+    if (!one || !confirm(`Delete the run ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''}? It cannot be undone. Deleted: its directory on ${one.target.split('%')[0]} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.`)) return;
     runBusy.add(act); renderRun();
     try {
       const r = await api(`/api/run/${one.run.id}/reset`, {});
-      toast(r.error ? `Deleted, but ${r.error}` : `${one.target} · ${one.slug}: ${trial ? 'its trial data deleted' : 'deleted'}`, r.error ? 10000 : 3000);
+      toast(r.error ? `Deleted, but ${r.error}` : `${one.target} · ${one.slug}: deleted`, r.error ? 10000 : 3000);
       runPick = null; runLog = null; runLogTab = null;
       if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
       if (runPlot) { runPlot.out = null; runPlot.cache = []; }
@@ -9205,15 +9212,23 @@ $('#run-view').addEventListener('click', async ev => {
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }
-  if (act === 'deltrials') {
-    const which = await askDeleteTrials(runData);
+  if (act === 'deltrials' || act === 'reset1' && trial) {  // (a run's Delete trial data: the same, that run first)
+    if (act === 'reset1' && !one) return;
+    const which = await askDeleteTrials(runData, act === 'reset1' ? one : null);
     if (!which || !which.length) return;
     runBusy.add(act); renderRun();
     try {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/trials`, {delete: which}), bad = which.includes('trial') ? r.machines.filter(m => m.error) : [];
-      if (runKept[runSel] && which.includes(`kept:${runKept[runSel]}`)) delete runKept[runSel];
-      toast(bad.length ? `Trial data deleted, but not on ${bad.map(m => `${m.machine} (${m.error})`).join(', ')}: Delete trial data again later` : `Deleted: ${which.map(w => w === 'trial' ? 'the trial now' : w.replace(':', ' ')).join(', ')}`, bad.length ? 10000 : 3000);
-      runPick = null; runLog = null;
+      const whole = which.filter(w => w !== 'run'), msgs = [];
+      if (which.includes('run')) {
+        const r = await api(`/api/run/${one.run.id}/reset`, {});
+        msgs.push(`${one.target} · ${one.slug}${runData.kept ? ` (from kept trial ${runData.kept})` : ''}${r.error ? ` (but ${r.error})` : ''}`);
+      }
+      const r = whole.length ? await api(`/api/study/${encodeURIComponent(runSel)}/trials`, {delete: whole}) : null;
+      const bad = r && whole.includes('trial') ? r.machines.filter(m => m.error) : [];
+      if (runKept[runSel] && whole.includes(`kept:${runKept[runSel]}`)) delete runKept[runSel];
+      msgs.push(...whole.map(w => w === 'trial' ? 'the trial now' : w.replace(':', ' ')));
+      toast(bad.length ? `Trial data deleted, but not on ${bad.map(m => `${m.machine} (${m.error})`).join(', ')}: Delete trial data again later` : `Deleted: ${msgs.join(', ')}`, bad.length ? 10000 : 3000);
+      runPick = null; runLog = null; runLogTab = null;
       if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
       if (runPlot) { runPlot.out = null; runPlot.cache = []; }
     } catch (e) { toast(e.message, 8000); }
