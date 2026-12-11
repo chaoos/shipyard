@@ -852,7 +852,10 @@ examples:
    *Post-process* tab. The results folder (default `results`) is chosen here too. *▾* beside a path
    lists the files the job script (and the input files) write: each `shipyard_capture -f FILE` and
    each redirect (`> FILE`, `2> FILE`, `>> FILE`, `2>> FILE`, `&> FILE`; not `/dev/…`, a shell
-   variable's or an absolute path), with its line.
+   variable's or an absolute path), with its line, in the directory the script is in there as its `cd`
+   lines have it: after `cd {point_dir}` a `> out.txt` is `{point_dir}/out.txt` (`cd out`, `cd ..`,
+   `cd {run_dir}` too; a subshell's `( … )` its own), not after a `cd` to an absolute path or a
+   variable's (not known).
 10. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning

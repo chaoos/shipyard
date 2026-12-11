@@ -5066,29 +5066,70 @@ function outMatchHead() {
     <button class="small" data-omremote title="${runOutM.remote ? 'what was copied back of it (a path changed after the run: only once it runs again)' : "list the run's directory on the machine (ssh): what a new path would copy back"}">${runOutM.remote ? 'show the files copied back' : 'look on the machine'}</button>`;
 }
 // the files a job script (and the run's files) write, as suggestions of an output's path: [path, where, line]: each
-// shipyard_capture -f FILE and each redirect (> >> 2> 2>> &> FILE); not /dev/…, a shell variable's or an absolute path;
-// {run_dir}/, $RUN_DIR/, ./ at the start left out (the path is relative to the run's directory)
+// shipyard_capture -f FILE and each redirect (> >> 2> 2>> &> FILE), relative to the run's directory: the directory
+// the script is in then put before it, as its cd lines have it (cd {point_dir}, cd out, cd ..; a subshell's ( … ) its
+// own: after it as before); not /dev/…, a shell variable's or an absolute path, nor after a cd to one (not known)
 function scriptOutPaths(f) {
   const out = [], srcs = [...(f.scripts && typeof f.scripts === 'object' ? Object.entries(f.scripts).map(([k, t]) => [t, `the job script${Object.keys(f.scripts).length > 1 ? ` (${k})` : ''}`]) : [[f.script, 'the job script']]),
     ...(f.files || []).filter(x => x.name && x.text).map(x => [x.text, `file ${x.name}`])];
   const unq = x => x.replace(/^(["'])(.*)\1$/, '$2');
-  const take = (p, where, how, n) => {
-    p = unq(p).replace(/^(?:\{run_dir\}|\$\{?RUN_DIR\}?|\.)\/+/, '');
-    if (!p || /^\/|\$|^\d+$/.test(p) || out.some(([x]) => x === p)) return;  // (a number: [ a > 1 ])
-    out.push([p, `${how}: ${where}`, `line ${n + 1}`]);
+  // a path as the run's directory has it ('' the directory itself), of p written in dir (null: not known)
+  const at = (dir, p) => {
+    p = unq(p);
+    if (/^(?:\{run_dir\}|\$\{?RUN_DIR\}?)(?:\/|$)/.test(p)) [dir, p] = ['', p.replace(/^[^/]*\/*/, '')];
+    else if (/^\{point_dir\}(?:\/|$)/.test(p)) [dir, p] = ['{point_dir}', p.replace(/^[^/]*\/*/, '')];
+    else if (dir === null || /^[/~]|\$/.test(p)) return null;
+    const parts = dir ? dir.split('/') : [];
+    for (const x of p.split('/')) {
+      if (x === '' || x === '.') continue;
+      if (x !== '..') parts.push(x);
+      else if (!parts.length || parts[parts.length - 1] === '{point_dir}') return null;  // (above the run's directory, or the point's: not known)
+      else parts.pop();
+    }
+    return parts.join('/');
   };
-  for (const [text, where] of srcs) String(text || '').split('\n').forEach((l, n) => {
-    if (/^\s*#/.test(l)) return;
-    for (const m of l.matchAll(/(?:^|[;&|(){}!]|\b(?:then|do|else|time)\b)\s*shipyard_capture\s+(.*)/g)) {
-      const ts = m[1].match(/"[^"]*"|'[^']*'|\S+/g) || [];
-      for (let i = 0; i < ts.length && ts[i] !== '--'; i++) {
-        if (/^--file=/.test(ts[i])) take(ts[i].slice(7), where, 'shipyard_capture -f', n);
-        else if (/^(?:--file|-[oebatu]*f)$/.test(ts[i]) && ts[i + 1]) take(ts[++i], where, 'shipyard_capture -f', n);
+  const take = (dir, p, where, how, n, cd) => {
+    const q = at(dir, p);
+    if (!q || /^\d+$/.test(unq(p)) || /^\/dev\//.test(unq(p)) || out.some(([x]) => x === q)) return;  // (a number: [ a > 1 ])
+    out.push([q, `${how}: ${where}`, `line ${n + 1}${cd && dir ? ` (after ${cd.text}, line ${cd.n + 1})` : ''}`]);
+  };
+  for (const [text, where] of srcs) {
+    const ls = String(text || '').split('\n');
+    let dir = '', cd = null;
+    const stack = [];
+    for (let n = 0; n < ls.length; n++) {
+      const n0 = n;
+      let l = ls[n];
+      while (/\\$/.test(l) && n + 1 < ls.length) l = l.slice(0, -1) + ' ' + ls[++n];  // (a line going on: one command)
+      const qs = [];  // (quoted texts: not split, no comment in them)
+      l = l.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, m => `\x00${qs.push(m) - 1}\x00`).replace(/(^|\s)#.*$/, '$1');
+      const back = x => x.replace(/\x00(\d+)\x00/g, (m, i) => qs[+i]);
+      for (const seg of l.split(/(\(|\)|;|&&|\|\||\|)/)) {
+        if (seg === '(') { stack.push([dir, cd]); continue; }
+        if (seg === ')') { if (stack.length) [dir, cd] = stack.pop(); continue; }
+        const m = /^\s*(?:(?:then|do|else|time|!)\s+)*(\S+)\s*(.*)$/.exec(seg);  // (a command: its name, the rest; quoted texts still masked)
+        if (!m) continue;
+        const ts = (m[2].match(/\S+/g) || []).map(back);
+        if (m[1] === 'cd') {
+          const t = ts.filter(x => !/^-[LPe@]+$/.test(x))[0];
+          dir = t === undefined || t === '-' ? null : at(dir, t);
+          cd = {text: back(`cd ${m[2].trim()}`), n: n0};
+          continue;
+        }
+        let rest = seg;
+        if (m[1] === 'shipyard_capture') {
+          let i = 0;
+          for (; i < ts.length && ts[i] !== '--'; i++) {
+            if (/^--file=/.test(ts[i])) take(dir, ts[i].slice(7), where, 'shipyard_capture -f', n0, cd);
+            else if (/^(?:--file|-[oebatu]*f)$/.test(ts[i]) && ts[i + 1]) take(dir, ts[++i], where, 'shipyard_capture -f', n0, cd);
+          }
+          rest = (m[2].match(/\S+/g) || []).slice(i + 1).join(' ');  // (the command's own redirects)
+        }
+        for (const r of rest.matchAll(/(?:^|[^<>&=\-\w$])(?:&|[12])?>>?(?![&>(=|])\s*([^\s;&|<>()'"]+)/g))
+          take(dir, back(r[1]), where, 'redirects', n0, cd);
       }
     }
-    for (const m of l.replace(/shipyard_capture\s.*?\s--\s/, ' ').matchAll(/(?:^|[^<>&=\-\w$])(?:&|[12])?>>?(?![&>(=|])\s*("[^"]*"|'[^']*'|[^\s;&|<>()'"]+)/g))
-      if (!/^\/dev\//.test(unq(m[1]))) take(m[1], where, 'redirects', n);
-  });
+  }
   const rank = g => (g.startsWith('shipyard') ? 0 : 2) + (g.includes(': the job script') ? 0 : 1);
   return out.sort((a, b) => rank(a[1]) - rank(b[1]) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));  // (a group's together: shipyard_capture first, the job script's first)
 }
