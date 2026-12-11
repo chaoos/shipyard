@@ -1812,7 +1812,7 @@ class Study:
       x.update(self.computed_of({k: v for k, v in x.items() if k not in self.computed}, partial=lenient)[0])
       x["args"] = self.runtime_of(x, lenient)["args"]
       points.append(x)
-    vary = set(self.one_run) | {k for k in set().union(*points) if k not in vals or len({json.dumps(x.get(k), default=str) for x in points}) > 1} if points else set(self.one_run)  # (and the points' own: {CODE.env} of its build …, also of one point)
+    vary = set(self.one_run) | set().union(*subs) | {k for k in set().union(*points) if k not in vals or len({json.dumps(x.get(k), default=str) for x in points}) > 1} if points else set(self.one_run)  # (and the points' own: {point_dir}, {CODE.env} of its build …, also of one point: {point_dir} of the run is its directory, of a point the point's)
     groups = {n: dim for dim in self.one_run_dims for n in dim}
 
     def here(ctx):
