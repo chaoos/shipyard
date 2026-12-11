@@ -102,6 +102,7 @@ button.busy { animation: skel .6s ease-in-out infinite alternate; cursor: progre
 :root[data-theme="dark"] .hk { color: #c49cff; } :root[data-theme="dark"] .hs { color: #7ee2a0; } :root[data-theme="dark"] .hv { color: #ffb86b; } :root[data-theme="dark"] .hn, :root[data-theme="dark"] .ht { color: #8cc2ff; } :root[data-theme="dark"] .hb { color: #ff8fc8; }
 @keyframes skel { from { opacity: .4; } to { opacity: 1; } }
 .banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; white-space: pre-wrap; }
+.clean-err { color: var(--err); }
 .banner.err { background: var(--err-bg); color: var(--err); }
 .banner.info { background: var(--info-bg); color: var(--info); }
 .banner.warn { background: var(--warn-bg); color: var(--warn); }
@@ -4072,6 +4073,7 @@ function gatherForm() {
 // --- a machine's clean-up (Clean up…): on the server, in the background; shown as it is whenever the machine is, its
 // state followed while it looks or removes (the page may show something else meanwhile and come back)
 const cleanSt = {};  // {machine: its state (the server's cleanup_state)}
+const cleanErr = {};  // {machine: why Remove selected was refused (beside it, until it is pressed again or the list changes)}
 let cleanTimer = null;
 const cleanBusy = st => st && (st.state === 'looking' || st.state === 'removing');
 const cleanShown = name => view === 'config' && cfgSel && cfgSel.kind === 'machines' && cfgSel.name === name;
@@ -4087,7 +4089,11 @@ function cleanRender(name) {
   if (b) { b.classList.toggle('busy', cleanBusy(st)); b.disabled = cleanBusy(st); }
   if (!el) return;
   const h = cleanHtml(name, st);
-  if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; }  // (unchanged: left alone, its boxes as ticked)
+  if (el.dataset.h === h) return;  // (unchanged: left alone, its boxes as ticked)
+  const key = i => JSON.stringify([i.code, i.dir, i.env]), was = {};  // (the same items again: as they were ticked)
+  el.querySelectorAll('[data-orphan]').forEach(c => { const i = (el._items || [])[+c.dataset.orphan]; if (i) was[key(i)] = c.checked; });
+  el.dataset.h = h; el.innerHTML = h; el._items = st.items || [];
+  el.querySelectorAll('[data-orphan]').forEach(c => { const k = key(el._items[+c.dataset.orphan]); if (k in was) c.checked = was[k]; });
 }
 async function cleanStart(name) {
   try { cleanSt[name] = await api(`/api/machine/${encodeURIComponent(name)}/orphans`, {}); } catch (e) { return toast(e.message, 8000); }
@@ -4102,11 +4108,16 @@ async function cleanAct(what, name) {
       if (!items.length) return toast('Nothing ticked');
       const kb = items.reduce((a, i) => a + (i.kb || 0), 0);
       if (!confirm(`Remove on ${name} (${fmtMem(kb)}): ${items.map(cleanName).join(', ')}?`)) return;
-      cleanSt[name] = await api(`${url}/prune`, {items: items.map(i => ({code: i.code, dir: i.dir, env: i.env}))});
+      delete cleanErr[name];
+      try { cleanSt[name] = await api(`${url}/prune`, {items: items.map(i => ({code: i.code, dir: i.dir, env: i.env}))}); }
+      catch (e) { cleanErr[name] = e.message; return cleanRender(name); }
+      return cleanLoad(name);
     } else if (what === 'cancel') {
       if (!confirm(`Stop removing on ${name}? What is removed by then stays removed; the rest stays.`)) return;
       cleanSt[name] = await api(`${url}/cleanup/cancel`, {});
-    } else if (what === 'close') cleanSt[name] = await api(`${url}/cleanup/close`, {});
+    }
+    delete cleanErr[name];
+    if (what === 'close') cleanSt[name] = await api(`${url}/cleanup/close`, {});
     else if (what === 'again') return cleanStart(name);
   } catch (e) { toast(e.message, 8000); }
   cleanLoad(name);
@@ -4140,7 +4151,7 @@ function cleanHtml(name, st) {
         <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
       <td class="num">${fmtMem(i.kb)}</td><td class="num">${i.files ? nfmt(i.files) : ''}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${ago(i.last.finished)}` : ''}</td></tr>`).join('')}
       <tfoot><tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td class="num">${nfmt(items.reduce((a, i) => a + (i.files || 0), 0))}</td><td></td></tr></tfoot></table>
-    <button class="primary" data-clean="remove">Remove selected</button>`;
+    <div class="row"><button class="primary" data-clean="remove">Remove selected</button>${cleanErr[name] ? `<span class="clean-err">${esc(cleanErr[name])}</span>` : ''}</div>`;
 }
 function cfgShowOut(html) { cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
 
