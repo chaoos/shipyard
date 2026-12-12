@@ -161,35 +161,37 @@ class SshTarget:
     sel, buf, pgid, err, start = selectors.DefaultSelector(), b"", None, b"", time.time()
     sel.register(p.stdout, selectors.EVENT_READ); sel.register(p.stderr, selectors.EVENT_READ)
     stop = False
-    while sel.get_map():
-      if cancelled() or time.time() - start > timeout:
-        stop = True
-        break
-      for k, _ in sel.select(0.5):
-        data = os.read(k.fd, 65536)
-        if not data:
-          sel.unregister(k.fileobj)
-          continue
-        if k.fileobj is p.stderr:
-          err = (err + data)[-4000:]
-          continue
-        buf += data
-        *lines, buf = buf.split(b"\n")
-        for line in lines:
-          text = line.decode(errors="replace")
-          if pgid is None and text.startswith("pgid "):
-            pgid = text[5:].strip()
-          else:
-            on_line(text)
+    try:
+      while sel.get_map():
+        if cancelled() or time.time() - start > timeout:
+          stop = True
+          break
+        for k, _ in sel.select(0.5):
+          data = os.read(k.fd, 65536)
+          if not data:
+            sel.unregister(k.fileobj)
+            continue
+          if k.fileobj is p.stderr:
+            err = (err + data)[-4000:]
+            continue
+          buf += data
+          *lines, buf = buf.split(b"\n")
+          for line in lines:
+            text = line.decode(errors="replace")
+            if pgid is None and text.startswith("pgid "):
+              pgid = text[5:].strip()
+            else:
+              on_line(text)
+    finally:
+      sel.close(); p.stdout.close(); p.stderr.close()
     if stop:
-      if pgid and pgid.isdigit():
-        try:
-          if self.local:
-            os.killpg(int(pgid), 15)
-          else:
-            subprocess.run([*SSH, self.host, f"kill -TERM -- -{pgid} 2>/dev/null; true"], capture_output=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-          pass
+      try:
+        if self.local:  # (a session of its own: its process group is its pid, the pgid line read or not yet)
+          os.killpg(p.pid, 15)
+        elif pgid and pgid.isdigit():
+          subprocess.run([*SSH, self.host, f"kill -TERM -- -{pgid} 2>/dev/null; true"], capture_output=True, timeout=30)
+      except (OSError, subprocess.TimeoutExpired):
+        pass
       p.kill()
       p.wait()
       return False

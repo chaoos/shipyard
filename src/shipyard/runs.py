@@ -2176,7 +2176,7 @@ rm -rf "$d"
             if e["row"] is not None and e["row"]["id"] == r["id"]:
               e["row"] = rows[k]
     builds, memo, hours, checked, waits = {}, {}, defaultdict(float), set(), {}
-    out_runs, shared_used = [], False
+    out_runs, shared_used, failed = [], False, {}
     for run in runs:
       t, p = run["target"], run["point"]
       row = run["row"]
@@ -2195,10 +2195,10 @@ rm -rf "$d"
           builds[key] = {"code": kc, "target": t, "variant": ki, "state": state,
                          "reasons": reasons, **more, "runs": 0, "params": self.render_params(s, ki)}
         builds[key]["runs"] += 1
-      if run["node_hours"] and not run["problem"] and (s.trial or row is None):  # (real runs: of those Run would submit)
-        hours[base_of(t)] += run["node_hours"]
+      if run["instance"] and not run["problem"] and (code, t, run["variant"], p["slug"]) in failed:  # (another repeat of the point)
+        run["problem"] = failed[(code, t, run["variant"], p["slug"])]
+      # (how a run runs: worked out of each build's first point that runs, and of each point before it that does not)
       if run["instance"] and not run["problem"] and (code, t, run["variant"]) not in checked:
-        checked.add((code, t, run["variant"]))
         try:
           rr = self.resolve_run(s, run, self.root(self.machine(t), resolve=False) or self.machine(t).root_expr, None)
           shared_used = shared_used or rr["shared_used"]
@@ -2206,8 +2206,11 @@ rm -rf "$d"
           for var in rr["requires_run_env"]:
             if not re.search(rf"(^|\s){re.escape(var)}=", text, re.M):
               problems.append(f"{t}: {var} is set by no run table (requires_run_env)")
+          checked.add((code, t, run["variant"]))
         except ValueError as e:
-          run["problem"] = str(e)
+          run["problem"] = failed[(code, t, run["variant"], p["slug"])] = str(e)
+      if run["node_hours"] and not run["problem"] and (s.trial or row is None):  # (real runs: of those Run would submit)
+        hours[base_of(t)] += run["node_hours"]
       out_runs.append({"code": code, "target": t, "variant": run["variant"], "slug": p["slug"], "key": p["key"], "values": p["values"],
                        **({"npoints": len(p["subs"]), "subs": [x["slug"] for x in p["subs"]]} if p.get("subs") else {}),
                        "rep": run["rep"], "warm": run["warm"], "instance": run["instance"], "problem": run["problem"],
@@ -2499,6 +2502,17 @@ rm -rf "$d"
     if kept_of(trial) is not None or kept_of(split_key(name)[1]) is not None:
       raise ValueError("A kept trial is as it was: nothing runs in it (the trial runs: Try)")
     pick = {(str(x.get("target")), str(x.get("slug")), int(x.get("rep") or 1)) for x in runs_ or []}
+
+    def named(s, runs):  # (the points and machines named: each one of these runs; else a typo submits nothing)
+      if (only or on) and not pick:
+        slugs, ts = list(dict.fromkeys(r["point"]["slug"] for r in runs)), list(dict.fromkeys(r["target"] for r in runs))
+        bad = [x for x in only or [] if x not in slugs]
+        if bad:
+          raise ValueError(f"{s.name}: no point {', '.join(bad)} (its points: {', '.join(slugs[:10])}{' …' if len(slugs) > 10 else ''})")
+        bad = [x for x in on or [] if not any(on_target(t, [x]) for t in ts)]
+        if bad:
+          raise ValueError(f"{s.name}: not on {', '.join(bad)} (its machines: {', '.join(ts)})")
+
     if isinstance(trial, dict):
       try:
         reps, warm = int(trial.get("repeats")), int(trial.get("warmup") or 0)
@@ -2509,6 +2523,8 @@ rm -rf "$d"
       name = split_key(name)[0]
       base = self.study(name)
       values = base.check_try_values(trial.get("values"))
+      t = base.as_trial(reps, warm, values=values)
+      named(t, self.runs_of(t)[0])  # (before anything of this Try is kept)
       if (json.loads(self.setting(f"trial:{name}") or "{}").get("values") or None) != values:
         self.trial_anew(base, "before a Try of other values")  # (the trial now: only what was tried of these values)
       self.set_setting(f"trial:{name}", json.dumps({"repeats": reps, "warmup": warm, **({"values": values} if values else {})}))
@@ -2520,6 +2536,8 @@ rm -rf "$d"
     with self.lock:
       self.pin_study(s, repin)
       runs, problems = self.runs_of(s)
+      if not isinstance(trial, dict):
+        named(s, runs)
       rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (s.key,))}
       chosen, skipped, want = [], 0, set()
       if not s.trial:  # (real runs are kept: those that go in are new, each the next repeat of its point)
@@ -2776,7 +2794,7 @@ rm -rf "$d"
                      f'[ -e "$p" ] && echo "HAVE {i} (not an executable file)" || '
                      f'echo "HAVE {i} $(ls -1 "$(dirname "$p")" 2>/dev/null | head -20 | tr "\\n" " ")"; '
                      + (f'[ -e {q(own(p)[0])} ] && echo "BUILD {i}"; ' if own(p)[0] else '') + 'fi\n'
-                     for i, p in enumerate(paths))
+                     for i, p in enumerate(paths)) + "true\n"  # (the last one not there: not the look's exit code)
     out = m.sh(script, timeout=120).decode("utf-8", "replace").splitlines()
     gone, have, broken = set(), {}, set()
     for line in out:
@@ -2926,14 +2944,21 @@ echo "shell$!" """)
 s={q(s)}
 {f'if [ -e "$s/manifest.json" ]; then old=$(mktemp -d "$s.old.XXXXXX"); mv -T "$s" "$old/s"; fi' if build_id in anew else ''}
 if [ ! -e "$s/manifest.json" ]; then
-  mkdir -p "$(dirname "$s")"; t=$(mktemp -d "$s.tmp.XXXXXX")
+  mkdir -p "$(dirname "$s")"; t=$(mktemp -d "$s.tmp.XXXXXX"); o=; trap 'rm -rf "$t" ${{o:+"$o"}}' EXIT
   if [ -d {q(paths["prefix"])} ]; then cp -a --reflink=auto {q(paths["prefix"])} "$t/prefix"; else mkdir "$t/prefix"; fi
   {copy_build}cat > "$t/env.sh" <<'{EOF}'
 {env_sh}{EOF}
   cat > "$t/manifest.json" <<'{EOF}'
 {json.dumps(manifest, indent=1)}
 {EOF}
-  if [ -e "$s/manifest.json" ]; then rm -rf "$t"; else rm -rf "$s"; mv -T "$t" "$s"; fi
+  # (another maker (another shipyard) moved its own in first: that one kept, this copy dropped (the trap); one there
+  # without a manifest (cut short): moved aside, this one moved in; a whole one moved aside meanwhile: put back)
+  n=0
+  until mv -T "$t" "$s" || [ -e "$s/manifest.json" ]; do
+    [ $((n += 1)) -le 10 ]; o=${{o:-$(mktemp -d "$s.old.XXXXXX")}}; rm -rf "$o/s"
+    mv -T "$s" "$o/s" || true
+    [ ! -e "$o/s/manifest.json" ] || mv -T "$o/s" "$s" || true
+  done
 fi
 [ -z "${{old:-}}" ] || rm -rf "$old"
 """, timeout=3600)
@@ -4061,9 +4086,13 @@ fi
     out = {"where": where, "path": rel, "start": bool(start)}
     if where != "shared":
       out.update({k: v for k, v in self.output_of(r, [{"name": rel}])[0].items() if k in ("output", "output_path")})
+    # (its stdout, stderr not there (yet: a run under way, nothing written): empty, as the log has them)
+    empty = {**out, "size": 0, "cut": False, "text": ""} if where != "shared" and rel in ("stdout", "stderr") else None
     if m is None:
       f = Path(root) / rel
       if not f.is_file():
+        if empty:
+          return empty
         raise NotFound(f"no file {rel} {self.BROWSE_WHERE[where]}")
       size = f.stat().st_size
       with open(f, "rb") as fh:
@@ -4084,6 +4113,8 @@ fi
                 f"echo \"$z text\"; {'head' if start else 'tail'} -c {nbytes} \"$f\"\n", timeout=60)
     first, _, data = text.partition(b"\n")
     first = first.decode("utf-8", "replace")
+    if first.startswith("NOFILE") and empty:
+      return empty
     if first.startswith("NOFILE") or not first.split(" ", 1)[0].isdigit():
       raise NotFound(f"no file {rel} {self.BROWSE_WHERE[where]}")
     z, kind, rest = (first.split(" ", 2) + ["", ""])[:3]

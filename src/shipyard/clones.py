@@ -45,7 +45,7 @@ def snapshot(path: str, untracked=False, branch=None) -> dict:
   with tempfile.TemporaryDirectory(prefix="shipyard-") as tmp:
     tmp_index = Path(tmp) / "index"
     if index.exists():
-      shutil.copy(index, tmp_index)
+      shutil.copy2(index, tmp_index)  # (its mtime too: else git trusts the stat of entries racily clean, a change missed)
     env = {"GIT_INDEX_FILE": str(tmp_index)}
     git("add", "-A" if untracked else "-u", cwd=root, env=env, timeout=600)
     tree = git("write-tree", cwd=root, env=env)

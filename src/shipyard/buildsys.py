@@ -305,12 +305,14 @@ def scan_cmake(path, max_age=60) -> dict:
 
 
 def configure_presets(root, name="CMakePresets.json", depth=0) -> dict:
-  """{name: preset} of the configurePresets of a presets file (and of those it includes), as written."""
+  """{name: preset} of the configurePresets of a presets file (and of those it includes, relative to the file that
+  includes them, as CMake), as written."""
   import json
+  import os.path
   data = json.loads((root / name).read_text())
   out = {}
   for inc in data.get("include", []) if depth < 5 else []:
-    out.update(configure_presets(root, inc, depth + 1))
+    out.update(configure_presets(root, os.path.join(os.path.dirname(name), inc), depth + 1))
   for p in data.get("configurePresets", []):
     if isinstance(p, dict) and p.get("name"):
       out[p["name"]] = p
@@ -457,7 +459,7 @@ def check_system(system: str, t, where: str):
   """A [make], [autotools] or [meson] table: its keys and their types (ValueError: what is wrong, where)."""
   sp = SPEC[system]
   keys = {*sp["maps"], *sp["lists"], *sp["scalars"], "unset", "reset"} | ({"dirs"} if system == "make" else set())
-  if system == "make" and "dirs" in t:
+  if system == "make" and isinstance(t, dict) and "dirs" in t:
     if not isinstance(t["dirs"], dict) or not all(isinstance(x, dict) for x in t["dirs"].values()):
       raise ValueError(f"{where}.dirs: tables [… .make.dirs.DIR], DIR the directory of a Makefile (make -C DIR)")
     top = [k for k in ("dir", "file", "targets", *MAKE_COPIES) if k in t]

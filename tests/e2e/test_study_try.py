@@ -252,10 +252,15 @@ class TryApiTest(TryMixin, ServerTest):
     self.assertIsNone(self.trial_run("n=2"))
     self.assertEqual(self.plan()["trial_runs"], 1)
 
-  def test_try_on_another_machine_tries_nothing(self):
-    """A Try on a machine not a target of the study submits nothing."""
-    r = self.sb.post(f"/api/study/{self.name}/submit", {"mode": "try", "trial": True, "points": ["n=2"], "on": ["elsewhere"]})
-    self.assertEqual(r["runs"], 0)
+  def test_try_on_another_machine_is_refused(self):
+    """A Try on a machine not a target of the study, or of a point it does not have, is refused, naming it
+    (not a silent Try of nothing)."""
+    for points, on, named in ((["n=2"], ["elsewhere"], "elsewhere"), (["n=9"], [TARGET], "n=9")):
+      with self.subTest(points=points, on=on):
+        code, r = self.sb.post(f"/api/study/{self.name}/submit", {"mode": "try", "trial": True, "points": points,
+                                                                   "on": on}, ok=False)
+        self.assertEqual(code, 400, r)
+        self.assertIn(named, r["error"])
     self.assertIsNone(self.trial_run("n=2"))
 
   def test_cancel_with_nothing_under_way(self):

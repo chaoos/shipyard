@@ -661,7 +661,9 @@ def sbatch_options(head: str) -> tuple[list[str], list[str]]:
       if not eq and i < len(toks) and not toks[i].startswith("-"):
         val, eq = toks[i], "="
         i += 1
-      o = f"{name}={shlex.quote(val) if re.search(r'[\s\"\'$]', val) else val}" if eq else name
+      if eq and re.search(r'[\s\"\'$]', val):
+        val = shlex.quote(val)
+      o = f"{name}={val}" if eq else name
       (dropped if name in OWN_OPTIONS else out).append(o)
   return out, dropped
 
@@ -736,7 +738,10 @@ class Study:
       raise ValueError(f"{self.path}: tasks = the number of tasks of a run (MPI ranks), e.g. \"{{gpus}}\" or \"{{nodes}} * 4\"")
     self.tasks = str(d.get("tasks", "")).strip()
     if self.tasks:
-      parse_expr(ANY_PH.sub("1", self.tasks), "tasks")  # (checked: placeholders and arithmetic)
+      try:
+        parse_expr(ANY_PH.sub("1", self.tasks), "tasks")  # (checked: placeholders and arithmetic)
+      except ValueError as e:
+        raise ValueError(f"{self.path}: {e}") from None
     # the codes it runs (code = [several]: a run of each, its value {code}, unless in one run; variants and job
     # script per code), the variants of each, and where each is built of the targets
     codes = d.get("code")
@@ -1063,7 +1068,10 @@ class Study:
         raise ValueError(f"{w}: tasks = the number of tasks of a run (MPI ranks), e.g. \"{{gpus}}\"")
       t = str(t).strip()
       if t:
-        parse_expr(ANY_PH.sub("1", t), "tasks")
+        try:
+          parse_expr(ANY_PH.sub("1", t), "tasks")
+        except ValueError as e:
+          raise ValueError(f"{w}: {e}") from None
       out.append({"machines": list(dict.fromkeys(ms)), "script": x["script"].strip(), "tasks": t, "profile": x.get("profile")})
     return out
 
@@ -1111,8 +1119,10 @@ class Study:
         if pat not in root.collect:
           root.collect.append(pat)
       j.check_scripts()
-    except ValueError as e:
-      raise ValueError(str(e).replace(f"{root.name}: ", f"{root.name}: the job script{who}: ", 1)) from None
+    except ValueError as e:  # (said of which job script, once: read_script's and "runs nothing" say it already)
+      text = str(e)
+      raise ValueError(text if text.startswith(f"{root.name}: the job script{who}") else
+                       text.replace(f"{root.name}: ", f"{root.name}: the job script{who}: ", 1)) from None
     root._jobs[k] = j
     return j
 
@@ -1606,7 +1616,7 @@ class Study:
     f = self.dir / name
     if not f.exists():
       raise ValueError(f"{self.name}: hooks = {name!r}: no such file in {self.dir}")
-    spec = importlib.util.spec_from_file_location(f"shipyard_study_{re.sub(r'\W', '_', self.name)}", f)
+    spec = importlib.util.spec_from_file_location("shipyard_study_" + re.sub(r'\W', '_', self.name), f)
     mod = importlib.util.module_from_spec(spec)
     try:
       spec.loader.exec_module(mod)

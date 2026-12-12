@@ -35,9 +35,10 @@ def fingerprint_sh(requires=()) -> str:
 
 
 # (fingerprint.sh, before it sources env.sh: a line of env.sh itself that fails, not one of a script it sources, into
-# $2: the line it begins on and the whole command (bash numbers a command over several lines by its last))
+# $2: the line it begins on and the whole command (bash numbers a command over several lines by its first line or by
+# its last: joined from where it begins to its end, whichever))
 ENV_CHECK = r"""shipyard_env=$1 shipyard_errs=$2
-shipyard_line() { awk -v n="$1" '{ if (p ~ /\\$/) c = c " " $0; else { c = $0; s = NR } p = $0 } NR == n { print s ": " c; exit }' "$shipyard_env" | sed 's/\\ / /g; s/[[:space:]][[:space:]]*/ /g; s/ $//'; }
+shipyard_line() { awk -v n="$1" '{ if (p ~ /\\$/) c = c " " $0; else { c = $0; s = NR } p = $0 } NR >= n && !/\\$/ { print s ": " c; d = 1; exit } END { if (!d) print s ": " c }' "$shipyard_env" | sed 's/\\ / /g; s/[[:space:]][[:space:]]*/ /g; s/ $//'; }
 trap 'shipyard_rc=$?; if [ -n "$shipyard_errs" ] && [ "${BASH_SOURCE[0]}" = "$shipyard_env" ]; then echo "line $(shipyard_line $LINENO) (exit code $shipyard_rc$([ "$shipyard_rc" = 127 ] && echo ": command not found"))" >> "$shipyard_errs"; fi' ERR
 """
 

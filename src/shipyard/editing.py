@@ -25,11 +25,14 @@ class Editing:
   # editing the configuration (the page)
   def config_view(self) -> dict:
     out = {"path": str(self.config_path), "dir": str(self.config_path.parent), "error": None, "machines": {},
-           "codes": {}, "deleted": self.history_deleted(("machines", "codes")), "example": str(HUB_DIR / "shipyard.example.toml")}
+           "codes": {}, "deleted": [], "example": str(HUB_DIR / "shipyard.example.toml")}
     try:
       cfg = self.config()
     except ValueError as e:
       out["error"] = str(e)
+    # (after reading it: that read records a file removed on disk)
+    out["deleted"] = self.history_deleted(("machines", "codes"))
+    if out["error"]:
       return out
     for kind in ("machines", "codes"):
       for name, d in getattr(cfg, kind).items():

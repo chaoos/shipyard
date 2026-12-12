@@ -398,6 +398,21 @@ class PresetsTest(unittest.TestCase):
                                                      "configurePresets": [{"name": "self"}, {"hidden": True}]})})
     self.assertEqual(set(bs.configure_presets(t.root)), {"self"})  # (and a preset without a name is left out)
 
+  def test_nested_includes_are_relative_to_the_file_that_includes_them(self):
+    # (as CMake: more/a.json's "b.json" is more/b.json; "../c.json" the top's c.json)
+    t = Tree(self, {"CMakeLists.txt": "project(p)\n",
+                    "CMakePresets.json": json.dumps({"version": 4, "include": ["more/a.json", "c.json"],
+                                                     "configurePresets": [{"name": "top"}]}),
+                    "more/a.json": json.dumps({"version": 4, "include": ["b.json", "../d.json"],
+                                               "configurePresets": [{"name": "a"}]}),
+                    "more/b.json": json.dumps({"version": 4, "configurePresets": [{"name": "b"}]}),
+                    "c.json": json.dumps({"version": 4, "configurePresets": [{"name": "c"}]}),
+                    "d.json": json.dumps({"version": 4, "configurePresets": [{"name": "d"}]})})
+    self.assertEqual(set(bs.configure_presets(t.root)), {"top", "a", "b", "c", "d"})
+    p = bs.scan_cmake(t.root, max_age=0)
+    self.assertIsNone(p["error"])
+    self.assertEqual(set(p["presets"]), {"top", "a", "b", "c", "d"})
+
   def merge(self, *tables, user=None):
     project = bs.scan_cmake(self.tree(user=user).root, max_age=0)
     return bs.merge_cmake(list(enumerate(tables, 1)), {}, {}, table_of, project)
@@ -591,7 +606,8 @@ class CheckSystemTest(unittest.TestCase):
   def test_not_a_table(self):
     self.bad("meson", ["options"])
     self.bad("autotools", "x")
-    # (not make: check_system("make", 5, …) raises TypeError before its table check, a known bug left out here)
+    for t in (5, "dirs", "abc", ["x"], ["dirs"]):  # (make: checked as a table before its dirs)
+      self.bad("make", t, "a table")
 
   def test_valid_tables(self):
     bs.check_system("make", {"variables": {"OPT": "-O3", "N_{x}": 1}, "environment": {"E": True}, "cflags": ["-g"],

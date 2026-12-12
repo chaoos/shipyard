@@ -452,8 +452,15 @@ def resolve_build(y: Yard, what) -> int:
     return rows[0]["id"]
   if str(what).isdigit():
     return int(what)
-  code, machine, variant = parse_spec(what, y.config())
-  b = y.last(code, machine, variant or "default", kind=(*JOB_KINDS, "test")) if code and machine else None
+  cfg = y.config()
+  code, machine, variant = parse_spec(what, cfg)
+  last = lambda t: y.last(code, t, variant or "default", kind=(*JOB_KINDS, "test"))  # noqa: E731
+  if code and machine in cfg.machines and machine not in cfg.targets:  # (a machine, not its environment: the one built in)
+    built = [t for t in cfg.target_names(machine) if last(t)]
+    if len(built) > 1:
+      raise ValueError(f"{what}: built in {' and '.join(built)}: name the environment ({machine}%ENV)")
+    machine = built[0] if built else machine
+  b = last(machine) if code and machine else None
   if not b:
     raise ValueError(f"No build of {what}")
   return b["id"]
@@ -498,7 +505,7 @@ def cmd_builds(y: Yard, args):
     t = json.loads(b["tests"] or "null")
     if t and b["kind"] != "test":
       b = dict(b, error=(b["error"] + "; " if b["error"] else "") + tests_text(t))
-    print(f"{b['id']:>5}  {paint(f'{b['state']:<10}', b['state'])} {KIND_LABEL[b['kind'] or 'build']:<9} {name:<28} {sha:<28} "
+    print(f"{b['id']:>5}  {paint(format(b['state'], '<10'), b['state'])} {KIND_LABEL[b['kind'] or 'build']:<9} {name:<28} {sha:<28} "
           f"{ago(b['finished'] or b['started'] or b['queued']):>8}" + (f"  {b['error']}" if b["error"] else ""))
 
 

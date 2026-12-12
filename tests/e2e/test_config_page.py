@@ -275,12 +275,12 @@ class ConfigPageTest(PageTest):
     self.assertIn("Discard the changes", asked[0])
     self.assertTrue(pg.evaluate("location.hash").endswith("/config/machines/local"))
     expect(self.field(pg, "machine", "root")).to_have_value("/elsewhere")
-    # accepted: the code's editor, the machine as it was (the page asks twice now: the link's click and the
-    # hashchange each ask; not checked here, as it is not meant so)
+    # accepted: the code's editor, the machine as it was; asked once (not again as the hash changes)
     pg.on("dialog", lambda d: (asked.append(d.message), d.accept()))
     pg.locator('#cfg-list a.item[href="#/config/codes/demo"]').click()
     expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Code demo")
-    self.assertGreater(len(asked), 1)
+    pg.wait_for_timeout(500)
+    self.assertEqual(len(asked), 2, asked)
     self.assertEqual(f.read_text(), text)
     # back to the machine: as it is, and nothing to ask about when leaving it unchanged
     n = len(asked)
@@ -289,6 +289,60 @@ class ConfigPageTest(PageTest):
     pg.locator('#cfg-list a.item[href="#/config/codes/demo"]').click()
     expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Code demo")
     self.assertEqual(len(asked), n)
+
+  def test_leaving_changes_not_saved_for_a_new_one_asks_once(self):
+    """+ Add with changes not saved: asked once (not again as the hash changes), then the new one's editor."""
+    f = self.cfg("machines/local.toml")
+    text = f.read_text()
+    pg = self.edit("#/config/machines/local")
+    self.field(pg, "machine", "root").fill("/elsewhere")
+    asked = []
+    pg.on("dialog", lambda d: (asked.append(d.message), d.accept()))
+    pg.locator('#cfg-list [data-cfg-new="machines"]').click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("New machine")
+    pg.wait_for_timeout(500)
+    self.assertEqual(len(asked), 1, asked)
+    self.assertIn("Discard the changes", asked[0])
+    self.assertEqual(f.read_text(), text)
+
+  def test_changes_not_saved_the_one_shown_or_a_removed_one_clicked(self):
+    """The one shown clicked with changes not saved: asked once; dismissed, they stay; accepted, it is shown as saved.
+    A removed one clicked: its history opened, not asked (nothing left); the changes still asked about when leaving."""
+    raw = f'[machines.goner]\nroot = "{self.sb.tmp / "goner-root"}"\n[machines.goner.envs.default]\n'
+    self.sb.post("/api/config/machines", {"raw": raw})
+    self.sb.post("/api/config/machines/goner/delete", {})
+    root = str(self.sb.root)
+    pg = self.edit("#/config/machines/local")
+    item = pg.locator('#cfg-list a.item[href="#/config/machines/local"]')
+    self.field(pg, "machine", "root").fill("/elsewhere")
+    asked = []
+    pg.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    item.click()
+    self.until(pg, lambda: asked, msg="the question")
+    pg.wait_for_timeout(300)
+    self.assertEqual(len(asked), 1, asked)
+    expect(self.field(pg, "machine", "root")).to_have_value("/elsewhere")
+    pg.once("dialog", lambda d: (asked.append(d.message), d.accept()))
+    item.click()
+    expect(self.field(pg, "machine", "root")).to_have_value(root)
+    self.assertEqual(len(asked), 2, asked)
+    # unchanged now: the one shown clicked again, nothing asked, nothing shown anew
+    item.click()
+    pg.wait_for_timeout(300)
+    self.assertEqual(len(asked), 2, asked)
+    # a removed one: its history, not asked; the changes stay changed (asked when leaving them)
+    self.field(pg, "machine", "root").fill("/elsewhere")
+    pg.on("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    pg.locator("#cfg-list details.cfgdel summary").click()
+    pg.locator('#cfg-list [data-hdel="machines"][data-hkey="goner"]').click()
+    expect(pg.locator("#vhist-dlg tr[data-hv]").first).to_be_visible()
+    self.assertEqual(len(asked), 2, asked)
+    pg.locator("#vhist-dlg [data-hclose]").click()
+    expect(pg.locator("#vhist-dlg")).to_have_count(0)
+    pg.locator('#cfg-list a.item[href="#/config/codes/demo"]').click()
+    self.until(pg, lambda: len(asked) > 2, msg="the question when leaving")
+    self.assertTrue(pg.evaluate("location.hash").endswith("/config/machines/local"))
+    expect(self.field(pg, "machine", "root")).to_have_value("/elsewhere")
 
   def test_machine_test_runs_there(self):
     """Test (a machine without host: here): its root, git, each environment."""

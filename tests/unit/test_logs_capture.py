@@ -430,13 +430,24 @@ class FingerprintTest(unittest.TestCase):
     self.assertIn("nosuch_command_sy", stderr)
 
   def test_failing_command_over_two_lines_reported_at_its_first(self):
-    # (only the line number and the command's name: bash's LINENO of a continued command varies, see the report)
+    # (joined, at its first line, whichever line bash's LINENO gives: its first (two words before the \) or its last)
     d = tmpdir(self)
     self.run_fp(d, "true\nnosuch_cmd_sy a b \\\n  c\ntrue\nfalse\n")
     errs = (d / "errs").read_text().splitlines()
     self.assertEqual(len(errs), 2, errs)
-    self.assertRegex(errs[0], r"^line 2: nosuch_cmd_sy\b.*\(exit code 127\b")
+    self.assertRegex(errs[0], r"^line 2: nosuch_cmd_sy a b c \(exit code 127\b")
     self.assertEqual(errs[1], "line 5: false (exit code 1)")
+    (d / "errs").unlink()  # (appended to)
+    for env_sh, err in (("nosuch_q --flag \\\n  more\n", "line 1: nosuch_q --flag more"),
+                        ("nosuch_q \\\n  more\n", "line 1: nosuch_q more"),
+                        ("echo a\nnosuch_q --flag \\\n  x \\\n  more\nfalse \\\n  y\n", "line 2: nosuch_q --flag x more"),
+                        ("false \\\n  more\n", "line 1: false more")):
+      self.run_fp(d, env_sh)
+      errs = (d / "errs").read_text().splitlines()
+      self.assertTrue(errs and errs[0].startswith(err + " (exit code "), (env_sh, errs))
+      if env_sh.startswith("echo"):
+        self.assertEqual(errs[1:], ["line 5: false y (exit code 1)"])
+      (d / "errs").unlink()
 
   def test_loading_failed_and_diff_of_two(self):
     a, b = tmpdir(self), tmpdir(self)

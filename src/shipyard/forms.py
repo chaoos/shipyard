@@ -50,8 +50,8 @@ def toml_table(path: list[str], data: dict) -> str:
            for k in sorted(plain, key=lambda k: (ORDER.index(k) if k in ORDER else len(ORDER), k))]
   # ([a.b.c] makes [a.b] too; a by table is written even if empty: it matches)
   out = ("\n".join([head] + lines) + "\n" if lines or len(path) == 2 or (len(path) == 5 and path[2] == "by")
-         or (len(path) == 4 and path[2] == "envs") or (len(path) > 2 and path[-2] == "dirs")
-         else "")  # (an environment is there even if it adds nothing; a directory of make too: a make call)
+         or (len(path) == 4 and path[2] in ("envs", "variants")) or (len(path) > 2 and path[-2] == "dirs")
+         else "")  # (an environment or variant is there even if it adds nothing; a directory of make too: a make call)
   for k, v in tables.items():
     if k == "by":
       for var, t in v.items():
@@ -127,8 +127,8 @@ def set_toml_key(text: str, path: list[str], key: str, value: str | None) -> str
           if re.match(rf"\s*{re.escape(key)}\s*=", lines[i]):
             indent = re.match(r"\s*", lines[i])[0]
             lines[i] = indent + line if line else ""
-            if not line and len(path) > 2 and not "".join(lines[a + 1:b]).strip():
-              lines[a:b] = []  # (a table of a machine or variant with nothing left)
+            if not line and len(path) == 4 and path[2] == "on" and not "".join(lines[a + 1:b]).strip():
+              lines[a:b] = []  # (a table of a machine with nothing left; a variant or by table stays: it is one still)
             return re.sub(r"\n{3,}", "\n\n", "".join(lines))
         if line:
           lines.insert(a + 1, line)
@@ -149,9 +149,10 @@ def vars_text(d: dict) -> str:
   for k, v in d.items():
     if isinstance(v, str) and v == v.strip() and v and "\n" not in v:
       try:
-        plain = not isinstance(tomllib.loads(f"x = {v}")["x"], (str, bool, int, float, list, dict))
+        tomllib.loads(f"x = {v}")
+        plain = False  # (a TOML value: a number, true, a date …)
       except tomllib.TOMLDecodeError:
-        plain = not v.startswith(("[", "{"))  # ({root}/x: quoted, or it reads as a table)
+        plain = not v.startswith(("[", "{")) and bracket_depth(v) <= 0  # ({root}/x, a[: quoted, or it reads as a table or a list that goes on)
       out.append(f"{k} = {v}" if plain else f"{k} = {toml_value(v)}")
     else:
       out.append(f"{k} = {toml_value(v, multiline=isinstance(v, list))}")  # (a long list: one element per line)
@@ -201,6 +202,8 @@ def parse_vars(text: str, where: str) -> dict:
       raise ValueError(f"{where}, line {n}: {k!r} is no name (letters, digits, _)")
     try:
       out[k] = tomllib.loads(f"x = {v}")["x"]  # a TOML value: "text", 42, true, ["a", "b"]
+      if not isinstance(out[k], (str, bool, int, float, list, dict)):
+        out[k] = v  # (a date or time: the text as it is)
     except tomllib.TOMLDecodeError as e:
       if v.startswith(("[", "{")) or "\n" in v:
         raise ValueError(f"{where}, line {n} ({k}): {e}") from None
@@ -387,7 +390,7 @@ def to_form(kind: str, d: dict) -> dict:
 def from_form(kind: str, f: dict, name: str) -> dict:
   """The table of a machine or code from the page's form (empty fields left out)."""
   def text(k, src=None):
-    return str((src or f).get(k) or "").strip("\n").rstrip()
+    return str((src if src is not None else f).get(k) or "").strip("\n").rstrip()  # (an empty layer: nothing of the form's)
 
   def layer(l, where):
     out = {}

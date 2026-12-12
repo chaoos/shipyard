@@ -101,6 +101,13 @@ class EntityTomlTest(TempConfig, unittest.TestCase):
     self.assertIn("[codes.x.by.arch.default]", entity_toml("codes", "x", d))
     self.assertEqual(roundtrip("codes", "x", d), d)
 
+  def test_empty_variant_table_written(self):
+    d = {"path": "/x", "machines": ["m"], "variants": {"plain": {}}}
+    self.assertIn("[codes.x.variants.plain]", entity_toml("codes", "x", d))  # (how a variant of nothing of its own is declared)
+    self.assertEqual(roundtrip("codes", "x", d), d)
+    cfg = self.config("\n".join([entity_toml("machines", "m", {"root": "/r"}), entity_toml("codes", "x", d)]))
+    self.assertEqual(sorted(cfg.variants("x")), ["default", "plain"])
+
   def test_key_order_and_subtables_after_keys(self):
     text = entity_toml("codes", "x", self.CODE)
     lines = text.splitlines()
@@ -225,6 +232,13 @@ branch = "v"
     self.assertNotIn("on", tomllib.loads(out)["codes"]["x"])
     self.assertNotIn("\n\n\n", out)
 
+  def test_removing_the_last_key_keeps_a_variant_or_by_table(self):
+    text = '[codes.x]\npath = "/x"\n\n[codes.x.variants.w]\nbuild_type = "Debug"\n\n[codes.x.by.arch.zen]\nbuild_type = "Debug"\n'
+    out = set_toml_key(text, ["codes", "x", "variants", "w"], "build_type", "")
+    self.assertEqual(tomllib.loads(out)["codes"]["x"]["variants"], {"w": {}})  # (the variant is still there)
+    out = set_toml_key(out, ["codes", "x", "by", "arch", "zen"], "build_type", None)
+    self.assertEqual(tomllib.loads(out)["codes"]["x"]["by"], {"arch": {"zen": {}}})  # (an empty one matches all the same)
+
   def test_removing_keeps_the_code_table_and_other_keys(self):
     out = set_toml_key(self.TEXT, ["codes", "x", "variants", "v"], "build_type", "")
     self.assertEqual(tomllib.loads(out)["codes"]["x"]["variants"]["v"], {"branch": "v"})
@@ -278,6 +292,21 @@ class VarsTest(unittest.TestCase):
     self.assertIn("r = -O3 -g", text.splitlines())  # (plain text without quotes)
     self.assertIn('b = "42"', text.splitlines())  # (quoted: else a number)
     self.assertEqual(parse_vars(text, "w"), vals)
+
+  def test_dates_and_open_brackets_read_back(self):
+    vals = {"d": "2024-01-01", "t": "12:30:00", "dt": "2024-01-01T12:30:00Z", "ldt": "2024-01-01 12:30:00",
+            "x": "a[", "y": "1", "z": "a{", "w": "b[[c]", "v": "a]"}
+    text = vars_text(vals)
+    self.assertIn('d = "2024-01-01"', text.splitlines())  # (quoted: else a date)
+    self.assertIn('x = "a["', text.splitlines())  # (quoted: else a list that goes on)
+    self.assertEqual(parse_vars(text, "w"), vals)
+    data = from_form("machines", to_form("machines", {"root": "/r", "vars": vals}), "m")
+    self.assertEqual(roundtrip("machines", "m", data), {"root": "/r", "vars": vals})
+
+  def test_date_typed_unquoted_is_text(self):
+    got = parse_vars("d = 2024-01-01\nt = 12:30:00\ndt = 2024-01-01T12:30:00Z", "w")
+    self.assertEqual(got, {"d": "2024-01-01", "t": "12:30:00", "dt": "2024-01-01T12:30:00Z"})
+    self.assertEqual(tomllib.loads(entity_toml("machines", "m", {"vars": got}))["machines"]["m"]["vars"], got)
 
 
 class NeedsTunnelTest(unittest.TestCase):
@@ -433,6 +462,11 @@ class MachineFormTest(TempConfig, unittest.TestCase):
                      {"host": "h", "root": "/r", "jobs": 8, "max_builds": 3, "description": "about",
                       "envs": {"default": {"env": "a\nb", "jobs": "{nproc}"}}})
 
+  def test_empty_environment_form_takes_nothing_of_the_machine(self):
+    f = {"root": "/x", "jobs": "4", "wrapper": "w", "description": "d", "envs": {"e1": {}}}
+    self.assertEqual(from_form("machines", f, "m"),
+                     {"root": "/x", "jobs": 4, "wrapper": "w", "description": "d", "envs": {"e1": {}}})
+
   def test_env_list_shown_as_lines(self):
     f = to_form("machines", {"envs": {"e": {"env": ["module load a", "x=1\ny=2"]}}})
     self.assertEqual(f["envs"]["e"]["env"], "module load a\nx=1\ny=2")
@@ -514,6 +548,15 @@ class CodeFormTest(TempConfig, unittest.TestCase):
   def test_empty_by_layer_kept(self):
     got = from_form("codes", {"by": {"arch": {" zen ": {}, "default": {"vars": ""}}}}, "x")
     self.assertEqual(got, {"by": {"arch": {"zen": {}, "default": {}}}})  # (an empty one matches all the same)
+
+  def test_empty_variant_kept_and_takes_nothing_of_the_code(self):
+    f = {"path": "/x", "machines": ["a"], "env": "module load x", "build_type": "Release", "description": "d",
+         "branch": "main", "variants": {"v": {}}}
+    got = from_form("codes", f, "c")
+    self.assertEqual(got["variants"], {"v": {}})
+    self.assertEqual(roundtrip("codes", "c", got), got)
+    shown = to_form("codes", {"path": "/x", "machines": ["a"], "variants": {"v": {}}})
+    self.assertEqual(from_form("codes", shown, "c"), {"path": "/x", "machines": ["a"], "variants": {"v": {}}})
 
   def test_targets_normalised(self):
     got = from_form("codes", {"targets": "a, b\nc a", "requires_env": "A B,A", "test_targets": " t1 \n\nt2\nt1"}, "x")
@@ -692,6 +735,57 @@ class SaveEntityTest(unittest.TestCase):
     self.y.set_build_type("typed", "local%default", "default", "", scope="machine")
     self.assertNotIn("on", self.file_data("codes", "typed"))
     self.assertIn("# keep me", p.read_text())
+
+  def test_unchanged_form_keeps_an_empty_variant(self):
+    p = self.sb.write("codes/plainvar.toml", f"""\
+      [codes.plainvar]
+      path = "{self.sb.code}"
+      machines = ["local"]
+
+      [codes.plainvar.variants.plain]
+      """)
+
+    def undo():
+      p.unlink(missing_ok=True)
+      self.y._config = None
+    self.addCleanup(undo)
+    self.y._config = None
+    self.assertEqual(sorted(self.y.config().variants("plainvar")), ["default", "plain"])
+    self.y.save_entity("codes", "plainvar", form=self.y.config_view()["codes"]["plainvar"]["form"])
+    self.assertEqual(self.file_data("codes", "plainvar")["variants"], {"plain": {}})
+    self.assertEqual(sorted(self.y.config().variants("plainvar")), ["default", "plain"])
+
+  def test_variant_build_type_removed_keeps_the_variant(self):
+    p = self.sb.write("codes/dbgvar.toml", f"""\
+      # keep me
+      [codes.dbgvar]
+      path = "{self.sb.code}"
+      machines = ["local"]
+      build_system = "cmake"
+
+      [codes.dbgvar.variants.dbg]
+      """)
+
+    def undo():
+      p.unlink(missing_ok=True)
+      self.y._config = None
+    self.addCleanup(undo)
+    self.y._config = None
+    self.y.set_build_type("dbgvar", "local%default", "dbg", "Debug", scope="variant")
+    self.assertEqual(self.file_data("codes", "dbgvar")["variants"], {"dbg": {"build_type": "Debug"}})
+    r = self.y.set_build_type("dbgvar", "local%default", "dbg", "")
+    self.assertTrue(r["kept_comments"])
+    self.assertIn("# keep me", p.read_text())
+    self.assertEqual(self.file_data("codes", "dbgvar")["variants"], {"dbg": {}})
+    self.assertEqual(sorted(self.y.config().variants("dbgvar")), ["dbg", "default"])
+
+  def test_unchanged_form_with_date_vars_saves(self):
+    self.y.save_entity("machines", None, create=True, raw=(
+      f'[machines.dated]\nroot = "{self.sb.tmp / "dated"}"\nvars = {{ d = "2024-01-01", t = "12:30:00", b = "a[" }}\n'))
+    self.addCleanup(self.y.delete_entity, "machines", "dated")
+    before = self.file_data("machines", "dated")
+    self.y.save_entity("machines", "dated", form=self.y.config_view()["machines"]["dated"]["form"])
+    self.assertEqual(self.file_data("machines", "dated"), before)
 
   def test_build_type_line_inside_a_command_left_alone(self):
     configure = "build_type=Weird\ncmake -S {src} -B {build}"

@@ -128,6 +128,7 @@ class CliErrorsTest(unittest.TestCase):
       self.assertIn("No builds yet", self.fails(cmd))
     self.assertIn("not found", self.fails("log", "99"))
     self.assertIn("No build of", self.fails("log", "demo@local%default"))
+    self.assertIn("No build of demo@local", self.fails("log", "demo@local"))
     self.assertIn("not found", self.fails("cancel", "99"))
 
   def test_unknown_study(self):
@@ -234,6 +235,14 @@ class CliBuildTest(unittest.TestCase):
     self.assertEqual(by_id.strip().splitlines()[-1], f"--- update {self.bid}: demo@local%default:default done")
     self.assertEqual(self.sb.cli("log").stdout, by_id)  # (the last build)
     self.assertEqual(self.sb.cli("log", "demo@local%default").stdout, by_id)
+    self.assertEqual(self.sb.cli("log", "demo@local").stdout, by_id)  # (its machine, no env: the env it has)
+
+  def test_errors_and_warnings_of_the_machine_without_env(self):
+    for cmd in ("errors", "warnings"):
+      with self.subTest(cmd=cmd):
+        out = self.sb.cli(cmd, "demo@local").stdout
+        self.assertEqual(out, self.sb.cli(cmd, "demo@local%default").stdout)
+        self.assertRegex(out, rf"(?m)^--- update {self.bid}: demo@local%default:default: ")
 
   def test_log_phase(self):
     conf = self.sb.cli("log", self.bid, "-p", "configure").stdout
@@ -269,6 +278,46 @@ class CliBuildTest(unittest.TestCase):
     only = self.sb.cli("explain", "demo@local", "-c", "configure").stdout
     self.assertRegex(only, r"(?m)^configure: generated")
     self.assertNotRegex(only, r"(?m)^(build|install): ")
+
+
+class CliMachineOfSeveralEnvsTest(unittest.TestCase):
+  """log, errors, warnings of code@machine where the machine has two environments: the one it was built in, or
+  (built in both) an error naming them."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = sb = Sandbox(study=False)
+    sb.write("machines/local.toml", f"""\
+      [machines.local]
+      root = "{sb.root}"
+      [machines.local.envs.default]
+      [machines.local.envs.other]
+      """)
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.sb.close()
+
+  def add_build(self, target) -> int:
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      try:
+        t = time.time()
+        return y.x("INSERT INTO builds (code, machine, variant, state, kind, queued, finished) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   ("demo", target, "default", "failed", "build", t - 5, t))[0]  # (kind build: an update)
+      finally:
+        y.db.close()
+
+  def test_the_env_built_in_then_both(self):
+    bid = self.add_build("local%other")
+    for cmd in ("log", "errors", "warnings"):
+      with self.subTest(cmd=cmd):
+        out = self.sb.cli(cmd, "demo@local").stdout
+        self.assertRegex(out, rf"(?m)^(--- )?update {bid}: demo@local%other:default\b")  # (that build)
+    self.add_build("local%default")
+    r = self.sb.cli("log", "demo@local", check=False)
+    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+    self.assertIn("demo@local: built in local%default and local%other", r.stderr)
 
 
 class CliFailureTest(unittest.TestCase):

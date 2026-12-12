@@ -337,6 +337,17 @@ class MachineTest(unittest.TestCase):
     self.assertEqual(self.local('~/my "dir" x').resolve_root(), f'{self.home}/my "dir" x')
     self.assertEqual(self.local("~/a;b").resolve_root(), f"{self.home}/a;b")
 
+  def test_resolve_root_keeps_backslashes_and_runs_nothing(self):
+    # (a backslash is itself, also last or before a quote; ` and $( ) are text: only $VARIABLES are expanded)
+    self.assertEqual(self.local("/tmp/a\\").root_sh(), '"/tmp/a\\\\"')
+    self.assertEqual(self.local("/tmp/a\\").resolve_root(), "/tmp/a\\")
+    self.assertEqual(self.local('/tmp/a\\"b').resolve_root(), '/tmp/a\\"b')
+    self.assertEqual(self.local("/tmp/a\\$HOME").resolve_root(), f"/tmp/a\\{self.home}")
+    self.assertEqual(self.local("/tmp/a`echo hi`b").resolve_root(), "/tmp/a`echo hi`b")
+    self.assertEqual(self.local("/tmp/a$(echo hi)b").resolve_root(), "/tmp/a$(echo hi)b")
+    self.assertEqual(self.local("~/x$((1+1))").resolve_root(), f"{self.home}/x$((1+1))")
+    self.assertEqual(self.local("~/$HOME").resolve_root(), f"{self.home}/{self.home}")
+
   def test_a_disconnected_local_machine_still_runs(self):
     m = Machine(None, "here", {"root": "~/r"}, disconnected=True)
     self.assertEqual(m.resolve_root(), f"{self.home}/r")
