@@ -88,11 +88,14 @@ class PageTest(ServerTest):
       self.assertEqual(errors, [], "JavaScript errors on the page")
 
   def open(self, hash_="", wait="#nav-builds"):
-    """A new page at the server's URL with this hash; JavaScript errors and failed API calls in page.errors."""
+    """A new page at the server's URL with this hash; JavaScript errors, failed API calls and page files
+    (/static/) that did not load in page.errors."""
     pg = self.browser.new_page(viewport=self.viewport)
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(f"pageerror: {e}"))
     pg.on("console", lambda m: m.type == "error" and pg.errors.append(f"console: {m.text}"))
+    pg.on("response", lambda r: "/static/" in r.url and r.status >= 400 and pg.errors.append(f"{r.status}: {r.url}"))
+    pg.on("requestfailed", lambda r: "/static/" in r.url and pg.errors.append(f"failed: {r.url} ({r.failure})"))
     pg.set_default_timeout(15000)
     self.pages.append(pg)
     pg.goto(self.url + "/" + hash_)

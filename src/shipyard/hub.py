@@ -281,6 +281,7 @@ class BaseHandler(BaseHTTPRequestHandler):
   the protections of a server that runs commands: Host header, JSON posts only."""
 
   ROUTES: list = []
+  PUBLIC: list = []  # routes like ROUTES (GET only) answered without the token: files of the page, no data in them
   ICONS: dict = {}  # {"svg"|"png": (path, content type)}
   TITLE = SCRIPT = ""
 
@@ -297,6 +298,14 @@ class BaseHandler(BaseHTTPRequestHandler):
     self.send_header("Content-Type", "application/json")
     self.send_header("Content-Length", str(len(data)))
     self.send_header("Cache-Control", "no-store")
+    self.end_headers()
+    self.wfile.write(data)
+
+  def send_data(self, data: bytes, ctype, cache="no-cache"):
+    self.send_response(200)
+    self.send_header("Content-Type", ctype)
+    self.send_header("Content-Length", str(len(data)))
+    self.send_header("Cache-Control", cache)
     self.end_headers()
     self.wfile.write(data)
 
@@ -372,6 +381,9 @@ class BaseHandler(BaseHTTPRequestHandler):
         if not icon:
           raise NotFound(url.path)
         return self.send_path(*icon)
+      for m, pattern, fn in self.PUBLIC:  # (before the token check)
+        if m == method and (match := re.fullmatch(pattern, url.path)):
+          return fn(self, {}, *map(unquote, match.groups()))
       if not self.authorized(method, url):
         return
       if method == "POST":

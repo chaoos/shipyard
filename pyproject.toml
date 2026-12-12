@@ -18,4 +18,5 @@ test = ["playwright"]  # (the end-to-end tests: also playwright install chromium
 shipyard = "shipyard.cli:main"
 
 [tool.setuptools.package-data]
-shipyard = ["shipyard.html", "shipyard_icon.svg", "shipyard_icon.png", "shipyard.example.toml"]
+shipyard = ["shipyard_icon.svg", "shipyard_icon.png", "shipyard.example.toml",
+            "static/*.html", "static/css/*.css", "static/js/*.js", "static/js/*/*.js"]

@@ -10,7 +10,7 @@ from .buildsys import configured_targets
 from .clones import clone_refs
 from .hub import BaseHandler, NotFound
 from .logs import project_targets
-from .common import HTML_FILE, ICONS
+from .common import ICONS, INDEX_FILE, STATIC_DIR, static_version
 from .status import brief
 
 
@@ -28,12 +28,26 @@ def repin_arg(x):
   return [str(k) for k in x] if isinstance(x, list) else bool(x)
 
 
+# Module scripts need a JavaScript type (not mimetypes' guess)
+STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+
+
 class Handler(BaseHandler):
   server_version = "shipyard"
   ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
 
   def page(self, arg):
-    self.send_path(HTML_FILE, "text/html; charset=utf-8")
+    """The shell, with the page files' version in their URLs."""
+    page = INDEX_FILE.read_text(encoding="utf-8").replace("{{v}}", static_version())
+    self.send_data(page.encode(), "text/html; charset=utf-8")
+
+  def get_static(self, arg, version, rel):
+    """A page file (JavaScript or CSS); kept by the browser when its version is today's (an old one gets today's
+    file, not kept)."""
+    p = (STATIC_DIR / rel).resolve()
+    if not (p.is_relative_to(STATIC_DIR) and p.is_file() and p.suffix in STATIC_TYPES):
+      raise NotFound(f"/static/{version}/{rel}")
+    self.send_path(p, STATIC_TYPES[p.suffix], immutable=version == static_version())
 
   def get_state(self, arg):
     y = self.hub
@@ -402,6 +416,9 @@ class Handler(BaseHandler):
     self.send_json({"output": self.hub.connection(name, action)})
 
 
+Handler.PUBLIC = [
+  ("GET", r"/static/([\w-]+)/((?:[\w-]+/)*[\w-]+\.(?:js|css))", Handler.get_static),
+]
 Handler.ROUTES = [
   ("GET", r"/", Handler.page),
   ("GET", r"/api/state", Handler.get_state),

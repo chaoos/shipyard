@@ -1,14 +1,17 @@
-"""Constants, the database schema and the logger."""
+"""Constants, the page files' version, the database schema and the logger."""
 
 from __future__ import annotations
+import hashlib
 import logging
 import os
+import time
 from pathlib import Path
 
 
 
 HUB_DIR = Path(__file__).resolve().parent
-HTML_FILE = HUB_DIR / "shipyard.html"
+STATIC_DIR = HUB_DIR / "static"  # the page: index.html (the shell), css/, js/
+INDEX_FILE = STATIC_DIR / "index.html"
 ICONS = {k: (p, t) for k, (p, t) in {"svg": (HUB_DIR / "shipyard_icon.svg", "image/svg+xml"),
                                      "png": (HUB_DIR / "shipyard_icon.png", "image/png")}.items() if p.exists()}
 DEFAULT_CONFIG = "~/.config/shipyard/shipyard.toml"
@@ -29,6 +32,22 @@ KIND_LABEL = {"build": "update", "compile": "build", "configure": "configure", "
               "test": "test run"}
 
 log = logging.getLogger("shipyard")
+
+_static = [0.0, ""]  # static_version's last look: (when, version)
+
+
+def static_version() -> str:
+  """The page files' URL prefix: a browser keeps them until one changes. A sha1 of every file's path, size and
+  mtime under static/ (12 hex digits), looked at again after 2 s."""
+  now = time.monotonic()
+  if not _static[1] or now - _static[0] > 2:
+    h = hashlib.sha1()
+    for p in sorted(STATIC_DIR.rglob("*")):
+      if p.is_file():
+        st = p.stat()
+        h.update(f"{p.relative_to(STATIC_DIR).as_posix()}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+    _static[:] = now, h.hexdigest()[:12]
+  return _static[1]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
