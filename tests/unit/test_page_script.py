@@ -27,9 +27,9 @@ class PageScriptTest(unittest.TestCase):
 
   def test_modules_import(self):
     import shipyard
-    for m in [m for m in pkgutil.iter_modules(shipyard.__path__) if m.name != "__main__"]:
+    for m in [m for m in pkgutil.walk_packages(shipyard.__path__, "shipyard.") if not m.name.endswith(".__main__")]:
       with self.subTest(module=m.name):
-        importlib.import_module(f"shipyard.{m.name}")
+        importlib.import_module(m.name)
 
 
 if __name__ == "__main__":
