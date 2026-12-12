@@ -1,0 +1,18 @@
+#!/bin/bash
+# Fake sbatch (tests only): runs every task of the array at once, here, in the background.
+# State in $FAKESLURM_STATE. Touch $FAKESLURM_STATE/pend (tasks stay pending) or
+# $FAKESLURM_STATE/hold (tasks stay running) to keep tasks from running.
+D=${FAKESLURM_STATE:?}
+script="${@: -1}"
+id=$(( $(cat "$D/next" 2>/dev/null || echo 5000) + 1 )); echo $id > "$D/next"
+range=$(grep -m1 '^#SBATCH --array=' "$script" | sed 's/.*=//'); n=${range#*-}; n=${n%%%*}; n=${n:-0}
+out=$(grep -m1 '^#SBATCH --output=' "$script" | sed 's/.*=//'); out=${out:-slurm-%A_%a.out}; out=${out//%A/$id}
+if [ -e "$D/pend" ]; then for i in $(seq 0 $n); do echo "${id}_$i|PENDING|Priority|N/A|" > "$D/run_${id}_$i"; done; echo $id; exit 0; fi
+if [ -e "$D/hold" ]; then for i in $(seq 0 $n); do echo "${id}_$i|RUNNING|None|N/A|fakenode" > "$D/run_${id}_$i"; done; echo $id; exit 0; fi
+for i in $(seq 0 $n); do
+  ( start=$(date +%s); o=${out//%a/$i}; echo "${id}_$i|RUNNING|None|N/A|fakenode" > "$D/run_${id}_$i"
+    SLURM_ARRAY_TASK_ID=$i SLURM_ARRAY_JOB_ID=$id SLURM_JOB_ID=$id SLURM_JOB_NODELIST=fakenode bash "$script" > "$o" 2>&1; rc=$?; end=$(date +%s)
+    st=COMPLETED; [ $rc -ne 0 ] && st=FAILED
+    echo "${id}_$i|$st|$rc:0|$(date -d @$start +%FT%T)|$(date -d @$end +%FT%T)|$((end-start))|fakenode|1" > "$D/done_${id}_$i"; rm -f "$D/run_${id}_$i" ) </dev/null >/dev/null 2>&1 &
+done
+echo $id

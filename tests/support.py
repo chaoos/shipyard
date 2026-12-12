@@ -1,0 +1,250 @@
+"""Test support: a sandbox with its own HOME, configuration, state, machine and code.
+
+Nothing here touches the real ~/.shipyard, ~/.config/shipyard or ~/.ssh: every path is under a
+temporary directory, HOME included, and the one machine ("local") has no host, so it runs here.
+Slurm is faked (tests/fakeslurm): sbatch runs the array's tasks at once in the background.
+
+  sb = Sandbox()                     # config, a git repo of the demo code, a study "demo"
+  sb.cli("status")                   # shipyard -c … --state-dir … status (a CompletedProcess)
+  y = sb.yard()                      # the Yard in this process (for unit tests)
+  with sb.server() as url: ...       # shipyard serve on a free port (no token)
+  sb.close()                         # removes it all
+"""
+
+from __future__ import annotations
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SRC = REPO / "src"
+FAKESLURM = Path(__file__).resolve().parent / "fakeslurm"
+if str(SRC) not in sys.path:
+  sys.path.insert(0, str(SRC))
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_COMMITTER_NAME": "Test",
+           "GIT_COMMITTER_EMAIL": "test@example.invalid", "GIT_CONFIG_NOSYSTEM": "1"}
+
+DEMO_CMAKE = """\
+cmake_minimum_required(VERSION 3.16)
+project(demo CXX)
+add_executable(demo main.cpp)
+install(TARGETS demo)
+"""
+
+# demo --n N: prints a line the study captures (time: …), and writes out.txt
+DEMO_MAIN = """\
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+int main(int argc, char **argv) {
+  int n = 1;
+  for (int i = 1; i + 1 < argc; ++i) if (!std::strcmp(argv[i], "--n")) n = std::atoi(argv[i + 1]);
+  std::printf("demo n=%d\\n", n);
+  std::printf("time: %.3f\\n", 0.5 * n);
+  if (FILE *f = std::fopen("out.txt", "w")) { std::fprintf(f, "%d\\n", n); std::fclose(f); }
+  return 0;
+}
+"""
+
+DEMO_JOB = """\
+#!/bin/bash
+#SBATCH --nodes=1
+#SBATCH --time=00:05:00
+{env}
+{launcher} {prefix}/bin/demo --n {n}
+"""
+
+
+def free_port() -> int:
+  with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    return s.getsockname()[1]
+
+
+def git(*args, cwd):
+  subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env={**os.environ, **GIT_ENV})
+
+
+class Sandbox:
+  """A configuration of one machine (local, environment default, fake Slurm) and one code (demo, CMake),
+  with a study demo (axis n = [1, 2]), all under a temporary directory."""
+
+  def __init__(self, study=True):
+    self.tmp = Path(tempfile.mkdtemp(prefix="shipyard-test-")).resolve()
+    self.home, self.state, self.cfg_dir = self.tmp / "home", self.tmp / "state", self.tmp / "cfg"
+    self.root, self.code, self.slurm = self.tmp / "root", self.tmp / "demo", self.tmp / "slurm"
+    self.studies = self.cfg_dir / "studies"
+    for d in (self.home, self.state, self.cfg_dir / "machines", self.cfg_dir / "codes", self.root, self.slurm,
+              self.studies):
+      d.mkdir(parents=True)
+    self.config = self.cfg_dir / "shipyard.toml"
+    self.config.write_text('studies = ["studies/*/study.toml"]\n')
+    self.write("machines/local.toml", f"""\
+      [machines.local]
+      root = "{self.root}"
+      jobs = 2
+      run = {{ scheduler = "slurm", launch = "srun" }}
+      [machines.local.envs.default]
+      """)
+    self.write("codes/demo.toml", f"""\
+      [codes.demo]
+      path = "{self.code}"
+      machines = ["local"]
+      build_system = "cmake"
+      build_type = "Release"
+      """)
+    self.code.mkdir()
+    (self.code / "CMakeLists.txt").write_text(DEMO_CMAKE)
+    (self.code / "main.cpp").write_text(DEMO_MAIN)
+    git("init", "-q", "-b", "main", cwd=self.code)
+    git("add", "-A", cwd=self.code)
+    git("commit", "-q", "-m", "demo", cwd=self.code)
+    if study:
+      self.add_study("demo")
+
+  # files
+  def write(self, rel: str, text: str) -> Path:
+    """A file under the configuration directory (text dedented)."""
+    p = self.cfg_dir / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(textwrap.dedent(text))
+    return p
+
+  def add_study(self, name: str, toml: str | None = None, script: str = DEMO_JOB) -> Path:
+    """A study in studies/NAME (default: code demo on local%default, axis n = [1, 2], job.sh)."""
+    d = self.studies / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "job.sh").write_text(script)
+    (d / "study.toml").write_text(textwrap.dedent(toml) if toml else textwrap.dedent(f"""\
+      name = "{name}"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [axes]
+      n = [1, 2]
+      """))
+    return d
+
+  # running shipyard
+  def env(self, **extra) -> dict:
+    """The environment for shipyard in this sandbox: its HOME, the fake Slurm first in PATH."""
+    return {**os.environ, **GIT_ENV, "HOME": str(self.home), "FAKESLURM_STATE": str(self.slurm),
+            "PATH": f"{FAKESLURM}:{os.environ.get('PATH', '/usr/bin:/bin')}", "SHIPYARD_CONFIG": str(self.config),
+            "PYTHONPATH": str(SRC), "PYTHONDONTWRITEBYTECODE": "1", **extra}
+
+  def argv(self, *args) -> list[str]:
+    return [sys.executable, "-m", "shipyard", "-c", str(self.config), "--state-dir", str(self.state), *map(str, args)]
+
+  def cli(self, *args, check=True, timeout=300, **env) -> subprocess.CompletedProcess:
+    """shipyard ARGS in this sandbox; check: fail on a nonzero exit (with its output)."""
+    r = subprocess.run(self.argv(*args), env=self.env(**env), capture_output=True, text=True, timeout=timeout,
+                       cwd=self.tmp)
+    if check and r.returncode:
+      raise AssertionError(f"shipyard {' '.join(map(str, args))}: exit {r.returncode}\n{r.stdout}\n{r.stderr}")
+    return r
+
+  @contextmanager
+  def patched_env(self):
+    """HOME, PATH and FAKESLURM_STATE of this sandbox in this process (for a Yard here)."""
+    keys = ("HOME", "PATH", "FAKESLURM_STATE")
+    old = {k: os.environ.get(k) for k in keys}
+    os.environ.update({k: v for k, v in self.env().items() if k in keys})
+    try:
+      yield
+    finally:
+      for k, v in old.items():
+        if v is None:
+          os.environ.pop(k, None)
+        else:
+          os.environ[k] = v
+
+  def yard(self):
+    """A Yard on this sandbox, in this process. Use it inside `with sb.patched_env():` when it runs
+    anything (Path.home(), the fake Slurm)."""
+    from shipyard.yard import Yard
+    return Yard(self.state, self.config)
+
+  @contextmanager
+  def server(self, timeout=30):
+    """shipyard serve on a free port (no access token); yields its URL. Stopped (only it) at the end."""
+    port = free_port()
+    log = open(self.tmp / f"serve-{port}.log", "w")
+    p = subprocess.Popen(self.argv("serve", "-p", port, "--no-token"), env=self.env(), stdout=log,
+                         stderr=subprocess.STDOUT, cwd=self.tmp)
+    url = f"http://127.0.0.1:{port}"
+    try:
+      end = time.time() + timeout
+      while True:
+        try:
+          urllib.request.urlopen(url + "/api/state", timeout=5).read()
+          break
+        except (urllib.error.URLError, ConnectionError, OSError):
+          if p.poll() is not None or time.time() > end:
+            raise AssertionError(f"shipyard serve did not start:\n{(self.tmp / f'serve-{port}.log').read_text()}")
+          time.sleep(0.2)
+      self.url = url
+      yield url
+    finally:
+      p.terminate()
+      try:
+        p.wait(timeout=10)
+      except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+      log.close()
+
+  def server_log(self) -> str:
+    return "\n".join(f.read_text() for f in sorted(self.tmp.glob("serve-*.log")))
+
+  # the HTTP API of a running server (sb.server())
+  def get(self, path: str, url: str | None = None):
+    with urllib.request.urlopen((url or self.url) + path, timeout=60) as r:
+      body = r.read()
+      return json.loads(body) if r.headers.get_content_type() == "application/json" else body.decode()
+
+  def post(self, path: str, data=None, url: str | None = None, ok=True):
+    """POST JSON; the reply's JSON. ok: raise on an HTTP error (with its body), else return (status, body)."""
+    req = urllib.request.Request((url or self.url) + path, data=json.dumps(data or {}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+      with urllib.request.urlopen(req, timeout=120) as r:
+        body = json.loads(r.read() or b"null")
+        return body if ok else (r.status, body)
+    except urllib.error.HTTPError as e:
+      text = e.read().decode()
+      if ok:
+        raise AssertionError(f"POST {path}: {e.code} {text}") from None
+      try:
+        return e.code, json.loads(text)
+      except ValueError:
+        return e.code, text
+
+  def wait_for(self, what, timeout=120, every=0.5, msg=""):
+    """Call what() until it returns something true (returned); fail after timeout seconds."""
+    end, last = time.time() + timeout, None
+    while time.time() < end:
+      last = what()
+      if last:
+        return last
+      time.sleep(every)
+    raise AssertionError(f"timed out after {timeout}s{': ' + msg if msg else ''} (last: {last!r})")
+
+  def wait_jobs(self, timeout=60):
+    """Until the fake Slurm has no task running (pending ones, with pend, stay)."""
+    self.wait_for(lambda: not [f for f in self.slurm.glob("run_*") if "RUNNING" in f.read_text()], timeout,
+                  msg="fake Slurm tasks still running")
+
+  def close(self):
+    shutil.rmtree(self.tmp, ignore_errors=True)

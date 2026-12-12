@@ -1,0 +1,6 @@
+#!/bin/bash
+D=${FAKESLURM_STATE:?}
+for j in "$@"; do f=$D/run_$j; [ -e "$f" ] || continue
+  if grep -q PENDING "$f"; then rm -f "$f"; echo "${j%_*}_[${j##*_}]|CANCELLED|0:0|None|$(date +%FT%T)|0|None assigned|0" > "$D/done_$j"
+  else rm -f "$f"; echo "$j|CANCELLED|0:0|||0|fakenode|1" > "$D/done_$j"; fi
+done; true
