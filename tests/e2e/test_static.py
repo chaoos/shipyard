@@ -42,11 +42,13 @@ class StaticTest(ServerTest):
 
   def test_js_and_css(self):
     v = self.version()
-    status, headers, body = fetch(f"{self.url}/static/{v}/js/page.js")
-    self.assertEqual(status, 200)
-    self.assertEqual(headers["Content-Type"], "text/javascript; charset=utf-8")
-    self.assertIn("immutable", headers["Cache-Control"])
-    self.assertIn(b"const $ = s => document.querySelector(s);", body)
+    for js, text in (("page.js", b" from './lib/util.js';"), ("lib/util.js", b"export const $ = s => document.querySelector(s);")):
+      with self.subTest(js=js):
+        status, headers, body = fetch(f"{self.url}/static/{v}/js/{js}")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "text/javascript; charset=utf-8")
+        self.assertIn("immutable", headers["Cache-Control"])
+        self.assertIn(text, body)
     for css in ("base", "detail", "lists", "study"):
       with self.subTest(css=css):
         status, headers, _ = fetch(f"{self.url}/static/{v}/css/{css}.css")

@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# The page's modules: lib/ above is for Python environments
+!/src/shipyard/static/js/lib/

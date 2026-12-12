@@ -1,67 +1,7 @@
 import {app} from './app.js';
-const $ = s => document.querySelector(s);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-// The items of a banner (problems, warnings): one as it is, several a bulleted list; max: the first so many, then how many more
-const itemsHtml = (items, fmt = esc, max = Infinity) => {
-  const xs = items.slice(0, max), more = items.length - xs.length;
-  return xs.length === 1 && !more ? fmt(xs[0]) : `<ul class="blist">${xs.map(x => `<li>${fmt(x)}</li>`).join('')}${more ? `<li class="more">… and ${more} more</li>` : ''}</ul>`;
-};
-const cls = s => 's-' + String(s).replace(/ /g, '-');
-// Markdown of a description (machine, code, study): paragraphs (a line break stays one), # headings, - and 1. lists,
-// | tables |, ``` blocks ```, **bold**, *italic*, `code`, [links](https://…) and bare https:// links. Escaped first:
-// no HTML of its own.
-function mdInline(t) {
-  const codes = [];
-  let o = esc(t).replace(/`([^`]+)`/g, (m, c) => `\u0000${codes.push(c) - 1}\u0000`);
-  o = o.replace(/\[([^\]]+)\]\(((?:https?:\/\/|#)[^\s)]*)\)/g, (m, x, u) => `<a href="${u}" target="_blank" rel="noopener">${x}</a>`)
-    .replace(/(^|[\s(])(https?:\/\/[^\s<]*[^\s<.,;:!?)])/g, (m, pre, u) => `${pre}<a href="${u}" target="_blank" rel="noopener">${u}</a>`)
-    .replace(/\*\*(?=\S)(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*\w])\*(?=\S)([^*]+?)\*(?!\w)/g, '$1<i>$2</i>')
-    .replace(/(^|[^\w])_(?=\S)([^_]+?)_(?!\w)/g, '$1<i>$2</i>');
-  return o.replace(/\u0000(\d+)\u0000/g, (m, i) => `<code>${codes[i]}</code>`);
-}
-function mdHtml(text) {
-  const L = String(text || '').replace(/\r/g, '').split('\n'), out = [];
-  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
-  const li = /^\s*([-*+]|\d+[.)])\s+/, sep = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-  for (let i = 0; i < L.length;) {
-    const l = L[i];
-    if (/^\s*```/.test(l)) {
-      const b = []; for (i++; i < L.length && !/^\s*```/.test(L[i]); i++) b.push(L[i]);
-      i++; out.push(`<pre>${esc(b.join('\n'))}</pre>`); continue;
-    }
-    if (!l.trim()) { i++; continue; }
-    const m = l.match(/^(#{1,6})\s+(.*)$/);
-    if (m) { out.push(`<div class="mdh mdh${Math.min(m[1].length, 3)}">${mdInline(m[2])}</div>`); i++; continue; }
-    if (/^\s*\|/.test(l) && i + 1 < L.length && sep.test(L[i + 1])) {
-      const head = cells(l), rows = [];
-      for (i += 2; i < L.length && /^\s*\|/.test(L[i]); i++) rows.push(cells(L[i]));
-      out.push(`<table>${head.some(Boolean) ? `<tr>${head.map(c => `<th>${mdInline(c)}</th>`).join('')}</tr>` : ''}${rows.map(r => `<tr>${r.map(c => `<td>${mdInline(c)}</td>`).join('')}</tr>`).join('')}</table>`);
-      continue;
-    }
-    if (li.test(l)) {
-      const ol = /^\s*\d/.test(l), items = [];
-      for (; i < L.length && (li.test(L[i]) || (L[i].trim() && /^\s{2,}/.test(L[i]) && items.length)); i++)
-        if (li.test(L[i])) items.push([L[i].match(/^\s*/)[0].length, L[i].replace(li, '')]); else items[items.length - 1][1] += '\n' + L[i].trim();
-      const base = Math.min(...items.map(x => x[0]));
-      out.push(`<${ol ? 'ol' : 'ul'}>${items.map(([ind, x]) => `<li${ind > base ? ' class="mdsub"' : ''}>${x.split('\n').map(mdInline).join('<br>')}</li>`).join('')}</${ol ? 'ol' : 'ul'}>`);
-      continue;
-    }
-    const p = [l];
-    for (i++; i < L.length && L[i].trim() && !/^\s*```/.test(L[i]) && !/^#{1,6}\s/.test(L[i]) && !li.test(L[i]) && !/^\s*\|/.test(L[i]); i++) p.push(L[i]);
-    out.push(`<p>${p.map(mdInline).join('<br>')}</p>`);
-  }
-  return out.join('');
-}
-// (as plain text: a tooltip, a line in a list)
-const mdPlain = t => String(t || '').replace(/```[^\n]*\n?/g, '').replace(/^[ \t]*\|?[ \t]*:?-{2,}[-|: \t]*\n?/gm, '').replace(/^#{1,6}\s+/gm, '').replace(/^\s*[-*+]\s+/gm, '· ')
-  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1$2').replace(/`([^`]+)`/g, '$1')
-  .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (m, x) => x.split('|').map(c => c.trim()).join(' · ')).replace(/\n{3,}/g, '\n\n').trim();
-const mdLine = t => mdPlain(t).split('\n').find(x => x.trim()) || '';
-const mdBlock = t => String(t || '').trim() ? `<div class="md">${mdHtml(t)}</div>` : '';
-// what a job did (kind): an update (what is needed), one stage, or a test run
-const KIND = {build: 'update', compile: 'build', configure: 'configure', install: 'install', clean: 'clean', test: 'test run'};
-const kindOf = b => KIND[(b && b.kind) || 'build'] + (b && b.target ? ` of ${esc(b.target)}` : '');  // (HTML: a test may be a regex)
-const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
+import {ANSI, autoScroll, capsOf, captureHead, captureView, fmtLog, lnOptsHtml, lnWidth, logAppend, logChunks, logFollow, logOpt, logOptsHtml, logPreCls, logView, scriptView, textView, wireLogOptions} from './lib/log.js';
+import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, cls, dur, esc, fmtBytes, fmtH, fmtLeft, fmtMem, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, kindOf, mdBlock, mdHtml, mdLine, mdPlain, nfmt, pathCopy, pulse, q, same, shaText, sortedJson, sumOf, toast, valText, wireCopy, wireMdPreview} from './lib/util.js';
+import {combo, comboHtml, comboRender, langOf, wireCombo, wireEditors} from './lib/widgets.js';
 // a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
 // left out of summary.csv and the plots (in results.csv)
 const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
@@ -100,122 +40,7 @@ const buildBadge = (state, code, machine, variant, reasons) => state === 'stale'
   ? `<span class="badge ${cls('stale')} staleb" data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
 const oldBadge = (id, why) => `<span class="badge s-stale oldb" data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
 const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has): left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${app.runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
-const ACTIVE = ['queued', 'starting', 'running'];
-// the options of the log view (kept in the browser): autoscroll, timestamps, line numbers; by default timestamps only
-let autoScroll = false, logOpt = {ts: true, ln: false};
-try { autoScroll = localStorage.getItem('shipyard.autoscroll') === '1'; } catch { }
-try { logOpt = {...logOpt, ...JSON.parse(localStorage.getItem('shipyard.logopts') || '{}')}; } catch { }
-const logPreCls = () => `log${logOpt.ts ? '' : ' nots'}${logOpt.ln ? ' lnum' : ''}`;
-// the log in blocks of LOGCHUNK lines (html: lines of fmtLog, each ending with a newline), numbered on from `from`
-const LOGCHUNK = 250;
-const chunk = (lines, from) => `<span class="lc" data-from="${from}" data-n="${lines.length}" style="--n:${lines.length}"><span class="lci" style="counter-reset:ln ${from}">${lines.join('\n')}</span></span>`;
-function logChunks(html, from = 0) {
-  const lines = html.split('\n'); if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-  let out = '';
-  for (let i = 0; i < lines.length; i += LOGCHUNK) out += chunk(lines.slice(i, i + LOGCHUNK), from + i);
-  return out;
-}
-function logAppend(pre, html) {  // (new lines: the last block filled up, then new ones)
-  const lines = html.split('\n'); if (lines[lines.length - 1] === '') lines.pop();
-  if (!lines.length) return;
-  const last = pre.lastElementChild && pre.lastElementChild.classList.contains('lc') ? pre.lastElementChild : null;
-  let from = last ? +last.dataset.from + +last.dataset.n : 0, i = 0;
-  if (last && +last.dataset.n < LOGCHUNK) {
-    i = LOGCHUNK - +last.dataset.n;
-    const n = +last.dataset.n + Math.min(i, lines.length);
-    last.firstElementChild.insertAdjacentHTML('beforeend', '\n' + lines.slice(0, i).join('\n'));
-    last.dataset.n = n; last.style.setProperty('--n', n); from = +last.dataset.from + n;
-  }
-  if (i < lines.length) pre.insertAdjacentHTML('beforeend', logChunks(lines.slice(i).join('\n'), from));
-}
-const lnWidth = pre => {
-  const last = pre && pre.lastElementChild;
-  if (last && last.classList.contains('lc')) pre.style.setProperty('--lnw', String(+last.dataset.from + +last.dataset.n).length + 'ch');
-};
-// the boxes of a log view (the same three in every one: a choice holds for all of them); ts: whether its lines have timestamps
-const logOptsHtml = (ts = true) => `<div class="logopts">
-  <label title="the number of each line; not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label>
-  <label title="${ts ? 'when each line was written; not copied with the text' : 'this log has no timestamps'}"${ts ? '' : ' class="dis"'}><input type="checkbox" data-logopt="ts" ${logOpt.ts ? 'checked' : ''} ${ts ? '' : 'disabled'}>timestamps</label>
-  <label title="keep the newest lines in view; off: scroll freely"><input type="checkbox" data-logopt="as" ${autoScroll ? 'checked' : ''}>autoscroll</label></div>`;
-// the line numbers box alone, of a file view (no timestamps, nothing to follow): the same choice as the logs'
-const lnOptsHtml = () => `<div class="logopts"><label title="the number of each line; not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label></div>`;
-// a script view (the build's env.sh, configure.sh …): highlighted, with the line numbers box of the logs (the same choice)
-const scriptView = (text, lang = 'sh') => `<div class="logbox">${lnOptsHtml()}<pre data-lang="${lang}" data-scriptv class="${logOpt.ln ? '' : 'noln'}">${esc(text)}</pre></div>`;
-// html (escaped text, its marks) in lines: a tag open at a line's end closed there and opened again on the next line
-function htmlLines(html) {
-  const out = [], open = []; let cur = '';
-  for (const t of html.match(/<[^>]*>|\n|[^<\n]+/g) || []) {
-    if (t === '\n') { out.push(cur + open.map(o => `</${o.n}>`).reverse().join('')); cur = open.map(o => o.t).join(''); }
-    else if (t.startsWith('</')) { open.pop(); cur += t; }
-    else if (t[0] === '<' && !t.endsWith('/>')) { open.push({t, n: (t.match(/^<(\w+)/) || [, 'span'])[1]}); cur += t; }
-    else cur += t;
-  }
-  out.push(cur);
-  if (out.length > 1 && out[out.length - 1].replace(/<[^>]*>/g, '') === '') out.pop();  // (the newline at the end of a file)
-  return out;
-}
-// a file view (plain text: config.log, a run's file in Post-process, a script's output): html of its text in blocks,
-// with the line numbers box; attrs: of its pre (an id, a max-height); cls: more classes of it
-function textView(html, attrs = '', cls = '') {
-  const ls = htmlLines(html);
-  return `<div class="logbox">${lnOptsHtml()}<pre class="log${logOpt.ln ? ' lnum' : ''}${cls ? ' ' + cls : ''}" data-textv style="--lnw:${String(ls.length).length}ch" ${attrs}>${logChunks(ls.map(l => `<span class="ll">${l}</span>`).join('\n'))}</pre></div>`;
-}
-// a log view: the text of a log (its colours, its timestamps) in blocks, with the boxes; from: the number of lines before it
-// (a tail); attrs: of its pre (an id, data-keep …, a max-height)
-function logView(text, attrs = '', from = 0) {
-  const keep = app.ansiState; app.ansiState = {};  // (its colours: its own)
-  const html = fmtLog(text.replace(/\n$/, '')); app.ansiState = keep;
-  const n = from + text.replace(/\n$/, '').split('\n').length;
-  return `<div class="logbox">${logOptsHtml(html.includes('class="ts"'))}<pre class="${logPreCls()}" data-logv style="--lnw:${String(n).length}ch" ${attrs}>${logChunks(html, from)}</pre></div>`;
-}
-// a file shipyard_capture wrote (caps: its calls, of the run's shipyard.capture): with -b each line marked out| or
-// err| (err: red; out+| err+|: the rest of a line the other stream broke), with -t each with its time (s since the run
-// started: the timestamps box); -o or -e alone, or no perl on the node: as plain as a redirect writes it
-const CAP_MODE = {o: 'stdout', e: 'stderr', b: 'stdout and stderr'};
-function captureHead(caps) {
-  const c = caps[caps.length - 1], plain = !c.perl || (c.mode !== 'b' && !c.timestamp);
-  const flags = c => ['-' + c.mode, c.append && '-a', c.timestamp && '-t', c.unbuffered && '-u'].filter(Boolean).join(' ');
-  const call = c => `${c.exit == null ? '<span class="pulse">under way</span>' : c.exit === 0 ? 'exit 0' : `<span class="cellerr">exit ${esc(String(c.exit))}</span>`}${c.start != null ? ` · from ${c.start.toFixed(1)} s${c.end != null ? ` to ${c.end.toFixed(1)} s (${(d => d < 90 ? d.toFixed(d < 10 ? 2 : 1) + ' s' : fmtSecs(d))(c.end - c.start)})` : ''}` : ''}`;
-  const how = !c.perl ? ' · <span class="warn" title="perl (with IO::Select and Time::HiRes) was not there on the node: a plain redirect wrote it">no perl: plain, no marks, no times</span>'
-    : c.mode === 'b' ? ` · each line: ${c.timestamp ? 'its time, ' : ''}<code>out|</code> or <code>err|</code>` : c.timestamp ? ' · each line: its time' : '';
-  return `<div class="meta capmeta" title="written by shipyard_capture (the run's shipyard.capture)"><b>shipyard_capture</b> ${esc(flags(c))}: ${CAP_MODE[c.mode] || ''}${how}
-    · ${caps.length > 1 ? `${caps.length} calls (the last: ${call(c)})` : call(c)}</div>`;
-}
-function captureView(text, caps, attrs = '') {
-  const c = caps[caps.length - 1];
-  if (!c.perl || (c.mode !== 'b' && !c.timestamp)) return captureHead(caps) + logView(text, attrs);
-  const lines = text.replace(/\n$/, '').split('\n'), re = /^(?:(\d+\.\d+) )?(?:(out|err)(\+?)\| )?/;
-  const w = Math.max(0, ...lines.map(l => (re.exec(l)[1] || '').length));
-  const html = lines.map(l => {
-    const m = re.exec(l), rest = l.slice(m[0].length);
-    const ts = m[1] ? `<span class="ts" data-ts="${m[1].padStart(w)} "></span>` : '';
-    const mk = m[2] ? `<span class="cap${m[2] === 'err' ? ' e' : ''}">${m[2]}${m[3]}| </span>` : '';
-    return `<span class="ll">${ts}${mk}${m[2] === 'err' ? `<span class="e">${esc(rest)}</span>` : esc(rest)}</span>`;
-  }).join('\n');
-  return captureHead(caps) + `<div class="logbox">${logOptsHtml(!!w)}<pre class="${logPreCls()}" data-logv style="--lnw:${String(lines.length).length}ch" ${attrs}>${logChunks(html)}</pre></div>`;
-}
-const capsOf = (L, path) => ((L && L.captures) || []).filter(c => c.file === path);
-const logFollow = root => { if (autoScroll) (root || document).querySelectorAll('pre[data-logv]').forEach(p => { p.scrollTop = p.scrollHeight; }); };
-document.addEventListener('change', ev => {
-  const pv = ev.target.closest && ev.target.closest('[data-partver]');
-  if (pv) { partVer[pv.dataset.partver] = +pv.value; renderDetail(); return; }
-  const lo = ev.target.dataset && ev.target.dataset.logopt;
-  if (!lo) return;
-  const on = ev.target.checked;
-  document.querySelectorAll(`[data-logopt="${lo}"]`).forEach(b => { b.checked = on; });  // (every log view shown)
-  if (lo === 'as') {
-    autoScroll = on;
-    try { localStorage.setItem('shipyard.autoscroll', on ? '1' : '0'); } catch { }
-    return logFollow();
-  }
-  logOpt[lo] = on;
-  try { localStorage.setItem('shipyard.logopts', JSON.stringify(logOpt)); } catch { }
-  document.querySelectorAll('pre[data-logv]').forEach(p => { p.className = logPreCls(); });
-  if (lo === 'ln') {
-    document.querySelectorAll('pre[data-scriptv]').forEach(p => p.classList.toggle('noln', !on));
-    document.querySelectorAll('pre[data-textv]').forEach(p => p.classList.toggle('lnum', on));
-  }
-});
+wireLogOptions();
 let hashOpen = false, state = null, logOffset = 0, logBusy = false;
 // The log of the shown build, split at shipyard's markers into its phases: prep (checkout, clean, environment),
 // configure ([shipyard] configure (…)) and build ([shipyard] build). logPane: the part chosen (null: the current one).
@@ -228,7 +53,8 @@ let logLoading = {size: null};
 // Each part of the log has versions of its own: a part the shown job did not run (Build alone: no configure)
 // shows the last job before it that ran it, and older versions can be chosen (partVer). otherLogs: those parts,
 // loaded from the server ({html, offset, size, busy, ansi}, by "id:part").
-let partVer = {}, otherLogs = {};
+export let partVer = {};
+let otherLogs = {};
 function partSource(p) {
   const d = app.cellData || {builds: []}, b = d.builds.find(x => x.id === app.shownBuild);
   if (!b) return null;
@@ -259,27 +85,6 @@ function outdated(p, src, upto = app.shownBuild) {
 }
 // The stage buttons: an icon, and how the stage stands now: ✓ its last run succeeded and nothing ran before
 // it since, ✗ it failed (tests: some failed), ⚠ outdated by a later earlier stage, ● running; none: never ran.
-const svg = d => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const STAGE_ICON = {
-  update: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
-  configure: svg('<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>'),
-  compile: svg('<path d="M13 7l4 4"/><path d="M4 20l9.5-9.5"/><path d="M11 5l3-3 8 8-3 3z"/>'),
-  install: svg('<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>'),
-  test: svg('<path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/><path d="M7.5 15h9"/>'),
-  clean: svg('<path d="M4 7h16"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/><path d="M9 7V4h6v3"/>'),
-};
-// What a thing is, as a small icon before its name: a code, a machine, an environment, a variant, a study; the views
-const ICON = {
-  code: '<path d="M16 18l6-6-6-6"/><path d="M8 6l-6 6 6 6"/>',
-  machine: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
-  env: '<path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>',
-  variant: '<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
-  study: '<path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 6-6"/>',
-  builds: '<path d="M13 7l4 4"/><path d="M4 20l9.5-9.5"/><path d="M11 5l3-3 8 8-3 3z"/>',
-  config: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
-  recent: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-};
-const ico = (n, title) => `<svg class="nic nic-${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${title ? `<title>${esc(title)}</title>` : ''}${ICON[n]}</svg>`;
 // (the page's own headings: the views, the sections of Builds)
 $('#nav-builds').insertAdjacentHTML('afterbegin', ico('builds'));
 $('#nav-run').insertAdjacentHTML('afterbegin', ico('study'));
@@ -331,9 +136,6 @@ function resetLog() {
 const paneNow = () => app.logPane || logPhase;
 
 // progress of a running build (from its log: cmake [ 48%], ninja [12/400]; the server estimates the time left)
-function fmtLeft(s) { return s < 60 ? '<1m' : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m`; }
-function fmtBytes(n) { return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} kB`; }
-function fmtMem(kb) { return kb >= 1048576 * 0.95 ? `${(kb / 1048576).toFixed(1)} GB` : `${Math.round(kb / 1024)} MB`; }
 // memory of a running build's processes (with the machine's: free of total, red when little is left)
 function memText(p, long) {
   const m = p && p.mem;
@@ -382,29 +184,6 @@ function progBar(p) {
   const busy = p.pct === undefined;
   return `<div class="pbar${busy ? ' busy' : ''}"><div style="width:${busy ? 30 : p.pct}%"></div></div>`;
 }
-function ago(t) {
-  if (!t) return '';
-  const s = Date.now() / 1000 - t;
-  return s < 90 ? `${Math.round(s)}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago` : s < 129600 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
-}
-function dur(b) {
-  if (!b || !b.started) return '';
-  const s = (b.finished || Date.now() / 1000) - b.started;
-  return s < 90 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
-}
-const onBranch = b => b.branch && !b.sha.startsWith(b.branch) ? ` on ${esc(b.branch)}` : '';  // (none for a commit hash)
-const shaText = b => b && b.sha ? `${b.sha.slice(0, 10)}${onBranch(b)}${b.dirty ? ' +changes' : ''}` : '';
-function toast(msg, ms = 3500) {
-  const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms);
-}
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-  const j = await r.json().catch(() => ({error: `HTTP ${r.status}`}));
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-  return j;
-}
-const q = o => new URLSearchParams(o).toString();
 
 // --- matrix -----------------------------------------------------------------------------------------
 // The view (remembered in this browser): rows codes ▸ variants and columns machines ▸ environments, or swapped;
@@ -558,7 +337,6 @@ function syncRunSeen() {
   }
   if (changed) try { localStorage.setItem(RSEEN_KEY, JSON.stringify(rseen)); } catch { }
 }
-const sumOf = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
 const runsNew = name => { const s = ((state && state.activity || {}).studies || {})[name]; return s ? s.new || {} : {}; };
 function navAct(id, n, tip) {
   const el = $('#nav-' + id);
@@ -756,10 +534,7 @@ document.addEventListener('click', ev => {
   const f = t.closest('#matrix [data-focus]');
   if (f) { ev.preventDefault(); ev.stopPropagation(); $('#mq').value = f.dataset.focus; return set('q', f.dataset.focus); }
 }, true);
-document.addEventListener('input', ev => {  // (a description: its Markdown as it will look, below it)
-  if (!ev.target.matches || !ev.target.matches('textarea[data-md]')) return;
-  const pv = ev.target.nextElementSibling; if (pv && pv.classList.contains('mdprev')) pv.innerHTML = mdHtml(ev.target.value);
-});
+wireMdPreview();
 document.addEventListener('input', ev => { if (ev.target.id === 'mq') { mv.q = ev.target.value; saveMv(); renderMatrix(); } });
 $('#mq').value = mv.q;
 
@@ -811,68 +586,7 @@ async function loadCell() {
   renderDetail();
 }
 
-// ANSI escape sequences: SGR (colors, bold, ...) as spans, everything else (erase line, cursor, OSC) dropped.
-// The state carries over lines and chunks of the same log (ansiState, reset with the log).
-const ANSI = /\x1b\[([0-9;:?]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[()][A-Za-z0-9]|\x1b[=>78DEHMc]/g;
-function ansi256(n) {
-  if (n < 16) return `var(--a${n})`;
-  if (n >= 232) { const g = 8 + (n - 232) * 10; return `rgb(${g},${g},${g})`; }
-  n -= 16; const c = x => x ? 55 + x * 40 : 0;
-  return `rgb(${c(Math.floor(n / 36))},${c(Math.floor(n / 6) % 6)},${c(n % 6)})`;
-}
-function sgr(st, params) {
-  const p = params === '' ? [0] : params.split(/[;:]/).map(x => +x || 0);
-  for (let i = 0; i < p.length; i++) {
-    const n = p[i];
-    if (n === 0) st = {};
-    else if (n === 1) st.bold = true; else if (n === 2) st.dim = true; else if (n === 3) st.italic = true;
-    else if (n === 4) st.under = true; else if (n === 7) st.inv = true; else if (n === 9) st.strike = true;
-    else if (n === 22) { delete st.bold; delete st.dim; } else if (n === 23) delete st.italic; else if (n === 24) delete st.under;
-    else if (n === 27) delete st.inv; else if (n === 29) delete st.strike;
-    else if (n >= 30 && n <= 37) st.fg = `var(--a${n - 30})`; else if (n >= 90 && n <= 97) st.fg = `var(--a${n - 82})`;
-    else if (n >= 40 && n <= 47) st.bg = `var(--a${n - 40})`; else if (n >= 100 && n <= 107) st.bg = `var(--a${n - 92})`;
-    else if (n === 39) delete st.fg; else if (n === 49) delete st.bg;
-    else if (n === 38 || n === 48) {
-      const key = n === 38 ? 'fg' : 'bg';
-      if (p[i + 1] === 5) { st[key] = ansi256(p[i + 2] || 0); i += 2; }
-      else if (p[i + 1] === 2) { st[key] = `rgb(${p[i + 2] || 0},${p[i + 3] || 0},${p[i + 4] || 0})`; i += 4; }
-    }
-  }
-  return st;
-}
-function ansiStyle(st) {
-  let fg = st.fg, bg = st.bg;
-  if (st.inv) { fg = st.bg || 'var(--panel)'; bg = st.fg || 'var(--fg)'; }
-  const css = [fg && `color:${fg}`, bg && `background:${bg}`, st.bold && 'font-weight:700', st.dim && 'opacity:.7',
-    st.italic && 'font-style:italic', (st.under || st.strike) && `text-decoration:${[st.under && 'underline', st.strike && 'line-through'].filter(Boolean).join(' ')}`];
-  return css.filter(Boolean).join(';');
-}
-function ansiLine(line) {
-  let out = '', last = 0, m;
-  const seg = text => { if (!text) return; const css = ansiStyle(app.ansiState); out += css ? `<span style="${css}">${esc(text)}</span>` : esc(text); };
-  ANSI.lastIndex = 0;
-  while ((m = ANSI.exec(line))) {
-    seg(line.slice(last, m.index));
-    if (m[2] === 'm') app.ansiState = sgr({...app.ansiState}, m[1]);
-    last = ANSI.lastIndex;
-  }
-  seg(line.slice(last));
-  return out;
-}
-function fmtLog(text) {
-  return text.split('\n').map(l => {
-    const ts = l.match(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /);
-    const rest = ts ? l.slice(ts[0].length) : l;
-    const head = ts ? `<span class="ts" data-ts="${ts[0]}"></span>` : '';
-    const ll = h => `<span class="ll">${h}</span>`;  // (a line: its number is drawn before it)
-    if (/^\[shipyard\]/.test(rest)) return ll(head + `<span class="sy">${esc(rest.replace(ANSI, ''))}</span>`);
-    if (!rest.includes('\x1b') && !ansiStyle(app.ansiState) && /\b(?:error|Error|ERROR)\b/.test(rest))
-      return ll(head + `<span class="e">${esc(rest)}</span>`);  // (uncolored output: errors in red)
-    return ll(head + ansiLine(rest));
-  }).join('\n');
-}
-
-function renderDetail() {
+export function renderDetail() {
   if (!app.sel) { $('#detail').innerHTML = ''; return; }
   const d = app.cellData || {builds: []}, c = d.cell;
   const b = d.builds.find(x => x.id === app.shownBuild);
@@ -1154,111 +868,7 @@ function listHtml(p, kind) {
   return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(app.sel.machine)} now (they also run after every build and configure)">${busy ? 'Listing…' : 'List'}</button>
     <span class="meta">${n !== null ? `${n} ${kind} in the build directory (${ago(ls.at)})` : ls ? `${cmd} not run yet` : 'not listed yet'}${ls && ls.error ? ` — <span class="cellerr">${esc(ls.error)}</span>` : ''}</span>`;
 }
-// A combo box: a text field (any text) with a list of suggestions [[name, group], ...] that opens with ▾, ↓ or
-// typing, filters by what is typed (multi: by the last word, and picking replaces that word), and is picked with
-// a click, or ↑ ↓ and Enter; Esc closes it. The page re-renders often: its state (combo) survives that.
-const comboOpts = {};
-let combo = null;  // {id, hi}: the open list
-// o: attrs (more attributes of the field, e.g. data-s="build_target"), cls (its class), full (as wide as its place),
-// width (of the field), title, pick (value, field) => …: what a pick does instead of filling the field (e.g. add a value),
-// none: what the list says when it has nothing to offer, paths: its group headings are file names (kept as written).
-function comboHtml(id, val, opts, ph, multi = false, o = {}) {
-  comboOpts[id] = {opts, multi, pick: o.pick, none: o.none, paths: o.paths};
-  return `<span class="combo${o.full ? ' full' : ''}"><input type="text" id="${id}" ${o.attrs || ''} class="${o.cls || 'mono'}" value="${esc(val)}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false"${o.title ? ` title="${esc(o.title)}"` : ''}${o.width ? ` style="width:${o.width}"` : ''}>`
-    + (n => `<button class="combo-btn" data-combo-btn="${id}" tabindex="-1" title="${n} suggestions" ${n ? '' : 'disabled'}>▾</button>`)(typeof opts === 'function' ? 1 : opts.length)
-    + `<div class="combo-pop" data-combo-pop="${id}" hidden></div></span>`;
-}
-function comboWord(id) {  // the text the list filters by
-  const inp = $('#' + id), o = comboOpts[id];
-  if (!inp || !o) return '';
-  return o.multi ? inp.value.slice(0, inp.selectionStart ?? inp.value.length).split(/\s+/).pop() : inp.value.trim();
-}
-const comboList = id => { const o = comboOpts[id]; return !o ? [] : typeof o.opts === 'function' ? o.opts() : o.opts; };  // (opts: a list, or a function giving it now)
-function comboMatches(id) {
-  const o = comboOpts[id], q = combo && combo.id === id && combo.all ? '' : comboWord(id).toLowerCase();
-  if (!o) return [];
-  const hits = comboList(id).filter(([x]) => !q || x.toLowerCase().includes(q));
-  if (q) hits.sort((a, b) => (a[0].toLowerCase().startsWith(q) ? 0 : 1) - (b[0].toLowerCase().startsWith(q) ? 0 : 1));
-  return hits;
-}
-const COMBO_MAX = 300;
-function comboRender() {
-  if (!combo) return;
-  const pop = $(`[data-combo-pop="${combo.id}"]`), inp = $('#' + combo.id);
-  if (!pop || !inp) { combo = null; return; }
-  const all = comboMatches(combo.id), hits = all.slice(0, COMBO_MAX), q = combo.all ? '' : comboWord(combo.id).toLowerCase();
-  combo.hi = Math.min(combo.hi, hits.length - 1);
-  const mark = x => { const i = q ? x.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(x) : esc(x.slice(0, i)) + '<b>' + esc(x.slice(i, i + q.length)) + '</b>' + esc(x.slice(i + q.length)); };
-  let html = '', group = null;
-  hits.forEach(([x, g, hint], i) => {  // (hint: shown faint after it, e.g. a column's first value)
-    if (g !== group && !q) { group = g; html += `<div class="cg${comboOpts[combo.id].paths ? ' path' : ''}">${esc(g)}</div>`; }
-    html += `<div class="co${i === combo.hi ? ' hi' : ''}" data-combo-i="${i}" title="${esc(x)} (${esc(g)})">${mark(x)}${hint ? ` <span class="chint">${esc(hint)}</span>` : ''}</div>`;
-  });
-  if (all.length > hits.length) html += `<div class="cmore">${all.length - hits.length} more: type to narrow</div>`;
-  const none = comboOpts[combo.id].none;
-  if (!hits.length && none && !comboList(combo.id).length) html += `<div class="cnone">${esc(none)}</div>`;
-  else if (!hits.length) html += `<div class="cnone">no suggestion matches${q ? ` <code>${esc(q)}</code>` : ''}: Enter takes the text as it is</div>`;
-  pop.innerHTML = html; pop.hidden = false; inp.setAttribute('aria-expanded', 'true'); combo.pop = pop;
-  const h = pop.querySelector('.co.hi');
-  if (h) h.scrollIntoView({block: 'nearest'});
-}
-// all: the whole list (opened with ▾ or ↓), the current value marked; typing filters again
-function comboOpen(id, hi = -1, all = false) {
-  if (all) { const w = comboWord(id), i = comboList(id).findIndex(([x]) => x === w); if (i >= 0 && i < COMBO_MAX) hi = i; }
-  combo = {id, hi, all}; comboRender();
-}
-function comboClose() {
-  if (!combo) return;
-  const pop = $(`[data-combo-pop="${combo.id}"]`), inp = $('#' + combo.id);
-  if (pop) pop.hidden = true;
-  if (inp) inp.setAttribute('aria-expanded', 'false');
-  combo = null;
-}
-function comboPick(id, i) {
-  const inp = $('#' + id), hit = comboMatches(id)[i], o = comboOpts[id];
-  if (!inp || !hit) return;
-  if (o.pick) { comboClose(); return o.pick(hit[0], inp); }
-  if (o.multi) {  // (replaces the word at the cursor; then a space for the next one)
-    const at = inp.selectionStart ?? inp.value.length, before = inp.value.slice(0, at).replace(/\S*$/, ''), after = inp.value.slice(at).replace(/^\S*/, '');
-    inp.value = before + hit[0] + (after.trim() ? after : ' ');
-    const pos = before.length + hit[0].length + 1;
-    inp.setSelectionRange(pos, pos);
-  } else inp.value = hit[0];
-  comboClose();
-  inp.focus();
-  inp.dispatchEvent(new Event('input', {bubbles: true}));
-  comboClose();  // (the input event would open it again)
-}
-document.addEventListener('mousedown', ev => {  // (mousedown: before the field loses focus)
-  const btn = ev.target.closest('[data-combo-btn]'), opt = ev.target.closest('[data-combo-i]');
-  if (btn) { ev.preventDefault(); const id = btn.dataset.comboBtn; combo && combo.id === id ? comboClose() : ($('#' + id).focus(), comboOpen(id, -1, true)); return; }
-  if (opt) { ev.preventDefault(); return comboPick(opt.closest('[data-combo-pop]').dataset.comboPop, +opt.dataset.comboI); }
-  if (combo && !ev.target.closest('.combo')) comboClose();
-});
-document.addEventListener('input', ev => { if (comboOpts[ev.target.id] && document.activeElement === ev.target) comboOpen(ev.target.id, comboWord(ev.target.id) ? 0 : -1); });
-document.addEventListener('focusout', ev => { if (combo && ev.target.id === combo.id) setTimeout(() => { if (combo && document.activeElement && document.activeElement.id !== combo.id) comboClose(); }, 0); });
-document.addEventListener('keydown', ev => {
-  const id = ev.target.id;
-  if (!comboOpts[id]) return;
-  const n = Math.min(comboMatches(id).length, COMBO_MAX);
-  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-    ev.preventDefault();
-    if (!combo || combo.id !== id) return comboOpen(id, -1, true);
-    if (!n) return;
-    combo.hi = ev.key === 'ArrowDown' ? (combo.hi + 1) % n : combo.hi <= 0 ? n - 1 : combo.hi - 1;
-    return comboRender();
-  }
-  if (ev.key === 'Escape' && combo) { ev.preventDefault(); ev.stopImmediatePropagation(); return comboClose(); }
-  if ((ev.key === 'Enter' || ev.key === 'Tab') && combo && combo.id === id && combo.hi >= 0) {
-    ev.preventDefault(); ev.stopImmediatePropagation(); return comboPick(id, combo.hi);
-  }
-  if (ev.key === 'Enter' && comboOpts[id].pick && ev.target.value.trim()) {  // (a combo that adds: the text typed)
-    ev.preventDefault(); ev.stopImmediatePropagation(); comboClose(); return comboOpts[id].pick(ev.target.value.trim(), ev.target);
-  }
-  if (ev.key === 'Enter') comboClose();
-}, true);
-// (the page re-renders its parts often: an open list follows its field into the new part)
-new MutationObserver(() => { if (combo && !(combo.pop && combo.pop.isConnected)) comboRender(); }).observe(document.body, {childList: true, subtree: true});
+wireCombo();
 const TARGET_FIELDS = {'bt-target': [targetText, 'compile-target', 'compile'], 'ts-target': [testText, 'test-target', 'test']};
 document.addEventListener('input', ev => {
   const f = TARGET_FIELDS[ev.target.id];
@@ -1356,7 +966,6 @@ function settle() {  // whether an action's effect showed (its buttons change)
   return changed;
 }
 function rerender() { if (view === 'builds' && state) renderMatrix(); if (app.sel) renderDetail(); }
-function pulse(el, on) { if (el) { el.classList.toggle('busy', on); el.disabled = on; } }
 
 async function runTests(specs, target) {
   const keys = specs.map(s => 'build:' + cellKey(s)), btn = target ? 'test-target' : 'test';
@@ -1634,241 +1243,7 @@ const envChecks = (chosen, inherit) => allEnvs().length ? fld('environments', 'e
   `<label><input type="checkbox" value="${esc(e)}" ${(chosen || []).includes(e) ? 'checked' : ''}>${esc(e)}</label>`).join('')}</div>`,
   hint: `on machines with environments, built in these; none checked: ${inherit ? 'as for the code' : 'in all of them'}`}) : '';
 
-// --- Syntax highlighting: shell, Python, TOML and text with placeholders; editors and views with line numbers ---
-const HL_KW = {
-  sh: new Set('if then else elif fi for while until do done case esac in function return exit export source local set unset shift break continue select time readonly declare trap eval exec'.split(' ')),
-  py: new Set('def class return if elif else for while in not and or is None True False import from as with try except finally raise pass break continue lambda yield global nonlocal assert del async await'.split(' ')),
-  toml: new Set(['true', 'false'])};
-const HL_PH = /\{\{?(?:[A-Za-z_][\w-]*:[\w-]+\.(?:env|prefix|build|src|variant)|(?:sbatch:)?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?|(?=(?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*[A-Za-z_])(?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*[-+*/%(](?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*)\}\}?/y;  // ({name}, {name[0]}, {a[0] * b[0]})
-const HL_RULES = {  // [class, sticky regex, where: 'line' (at a line's start), 'word' (not after a word character)]
-  sh: [['hb', /[ \t]*#SBATCH[^\n]*/y, 'line'], ['hc', /#[^\n]*/y, 'space'], ['hs', /'[^']*'?/y], ['dq', /"(?:\\[\s\S]|[^"\\])*"?/y],
-       ['hv', /\$\{[^}\n]*\}?|\$[A-Za-z_]\w*|\$[0-9@#?*$!-]/y], ['hp', HL_PH], ['w', /[A-Za-z_][\w-]*/y, 'word'], ['hn', /\d+(?:\.\d+)?\b/y, 'word']],
-  py: [['hc', /#[^\n]*/y], ['hs', /(?:[rRbBuUfF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)/y],
-       ['ht', /@[\w.]+/y, 'line'], ['w', /[A-Za-z_]\w*/y, 'word'], ['hn', /\d[\d_]*(?:\.\d*)?(?:[eE][-+]?\d+)?/y, 'word']],
-  toml: [['hc', /#[^\n]*/y], ['ht', /[ \t]*\[\[?[^\]\n]*\]\]?/y, 'line'], ['hk', /[ \t]*[A-Za-z0-9_.\-"]+(?=[ \t]*=)/y, 'line'],
-         ['hs', /"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'[^'\n]*'?/y], ['hp', HL_PH], ['w', /[A-Za-z_]\w*/y, 'word'], ['hn', /[-+]?\d[\d_]*(?:\.\d*)?(?:[eE][-+]?\d+)?/y, 'word']],
-  text: [['hc', /[ \t]*[#!][^\n]*/y, 'line'], ['hp', HL_PH], ['hv', /\$\{[^}\n]*\}|\$[A-Za-z_]\w*/y], ['hn', /[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/y, 'word']]};
-function hlTokens(text, lang) {  // [[class or '', text]]
-  const rules = HL_RULES[lang] || HL_RULES.text, out = [];
-  let i = 0, plain = '';
-  const flush = () => { if (plain) out.push(['', plain]); plain = ''; };
-  while (i < text.length) {
-    const prev = i ? text[i - 1] : '\n';
-    let hit = null;
-    for (const [cls, re, where] of rules) {
-      if (where === 'line' && prev !== '\n') continue;
-      if (where === 'space' && !/\s/.test(prev)) continue;
-      if (where === 'word' && /[\w.$-]/.test(prev)) continue;
-      re.lastIndex = i;
-      const m = re.exec(text);
-      if (m && m[0]) { hit = [cls, m[0]]; break; }
-    }
-    if (!hit) { plain += text[i++]; continue; }
-    flush();
-    let [cls, t] = hit;
-    if (cls === 'w') cls = (HL_KW[lang] || new Set()).has(t) ? 'hk' : '';
-    if (cls === 'dq') {  // (a shell string: its variables and placeholders too)
-      for (const [c2, t2] of hlTokens(t, 'dqin')) out.push([c2 || 'hs', t2]);
-    } else out.push([cls, t]);
-    i += hit[1].length;
-  }
-  flush();
-  return out;
-}
-HL_RULES.dqin = [['hv', /\$\{[^}\n]*\}?|\$[A-Za-z_]\w*|\$[0-9@#?*$!-]/y], ['hp', HL_PH]];
-function hlLines(text, lang) {  // the HTML of a text's lines (one .l each, with its number)
-  const lines = [['']];
-  let cur = lines[0];
-  for (const [cls, t] of hlTokens(String(text ?? ''), lang)) {
-    t.split('\n').forEach((part, k) => {
-      if (k) { cur = ['']; lines.push(cur); }
-      if (part) cur[0] += cls ? `<span class="${cls}">${esc(part)}</span>` : esc(part);
-    });
-  }
-  return lines.map((l, i) => `<span class="l" data-n="${i + 1}">${l[0] || ''}</span>`).join('');
-}
-const langOf = name => /\.py$/.test(name || '') ? 'py' : /\.(sh|bash|sbatch)$/.test(name || '') ? 'sh' : /\.toml$/.test(name || '') ? 'toml' : 'text';
-// An editor enlarged (or made smaller) by its corner, as a textarea: its height kept, by which field it is, while
-// the page is open (a form drawn again: as it was)
-const cedSizes = new Map();
-function cedKey(ta) {
-  const a = ['id', 'data-f', 'data-s', 'data-c'].find(k => ta.hasAttribute(k));
-  if (a) return `${a}=${ta.getAttribute(a)}`;
-  const r = ta.getAttribute('data-r') || '';
-  return `r=${r}#${[...document.querySelectorAll(`textarea[data-r="${CSS.escape(r)}"]`)].indexOf(ta)}`;
-}
-const cedObserver = new ResizeObserver(es => {
-  for (const e of es) {
-    const w = e.target, ta = w.querySelector('.ced-ta');
-    if (ta && w.classList.contains('sized') && w.style.height && w.isConnected) cedSizes.set(cedKey(ta), w.style.height);
-  }
-});
-document.addEventListener('pointerdown', e => {  // (the corner: from the height it has, beyond 70vh too)
-  const w = e.target.closest && e.target.closest('.ced');
-  if (!w || e.button !== 0) return;
-  const r = w.getBoundingClientRect();
-  if (e.clientX < r.right - 20 || e.clientY < r.bottom - 20) return;
-  if (!w.classList.contains('sized')) { w.style.height = r.height + 'px'; w.classList.add('sized'); }
-}, true);
-document.addEventListener('dblclick', e => {  // (a double click on the corner: back to as tall as its text)
-  const w = e.target.closest && e.target.closest('.ced');
-  if (!w) return;
-  const r = w.getBoundingClientRect();
-  if (e.clientX < r.right - 20 || e.clientY < r.bottom - 20) return;
-  w.classList.remove('sized'); w.style.height = '';
-  const ta = w.querySelector('.ced-ta');
-  if (ta) cedSizes.delete(cedKey(ta));
-}, true);
-function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data-lang]: a view
-  for (const ta of root.querySelectorAll('textarea[data-lang]:not(.ced-ta)')) {
-    const w = document.createElement('div'), inner = document.createElement('div'), hl = document.createElement('pre');
-    w.className = 'ced'; inner.className = 'ced-in'; hl.className = 'ced-hl'; hl.setAttribute('aria-hidden', 'true');
-    ta.classList.add('ced-ta'); ta.setAttribute('wrap', 'soft');
-    ta.replaceWith(w); w.append(inner); inner.append(hl, ta);
-    hl.innerHTML = hlLines(ta.value, ta.dataset.lang);
-    const h = cedSizes.get(cedKey(ta));
-    if (h) { w.classList.add('sized'); w.style.height = h; }
-    cedObserver.observe(w);
-  }
-  for (const pre of root.querySelectorAll('pre[data-lang]:not(.cview)')) {
-    pre.classList.add('cview');
-    pre.innerHTML = hlLines(pre.textContent, pre.dataset.lang);
-    if (pre.closest('.logbox') || pre.hasAttribute('data-bare')) continue;  // (a script view: its box already; a one-line command)
-    const box = document.createElement('div');  // (a file view: in the box of the logs, with its line numbers box)
-    box.className = 'logbox'; box.innerHTML = lnOptsHtml();
-    pre.replaceWith(box); box.append(pre);
-    pre.setAttribute('data-scriptv', ''); pre.classList.toggle('noln', !logOpt.ln);
-  }
-}
-new MutationObserver(muts => {
-  for (const m of muts) for (const n of m.addedNodes) {
-    if (n.nodeType !== 1) continue;
-    if (n.matches('textarea[data-lang], pre[data-lang]') || n.querySelector('textarea[data-lang], pre[data-lang]')) codeEnhance(n.parentNode || n);
-  }
-}).observe(document.body, {childList: true, subtree: true});
-// Every table with a header row sorts: a click on a column's header sorts its rows by it, again the other way, a
-// third time back as they came. Kept (per table, by its headers; in this browser) while the page renders it anew.
-// Rows a cell spans (rowspan) move together; empty cells last; numbers, sizes (kB, MB) and times (3m 4s, 2h ago)
-// by their value, text by its numbers too (r2 before r10). A cell's data-sort, if any, is its value; rows in a tfoot
-// stay last; data-nosort on a table: not sorted.
-let tableSorts = {};  // key (the table's headers) → {col: the header, dir: 1 | -1}
-try { tableSorts = JSON.parse(localStorage.getItem('shipyard.sorts') || '{}'); } catch { }
-const sortColl = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
-const SORT_UNIT = {b: 1, kb: 1024, kib: 1024, mb: 1024 ** 2, mib: 1024 ** 2, gb: 1024 ** 3, gib: 1024 ** 3, tb: 1024 ** 4, tib: 1024 ** 4};
-function sortVal(td) {
-  if (!td) return null;
-  const ds = td.dataset.sort;
-  if (ds !== undefined) return ds === '' ? null : isNaN(+ds) ? ds : +ds;
-  const t = td.textContent.replace(/\s+/g, ' ').trim();
-  if (!t || t === '—' || t === '-') { const cb = td.querySelector('input[type=checkbox]'); return cb ? (cb.checked ? 0 : 1) : null; }
-  let m = /^([-+]?(?:\d[\d,']*(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)\s*(%|[kmgt]i?b|b)?$/i.exec(t);
-  if (m) return parseFloat(m[1].replace(/[,']/g, '')) * (m[2] && m[2] !== '%' ? SORT_UNIT[m[2].toLowerCase()] : 1);
-  m = /^(?:(\d+)d ?)?(?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+(?:\.\d+)?)s)?(?: ago)?$/.exec(t);
-  if (m && (m[1] || m[2] || m[3] || m[4])) return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);
-  return t;
-}
-function sortCmp(a, b, dir) {
-  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;  // (empty last, either way)
-  const na = typeof a === 'number', nb = typeof b === 'number';
-  if (na !== nb) return (na ? -1 : 1) * dir;
-  return (na ? a - b : sortColl.compare(a, b)) * dir;
-}
-function thText(th) {  // (a select in it: by its aria-label, not its options)
-  if (!th.querySelector('select')) return th.textContent.replace(/\s+/g, ' ').trim();
-  const c = th.cloneNode(true);
-  c.querySelectorAll('select').forEach(x => x.replaceWith(x.getAttribute('aria-label') || ''));
-  return c.textContent.replace(/\s+/g, ' ').trim();
-}
-function tableHead(table) {  // the leading rows of header cells only (a key/value table, th then td, has none)
-  const rows = [...table.rows];
-  let n = 0;
-  while (n < rows.length && rows[n].cells.length && [...rows[n].cells].every(c => c.tagName === 'TH')) n++;
-  if (!n || rows.length - n < 2) return null;
-  const grid = [], leaves = [];  // (the column each header starts at; a leaf: none under it)
-  for (let r = 0; r < n; r++) {
-    let c = 0;
-    for (const th of rows[r].cells) {
-      while ((grid[r] || [])[c]) c++;
-      const rs = th.rowSpan || 1, cs = th.colSpan || 1;
-      for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) (grid[r + i] = grid[r + i] || [])[c + j] = th;
-      if (r + rs >= n) leaves.push({th, col: c, name: thText(th) || `#${c}`});
-      c += cs;
-    }
-  }
-  leaves.sort((a, b) => a.col - b.col);
-  return {n, leaves, key: (table.id ? table.id + ':' : '') + leaves.map(l => l.name).join('|')};
-}
-function bodyGroups(table, n) {  // (a row and those its cells span)
-  const groups = [];
-  let left = 0;
-  for (const tr of [...table.rows].slice(n)) {
-    if (tr.parentNode.tagName === 'TFOOT') continue;  // (a total: stays last)
-    const span = Math.max(1, ...[...tr.cells].map(c => c.rowSpan || 1)) - 1;
-    if (left > 0) { groups[groups.length - 1].push(tr); left = Math.max(left - 1, span); }
-    else { groups.push([tr]); left = span; }
-  }
-  return groups;
-}
-function cellAt(tr, col) {
-  let c = 0;
-  for (const td of tr.cells) { if (col < c + (td.colSpan || 1)) return td; c += td.colSpan || 1; }
-  return null;
-}
-function sortTable(table, h) {
-  const st = tableSorts[h.key], leaf = st && h.leaves.find(l => l.name === st.col);
-  for (const l of h.leaves) { l.th.classList.toggle('sort-asc', l === leaf && st.dir > 0); l.th.classList.toggle('sort-desc', l === leaf && st.dir < 0); }
-  const head = table.rows[0], want = leaf ? `${leaf.col}:${st.dir}` : '';
-  if ((head.dataset.sorted || '') === want) return;
-  head.dataset.sorted = want;
-  const groups = bodyGroups(table, h.n);
-  groups.forEach((g, i) => { if (g[0].dataset.sortoi === undefined) g[0].dataset.sortoi = i; });  // (as it came)
-  const vals = new Map(groups.map(g => [g, leaf ? sortVal(cellAt(g[0], leaf.col)) : null]));
-  const order = [...groups].sort((a, b) => (leaf ? sortCmp(vals.get(a), vals.get(b), st.dir) : 0) || a[0].dataset.sortoi - b[0].dataset.sortoi);
-  if (order.every((g, i) => g === groups[i])) return;
-  for (const g of order) for (const tr of g) tr.parentNode.appendChild(tr);
-}
-function sortTables(root = document) {
-  for (const table of root.querySelectorAll('table:not([data-nosort])')) {
-    const head = table.rows[0];
-    if (!head || head.dataset.sortkey === '') continue;  // (looked at: not sortable)
-    const h = tableHead(table);
-    if (!h) { head.dataset.sortkey = ''; continue; }
-    if (head.dataset.sortkey === undefined) {
-      head.dataset.sortkey = h.key;
-      for (const l of h.leaves) { l.th.classList.add('sortable'); if (!l.th.title) l.th.title = 'sort by it (again: the other way, a third time: as it came)'; }
-    }
-    if (tableSorts[h.key] || head.dataset.sorted) sortTable(table, h);
-  }
-}
-let sortQueued = false;
-new MutationObserver(() => { if (!sortQueued) { sortQueued = true; queueMicrotask(() => { sortQueued = false; sortTables(); }); } })
-  .observe(document.body, {childList: true, subtree: true});
-document.addEventListener('click', ev => {
-  const th = ev.target.closest && ev.target.closest('th.sortable');
-  if (!th) return;
-  for (let e = ev.target; e && e !== th; e = e.parentElement)  // (its links, boxes and toggles: theirs)
-    if (/^(A|BUTTON|INPUT|SELECT|TEXTAREA|LABEL|SUMMARY)$/.test(e.tagName) || Object.keys(e.dataset).length) return;
-  const table = th.closest('table'), h = tableHead(table), leaf = h && h.leaves.find(l => l.th === th);
-  if (!leaf) return;
-  const st = tableSorts[h.key];
-  if (st && st.col === leaf.name && st.dir < 0) delete tableSorts[h.key];
-  else tableSorts[h.key] = {col: leaf.name, dir: st && st.col === leaf.name ? -1 : 1};
-  try { localStorage.setItem('shipyard.sorts', JSON.stringify(tableSorts)); } catch { }
-  for (const t of document.querySelectorAll('table:not([data-nosort])')) { const h2 = t.rows[0] && t.rows[0].dataset.sortkey === h.key && tableHead(t); if (h2) sortTable(t, h2); }
-});
-for (const ev of ['input', 'change']) document.addEventListener(ev, e => {
-  const ta = e.target;
-  if (ta.classList && ta.classList.contains('ced-ta')) ta.previousElementSibling.innerHTML = hlLines(ta.value, ta.dataset.lang);
-});
-document.addEventListener('keydown', e => {  // (Tab in an editor: two spaces, not the next field)
-  const ta = e.target;
-  if (e.key !== 'Tab' || e.shiftKey || !ta.classList || !ta.classList.contains('ced-ta')) return;
-  e.preventDefault();
-  const a = ta.selectionStart, b = ta.selectionEnd;
-  ta.value = ta.value.slice(0, a) + '  ' + ta.value.slice(b);
-  ta.selectionStart = ta.selectionEnd = a + 2;
-  ta.dispatchEvent(new Event('input', {bubbles: true}));
-});
+wireEditors();
 
 // How a build's commands come about (render(explain=True), /api/cell's preview.explain, /api/config/explain): each
 // command with every part in the colour of the layer it comes from (hover: how that value came about), the layers in
@@ -3287,7 +2662,6 @@ async function cleanAct(what, name) {
   cleanLoad(name);
 }
 const cleanName = i => i.kind === 'snapshot' ? `${i.partial ? 'incomplete ' : ''}snapshot of build ${i.build}` : i.whole ? `${i.code} (the whole code)` : `${i.code}:${i.variant || i.dir}${i.env ? ' in ' + i.env : ''}`;
-const nfmt = n => Number(n || 0).toLocaleString('en-US');
 function cleanHtml(name, st) {
   if (!st || st.state === 'none') return '';
   const close = cleanBusy(st) ? '' : '<button class="small" data-clean="close" title="Close: forget what was found (Clean up… looks again)">✕ Close</button>';
@@ -3432,7 +2806,6 @@ const runKept = {};
 const keptSel = () => inTrial() && runKept[app.runSel] || null;
 const trialArg = () => inTrial() ? (keptSel() ? `kept:${keptSel()}` : true) : false;  // (what the server's trial is)
 const trialQ = () => inTrial() ? (keptSel() ? `?trial=kept:${keptSel()}` : '?trial=1') : '';
-const fmtWhen = t => t ? new Date(t * 1000).toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';
 const keptLabel = x => `kept ${x.k} · ${fmtWhen(x.at)} · ${x.runs} run${x.runs !== 1 ? 's' : ''}`;
 function keptHtml(d) {  // (Trials: the trial now, or one of its kept trials)
   const ks = d.kept_trials || [];
@@ -3471,9 +2844,6 @@ function countChips(counts, title) {
   return `<span class="chips counts"${title ? ` title="${esc(title)}"` : ''}>${Object.entries(counts || {}).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
     .map(([k, n]) => `<span class="badge ${cls(k)}">${n} ${esc(k)}</span>`).join('')}</span>`;
 }
-const fmtH = h => h == null ? '' : h < 10 ? h.toFixed(2) : h.toFixed(1);
-const fmtSecs = s => s == null ? '' : s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.floor(s / 3600)}h ${Math.round(s / 60 % 60)}m`;
-const valText = v => Array.isArray(v) ? v.join('x') : String(v);
 let runLater = null;
 async function loadRun(now) {
   if (view !== 'run') return;
@@ -4479,7 +3849,6 @@ function ppGroupOpts(rx, cur) {
   return opts.map(([k, l]) => `<option value="${esc(k)}" ${k === c ? 'selected' : ''}>${esc(l)}</option>`).join('');
 }
 // (its keys sorted: the form as read from the page and as the server sent it differ in their order only)
-const sortedJson = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
 const ppKey = f => sortedJson({extract: f.extract, derive: f.derive, combine: f.combine || '', only: (f.only || '').trim(), leave_out: f.leave_out || []});
 // Whether a run (its name: MACHINE/POINT/rN) is in the results: as run_selected (shipyard.studies). {only: it matches the
 // patterns (or there are none), left: it is unticked}.
@@ -6293,15 +5662,7 @@ function markFields() {
 }
 // what tasks per run could be: one per GPU of the scaling, else from the #SBATCH lines
 const tasksHint = f => { const o = ((f.scaling || {}).over || '').trim(); return o && o !== 'nodes' && o !== 'ntasks' ? `{${o}}  (empty: from the #SBATCH lines)` : 'empty: from the #SBATCH lines'; };
-// a path with a button that copies it (also where the clipboard API is not allowed: plain http)
-const pathCopy = (p, what = 'the path') => p ? `<span class="mono">${esc(p)}</span> <button class="small" data-copy="${esc(p)}" title="Copy ${esc(what)} to the clipboard">Copy</button>` : '';
-function copyText(text) {
-  const ok = () => toast(`Copied: ${text}`);
-  const old = () => { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select();
-    try { document.execCommand('copy') ? ok() : toast(text); } catch { toast(text); } t.remove(); };
-  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(ok, old); else old();
-}
-document.addEventListener('click', ev => { const b = ev.target.closest('[data-copy]'); if (b) { ev.preventDefault(); copyText(b.dataset.copy); } });
+wireCopy();
 const sselect = (key, value, opts) => `<select data-s="${key}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 // values as typed (as the server's parse_list): separated by commas or new lines (else spaces); start:stop:step (or
 // start:stop) its whole numbers, stop included (4:16:4: 4, 8, 12, 16); one in quotes as it is
@@ -6834,7 +6195,6 @@ function normForm(f) {
 }
 const FORM_TAB = {name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', jobs: 'script', build_target: 'build',
   scaling: 'varies', axes: 'varies', computed: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!app.runFormOrig || app.runNew) return [];
   const a = normForm(app.runFormOrig), b = normForm(cur || readStudyForm());
@@ -8161,7 +7521,6 @@ function brListHtml() {
     return e.dir ? `<tr data-brdir="${esc(p)}" title="${esc(p)}/"><td class="mono" data-sort="${esc(e.name)}">▸ ${esc(e.name)}/</td><td class="num meta" data-sort="${e.n == null ? '' : `${e.n} entries`}">${e.n == null ? '' : `${e.n} entr${e.n === 1 ? 'y' : 'ies'}`}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}</td></tr>`
       : `<tr data-bropen="${esc(p)}" class="${open && open.where === d.where && open.path === p ? 'on' : ''}" title="${esc(p)}: open it"><td class="mono" data-sort="${esc(e.name)}">${esc(e.name)}</td><td class="num meta" data-sort="${e.size ?? ''}">${e.size == null ? '' : fmtSize(e.size)}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}${e.local === false ? ' <span class="meta" title="not copied back: only in its directory on the machine">machine only</span>' : ''}</td></tr>`; }).join('')}</table>${d.cut ? `<p class="meta" style="margin:4px">${deep ? `the first ${es.length} found` : `the first ${es.length} entries`}: ${deep ? 'more have it in their name' : 'there are more (filter, or search below)'}</p>` : ''}`;
 }
-const fmtSize = n => n < 1024 ? `${n} B` : fmtBytes(n);
 // its marks, as the tabs have them: shared (a file of the shared directory), output (an output file of the study)
 const brTags = (where, e) => (where === 'shared' ? `<span class="shared" title="${esc(BR_WHY.shared)}">shared</span>` : '')
   + (e && e.output ? `<span class="shared outtag" title="${esc(`the output file ${e.output} of the study (Settings → Output: ${e.output_path})`)}">output</span>` : '')
