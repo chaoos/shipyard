@@ -41,13 +41,13 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from .hub import SSH_BASE, NotFound, add_server_args, serve
-from .common import ACTIVE, BAD, DEFAULT_CONFIG, HUB_DIR, JOB_KINDS, KIND_LABEL, POLL_SECONDS, log
-from .logs import LOG_PARTS, PhaseFilter, tests_text
-from .names import base_of, env_of, on_branch, parse_spec, spec_splits
-from .web import Handler
-from .yard import Yard
-from .studies import TRIAL
+from ..hub import SSH_BASE, NotFound, add_server_args, serve
+from ..common import ACTIVE, BAD, DEFAULT_CONFIG, HUB_DIR, JOB_KINDS, KIND_LABEL, POLL_SECONDS, log
+from ..logs import LOG_PARTS, PhaseFilter, tests_text
+from ..names import base_of, env_of, on_branch, parse_spec, spec_splits
+from ..web import Handler
+from ..yard import Yard
+from ..studies import TRIAL
 
 
 # --- Command line ---------------------------------------------------------------------------------------
