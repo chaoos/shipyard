@@ -5206,7 +5206,7 @@ function ppGroupOpts(rx, cur) {
 // (its keys sorted: the form as read from the page and as the server sent it differ in their order only)
 const sortedJson = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
 const ppKey = f => sortedJson({extract: f.extract, derive: f.derive, combine: f.combine || '', only: (f.only || '').trim(), leave_out: f.leave_out || []});
-// Whether a run (its name: MACHINE/POINT/rN) is in the results: as run_selected (studies.py). {only: it matches the
+// Whether a run (its name: MACHINE/POINT/rN) is in the results: as run_selected (shipyard.studies). {only: it matches the
 // patterns (or there are none), left: it is unticked}.
 function ppSelected(f, name) {
   const only = String(f.only || '').split(/\s+/).filter(Boolean);

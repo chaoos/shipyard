@@ -1,6 +1,6 @@
 """editing.py: saving machines and codes (each into a file of its own, checked as a whole first, renames taking
-their builds along), deleting them, build types, the clean-up of a machine (orphans, prune, in the background)
-and the hosts of ~/.ssh/config (a fake one under the sandbox's HOME)."""
+their builds along), deleting them, build types, and the hosts of ~/.ssh/config (a fake one under the sandbox's
+HOME); cleanup.py: the clean-up of a machine (orphans, prune, in the background)."""
 
 import contextlib
 import gc

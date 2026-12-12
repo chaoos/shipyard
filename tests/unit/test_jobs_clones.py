@@ -1,4 +1,4 @@
-"""The build queue (jobs.py: request, dependencies, schedule, max_builds, cancel, real local builds) and the
+"""The build queue (shipyard.jobs: request, dependencies, schedule, max_builds, cancel, real local builds) and the
 snapshots of the local clones (clones.py), with the names of the refs that keep them (names.ref_name)."""
 
 import json

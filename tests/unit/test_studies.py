@@ -1,4 +1,4 @@
-"""Studies (studies.py): reading study.toml (values, paired values, scaling, computed values, targets, job scripts,
+"""Studies (shipyard.studies): reading study.toml (values, paired values, scaling, computed values, targets, job scripts,
 [[job]], profile), what is wrong with one, the points and their names, and the plan (runs, builds, node-hours,
 problems) the Yard works out of it. Nothing is submitted here."""
 

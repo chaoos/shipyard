@@ -1,4 +1,4 @@
-"""Build systems (buildsys.py): checking the [cmake]/[make]/[autotools]/[meson] tables, merging them layer by layer,
+"""Build systems (shipyard.buildsys): checking the [cmake]/[make]/[autotools]/[meson] tables, merging them layer by layer,
 the commands generated from them, CMake presets, and what a project's tree says (scan_cmake, scan_make, …)."""
 
 import json

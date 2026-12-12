@@ -40,7 +40,7 @@ TUNNEL_HOST = r"(\*\.)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d+)?"
 # Build of some targets replace them.
 TARGET_NAME = r"[\w.+/:-]+"  # (a target: cmake's, make's, meson's path/name:type)
 # build_system = "cmake" (or "make", "autotools", "meson"): configure, build, install, test, … generated from the
-# [cmake] ([make], …) tables of the code's layers (buildsys.py); "custom" (the default): written as commands
+# [cmake] ([make], …) tables of the code's layers (shipyard.buildsys); "custom" (the default): written as commands
 CODE_KEYS = LAYER_KEYS | {"build_system", "path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
                          "run", "test_targets"}
 # test_target: a test run of some tests only, {test_target} the name or regex (shell-quoted; e.g.
