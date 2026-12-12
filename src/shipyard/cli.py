@@ -505,7 +505,7 @@ def cmd_builds(y: Yard, args):
     t = json.loads(b["tests"] or "null")
     if t and b["kind"] != "test":
       b = dict(b, error=(b["error"] + "; " if b["error"] else "") + tests_text(t))
-    print(f"{b['id']:>5}  {paint(f'{b['state']:<10}', b['state'])} {KIND_LABEL[b['kind'] or 'build']:<9} {name:<28} {sha:<28} "
+    print(f"{b['id']:>5}  {paint(format(b['state'], '<10'), b['state'])} {KIND_LABEL[b['kind'] or 'build']:<9} {name:<28} {sha:<28} "
           f"{ago(b['finished'] or b['started'] or b['queued']):>8}" + (f"  {b['error']}" if b["error"] else ""))
 
 

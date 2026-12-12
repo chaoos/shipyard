@@ -77,8 +77,9 @@ def env_lines(allow, port: int) -> str:
     out.append(f"export SHIPYARD_TUNNEL_WHAT={shlex.quote('git to ' + ', '.join(allow))}")
   if git:
     out.append("n=${GIT_CONFIG_COUNT:-0}")
-    out += [f'export "GIT_CONFIG_KEY_$n="{shlex.quote(k)} "GIT_CONFIG_VALUE_$n="{f'"{v}"' if v == url else shlex.quote(v)}; n=$((n + 1))'
-            for k, v in git]
+    for k, v in git:
+      val = f'"{v}"' if v == url else shlex.quote(v)
+      out.append(f'export "GIT_CONFIG_KEY_$n="{shlex.quote(k)} "GIT_CONFIG_VALUE_$n="{val}; n=$((n + 1))')
     out.append("export GIT_CONFIG_COUNT=$n")
   return "\n".join(out) + "\n"
 

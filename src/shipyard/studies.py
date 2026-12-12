@@ -661,7 +661,9 @@ def sbatch_options(head: str) -> tuple[list[str], list[str]]:
       if not eq and i < len(toks) and not toks[i].startswith("-"):
         val, eq = toks[i], "="
         i += 1
-      o = f"{name}={shlex.quote(val) if re.search(r'[\s\"\'$]', val) else val}" if eq else name
+      if eq and re.search(r'[\s\"\'$]', val):
+        val = shlex.quote(val)
+      o = f"{name}={val}" if eq else name
       (dropped if name in OWN_OPTIONS else out).append(o)
   return out, dropped
 
@@ -1614,7 +1616,7 @@ class Study:
     f = self.dir / name
     if not f.exists():
       raise ValueError(f"{self.name}: hooks = {name!r}: no such file in {self.dir}")
-    spec = importlib.util.spec_from_file_location(f"shipyard_study_{re.sub(r'\W', '_', self.name)}", f)
+    spec = importlib.util.spec_from_file_location("shipyard_study_" + re.sub(r'\W', '_', self.name), f)
     mod = importlib.util.module_from_spec(spec)
     try:
       spec.loader.exec_module(mod)
