@@ -1,0 +1,242 @@
+"""Post-processing: previews of what extract picks, saving extract and plots."""
+
+from __future__ import annotations
+import csv
+import io
+import itertools
+import json
+import re
+import shlex
+from pathlib import Path
+
+from ..studies import (TRIAL, point_rows, split_key, csv_cells, csv_columns, BIG_FILE, glob_re, path_matches,
+                       pick_files, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form,
+                       derive_values, file_pattern, row_env, run_files, summary_csv, FINAL, check_extract, check_path,
+                       extract_from_form, extract_metrics, point_dir_of, is_warm)
+from .helpers import run_limited
+
+
+class PostProcessing:
+  """Yard: post-processing previews; saving extract and plots."""
+
+  @staticmethod
+  def preview_pick(rows, run_id=None, code=None):
+    """The row of the runs whose file the preview shows: of the run asked for (run_id: ID, or ID.SUB a point of a run
+    of several: that one), else the first copied back; a point of code (the value being written: its file is that
+    code's) before the others."""
+    rid, _, sub = str(run_id if run_id is not None else "").partition(".")
+    mine = [r for r in rows if rid.isdigit() and r["id"] == int(rid)] or [r for r in rows if Path(r["local"]).is_dir()]
+    fits = lambda r: not code or json.loads(r["point"] or "{}").get("code", code) == code  # noqa: E731
+    return next((r for r in mine if sub.isdigit() and r.get("sub") == int(sub)), None) or next(
+      (r for r in mine if fits(r)), None) or next(iter(mine), None)
+
+  def process_preview(self, name, post, run_id=None, file=None, every=False, rel=None, heads=None, trial=False,
+                      target=None, reps=None, code=None, outdated=False) -> dict:
+    """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
+    back files (the first 200): {runs: [{id, target, slug, rep, state, values,
+    metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes,
+    columns: {each file of heads (those CSV values read): {rel, run, cols: [[name, first value]]}}}. every:
+    all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
+    too long). trial: on the trial runs. target: those of one target only (targets: the finished runs of each).
+    outdated: real runs not as they would run now too (default: only those that are; each run's why: outdated). reps
+    (a study with warm-up repeats): "repeats" (default: without the warm-up ones, as summary.csv), "warmup" (those
+    only) or "both"; the summary of the page combines those."""
+    s = self.study(name, trial)
+    targets = {}
+    extract = check_extract(extract_from_form(post.get("extract") or []), "values taken")
+    derive = check_derive(derive_from_form(post.get("derive") or []), "derived columns")
+    check_columns(extract, derive, s.codes, "Post-process")
+    combine = str(post.get("combine") or "")
+    only, leave_out = str(post.get("only") or "").split(), [str(x) for x in post.get("leave_out") or []]
+    stub = type("Post", (), {"extract": extract, "derive_cols": derive, "warmup": s.warmup, "output_paths": s.output_paths, "hook": s.hook,
+                             "axis_names": s.axis_names, "extract_stale": s.stale_extract(extract)})()
+    name_of = str(file or "stdout")
+    cur = self.run_currency(s) or {}  # (real runs: why each is not as it would run now; a point the study no longer has)
+    why = lambda x: (cur.get(x["id"]) or {}).get("outdated") or ([f"{x['point_slug']} is no longer one of the study's points"] if x.get(  # noqa: E731
+      "point_slug") and (cur.get(x["id"]) or {}).get("subs") is not None and x["point_slug"] not in cur[x["id"]]["subs"] else [])
+    rows = [dict(x, local=str(self.local_run_dir(s, r)), warm=is_warm(r), outdated=why(x)) for r in self.q(
+      f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (s.key, *FINAL))
+      for x in point_rows(r)]  # (a run of several points: a row per point)
+    n_old, warm_any = sum(1 for r in rows if r["outdated"]), any(r["warm"] for r in rows)
+    if not outdated:
+      rows = [r for r in rows if not r["outdated"]]
+    if reps in ("warmup", "both") and any(r["warm"] for r in rows):  # (the warm-up runs too, or only: combined like the others)
+      rows = [r for r in rows if reps == "both" or r["warm"]]
+    elif not every:
+      rows = [r for r in rows if not r["warm"]]
+    for r in rows:
+      targets[r["target"]] = targets.get(r["target"], 0) + 1
+    if target in targets:
+      rows = [r for r in rows if r["target"] == target]
+    total, rows = len(rows), rows[:5000 if every else 200]
+    pick = None if every else self.preview_pick(rows, run_id, code or next(
+      (e.get("code") for e in extract if (e.get("file") or "stdout") == name_of and e.get("code")), None))
+
+    shas, vers = {}, self.history_ids("studies", split_key(s.name)[0])["ids"]
+
+    def commit_of(r):  # (the commit its build is of; of a run of several builds: CODE:SHA of each)
+      ids = [(c, b) for c, b in json.loads(r.get("builds") or "{}").items() if b] or ([("", r["build"])] if r.get("build") else [])
+      for _, b in ids:
+        if b not in shas:
+          shas[b] = (self.q("SELECT sha FROM builds WHERE id=?", (b,)) or [{"sha": None}])[0]["sha"]
+      return " ".join((f"{c}:" if len(ids) > 1 else "") + shas[b][:10] for c, b in ids if shas[b]) or None
+    rows = [dict(r, commit=commit_of(r), version=vers.get(str(r.get("settings"))) if r.get("settings") is not None else None) for r in rows]
+
+    def work():
+      out = []
+      for r in rows:
+        values, local = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, Path(r["local"])  # (and the computed values)
+        metrics, problems = extract_metrics(stub, local, values, point_dir_of(r)) if local.is_dir() else ({}, ["its files are not copied back"])
+        derived, more = derive_values(derive, row_env(values, metrics, r))
+        ps = r.get("point_slug") or r["slug"]  # (a point of a run of several: its own; the run's in run_slug)
+        out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["rep"], "state": r["state"], "warm": r.get("warm", False),
+                    "outdated": r.get("outdated") or [], "commit": r["commit"], "version": r["version"],
+                    "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,
+                    "elapsed": r["elapsed"], "node_hours": r["node_hours"], "nnodes": r["nnodes"], "name": run_name(r["target"], ps, r["rep"]),
+                    **({"run_slug": r["slug"], "sub": r["sub"]} if r.get("point_slug") else {}),
+                    "in": run_selected(only, leave_out, r["target"], ps, r["rep"])})
+      shown = None
+      if pick:
+        local, values = Path(pick["local"]), {**json.loads(pick["point"] or "{}"), **json.loads(pick.get("computed") or "{}")}
+        pat = file_pattern(s.output_paths.get(name_of, name_of), values, point_dir_of(pick))
+        found = run_files(local, pat)
+        shown = {"run": pick["id"], "sub": pick.get("sub"), "name": name_of, "pattern": pat, "files": [str(f.relative_to(local)) for f in found][:200]}
+        if found:  # (the one asked for; else the one the first value of the file reads, or the first)
+          ex1 = next((e for e in extract if (e.get("file") or "stdout") == name_of), {})
+          f0 = next((f for f in found if str(f.relative_to(local)) == rel), None) or (pick_files(found, ex1.get("files", "all")) or found)[0]
+          shown["used"] = [str(f.relative_to(local)) for f in pick_files(found, ex1.get("files", "all"))] if ex1 else []
+          text = f0.read_text(errors="replace")
+          shown.update(rel=str(f0.relative_to(local)), size=len(text), text=text[:300000], spans=[], reads={})
+          for e in extract:
+            if (e.get("file") or "stdout") != name_of:
+              continue
+            mine = pick_files(found, e.get("files", "all"))
+            shown["reads"][e["name"]] = [str(f.relative_to(local)) for f in mine]
+            reads = f0 in mine  # (a file of the pattern it does not read: all faint)
+            if e.get("how") == "csv":  # (its column: the header cell, and each value; those used)
+              hspan, cells = csv_cells(e, shown["text"], values)
+              mt = e.get("match", "last")
+              used = {mt} if isinstance(mt, int) else {"first": {0}, "last": {len(cells) - 1}}.get(mt, set(range(len(cells))))
+              used = used if reads else set()
+              if hspan:
+                shown["spans"].append({"name": e["name"], "s": hspan[0], "e": hspan[1], "used": False, "g": None, "head": True})
+              for k, (a, b) in enumerate(cells[:5000]):  # (the column faint, the value(s) taken strong)
+                shown["spans"].append({"name": e["name"], "s": a, "e": b, "used": k in used, "g": [a, b] if k in used else None})
+              continue
+            if e.get("how", "regex") != "regex":
+              continue
+            rx = re.compile(e["regex"], re.M)
+            g = regex_group(e, rx)
+            ms = [m for m in itertools.islice(rx.finditer(shown["text"]), 500) if m.group(g) is not None]
+            mt = e.get("match", "last")
+            used = {mt} if isinstance(mt, int) else {"first": {0}, "last": {len(ms) - 1}}.get(mt, set(range(len(ms))))
+            used = used if reads else set()
+            for i, m in enumerate(ms):
+              shown["spans"].append({"name": e["name"], "s": m.start(), "e": m.end(), "used": i in used,
+                                     "g": list(m.span(g)) if g else None})
+      columns = {}
+      for h in (heads or [])[:20] if pick else []:  # (the columns a CSV value can read: of the file it reads, in the run shown)
+        local, values = Path(pick["local"]), {**json.loads(pick["point"] or "{}"), **json.loads(pick.get("computed") or "{}")}
+        found = run_files(local, file_pattern(s.output_paths.get(str(h), str(h)), values, point_dir_of(pick)))
+        if found:
+          try:
+            with open(found[0], errors="replace") as fh:
+              cols = csv_columns(fh.read(65536))
+          except OSError:
+            continue
+          columns[str(h)] = {"rel": str(found[0].relative_to(local)), "run": pick["id"], "cols": cols[:500]}
+      summary = None
+      if combine and out and not every:
+        summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}, warm=False) for x in out if x["in"]], combine))))
+      return {"runs": out, "total": total, "file": shown, "summary": summary, "axes": s.axis_names(), "warmup": s.warmup or int(warm_any),
+              "outdated": n_old,
+              "same_file": [{k: x[k] for k in ("name", "code", "pattern", "why")} for x in s.same_file_values(extract)],
+              "columns": columns, "targets": targets, "target": target if target in targets else None}
+    return run_limited(work, 6)
+
+  def output_matches(self, name, outputs, remote=False, run_id=None) -> dict:
+    """What the output files' paths (as typed: [{name, path}]) match in a run of the study (run_id; default: the last
+    finished): in its files copied back, or (remote) in its directory on the machine (what a path copies back once it
+    is saved; a running run's too). {run: {id, name, state}, runs: those that can be picked (the last 200), where,
+    matches: {name: [{name, size}]}, errors: {name: why}, big: the size warned about}."""
+    s = self.study(name)
+    views = {s.key: s, s.name + TRIAL: self.trial_view(s)}  # (a trial run's files: in trial/runs)
+    states = ("completed", "failed", "timeout", "cancelled") + (("running",) if remote else ())
+    rows = [r for r in self.q(f"SELECT * FROM runs WHERE study IN (?, ?) AND state IN ({','.join('?' * len(states))}) "
+                              "ORDER BY COALESCE(finished, started, 0) DESC, id DESC LIMIT 200", (name, name + TRIAL, *states))]
+    rows = [r for r in rows if remote and r["run_dir"] or not remote and self.local_run_dir(views[r["study"]], r).is_dir()]
+    nm = lambda r: run_name(r["target"], r["slug"], r["rep"]) + (" (trial)" if r["study"] != name else "")  # noqa: E731
+    out = {"run": None, "runs": [{"id": r["id"], "name": nm(r), "state": r["state"]} for r in rows],
+           "where": "on the machine" if remote else "copied back", "matches": {}, "errors": {}, "big": BIG_FILE}
+    if not rows:
+      return out
+    r = next((x for x in rows if run_id is not None and str(x["id"]) == str(run_id)), rows[0])
+    out["run"] = {"id": r["id"], "name": nm(r), "state": r["state"], "last": r is rows[0]}
+    values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
+    if remote:
+      text = self.machine(r["target"]).sh(f"cd {shlex.quote(r['run_dir'])} 2>/dev/null && find . -type f -printf '%s\\t%P\\n' 2>/dev/null | head -20000; true",
+                                          timeout=60).decode("utf-8", "replace")
+      have = [(n, int(z)) for z, _, n in (ln.partition("\t") for ln in text.splitlines()) if z.isdigit() and n]
+    else:
+      local = self.local_run_dir(views[r["study"]], r)
+      have = [(f.relative_to(local).as_posix(), f.stat().st_size) for f in local.rglob("*") if f.is_file()]
+    for o in outputs or []:
+      n, path = str(o.get("name") or "").strip() or str(o.get("path") or "").strip(), str(o.get("path") or "").strip()
+      if not path:
+        continue
+      try:
+        rx = glob_re(file_pattern(check_path(path, "the path"), values, point_dir_of(r)))
+      except ValueError as e:
+        out["errors"][n] = str(e)
+        continue
+      out["matches"][n] = sorted(({"name": f, "size": z} for f, z in have if path_matches(rx, f, path)),
+                                 key=lambda x: x["name"])[:500]
+    return out
+
+  def captured_files(self, name) -> dict:
+    """The files each output file's path captured in the study's finished runs (copied back): {files: {output: [{name,
+    runs: in how many}]}, runs: how many runs were looked at}. For Post-process: a value is read from one of them."""
+    s = self.study(name)
+    views = {s.key: s, s.name + TRIAL: self.trial_view(s)}
+    rows = self.q(f"SELECT * FROM runs WHERE study IN (?, ?) AND state IN ({','.join('?' * len(FINAL))}) ORDER BY id DESC LIMIT 1000",
+                  (name, name + TRIAL, *FINAL))
+    seen = {o["name"]: {} for o in s.outputs}
+    n = 0
+    for r in rows:
+      local = self.local_run_dir(views[r["study"]], r)
+      if not local.is_dir():
+        continue
+      n += 1
+      values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
+      have = [f.relative_to(local).as_posix() for f in local.rglob("*") if f.is_file()]
+      for o in s.outputs:
+        pat = file_pattern(o["path"], values, point_dir_of(r))
+        rx = glob_re(pat)
+        for f in have:
+          if path_matches(rx, f, pat):
+            seen[o["name"]][f] = seen[o["name"]].get(f, 0) + 1
+    return {"runs": n, "files": {k: [{"name": f, "runs": c} for f, c in sorted(v.items())][:300] for k, v in seen.items()}}
+
+  def form_to_change(self, name) -> dict:
+    """The study's form, to change a part of it and save it: not one whose study.toml does not read (its form is empty:
+    saving it would lose the rest)."""
+    sf = self.study_form(name)
+    if sf["toml_error"]:
+      raise ValueError(f"{sf['toml_error']}: put it right first (Settings → TOML)")
+    return sf["form"]
+
+  def save_post(self, name, post) -> dict:
+    """The study's post-processing (values taken, derived columns, repeats combined) saved; the results anew."""
+    form = self.form_to_change(name)
+    form.update(extract=post.get("extract") or [], derive=post.get("derive") or [], combine=str(post.get("combine") or ""),
+                only=str(post.get("only") or ""), leave_out=list(post.get("leave_out") or []))
+    return self.save_study(name, form, origin="post-process")
+
+  def save_plots(self, name, plots, show_repeats=None) -> dict:
+    """The study's plots (tab Plot) saved into its study.toml, with show_repeats if given (the runs the plots, results and
+    Post-process use; the results stay as they are)."""
+    form = self.form_to_change(name)
+    form["plots"] = list(plots or [])
+    if show_repeats is not None:
+      form["show_repeats"] = show_repeats
+    return self.save_study(name, form, results=False, origin="plots")
