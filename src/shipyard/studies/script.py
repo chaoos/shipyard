@@ -14,7 +14,7 @@ from .exprs import expr_value
 
 if TYPE_CHECKING:
   from ..config import Config
-  from . import Study
+  from .model import Study
 
 
 # A block of the job script that shipyard writes once per value of values in one run (one_run): its lines with that

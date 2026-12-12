@@ -17,7 +17,7 @@ from .values import parts_of, unit_factor, set_columns, col_of, split_names, uni
 from .exprs import DERIVE_FUNCS, calc_names, expr_value
 
 if TYPE_CHECKING:
-  from . import Study
+  from .model import Study
 
 
 def check_extract(rows, where: str) -> list[dict]:

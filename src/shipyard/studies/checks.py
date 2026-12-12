@@ -1,0 +1,467 @@
+"""The study's checks: uses, profile, patches, hooks, values in one run."""
+
+from __future__ import annotations
+import hashlib
+import importlib.util
+import json
+import re
+import shlex
+from pathlib import Path
+
+from ..config import as_lines
+from ..params import value_text
+from .keys import (RUNTIME_USES, COMPILE_USES, USE_KEYS, USE_DEFAULT_TEXT, PROFILERS, PROFILE_KEYS, PER_RANK,
+                   profile_command, ENV_NAME, RESERVED_FILES)
+from .exprs import calc_names
+from .patches import source_path, fill_patch
+from .script import script_blocks, block_names, ph_names, script_header_end
+from .envs import build_id, unit_script
+from .extract import where_text
+from .results import run_selected
+
+
+class StudyChecks:
+  """Study: the checks of uses, profile, patches and one-run values; the recipe, the hooks."""
+
+  def check_ph(self, text: str, where: str):
+    """A text's placeholders checked: each a value of the study ({N}, {N[0]}), or arithmetic of them ({prod(N)})."""
+    try:
+      self.fill(text, {**{n: "1x1x1x1x1x1x1x1" for n in self.value_names()}, "point_dir": "p"}, where)
+    except ValueError as e:
+      if not re.search(r"divi|grids of|part\(s\)", str(e)):
+        raise
+
+  def stale_extract(self, extract) -> dict:
+    """{index: why} of the values taken whose file has a placeholder the study has not (a value renamed or removed since):
+    each run gets none of them, with why (Post-process says so at the value); the study saves (Post-process is put right
+    afterwards, as the plots)."""
+    out = {}
+    for i, e in enumerate(extract):
+      pat = self.output_paths.get(e.get("file") or "stdout", e.get("file") or "stdout")
+      try:
+        self.check_ph(pat, f"the file {pat!r}")
+      except ValueError as x:
+        out[i] = f"{x}: put it right in Post-process"
+    return out
+
+  def same_file_values(self, extract=None) -> list[dict]:
+    """The values taken (extract: these, default the study's) that each point of a run (values in one run) reads from
+    the same file: its path (nor a CSV value's condition, where) has no {NAME} of a value in one run (nor the code, the
+    variant of a run of several builds), so each point gets the same value. [{name, code, pattern, missing, why}], each value once."""
+    out, seen = [], set()
+    for u in self.units:
+      sv = self.unit_view(u)
+      if not sv.one_run_dims:
+        continue
+      codes = set(sv.group_codes) if isinstance(u, int) else {u[0]}
+      for e in (self.extract if extract is None else extract):
+        if e.get("code") not in (None, *codes) or (e["name"], e.get("code")) in seen:
+          continue
+        f = e.get("file") or "stdout"
+        pat = self.output_paths.get(f, f)
+        names = ph_names(pat) | ph_names(where_text(e.get("where")))  # (a CSV value's rows chosen by the point's values: its own)
+        if "point_dir" in names:  # (the point's own directory: each its file)
+          continue
+        alone = e.get("code") and e["code"] not in sv.several  # (of a code with one build in each run: its file)
+        miss = [dim[0] if "code" not in dim else ("variant" if e.get("code") else "code") for dim in sv.one_run_dims
+                if not names & set(dim) and not ("code" in dim and alone)]
+        if miss:
+          seen.add((e["name"], e.get("code")))
+          out.append({"name": e["name"], "code": e.get("code"), "pattern": pat, "missing": miss,
+                      "why": f"is taken from {pat}, which has no {{{miss[0]}}} in its path: each {miss[0]} of a run reads the same file "
+                             f"(give each its own: an output file with {{{miss[0]}}} in its path, written in its # shipyard: for block)"})
+    return out
+
+  def check_uses(self, rows) -> list[dict]:
+    """[[use]]: how values get into the runs. Each: value (its name), as (flag, file, env: at run time; cmake, make,
+    template, script, branch: at compile time), text (what is written, {} the value), file (file, template), lang
+    (script). branch: the value (or text, e.g. release/{}) is the branch, tag or commit of the code a build is of."""
+    if not isinstance(rows, list):
+      raise ValueError(f"{self.name}: [[use]] tables (value, as, text, file, lang)")
+    names, out = self.value_names(), []
+    for k, what in (("args", "the flags of the values used as flags"), ("profile", "the profiler")):
+      if k in names:
+        raise ValueError(f"{self.name}: {k}: {{{k}}} is {what} (rename the value)")
+    for u in rows:
+      if not isinstance(u, dict) or set(u) - USE_KEYS:
+        raise ValueError(f"{self.name}: [[use]]: value, as, text, file, lang, patches: {u}")
+      kind, raw = u.get("as"), u.get("value", "")
+      vals = list(dict.fromkeys(str(x) for x in raw)) if isinstance(raw, list) else [str(raw)]
+      n = vals[0] if vals else ""
+      where = f"{self.name}: {', '.join(vals)} used as {kind}"
+      for x in vals or [""]:
+        if x not in names:
+          raise ValueError(f"{self.name}: [[use]] value = {x!r}: not a value of the study ({', '.join(names) or 'none yet'})")
+      if len(vals) > 1 and kind != "script":
+        raise ValueError(f"{where}: only a script on the source takes several values (it sets them in one go)")
+      if kind not in RUNTIME_USES + COMPILE_USES:
+        raise ValueError(f"{self.name}: {n}: as = {', '.join(RUNTIME_USES + COMPILE_USES)}")
+      text = str(u.get("text") if u.get("text") is not None else "")
+      repo_file = str(u.get("file", "")).strip().removeprefix("./") if kind == "script" else ""
+      if not text.strip():
+        if kind == "script" and not repo_file:
+          raise ValueError(f"{where}: the script (written here, or file = its path in the code's repository)")
+        text = "{}" if kind == "script" else USE_DEFAULT_TEXT[kind].replace("{name}", n)
+      item = {"value": n, "as": kind, "text": text}
+      uc = self.code_key(u, f"{', '.join(vals)} used as {kind}")
+      if uc:
+        item["code"] = uc
+      elif self.multi and kind in COMPILE_USES:
+        raise ValueError(f"{where}: code = the code it is compiled into (the study has several: {', '.join(self.codes)})")
+      if n in ("code", "variant") and kind in COMPILE_USES:
+        raise ValueError(f"{where}: the {n} is what is built, not a value compiled in")
+      if kind == "patch":  # (the files of the study's patches it is filled into: checked with the patches)
+        ps = u.get("patches")
+        if not isinstance(ps, list) or not ps or not all(isinstance(x, str) and x.strip() for x in ps):
+          raise ValueError(f"{where}: patches = [the files of the study's patches it is filled into, one or more]")
+        item["patches"] = list(dict.fromkeys(x.strip().removeprefix("./") for x in ps))
+      if kind in ("file", "template"):
+        f = str(u.get("file", "")).strip()
+        if not f or f.startswith(("/", "~")) or ".." in Path(f).parts:
+          raise ValueError(f"{where}: the file (a path in the {'run' if kind == 'file' else 'source'}'s directory)")
+        if kind == "file" and f in RESERVED_FILES:
+          raise ValueError(f"{where}: {f} is shipyard's ({', '.join(sorted(RESERVED_FILES))})")
+        item["file"] = f
+      if kind == "env" and not ENV_NAME.fullmatch(text.strip()):
+        raise ValueError(f"{where}: {text!r} is not the name of an environment variable")
+      if kind == "script":
+        item["lang"] = u.get("lang") or ("python" if repo_file.endswith(".py") else "shell")
+        if item["lang"] not in ("shell", "python"):
+          raise ValueError(f"{where}: lang = shell or python")
+        if repo_file:  # (a script of the code itself: file is its path in the repository, text its arguments)
+          if repo_file.startswith(("/", "~")) or ".." in Path(repo_file).parts:
+            raise ValueError(f"{where}: file = {repo_file!r}: a path in the code's repository (e.g. tools/set_size.py)")
+          item["file"] = repo_file
+      if kind in ("cmake", "make", "branch") or repo_file:  # (a compile-time use knows only its own value: else every point is a build)
+        try:
+          self.fill(text.replace("{}", "1"), {x: "1x1x1x1x1x1x1x1" for x in vals}, where, lenient=False)
+        except ValueError:
+          own = ", ".join(f"{{{x}}}" for x in vals)
+          raise ValueError(f"{where}: {text!r}: it takes only its own value{'s' if len(vals) > 1 else ''} ({{}}, {own}, "
+                           f"{{{n}[0]}} …): another value would make a build of every point") from None
+      if len(vals) > 1:
+        item["values"] = vals
+      out.append(item)
+    for c in self.codes:
+      if sum(u["as"] == "branch" and u.get("code") in (None, c) for u in out) > 1:
+        raise ValueError(f"{self.name}: only one value can be {c}'s branch (a build is of one commit)")
+    self.check_args(out)
+    return out
+
+  def check_args(self, uses):
+    """Values used as flags: each job script with {args} (where they go)."""
+    for c in self.codes:
+      if any(u["as"] == "flag" and u.get("code") in (None, c) for u in uses) and "{args}" not in self.scripts[c]:
+        raise ValueError(f"{self.name}: values are used as flags, but the job script{' of ' + c if self.multi else ''} has no "
+                         f"{{args}} (where they go: e.g. {{launcher}} {{prefix}}/bin/program {{args}})")
+
+  def check_profile(self, d) -> dict | None:
+    """[profile]: tool (nsys, ncu, custom), command (the whole: the tool and its options; empty: the tool's default;
+    before, options: the tool's, custom: the whole), setup (shell lines before a profiled run, e.g. module load
+    nsight-systems), runs (first: only repeat 1; all), collect (more report patterns)."""
+    if not d:
+      return None
+    if not isinstance(d, dict) or set(d) - PROFILE_KEYS:
+      raise ValueError(f"{self.name}: [profile]: tool, command, setup, runs, collect")
+    tool = d.get("tool")
+    if tool not in PROFILERS:
+      raise ValueError(f"{self.name}: profile: tool = {', '.join(PROFILERS)}")
+    command = profile_command(tool, d)
+    try:
+      exe = shlex.split(command)[0] if command else None
+    except ValueError as e:
+      raise ValueError(f"{self.name}: profile: command: {e}") from None
+    if not exe:
+      raise ValueError(f"{self.name}: profile: the command of the tool (e.g. perf record -o perf.data --)")
+    runs = d.get("runs", "first")
+    if runs not in ("first", "all"):
+      raise ValueError(f"{self.name}: profile: runs = first (only repeat 1) or all")
+    collect = d.get("collect", [])
+    if not isinstance(collect, list) or not all(isinstance(x, str) for x in collect):
+      raise ValueError(f"{self.name}: profile: collect = [patterns of its reports]")
+    if any("{profile}" not in x for x in self.scripts.values()):
+      raise ValueError(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
+                       f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)")
+    return {"tool": tool, "text": command, "setup": as_lines(d.get("setup")), "runs": runs,
+            "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)), "command": command, "exe": exe}
+
+  def run_in(self, target, slug, rep) -> bool:
+    """Whether the run is in the results (results.csv, summary.csv; only, leave_out: Post-process)."""
+    return run_selected(self.only, self.leave_out, target, slug, rep)
+
+  def profile_warnings(self, runs: list[dict], launchers: dict) -> list[str]:
+    """profile_warnings_of each job script's runs (several: each said of which)."""
+    jobs = self.all_jobs()
+    if len(jobs) == 1:
+      return self.profile_warnings_of(runs, launchers)
+    out = []
+    for j in jobs:
+      mine = [r for r in runs if self.job_of(r["target"]) == j.job]
+      for w in j.profile_warnings_of(mine, {t: x for t, x in launchers.items() if self.job_of(t) == j.job}):
+        out.append(f"the job script for {self.job_label(j.job)}: {w}")
+    return out
+
+  def profile_warnings_of(self, runs: list[dict], launchers: dict) -> list[str]:
+    """What may go wrong with the profiler's reports (runs: of the plan, {target, rep, res, problem}; launchers: of
+    each target): a rank number only Slurm's srun sets, on a machine without it; ranks writing the same report."""
+    pr, out = self.profile, []
+    if not pr:
+      return out
+    if "SLURM_PROCID" in pr["text"]:
+      no = [t for t, x in launchers.items() if x != "slurm"]
+      if no:
+        out.append(f"the profiler's command names SLURM_PROCID, which only srun sets: not on {', '.join(no)} (no Slurm), "
+                   f"so every rank writes the same report there: %p (the process's id) is one per rank with any launcher")
+    elif not PER_RANK.search(pr["text"]) and not (PROFILERS.get(pr["tool"]) or {}).get("per_rank"):
+      many = {}
+      for r in runs:
+        n = (r.get("res") or {}).get("ntasks") or 1
+        if not r.get("problem") and n > 1 and self.profiled(r["rep"]):
+          many[r["target"]] = max(n, many.get(r["target"], 0))
+      if many:
+        out.append(f"the profiler's report has no part per rank in its name, and runs have several tasks "
+                   f"({', '.join(f'{t}: {n}' for t, n in many.items())}): the ranks write the same report, over each other "
+                   f"(e.g. %p, the process's id, in its name)")
+    return out
+
+  def profiled(self, rep) -> bool:
+    """Whether the run of this repeat (1, 2, …) is profiled."""
+    pr = self.profile
+    return bool(pr) and (pr["runs"] == "all" or str(rep) == "1")
+
+  def check_patches(self, rows) -> list[dict]:
+    """[[patch]]: the study's edits of the code's files: file (in the source), diff (a file of the study: its git
+    diff), applied to the checkout before anything else changes it. [{file, diff (the text)}]."""
+    if not isinstance(rows, list):
+      raise ValueError(f"{self.name}: [[patch]] tables (file, diff)")
+    out = []
+    for x in rows:
+      if not isinstance(x, dict) or set(x) - {"file", "diff", "code"} or not x.get("file") or not x.get("diff"):
+        raise ValueError(f"{self.name}: [[patch]] file (in the source) and diff (its git diff: a file of the study)")
+      f = source_path(x["file"], f"{self.name}: patch")
+      pc = self.code_key(x, f"patch of {f}")
+      if self.multi and not pc:
+        raise ValueError(f"{self.name}: patch of {f}: code = the code it patches (the study has several: {', '.join(self.codes)})")
+      if any(p["file"] == f and p.get("code") == pc for p in out):
+        raise ValueError(f"{self.name}: patch of {f} twice")
+      try:
+        text = (self.dir / x["diff"]).read_text()
+        self.read.append(self.dir / x["diff"])
+      except OSError as e:
+        raise ValueError(f"{self.name}: patch of {f}: {x['diff']}: {e.strerror}") from None
+      out.append({"file": f, "diff": text if text.endswith("\n") else text + "\n", "path": str(x["diff"])} | ({"code": pc} if pc else {}))
+    return out
+
+  def recipe(self, p: dict) -> tuple[str | None, list]:
+    """(hash, recipe) of a point's compile-time uses: what a build of it changes (none: (None, [])). The study's
+    patches first (every point: they were made on the source as it is; the point's values filled in)."""
+    rec, into = [], {}  # (a value used as patch: only into the patches named; else into every patch)
+    for u in self.uses:
+      if u["as"] == "patch":
+        into.setdefault(u["value"], set()).update(u["patches"])
+    for x in self.patches:  # (a point's values in the lines they add: {NAME}, {NAME[i]}; a build per value)
+      diff, used = fill_patch(x["diff"], {k: v for k, v in p.items() if k not in into or x["file"] in into[k]}, f"patch of {x['file']}")
+      rec.append({"as": "patch", "file": x["file"], "diff": diff} | ({"values": used} if used else {}))
+    for u in self.uses:
+      if u["as"] not in COMPILE_USES or u["as"] in ("branch", "patch"):
+        continue
+      n, v = u["value"], p.get(u["value"])
+      for m in u.get("values") or [n]:
+        if p.get(m) is None:
+          raise ValueError(f"{m} (used as {u['as']}): this point has no value {m}")
+      vt = value_text(v)
+      own = {m: p[m] for m in u.get("values") or [n]}
+      more = {m: value_text(p[m]) for m in (u.get("values") or [])[1:]}  # (a script that sets several values)
+      if u["as"] in ("cmake", "make"):
+        rec.append({"as": u["as"], "arg": self.fill(u["text"].replace("{}", vt), {n: v}, f"{n} used as {u['as']}")})
+      elif u["as"] == "template":
+        rec.append({"as": "template", "file": u["file"], "marker": u["text"], "value": vt})
+      elif u.get("file"):
+        rec.append({"as": "script", "lang": u["lang"], "file": u["file"], "name": n, "value": vt,
+                    "args": self.fill(u["text"].replace("{}", vt), own, f"{n} used as a script")} | ({"more": more} if more else {}))
+      else:
+        rec.append({"as": "script", "lang": u["lang"], "text": u["text"], "name": n, "value": vt} | ({"more": more} if more else {}))
+    if self.build_target:  # (only these targets: a build of its own)
+      rec.append({"as": "build_target", "targets": self.build_target})
+    if not rec:
+      return None, []
+    return hashlib.sha1(json.dumps(rec, sort_keys=True).encode()).hexdigest()[:12], rec
+
+  def runtime_of(self, values: dict, lenient=False) -> dict:
+    """What a run's values give at run time: {args (the flags, for {args}), env [export lines], lines {file: [(start,
+    line)]}}: a line replaces the file's lines that begin with its start (its text up to the value), else is added."""
+    args, env, lines, env_from = [], [], {}, []
+    for u in self.uses:
+      if u["as"] not in RUNTIME_USES or u["value"] not in values:
+        continue
+      vt = value_text(values[u["value"]])
+      if u["as"] == "env":
+        env.append(f"export {u['text'].strip()}={shlex.quote(vt)}")
+        env_from.append(u["value"])
+        continue
+      t = self.fill(u["text"].replace("{}", vt), values, f"{u['value']} used as {u['as']}", lenient)
+      if u["as"] == "flag":
+        args.append(t)
+      else:
+        start = self.fill(u["text"].split("{}")[0], values, f"{u['value']} used as a line", lenient).strip() if "{}" in u["text"] else ""
+        lines.setdefault(u["file"], []).append((start, t))
+    return {"args": " ".join(args), "env": env, "lines": lines, "env_from": env_from}
+
+  def load_hooks(self, name):
+    """The study's Python hooks (optional): point(p) -> p or None, check(p) -> problem or None,
+    extract(run_dir, p) -> {metric: value}."""
+    if not name:
+      return None
+    f = self.dir / name
+    if not f.exists():
+      raise ValueError(f"{self.name}: hooks = {name!r}: no such file in {self.dir}")
+    spec = importlib.util.spec_from_file_location("shipyard_study_" + re.sub(r'\W', '_', self.name), f)
+    mod = importlib.util.module_from_spec(spec)
+    try:
+      spec.loader.exec_module(mod)
+    except Exception as e:
+      raise ValueError(f"{self.name}: {name}: {type(e).__name__}: {e}") from None
+    return mod
+
+  def hook(self, name, *args):
+    fn = getattr(self.hooks, name, None) if self.hooks else None
+    if fn is None:
+      return None
+    try:
+      return fn(*args)
+    except Exception as e:
+      raise ValueError(f"{self.name}: hooks {name}: {type(e).__name__}: {e}") from None
+
+  # values in one run (one_run): all their values go into each run, whose job script covers them
+  def check_one_run(self, names, script=True):
+    """one_run = [names]: their values do not make runs of their own; each run has all of them (its points), and the
+    job script goes through them (a # shipyard: for block, or the list). A name of a group of paired values: the
+    group. Not the scaling's (the job's size), nor a value compiled in or used as an environment variable or a line
+    of a file (one per run)."""
+    if not isinstance(names, list) or not all(isinstance(x, str) and x.strip() for x in names):
+      raise ValueError(f"{self.name}: one_run = [the values whose values all go into one run, e.g. \"lattice\"]")
+    sc, dims = self.scaling, []
+    for n in names:
+      group = next((list(vs) for vs in self.zip_groups.values() if n in vs), None)
+      if n in self.axes:
+        dim = [n]
+      elif group:
+        dim = group
+      elif sc and n in (sc["over"], f"{sc['over']}_grid", "size", "local_size"):
+        raise ValueError(f"{self.name}: one_run: {n} is the scaling's: it decides the job's size, never in one run")
+      elif n in ("code", "variant"):
+        raise ValueError(f"{self.name}: one_run: {n}: the builds that share a run: run_groups = [[CODE:VARIANT, …]]")
+      else:
+        raise ValueError(f"{self.name}: one_run: {n!r} is not a value of the study ({', '.join(list(self.axes) + list(self.zip)) or 'none yet'})")
+      if dim not in dims:
+        dims.append(dim)
+    if self.group is not None:  # (a run group: each run a point of each build)
+      dims.append(["code", "variant"])
+    self.one_run_dims = dims
+    self.one_run = {n for dim in dims for n in dim}
+    self.codes_in_run = self.group is not None  # (each run has several builds)
+    if self.codes_in_run and len(self.group_codes) > 1:
+      for x, what in [(u, f"{u['value']} used as {u['as']}") for u in self.uses if u["as"] in RUNTIME_USES] + [(f, f"file {f['name']}") for f in self.files]:
+        if x.get("code"):
+          raise ValueError(f"{self.name}: {what}: code = {x['code']}: each run runs {' and '.join(self.group_codes)} (a run group), in one directory; "
+                           "not yet of one code (write it in the job script, by that code's lines)")
+    dep = set(self.one_run)  # (and the computed values worked out of them)
+    for k, expr in self.computed.items():
+      if set(calc_names(expr)) & dep:
+        dep.add(k)
+    self.one_run_dep = dep
+    base = self.base or self
+    known = set(self.axes) | set(self.zip) | {n for vs in self.zip_groups.values() for n in vs}
+    self.values_known = known
+    self.set_unit_script()
+    if not script:
+      return
+    lines = self.script_text.splitlines(keepends=True)
+    i = script_header_end(lines)
+    wrong = sorted(block_names(script_blocks(lines[i:], i)) - self.one_run - self.block_codes() - known)
+    if wrong:
+      raise ValueError(self.block_problem(wrong) or f"{self.name}: the job script: # shipyard: for {', '.join(wrong)}: not a value "
+                       f"of the study ({', '.join(sorted(known)) or 'none'}) nor one of its codes ({', '.join(base.codes)})")
+    if not dims:
+      return
+    for u in self.uses:
+      for v in [u["value"], *u.get("values", [])]:
+        if v not in self.one_run:
+          continue
+        if u["as"] in COMPILE_USES:
+          raise ValueError(f"{self.name}: {v} is in one run, but used at compile time ({u['as']}): a build per value cannot "
+                           "be in one run (yet)")
+        if u["as"] in ("env", "file"):
+          raise ValueError(f"{self.name}: {v} is in one run, but used as {'an environment variable' if u['as'] == 'env' else 'a line of a file'}: "
+                           f"that is one per run; write it in the job script inside a # shipyard: for {v} block instead")
+    lines = self.script_text.splitlines(keepends=True)
+    i = script_header_end(lines)
+    bad = sorted(ph_names("".join(lines[:i])) & dep)
+    if bad:
+      raise ValueError(f"{self.name}: the job script's #SBATCH lines use {', '.join('{' + b + '}' for b in bad)}, which "
+                       "vary within a run (in one run): a job's size and options are the run's")
+    bad = sorted(ph_names(self.tasks) & dep)
+    if bad:
+      raise ValueError(f"{self.name}: tasks per run uses {', '.join('{' + b + '}' for b in bad)}, which vary within a run (in one run)")
+
+  def block_codes(self) -> set:
+    """The codes whose # shipyard: for CODE block is written once per build of the run (each copy its {code},
+    {variant}, {CODE.env} …): those of a run group; a build alone: none (its block written once, as it is)."""
+    return set(self.group_codes) if self.group is not None else set()
+
+  def set_unit_script(self):
+    """The job script as the runs of this view see it (unit_script): the blocks of codes and values they have once
+    or not at all. Once the values in one run are known (check_one_run)."""
+    raw = getattr(self, "script_raw", None)
+    if not isinstance(raw, str) or not hasattr(self, "one_run"):
+      return
+    base = self.base or self
+    unit = set(self.group_codes) if self.group is not None else {self.code}
+    try:
+      self.script_text = unit_script(raw, set(base.codes), unit, self.block_codes(), self.one_run, self.values_known,
+                                     own=self.code if self.group is None else None)
+    except ValueError as e:
+      raise ValueError(f"{self.name}: {e}") from None
+
+  def block_problem(self, names: list[str]) -> str | None:
+    """Why # shipyard: for CODE does not fit (None: none of names is a code): a block of a code goes through its
+    builds in a run group (several variants of it in one run), each copy with {CODE.env}, {CODE.prefix} … that build's."""
+    base = self.base or self
+    c = next((n for n in names if n in base.codes), None)
+    if c is None:
+      return None
+    how = (f"# shipyard: for {c} goes through the builds of {c} that share a run: two or more variants of {c} in one run group "
+           f"(Where: the same number), the block written once per build, {{{c}.env}}, {{{c}.prefix}}, {{{c}.variant}} in it that build's")
+    if self.group is None:
+      return (f"{self.name}: the job script: {how}. Here each build of {c} runs alone: no block, {{env}} and {{prefix}} are "
+              "its build's")
+    if c not in self.group_codes:  # (group_view names the group)
+      return f"{self.name}: the job script: # shipyard: for {c}: {c} has no build in this run group"
+    b = next(build_id(x, v) for x, v in self.unit if x == c)
+    return (f"{self.name}: the job script: {how}. This run group has one build of {c} ({b}): no block, {{{c}.env}} and "
+            f"{{{c}.prefix}} are its")
+
+  def one_run_problem(self) -> str | None:
+    """A value in one run that the job script does not go through: no block over it, none of its placeholders (nor of
+    a computed value of it, nor {args} for one used as a flag)."""
+    if not self.one_run_dims:
+      return None
+    lines = self.script_text.splitlines(keepends=True)
+    i = script_header_end(lines)
+    body = "".join(lines[i:])
+    blocks, used = block_names(script_blocks(lines[i:], i)), ph_names(body)
+    for dim in self.one_run_dims:
+      if "code" in dim:  # (codes_env_problem: each build's environment and launch)
+        continue
+      mine = set(dim)
+      for k, expr in self.computed.items():
+        if set(calc_names(expr)) & mine:
+          mine.add(k)
+      if any(u["as"] == "flag" and u["value"] in dim for u in self.uses):
+        mine.add("args")
+      if not (blocks & set(dim)) and not (used & mine):
+        n = dim[0]
+        return (f"{', '.join(dim)} {'are' if len(dim) > 1 else 'is'} in one run, but the job script goes through none of "
+                f"{'their' if len(dim) > 1 else 'its'} values: a # shipyard: for {n} block (its lines once per value, "
+                f"with {{{n}}} that value), or {{{n}}} (all of them, separated by spaces) in a loop of your own")
+    return None

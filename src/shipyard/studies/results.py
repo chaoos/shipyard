@@ -15,7 +15,7 @@ from .keys import STD_FILES, RESERVED_FILES
 from .values import col_of
 
 if TYPE_CHECKING:
-  from . import Study
+  from .model import Study
 
 
 def run_name(target, slug, rep) -> str:
