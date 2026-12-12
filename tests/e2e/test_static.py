@@ -27,7 +27,7 @@ class StaticTest(ServerTest):
   def version(self):
     _, _, body = fetch(self.url + "/")
     page = body.decode()
-    m = re.search(r'<script src="/static/([0-9a-f]{12})/js/page\.js"></script>', page)
+    m = re.search(r'<script type="module" src="/static/([0-9a-f]{12})/js/page\.js"></script>', page)
     self.assertTrue(m, page[-500:])
     self.assertIn(f'<link rel="stylesheet" href="/static/{m.group(1)}/css/base.css">', page)
     self.assertNotIn("{{", page)

@@ -3536,7 +3536,7 @@ async function loadStudyForm() {
 }
 // The study's study.toml as text (Settings → TOML, as a code's or a machine's): comments stay; saved as typed, checked
 // as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file)}
-let runToml = null;
+export let runToml = null;
 const studyTomlSeg = mode => `<span class="segs" style="margin:0 0 0 10px"><a class="${mode === 'form' ? 'on' : ''}" data-stoml="form" title="${runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${mode === 'toml' ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a><a class="${mode === 'history' ? 'on' : ''}" data-stoml="history" title="Its versions: each save one, what it changed, restoring one">History</a></span>`;
 let runRestore = null, runRestoreOf = null;  // (a version loaded into the form or the TOML, not saved: its number; of a removed study: its history's key)
 const restoreBanner = () => !runRestore ? '' : runRestoreOf ? `<div class="banner info" style="margin-top:8px">Version ${runRestore} of the removed study ${esc(runRestoreOf.split('~')[0])}, not saved: creating it makes it again, a new study (its history goes on; its id the next one).</div>`
@@ -4913,13 +4913,6 @@ function unitFactor(src, dst) {  // (a value in src × this: in dst; 1: the same
   const a = unitScale(src), b = unitScale(dst);
   return a && b && a[0] === b[0] ? a[1] / b[1] : null;
 }
-// The values taken and derived columns tried (as sent to the server: each value by the name it goes by, ppNames; those
-// with something to read; derived columns with a name and an expression)
-function ppPost(f) {
-  const nm = ppNames(f);
-  return {extract: ((f && f.extract) || []).map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key),
-          derive: ((f && f.derive) || []).filter(x => x.name && x.expr)};
-}
 // (as the server: show_unit, column_keys, split_names) the unit in the results: show, else unit; the column of each:
 // its name, or of a name in several units in the results NAME [UNIT]; {name: {unit: [codes ('' every code)]}} of those
 const showUnit = x => String((x && (x.show || x.unit)) || '').trim();
@@ -6033,7 +6026,7 @@ $('#run-view').addEventListener('mouseleave', () => document.querySelectorAll('.
 // --- the form of a study: everything it is (the page writes its study.toml, job script, files and hooks) ---------
 let runPrev = null, runPrevPick = null, runPrevTab = 'script', runPrevBusy = false, runPrevTimer = null, runTest = null, runTestBusy = false;
 let runLastField = null;  // (where a click on a placeholder writes it)
-let runFormTab = 'where', runFormOrig = null;
+export let runFormTab = 'where', runFormOrig = null;
 let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 let runSrc = {busy: false, out: null, sent: null};
 let runProgs = {busy: false, out: null};  // (the programs of the build, on its machine: for the job script)
@@ -6467,7 +6460,7 @@ function scriptCodesHtml(f) {  // (several job scripts: a code's builds that run
     <span class="meta">${cur.group !== undefined ? `the job script of the runs of ${cur.builds.map(esc).join(' + ')}` : `the job script of ${esc(cur.label)}'s runs (${cur.builds.map(esc).join(', ')}, each alone)`} (each its own #SBATCH options)</span>
     <span style="margin-left:auto">${same.map(u => `<button class="small" data-sfscopy="${esc(u.key)}" title="Replace this job script with that of ${esc(u.label)}">Copy from ${esc(u.label)}</button>`).join('')}</span></div>${help}`;
 }
-function readStudyForm() {
+export function readStudyForm() {
   const root = $('#study-form');
   if (!root || !runForm) return runForm;
   const f = {...runForm, scaling: {...(runForm.scaling || {})}, profile: {...(runForm.profile || {})}};
@@ -6863,7 +6856,7 @@ function normForm(f) {
 const FORM_TAB = {name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', jobs: 'script', build_target: 'build',
   scaling: 'varies', axes: 'varies', computed: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
+export function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!runFormOrig || runNew) return [];
   const a = normForm(runFormOrig), b = normForm(cur || readStudyForm());
   return Object.keys(FORM_TAB).filter(k => !same(a[k], b[k])).map(k => [k, a[k], b[k]]);
@@ -8780,3 +8773,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) unlis
 refreshSoon();
 listen();
 setInterval(() => { if (!document.hidden && Date.now() - lastRefresh >= (eventsOk ? 10000 : 2400)) refreshSoon(); }, 2500);
+document.documentElement.dataset.ready = '';  // (the page is up: #boot hidden, tests wait for it)

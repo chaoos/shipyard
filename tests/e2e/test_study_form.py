@@ -5,7 +5,7 @@ import re
 import tomllib
 import unittest
 
-from tests.e2e.base import PageTest, expect
+from tests.e2e.base import PageTest, expect, page_modules
 
 ON = re.compile(r"\bon\b")
 HASERR = re.compile(r"\bhaserr\b")
@@ -124,7 +124,8 @@ class StudyFormTest(PageTest):
     return tomllib.loads((self.sb.studies / study / "study.toml").read_text())
 
   def changes(self, pg):
-    return pg.evaluate("formChanges(readStudyForm()).map(c => c[0])")
+    page_modules(pg)
+    return pg.evaluate("shipyard.formChanges(shipyard.readStudyForm()).map(c => c[0])")
 
   def axis_values(self, pg):
     return pg.locator('[data-srow="axes"] [data-r="values"]').first
@@ -134,7 +135,8 @@ class StudyFormTest(PageTest):
 
   def wait_saved(self, pg, predicate_js):
     """Until the form is loaded anew from the saved study (predicate_js on runFormOrig, the form as saved)."""
-    pg.wait_for_function(f"() => {{ const f = runFormOrig; return !!(f && ({predicate_js})); }}")
+    page_modules(pg)
+    pg.wait_for_function(f"() => {{ const f = shipyard.runFormOrig; return !!(f && ({predicate_js})); }}")
 
   def banner_err(self, pg):
     return pg.locator("#study-form > .banner.err")
@@ -336,7 +338,8 @@ class StudyFormTest(PageTest):
     self.sb.wait_for(lambda: f.read_text() == text, 20, msg="study.toml as typed")
     self.assertIn("# a comment the TOML tab keeps", f.read_text())
     self.assertEqual(self.toml("toml")["axes"]["n"], [3, 5])
-    pg.wait_for_function("() => runToml && runToml.orig.includes('n = [3, 5]')")
+    page_modules(pg)
+    pg.wait_for_function("() => shipyard.runToml && shipyard.runToml.orig.includes('n = [3, 5]')")
     expect(pg.locator("#study-toml [data-stomlsave]")).to_be_disabled()
     # (the form: the values saved)
     pg.locator('#study-toml [data-stoml="form"]').click()
@@ -421,7 +424,8 @@ class StudyFormTest(PageTest):
     expect(self.banner_err(pg)).to_contain_text("targets")
     self.assertEqual({p.name for p in self.sb.studies.iterdir()}, before)
     self.assertEqual(pg.evaluate("location.hash"), "#/runs")
-    self.assertEqual(pg.evaluate("readStudyForm().title"), "No machine")  # (the form kept, to put right)
+    page_modules(pg)
+    self.assertEqual(pg.evaluate("shipyard.readStudyForm().title"), "No machine")  # (the form kept, to put right)
     self.assertNotIn("No machine", [s.get("title") for s in self.sb.get("/api/studies")["studies"]])
 
   # job scripts of some machines
@@ -549,7 +553,8 @@ class StudyFormTest(PageTest):
     expect(panel.locator('details.jpick[data-job="0"] summary')).to_contain_text("local%other")
     expect(panel.locator('details.jpick[data-job="1"] summary')).not_to_contain_text("local%other")
     self.assertEqual(self.changes(pg), ["jobs"])
-    self.assertEqual(pg.evaluate("readStudyForm().jobs.map(j => j.machines)"), [[]])
+    page_modules(pg)
+    self.assertEqual(pg.evaluate("shipyard.readStudyForm().jobs.map(j => j.machines)"), [[]])
     self.assertEqual(self.toml("twojobs")["job"][0]["machines"], ["local%other"])
 
   def test_remove_job_script(self):

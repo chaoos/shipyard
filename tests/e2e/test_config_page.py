@@ -72,6 +72,7 @@ class ConfigPageTest(PageTest):
     pg.set_default_timeout(15000)
     self.pages.append(pg)
     pg.goto(self.url + "/" + hash_)
+    pg.wait_for_selector("html[data-ready]", state="attached")
     if wait:
       pg.wait_for_selector(wait)
     return pg
@@ -381,7 +382,7 @@ class ConfigPageTest(PageTest):
       with self.subTest(why=why):
         self.raw(pg, bad)
         self.save_refused(pg, why)
-        pg.evaluate("$('#cfg-out').innerHTML = ''")
+        pg.evaluate("document.querySelector('#cfg-out').innerHTML = ''")
     self.assertEqual(f.read_text(), text)
     self.assertFalse(self.cfg("codes/a.toml").exists())
     self.assertEqual(self.history("codes", "tomlcode"), versions)

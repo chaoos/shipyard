@@ -3,7 +3,7 @@
 import re
 import unittest
 
-from tests.e2e.base import PageTest, expect
+from tests.e2e.base import PageTest, expect, page_modules
 
 
 class SmokeTest(PageTest):
@@ -32,7 +32,8 @@ class SmokeTest(PageTest):
         tab = pg.locator(f'.stabs [data-sftab="{t}"]')
         tab.click()
         expect(tab).to_have_class(re.compile(r"\bon\b"))
-    self.assertEqual(pg.evaluate("formChanges(readStudyForm()).map(c => c[0])"), [])
+    page_modules(pg)
+    self.assertEqual(pg.evaluate("shipyard.formChanges(shipyard.readStudyForm()).map(c => c[0])"), [])
 
 
 if __name__ == "__main__":

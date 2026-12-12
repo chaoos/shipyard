@@ -5,18 +5,31 @@ PageTest: that, and a Chromium page per test through Playwright (skipped when Pl
   pg = self.open("#/runs/demo")     # a fresh page there, its JavaScript errors collected
   ...
   self.assertNoPageErrors(pg)       # (also checked after each test)
+page_modules(pg): window.shipyard, the page's modules' exports, for tests that read the page's state.
 """
 
 from __future__ import annotations
 import unittest
 
-from tests.support import Sandbox  # (first: puts src/ on sys.path)
+from tests.support import SRC, Sandbox  # (first: puts src/ on sys.path)
 from shipyard.common import ACTIVE
 
 try:
   from playwright.sync_api import sync_playwright, expect
 except ImportError:  # (the unit tests run without it)
   sync_playwright = expect = None
+
+JS = SRC / "shipyard" / "static" / "js"
+FILES = sorted(p.relative_to(JS).as_posix() for p in JS.rglob("*.js"))
+
+
+def page_modules(pg):
+  """Installs window.shipyard (once a page): an export of any of the page's modules by name (shipyard.readStudyForm()),
+  a live binding. The modules imported again by the page's own URLs, so the same instances; for tests, not page code."""
+  pg.evaluate("""async files => { if (window.shipyard) return;
+  const base = document.querySelector('script[type=module][src]').src;
+  const ms = await Promise.all(files.map(f => import(new URL(f, base))));   // (the same URLs: the same instances)
+  window.shipyard = new Proxy({}, {get: (_, k) => { const m = ms.find(m => k in m); return m && m[k]; }}); }""", FILES)
 
 
 class ServerTest(unittest.TestCase):
@@ -88,8 +101,8 @@ class PageTest(ServerTest):
       self.assertEqual(errors, [], "JavaScript errors on the page")
 
   def open(self, hash_="", wait="#nav-builds"):
-    """A new page at the server's URL with this hash; JavaScript errors, failed API calls and page files
-    (/static/) that did not load in page.errors."""
+    """A new page at the server's URL with this hash, once its script has run (html[data-ready]); JavaScript errors,
+    failed API calls and page files (/static/) that did not load in page.errors."""
     pg = self.browser.new_page(viewport=self.viewport)
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(f"pageerror: {e}"))
@@ -99,6 +112,7 @@ class PageTest(ServerTest):
     pg.set_default_timeout(15000)
     self.pages.append(pg)
     pg.goto(self.url + "/" + hash_)
+    pg.wait_for_selector("html[data-ready]", state="attached")
     if wait:
       pg.wait_for_selector(wait)
     return pg
