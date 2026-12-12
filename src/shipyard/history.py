@@ -445,7 +445,7 @@ class History:
     try:
       data = tomllib.loads(raw)
     except tomllib.TOMLDecodeError as e:
-      raise ValueError(f"its {f.name} does not read as TOML ({e}), and its other files are not those of now") from None
+      raise ValueError(f"its {main} does not read as TOML ({e}), and its other files are not those of now") from None
     with tempfile.TemporaryDirectory() as d:
       for k, t in rest(files).items():
         p = Path(d) / k

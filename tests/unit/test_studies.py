@@ -357,8 +357,7 @@ class StudyDefinitionTest(unittest.TestCase):
         with self.assertRaises(ValueError) as e:
           self.load(toml)
         self.assertRegex(str(e.exception), says)
-        if what != "tasks not arithmetic":  # (that one does not say which study: reported)
-          self.assertRegex(str(e.exception), rf"^(\S*/)?{self.last.name}\b")  # (which study)
+        self.assertRegex(str(e.exception), rf"^(\S*/)?{self.last.name}\b")  # (which study)
 
   def test_a_job_script_that_runs_nothing(self):
     with self.assertRaisesRegex(ValueError, "runs nothing"):
@@ -470,6 +469,7 @@ class StudyDefinitionTest(unittest.TestCase):
       "no script": (two + '[[job]]\nmachines = ["local%other"]\n', "script"),
       "an unknown key": (two + '[[job]]\nmachines = ["local%other"]\nscript = "job.sh"\nqueue = "x"\n', "queue"),
       "no such file": (two + '[[job]]\nmachines = ["local%other"]\nscript = "nope.sh"\n', r"local%other.*nope\.sh"),
+      "tasks not arithmetic": (two + '[[job]]\nmachines = ["local%other"]\nscript = "job.sh"\ntasks = "{n} +* ("\n', "tasks"),
     }
     for what, (toml, says) in cases.items():
       with self.subTest(what):
@@ -477,6 +477,7 @@ class StudyDefinitionTest(unittest.TestCase):
           self.load(toml)
         self.assertRegex(str(e.exception), says)
         self.assertRegex(str(e.exception), rf"^(\S*/)?{self.last.name}\b")
+        self.assertLessEqual(str(e.exception).count("the job script for"), 1, str(e.exception))  # (said once)
     # its job script's problem is the study's, said of which
     s = self.load(two + '[[job]]\nmachines = ["local%other"]\nscript = "job2.sh"\n',
                   files={"job2.sh": "#!/bin/bash\n#SBATCH --nodes=1\n{launcher} {prefix}/bin/demo --n {n}\n"})
@@ -676,8 +677,10 @@ class StudyPlanTest(unittest.TestCase):
 
   def test_an_unknown_placeholder_is_a_problem_of_the_plan(self):
     p = self.plan("placeholder")
-    self.assertTrue(any("{nosuch}" in (r["problem"] or "") for r in p["runs"]), p["runs"])
-    self.assertTrue(any("{nosuch}" in x for x in p["problems"]), p["problems"])
+    self.assertTrue(all("{nosuch}" in (r["problem"] or "") for r in p["runs"]), p["runs"])  # (every point: the same)
+    for slug in ("n=1", "n=2"):
+      self.assertTrue(any(slug in x and "{nosuch}" in x for x in p["problems"]), p["problems"])
+    self.assertEqual((p["node_hours"], p["arrays"]), ({}, 0))  # (none of its runs can be submitted)
 
   def test_a_study_added_later_is_found(self):
     with self.sb.patched_env():
@@ -696,6 +699,56 @@ class StudyPlanTest(unittest.TestCase):
     r = self.sb.cli("study", "plan", "broken", check=False)
     self.assertNotEqual(r.returncode, 0)
     self.assertIn("repeats", r.stderr + r.stdout)
+
+
+class SubmitChoiceTest(unittest.TestCase):
+  """Yard.submit_study of the points and machines named (--point, --on): one not of the study is an error that names
+  it, not nothing submitted. A sandbox of its own: what is submitted here is queued (nothing runs)."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+    with cls.sb.patched_env():
+      cls.y = cls.sb.yard()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    cls.sb.close()
+
+  def submit(self, *args, **kw):
+    with self.sb.patched_env():
+      return self.y.submit_study("demo", *args, **kw)
+
+  def test_a_point_or_machine_not_of_the_study_is_an_error(self):
+    with self.sb.patched_env():
+      before = (self.y.q("SELECT count(*) AS c FROM runs")[0]["c"], self.y.setting("trial:demo"))
+    for what, args, kw, says in [
+        ("a point", ("fill",), {"only": ["n=7"]}, "n=7"),
+        ("a machine", ("fill",), {"on": ["nowhere"]}, "nowhere"),
+        ("a point and one of it", ("again",), {"only": ["n=1", "n=9"]}, "n=9"),
+        ("a point tried", ("try",), {"only": ["n=7"], "on": ["local%default"], "trial": {"repeats": 1}}, "n=7"),
+        ("a machine tried", ("try",), {"only": ["n=1"], "on": ["nowhere"], "trial": {"repeats": 1}}, "nowhere"),
+        ("an environment tried", ("try",), {"only": ["n=1"], "on": ["local%nope"], "trial": {"repeats": 1}}, "local%nope")]:
+      with self.subTest(what), self.assertRaisesRegex(ValueError, says):
+        self.submit(*args, **kw)
+    with self.sb.patched_env():
+      self.assertEqual((self.y.q("SELECT count(*) AS c FROM runs")[0]["c"], self.y.setting("trial:demo")), before)  # (nothing submitted, the Try's repeats not kept)
+
+  def test_the_points_and_machines_of_the_study_are_submitted(self):
+    r = self.submit("try", only=["n=1"], on=["local%default"], trial={"repeats": 1})
+    self.assertEqual((r["runs"], r["skipped"]), (1, 0))
+    r = self.submit("fill", only=["n=2"], on=["local"])  # (a machine: its environments)
+    self.assertEqual((r["runs"], r["skipped"]), (1, 0))
+
+  def test_cli_names_what_is_not_of_the_study(self):
+    for args, says in [(("study", "try", "demo", "--point", "n=7", "--on", "local%default", "--repeats", "1"), "n=7"),
+                       (("study", "try", "demo", "--point", "n=1", "--on", "nowhere", "--repeats", "1"), "nowhere"),
+                       (("study", "submit", "demo", "--point", "n=7", "--detach"), "n=7")]:
+      with self.subTest(args=args):
+        r = self.sb.cli(*args, check=False)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertRegex(r.stderr, rf"^shipyard: .*{says}")
 
 
 if __name__ == "__main__":

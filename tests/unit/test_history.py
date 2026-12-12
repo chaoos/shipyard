@@ -493,6 +493,20 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual(r["form"]["script"], was)  # (the job script of version 1 in its form)
     self.assertEqual(r["form"]["axes"][0]["name"], "n")
 
+  def test_study_restore_of_a_toml_that_does_not_read(self):
+    self.y.studies()
+    f = self.sb.studies / "demo/study.toml"
+    good = f.read_text()
+    f.write_text("name = \n")  # (version 2: only its study.toml, which does not read: its job script differs from now)
+    bump(f)
+    self.y.studies()
+    f.write_text(good)
+    bump(f)
+    self.y.studies()
+    self.assertEqual(self.origins("studies", "demo"), ["found", "outside", "outside"])
+    with self.assertRaisesRegex(ValueError, r"^its study\.toml does not read as TOML .*other files are not those of now"):
+      self.y.history_restore("studies", "demo", 2)
+
   def test_study_deleted_and_made_again_starts_its_own_history(self):
     self.y.studies()
     self.y.delete_study("demo")

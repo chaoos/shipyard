@@ -195,7 +195,8 @@ class SnapshotTest(CleanupMixin, ServerTest):
     created = self.manifest()["created"]
     x = self.try_point("n=1", study="ghost")
     self.assertEqual(x["state"], "failed", x)
-    self.assertTrue(x["error"], x)
+    self.assertIn(f"{{prefix}}/bin/ghost: not in build {self.bid}", x["error"] or "", x)  # (why, not an exit code)
+    self.assertIn("its bin/ has: demo", x["error"], x)
     self.assertIsNone(x["job"], "nothing submitted")
     self.assertEqual(self.manifest()["created"], created)
 

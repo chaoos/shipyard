@@ -226,6 +226,39 @@ CODES = """\
   build = "make all"
   targets = ["a", "b"]
 
+  [codes.lib]
+  path = "{code}"
+  machines = ["local"]
+  vars = {{ libopt = "-O2", libs = ["m", "z"] }}
+  env = ["export LIB_OPT={{libopt}}", "export LIB_HOME={{prefix}}", "export OF={{code}}:{{variant}}", "export MACH=1",
+         "export LIBS='{{libs|-l*}}' P=${{PATH}}"]
+  build = "make"
+  [codes.lib.variants.debug]
+  vars = {{ libopt = "-O0" }}
+  [codes.uselib]
+  path = "{code}"
+  machines = ["local"]
+  needs = ["lib"]
+  env = "export OF={{code}}:{{variant}}"
+  build = "make L={{lib.prefix}}"
+  [codes.uselib.variants.debug]
+  [codes.uselib2]
+  path = "{code}"
+  machines = ["local"]
+  needs = ["uselib"]
+  build = "make"
+  [codes.plainlib]
+  path = "{code}"
+  machines = ["local"]
+  envs = ["default"]
+  env = "export PATH=/opt/plain/bin:${{PATH}}"
+  build = "make"
+  [codes.useplain]
+  path = "{code}"
+  machines = ["local"]
+  needs = ["plainlib"]
+  build = "make"
+
   [codes.pin]
   path = "{code}"
   machines = ["local"]
@@ -420,6 +453,34 @@ class RenderTest(unittest.TestCase):
     env = [ln for ln in top["env_sh"].splitlines() if not ln.startswith(("#", "export SHIPYARD_"))]
     self.assertEqual(env, ["export MACH=1", "export TOOL_HOME=/opt/tool", "export APP=1",
                            f"export APP_TOOL={self.dirs('default', 'tool', 'default')['prefix']}"])
+
+  def test_env_lines_of_a_code_needed_filled_in_as_its_own(self):
+    # (its {prefix}, {code}, {variant}, its vars: its own build's, not those of the code that needs it)
+    for v in ("default", "debug"):
+      lib, d = self.render("lib", variant=v), self.dirs("default", "lib", v)
+      own = ["export MACH=1", f"export LIB_OPT={'-O2' if v == 'default' else '-O0'}", f"export LIB_HOME={d['prefix']}",
+             f"export OF=lib:{v}", "export LIBS='-lm -lz' P=${PATH}"]  # (its lists too)
+      self.assertEqual([ln for ln in lib["env_sh"].splitlines() if not ln.startswith(("#", "export SHIPYARD_"))], own)
+      r = self.render("uselib", variant=v)
+      self.assertEqual([ln for ln in r["env_sh"].splitlines() if not ln.startswith(("#", "export SHIPYARD_"))],
+                       own + [f"export OF=uselib:{v}"])  # (the same template, another line: both)
+      self.assertEqual(self.last_line(r["build_sh"]), f"make L={d['prefix']}")
+      self.assertIn(f"SHIPYARD_PREFIX={self.dirs('default', 'uselib', v)['prefix']}", r["env_sh"])
+    # all levels, each filled in as its own; explain: each with the code it is of
+    env = self.render("uselib2", explain=True)["explain"]["environment"]["lines"]
+    d = self.dirs("default", "lib", "default")
+    self.assertEqual([(l["template"], l["text"], l["layer"], l["of"]) for l in env],
+                     [("export MACH=1", "export MACH=1", 0, None),
+                      ("export LIB_OPT={libopt}", "export LIB_OPT=-O2", None, "lib"),
+                      ("export LIB_HOME={prefix}", f"export LIB_HOME={d['prefix']}", None, "lib"),
+                      ("export OF={code}:{variant}", "export OF=lib:default", None, "lib"),
+                      ("export LIBS='{libs|-l*}' P=${PATH}", "export LIBS='-lm -lz' P=${PATH}", None, "lib"),
+                      ("export OF={code}:{variant}", "export OF=uselib:default", None, "uselib")])
+    # a root given: the codes needed in it too
+    r = self.render("uselib", root="/elsewhere")
+    self.assertIn("export LIB_HOME=/elsewhere/envs/default/install/lib/default", r["env_sh"].splitlines())
+    # lines without placeholders (${VAR} a shell variable): as they are, the code needed not rendered for them
+    self.assertIn("export PATH=/opt/plain/bin:${PATH}", self.render("useplain", target="local%gnu")["env_sh"].splitlines())
 
   def test_needs_with_a_variant_given(self):
     r = self.render("pin", variant="x")

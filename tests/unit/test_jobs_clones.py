@@ -56,14 +56,6 @@ def state(y, bid):
   return y.one("SELECT * FROM builds WHERE id=?", (bid,))
 
 
-def asked_again(request):
-  """What a request returns, None if it is refused (ValueError)."""
-  try:
-    return request()
-  except ValueError:
-    return None
-
-
 def join_threads(y, timeout=30):
   for t in list(y.starting):
     t.join(timeout)
@@ -141,6 +133,24 @@ class SnapshotTest(unittest.TestCase):
     self.assertEqual(out("rev-parse", "HEAD", cwd=p), head)
     self.assertEqual(out("diff", "--cached", "--name-only", cwd=p), "")
     self.assertEqual(out("status", "--porcelain", cwd=p), "M a.txt")
+
+  def test_a_change_racily_clean_in_the_index_is_seen(self):
+    """A change of the same size in the second the index was written (git status sees it: the index's mtime)."""
+    SnapshotTest.n += 1
+    p, s = self.sb.tmp / f"repo{self.n}", int(time.time()) - 10
+    p.mkdir()
+    (p / "a.txt").write_text("one\n")
+    os.utime(p / "a.txt", (s, s))
+    git("init", "-q", "-b", "main", cwd=p)
+    git("add", "-A", cwd=p)
+    git("commit", "-q", "-m", "first", cwd=p)
+    os.utime(p / ".git" / "index", (s, s))  # (the index written in that second ...)
+    (p / "a.txt").write_text("two\n")  # (... and a.txt changed in it too)
+    os.utime(p / "a.txt", (s + 0.5, s + 0.5))
+    snap = snapshot(str(p))  # (before git status: that writes the index again)
+    self.assertEqual(out("status", "--porcelain", cwd=p), "M a.txt")
+    self.assertTrue(snap["dirty"])
+    self.assertEqual(out("show", f"{snap['sha']}:a.txt", cwd=p), "two")
 
   def test_same_changes_give_the_same_commit(self):
     p, _ = self.repo()
@@ -422,8 +432,26 @@ class QueueTest(unittest.TestCase):
     [app] = self.y.request([("app", T, "default")], deps=False)  # (lib queued: accepted, lib not queued again)
     self.assertEqual(state(self.y, app)["state"], "queued")
     self.assertEqual([r["id"] for r in self.rows("lib")], [lib])
-    # (not asserted: app's after list. It is [] here, so with max_builds > 1 app starts beside lib and fails
-    # "needs lib:default, which is not built": reported as a suspected bug, not pinned by this test)
+    self.assertEqual(json.loads(state(self.y, app)["after"]), [lib])  # (app after it)
+    self.set_machine(extra="max_builds = 4")
+    self.schedule()
+    self.assertEqual(self.started, [lib])  # (not app beside it: it would fail, lib not built)
+    [top] = self.y.request([("top", T, "default")], deps=False)  # (app queued, lib starting: after app only)
+    self.assertEqual(json.loads(state(self.y, top)["after"]), [app])
+    self.y.x("UPDATE builds SET state='done' WHERE id=?", (lib,))
+    self.schedule()
+    self.assertEqual(self.started, [lib, app])
+
+  def test_without_deps_a_need_built_is_waited_for_while_under_way(self):
+    [lib] = self.y.request([("lib", T, "default")])
+    self.y.x("UPDATE builds SET state='done' WHERE id=?", (lib,))
+    self.y.output = lambda *a: {"lib": "built"}  # (as if it was built there)
+    [app] = self.y.request([("app", T, "default")], deps=False)  # (nothing under way: lib as it is)
+    self.assertEqual(json.loads(state(self.y, app)["after"]), [])
+    self.y.cancel(app)
+    [again] = self.y.request([("lib", T, "default")])
+    [app] = self.y.request([("app", T, "default")], deps=False)  # (lib built again: after it)
+    self.assertEqual(json.loads(state(self.y, app)["after"]), [again])
 
   def test_circular_needs_are_refused(self):
     with self.assertRaisesRegex(ValueError, "circular needs"):
@@ -574,6 +602,31 @@ class QueueTest(unittest.TestCase):
     self.assertIn("local%default", r["error"])
     self.assertEqual(self.started, [])
 
+  def test_pushes_that_make_the_repository_at_once(self):
+    """Builds of a code starting at once all make its bare repository on the machine: none fails, one is made."""
+    m, lib = self.y.machine("local"), self.sb.tmp / "lib"
+    sha = out("rev-parse", "HEAD", cwd=lib)
+    for i in range(8):
+      repo, errors = self.sb.root / f"race{i}" / "repos" / "lib.git", []
+      go = threading.Barrier(4)
+
+      def push(v):
+        go.wait()
+        try:
+          self.y.push(m, str(lib), str(repo), sha, T, v)
+        except Exception as e:
+          errors.append(str(e))
+      ts = [threading.Thread(target=push, args=(f"v{j}",)) for j in range(4)]
+      for t in ts:
+        t.start()
+      for t in ts:
+        t.join(60)
+      self.assertEqual(errors, [])
+      self.assertEqual(os.listdir(repo.parent), ["lib.git"])  # (nothing left beside it, or in it)
+      self.assertEqual([n for n in os.listdir(repo) if n.startswith("lib.git.")], [])
+      refs = out("for-each-ref", "--format=%(objectname)", "refs/shipyard/", cwd=repo).split("\n")
+      self.assertEqual(refs, [sha] * 4)
+
   def test_request_stage(self):
     with self.assertRaisesRegex(ValueError, "No stage"):
       self.y.request_stage([("lib", T, "default")], "deploy")
@@ -590,21 +643,55 @@ class QueueTest(unittest.TestCase):
     [c] = self.y.request_stage([("lib", T, "default")], "clean")
     self.assertEqual((state(self.y, c)["kind"], state(self.y, c)["clean"], json.loads(state(self.y, c)["after"])),
                      ("clean", 1, []))
-    # asked again while it is queued: never a second clean (refused now; joining it would do as well)
-    self.assertIn(asked_again(lambda: self.y.request_stage([("lib", T, "default")], "clean")), (None, [c]))
+    # asked again while it is queued: never a second clean, the queued one joined; with the install prefix: raised to 2
+    self.assertEqual(self.y.request_stage([("lib", T, "default")], "clean"), [c])
+    self.assertEqual(state(self.y, c)["clean"], 1)
+    self.assertEqual(self.y.request_stage([("lib", T, "default")], "clean", install=True), [c])
+    self.assertEqual(state(self.y, c)["clean"], 2)
+    self.assertEqual(self.y.request_stage([("lib", T, "default")], "clean"), [c])  # (asked for less: 2 stays)
+    self.assertEqual(state(self.y, c)["clean"], 2)
     self.assertEqual([r["id"] for r in self.rows() if r["kind"] == "clean"], [c])
+    # not the last of the cell's queue (an update after it), or under way: refused
+    [u] = self.y.request([("lib", T, "default")])
+    with self.assertRaisesRegex(ValueError, f"clean {c} is queued already"):
+      self.y.request_stage([("lib", T, "default")], "clean", install=True)
+    self.assertEqual(state(self.y, c)["clean"], 2)
+    self.y.cancel(u)
+    self.y.x("UPDATE builds SET state='running' WHERE id=?", (c,))
+    with self.assertRaisesRegex(ValueError, f"clean {c} is running already"):
+      self.y.request_stage([("lib", T, "default")], "clean")
+    self.assertEqual([r["id"] for r in self.rows() if r["kind"] == "clean"], [c])
+
+  def test_a_stage_joined_waits_for_its_needs_under_way_now(self):
+    self.y.output = lambda *a: {"id": 1}  # (lib and app as if built there)
+    [b] = self.y.request_stage([("app", T, "default")], "compile")
+    self.assertEqual(json.loads(state(self.y, b)["after"]), [])
+    [lib] = self.y.request([("lib", T, "default")])
+    self.assertEqual(self.y.request_stage([("app", T, "default")], "compile"), [b])  # (joined: after lib's update now)
+    self.assertEqual(json.loads(state(self.y, b)["after"]), [lib])
+    self.assertEqual([r["id"] for r in self.rows("app")], [b])
 
   def test_request_tests_needs_a_test_step_and_a_build(self):
     with self.assertRaisesRegex(ValueError, "has no test step"):
       self.y.request_tests([("lib", T, "default")])
-    self.sb.write("codes/lib.toml", code_toml("lib", self.sb.tmp / "lib", 'build = "true"\ntest = "true"\n'))
+    self.sb.write("codes/lib.toml", code_toml("lib", self.sb.tmp / "lib", 'build = "true"\ntest = "true"\ntest_target = "echo {test_target}"\n'))
     os.utime(self.sb.cfg_dir / "codes/lib.toml", (time.time() + 5,) * 2)
     with self.assertRaisesRegex(ValueError, "never built"):
       self.y.request_tests([("lib", T, "default")])
     [lib] = self.y.request([("lib", T, "default")])
     [t] = self.y.request_tests([("lib", T, "default")])  # (after the build queued)
     self.assertEqual((state(self.y, t)["kind"], json.loads(state(self.y, t)["after"])), ("test", [lib]))
-    self.assertIn(asked_again(lambda: self.y.request_tests([("lib", T, "default")])), (None, [t]))  # (never two)
+    self.assertEqual(self.y.request_tests([("lib", T, "default")]), [t])  # (never two: the queued one joined)
+    self.assertEqual([r["id"] for r in self.rows() if r["kind"] == "test"], [t])
+    with self.assertRaisesRegex(ValueError, f"test run {t} is queued already"):  # (another test: refused)
+      self.y.request_tests([("lib", T, "default")], target="one")
+    self.y.request_stage([("lib", T, "default")], "clean")
+    with self.assertRaisesRegex(ValueError, f"test run {t} is queued already"):  # (not the last queued: refused)
+      self.y.request_tests([("lib", T, "default")])
+    self.y.x("UPDATE builds SET state='cancelled' WHERE kind='clean'")
+    self.y.x("UPDATE builds SET state='running' WHERE id=?", (t,))
+    with self.assertRaisesRegex(ValueError, f"test run {t} is running already"):  # (under way: refused)
+      self.y.request_tests([("lib", T, "default")])
     self.assertEqual([r["id"] for r in self.rows() if r["kind"] == "test"], [t])
 
 
@@ -630,10 +717,7 @@ class BuildTest(unittest.TestCase):
     sb.write("codes/needsbad.toml", code_toml("needsbad", cls.lib, 'build = "true"\nneeds = ["bad"]\n'))
     sb.write("codes/slow.toml", code_toml("slow", cls.lib, 'build = "sleep 60"\n'))
     (cls.dirt / "a.txt").write_text("uncommitted\n")
-    # (lib's two variants start at once: its repository on the machine made first. Two pushes that both create it
-    # race in their git init --bare, one fails: reported as a suspected bug. dirt, bad, slow: made by the push)
-    (sb.root / "repos").mkdir()
-    git("init", "-q", "--bare", str(sb.root / "repos" / "lib.git"), cwd=sb.root)
+    # (lib's two variants start at once: both pushes make its repository on the machine)
     cls.threads = set(threading.enumerate())
     cls.y = y = sb.yard()
     cls.addClassCleanup(cls.stop)

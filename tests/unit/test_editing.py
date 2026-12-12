@@ -3,12 +3,14 @@ their builds along), deleting them, build types, the clean-up of a machine (orph
 and the hosts of ~/.ssh/config (a fake one under the sandbox's HOME)."""
 
 import contextlib
+import gc
 import json
 import os
 import subprocess
 import time
 import tomllib
 import unittest
+import warnings
 from pathlib import Path
 
 from tests.support import GIT_ENV, Sandbox
@@ -365,6 +367,13 @@ class DeleteAndViewTest(YardCase):
     self.assertEqual(v["codes"]["demo"]["form"]["path"], str(self.sb.code))
     self.assertEqual(v["ssh_hosts"], [])
 
+  def test_config_view_lists_a_file_removed_on_disk_as_deleted_at_once(self):
+    self.assertIn("spare", self.y.config_view()["machines"])
+    (self.sb.cfg_dir / "machines" / "spare.toml").unlink()
+    v = self.y.config_view()  # (the first view after: not configured, deleted)
+    self.assertNotIn("spare", v["machines"])
+    self.assertIn(("machines", "spare"), [(d["kind"], d["name"]) for d in v["deleted"]])
+
   def test_config_view_of_a_broken_configuration(self):
     self.sb.write("machines/spare.toml", "[machines.spare\n")
     self.reload()
@@ -406,7 +415,6 @@ class BuildTypeTest(YardCase):
   def test_set_for_a_variant(self):
     (self.sb.cfg_dir / "codes" / "demo.toml").write_text(
       (self.sb.cfg_dir / "codes" / "demo.toml").read_text() + '[codes.demo.variants.dbg]\ndescription = "for gdb"\n')
-    # (a variant with a key of its own besides build_type: one with nothing else left is dropped, a bug left out here)
     self.reload()
     self.assertEqual(self.y.build_type_layer(self.y.config(), "demo", "local%default", "dbg"), "code")
     r = self.y.set_build_type("demo", "local%default", "dbg", "Debug", scope="variant")
@@ -421,6 +429,18 @@ class BuildTypeTest(YardCase):
     self.assertEqual(self.y.set_build_type("demo", "local%default", "dbg", "")["scope"], "variant")
     self.assertEqual(self.toml("codes/demo.toml")["codes"]["demo"]["variants"]["dbg"], {"description": "for gdb"})
     self.assertEqual(self.y.build_type_layer(self.y.config(), "demo", "local%default", "dbg"), "code")
+
+  def test_variant_with_only_a_build_type_stays(self):
+    """A variant whose build type was its only key: removing it leaves the variant declared (an empty table)."""
+    (self.sb.cfg_dir / "codes" / "demo.toml").write_text(
+      (self.sb.cfg_dir / "codes" / "demo.toml").read_text() + '[codes.demo.variants.bare]\n')
+    self.reload()
+    self.y.set_build_type("demo", "local%default", "bare", "Debug", scope="variant")
+    self.assertEqual(self.toml("codes/demo.toml")["codes"]["demo"]["variants"]["bare"], {"build_type": "Debug"})
+    self.y.set_build_type("demo", "local%default", "bare", "", scope="variant")
+    self.assertEqual(self.toml("codes/demo.toml")["codes"]["demo"]["variants"]["bare"], {})
+    self.reload()
+    self.assertIn("bare", self.y.config().variants("demo"))
 
   def test_refused(self):
     before = (self.sb.cfg_dir / "codes" / "demo.toml").read_text()
@@ -592,6 +612,41 @@ class OrphansTest(YardCase):
       self.y.prune("local")
     self.assertTrue((self.sb.root / "envs/default/build/demo/oldvar").exists())
     self.assertEqual(len(self.y.orphans("local")), 1)
+
+  def test_prune_leaves_no_file_open(self):
+    self.mk("envs/default/build/demo/oldvar", 3)
+    self.mk("envs/default/build/demo/other", 3)
+    gc.collect()  # (what earlier tests left: not counted here)
+    with warnings.catch_warnings(record=True) as w:
+      warnings.simplefilter("always", ResourceWarning)
+      self.y.prune("local", [{"code": "demo", "dir": "oldvar", "env": "default"}])
+      self.assertIsNone(self.y.prune("local", None, cancelled=lambda: True))
+      gc.collect()
+    self.assertEqual([str(x.message) for x in w if issubclass(x.category, ResourceWarning) and "unclosed file" in str(x.message)], [])
+
+  def test_cancel_stops_the_script_before_its_first_line_is_read(self):
+    # (cancelled at its first look, before the script's pgid line is read: its whole process group stopped anyway)
+    pidfile = self.sb.home / "child.pid"
+    m = self.y.machine("local")
+
+    def cancelled():
+      for _ in range(500):
+        if pidfile.exists() and pidfile.read_text().strip():
+          return True
+        time.sleep(0.01)
+      raise AssertionError("the script did not start")
+    self.assertFalse(m.sh_lines(f"sleep 60 & echo $! > {pidfile}\nwait\n", lambda line: None, cancelled))
+    pid = int(pidfile.read_text())
+    for _ in range(200):  # (gone, or a zombie not yet reaped)
+      try:
+        if Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] == "Z":
+          break
+      except FileNotFoundError:
+        break
+      time.sleep(0.02)
+    else:
+      os.kill(pid, 9)
+      self.fail("the script's sleep was left running")
 
   def test_unknown_machine(self):
     with self.assertRaisesRegex(ValueError, "No machine"):

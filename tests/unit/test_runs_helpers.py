@@ -14,14 +14,21 @@ from pathlib import Path
 
 from tests.support import Sandbox
 
-# a program the build does not have, and one it has (named last: missing_programs' look on the machine exits nonzero
-# when the last program it looks at is in neither the snapshot nor the build)
+# a program the build does not have, and one it has
 OTHER_JOB = """\
 #!/bin/bash
 #SBATCH --nodes=1
 {env}
 {launcher} {prefix}/bin/nosuch --n {n}
 {launcher} {prefix}/bin/demo --n {n}
+"""
+
+# a program the build does not have, named last (the last thing the look on the machine looks at: not there)
+LAST_JOB = """\
+#!/bin/bash
+{env}
+{launcher} {prefix}/bin/demo --n {n}
+{launcher} {prefix}/bin/nosuch --n {n}
 """
 
 # a program and a data file of the build (a file outside bin/: only there, not executable)
@@ -79,6 +86,7 @@ class SnapshotTest(unittest.TestCase):
     try:
       sb.add_study("other", script=OTHER_JOB)
       sb.add_study("data", script=DATA_JOB)
+      sb.add_study("last", script=LAST_JOB)
       sb.cli("update", "demo@local%default")
       (sb.slurm / "pend").touch()  # (the runs of a Try stay pending: nothing runs in the background)
       cls.stack.enter_context(sb.patched_env())
@@ -301,26 +309,62 @@ class SnapshotTest(unittest.TestCase):
 
   def test_makers_at_once_without_the_lock_leave_a_whole_snapshot(self):
     # (each copies into a directory of its own and moves it in whole: none deletes what another copied into the one
-    # moved in. Two makers at once without the lock (two processes) may still fail to move theirs in and leave its
-    # b<id>.tmp…: not looked at here)
+    # moved in. Makers at once without the lock (two processes: the CLI and serve) all succeed: the ones finding it
+    # moved in already drop their copy; no b<id>.tmp… left; one cut short there (no manifest): moved aside by one of
+    # them, never a whole one another moved in meanwhile)
     s = self.snaps / f"b{self.b1['id']}"
-    for _ in range(3):
+    for cut in [False] * 5 + [True] * 10:
       shutil.rmtree(self.snaps, ignore_errors=True)
+      if cut:
+        (s / "prefix").mkdir(parents=True)
+        (s / "prefix/half").write_text("x")
+      gate, errors = threading.Barrier(6 if cut else 3, timeout=20), []
 
       def go():
-        with contextlib.suppress(Exception):
+        try:
+          gate.wait()
           self.y._snapshot_build(self.m, self.rootdir, self.b1["id"])
-      ts = [threading.Thread(target=go, daemon=True) for _ in range(2)]
+        except Exception as e:
+          errors.append(e)
+      ts = [threading.Thread(target=go, daemon=True) for _ in range(gate.parties)]
       for t in ts:
         t.start()
       for t in ts:
         t.join(120)
         self.assertFalse(t.is_alive())
+      self.assertEqual(errors, [], f"cut short: {cut}")
+      self.assert_clean()
       self.assertTrue(is_exe(s / "prefix/bin/demo"))
       self.assertTrue((s / "manifest.json").is_file())
       self.assertTrue((s / "env.sh").is_file())
       self.assertEqual(sorted(p.name for p in s.iterdir()), ["env.sh", "manifest.json", "prefix"])
       self.assertEqual(sorted(p.name for p in (s / "prefix").iterdir()), ["bin"])
+
+  def test_one_there_without_a_manifest_replaced(self):
+    # (cut short where it is: moved aside, the copy moved in, the one moved aside removed)
+    s = self.snaps / f"b{self.b1['id']}"
+    (s / "prefix").mkdir(parents=True)
+    (s / "prefix/half").write_text("x")
+    d, _ = self.snap()
+    self.assertTrue(is_exe(Path(d) / "prefix/bin/demo"))
+    self.assertTrue((Path(d) / "manifest.json").is_file())
+    self.assertFalse((Path(d) / "prefix/half").exists())
+    self.assert_clean()
+
+  def test_failed_copy_leaves_nothing_behind(self):
+    # (set -e: the copy fails (a file it cannot read); the directory it copied into removed)
+    if os.geteuid() == 0:
+      self.skipTest("root reads any file")
+    secret = self.b3_build / "bin/secret"
+    secret.write_text("x\n")
+    secret.chmod(0)
+    try:
+      with self.assertRaises(RuntimeError):
+        self.snap(self.b3)
+    finally:
+      secret.unlink()
+    self.assertFalse((self.snaps / f"b{self.b3}").exists())
+    self.assert_clean()
 
   # the programs the job script runs
   def resolved(self, prefix, ids=(101,)):
@@ -363,6 +407,17 @@ class SnapshotTest(unittest.TestCase):
     self.assertNotIn("{prefix}/bin/demo", why)  # (the other program: there)
     self.assertIn("its bin/ has:", why)
     self.assertIn("demo", why.split("its bin/ has:")[1].split(")")[0].replace(",", " ").split())  # (what is there instead)
+
+  def test_program_the_build_does_not_have_named_last(self):
+    # (the last look on the machine finds it in neither the snapshot nor the build: still why, not an exit code)
+    d, values = self.snap()
+    missing, broken = self.y.missing_programs(self.m, self.y.study("last"), self.b1["id"],
+                                              self.resolved(values["prefix"]), values["_replace"])
+    self.assertEqual(broken, set())
+    self.assertEqual(list(missing), [101])
+    self.assertIn("{prefix}/bin/nosuch", missing[101])
+    self.assertIn(f"not in build {self.b1['id']}", missing[101])
+    self.assertNotIn("{prefix}/bin/demo", missing[101])
 
   def test_program_not_executable(self):
     d, values = self.snap()

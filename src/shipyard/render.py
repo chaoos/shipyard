@@ -7,7 +7,7 @@ import shlex
 
 from .buildsys import (FLAGS as CMAKE_FLAGS, FLAG_PLACEHOLDERS, MACHINE_FLAGS, env_notes, machine_flags_table, SPEC, scan_cmake, scan_project, visible_presets, PH, cmake_commands, decided_by, merge_cmake, merge_system,
                        system_commands)
-from .config import PLACEHOLDER, PRE_KEYS, toml_name, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
+from .config import PATTERN, PLACEHOLDER, PRE_KEYS, toml_name, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
 from .logs import detect_build_type
 from .names import base_of, env_of, variant_dir
 from .params import instance_dir, recipe_id, split_instance
@@ -177,14 +177,7 @@ def FLAGS_INTO_OF(system):  # noqa: N802
 def explain_env(env_src, bodies, values, lists, where, build_system, cmd, cmd_src, mflags, info) -> dict:
   """The environment of a build (render(explain=True)): {lines [{text, template, layer, of}], notes [{line, var, level,
   note}]}: its env lines, each with its layer (of: a code it needs), and what the compilers and build tools read of them."""
-  from .config import substitute
-  lines = []
-  for t, n, of in env_src:
-    try:
-      txt = substitute(t, values, f"{where} env", lists)
-    except ValueError:
-      txt = t
-    lines.append({"template": t, "text": txt, "layer": n, "of": of})
+  lines = [{"template": t, "text": txt, "layer": n, "of": of} for t, n, of, txt in env_src]  # (filled in: render())
   notes = env_notes([x["text"] for x in lines], bodies)
   carrier = "build" if build_system == "make" else "configure"  # (the command the flags go into)
   tpl = str(cmd.get(carrier) or "")
@@ -469,16 +462,20 @@ class Render:
                          f"(codes.{code}.build_target, with {{build_target}}: e.g. make -j {{jobs}} {{build_target}})")
       build = build_t
       install = install_t
-    env_src = [(x, 0, None) for x in as_lines(mc.get("env"))]  # (line, its layer, the code it needs it is of)
-    for d, dv in order:  # the environment of the codes it is built against, too
-      for layer in cfg.layers(d, machine, dv):
-        env_src += [(x, None, d) for x in as_lines(layer.get("env"))]
-    for i, layer in enumerate(layers[1:], 1):
-      env_src += [(x, i, None) for x in as_lines(layer.get("env"))]
+    def filled(x):
+      return substitute(x, values, f"{where} env", lists)
+    # (line, its layer, the code it needs it is of, the line filled in)
+    env_src = [(x, 0, None, filled(x)) for x in as_lines(mc.get("env"))]
+    for d, dv in order:  # the environment of the codes it is built against, too: filled in as that code's own build
+      own = [(x, x) for layer in cfg.layers(d, machine, dv) for x in as_lines(layer.get("env"))]
+      if any(PLACEHOLDER.search(x) or PATTERN.search(x) for x, _ in own):  # (its {prefix}, {src}, its vars: its own, not this build's; ${VAR} as it is)
+        own = self.render(d, machine, dv, root=root)["env_own"]
+      env_src += [(x, None, d, t) for x, t in own]
+    env_own = [(x, i, filled(x)) for i, layer in enumerate(layers[1:], 1) for x in as_lines(layer.get("env"))]
+    env_src += [(x, i, None, t) for x, i, t in env_own]
     seen_l = set()
-    env_src = [x for x in env_src if not (x[0] in seen_l or seen_l.add(x[0]))]  # the same line once (where it is first)
-    env_lines = [x for x, _, _ in env_src]
-    env_body = substitute("\n".join(env_lines), values, f"{where} env", lists)
+    env_src = [x for x in env_src if not (x[3] in seen_l or seen_l.add(x[3]))]  # the same line once (where it is first)
+    env_body = "\n".join(t for _, _, _, t in env_src)
     templates = str(build) + str(configure or "") + str(install or "") + str(test or "") + "".join(str(cmd[k] or "") for k in PRE_KEYS) + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
     uses_build_type = ("{build_type}" in templates or "{cmake_build_type}" in templates
                        or any(cmd_src.get(k) == "generated" and any(key == "build_type" for _, key in g["tokens"]) for k, g in (gen or {}).items() if g))
@@ -540,6 +537,7 @@ class Render:
       elif project:
         out_explain["project"] = {"found": project["found"], "path": project["path"], "facts": project["facts"], "error": None}
     return {"explain": out_explain, "env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
+            "env_own": [(x, t) for x, _, t in env_own],  # (its own layers' env lines, filled in: in the env.sh of a code needing it)
             "values": values, "requires_env": requires, "build_type": build_type or None,
             "machine_keys": ["machine", "env", "root", "jobs", *FLAG_PLACEHOLDERS.values(), *(k for k, i in raw_src.items() if i == 0)],
             "var_src": var_sources(cfg, code, machine, variant, raw_src),

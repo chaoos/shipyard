@@ -1614,10 +1614,10 @@ $('#mq').value = mv.q;
 
 function renderRecent() {
   $('#recent').innerHTML = '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
-    state.builds.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
+    (state.builds.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
       <td>${b.id}</td><td>${badge(b.state)}</td><td>${esc(b.code)}@${esc(b.machine)}${b.variant !== 'default' ? ':' + esc(b.variant) : ''}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
       <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
-      <td class="meta">${esc(b.error || '')}</td></tr>`).join('') || '<tr><td class="meta">No builds yet.</td></tr>';
+      <td class="meta">${esc(b.error || '')}</td></tr>`).join('') || '<tr><td class="meta" colspan="7">No builds yet.</td></tr>');
 }
 
 function renderConns() {
@@ -4208,7 +4208,11 @@ function cfgSnap() {
   try { return sortedJson(bs(gatherForm())); } catch (e) { return 'error: ' + e.message; }
 }
 const cfgChanged = () => cfgDirty && (!!cfgRestore || cfgSnap() !== cfgOrig);
-function leaveCfg() { return !cfgChanged() || confirm('Discard the changes you have not saved?'); }
+function leaveCfg() {  // (discarded: not asked again, as the hash changes)
+  if (!cfgChanged()) return true;
+  if (!confirm('Discard the changes you have not saved?')) return false;
+  cfgDirty = false; return true;
+}
 
 document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) cfgDirty = true; });
 document.addEventListener('change', ev => {
@@ -4216,7 +4220,12 @@ document.addEventListener('change', ev => {
 });
 document.addEventListener('click', ev => {
   const t = ev.target;
-  if (t.closest('#cfg-list a.item') && !leaveCfg()) { ev.preventDefault(); return; }
+  const li = t.closest('#cfg-list a.item[href]');  // (a removed one: its history opened, nothing left; asked as one is restored)
+  if (li && li.getAttribute('href') === location.hash) {  // (the one shown: discarded, as it is again)
+    if (cfgChanged() && leaveCfg()) { cfgShown = null; renderCfgEditor(); }
+    return;
+  }
+  if (li && !leaveCfg()) { ev.preventDefault(); return; }
   const n = t.closest('[data-cfg-new]');
   if (n) { if (leaveCfg()) { cfgTab = 'form'; cfgShown = null; cfgHash(n.dataset.cfgNew); } return; }
   const ct = t.closest('[data-ctab]');

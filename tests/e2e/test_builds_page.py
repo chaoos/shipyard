@@ -97,6 +97,7 @@ class NeverBuiltCellTest(PageTest):
     self.assertEqual(btn.get_attribute("title"), f"Update: {plan}")  # (says what an update would do)
     expect(c.locator(".cellerr")).to_have_count(0)
     expect(pg.locator("#recent tr[data-id]")).to_have_count(0)
+    expect(pg.locator("#recent")).to_contain_text("No builds yet.")  # (no builds: said so, not just the header)
 
   def test_click_cell_opens_detail(self):
     pg = self.open("")

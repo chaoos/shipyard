@@ -47,8 +47,12 @@ class Jobs:
           dep = plan(d, machine, dv, False, stack + (key,))
           if dep:
             after.append(dep)
-        elif not self.output(d, machine, dv) and not self.last(d, machine, dv, ACTIVE, kind=None):
-          raise ValueError(f"{code}@{machine}:{variant} needs {d}:{dv}, which was never built there (update with its needs)")
+        else:  # (as it is, after what is under way for it)
+          dact = self.last(d, machine, dv, ACTIVE, kind=None)
+          if dact:
+            after.append(dact["id"])
+          elif not self.output(d, machine, dv):
+            raise ValueError(f"{code}@{machine}:{variant} needs {d}:{dv}, which was never built there (update with its needs)")
       queued = self.last(*key, ("queued",), kind=None)  # (joined only if it is an update: the jobs of a cell run in order)
       queued = queued if queued and (queued["kind"] or "build") == "build" else None
       if not explicit and not after:
@@ -90,13 +94,13 @@ class Jobs:
         self.config().check_cell(*key)
         if not self.render(*key, test=target)["test_sh"]:
           raise ValueError(f"{'@'.join(key[:2])}:{key[2]} has no test step (codes.{key[0]}.test)")
+        queued = self.last(*key, ("queued",), kind=(*JOB_KINDS, "test"))
+        if queued and queued["kind"] == "test" and queued["target"] == target:  # (the last of the cell's queue: joined)
+          out.append(queued["id"])
+          continue
         doing = self.stage_under_way(key, "test")
         if doing:
           raise ValueError(f"{'@'.join(key[:2])}:{key[2]}: {doing}")
-        queued = self.last(*key, ("queued",), kind=(*JOB_KINDS, "test"))
-        if queued and queued["kind"] == "test" and queued["target"] == target:
-          out.append(queued["id"])
-          continue
         before, done = self.last(*key, ACTIVE, kind=None), self.built(*key, targets_too=True)
         if not before and not done:
           raise ValueError(f"{'@'.join(key[:2])}:{key[2]} was never built: build it first (or build and test)")
@@ -156,7 +160,9 @@ class Jobs:
         self.config().check_cell(*key)
         r, what = self.render(*key, targets=targets), f"{key[0]}@{key[1]}:{key[2]}"
         busy = self.last(*key, ACTIVE, kind=None)  # (it decides what is there when this one runs)
-        doing = self.stage_under_way(key, stage)
+        queued = self.last(*key, ("queued",), kind=(*JOB_KINDS, "test"))
+        joins = queued and queued["kind"] == stage and queued["target"] == target  # (the last of the cell's queue: joined)
+        doing = None if joins else self.stage_under_way(key, stage)
         if doing:
           raise ValueError(f"{what}: {doing}")
         if stage == "configure" and not r["configure_sh"]:
@@ -177,11 +183,13 @@ class Jobs:
               after.append(dact["id"])
             elif stage == "compile" and not self.output(d, key[1], dv):
               raise ValueError(f"{what} needs {d}:{dv}, which is not built there (Update builds it first)")
-        queued = self.last(*key, ("queued",), kind=(*JOB_KINDS, "test"))
         level = (2 if install else 1) if stage == "clean" else None  # (a clean: 2, the install prefix too)
-        if queued and queued["kind"] == stage and queued["target"] == target:
+        if joins:
           if level:
             self.x("UPDATE builds SET clean=MAX(COALESCE(clean, 0), ?) WHERE id=?", (level, queued["id"]))
+          old = json.loads(queued["after"] or "[]")
+          if set(after) - set(old):  # (after what is under way for its needs now too)
+            self.x("UPDATE builds SET after=? WHERE id=?", (json.dumps(sorted(set(old + after))), queued["id"]))
           out.append(queued["id"])
           continue
         out.append(self.x("INSERT INTO builds (code, machine, variant, state, after, queued, kind, target, clean) "
@@ -430,7 +438,10 @@ echo $? > "$d/test_exit"
   def push(self, m: Machine, path, repo, sha, target, variant):
     """The commit into the bare repository on the machine (created if needed), over the shared ssh connection;
     the ref keeps it: refs/shipyard/VARIANT (VARIANT%ENV in an environment: the repository is the machine's)."""
-    m.sh(f"[ -d {shlex.quote(repo)} ] || git init -q --bare {shlex.quote(repo)}", timeout=60)
+    # (made beside it and moved in whole: two builds of the code starting at once both make it, one wins)
+    m.sh(f"""r={shlex.quote(repo)}
+[ -d "$r" ] || {{ mkdir -p "$(dirname "$r")" && t=$(mktemp -d "$r.XXXXXX") && chmod "$(umask -S)" "$t" && git init -q --bare "$t" \\
+  && {{ mv "$t" "$r" 2>/dev/null; rm -rf "${{t:?}}" "${{r:?}}/${{t##*/}}"; [ -d "$r" ]; }}; }}""", timeout=60)
     url = repo if m.local else f"{m.host}:{repo}"
     git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{ref_name(target, variant)}", cwd=Path(path).expanduser(),
         env={"GIT_SSH_COMMAND": shlex.join(SSH)}, timeout=3600)
