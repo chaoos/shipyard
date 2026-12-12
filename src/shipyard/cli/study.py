@@ -1,0 +1,303 @@
+"""The study commands (shipyard study ...) and their parser."""
+
+from __future__ import annotations
+import logging
+import subprocess
+import sys
+import time
+from collections import defaultdict
+from typing import TYPE_CHECKING
+
+from ..common import POLL_SECONDS
+from ..names import base_of
+from ..studies import TRIAL
+from .text import first_line, paint, rpaint, run_text, plan_factors, print_runs
+from .builds import follow, start_engine, run_jobs, waits_for
+
+if TYPE_CHECKING:
+  from ..yard import Yard
+
+
+def cmd_study_list(y: Yard, args):
+  rows = y.study_list()
+  if not rows:
+    print("No studies: register them in the configuration, studies = [\"~/studies/*/study.toml\"]")
+  for s in rows:
+    if s["error"]:
+      print(paint(f"{s['name']}: {s['error']}", "failed"))
+      continue
+    counts = ", ".join(rpaint(f"{n} {k}", k) for k, n in sorted(s["counts"].items())) or "not submitted"
+    print(f"{s['name']:<20} " + (f"{s['title']}: " if s["title"] != s["name"] else "") + f"{s['code']} on {', '.join(s['targets'])}: {counts}"
+          + (f", {s['node_hours']:.1f} node-hours" if s["node_hours"] else "") + (f"  — {first_line(s['description'])}" if s["description"] else ""))
+
+
+def cmd_study_plan(y: Yard, args):
+  p = y.study_plan(args.study)
+  print(f"{p['name']}: {p['code']}:{', '.join(p['variants'])} on {', '.join(t for ts in p['targets'].values() for t in ts)}"
+        f", {len(p['runs'])} runs ({' × '.join(plan_factors(p))})")
+  for v, pin in p["pins"].items():
+    ref = f" ({v.partition('@')[2]})" if "@" in v else ""
+    if "error" in pin:
+      print(paint(f"  commit{ref}: {pin['error']}", "failed"))
+    elif p["commit"] == "follow":
+      print(f"  commit{ref}: follows {p['code']}:{v}" + (f", now {pin['sha'][:12]}" if pin.get("sha") else ""))
+    else:
+      print(f"  commit{ref}: {pin['sha'][:12]} " + ("(pinned)" if pin["pinned"] else "(pinned when submitted)"))
+  print(f"builds ({len(p['builds'])}):")
+  for b in p["builds"]:
+    print(f"  {paint(b['state'], b['state']):<22} {b['code']}@{b['target']}  {b['params'] or b['variant']}  ({b['runs']} runs)")
+  print(f"arrays: {p['arrays']}; node-hours: " + (", ".join(f"{m} {h:.1f}" for m, h in p["node_hours"].items()) or "(no time limits)"))
+  print_runs(p["runs"], args)
+  for x in p["problems"]:
+    print(paint(f"problem: {x}", "failed"))
+  return 1 if p["problems"] and not p["runs"] else 0
+
+
+def cmd_study_submit(y: Yard, args):
+  mode = "again" if args.again else "fill"
+  batch = {k: v for k, v in (("runs", args.runs), ("warmup", args.warmup)) if v is not None} or None
+  if batch and not args.again:
+    raise SystemExit("--runs and --warmup: with --again")
+  r = y.submit_study(args.study, mode, repin=args.repin, only=args.point or None, on=args.on or None, batch=batch)
+  return wait_submitted(y, args, r, args.study)
+
+
+def cmd_study_try(y: Yard, args):
+  """Trial runs: the points and machines named, with their own repeats (never in the results; study trials)."""
+  values = {}
+  for x in args.values or []:
+    n, eq, vs = x.partition("=")
+    if not eq or not n.strip() or not vs.strip():
+      raise SystemExit(f"--values {x}: NAME=VALUE,VALUE …")
+    values.setdefault(n.strip(), []).extend(v.strip() for v in vs.split(",") if v.strip())
+  r = y.submit_study(args.study, "try", repin=args.repin, only=args.point, on=args.on,
+                     trial={"repeats": args.repeats, "warmup": args.warmup, "values": values or None})
+  return wait_submitted(y, args, r, args.study + TRIAL, "trial ")
+
+
+def wait_submitted(y: Yard, args, r, key, what=""):
+  print(f"{r['runs']} {what}runs to submit" + (f", {r['skipped']} with problems left out" if r["skipped"] else "")
+        + (f"; builds: {', '.join(map(str, r['builds']))}" if r["builds"] else ""))
+  for x in r["problems"]:
+    print(paint(f"problem: {x}", "failed"))
+  if not r["runs"]:
+    return 0
+  if args.detach:
+    study_in_background(y, args.study)
+    return 0
+  start_engine(y)
+  try:
+    ids = sorted({i for i in r["builds"] if i} | {a for i in r["builds"] if i for a in waits_for(y, i)})
+    if ids:
+      follow(y, ids)
+    while y.q("SELECT 1 FROM runs WHERE study=? AND state IN ('waiting', 'submitting')", (key,)):
+      time.sleep(POLL_SECONDS)
+    for t in y.starting:
+      t.join()
+  except KeyboardInterrupt:
+    for t in y.starting:
+      t.join()
+    study_in_background(y, args.study)
+    return 130
+  counts = defaultdict(int)
+  for x in y.q("SELECT state FROM runs WHERE study=?", (key,)):
+    counts[x["state"]] += 1
+  print("submitted: " + ", ".join(rpaint(f"{n} {k}", k) for k, n in counts.items())
+        + f" (shipyard study status {args.study}{' --trial' if what else ''}; shipyard serve follows them)")
+  return 0
+
+
+def cmd_study_trials(y: Yard, args):
+  """The study's trial data (runs, files, directories on the machines), or (--delete) all of it removed."""
+  r = y.study_trials(args.study, args.delete)
+  kb = lambda k: "?" if k is None else f"{k / 1024:.1f} MB" if k >= 1024 else f"{k} kB"  # noqa: E731
+  print(f"{args.study}: " + ("trial data deleted" if r["deleted"] else f"{r['runs']} trial runs" + (f" ({r['under_way']} under way)" if r["under_way"] else "")))
+  print(f"  here: {r['local']['dir']} ({kb(r['local']['kb'])})")
+  for m in r["machines"]:
+    print(f"  {m['machine']}: {m.get('dir', '')} " + (paint(m["error"], "failed") if m.get("error") else "(none)" if m["kb"] is None else f"({kb(m['kb'])})"))
+  for x in r.get("kept") or []:  # (the trial as it was before a Try replaced some of its runs)
+    print(f"  kept trial {x['k']}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(x['at']))} {x.get('why') or ''}: {x['runs']} runs, {x['dir']} ({kb(x['kb'])})")
+  return 0
+
+
+def cmd_study_build(y: Yard, args):
+  """Build what the study's runs need, without submitting them (then: study submit)."""
+  r = y.build_runs(args.study, repin=args.repin, only=args.point or None, on=args.on or None)
+  for x in r["problems"]:
+    print(paint(f"problem: {x}", "failed"))
+  print(f"{r['total']} builds needed, {len(r['builds'])} to build" + ("" if r["builds"] else ": all up to date or under way"))
+  return run_jobs(y, args, r["builds"]) if r["builds"] else 0
+
+
+def study_in_background(y: Yard, name):
+  with open(y.dir / "drive.log", "ab") as out:
+    subprocess.Popen([sys.executable, "-m", "shipyard", "-c", str(y.config_path), "--state-dir", str(y.dir),
+                      "study", "drive", name], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+  print(f"The builds and the submission go on in the background (shipyard study status {name}).")
+
+
+def cmd_study_drive(y: Yard, args):
+  logging.getLogger().setLevel(logging.INFO)
+  start_engine(y)
+  while y.q("SELECT 1 FROM runs WHERE study IN (?, ?) AND state IN ('waiting', 'submitting')", (args.study, args.study + TRIAL)):
+    time.sleep(POLL_SECONDS)
+  for t in y.starting:
+    t.join()
+
+
+def cmd_study_status(y: Yard, args):
+  y.study(args.study)
+  y.poll_runs(force_study=args.study)
+  for t in y.starting:
+    t.join()
+  runs = y.study_runs(args.study, args.trial)
+  if not runs:
+    print(f"{args.study}: " + ("no trial runs (shipyard study try)" if args.trial else f"nothing submitted yet (shipyard study plan {args.study})"))
+    return 0
+  counts = defaultdict(int)
+  for r in runs:
+    counts[r["state"]] += 1
+  hours = sum(r["node_hours"] or 0 for r in runs)
+  print(f"{args.study}: " + ", ".join(rpaint(f"{n} {k}", k) for k, n in counts.items()) + (f"; {hours:.2f} node-hours" if hours else ""))
+  print_runs(runs, args)
+  return 0
+
+
+def cmd_study_results(y: Yard, args):
+  s = y.study(args.study, args.trial)
+  changed = y.write_results(s, again=True)
+  print(f"{s.results} ({'written' if changed else 'unchanged'})")
+  if s.results.exists():
+    sys.stdout.write(s.results.read_text())
+
+
+def cmd_study_cancel(y: Yard, args):
+  n = y.cancel_study(args.study, args.points or None, args.on or None, args.trial)
+  print(f"{n} runs cancelled" + (" (submitted ones: once their jobs are gone; shipyard study status shows it)" if n else ""))
+
+
+def find_run(y: Yard, study, point, target=None, rep=None, trial=False) -> dict:
+  rows = [r for r in y.study_runs(study, trial) if (point.isdigit() and r["id"] == int(point)) or r["slug"] == point]
+  rows = [r for r in rows if (not target or target in (r["target"], base_of(r["target"]))) and (not rep or r["rep"] == rep)]
+  if not rows:
+    raise ValueError(f"{study}: no run {point}" + (f" on {target}" if target else "") + (f", repeat {rep}" if rep else "")
+                     + " (points: shipyard study status)")
+  if len(rows) > 1:
+    raise ValueError(f"{study} {point}: {len(rows)} runs (" + ", ".join(f"{r['target']} r{r['rep']}" for r in rows)
+                     + "): --target and --rep choose")
+  return rows[0]
+
+
+def cmd_study_log(y: Yard, args):
+  r = find_run(y, args.study, args.point, args.target, args.rep, args.trial)
+  shown = {"stdout": "", "stderr": ""}
+  while True:
+    out = y.run_files_log(r["id"], args.bytes)
+    for k in ("stdout", "stderr"):
+      text = out[k]
+      if text != shown[k]:
+        new = text[len(shown[k]):] if text.startswith(shown[k]) else text
+        if new:
+          print((f"--- {k}\n" if not shown[k] else "") + new.rstrip("\n"), file=sys.stderr if k == "stderr" else sys.stdout, flush=True)
+        shown[k] = text
+    if not args.follow or out["state"] not in ("waiting", "submitting", "pending", "running"):
+      break
+    y.poll_runs(force_study=args.study)
+    time.sleep(3)
+  print(paint(f"--- {r['target']} {r['slug']} r{r['rep']}: {run_text(y.run_brief(y.one('SELECT * FROM runs WHERE id=?', (r['id'],))))}", "done"))
+
+
+def cmd_study_reset(y: Yard, args):
+  r = find_run(y, args.study, args.point, args.target, args.rep, args.trial)
+  out = y.reset_run(r["id"])
+  print(f"{args.study}: {r['target']} {r['slug']} r{r['rep']} deleted" + (paint(f"; {out['error']}", "failed") if out["error"] else ""))
+  return 1 if out["error"] else 0
+
+
+def add_study_parser(sub):
+  p = sub.add_parser("study", help="Studies: runs of a code over parameters (shipyard study -h).")
+  ss = p.add_subparsers(dest="scmd", required=True)
+  q = ss.add_parser("list", help="The studies the configuration registers (studies = [globs]), with their runs.")
+  q.set_defaults(fn=cmd_study_list)
+  q = ss.add_parser("plan", help="Its runs, the builds they need, node-hours, problems (submits nothing).")
+  q.add_argument("study")
+  q.set_defaults(fn=cmd_study_plan)
+  q = ss.add_parser("submit", help="Build what its runs need and submit them as their builds finish: each point up to "
+                    "the study's repeats of current runs (under way, or completed and not outdated). The runs there are "
+                    "stay as they ran: a new one is the next repeat of its point.")
+  q.add_argument("study")
+  q.add_argument("--again", action="store_true", help="A batch more of each point (with --point: of those points): the "
+                 "study's repeats (warm-up ones first); the runs there are stay.")
+  q.add_argument("--runs", type=int, metavar="N", help="With --again: N runs of each point (default: the study's "
+                 "repeats but its warm-up ones).")
+  q.add_argument("--warmup", type=int, metavar="N", help="With --again: N warm-up runs first (default: the study's).")
+  q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
+  q.add_argument("--point", action="append", help="Only this point (its name in status; several: repeat).")
+  q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (several: repeat; "
+                 "default: all), e.g. not again on the others.")
+  q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
+  q.set_defaults(fn=cmd_study_submit)
+  q = ss.add_parser("try", help="Trial runs: the points named on the machines named, to check that the study runs and "
+                    "its values come back; never in the results (study status --trial; study trials --delete removes them).")
+  q.add_argument("study")
+  q.add_argument("--point", action="append", required=True, help="This point (its name in status; several: repeat).")
+  q.add_argument("--on", action="append", required=True, metavar="MACHINE", help="On this machine or MACHINE%%ENV (several: repeat).")
+  q.add_argument("--repeats", type=int, required=True, help="How many repeats of each.")
+  q.add_argument("--warmup", type=int, default=0, help="Of them, the warm-up repeats (default none).")
+  q.add_argument("--values", action="append", metavar="NAME=V,V", help="Only these values of NAME (also of the code, the "
+                 "variant, values in one run: a run has only those); several names: repeat. The trial is of these values: "
+                 "other values than the trial now's keep it first (a kept trial) and begin it anew.")
+  q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
+  q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
+  q.set_defaults(fn=cmd_study_try)
+  q = ss.add_parser("trials", help="Its trial data: the trial runs, their files here and their directories on the machines, "
+                    "and its kept trials (the trial as it was before a Try replaced some of its runs), with sizes; --delete "
+                    "removes all of it.")
+  q.add_argument("study")
+  q.add_argument("--delete", action="store_true", help="Delete the trial data (not while trial runs are under way).")
+  q.set_defaults(fn=cmd_study_trials)
+  q = ss.add_parser("build", help="Build what its runs need (not up to date), without submitting them: check the "
+                    "builds, then study submit (which uses them).")
+  q.add_argument("study")
+  q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
+  q.add_argument("--point", action="append", help="Only what this point needs (its name in status; several: repeat).")
+  q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (several: repeat; "
+                 "default: all), e.g. not again on the others.")
+  q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds go on).")
+  q.set_defaults(fn=cmd_study_build)
+  q = ss.add_parser("status", help="Its runs (asks the machines now), with their state and metrics.")
+  q.add_argument("study")
+  q.add_argument("--trial", action="store_true", help="Its trial runs.")
+  q.set_defaults(fn=cmd_study_status)
+  q = ss.add_parser("results", help="Write its results table (if it changed) and print it.")
+  q.add_argument("study")
+  q.add_argument("--trial", action="store_true", help="Of its trial runs (trial/results/).")
+  q.set_defaults(fn=cmd_study_results)
+  q = ss.add_parser("cancel", help="Cancel its runs under way (only of these points).")
+  q.add_argument("study")
+  q.add_argument("points", nargs="*")
+  q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (several: repeat; "
+                 "default: all), e.g. not again on the others.")
+  q.add_argument("--trial", action="store_true", help="Its trial runs.")
+  q.set_defaults(fn=cmd_study_cancel)
+  q = ss.add_parser("log", help="The end of a run's stdout and stderr.")
+  q.add_argument("study")
+  q.add_argument("point", help="Its point as status names it (or the run's id).")
+  q.add_argument("--target", help="The machine or MACHINE%%ENV (if it runs on several).")
+  q.add_argument("--rep", type=int, help="The repeat (if there are several).")
+  q.add_argument("-f", "--follow", action="store_true", help="Until it ends.")
+  q.add_argument("--bytes", type=int, default=20000, help="How much of the end (default 20000).")
+  q.add_argument("--trial", action="store_true", help="A trial run.")
+  q.set_defaults(fn=cmd_study_log)
+  q = ss.add_parser("reset", help="Delete a run: its directory on the machine, its files copied back, its row in the "
+                    "results and its state removed (not while it is under way); the other runs of its point stay (a "
+                    "real run: submit runs the point anew if it is then short of its repeats).")
+  q.add_argument("study")
+  q.add_argument("point", help="Its point as status names it (or the run's id).")
+  q.add_argument("--target", help="The machine or MACHINE%%ENV (if it runs on several).")
+  q.add_argument("--rep", type=int, help="The repeat (if there are several).")
+  q.add_argument("--trial", action="store_true", help="A trial run.")
+  q.set_defaults(fn=cmd_study_reset)
+  q = ss.add_parser("drive")  # (internal: submit -d)
+  q.add_argument("study")
+  q.set_defaults(fn=cmd_study_drive)
