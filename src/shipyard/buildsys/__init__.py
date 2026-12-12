@@ -763,7 +763,7 @@ def scan_make(path, given: dict) -> dict:
   """{found, path, facts [[label, text]], defaults {key: (value, why)}, warnings {event key: why}, names [{name, ...}]}
   of a Makefile (dir, file as the layers give them)."""
   from pathlib import Path
-  from .logs import make_targets
+  from ..logs import make_targets
   root = Path(str(path)).expanduser() / (given.get("dir") or ".")
   names = [given["file"]] if given.get("file") else ["GNUmakefile", "makefile", "Makefile"]
   f = next((root / n for n in names if (root / n).is_file()), None)
@@ -811,7 +811,7 @@ def make_dirs(path, limit=80) -> list:
   offers for [… .make.dirs.DIR]."""
   import subprocess
   from pathlib import Path
-  from .logs import make_targets
+  from ..logs import make_targets
   root = Path(str(path)).expanduser()
   try:
     files = subprocess.run(["git", "ls-files", "--", "Makefile", "*/Makefile", "makefile", "*/makefile", "GNUmakefile", "*/GNUmakefile"],
