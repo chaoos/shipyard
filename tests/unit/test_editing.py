@@ -1,0 +1,720 @@
+"""editing.py: saving machines and codes (each into a file of its own, checked as a whole first, renames taking
+their builds along), deleting them, build types, the clean-up of a machine (orphans, prune, in the background)
+and the hosts of ~/.ssh/config (a fake one under the sandbox's HOME)."""
+
+import contextlib
+import json
+import os
+import subprocess
+import time
+import tomllib
+import unittest
+from pathlib import Path
+
+from tests.support import GIT_ENV, Sandbox
+
+from shipyard.editing import ssh_hosts
+from shipyard.hub import NotFound
+from shipyard.params import instance_dir
+
+INSTANCE = "default[+0123456789ab]"  # (a study build of variant default)
+
+
+def enter_sandbox(case, sb):
+  """HOME, PATH of the sandbox in this process until the test ends; fails (before anything is written) if HOME
+  is not the sandbox's (the Yard makes ~/.ssh, ssh_hosts reads ~/.ssh/config: never the real ones)."""
+  stack = contextlib.ExitStack()
+  stack.enter_context(sb.patched_env())
+  case.addCleanup(stack.close)
+  if Path.home().resolve() != sb.home.resolve():
+    raise AssertionError(f"HOME is {Path.home()}, not the sandbox's {sb.home}")
+
+
+class YardCase(unittest.TestCase):
+  """A sandbox and a Yard in this process (HOME, PATH of the sandbox) per test."""
+
+  def setUp(self):
+    self.sb = Sandbox()
+    self.addCleanup(self.sb.close)
+    enter_sandbox(self, self.sb)
+    self.prepare(self.sb)
+    self.y = self.sb.yard()
+    self.addCleanup(self.y.db.close)
+
+  def prepare(self, sb):
+    """Before the Yard is made: files of the configuration."""
+
+  def build_row(self, code, machine, variant, state="done", deps=None, age=5.0, **cols):
+    now = time.time()
+    cols = {"code": code, "machine": machine, "variant": variant, "state": state, "queued": now - age - 5,
+            "finished": now - age if state not in ("queued", "running") else None, "deps": json.dumps(deps) if deps else None,
+            **cols}
+    return self.y.x(f"INSERT INTO builds ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", list(cols.values()))[0]
+
+  def builds(self, **where):
+    sql = " AND ".join(f"{k}=?" for k in where) or "1"
+    return self.y.q(f"SELECT * FROM builds WHERE {sql} ORDER BY id", list(where.values()))
+
+  def reload(self):
+    """The configuration read anew (a file written by the test after the Yard read it: its mtime may not tell)."""
+    self.y._config = None
+
+  def toml(self, rel):
+    return tomllib.loads((self.sb.cfg_dir / rel).read_text())
+
+  def versions(self, kind, name):
+    return self.y.q("SELECT n, origin, note FROM versions WHERE kind=? AND name=? ORDER BY n", (kind, name))
+
+
+class SaveEntityTest(YardCase):
+  def prepare(self, sb):
+    # a machine in the main file, among other things (with a comment that must stay)
+    sb.write("shipyard.toml", """\
+      studies = ["studies/*/study.toml"]
+      # a comment of the main file
+
+      [machines.shared]
+      root = "/nowhere/shared"
+      [machines.shared.envs.a]
+      """)
+
+  def test_create_machine_goes_into_a_file_of_its_own(self):
+    r = self.y.save_entity("machines", None, form={"root": "/nowhere/spare", "jobs": "4", "envs": {"e1": {"env": ""}}},
+                           new_name="spare", create=True)
+    f = self.sb.cfg_dir / "machines" / "spare.toml"
+    self.assertEqual(r["file"], str(f))
+    self.assertEqual(self.toml("machines/spare.toml"),
+                     {"machines": {"spare": {"root": "/nowhere/spare", "jobs": 4, "envs": {"e1": {}}}}})
+    cfg = self.y.config()
+    self.assertIn("spare%e1", cfg.targets)
+    self.assertEqual(cfg.origin[("machines", "spare")], f)
+    self.assertEqual([v["origin"] for v in self.versions("machines", "spare")], ["created"])
+
+  def test_create_refuses_an_existing_name_and_bad_names(self):
+    with self.assertRaisesRegex(ValueError, "already"):
+      self.y.save_entity("machines", None, form={"root": "/x"}, new_name="local", create=True)
+    for bad in ("a b", "x/y", "", "a.b"):
+      with self.subTest(name=bad), self.assertRaisesRegex(ValueError, "letters, digits"):
+        self.y.save_entity("machines", None, form={"root": "/x"}, new_name=bad, create=True)
+    self.assertEqual(sorted(p.name for p in (self.sb.cfg_dir / "machines").iterdir()), ["local.toml"])
+
+  def test_create_refuses_a_file_of_that_name_holding_another_machine(self):
+    self.sb.write("machines/new.toml", "[machines.other]\nroot = \"/x\"\n")
+    with self.assertRaisesRegex(ValueError, "exists already"):
+      self.y.save_entity("machines", None, form={"root": "/y"}, new_name="new", create=True)
+    self.assertIn("machines.other", (self.sb.cfg_dir / "machines" / "new.toml").read_text())
+
+  def test_change_moves_it_out_of_the_main_file(self):
+    self.y.save_entity("machines", "shared", form={"root": "/nowhere/changed", "envs": {"a": {}}})
+    main = self.sb.config.read_text()
+    self.assertNotIn("machines.shared", main)
+    self.assertIn("# a comment of the main file", main)
+    self.assertEqual(tomllib.loads(main), {"studies": ["studies/*/study.toml"]})
+    self.assertEqual(self.toml("machines/shared.toml"),
+                     {"machines": {"shared": {"root": "/nowhere/changed", "envs": {"a": {}}}}})
+    cfg = self.y.config()
+    self.assertEqual(cfg.origin[("machines", "shared")], self.sb.cfg_dir / "machines" / "shared.toml")
+    self.assertTrue(cfg.alone("machines", "shared"))
+    # (its history: as found before the change, then the form's save)
+    self.assertEqual([v["origin"] for v in self.versions("machines", "shared")], ["found", "form"])
+
+  def test_change_of_one_alone_in_an_included_file_stays_there(self):
+    self.sb.write("shipyard.toml", 'studies = ["studies/*/study.toml"]\ninclude = ["more/*.toml"]\n')
+    self.sb.write("more/x.toml", "[machines.x]\nroot = \"/nowhere/x\"\n")
+    self.y.save_entity("machines", "x", form={"root": "/nowhere/x2"})
+    self.assertEqual(self.toml("more/x.toml"), {"machines": {"x": {"root": "/nowhere/x2"}}})
+    self.assertFalse((self.sb.cfg_dir / "machines" / "x.toml").exists())
+
+  def test_form_keeps_what_it_does_not_show(self):
+    # (local has run = {scheduler, launch}: a form without the run fields keeps it)
+    self.y.save_entity("machines", "local", form={"root": str(self.sb.root), "jobs": "3", "envs": {"default": {}}})
+    m = self.toml("machines/local.toml")["machines"]["local"]
+    self.assertEqual(m["jobs"], 3)
+    self.assertEqual(m["run"], {"scheduler": "slurm", "launch": "srun"})
+
+  def test_form_keeps_flags_and_the_run_of_an_environment(self):
+    self.sb.write("machines/local.toml", f"""\
+      [machines.local]
+      root = "{self.sb.root}"
+      flags = {{ cxx = ["-O1"] }}
+      [machines.local.envs.default]
+      run = {{ scheduler = "slurm", launch = "srun" }}
+      flags = {{ c = ["-g"] }}
+      """)
+    self.reload()
+    self.y.save_entity("machines", "local", form={"root": str(self.sb.root), "jobs": "2", "envs": {"default": {"env": ""}}})
+    m = self.toml("machines/local.toml")["machines"]["local"]
+    self.assertEqual(m["jobs"], 2)
+    self.assertEqual(m["flags"], {"cxx": ["-O1"]})
+    self.assertEqual(m["envs"]["default"]["run"], {"scheduler": "slurm", "launch": "srun"})
+    self.assertEqual(m["envs"]["default"]["flags"], {"c": ["-g"]})
+    # flags in the form: those win
+    self.y.save_entity("machines", "local", form={"root": str(self.sb.root), "flags": "cxx = -O3",
+                                                  "envs": {"default": {"env": ""}}})
+    self.assertEqual(self.toml("machines/local.toml")["machines"]["local"]["flags"], {"cxx": ["-O3"]})
+
+  def test_raw_toml_keeps_comments_and_must_be_one_entity(self):
+    raw = f'# why this root\n[machines.local]\nroot = "{self.sb.root}"  # here\njobs = 1\n[machines.local.envs.default]\n'
+    self.y.save_entity("machines", "local", raw=raw)
+    text = (self.sb.cfg_dir / "machines" / "local.toml").read_text()
+    self.assertIn("# why this root", text)
+    self.assertIn("# here", text)
+    self.assertEqual([v["origin"] for v in self.versions("machines", "local")], ["found", "TOML"])
+    for bad, msg in [("[machines.local\nroot = 1", "TOML"),
+                     ('[machines.a]\nroot = "/x"\n[machines.b]\nroot = "/y"\n', "one machine"),
+                     ('[codes.local]\npath = "/x"\n', "one machine"),
+                     ('studies = []\n[machines.local]\nroot = "/x"\n', "one machine")]:
+      with self.subTest(raw=bad), self.assertRaisesRegex(ValueError, msg):
+        self.y.save_entity("machines", "local", raw=bad)
+    self.assertEqual((self.sb.cfg_dir / "machines" / "local.toml").read_text(), raw)
+
+  def test_whole_configuration_checked_before_writing(self):
+    before = (self.sb.cfg_dir / "codes" / "demo.toml").read_text()
+    bad = f'[codes.demo]\npath = "{self.sb.code}"\nmachines = ["nope"]\nbuild_system = "cmake"\n'
+    with self.assertRaisesRegex(ValueError, "nope"):
+      self.y.save_entity("codes", "demo", raw=bad)
+    self.assertEqual((self.sb.cfg_dir / "codes" / "demo.toml").read_text(), before)
+    # dry: nothing written, the error said
+    r = self.y.save_entity("codes", "demo", raw=bad, dry=True)
+    self.assertIn("nope", r["error"])
+    self.assertEqual(r["file"], str(self.sb.cfg_dir / "codes" / "demo.toml"))
+    self.assertEqual((self.sb.cfg_dir / "codes" / "demo.toml").read_text(), before)
+
+  def test_dry_run_returns_the_toml_and_where_without_writing(self):
+    r = self.y.save_entity("machines", "shared", form={"root": "/nowhere/dry", "envs": {"a": {}}}, dry=True)
+    self.assertIsNone(r["error"])
+    self.assertEqual(r["file"], str(self.sb.cfg_dir / "machines" / "shared.toml"))
+    self.assertEqual(tomllib.loads(r["toml"]), {"machines": {"shared": {"root": "/nowhere/dry", "envs": {"a": {}}}}})
+    self.assertFalse((self.sb.cfg_dir / "machines" / "shared.toml").exists())
+    self.assertIn("machines.shared", self.sb.config.read_text())
+    self.assertEqual([v["origin"] for v in self.versions("machines", "shared")], ["found"])
+
+  def test_unknown_kind_and_missing_entity(self):
+    with self.assertRaises(NotFound):
+      self.y.save_entity("studies", "demo", form={})
+    with self.assertRaises(NotFound):
+      self.y.save_entity("machines", "nosuch", form={"root": "/x"})
+
+  def test_dotted_keys_in_a_shared_file_are_refused(self):
+    self.sb.write("shipyard.toml", 'studies = ["studies/*/study.toml"]\nmachines.dotted = { root = "/x" }\n')
+    self.reload()
+    with self.assertRaisesRegex(ValueError, "cannot be taken out"):
+      self.y.save_entity("machines", "dotted", form={"root": "/y"})
+    self.assertIn("machines.dotted", self.sb.config.read_text())
+    self.assertFalse((self.sb.cfg_dir / "machines" / "dotted.toml").exists())
+
+
+class RenameTest(YardCase):
+  def prepare(self, sb):
+    sb.write("machines/spare.toml", '[machines.spare]\nroot = "/nowhere/spare"\n[machines.spare.envs.e1]\n')
+    sb.write("codes/other.toml", f'[codes.other]\npath = "{sb.code}"\nmachines = ["local"]\nneeds = ["demo"]\nbuild_system = "cmake"\n')
+
+  def test_rename_machine_moves_file_builds_and_history(self):
+    a = self.build_row("demo", "spare%e1", "default")
+    b = self.build_row("demo", "local%default", "default")
+    r = self.y.save_entity("machines", "spare", form={"root": "/nowhere/spare", "envs": {"e1": {}}}, new_name="spare2")
+    self.assertEqual(r["name"], "spare2")
+    self.assertEqual(len(r["moved"]), 1)
+    self.assertFalse((self.sb.cfg_dir / "machines" / "spare.toml").exists())
+    self.assertIn("spare2", self.toml("machines/spare2.toml")["machines"])
+    self.assertEqual([x["machine"] for x in self.builds(id=a)], ["spare2%e1"])
+    self.assertIsNone(self.builds(id=a)[0]["renamed_from"])  # (a machine's builds stay where they are)
+    self.assertEqual([x["machine"] for x in self.builds(id=b)], ["local%default"])
+    self.assertEqual(self.versions("machines", "spare"), [])
+    hist = self.versions("machines", "spare2")  # (its history went along: as found under the old name, then saved)
+    self.assertEqual([v["origin"] for v in hist], ["found", "form"])
+    self.assertIn("spare", hist[-1]["note"] or "")
+
+  def test_rename_refused_while_named_elsewhere(self):
+    with self.assertRaisesRegex(ValueError, r"codes\.demo\.machines"):
+      self.y.save_entity("machines", "local", form={"root": str(self.sb.root), "envs": {"default": {}}}, new_name="loc")
+    with self.assertRaisesRegex(ValueError, r"codes\.other\.needs"):
+      self.y.save_entity("codes", "demo", form={"path": str(self.sb.code), "machines": ["local"]}, new_name="demo2")
+    self.assertTrue((self.sb.cfg_dir / "machines" / "local.toml").exists())
+    self.assertFalse((self.sb.cfg_dir / "codes" / "demo2.toml").exists())
+
+  def test_rename_onto_an_existing_name_refused(self):
+    with self.assertRaisesRegex(ValueError, "already"):
+      self.y.save_entity("machines", "spare", form={"root": "/x", "envs": {"e1": {}}}, new_name="local")
+    self.assertTrue((self.sb.cfg_dir / "machines" / "spare.toml").exists())
+
+  def test_rename_code_marks_its_builds_and_what_was_built_against_it(self):
+    self.sb.write("codes/other.toml", f'[codes.other]\npath = "{self.sb.code}"\nmachines = ["local"]\nbuild_system = "cmake"\n')
+    self.reload()
+    d = self.build_row("other", "local%default", "default")
+    a = self.build_row("other", "local%default", "default")
+    c = self.build_row("demo", "local%default", "default", deps={"other": d})
+    r = self.y.save_entity("codes", "other", raw=f'[codes.renamed]\npath = "{self.sb.code}"\nmachines = ["local"]\nbuild_system = "cmake"\n')
+    self.assertEqual(r["name"], "renamed")
+    self.assertFalse((self.sb.cfg_dir / "codes" / "other.toml").exists())
+    self.assertTrue((self.sb.cfg_dir / "codes" / "renamed.toml").exists())
+    moved = self.builds(code="renamed")
+    self.assertEqual([x["id"] for x in moved], [d, a])
+    self.assertTrue(all(x["renamed_from"] == "other:default" for x in moved))  # (stale: in the old directories)
+    self.assertEqual(json.loads(self.builds(id=c)[0]["deps"]), {"renamed": d})
+    # renamed back: no longer stale
+    self.y.rename_history("codes", "renamed", "other")
+    self.assertTrue(all(x["renamed_from"] is None for x in self.builds(code="other")))
+
+  def test_rename_variant_takes_its_study_builds_along(self):
+    code = f'[codes.other]\npath = "{self.sb.code}"\nmachines = ["local"]\nneeds = ["demo"]\nbuild_system = "cmake"\n'
+    self.sb.write("codes/other.toml", code + "[codes.other.variants.a]\n")
+    self.reload()
+    v = self.build_row("other", "local%default", "a")
+    i = self.build_row("other", "local%default", "a[+0123456789ab]")
+    keep = self.build_row("demo", "local%default", "a")  # (another code's variant of that name)
+    r = self.y.save_entity("codes", "other", raw=code + "[codes.other.variants.b]\n", renames={"a": "b"})
+    self.assertEqual(len(r["moved"]), 1)
+    self.assertEqual(self.builds(id=v)[0]["variant"], "b")
+    self.assertEqual(self.builds(id=i)[0]["variant"], "b[+0123456789ab]")
+    self.assertEqual({self.builds(id=x)[0]["renamed_from"] for x in (v, i)}, {"other:a", "other:a[+0123456789ab]"})
+    self.assertEqual(self.builds(id=keep)[0]["variant"], "a")
+
+  def test_rename_environment_moves_the_builds_of_that_target(self):
+    self.build_row("demo", "spare%e1", "default")
+    x = self.build_row("demo", "spare%e1", "default")
+    r = self.y.save_entity("machines", "spare", raw='[machines.spare]\nroot = "/nowhere/spare"\n[machines.spare.envs.e2]\n',
+                           renames={"e1": "e2"})
+    self.assertEqual(len(r["moved"]), 1)
+    self.assertEqual({b["machine"] for b in self.builds(code="demo")}, {"spare%e2"})
+    self.assertEqual(self.builds(id=x)[0]["renamed_from"], "demo:default@spare%e1")  # (other directories: stale)
+
+  def test_machine_without_environments_gets_one(self):
+    self.sb.write("machines/bare.toml", '[machines.bare]\nroot = "/nowhere/bare"\n')
+    self.reload()
+    a = self.build_row("demo", "bare", "default")
+    r = self.y.save_entity("machines", "bare", raw='[machines.bare]\nroot = "/nowhere/bare"\n[machines.bare.envs.e1]\n',
+                           renames={"": "e1"})
+    self.assertEqual(len(r["moved"]), 1)
+    self.assertEqual(self.builds(id=a)[0]["machine"], "bare%e1")
+    self.assertEqual(self.builds(id=a)[0]["renamed_from"], "demo:default@bare")  # (built elsewhere: stale)
+
+  def test_delete_code(self):
+    with self.assertRaisesRegex(ValueError, r"codes\.other\.needs"):
+      self.y.delete_entity("codes", "demo")
+    self.assertTrue((self.sb.cfg_dir / "codes" / "demo.toml").exists())
+    r = self.y.delete_entity("codes", "other")
+    self.assertEqual(r["file"], str(self.sb.cfg_dir / "codes" / "other.toml"))
+    self.assertFalse((self.sb.cfg_dir / "codes" / "other.toml").exists())
+    self.assertEqual(set(self.y.config().codes), {"demo"})
+    self.assertEqual(self.versions("codes", "other")[-1]["origin"], "deleted")
+
+  def test_rename_machine_into_an_environment(self):
+    a = self.build_row("demo", "spare", "default")
+    other = self.build_row("demo", "spare%e1", "default")
+    self.assertEqual(self.y.rename_history("machines", "spare", "spare%e1"), 1)
+    self.assertEqual(self.builds(id=a)[0]["machine"], "spare%e1")
+    self.assertEqual(self.builds(id=a)[0]["renamed_from"], "demo:default@spare")
+    self.assertIsNone(self.builds(id=other)[0]["renamed_from"])
+    # and back: the moved build is where it was built again; the one built in e1 is stale now
+    self.y.rename_history("machines", "spare%e1", "spare")
+    self.assertEqual({b["machine"] for b in self.builds()}, {"spare"})
+    self.assertIsNone(self.builds(id=a)[0]["renamed_from"])
+    self.assertEqual(self.builds(id=other)[0]["renamed_from"], "demo:default@spare%e1")
+
+
+class DeleteAndViewTest(YardCase):
+  def prepare(self, sb):
+    sb.write("shipyard.toml", """\
+      studies = ["studies/*/study.toml"]
+      # keep this
+
+      [machines.shared]
+      root = "/nowhere/shared"
+      [machines.shared.envs.a]
+      """)
+    sb.write("machines/spare.toml", '[machines.spare]\nroot = "/nowhere/spare"\n')
+
+  def test_delete_removes_its_file_and_ends_its_history(self):
+    r = self.y.delete_entity("machines", "spare")
+    self.assertEqual(r["file"], str(self.sb.cfg_dir / "machines" / "spare.toml"))
+    self.assertFalse((self.sb.cfg_dir / "machines" / "spare.toml").exists())
+    self.assertNotIn("spare", self.y.config().machines)
+    self.assertEqual(self.versions("machines", "spare")[-1]["origin"], "deleted")
+    self.assertIn("spare", [d["name"] for d in self.y.config_view()["deleted"]])
+
+  def test_delete_from_a_shared_file_keeps_the_rest(self):
+    self.y.delete_entity("machines", "shared")
+    main = self.sb.config.read_text()
+    self.assertIn("# keep this", main)
+    self.assertEqual(tomllib.loads(main), {"studies": ["studies/*/study.toml"]})
+    self.assertNotIn("shared", self.y.config().machines)
+
+  def test_delete_refused_while_named_and_unknown(self):
+    with self.assertRaisesRegex(ValueError, r"codes\.demo\.machines"):
+      self.y.delete_entity("machines", "local")
+    self.assertTrue((self.sb.cfg_dir / "machines" / "local.toml").exists())
+    with self.assertRaises(NotFound):
+      self.y.delete_entity("machines", "nosuch")
+    with self.assertRaises(NotFound):
+      self.y.delete_entity("studies", "demo")
+
+  def test_config_view(self):
+    v = self.y.config_view()
+    self.assertIsNone(v["error"])
+    self.assertEqual(set(v["machines"]), {"local", "shared", "spare"})
+    local, shared = v["machines"]["local"], v["machines"]["shared"]
+    self.assertTrue(local["alone"])
+    self.assertEqual(local["raw"], (self.sb.cfg_dir / "machines" / "local.toml").read_text())
+    self.assertFalse(shared["alone"])
+    self.assertEqual(shared["file"], str(self.sb.config))
+    self.assertEqual(tomllib.loads(shared["raw"]), {"machines": {"shared": {"root": "/nowhere/shared", "envs": {"a": {}}}}})
+    self.assertNotIn("studies", shared["raw"])
+    self.assertEqual(shared["form"]["root"], "/nowhere/shared")
+    self.assertEqual(list(shared["form"]["envs"]), ["a"])
+    self.assertEqual(v["codes"]["demo"]["form"]["path"], str(self.sb.code))
+    self.assertEqual(v["ssh_hosts"], [])
+
+  def test_config_view_of_a_broken_configuration(self):
+    self.sb.write("machines/spare.toml", "[machines.spare\n")
+    self.reload()
+    v = self.y.config_view()
+    self.assertTrue(v["error"])
+    self.assertEqual(v["machines"], {})
+
+
+class BuildTypeTest(YardCase):
+  def prepare(self, sb):
+    sb.write("codes/demo.toml", f"""\
+      # the demo code
+      [codes.demo]
+      path = "{sb.code}"
+      machines = ["local"]
+      build_system = "cmake"
+      build_type = "Release"  # fast
+      """)
+
+  def test_set_at_code_scope_keeps_comments(self):
+    r = self.y.set_build_type("demo", "local%default", "default", "Debug")
+    self.assertEqual(r["scope"], "code")
+    self.assertTrue(r["kept_comments"])
+    text = (self.sb.cfg_dir / "codes" / "demo.toml").read_text()
+    self.assertIn("# the demo code", text)
+    self.assertEqual(tomllib.loads(text)["codes"]["demo"]["build_type"], "Debug")
+
+  def test_set_and_remove_on_a_machine(self):
+    self.y.set_build_type("demo", "local%default", "default", "Debug", scope="machine")
+    c = self.toml("codes/demo.toml")["codes"]["demo"]
+    self.assertEqual(c["on"]["local%default"]["build_type"], "Debug")
+    self.assertEqual(c["build_type"], "Release")
+    self.assertEqual(self.y.build_type_layer(self.y.config(), "demo", "local%default", "default"), "machine")
+    self.y.set_build_type("demo", "local%default", "default", "", scope="machine")
+    c = self.toml("codes/demo.toml")["codes"]["demo"]
+    self.assertNotIn("on", c)  # (its table, empty now, gone)
+    self.assertEqual(self.y.build_type_layer(self.y.config(), "demo", "local%default", "default"), "code")
+
+  def test_set_for_a_variant(self):
+    (self.sb.cfg_dir / "codes" / "demo.toml").write_text(
+      (self.sb.cfg_dir / "codes" / "demo.toml").read_text() + '[codes.demo.variants.dbg]\ndescription = "for gdb"\n')
+    # (a variant with a key of its own besides build_type: one with nothing else left is dropped, a bug left out here)
+    self.reload()
+    self.assertEqual(self.y.build_type_layer(self.y.config(), "demo", "local%default", "dbg"), "code")
+    r = self.y.set_build_type("demo", "local%default", "dbg", "Debug", scope="variant")
+    self.assertEqual(r["scope"], "variant")
+    c = self.toml("codes/demo.toml")["codes"]["demo"]
+    self.assertEqual(c["variants"]["dbg"], {"description": "for gdb", "build_type": "Debug"})
+    self.assertEqual(c["build_type"], "Release")
+    cfg = self.y.config()
+    self.assertEqual(self.y.build_type_layer(cfg, "demo", "local%default", "dbg"), "variant")
+    self.assertEqual(self.y.build_type_layer(cfg, "demo", "local%default", "default"), "code")
+    # without a scope: where it is set now (the variant), removed there
+    self.assertEqual(self.y.set_build_type("demo", "local%default", "dbg", "")["scope"], "variant")
+    self.assertEqual(self.toml("codes/demo.toml")["codes"]["demo"]["variants"]["dbg"], {"description": "for gdb"})
+    self.assertEqual(self.y.build_type_layer(self.y.config(), "demo", "local%default", "dbg"), "code")
+
+  def test_refused(self):
+    before = (self.sb.cfg_dir / "codes" / "demo.toml").read_text()
+    with self.assertRaisesRegex(ValueError, "Build type"):
+      self.y.set_build_type("demo", "local%default", "default", "Rel ease")
+    with self.assertRaisesRegex(ValueError, "default variant"):
+      self.y.set_build_type("demo", "local%default", "default", "Debug", scope="variant")
+    with self.assertRaisesRegex(ValueError, "scope"):
+      self.y.set_build_type("demo", "local%default", "default", "Debug", scope="galaxy")
+    self.assertEqual((self.sb.cfg_dir / "codes" / "demo.toml").read_text(), before)
+
+
+class OrphansTest(YardCase):
+  """What is left under the root of machine local (made here by hand, with rows in the database)."""
+
+  def mk(self, rel, files=1):
+    d = self.sb.root / rel
+    d.mkdir(parents=True, exist_ok=True)
+    for i in range(files):
+      (d / f"f{i}").write_text("x" * 5000)
+    return d
+
+  def git(self, *args):
+    subprocess.run(["git", *map(str, args)], check=True, capture_output=True, env={**os.environ, **GIT_ENV})
+
+  def prepare(self, sb):
+    for p in ("src", "build", "install"):  # (what local%default builds: stays)
+      self.mk(f"envs/default/{p}/demo/default")
+
+  def by(self, items):
+    return {(i["kind"], i["code"], i["dir"], i["env"]): i for i in items}
+
+  def test_nothing_when_everything_is_built_there(self):
+    self.assertEqual(self.y.orphans("local"), [])
+    self.assertEqual(self.y.prune("local"), [])
+    self.assertTrue((self.sb.root / "envs/default/src/demo/default").is_dir())
+
+  def test_variants_environments_and_codes_no_longer_built(self):
+    self.mk("src/demo/default", 3)  # (builds without an environment: local has one now)
+    self.mk("envs/default/build/demo/oldvar", 2)  # (a variant no longer configured)
+    self.mk("envs/olde/install/demo/default")  # (an environment local no longer has)
+    self.mk("build/gone/default")  # (a code not built there at all: and its repository)
+    self.mk("envs/default/src/gone/x")
+    self.git("init", "-q", "--bare", self.sb.root / "repos" / "gone.git")
+    self.mk("src/demo/bad name")  # (not a name shipyard makes: left alone)
+    last = self.build_row("demo", "local%default", "oldvar")
+    items = self.by(self.y.orphans("local"))
+    self.assertEqual(set(items), {("variant", "demo", "default", None), ("variant", "demo", "oldvar", "default"),
+                                  ("variant", "demo", "default", "olde"), ("code", "gone", None, None)})
+    noenv = items[("variant", "demo", "default", None)]
+    self.assertEqual(noenv["paths"], ["src/demo/default"])
+    self.assertEqual(noenv["files"], 4)  # (the directory and its 3 files)
+    self.assertGreater(noenv["kb"], 0)  # (du: how much depends on the file system)
+    old = items[("variant", "demo", "oldvar", "default")]
+    self.assertEqual((old["variant"], old["whole"]), ("oldvar", False))
+    self.assertEqual(old["last"]["id"], last)
+    gone = items[("code", "gone", None, None)]
+    self.assertTrue(gone["whole"])
+    self.assertEqual(gone["paths"], ["build/gone/default", "envs/default/src/gone/x", "repos/gone.git"])
+    # sizes=False: the same, quicker
+    quick = self.by(self.y.orphans("local", sizes=False))
+    self.assertEqual(set(quick), set(items))
+    self.assertEqual({i["kb"] for i in quick.values()}, {0})
+
+  def test_variant_only_pushed(self):
+    repo = self.sb.root / "repos" / "demo.git"
+    self.git("clone", "-q", "--bare", self.sb.code, repo)
+    self.git("--git-dir", repo, "update-ref", "refs/shipyard/pushed%default", "HEAD")
+    self.git("--git-dir", repo, "update-ref", "refs/shipyard/default%default", "HEAD")
+    items = self.y.orphans("local")
+    self.assertEqual([(i["code"], i["variant"], i["env"], i["paths"]) for i in items], [("demo", "pushed", "default", [])])
+
+  def test_snapshots(self):
+    now = time.time()
+    for s in ("b5", "b6", "b7", "b8.tmp.Ab12", "b9.old", "b11.old.x1", "b10.tmp", "bfoo"):
+      self.mk(f"snapshots/{s}")
+    self.build_row("demo", "local%default", "default", id=5)
+    runs = "INSERT INTO runs (study, target, pkey, rep, build, state, queued, finished) VALUES ('demo', 'local%default', ?, 0, ?, ?, ?, ?)"
+    self.y.x(runs, ("n=1", 6, "running", now, None))  # (under way: its snapshot stays)
+    self.y.x(runs, ("n=2", 7, "completed", now - 100, now - 50))  # (used lately)
+    self.y.x(runs, ("n=3", 5, "completed", now - 90 * 86400, now - 89 * 86400))  # (long ago)
+    with self.y.snap_lock("local", 10):  # (b10.tmp: being made now)
+      items = self.y.orphans("local", days=30)
+    snaps = {i["dir"]: i for i in items if i["kind"] == "snapshot"}
+    self.assertEqual(set(snaps), {"snapshots/b5", "snapshots/b8.tmp.Ab12", "snapshots/b9.old", "snapshots/b11.old.x1"})
+    self.assertEqual({d for d, i in snaps.items() if i.get("partial")}, {"snapshots/b8.tmp.Ab12", "snapshots/b9.old",
+                                                                      "snapshots/b11.old.x1"})
+    self.assertEqual(snaps["snapshots/b8.tmp.Ab12"]["build"], 8)
+    self.assertEqual(snaps["snapshots/b5"]["last"]["id"], 5)
+    self.assertIsNone(snaps["snapshots/b9.old"]["last"])
+    # without the lock, b10.tmp is left over too; with days=0, b7 is old enough (b6 stays: its run is under way)
+    snaps = {i["dir"] for i in self.y.orphans("local", days=0, sizes=False) if i["kind"] == "snapshot"}
+    self.assertIn("snapshots/b10.tmp", snaps)
+    self.assertIn("snapshots/b7", snaps)
+    self.assertNotIn("snapshots/b6", snaps)
+
+  def test_snapshot_kept_while_a_build_against_it_runs(self):
+    self.mk("snapshots/b3")
+    self.build_row("demo", "local%default", "default", id=3)
+    self.build_row("other", "local%default", "default", id=4, deps={"demo": 3})
+    self.y.x("INSERT INTO runs (study, target, pkey, rep, build, state) VALUES ('demo', 'local%default', 'n=1', 0, 4, 'pending')")
+    self.assertEqual([i for i in self.y.orphans("local") if i["kind"] == "snapshot"], [])
+    self.y.x("UPDATE runs SET state='completed', finished=0")
+    self.assertEqual([i["dir"] for i in self.y.orphans("local") if i["kind"] == "snapshot"], ["snapshots/b3"])
+
+  def test_study_builds(self):
+    p = "envs/default/params/build/demo"
+    self.mk(f"{p}/default/{instance_dir(INSTANCE)}")  # (known, used lately: stays)
+    self.mk(f"{p}/default/p-000000000000")  # (no build the database knows)
+    stale = "default[+aaaaaaaaaaaa]"
+    self.mk(f"{p}/default/{instance_dir(stale)}")  # (not used for long)
+    gone = "oldvar[+0123456789ab]"
+    self.mk(f"{p}/oldvar/{instance_dir(gone)}")  # (of a variant no longer configured)
+    self.build_row("demo", "local%default", INSTANCE)
+    self.build_row("demo", "local%default", stale, age=60 * 86400)
+    last = self.build_row("demo", "local%default", gone)
+    items = {i["dir"]: i for i in self.y.orphans("local", days=30) if i["kind"] == "params"}
+    self.assertEqual(set(items), {"default/p-000000000000", f"default/{instance_dir(stale)}", f"oldvar/{instance_dir(gone)}"})
+    self.assertIsNone(items["default/p-000000000000"]["variant"])
+    self.assertEqual(items[f"default/{instance_dir(stale)}"]["variant"], stale)
+    self.assertEqual(items[f"oldvar/{instance_dir(gone)}"]["last"]["id"], last)
+    self.assertEqual(items[f"oldvar/{instance_dir(gone)}"]["env"], "default")
+    # pruned: its directories go and its build is no longer done (built again when a study needs it)
+    removed = self.y.prune("local", [{"code": "demo", "dir": f"oldvar/{instance_dir(gone)}", "env": "default"}])
+    self.assertEqual([i["variant"] for i in removed], [gone])
+    self.assertFalse((self.sb.root / p / "oldvar" / instance_dir(gone)).exists())
+    self.assertEqual(self.builds(id=last)[0]["state"], "pruned")
+    self.assertTrue((self.sb.root / p / "default" / instance_dir(stale)).exists())
+
+  def test_prune_removes_only_what_is_chosen(self):
+    self.mk("envs/default/build/demo/oldvar", 2)
+    self.mk("envs/default/src/demo/oldvar")
+    self.mk("src/demo/default")
+    self.mk("build/gone/default")
+    self.git("init", "-q", "--bare", self.sb.root / "repos" / "gone.git")
+    self.mk("snapshots/b8.tmp.Ab12")
+    removed = self.y.prune("local", [{"code": "demo", "dir": "oldvar", "env": "default"},
+                                     {"code": "gone", "dir": None, "env": None},
+                                     {"code": None, "dir": "snapshots/b8.tmp.Ab12", "env": None}])
+    self.assertEqual({(i["code"], i["dir"]) for i in removed}, {("demo", "oldvar"), ("gone", None), (None, "snapshots/b8.tmp.Ab12")})
+    for gone in ("envs/default/build/demo/oldvar", "envs/default/src/demo/oldvar", "build/gone", "repos/gone.git",
+                 "snapshots/b8.tmp.Ab12"):
+      self.assertFalse((self.sb.root / gone).exists(), gone)
+    for kept in ("src/demo/default", "envs/default/src/demo/default", "envs/default/build/demo/default",
+                 "envs/default/install/demo/default"):
+      self.assertTrue((self.sb.root / kept).is_dir(), kept)
+    self.assertEqual([(i["code"], i["dir"], i["env"]) for i in self.y.orphans("local")], [("demo", "default", None)])
+
+  def test_prune_counts_progress_and_can_be_cancelled(self):
+    self.mk("envs/default/build/demo/oldvar", 450)
+    seen = []
+    self.y.prune("local", None, progress=lambda n, path: seen.append((n, path)))
+    self.assertFalse((self.sb.root / "envs/default/build/demo/oldvar").exists())
+    self.assertEqual(seen[-1][0], 451)  # (every file and the directory, the last count at the end)
+    self.assertIn(200, [n for n, _ in seen])
+    self.assertTrue(any(p.startswith("envs/default/build/demo/oldvar") for _, p in seen))
+
+  def test_cancelled_prune_leaves_the_builds_alone(self):
+    gone = "oldvar[+0123456789ab]"
+    self.mk(f"envs/default/params/build/demo/oldvar/{instance_dir(gone)}")
+    b = self.build_row("demo", "local%default", gone)
+    self.assertIsNone(self.y.prune("local", None, cancelled=lambda: True))
+    self.assertEqual(self.builds(id=b)[0]["state"], "done")  # (not pruned: it may well be there still)
+
+  def test_no_clean_up_while_a_build_is_under_way(self):
+    self.mk("envs/default/build/demo/oldvar")
+    self.build_row("demo", "local%default", "default", state="running")
+    with self.assertRaisesRegex(ValueError, "queued or running"):
+      self.y.prune("local")
+    self.assertTrue((self.sb.root / "envs/default/build/demo/oldvar").exists())
+    self.assertEqual(len(self.y.orphans("local")), 1)
+
+  def test_unknown_machine(self):
+    with self.assertRaisesRegex(ValueError, "No machine"):
+      self.y.orphans("nosuch")
+    with self.assertRaisesRegex(ValueError, "No machine"):
+      self.y.cleanup_look("nosuch")
+
+
+class CleanupInBackgroundTest(YardCase):
+  def prepare(self, sb):
+    for p in ("src", "build", "install"):
+      d = sb.root / "envs/default" / p / "demo/default"
+      d.mkdir(parents=True)
+    for rel in ("envs/default/build/demo/oldvar", "envs/default/build/demo/older"):
+      d = sb.root / rel
+      d.mkdir(parents=True)
+      (d / "f").write_text("x" * 3000)
+
+  def wait_state(self, *states):
+    return self.sb.wait_for(lambda: (s := self.y.cleanup_state("local"))["state"] in states and s, timeout=30, every=0.05)
+
+  def test_look_remove_close(self):
+    self.assertEqual(self.y.cleanup_state("local"), {"state": "none"})
+    with self.assertRaisesRegex(ValueError, "Nothing chosen"):
+      self.y.cleanup_remove("local", [{"code": "demo", "dir": "oldvar", "env": "default"}])
+    self.assertIn(self.y.cleanup_look("local")["state"], ("looking", "found"))
+    st = self.wait_state("found", "error")
+    self.assertEqual(st["state"], "found", st.get("error"))
+    self.assertEqual(sorted(i["dir"] for i in st["items"]), ["older", "oldvar"])
+    with self.assertRaisesRegex(ValueError, "Nothing chosen"):
+      self.y.cleanup_remove("local", [{"code": "demo", "dir": "elsewhere", "env": "default"}])
+    self.y.cleanup_remove("local", [{"code": "demo", "dir": "oldvar", "env": "default"}])
+    st = self.wait_state("removed", "error")
+    self.assertEqual(st["state"], "removed", st.get("error"))
+    self.assertEqual([i["dir"] for i in st["removed"]], ["oldvar"])
+    self.assertEqual([i["dir"] for i in st["items"]], ["older"])  # (what was found and stays)
+    self.assertEqual(st["progress"]["files"], 2)
+    self.assertFalse((self.sb.root / "envs/default/build/demo/oldvar").exists())
+    self.assertTrue((self.sb.root / "envs/default/build/demo/older").exists())
+    self.assertEqual(self.y.cleanup_close("local"), {"state": "none"})
+    self.assertEqual(self.y.cleanup_state("local"), {"state": "none"})
+
+  def test_remove_refused_while_a_build_runs(self):
+    self.y.cleanup_look("local")
+    self.wait_state("found", "error")
+    self.build_row("demo", "local%default", "default", state="queued")
+    with self.assertRaisesRegex(ValueError, "queued or running"):
+      self.y.cleanup_remove("local", [{"code": "demo", "dir": "oldvar", "env": "default"}])
+    st = self.y.cleanup_state("local")
+    self.assertEqual(st["state"], "found")
+    self.assertEqual(len(st["items"]), 2)
+    self.assertTrue((self.sb.root / "envs/default/build/demo/oldvar").exists())
+
+
+  def test_busy_then_cancelled(self):
+    import threading
+    self.y.cleanup_look("local")
+    self.assertEqual(self.wait_state("found", "error")["state"], "found")
+    calls = []
+
+    def prune(name, chosen, days, progress, cancelled):  # (one that goes on until cancelled: removes nothing)
+      calls.append((name, [(c["code"], c["dir"], c["env"]) for c in chosen]))
+      progress(1, "envs/default/build/demo/oldvar/f")
+      self.sb.wait_for(cancelled, timeout=30, every=0.02)
+      return None  # (as prune does once cancelled)
+    self.y.prune = prune
+    self.assertEqual(self.y.cleanup_remove("local", [{"code": "demo", "dir": "oldvar", "env": "default"}])["state"], "removing")
+    st = self.wait_state("removing")
+    self.sb.wait_for(lambda: self.y.cleanup_state("local")["progress"]["done"] == 1, timeout=30, every=0.02)
+    self.assertEqual(st["progress"]["files"], 2)  # (of what was chosen: the directory and its file)
+    with self.assertRaisesRegex(ValueError, "busy"):
+      self.y.cleanup_close("local")
+    with self.assertRaisesRegex(ValueError, "busy"):
+      self.y.cleanup_remove("local", [{"code": "demo", "dir": "older", "env": "default"}])
+    self.assertEqual(self.y.cleanup_look("local")["state"], "removing")  # (not looked at anew meanwhile)
+    self.y.cleanup_cancel("local")
+    st = self.wait_state("cancelled", "removed", "error")
+    self.assertEqual(st["state"], "cancelled", st.get("error"))
+    self.assertEqual(calls, [("local", [("demo", "oldvar", "default")])])
+    self.assertEqual(self.y.cleanup_close("local"), {"state": "none"})
+    # (its thread ends: nothing left running after the test)
+    self.sb.wait_for(lambda: not [t for t in threading.enumerate() if t.name == "cleanup-remove-local"], timeout=10, every=0.02)
+
+
+class SshHostsTest(unittest.TestCase):
+  """~/.ssh/config of the sandbox's HOME (never the real one)."""
+
+  def setUp(self):
+    self.sb = Sandbox(study=False)
+    self.addCleanup(self.sb.close)
+    enter_sandbox(self, self.sb)
+    self.ssh = self.sb.home / ".ssh"
+    self.ssh.mkdir()
+
+  def test_no_config(self):
+    self.assertEqual(ssh_hosts(), [])
+
+  def test_hosts_without_patterns_and_includes(self):
+    (self.ssh / "conf.d").mkdir()
+    (self.ssh / "config").write_text("""\
+# Host commented
+Host daint daint-ln *.cscs.ch !bad
+  HostName daint.cscs.ch
+host lumi
+Include conf.d/*.conf
+Include ~/extra_ssh
+Include config
+Host daint
+Match host foo
+Host
+""")
+    (self.ssh / "conf.d" / "b.conf").write_text("Host beta\n")
+    (self.ssh / "conf.d" / "a.conf").write_text("Host alpha gpu?\n")
+    (self.ssh / "conf.d" / "ignored.txt").write_text("Host nope\n")
+    (self.sb.home / "extra_ssh").write_text("  Host   extra  \n")
+    self.assertEqual(ssh_hosts(), ["daint", "daint-ln", "lumi", "alpha", "beta", "extra"])
+
+  def test_config_view_offers_them(self):
+    (self.ssh / "config").write_text("Host somewhere\n")
+    y = self.sb.yard()
+    self.addCleanup(y.db.close)
+    self.assertEqual(y.config_view()["ssh_hosts"], ["somewhere"])
+
+
+if __name__ == "__main__":
+  unittest.main()

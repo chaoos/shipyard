@@ -1,0 +1,568 @@
+"""A run's way in and out: submitting (its reason the step the submission is at: the snapshot of its build, another
+submission making it, sbatch), cleared once pending; pending (the fake Slurm's pend) and running (hold); cancelled
+pending, running and while it was submitted (it stays cancelled, the task it got cancelled); a job that fails; the run
+view showing these states.
+
+The steps are slowed down by gates: a cp and an sbatch first in the server's PATH that wait while a file of the gate
+is there (cp only when it copies into a snapshot), so a run stays at a step as long as the test wants."""
+
+import re
+import shutil
+import stat
+import unittest
+from pathlib import Path
+
+from tests.e2e.base import PageTest, ServerTest, expect
+from tests.support import FAKESLURM, DEMO_JOB
+
+TARGET = "local%default"
+FINAL = ("completed", "failed", "cancelled", "lost", "timeout", "oom", "node_fail", "preempted")
+
+# a job that fails: the program runs, then it says why and exits 3
+FAIL_JOB = DEMO_JOB + 'echo "error: the demo exploded at n={n}" >&2\nexit 3\n'
+
+# what a submission says it does (the runs' reason while submitting), as submit_group and snapshot_build say it
+STEPS = [r"preparing", r"connecting to local", r"snapshot of build \d+: there already",
+         r"snapshot of build \d+( again \(incomplete\))?: copying (the install|the build directory \(no install step\))",
+         r"waiting for the snapshot of build \d+ \(another submission makes it\)", r"writing the job scripts",
+         r"checking the programs are in the build", r"writing the run directories, submitting \(sbatch\)"]
+
+# the order of the steps (the snapshot's: waiting for it, then there already or copying)
+RANK = [0, 1, 2, 2, 2, 3, 4, 5]
+SBATCH_STEP = STEPS[-1]
+
+
+def step_rank(reason):
+  """The place of a submission's step (None: not one)."""
+  return next((RANK[i] for i, p in enumerate(STEPS) if re.fullmatch(p, reason or "")), None)
+
+
+GATED = """\
+#!/bin/bash
+# (tests: counted in $G/call.{name}.*; waits while $G/{name} is there{only}; then the real {name})
+G={gates}
+{check}mktemp "$G/call.{name}.XXXXXX" >/dev/null
+if [ -e "$G/{name}" ]; then
+  mktemp "$G/at.{name}.XXXXXX" >/dev/null
+  i=0; while [ -e "$G/{name}" ] && [ $i -lt 2400 ]; do sleep 0.05; i=$((i+1)); done
+fi
+{run}
+"""
+
+
+def install_gates(sb):
+  """cp and sbatch first in the PATH of the sandbox's shipyard (the server): each waits while its gate is closed."""
+  gates, wrap = sb.tmp / "gates", sb.tmp / "wrap"
+  gates.mkdir()
+  wrap.mkdir()
+  cp, flock = shutil.which("cp"), shutil.which("flock")
+  scripts = {
+    # (only a copy into a snapshot: the build, git and the copy back go on)
+    "cp": GATED.format(name="cp", gates=gates, only=" and it copies into a snapshot",
+                       check='case "$*" in */snapshots/*) ;; *) exec ' + cp + ' "$@";; esac\n', run=f'exec {cp} "$@"'),
+    # (one sbatch at a time: the fake one numbers its jobs from a file)
+    "sbatch": GATED.format(name="sbatch", gates=gates, only="", check="",
+                           run=(f'exec {flock} "$G/sbatch.lock" {FAKESLURM}/sbatch "$@"' if flock else f'exec {FAKESLURM}/sbatch "$@"')),
+  }
+  for name, text in scripts.items():
+    p = wrap / name
+    p.write_text(text)
+    p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+  env = sb.env
+
+  def gated_env(**extra):
+    e = env(**extra)
+    e["PATH"] = f"{wrap}:{e['PATH']}"
+    return e
+  sb.env = gated_env  # (sb.server() starts shipyard serve with it)
+  sb.gates = gates
+
+
+class Runs:
+  """Helpers on self.sb (its server running): runs, their states, gates, the fake Slurm."""
+
+  @classmethod
+  def build_demo(cls):
+    sb = cls.sb
+    ids = sb.post("/api/build", {"builds": [{"code": "demo", "machine": TARGET}]})["ids"]
+    for i in ids:
+      b = sb.wait_for(lambda i=i: (b := sb.get(f"/api/build/{i}"))["state"] not in ("queued", "starting", "running") and b,
+                      300, msg=f"build {i}")
+      if b["state"] != "done":
+        raise AssertionError(f"build {i}: {b['state']}\n{sb.server_log()[-3000:]}")
+    return ids[-1]
+
+  def plan(self, study, trial=True):
+    return self.sb.get(f"/api/study/{study}" + ("?trial=1" if trial else ""))
+
+  def run_of(self, study, slug, trial=True):
+    """The run of point slug on TARGET, repeat 1 (None: never submitted)."""
+    for r in self.plan(study, trial)["runs"]:
+      if r["slug"] == slug and r["target"] == TARGET and r["rep"] == 1:
+        return r["run"]
+    return None
+
+  def wait_run(self, study, slug, cond, trial=True, timeout=120, msg="", seen=None):
+    """Until the run of slug satisfies cond (the machine asked now and then, as ⟳ does); the run. seen: each
+    (state, reason) it was in, as it changed."""
+    n = [0]
+
+    def look():
+      n[0] += 1
+      if n[0] % 10 == 0:
+        self.sb.post(f"/api/study/{study}/poll")
+      x = self.run_of(study, slug, trial)
+      if x and seen is not None and (not seen or seen[-1] != (x["state"], x["reason"])):
+        seen.append((x["state"], x["reason"]))
+      return x if x and cond(x) else None
+    return self.sb.wait_for(look, timeout, every=0.1, msg=msg or f"{study} {slug}")
+
+  def wait_final(self, study, slug, trial=True, timeout=120, seen=None):
+    """Until the run has ended and its files are back."""
+    return self.wait_run(study, slug, lambda x: x["state"] in FINAL and not x["copying"], trial, timeout,
+                         f"{study} {slug}: ended", seen)
+
+  def try_(self, study, slug):
+    r = self.sb.post(f"/api/study/{study}/submit", {"mode": "try", "trial": True, "points": [slug], "on": [TARGET]})
+    self.assertEqual(r["runs"], 1, r)
+    return r
+
+  def cancel(self, study, trial=True, **body):
+    return self.sb.post(f"/api/study/{study}/cancel", {"trial": trial, **body})["cancelled"]
+
+  # the gates and the fake Slurm
+  def close_gate(self, name):
+    (self.sb.gates / name).touch()
+    self.addCleanup(self.open_gate, name)
+
+  def open_gate(self, name):
+    (self.sb.gates / name).unlink(missing_ok=True)
+
+  def at_gate(self, name) -> int:
+    """How many calls of name waited at its gate so far."""
+    return len(list(self.sb.gates.glob(f"at.{name}.*")))
+
+  def calls(self, name) -> int:
+    """How many calls of name there were (cp: those into a snapshot), gate closed or not."""
+    return len(list(self.sb.gates.glob(f"call.{name}.*")))
+
+  def slurm_flag(self, flag):
+    """The fake Slurm's pend or hold, until the test ends."""
+    (self.sb.slurm / flag).touch()
+    self.addCleanup(lambda: (self.sb.slurm / flag).unlink(missing_ok=True))
+
+  def cancel_at_end(self, study, trial=True):
+    """At the end of the test (after the gates are open again): whatever of study is still under way, cancelled;
+    no task of the fake Slurm left running (held tasks never end by themselves)."""
+    def end():
+      for g in ("cp", "sbatch"):
+        self.open_gate(g)
+      self.sb.post(f"/api/study/{study}/cancel", {"trial": trial})
+      self.sb.wait_for(lambda: not [f for f in self.sb.slurm.glob("run_*") if "RUNNING" in f.read_text()], 60,
+                       msg="held tasks left running")
+    self.addCleanup(end)
+
+  def sbatch_jobs(self) -> int:
+    """The last job number the fake sbatch gave (0: none yet)."""
+    try:
+      return int((self.sb.slurm / "next").read_text())
+    except (OSError, ValueError):  # (none yet, or read while sbatch writes it)
+      return 0
+
+  def task_file(self, kind, task) -> str | None:
+    f = self.sb.slurm / f"{kind}_{task}"
+    return f.read_text() if f.exists() else None
+
+
+class SubmissionApiTest(Runs, ServerTest):
+  """The states of runs as GET /api/study/NAME has them, through the submission and the fake Slurm."""
+
+  @classmethod
+  def prepare(cls, sb):
+    install_gates(sb)
+    for name in ("snapa", "snapb", "sdone", "scanc", "sanew", "spend", "shold", "scsnap"):
+      sb.add_study(name)
+    sb.add_study("sfail", script=FAIL_JOB)
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      cls.build_id = cls.build_demo()
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def test_a_snapshot_step_and_another_submission_waiting(self):
+    """While the snapshot of its build is copied the run says so; a run of another study of the same build waits for
+    it (said); once made, both go in with the one snapshot, their reasons cleared."""
+    snap = self.sb.root / "snapshots" / f"b{self.build_id}"
+    if snap.exists():  # (the first submission of the build makes it: as if this one were)
+      shutil.rmtree(snap)
+    copies = self.calls("cp")
+    self.close_gate("cp")
+    self.cancel_at_end("snapa")
+    self.cancel_at_end("snapb")
+    self.try_("snapa", "n=1")
+    a = self.wait_run("snapa", "n=1", lambda x: x["state"] == "submitting" and "copying" in (x["reason"] or ""),
+                      timeout=60, msg="snapa: copying the snapshot")
+    self.assertEqual(step_rank(a["reason"]), 2, a["reason"])
+    self.assertRegex(a["reason"], rf"\bbuild {self.build_id}\b.*copying the install")
+    self.assertEqual(a["build"], self.build_id)
+    self.assertIsNotNone(a["submitted"])
+    self.assertIsNone(a["job"], "not submitted to Slurm yet")
+    self.sb.wait_for(lambda: self.at_gate("cp"), 30, msg="cp at its gate")
+
+    self.try_("snapb", "n=2")
+    b = self.wait_run("snapb", "n=2", lambda x: x["state"] == "submitting" and "waiting" in (x["reason"] or ""),
+                      timeout=60, msg="snapb: waiting for the snapshot")
+    self.assertEqual(step_rank(b["reason"]), 2, b["reason"])
+    self.assertRegex(b["reason"], rf"^waiting for the snapshot of build {self.build_id}\b")
+    self.assertEqual(self.run_of("snapa", "n=1")["state"], "submitting", "still at the snapshot")
+    self.assertFalse((snap / "manifest.json").exists())
+
+    self.open_gate("cp")
+    a, b = self.wait_final("snapa", "n=1"), self.wait_final("snapb", "n=2")
+    for x in (a, b):
+      self.assertEqual(x["state"], "completed", (x, self.sb.server_log()[-3000:]))
+      self.assertIsNone(x["reason"], "no submission step left once it went in")
+      self.assertEqual(x["build"], self.build_id)
+    self.assertTrue((snap / "manifest.json").is_file())
+    self.assertTrue((snap / "prefix" / "bin" / "demo").is_file())
+    left = [p.name for p in snap.parent.iterdir() if p.name != snap.name and p.name.startswith(snap.name + ".")]
+    self.assertEqual(left, [], "nothing of a snapshot in the making left")
+    self.assertEqual(self.at_gate("cp"), 1, "one copy held at the gate")
+    self.assertEqual(self.calls("cp") - copies, 1, "the snapshot copied once (the other submission waited for it, then took it)")
+
+  def test_b_steps_in_order_then_reason_cleared(self):
+    """A run goes submitting (its reason each a step of the submission, in their order, up to sbatch), then
+    pending/running (no step left), then completed with no reason; queued before submitted."""
+    self.cancel_at_end("sdone")
+    self.close_gate("sbatch")  # (so the steps up to sbatch are surely seen, however fast they go)
+    seen = []
+    self.try_("sdone", "n=1")
+    self.wait_run("sdone", "n=1", lambda x: x["state"] == "submitting" and x["reason"] and "sbatch" in x["reason"],
+                  timeout=60, seen=seen, msg="sdone: at sbatch")
+    self.open_gate("sbatch")
+    x = self.wait_final("sdone", "n=1", seen=seen)
+    self.assertEqual(x["state"], "completed", (seen, self.sb.server_log()[-3000:]))
+    self.assertIsNone(x["reason"])
+    self.assertRegex(x["job"], r"^\d+_0$")
+    self.assertLessEqual(x["queued"], x["submitted"])
+    states = [st for st, _ in seen]
+    order = ["waiting", "submitting", "pending", "running", "completed"]
+    self.assertTrue(set(states) <= set(order), seen)
+    self.assertEqual([order.index(st) for st in states], sorted(order.index(st) for st in states), seen)
+    steps = [reason for st, reason in seen if st == "submitting"]
+    ranks = [step_rank(reason) for reason in steps]
+    self.assertNotIn(None, ranks, f"not a step of a submission: {steps}")
+    self.assertEqual(ranks, sorted(ranks), f"steps out of order: {steps}")
+    self.assertRegex(steps[-1], SBATCH_STEP, "the last step: sbatch")
+    for state, reason in seen:
+      if state in ("running", "completed"):
+        self.assertIsNone(reason, seen)
+      elif state == "pending":
+        self.assertIsNone(step_rank(reason), f"a submission step left on it: {seen}")
+
+  def test_c_cancelled_while_submitted_stays_cancelled(self):
+    """Cancelled while its submission is at sbatch: cancelled at once (before it was submitted); the submission goes
+    on and gets a task, which it cancels; the run stays cancelled, with no job."""
+    self.cancel_at_end("scanc")
+    self.close_gate("sbatch")
+    self.try_("scanc", "n=1")
+    x = self.wait_run("scanc", "n=1", lambda x: x["state"] == "submitting" and "sbatch" in (x["reason"] or ""),
+                      timeout=60, msg="scanc: at sbatch")
+    self.assertEqual(x["reason"], "writing the run directories, submitting (sbatch)")
+    self.sb.wait_for(lambda: self.at_gate("sbatch"), 30, msg="sbatch at its gate")
+    before = self.sbatch_jobs()
+
+    self.assertEqual(self.cancel("scanc", points=["n=1"]), 1)
+    x = self.run_of("scanc", "n=1")
+    self.assertEqual(x["state"], "cancelled")
+    self.assertEqual(x["error"], "cancelled before it was submitted")
+
+    self.slurm_flag("hold")  # (the task it gets stays running until cancelled: not run to its end first)
+    self.open_gate("sbatch")
+    job = self.sb.wait_for(lambda: self.sbatch_jobs() > before and self.sbatch_jobs(), 60, msg="sbatch went on")
+    done = self.sb.wait_for(lambda: self.task_file("done", f"{job}_0"), 60, msg="its task cancelled")
+    self.assertIn("CANCELLED", done)
+    self.assertIsNone(self.task_file("run", f"{job}_0"), "no longer in the queue")
+    self.sb.post("/api/study/scanc/poll")
+    x = self.run_of("scanc", "n=1")
+    self.assertEqual((x["state"], x["attempt"], x["job"]), ("cancelled", 1, None), x)
+    self.assertEqual(self.plan("scanc")["counts"], {"cancelled": 1})
+
+  def test_d_tried_anew_while_submitted_then_cancelled_running(self):
+    """Cancelled and tried anew while its first submission is at sbatch: the run is the new attempt's (its job the
+    second sbatch's), the first one's task cancelled. Running (hold), it is cancelled with scancel (and the mark in
+    its directory)."""
+    self.cancel_at_end("sanew")
+    self.close_gate("sbatch")
+    at = self.at_gate("sbatch")
+    self.try_("sanew", "n=2")
+    self.wait_run("sanew", "n=2", lambda x: x["state"] == "submitting" and "sbatch" in (x["reason"] or ""),
+                  timeout=60, msg="sanew: at sbatch")
+    self.sb.wait_for(lambda: self.at_gate("sbatch") == at + 1, 30, msg="the first sbatch at its gate")
+    self.assertEqual(self.cancel("sanew", points=["n=2"]), 1)
+    self.try_("sanew", "n=2")
+    y = self.wait_run("sanew", "n=2", lambda x: x["attempt"] == 2 and x["state"] == "submitting" and "sbatch" in (x["reason"] or ""),
+                      timeout=60, msg="sanew: the new attempt at sbatch")
+    self.sb.wait_for(lambda: self.at_gate("sbatch") == at + 2, 30, msg="the second sbatch at its gate")
+    before = self.sbatch_jobs()
+
+    self.slurm_flag("hold")
+    self.open_gate("sbatch")
+    x = self.wait_run("sanew", "n=2", lambda x: x["state"] == "running", timeout=60, msg="sanew: running")
+    self.sb.wait_for(lambda: self.sbatch_jobs() == before + 2, 60, msg="both sbatch went on")
+    jobs = {f"{before + 1}_0", f"{before + 2}_0"}
+    self.assertIn(x["job"], jobs)
+    self.assertEqual((x["id"], x["attempt"]), (y["id"], 2))
+    old = (jobs - {x["job"]}).pop()
+    done = self.sb.wait_for(lambda: self.task_file("done", old), 60, msg="the first submission's task cancelled")
+    self.assertIn("CANCELLED", done)
+    self.assertIsNone(self.task_file("run", old))
+    self.assertIn("RUNNING", self.task_file("run", x["job"]), "the new attempt's task: still running")
+    self.assertEqual(x["nodelist"], "fakenode")
+    self.assertIsNotNone(x["started"])
+    self.assertIsNone(x["reason"])
+
+    self.assertEqual(self.cancel("sanew", points=["n=2"]), 1)
+    x = self.wait_final("sanew", "n=2", timeout=60)
+    self.assertEqual(x["state"], "cancelled")
+    self.assertIn("CANCELLED", self.task_file("done", x["job"]))
+    self.assertIsNone(self.task_file("run", x["job"]))
+    self.assertTrue((Path(x["run_dir"]) / "shipyard.cancel").exists(), "the mark of a cancel in its directory")
+
+  def test_e_pending_real_runs_cancelled_one_then_the_rest(self):
+    """Real runs kept pending: pending with squeue's reason, one array; a cancel of one point cancels only it (its
+    task out of the queue); then the rest."""
+    self.slurm_flag("pend")
+    self.cancel_at_end("spend", trial=False)
+    r = self.sb.post("/api/study/spend/submit", {"mode": "fill"})
+    self.assertEqual(r["runs"], 2, r)
+    p1 = self.wait_run("spend", "n=1", lambda x: x["state"] == "pending" and x["reason"], trial=False, msg="n=1 pending")
+    p2 = self.wait_run("spend", "n=2", lambda x: x["state"] == "pending" and x["reason"], trial=False, msg="n=2 pending")
+    for x in (p1, p2):
+      self.assertEqual(x["reason"], "Priority", "the reason squeue gives")
+      self.assertIsNone(x["started"])
+      self.assertIsNone(x["est_start"], "squeue's N/A: no start time")
+      self.assertIn("PENDING", self.task_file("run", x["job"]))
+    self.assertEqual(p1["array"], p2["array"], "one array")
+    self.assertEqual({p1["job"].split("_")[0]}, {p2["job"].split("_")[0]})
+    self.assertEqual(self.cancel("spend", trial=False, points=["n=1"]), 1)
+    x = self.wait_final("spend", "n=1", trial=False, timeout=60)
+    self.assertEqual(x["state"], "cancelled")
+    self.assertIsNone(self.task_file("run", p1["job"]))
+    self.assertEqual(self.run_of("spend", "n=2", trial=False)["state"], "pending")
+    self.assertIsNotNone(self.task_file("run", p2["job"]))
+
+    self.assertEqual(self.cancel("spend", trial=False), 1, "only n=2 was under way")
+    x = self.wait_final("spend", "n=2", trial=False, timeout=60)
+    self.assertEqual(x["state"], "cancelled")
+    self.assertEqual(self.plan("spend", trial=False)["counts"].get("cancelled"), 2)
+    self.assertEqual(self.cancel("spend", trial=False), 0, "nothing under way")
+
+  def test_f_running_real_run(self):
+    """A real run kept running (hold): running on its node, started, no reason; its task in the queue; cancelled
+    there by scancel."""
+    self.slurm_flag("hold")
+    self.cancel_at_end("shold", trial=False)
+    r = self.sb.post("/api/study/shold/submit", {"mode": "fill", "points": ["n=1"]})
+    self.assertEqual(r["runs"], 1, r)
+    x = self.wait_run("shold", "n=1", lambda x: x["state"] == "running", trial=False, msg="running")
+    self.assertEqual(x["nodelist"], "fakenode")
+    self.assertIsNotNone(x["started"])
+    self.assertIsNone(x["reason"])
+    self.assertIsNone(x["finished"])
+    self.assertIn("RUNNING", self.task_file("run", x["job"]))
+    self.assertIsNone(self.run_of("shold", "n=2", trial=False), "only the point asked for")
+    self.assertEqual(self.cancel("shold", trial=False, on=["elsewhere"]), 0, "on another machine: nothing")
+    self.assertEqual(self.run_of("shold", "n=1", trial=False)["state"], "running")
+    self.assertEqual(self.cancel("shold", trial=False), 1)
+    x = self.wait_final("shold", "n=1", trial=False, timeout=60)
+    self.assertEqual(x["state"], "cancelled")
+    self.assertIsNotNone(x["finished"])
+    self.assertIn("CANCELLED", self.task_file("done", x["job"]))
+
+  def test_g_failed_job(self):
+    """A job script that exits 3: failed, its exit code and why (the last line of its stderr)."""
+    self.cancel_at_end("sfail")
+    self.try_("sfail", "n=1")
+    x = self.wait_final("sfail", "n=1")
+    self.assertEqual(x["state"], "failed", (x, self.sb.server_log()[-3000:]))
+    self.assertEqual(str(x["exit_code"]).split(":")[0], "3")
+    self.assertIn("error: the demo exploded at n=1", x["error"])
+    self.assertRegex(x["error"], r"\b3\b", "its exit code in why")
+    self.assertIsNone(x["reason"])
+    self.assertIsNotNone(x["finished"])
+    self.assertIn("FAILED", self.task_file("done", x["job"]))
+    self.assertEqual(self.plan("sfail")["counts"], {"failed": 1})
+
+  def test_h_cancelled_at_the_snapshot_never_submitted(self):
+    """Cancelled while the snapshot of its build is copied: once the snapshot is made the submission stops (no
+    sbatch, no run directory); another run of the study submitted after it goes in as usual."""
+    snap = self.sb.root / "snapshots" / f"b{self.build_id}"
+    if snap.exists():
+      shutil.rmtree(snap)
+    self.cancel_at_end("scsnap")
+    self.close_gate("cp")
+    at = self.at_gate("cp")
+    self.try_("scsnap", "n=1")
+    self.wait_run("scsnap", "n=1", lambda x: x["state"] == "submitting" and "copying" in (x["reason"] or ""),
+                  timeout=60, msg="scsnap: copying the snapshot")
+    self.sb.wait_for(lambda: self.at_gate("cp") > at, 30, msg="cp at its gate")
+    before = self.sbatch_jobs()
+    self.assertEqual(self.cancel("scsnap", points=["n=1"]), 1)
+    x = self.run_of("scsnap", "n=1")
+    self.assertEqual((x["state"], x["job"]), ("cancelled", None), x)
+
+    # (the next submission of the build waits for the snapshot the first one makes: then it goes on alone)
+    self.try_("scsnap", "n=2")
+    self.wait_run("scsnap", "n=2", lambda x: x["state"] == "submitting" and "waiting" in (x["reason"] or ""),
+                  timeout=60, msg="scsnap n=2: waiting for the snapshot")
+    self.open_gate("cp")
+    y = self.wait_final("scsnap", "n=2")
+    self.assertEqual(y["state"], "completed", self.sb.server_log()[-3000:])
+    self.assertTrue((snap / "manifest.json").is_file(), "the snapshot made all the same")
+    self.assertEqual(self.sbatch_jobs(), before + 1, "one sbatch: n=2's (none for the run cancelled at the snapshot)")
+    self.assertEqual(y["job"], f"{before + 1}_0")
+    x = self.run_of("scsnap", "n=1")
+    self.assertEqual((x["state"], x["attempt"], x["job"], x["run_dir"]), ("cancelled", 1, None, None), x)
+    self.assertFalse((Path(y["run_dir"]).parent.parent / "n=1").exists(), "no run directory written for it")
+
+
+class SubmissionPageTest(Runs, PageTest):
+  """The run view: a run submitting (its step, ticking; the banner), running and cancelled from its view, failed."""
+
+  @classmethod
+  def prepare(cls, sb):
+    install_gates(sb)
+    for name in ("psub", "prun", "ppend"):
+      sb.add_study(name)
+    sb.add_study("pfail", script=FAIL_JOB)
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      cls.build_demo()
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def open_trials(self, study):
+    pg = self.open(f"#/runs/{study}")
+    expect(pg.locator("#v-run")).to_be_visible()
+    pg.locator('[data-rmode="trial"]').click()
+    expect(pg.locator('[data-rmode="trial"]')).to_have_class(re.compile(r"\bon\b"))
+    return pg
+
+  def cell(self, pg, run_id):
+    return pg.locator(f'td.rc[data-rid="{run_id}"]')
+
+  def test_submitting_shown_then_completed(self):
+    """A run at sbatch: its cell says submitting and the step (with its time so far); its view a banner of it. Once
+    it went in: completed, the banner gone."""
+    self.cancel_at_end("psub")
+    self.close_gate("sbatch")
+    self.try_("psub", "n=1")
+    x = self.wait_run("psub", "n=1", lambda x: x["state"] == "submitting" and "sbatch" in (x["reason"] or ""),
+                      timeout=60, msg="psub: at sbatch")
+    pg = self.open_trials("psub")
+    cell = self.cell(pg, x["id"])
+    expect(cell.locator(".badge")).to_have_text("submitting")
+    why = cell.locator(".why[data-since]")
+    expect(why).to_have_text(re.compile(r"^\d+s · writing the run directories, submitting \(sbatch\)…$"))
+    first = why.inner_text()
+    expect(why).not_to_have_text(first, timeout=5000)  # (its time so far ticks)
+    expect(why).to_have_text(re.compile(r"^\d+s · .*submitting \(sbatch\)…$"))
+    cell.click()
+    banner = pg.locator(".banner.info", has_text="Submitting:")
+    expect(banner).to_contain_text("submitting (sbatch)")
+    expect(pg.locator('button[data-run="cancel1"]')).to_be_enabled()
+
+    self.open_gate("sbatch")
+    x = self.wait_final("psub", "n=1")
+    self.assertEqual(x["state"], "completed", self.sb.server_log()[-3000:])
+    expect(cell.locator(".badge")).to_have_text("completed", timeout=30000)
+    expect(cell.locator("[data-since]")).to_have_count(0)
+    expect(banner).to_have_count(0)
+    expect(pg.locator('button[data-run="cancel1"]')).to_be_disabled()
+
+  def test_running_cancelled_from_its_view(self):
+    """A running run (hold) shows running on its node and its output so far; Cancel in its view (confirmed)
+    cancels it there."""
+    self.slurm_flag("hold")
+    self.cancel_at_end("prun")
+    self.try_("prun", "n=2")
+    x = self.wait_run("prun", "n=2", lambda x: x["state"] == "running", msg="prun: running")
+    # (what a job writes once it runs: held, the fake Slurm runs nothing; without it the view gets a 404 and an
+    # error banner, a bug reported apart)
+    (Path(x["run_dir"]) / "stdout").write_text("demo started 7311\n")
+    pg = self.open_trials("prun")
+    cell = self.cell(pg, x["id"])
+    expect(cell.locator(".badge")).to_have_text("running")
+    expect(cell).to_contain_text("fakenode")
+    cell.click()
+    expect(pg.locator("pre.log", has_text="demo started 7311").first).to_be_visible()
+    cancel = pg.locator('button[data-run="cancel1"]')
+    expect(cancel).to_be_enabled()
+    asked = []
+    pg.once("dialog", lambda d: (asked.append(d.message), d.accept()))
+    cancel.click()
+    expect(cell.locator(".badge")).to_have_text("cancelled", timeout=30000)
+    self.assertTrue(asked and "n=2" in asked[0], asked)
+    self.assertEqual(self.run_of("prun", "n=2")["state"], "cancelled")
+    self.assertIn("CANCELLED", self.task_file("done", x["job"]))
+    expect(cancel).to_be_disabled()
+
+  def test_pending_shown_then_one_cancelled_from_its_view(self):
+    """Trial runs kept pending: each cell says pending and squeue's reason; Cancel in one's view cancels only that
+    one (its task out of the queue), the other stays pending."""
+    self.slurm_flag("pend")
+    self.cancel_at_end("ppend")
+    r = self.sb.post("/api/study/ppend/submit", {"mode": "try", "trial": True, "points": ["n=1", "n=2"], "on": [TARGET]})
+    self.assertEqual(r["runs"], 2, r)
+    x1 = self.wait_run("ppend", "n=1", lambda x: x["state"] == "pending" and x["reason"], msg="ppend n=1 pending")
+    x2 = self.wait_run("ppend", "n=2", lambda x: x["state"] == "pending" and x["reason"], msg="ppend n=2 pending")
+    # (as if Slurm had made its output files: a run under way without a stdout yet gets a 404 and an error banner
+    # in its view, a bug reported apart; not what this test is about)
+    for f in ("stdout", "stderr"):
+      (Path(x1["run_dir"]) / f).touch()
+    pg = self.open_trials("ppend")
+    for x in (x1, x2):
+      cell = self.cell(pg, x["id"])
+      expect(cell.locator(".badge")).to_have_text("pending")
+      expect(cell.locator(".why")).to_have_text(x["reason"])
+      expect(cell.locator("[data-since]")).to_have_count(0)
+    self.cell(pg, x1["id"]).click()
+    cancel = pg.locator('button[data-run="cancel1"]')
+    expect(cancel).to_be_enabled()
+    pg.once("dialog", lambda d: d.accept())
+    cancel.click()
+    expect(self.cell(pg, x1["id"]).locator(".badge")).to_have_text("cancelled", timeout=30000)
+    expect(cancel).to_be_disabled()
+    self.assertEqual(self.run_of("ppend", "n=1")["state"], "cancelled")
+    self.assertIn("CANCELLED", self.task_file("done", x1["job"]) or "")
+    self.assertIsNone(self.task_file("run", x1["job"]), "out of the queue")
+    self.assertEqual(self.run_of("ppend", "n=2")["state"], "pending", "only the run of that view")
+    self.assertIsNotNone(self.task_file("run", x2["job"]))
+    expect(self.cell(pg, x2["id"]).locator(".badge")).to_have_text("pending")
+
+  def test_failed_shown_with_why(self):
+    """A failed run: its cell says failed and why; its view the same in an error banner."""
+    self.cancel_at_end("pfail")
+    self.try_("pfail", "n=2")
+    x = self.wait_final("pfail", "n=2")
+    self.assertEqual(x["state"], "failed", self.sb.server_log()[-3000:])
+    pg = self.open_trials("pfail")
+    cell = self.cell(pg, x["id"])
+    expect(cell.locator(".badge")).to_have_text("failed")
+    expect(cell.locator(".bad")).to_have_text("exit 3: error: the demo exploded at n=2")
+    cell.click()
+    expect(pg.locator(".banner.err")).to_contain_text("the demo exploded at n=2")
+    expect(pg.locator(".banner.info", has_text="Submitting:")).to_have_count(0)
+
+
+if __name__ == "__main__":
+  unittest.main()

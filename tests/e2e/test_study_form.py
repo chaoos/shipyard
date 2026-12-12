@@ -1,0 +1,640 @@
+"""Editing a study in the page: the settings form's tabs, saving it (study.toml on disk), the TOML tab, the marks of a
+field with a problem, a new study, and the job scripts of some machines ([[job]] cards)."""
+
+import re
+import tomllib
+import unittest
+
+from tests.e2e.base import PageTest, expect
+
+ON = re.compile(r"\bon\b")
+HASERR = re.compile(r"\bhaserr\b")
+FERR = re.compile(r"\bferr\b")
+
+TWO_TARGETS = """\
+  name = "{name}"
+  code = "demo"
+  targets = ["local%default", "local%other"]
+  script = "job.sh"
+
+  [axes]
+  n = [1, 2]
+  """
+
+OTHER_JOB_TOML = """
+  [[job]]
+  machines = ["local%other"]
+  script = "job.other.sh"
+  """
+
+OTHER_JOB = """\
+#!/bin/bash
+#SBATCH --nodes=1
+#SBATCH --time=00:05:00
+# for local%other
+{env}
+{launcher} {prefix}/bin/demo --n {n}
+"""
+
+
+class NoRefusals(list):
+  """A page's errors without the console's HTTP 400 lines (a refusal the test asks for)."""
+  def __init__(self, items=()):
+    super().__init__(x for x in items if not self.refusal(x))
+
+  @staticmethod
+  def refusal(x):
+    return "status of 400" in x
+
+  def append(self, x):
+    if not self.refusal(x):
+      super().append(x)
+
+
+class StudyFormTest(PageTest):
+  @classmethod
+  def prepare(cls, sb):
+    # a second environment of the machine: two targets (local%default, local%other)
+    sb.write("machines/local.toml", f"""\
+      [machines.local]
+      root = "{sb.root}"
+      jobs = 2
+      run = {{ scheduler = "slurm", launch = "srun" }}
+      [machines.local.envs.default]
+      [machines.local.envs.other]
+      """)
+    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "gone"):
+      sb.add_study(name)
+    for name in ("toml", "tomlbad"):
+      sb.add_study(name, f"""\
+        # a comment the TOML tab keeps
+        name = "{name}"
+        code = "demo"
+        targets = ["local%default"]
+        script = "job.sh"
+
+        [axes]
+        n = [1, 2]
+        """)
+    sb.add_study("rmaxis", """\
+      name = "rmaxis"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [axes]
+      n = [1, 2]
+      k = [7, 8]
+      """)
+    for name in ("two", "addrm"):
+      sb.add_study(name, TWO_TARGETS.format(name=name))
+    for name in ("twojobs", "rmjobs"):  # (a job script of its own for local%other)
+      sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML)
+      (sb.studies / name / "job.other.sh").write_text(OTHER_JOB)
+
+  # helpers
+  def settings(self, study, tab=None):
+    """A page at the study's Settings (the form), on tab (its data-sftab)."""
+    pg = self.open(f"#/runs/{study}")
+    pg.locator('[data-rtab="settings"]').first.click()
+    pg.wait_for_selector("#study-form .stabs [data-sftab]")
+    if tab:
+      self.tab(pg, tab)
+    return pg
+
+  def tab(self, pg, tab):
+    t = pg.locator(f'#study-form .stabs [data-sftab="{tab}"]')
+    t.click()
+    expect(t).to_have_class(ON)
+    expect(pg.locator(f'[data-sfpanel="{tab}"]')).to_be_visible()
+
+  def toml(self, study):
+    return tomllib.loads((self.sb.studies / study / "study.toml").read_text())
+
+  def changes(self, pg):
+    return pg.evaluate("formChanges(readStudyForm()).map(c => c[0])")
+
+  def axis_values(self, pg):
+    return pg.locator('[data-srow="axes"] [data-r="values"]').first
+
+  def save(self, pg):
+    pg.locator('#study-form .row [data-ssave]').first.click()
+
+  def wait_saved(self, pg, predicate_js):
+    """Until the form is loaded anew from the saved study (predicate_js on runFormOrig, the form as saved)."""
+    pg.wait_for_function(f"() => {{ const f = runFormOrig; return !!(f && ({predicate_js})); }}")
+
+  def banner_err(self, pg):
+    return pg.locator("#study-form > .banner.err")
+
+  def refusals_expected(self, pg):
+    """The server's refusals (HTTP 400: a save refused, the preview of a form that is wrong) are what the test
+    asks for: not errors of the page (from now on; the other errors still count)."""
+    pg.errors = NoRefusals(pg.errors)
+
+  def fill_axis(self, pg, row, name, values):
+    """Name and values of an axis row; the name's change (on leaving it) draws the form anew: done before the values."""
+    n = row.locator('[data-r="name"]')
+    n.fill(name)
+    n.blur()
+    expect(row.locator('[data-r="name"]')).to_have_value(name)
+    row.locator('[data-r="values"]').fill(values)
+
+  # the tabs
+  def test_tabs_show_their_panel_only(self):
+    """A tab shows its panel alone; the arrows at the bottom go to the tab before and after."""
+    pg = self.settings("demo")
+    tabs = pg.evaluate("[...document.querySelectorAll('#study-form .stabs [data-sftab]')].map(e => e.dataset.sftab)")
+    self.assertEqual(tabs[0], "where")
+    self.assertIn("varies", tabs)
+    self.assertIn("script", tabs)
+    self.assertEqual(tabs[-1], "summary")
+    for t in ("varies", "script", "where"):
+      self.tab(pg, t)
+      shown = pg.evaluate("[...document.querySelectorAll('[data-sfpanel]')].filter(p => !p.hidden).map(p => p.dataset.sfpanel)")
+      self.assertEqual(shown, [t])
+      self.assertEqual(pg.locator(".stabs [data-sftab].on").count(), 1)
+    # (where → the next one; then back)
+    nxt = tabs[1]
+    pg.locator(f'[data-sfpanel="where"] button[data-sftab="{nxt}"]').click()
+    expect(pg.locator(f'.stabs [data-sftab="{nxt}"]')).to_have_class(ON)
+    expect(pg.locator(f'[data-sfpanel="{nxt}"]')).to_be_visible()
+    expect(pg.locator('[data-sfpanel="where"]')).to_be_hidden()
+    pg.locator(f'[data-sfpanel="{nxt}"] button[data-sftab="where"]').click()
+    expect(pg.locator('.stabs [data-sftab="where"]')).to_have_class(ON)
+    self.assertEqual(self.changes(pg), [])
+
+  def test_form_shows_the_study(self):
+    """The form has the study as in its files: the axis, its values, the machine ticked, the job script."""
+    pg = self.settings("demo", "varies")
+    expect(pg.locator('[data-srow="axes"] [data-r="name"]')).to_have_value("n")
+    self.assertEqual(re.split(r"[,\s]+", self.axis_values(pg).input_value().strip()), ["1", "2"])
+    self.tab(pg, "where")
+    expect(pg.locator('[data-sl="targets"][value="local%default"]')).to_be_checked()
+    self.tab(pg, "script")
+    script = pg.locator('[data-sfpanel="script"] textarea[data-s="script"]').input_value()
+    self.assertEqual(script, (self.sb.studies / "demo" / "job.sh").read_text())
+
+  # changing and saving
+  def test_change_axis_values_and_save(self):
+    """A value changed: its tab marked changed, formChanges names it; Save writes study.toml, after which nothing is
+    changed; a page loaded anew shows it."""
+    pg = self.settings("edit", "varies")
+    dot = pg.locator('.stabs [data-sftab="varies"] .dot')
+    expect(dot).to_be_hidden()
+    self.axis_values(pg).fill("1, 2, 4")
+    expect(dot).to_be_visible()
+    expect(pg.locator('.stabs [data-sftab="where"] .dot')).to_be_hidden()
+    self.assertEqual(self.changes(pg), ["axes"])
+    self.assertEqual(self.toml("edit")["axes"]["n"], [1, 2])  # (not saved yet)
+    self.save(pg)
+    self.sb.wait_for(lambda: self.toml("edit")["axes"]["n"] == [1, 2, 4], 20, msg="study.toml with n = [1, 2, 4]")
+    self.wait_saved(pg, "f.axes && f.axes[0] && f.axes[0].values.includes('4')")
+    self.assertEqual(self.changes(pg), [])
+    expect(pg.locator('.stabs [data-sftab="varies"] .dot')).to_be_hidden()
+    expect(pg.locator("#study-form [data-srevert]")).to_have_count(0)
+    self.assertEqual(self.sb.get("/api/study/edit/form")["form"]["axes"][0]["name"], "n")
+    pg2 = self.settings("edit", "varies")
+    self.assertEqual(re.split(r"[,\s]+", self.axis_values(pg2).input_value().strip()), ["1", "2", "4"])
+    self.assertEqual(self.changes(pg2), [])
+
+  def test_revert_restores_the_saved_values(self):
+    """A value added, then Revert: the form as saved again, nothing changed, the file untouched."""
+    pg = self.settings("revert", "varies")
+    before = (self.sb.studies / "revert" / "study.toml").read_text()
+    rows = pg.locator('[data-srow="axes"]')
+    expect(rows).to_have_count(1)
+    pg.locator('[data-sadd="axes"]').click()
+    expect(rows).to_have_count(2)
+    self.fill_axis(pg, rows.last, "k", "7, 8")
+    self.assertEqual(self.changes(pg), ["axes"])
+    pg.locator("#study-form [data-srevert]").click()
+    expect(rows).to_have_count(1)
+    expect(pg.locator("#study-form [data-srevert]")).to_have_count(0)
+    self.tab(pg, "varies")
+    self.assertEqual(re.split(r"[,\s]+", self.axis_values(pg).input_value().strip()), ["1", "2"])
+    self.assertEqual(self.changes(pg), [])
+    self.assertEqual((self.sb.studies / "revert" / "study.toml").read_text(), before)
+
+  def test_range_values_note_and_save(self):
+    """Values typed as a range: the note under them lists what they give; study.toml keeps the range as typed and
+    the study's points are its values."""
+    pg = self.settings("ranges", "varies")
+    vals = self.axis_values(pg)
+    vals.fill("2:6:2")
+    note = pg.locator('[data-srow="axes"] [data-rng]').first
+    expect(note).to_contain_text("2, 4, 6")
+    expect(note).to_contain_text("3 values")
+    expect(note.locator(".bad")).to_have_count(0)
+    vals.fill("5:1")  # (no values: the step goes away from the stop)
+    expect(note.locator(".bad")).to_have_count(1)
+    expect(note.locator(".bad")).to_contain_text("5:1")
+    vals.fill("2:6:2")
+    expect(note.locator(".bad")).to_have_count(0)
+    self.save(pg)
+    self.sb.wait_for(lambda: self.toml("ranges")["axes"]["n"] == "2:6:2", 20, msg="study.toml with n = \"2:6:2\"")
+    self.wait_saved(pg, "f.axes && f.axes[0] && f.axes[0].values.includes('2:6:2')")
+    self.assertEqual(self.changes(pg), [])
+    st = self.sb.get("/api/study/ranges")
+    self.assertEqual(sorted(st["axes"]["n"]), [2, 4, 6], st.get("axes"))
+
+  def test_save_refused_on_bad_values_keeps_the_file(self):
+    """A form that is wrong is not saved: the reason in a banner, study.toml as it was, the change still there."""
+    pg = self.settings("bad", "varies")
+    self.refusals_expected(pg)
+    before = (self.sb.studies / "bad" / "study.toml").read_text()
+    self.axis_values(pg).fill("")
+    self.save(pg)
+    expect(self.banner_err(pg)).to_be_visible()
+    expect(self.banner_err(pg)).to_contain_text(re.compile(r"\bn\b"))  # (it names the axis)
+    self.assertEqual((self.sb.studies / "bad" / "study.toml").read_text(), before)
+    self.assertEqual(self.changes(pg), ["axes"])
+    # (put right: saved, the banner gone)
+    self.tab(pg, "varies")
+    self.axis_values(pg).fill("1, 3")
+    self.save(pg)
+    self.sb.wait_for(lambda: self.toml("bad")["axes"]["n"] == [1, 3], 20, msg="study.toml with n = [1, 3]")
+    expect(self.banner_err(pg)).to_have_count(0)
+
+  def test_bad_tasks_marks_field_and_tab(self):
+    """tasks per run that is no number: once the preview has it, the field is marked (ferr, its message below it)
+    and its tab (haserr); the preview's link to the field goes there; put right, the marks go."""
+    pg = self.settings("tasks", "script")
+    field = pg.locator('#study-form [data-s="tasks"]')
+    tab = pg.locator('#study-form .stabs [data-sftab="script"]')
+    expect(field).not_to_have_class(FERR)
+    expect(tab).not_to_have_class(HASERR)
+    field.fill("abc")
+    expect(field).to_have_class(FERR)
+    expect(field).to_have_attribute("aria-invalid", "true")
+    expect(tab).to_have_class(HASERR)
+    box = pg.locator('#study-form [data-ferr="tasks"]')
+    expect(box).to_contain_text("tasks per run")
+    expect(box).to_contain_text("abc")
+    expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).not_to_have_class(HASERR)
+    # (the problem in the preview links to the field)
+    self.tab(pg, "preview")
+    link = pg.locator('#sf-preview a[data-sffield="tasks"]')
+    expect(link).to_be_visible()
+    link.click()
+    expect(tab).to_have_class(ON)
+    expect(field).to_be_focused()
+    field.fill("1")
+    expect(field).not_to_have_class(FERR)
+    expect(tab).not_to_have_class(HASERR)
+    expect(pg.locator('#study-form [data-ferr="tasks"]')).to_have_text("")
+
+  # the TOML tab
+  def test_toml_tab_round_trip(self):
+    """The TOML tab shows study.toml as it is (its comments); saved, the file is the text typed; the form then shows
+    the new values."""
+    f = self.sb.studies / "toml" / "study.toml"
+    pg = self.settings("toml")
+    pg.locator('#study-form [data-stoml="toml"]').click()
+    raw = pg.locator("#study-raw")
+    expect(raw).to_be_visible()
+    self.assertEqual(raw.input_value(), f.read_text())
+    save = pg.locator("#study-toml [data-stomlsave]")
+    expect(save).to_be_disabled()
+    text = raw.input_value().replace("n = [1, 2]", "n = [3, 5]  # changed in the TOML tab")
+    raw.fill(text)
+    expect(save).to_be_enabled()
+    expect(pg.locator("#study-toml [data-stomlstate]")).to_have_text("changed")
+    save.click()
+    self.sb.wait_for(lambda: f.read_text() == text, 20, msg="study.toml as typed")
+    self.assertIn("# a comment the TOML tab keeps", f.read_text())
+    self.assertEqual(self.toml("toml")["axes"]["n"], [3, 5])
+    pg.wait_for_function("() => runToml && runToml.orig.includes('n = [3, 5]')")
+    expect(pg.locator("#study-toml [data-stomlsave]")).to_be_disabled()
+    # (the form: the values saved)
+    pg.locator('#study-toml [data-stoml="form"]').click()
+    pg.wait_for_selector("#study-form .stabs [data-sftab]")
+    self.tab(pg, "varies")
+    self.assertEqual(re.split(r"[,\s]+", self.axis_values(pg).input_value().strip()), ["3", "5"])
+    self.assertEqual(self.changes(pg), [])
+
+  def test_toml_tab_refuses_bad_text(self):
+    """TOML that does not read, or a changed id, is not saved: an error shown, the file as it was; Revert puts the
+    text back as in the file."""
+    f = self.sb.studies / "tomlbad" / "study.toml"
+    pg = self.settings("tomlbad")
+    pg.locator('#study-form [data-stoml="toml"]').click()
+    raw = pg.locator("#study-raw")
+    expect(raw).to_be_visible()
+    before = f.read_text()
+    self.refusals_expected(pg)
+    for bad, says in ((before + "\n[axes\n", "study.toml"), (before.replace('name = "tomlbad"', 'name = "other"'), "tomlbad")):
+      self.assertNotEqual(bad, before)
+      with self.subTest(says=says):
+        pg.locator("#study-raw").fill(bad)
+        pg.locator("#study-toml [data-stomlsave]").click()
+        err = pg.locator("#study-toml > .banner.err")
+        expect(err).to_be_visible()
+        expect(err).to_contain_text(says)
+        self.assertEqual(f.read_text(), before)
+        expect(pg.locator("#study-raw")).to_have_value(bad)  # (what was typed stays, to put right)
+    pg.locator("#study-toml [data-stomlrevert]").click()
+    expect(pg.locator("#study-raw")).to_have_value(before)
+    expect(pg.locator("#study-toml [data-stomlsave]")).to_be_disabled()
+    expect(pg.locator("#study-toml > .banner.err")).to_have_count(0)
+    self.assertEqual(f.read_text(), before)
+
+  # a new study
+  def test_new_study_from_the_page(self):
+    """+ New: a form of a new study (Create); created, it is a numbered directory with study.toml and the job
+    script, and the page goes to it."""
+    pg = self.open("#/runs")
+    self.refusals_expected(pg)  # (the preview of the form before a machine is ticked: no runs)
+    before = {p.name for p in self.sb.studies.iterdir()}
+    pg.locator("#run-list [data-rnew]").click()
+    form = pg.locator("#study-form")
+    expect(form.locator("h3")).to_contain_text("New study")
+    create = form.locator(".row [data-ssave]").first
+    expect(create).to_have_text("Create")
+    expect(form.locator("#sf-location")).to_be_visible()
+    form.locator('[data-s="title"]').fill("From the page")
+    form.locator('[data-sl="targets"][value="local%default"]').check()
+    self.tab(pg, "varies")
+    form.locator('[data-sadd="axes"]').click()
+    self.fill_axis(pg, form.locator('[data-srow="axes"]').last, "m", "3, 4")
+    self.assertEqual(self.changes(pg), [])  # (a new study: nothing to compare with)
+    create.click()
+    pg.wait_for_function("() => /^#\\/runs\\/\\d+$/.test(location.hash)")
+    sid = pg.evaluate("location.hash").split("/")[-1]
+    self.assertNotIn(sid, before)
+    d = self.sb.studies / sid
+    data = self.sb.wait_for(lambda: (d / "study.toml").exists() and tomllib.loads((d / "study.toml").read_text()), 20)
+    self.assertEqual(data["code"], "demo")
+    self.assertEqual(data["targets"], ["local%default"])
+    self.assertEqual(data["title"], "From the page")
+    self.assertEqual(data["axes"]["m"], [3, 4])
+    self.assertTrue((d / data["script"]).read_text().strip(), "the job script written")
+    expect(pg.locator("#run-list")).to_contain_text("From the page")
+    self.assertIn(sid, [s["name"] for s in self.sb.get("/api/studies")["studies"]])
+
+  def test_new_study_without_a_machine_is_not_created(self):
+    """A new study with all but a machine: refused for its machines (targets), no directory made, the form kept."""
+    pg = self.open("#/runs")
+    self.refusals_expected(pg)  # (the preview of the form before a machine is ticked: no runs)
+    before = {p.name for p in self.sb.studies.iterdir()}
+    pg.locator("#run-list [data-rnew]").click()
+    form = pg.locator("#study-form")
+    expect(form.locator("h3")).to_contain_text("New study")
+    form.locator('[data-s="title"]').fill("No machine")
+    self.tab(pg, "varies")
+    form.locator('[data-sadd="axes"]').click()
+    self.fill_axis(pg, form.locator('[data-srow="axes"]').last, "m", "3, 4")
+    form.locator(".row [data-ssave]").first.click()
+    expect(self.banner_err(pg)).to_be_visible()
+    expect(self.banner_err(pg)).to_contain_text("targets")
+    self.assertEqual({p.name for p in self.sb.studies.iterdir()}, before)
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs")
+    self.assertEqual(pg.evaluate("readStudyForm().title"), "No machine")  # (the form kept, to put right)
+    self.assertNotIn("No machine", [s.get("title") for s in self.sb.get("/api/studies")["studies"]])
+
+  # job scripts of some machines
+  def test_one_target_has_no_add_job_button(self):
+    """With one machine there is no other to give a job script of its own: no button, no cards, no caret."""
+    pg = self.settings("demo", "script")
+    panel = pg.locator('[data-sfpanel="script"]')
+    expect(panel.locator("[data-jadd]")).to_have_count(0)
+    expect(panel.locator("[data-jcard]")).to_have_count(0)
+    expect(panel.locator("a.jcaret")).to_have_count(0)
+    expect(panel.locator('[data-jbody="0"]')).to_be_visible()
+
+  def test_add_job_script_for_other_machine_and_save(self):
+    """+ Job script for other machines: a card (open, its machines' list open), job script 1 gets a header; a machine
+    ticked there leaves job script 1; saved, study.toml has [[job]] with it and its script in a file of its own."""
+    pg = self.settings("two", "script")
+    self.refusals_expected(pg)
+    panel = pg.locator('[data-sfpanel="script"]')
+    expect(panel.locator("a.jcaret")).to_have_count(0)
+    add = panel.locator("[data-jadd]")
+    expect(add).to_have_text("+ Job script for other machines")
+    add.click()
+    card = panel.locator('[data-jcard="1"]')
+    expect(card).to_be_visible()
+    expect(card.locator('[data-jbody="1"]')).to_be_visible()
+    expect(card.locator('details.jpick[data-job="1"]')).to_have_attribute("open", "")
+    self.assertEqual(card.locator('textarea[data-j="script"]').input_value().strip(),
+                     (self.sb.studies / "two" / "job.sh").read_text().strip())  # (job script 1's to start from)
+    # (job script 1: a header with its caret, closed now there are several; both machines; one it has cannot be
+    # unticked there)
+    expect(panel.locator('a.jcaret[data-jtoggle="0"]')).to_have_text("▸")
+    expect(panel.locator('[data-jbody="0"]')).to_be_hidden()
+    expect(card.locator('a.jcaret[data-jtoggle="1"]')).to_have_text("▾")
+    pick0 = panel.locator('details.jpick[data-job="0"] summary')
+    expect(pick0).to_contain_text("local%default")
+    expect(pick0).to_contain_text("local%other")
+    expect(panel.locator('[data-jm="local%default"][data-job="0"]')).to_be_disabled()
+    # (saving before a machine is ticked: refused)
+    self.save(pg)
+    expect(self.banner_err(pg)).to_contain_text("tick the machines")
+    self.assertNotIn("job", self.toml("two"))
+    # (local%other to job script 2)
+    card = pg.locator('[data-sfpanel="script"] [data-jcard="1"]')
+    if card.locator('details.jpick[data-job="1"]').get_attribute("open") is None:
+      card.locator('details.jpick[data-job="1"] summary').click()
+    card.locator('[data-jm="local%other"][data-job="1"]').check()
+    panel = pg.locator('[data-sfpanel="script"]')
+    expect(panel.locator('details.jpick[data-job="1"] summary')).to_contain_text("local%other")
+    pick0 = panel.locator('details.jpick[data-job="0"] summary')
+    expect(pick0).to_contain_text("local%default")
+    expect(pick0).not_to_contain_text("local%other")
+    panel.locator('[data-jcard="1"] textarea[data-j="script"]').fill(OTHER_JOB)
+    self.assertIn("jobs", self.changes(pg))
+    self.save(pg)
+    self.sb.wait_for(lambda: "job" in self.toml("two"), 20, msg="study.toml with [[job]]")
+    jobs = self.toml("two")["job"]
+    self.assertEqual(len(jobs), 1)
+    self.assertEqual(jobs[0]["machines"], ["local%other"])
+    self.assertEqual((self.sb.studies / "two" / jobs[0]["script"]).read_text(), OTHER_JOB)
+    self.assertNotEqual(jobs[0]["script"], self.toml("two")["script"])
+    self.wait_saved(pg, "f.jobs && f.jobs.length === 1")
+    self.assertEqual(self.changes(pg), [])
+
+  def test_several_job_scripts_start_closed_and_toggle(self):
+    """With several job scripts each starts closed; its caret (or its title) opens and closes it."""
+    pg = self.settings("twojobs", "script")
+    panel = pg.locator('[data-sfpanel="script"]')
+    expect(panel.locator("[data-jcard]")).to_have_count(1)
+    for k in ("0", "1"):
+      expect(panel.locator(f'[data-jbody="{k}"]')).to_be_hidden()
+      expect(panel.locator(f'a.jcaret[data-jtoggle="{k}"]')).to_have_text("▸")
+    expect(panel.locator('details.jpick[data-job="1"] summary')).to_contain_text("local%other")
+    expect(panel.locator('details.jpick[data-job="0"] summary')).not_to_contain_text("local%other")
+    caret = panel.locator('a.jcaret[data-jtoggle="1"]')
+    caret.click()
+    expect(panel.locator('[data-jbody="1"]')).to_be_visible()
+    expect(caret).to_have_text("▾")
+    expect(panel.locator('[data-jbody="0"]')).to_be_hidden()  # (the other stays as it was)
+    self.assertEqual(panel.locator('[data-jcard="1"] textarea[data-j="script"]').input_value(), OTHER_JOB)
+    caret.click()
+    expect(panel.locator('[data-jbody="1"]')).to_be_hidden()
+    expect(caret).to_have_text("▸")
+    panel.locator('b.jtitle[data-jtoggle="0"]').click()  # (by its title)
+    expect(panel.locator('[data-jbody="0"]')).to_be_visible()
+    expect(panel.locator('a.jcaret[data-jtoggle="0"]')).to_have_text("▾")
+    self.assertEqual(self.changes(pg), [])  # (opening and closing changes nothing)
+
+  def test_field_in_closed_job_script_opens_it(self):
+    """The preview's link to a field with a problem (tasks per run) in a job script that is closed opens it, the
+    field focused (the other job script stays closed)."""
+    pg = self.settings("twojobs", "script")
+    body = pg.locator('[data-sfpanel="script"] [data-jbody="0"]')
+    caret = pg.locator('[data-sfpanel="script"] a.jcaret[data-jtoggle="0"]')
+    # (tasks per run wrong in both job scripts: no run without the problem, the preview says it, with the link)
+    caret2 = pg.locator('[data-sfpanel="script"] a.jcaret[data-jtoggle="1"]')
+    caret2.click()
+    pg.locator('[data-jcard="1"] [data-j="tasks"]').fill("abc")
+    caret2.click()
+    expect(pg.locator('[data-sfpanel="script"] [data-jbody="1"]')).to_be_hidden()
+    caret.click()
+    expect(body).to_be_visible()
+    field = pg.locator('#study-form [data-s="tasks"]')
+    field.fill("abc")
+    expect(field).to_have_class(FERR)
+    caret.click()
+    expect(body).to_be_hidden()
+    self.tab(pg, "preview")
+    link = pg.locator('#sf-preview a[data-sffield="tasks"]')
+    expect(link).to_be_visible()
+    link.click()
+    expect(pg.locator('.stabs [data-sftab="script"]')).to_have_class(ON)
+    expect(body).to_be_visible()
+    expect(caret).to_have_text("▾")
+    expect(field).to_be_focused()
+    expect(pg.locator('[data-sfpanel="script"] [data-jbody="1"]')).to_be_hidden()  # (only the one with the field)
+
+  def test_untick_machine_gives_it_back_to_job_script_1(self):
+    """A machine unticked in the job script that has it goes back to job script 1 (not saved: the form changed)."""
+    pg = self.settings("twojobs", "script")
+    panel = pg.locator('[data-sfpanel="script"]')
+    panel.locator('details.jpick[data-job="1"] summary').click()
+    box = panel.locator('[data-jm="local%other"][data-job="1"]')
+    expect(box).to_be_checked()
+    box.uncheck()
+    expect(panel.locator('details.jpick[data-job="0"] summary')).to_contain_text("local%other")
+    expect(panel.locator('details.jpick[data-job="1"] summary')).not_to_contain_text("local%other")
+    self.assertEqual(self.changes(pg), ["jobs"])
+    self.assertEqual(pg.evaluate("readStudyForm().jobs.map(j => j.machines)"), [[]])
+    self.assertEqual(self.toml("twojobs")["job"][0]["machines"], ["local%other"])
+
+  def test_remove_job_script(self):
+    """✕ Remove of a job script that differs from job script 1 asks first (no: it stays); removed, the one left is
+    open with no caret; saved, study.toml has no [[job]] and its file is gone."""
+    d = self.sb.studies / "rmjobs"
+    pg = self.settings("rmjobs", "script")
+    panel = pg.locator('[data-sfpanel="script"]')
+    rm = panel.locator('[data-jdel="1"]')
+    pg.once("dialog", lambda dl: dl.dismiss())
+    rm.click()
+    expect(panel.locator('[data-jcard="1"]')).to_have_count(1)
+    self.assertEqual(self.changes(pg), [])
+    pg.once("dialog", lambda dl: dl.accept())
+    rm.click()
+    expect(panel.locator("[data-jcard]")).to_have_count(0)
+    expect(panel.locator("a.jcaret")).to_have_count(0)
+    expect(panel.locator('[data-jbody="0"]')).to_be_visible()
+    self.assertEqual(self.changes(pg), ["jobs"])
+    self.save(pg)
+    self.sb.wait_for(lambda: "job" not in self.toml("rmjobs"), 20, msg="study.toml without [[job]]")
+    self.assertFalse((d / "job.other.sh").exists())
+    self.assertTrue((d / "job.sh").exists())
+    self.wait_saved(pg, "f.jobs && f.jobs.length === 0")
+    self.assertEqual(self.changes(pg), [])
+
+
+  def test_remove_axis_and_save(self):
+    """An axis removed (its row's Remove): the varies tab changed; saved, study.toml has the other axis only."""
+    pg = self.settings("rmaxis", "varies")
+    rows = pg.locator('[data-srow="axes"]')
+    expect(rows).to_have_count(2)
+    self.assertEqual(rows.nth(1).locator('[data-r="name"]').input_value(), "k")
+    rows.nth(1).locator('[data-srm="axes"]').click()
+    expect(rows).to_have_count(1)
+    expect(rows.first.locator('[data-r="name"]')).to_have_value("n")
+    self.assertEqual(self.changes(pg), ["axes"])
+    expect(pg.locator('.stabs [data-sftab="varies"] .dot')).to_be_visible()
+    self.save(pg)
+    self.sb.wait_for(lambda: "k" not in self.toml("rmaxis")["axes"], 20, msg="study.toml without the axis k")
+    self.assertEqual(self.toml("rmaxis")["axes"], {"n": [1, 2]})
+    self.wait_saved(pg, "f.axes && f.axes.length === 1")
+    self.assertEqual(self.changes(pg), [])
+
+  def test_leaving_unsaved_changes_asks_first(self):
+    """Another tab of the study with changes not saved: asked first (no: the form stays, the change in it; yes: left,
+    the file untouched). A field changed and put back as it was is no change: nothing asked."""
+    pg = self.settings("leave", "varies")
+    before = (self.sb.studies / "leave" / "study.toml").read_text()
+    asked = []
+    answer = {"accept": False}
+    def on_dialog(dl):
+      asked.append(dl.message)
+      dl.accept() if answer["accept"] else dl.dismiss()
+    pg.on("dialog", on_dialog)
+    runs_tab = pg.locator('#run-view [data-rtab="runs"]')
+    vals = self.axis_values(pg)
+    vals.fill("1, 2, 9")
+    runs_tab.click()
+    self.sb.wait_for(lambda: asked, 10, every=0.05, msg="a confirmation asked")
+    expect(pg.locator('#run-view [data-rtab="settings"]')).to_have_class(ON)
+    expect(self.axis_values(pg)).to_have_value("1, 2, 9")
+    self.assertEqual(self.changes(pg), ["axes"])
+    answer["accept"] = True
+    runs_tab.click()
+    expect(runs_tab).to_have_class(ON)
+    expect(pg.locator("#study-form")).to_have_count(0)
+    self.assertEqual(len(asked), 2)
+    self.assertEqual((self.sb.studies / "leave" / "study.toml").read_text(), before)
+    # (back in the form: as saved; changed and put back: nothing asked on leaving)
+    pg.locator('#run-view [data-rtab="settings"]').click()
+    pg.wait_for_selector("#study-form .stabs [data-sftab]")
+    self.tab(pg, "varies")
+    vals = self.axis_values(pg)
+    self.assertEqual(re.split(r"[,\s]+", vals.input_value().strip()), ["1", "2"])
+    original = vals.input_value()
+    vals.fill("1, 2, 9")
+    vals.fill(original)
+    self.assertEqual(self.changes(pg), [])
+    runs_tab.click()
+    expect(runs_tab).to_have_class(ON)
+    self.assertEqual(len(asked), 2, asked)
+
+  def test_remove_unchanged_job_script_asks_nothing(self):
+    """A job script just added (job script 1's text) removed: nothing asked, the form as saved again."""
+    pg = self.settings("addrm", "script")
+    asked = []
+    pg.on("dialog", lambda dl: (asked.append(dl.message), dl.dismiss()))
+    panel = pg.locator('[data-sfpanel="script"]')
+    panel.locator("[data-jadd]").click()
+    expect(panel.locator('[data-jcard="1"]')).to_be_visible()
+    self.assertEqual(self.changes(pg), ["jobs"])
+    panel.locator('[data-jdel="1"]').click()
+    expect(panel.locator("[data-jcard]")).to_have_count(0)
+    expect(panel.locator("a.jcaret")).to_have_count(0)
+    expect(panel.locator('[data-jbody="0"]')).to_be_visible()
+    self.assertEqual(asked, [])
+    self.assertEqual(self.changes(pg), [])
+    self.assertNotIn("job", self.toml("addrm"))
+
+  def test_delete_study(self):
+    """Delete in the form asks first (no: nothing removed); yes: the study's directory gone, the page at the studies,
+    the study no longer listed."""
+    d = self.sb.studies / "gone"
+    pg = self.settings("gone")
+    delete = pg.locator("#study-form [data-sdelete]").first
+    pg.once("dialog", lambda dl: dl.dismiss())
+    delete.click()
+    expect(pg.locator("#study-form")).to_be_visible()
+    self.assertTrue((d / "study.toml").exists())
+    pg.once("dialog", lambda dl: dl.accept())
+    delete.click()
+    self.sb.wait_for(lambda: not d.exists(), 20, msg="the study's directory removed")
+    pg.wait_for_function("() => location.hash === '#/runs'")
+    expect(pg.locator('#run-list a[href="#/runs/gone"]')).to_have_count(0)
+    self.assertNotIn("gone", [s["name"] for s in self.sb.get("/api/studies")["studies"]])
+    self.assertTrue((self.sb.studies / "demo" / "study.toml").exists())  # (only it)
+
+if __name__ == "__main__":
+  unittest.main()

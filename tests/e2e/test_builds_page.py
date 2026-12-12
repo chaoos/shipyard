@@ -1,0 +1,420 @@
+"""The builds matrix: a cell of code@machine, its Update button, its detail (the log by phase, the stages, the
+history), #/build/ID, and a failing build shown as failed with its error."""
+
+import os
+import re
+import signal
+import unittest
+import urllib.parse
+from pathlib import Path
+
+from tests.e2e.base import PageTest, expect
+from tests.support import git
+from shipyard.common import ACTIVE
+
+CELL = 'td.cell[data-code="{code}"][data-machine="local%default"][data-variant="default"]'
+ON = re.compile(r"\bon\b")
+
+BROKEN_CMAKE = """\
+cmake_minimum_required(VERSION 3.16)
+project(broken CXX)
+add_executable(broken main.cpp)
+install(TARGETS broken)
+"""
+BROKEN_MAIN = "int main() { return this_is_not_defined; }\n"
+
+# a build that waits (its build step: a script that writes its pid, then sleeps) until it is cancelled
+SLOW_CMAKE = """\
+cmake_minimum_required(VERSION 3.16)
+project(slow NONE)
+add_custom_target(wait ALL COMMAND sh {script})
+"""
+
+
+def cell(pg, code="demo"):
+  return pg.locator(CELL.format(code=code))
+
+
+def wait_build(sb, bid, timeout=180):
+  """The build once it has ended (through the API)."""
+  return sb.wait_for(lambda: (b := sb.get(f"/api/build/{bid}"))["state"] not in ACTIVE and b, timeout, msg=f"build {bid}")
+
+
+def queue(sb, code):
+  return sb.post("/api/build", {"builds": [{"code": code, "machine": "local%default"}], "deps": True})["ids"][0]
+
+
+def pane(pg, name):
+  return pg.locator(f'#detail .segs [data-pane="{name}"]')
+
+
+def alive(pid):
+  """The process runs (not gone, not a zombie)."""
+  try:
+    return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+  except (OSError, IndexError):
+    return False
+
+
+def kill_sleep(pid):
+  """Stop the slow build's sleep if it is still there (only it: its command line checked)."""
+  try:
+    if alive(pid) and b"sleep" in Path(f"/proc/{pid}/cmdline").read_bytes():
+      os.kill(pid, signal.SIGKILL)
+  except OSError:
+    pass
+
+
+def git_code(sb, name, files, **toml):
+  """A code NAME (CMake) in a git repository of its own under the sandbox."""
+  d = sb.tmp / name
+  d.mkdir()
+  for f, text in files.items():
+    (d / f).write_text(text)
+  git("init", "-q", "-b", "main", cwd=d)
+  git("add", "-A", cwd=d)
+  git("commit", "-q", "-m", name, cwd=d)
+  sb.write(f"codes/{name}.toml", f"""\
+    [codes.{name}]
+    path = "{d}"
+    machines = ["local"]
+    build_system = "cmake"
+    """)
+  return d
+
+
+class NeverBuiltCellTest(PageTest):
+  """A cell nothing was built in yet: what it shows, and its detail."""
+  study = False
+
+  def test_cell_never_built_with_update(self):
+    pg = self.open("")
+    c = cell(pg)
+    expect(c.locator(".badge")).to_have_text("never built")
+    btn = c.locator("button[data-build]")
+    expect(btn).to_be_enabled()
+    plan = self.sb.get("/api/state")["rows"][0]["cells"]["local%default"]["plan"]
+    self.assertEqual(btn.get_attribute("title"), f"Update: {plan}")  # (says what an update would do)
+    expect(c.locator(".cellerr")).to_have_count(0)
+    expect(pg.locator("#recent tr[data-id]")).to_have_count(0)
+
+  def test_click_cell_opens_detail(self):
+    pg = self.open("")
+    cell(pg).locator(".badge").click()
+    d = pg.locator("#detail .detail")
+    expect(d.locator("h3")).to_have_accessible_name("demo@local%default")
+    expect(d).to_contain_text("Never built.")
+    expect(d.locator(".hist")).to_have_text("none")
+    expect(cell(pg)).to_have_class(re.compile(r"\bsel\b"))
+    expect(d.locator('[data-do="update"]')).to_be_enabled()
+    self.assertEqual(pg.evaluate("location.hash"), "#demo@local%25default")
+
+  def test_cell_hash_opens_detail_and_close_clears_it(self):
+    pg = self.open("#demo@local%25default")
+    d = pg.locator("#detail .detail")
+    expect(d.locator("h3")).to_have_accessible_name("demo@local%default")
+    expect(cell(pg)).to_have_class(re.compile(r"\bsel\b"))
+    d.locator('[data-do="close"]').click()
+    expect(pg.locator("#detail .detail")).to_have_count(0)
+    expect(cell(pg)).not_to_have_class(re.compile(r"\bsel\b"))
+    self.assertEqual(pg.evaluate("location.hash"), "")
+
+  def assertScript(self, pre, text):
+    """The script view shows this script, line by line (once it has it)."""
+    want = [l for l in text.splitlines() if l.strip()]
+    expect(pre).to_contain_text(want[-1])
+    self.assertEqual([l for l in pre.inner_text().splitlines() if l.strip()], want)
+
+  def test_script_tabs_show_next_build(self):
+    """Never built: the script tabs show what the next build would run (the cmake commands of the code)."""
+    pg = self.open("#demo@local%25default")
+    d = pg.locator("#detail .detail")
+    expect(d.locator("h3")).to_be_visible()
+    pre = d.locator("pre[data-scriptv]")
+    preview = self.sb.get("/api/cell?" + urllib.parse.urlencode(
+      {"code": "demo", "machine": "local%default", "variant": "default"}))["preview"]
+    d.locator('.tabs [data-tab="build"]').click()
+    expect(d.locator('.tabs [data-tab="build"]')).to_have_class(ON)
+    self.assertScript(pre, preview["build_sh"])  # (the script of the next build, as the server makes it)
+    expect(pre).to_contain_text("cmake --build")
+    expect(pre).to_contain_text(str(self.sb.root / "envs/default/build/demo/default"))
+    d.locator('.tabs [data-tab="configure"]').click()
+    expect(d.locator('.tabs [data-tab="configure"]')).to_have_class(ON)
+    self.assertScript(pre, preview["configure_sh"])
+    expect(pre).to_contain_text("-DCMAKE_BUILD_TYPE=Release")  # (build_type of the code)
+
+
+class UpdateFromMatrixTest(PageTest):
+  """The Update button of a cell builds it; the cell follows it to up to date, marked new until clicked."""
+  study = False
+
+  def test_update_button_builds_the_cell(self):
+    pg = self.open("")
+    c = cell(pg)
+    expect(c.locator(".badge")).to_have_text("never built")
+    c.locator("button[data-build]").click()
+    expect(c.locator("button[data-build]")).to_be_disabled()  # (no second click while it is queued or runs)
+    expect(pg.locator("#toast")).to_contain_text("Queued: update")
+    bid = self.sb.wait_for(lambda: [b["id"] for b in self.sb.get("/api/state")["builds"] if b["code"] == "demo"],
+                           msg="the build of the page")[0]
+    b = wait_build(self.sb, bid)
+    self.assertEqual(b["state"], "done", self.sb.get(f"/api/build/{bid}/log?offset=0")["text"])
+    self.assertEqual((b["code"], b["machine"], b["variant"]), ("demo", "local%default", "default"))
+    expect(c.locator(".badge")).to_have_text("up to date", timeout=30000)
+    expect(c).to_contain_text(f"build {bid}")
+    expect(c).to_contain_text(b["sha"][:10])
+    expect(c.locator("button[data-build]")).to_be_enabled()
+    # finished since it was looked at: a yellow border, counted in the tab Builds, until it is clicked
+    expect(c).to_have_class(re.compile(r"\bnew\b"))
+    expect(pg.locator("#nav-builds .nact .ok")).to_have_text("✓ 1")
+    c.locator(".badge").click()
+    expect(cell(pg)).not_to_have_class(re.compile(r"\bnew\b"))
+    expect(pg.locator("#nav-builds .nact .ok")).to_have_count(0)
+    expect(pg.locator(f'#detail .hist [data-b="{bid}"]')).to_have_class(ON)
+    expect(pg.locator(f'#recent tr[data-id="{bid}"] .badge')).to_have_text("done")
+
+
+class UpdateFromDetailTest(PageTest):
+  """Update in a cell's detail: the job shows in its history and its log, by phase, as it goes."""
+  study = False
+
+  def test_update_in_detail_shows_log_and_stages(self):
+    pg = self.open("#demo@local%25default")
+    d = pg.locator("#detail .detail")
+    expect(d).to_contain_text("Never built.")
+    for s in ("configure", "compile", "install"):  # (never ran: no mark)
+      expect(d.locator(f'[data-do="{s}"] .sm')).to_have_count(0)
+    d.locator('[data-do="update"]').click()
+    hist = pg.locator("#detail .hist [data-b]")
+    expect(hist).to_have_count(1, timeout=30000)
+    bid = int(hist.first.get_attribute("data-b"))
+    b = wait_build(self.sb, bid)
+    self.assertEqual(b["state"], "done")
+    expect(pg.locator(f'#detail .hist [data-b="{bid}"] .badge')).to_have_text("done", timeout=30000)
+    expect(pg.locator("#detail h3 + .badge")).to_have_text("up to date")
+    expect(cell(pg).locator(".badge")).to_have_text("up to date")
+    # each stage it ran: succeeded (✓)
+    for s in ("configure", "compile", "install"):
+      expect(pg.locator(f'#detail [data-do="{s}"] .sm.ok')).to_have_text("✓")
+    # the log: the part shown follows the phase (the last: install); every part it ran has text, test none
+    expect(pane(pg, "install")).to_have_class(ON)
+    expect(pg.locator("#logpre")).to_contain_text("Installing:")
+    expect(pg.locator("#logpre")).to_contain_text("install/demo/default/bin/demo")
+    for p in ("prep", "configure", "build", "install"):
+      expect(pane(pg, p)).not_to_have_class(re.compile(r"\bempty\b"))
+    expect(pane(pg, "test")).to_have_class(re.compile(r"\bempty\b"))
+    self.assertTrue((self.sb.root / "envs/default/install/demo/default/bin/demo").is_file())
+
+
+class FinishedBuildsTest(PageTest):
+  """Two updates of demo (the second skips configure) and a failing build of a code that does not compile."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    git_code(sb, "broken", {"CMakeLists.txt": BROKEN_CMAKE, "main.cpp": BROKEN_MAIN})
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      sb = cls.sb
+      cls.d1 = wait_build(sb, queue(sb, "demo"))
+      cls.d2 = wait_build(sb, queue(sb, "demo"))
+      cls.f1 = wait_build(sb, queue(sb, "broken"))
+      # (checked here: a failure in setUpClass skips tearDownClass, which stops the server and removes the sandbox)
+      assert cls.d1["state"] == cls.d2["state"] == "done", (cls.d1, cls.d2)
+      assert cls.f1["state"] == "failed", cls.f1
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def test_done_cell(self):
+    pg = self.open("")
+    c = cell(pg)
+    expect(c.locator(".badge")).to_have_text("up to date")
+    expect(c).to_contain_text(f"build {self.d2['id']}")
+    expect(c).to_contain_text(self.d2["sha"][:10])
+    expect(c.locator(".bt")).to_have_text("Release")  # (the build type it was built as)
+    expect(c.locator(".cellerr")).to_have_count(0)
+    expect(c.locator("button[data-build]")).to_be_enabled()
+
+  def test_failed_cell_shows_error(self):
+    pg = self.open("")
+    c = cell(pg, "broken")
+    expect(c.locator(".badge")).to_have_text("failed")
+    err = c.locator(".cellerr")
+    expect(err).to_have_count(1)
+    expect(err).to_contain_text(f"build {self.f1['id']}: {self.f1['error']}")
+    expect(c.locator("button[data-build]")).to_be_enabled()  # (it can be tried again)
+    row = pg.locator(f'#recent tr[data-id="{self.f1["id"]}"]')
+    expect(row.locator(".badge")).to_have_text("failed")
+    expect(row).to_contain_text(self.f1["error"])
+    # the tab Builds: nothing running, nothing new (all of it there before the page was first opened)
+    expect(pg.locator("#nav-builds .nact span")).to_have_count(0)
+
+  def test_build_route_shows_log_by_phase(self):
+    bid = self.d1["id"]
+    pg = self.open(f"#/build/{bid}")
+    d = pg.locator("#detail .detail")
+    expect(d.locator("h3")).to_have_accessible_name("demo@local%default")
+    expect(pg.locator(f'#detail .hist [data-b="{bid}"]')).to_have_class(ON)
+    expect(pg.locator(f'#detail .hist [data-b="{self.d2["id"]}"]')).not_to_have_class(ON)
+    expect(cell(pg)).to_have_class(re.compile(r"\bsel\b"))
+    log = pg.locator("#logpre")
+    expect(pane(pg, "install")).to_have_class(ON)  # (finished: the last part it ran)
+    want = {"prep": f"[shipyard] update {bid}: demo@local%default:default, {self.d1['sha'][:10]}",
+            "configure": "[shipyard] configure (first time in this build directory)",
+            "build": "Built target demo",
+            "install": "[shipyard] install"}
+    for p, text in want.items():
+      with self.subTest(part=p):
+        pane(pg, p).click()
+        expect(pane(pg, p)).to_have_class(ON)
+        expect(log).to_contain_text(text)
+    # shipyard's own lines marked as such; a part holds only its own phase
+    pane(pg, "prep").click()
+    expect(log.locator(".sy").first).to_contain_text(f"[shipyard] update {bid}")
+    expect(log).not_to_contain_text("Built target demo")
+    pane(pg, "build").click()
+    expect(log).not_to_contain_text("[shipyard] configure (")
+    expect(log).not_to_contain_text("Installing:")
+
+  def test_part_not_run_shows_the_job_before(self):
+    """Build 2 skipped configure: its Configure part is build 1's, said so; History switches the job shown."""
+    d1, d2 = self.d1["id"], self.d2["id"]
+    pg = self.open(f"#/build/{d2}")
+    expect(pg.locator(f'#detail .hist [data-b="{d2}"]')).to_have_class(ON)
+    expect(pane(pg, "configure")).to_contain_text(f"· {d1}")
+    pane(pg, "configure").click()
+    expect(pg.locator("#detail .partver")).to_contain_text(f"update {d1}")
+    expect(pg.locator("#detail .partver")).to_contain_text(f"update {d2} did not run this part")
+    expect(pg.locator("#logpre")).to_contain_text("[shipyard] configure (first time in this build directory)")
+    pane(pg, "prep").click()
+    expect(pg.locator("#logpre")).to_contain_text("[shipyard] configure: skipped")
+    expect(pg.locator("#logpre")).to_contain_text(f"[shipyard] update {d2}:")
+    pg.locator(f'#detail .hist [data-b="{d1}"]').click()
+    expect(pg.locator(f'#detail .hist [data-b="{d1}"]')).to_have_class(ON)
+    pane(pg, "prep").click()
+    expect(pg.locator("#logpre")).to_contain_text(f"[shipyard] update {d1}:")
+    expect(pg.locator("#logpre")).not_to_contain_text(f"[shipyard] update {d2}:")
+
+  def test_failed_build_route_shows_failing_part(self):
+    fid = self.f1["id"]
+    pg = self.open(f"#/build/{fid}")
+    d = pg.locator("#detail .detail")
+    expect(d.locator("h3")).to_have_accessible_name("broken@local%default")
+    expect(pg.locator("#detail h3 + .badge")).to_have_text("failed")
+    expect(pg.locator(f'#detail .hist [data-b="{fid}"] .badge')).to_have_text("failed")
+    expect(d).to_contain_text(f"update {fid}: failed")
+    expect(d).to_contain_text(self.f1["error"])
+    # the stage it failed in: ✗; the one before it: ✓; the one after it never ran
+    expect(d.locator('[data-do="compile"] .sm.bad')).to_have_text("✗")
+    expect(d.locator('[data-do="configure"] .sm.ok')).to_have_text("✓")
+    expect(d.locator('[data-do="install"] .sm')).to_have_count(0)
+    # the log stops in the build part, with the compiler's error
+    expect(pane(pg, "build")).to_have_class(ON)
+    expect(pane(pg, "install")).to_have_class(re.compile(r"\bempty\b"))
+    expect(pg.locator("#logpre")).to_contain_text("this_is_not_defined")
+    expect(pg.locator("#logpre")).to_contain_text("error:")
+
+  def test_recent_row_opens_its_build(self):
+    pg = self.open("")
+    pg.locator(f'#recent tr[data-id="{self.d1["id"]}"] td').first.click()
+    expect(pg.locator("#detail h3")).to_have_accessible_name("demo@local%default")
+    expect(pg.locator(f'#detail .hist [data-b="{self.d1["id"]}"]')).to_have_class(ON)
+    self.assertEqual(pg.evaluate("location.hash"), "#demo@local%25default")
+    pg.locator(f'#recent tr[data-id="{self.f1["id"]}"] td').first.click()
+    expect(pg.locator("#detail h3")).to_have_accessible_name("broken@local%default")
+    expect(pg.locator(f'#detail .hist [data-b="{self.f1["id"]}"]')).to_have_class(ON)
+    expect(cell(pg, "broken")).to_have_class(re.compile(r"\bsel\b"))
+    expect(cell(pg)).not_to_have_class(re.compile(r"\bsel\b"))
+
+  def test_unknown_build_route_says_so(self):
+    pg = self.open("#/build/9999")
+    expect(pg.locator("#toast")).to_contain_text("build 9999:")
+    expect(pg.locator("#detail .detail")).to_have_count(0)
+    # (the 404 of /api/build/9999, logged by the browser, is the expected one: nothing else)
+    other = [e for e in pg.errors if not re.fullmatch(r"console: Failed to load resource: .*\b404\b.*", e)]
+    self.assertEqual(other, [])
+    pg.errors.clear()
+
+  def test_mark_as_unread(self):
+    """Mark as unread: the detail closes, the cell is new again (yellow, counted in the tab Builds) until clicked."""
+    pg = self.open(f"#/build/{self.d2['id']}")
+    expect(pg.locator(f'#detail .hist [data-b="{self.d2["id"]}"]')).to_have_class(ON)
+    expect(cell(pg)).not_to_have_class(re.compile(r"\bnew\b"))
+    pg.locator('#detail [data-do="unread"]').click()
+    expect(pg.locator("#detail .detail")).to_have_count(0)
+    expect(cell(pg)).to_have_class(re.compile(r"\bnew\b"))
+    expect(cell(pg, "broken")).not_to_have_class(re.compile(r"\bnew\b"))
+    expect(pg.locator("#nav-builds .nact .ok")).to_have_text("✓ 1")
+    expect(pg.locator("#nav-builds .nact .err")).to_have_count(0)
+    cell(pg).locator(".badge").click()
+    expect(cell(pg)).not_to_have_class(re.compile(r"\bnew\b"))
+    expect(pg.locator("#nav-builds .nact .ok")).to_have_count(0)
+
+  def test_state_chip_and_query_filter_the_matrix(self):
+    pg = self.open("")
+    expect(cell(pg)).to_have_count(1)
+    expect(cell(pg, "broken")).to_have_count(1)
+    failed = pg.locator('#mchips [data-mst="failed"]')
+    expect(failed).to_have_text(re.compile(r"failed\s+1$"))
+    failed.click()
+    expect(failed).to_have_class(ON)
+    expect(cell(pg, "broken")).to_have_count(1)
+    expect(cell(pg)).to_have_count(0)  # (up to date: left out)
+    pg.locator('#mchips [data-mclear]').click()
+    expect(cell(pg)).to_have_count(1)
+    pg.locator("#mq").fill("demo")
+    expect(cell(pg)).to_have_count(1)
+    expect(cell(pg, "broken")).to_have_count(0)
+
+
+
+class CancelRunningBuildTest(PageTest):
+  """A build that runs until cancelled: the cell and the detail while it runs, Cancel in the detail stops it."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    cls.pidfile = sb.tmp / "slow.pid"
+    script = sb.tmp / "wait.sh"
+    script.write_text(f'echo $$ > "{cls.pidfile}"\nexec sleep 120\n')
+    git_code(sb, "slow", {"CMakeLists.txt": SLOW_CMAKE.format(script=script)})
+
+  def test_running_build_cancelled_from_detail(self):
+    sb = self.sb
+    pg = self.open("#slow@local%25default")
+    d = pg.locator("#detail .detail")
+    expect(d).to_contain_text("Never built.")
+    expect(d.locator('[data-do="cancel"]')).to_have_count(0)  # (nothing to cancel)
+    d.locator('[data-do="update"]').click()
+    pid = int(sb.wait_for(lambda: self.pidfile.exists() and self.pidfile.read_text().strip(), 120,
+                          msg="the slow build's build step"))
+    self.addCleanup(kill_sleep, pid)
+    hist = pg.locator("#detail .hist [data-b]")
+    expect(hist).to_have_count(1)
+    bid = int(hist.first.get_attribute("data-b"))
+    self.assertEqual(sb.get(f"/api/build/{bid}")["state"], "running")
+    # while it runs: the cell's Update disabled (saying why), the tab Builds counts it, its log follows the build part
+    btn = cell(pg, "slow").locator("button[data-build]")
+    expect(btn).to_be_disabled()
+    expect(btn).to_have_attribute("title", "a job of it is running")
+    expect(pg.locator("#nav-builds .nact .run")).to_have_text("▶ 1")
+    expect(pane(pg, "build")).to_have_class(ON, timeout=30000)
+    expect(pane(pg, "build").locator(".live")).to_have_count(1)
+    expect(pg.locator("#detail .queue")).to_contain_text(f"{bid} (running)")
+    pg.locator('#detail [data-do="cancel"]').click()
+    b = wait_build(sb, bid, timeout=60)
+    self.assertEqual(b["state"], "cancelled", b)
+    sb.wait_for(lambda: not alive(pid), 30, msg="the build step stopped")
+    expect(pg.locator(f'#detail .hist [data-b="{bid}"] .badge')).to_have_text("cancelled", timeout=30000)
+    expect(pg.locator('#detail [data-do="cancel"]')).to_have_count(0)
+    expect(btn).to_be_enabled()
+    expect(pg.locator("#nav-builds .nact .run")).to_have_count(0)
+    expect(pane(pg, "build").locator(".live")).to_have_count(0)
+
+
+if __name__ == "__main__":
+  unittest.main()

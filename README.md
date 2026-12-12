@@ -1159,3 +1159,9 @@ host:443`); the build's log says whether the tunnel answers where it runs (`[shi
 Only builds (update, configure, build, install) use it, on the node they start on: a wrapper that
 moves the build elsewhere (`srun`) leaves it behind. shipyard must run while the build downloads (the
 web page, or `shipyard update` following it). Not part of the recipe: changing it makes nothing stale.
+
+## Tests
+
+`python -m unittest discover -s tests -t .` runs the unit tests and the end-to-end tests (`shipyard serve`
+and the CLI in a sandbox with a fake Slurm, the page in Chromium through Playwright); GitHub Actions runs
+them on every push. See [tests/README.md](tests/README.md).

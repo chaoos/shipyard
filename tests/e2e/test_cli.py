@@ -1,0 +1,595 @@
+"""The command line end to end (shipyard … in a sandbox): status before and after a build, update and its log,
+builds, show, explain, an update again (nothing changed; a change not committed), a failing build (broken code, broken CMakeLists), cancel, the study commands (list, plan,
+try, status --trial, results, log, cancel, reset), and the errors (exit 2) of unknown codes, machines, studies, specs."""
+
+from __future__ import annotations
+import csv
+import io
+import os
+import re
+import shutil
+import subprocess
+import time
+import unittest
+from pathlib import Path
+
+from tests.support import Sandbox, git
+
+BUILD_RE = re.compile(r"^\s*(\d+)\s+(\w+)\s+(\w+)\s+(\S+)", re.M)  # (shipyard builds: id, state, kind, code@target:variant)
+
+
+def status_cells(out: str) -> dict:
+  """shipyard status (by code) as {code: {target: the rest of its line}}."""
+  cells, code = {}, None
+  for line in out.splitlines():
+    if line and not line.startswith(" "):
+      code = line.split()[0]
+      cells[code] = {}
+    elif line.startswith("  ") and code:
+      target, _, rest = line.strip().partition(" ")
+      cells[code][target] = rest.strip()
+  return cells
+
+
+def builds_of(sb: Sandbox, n=50) -> dict:
+  """shipyard builds as {id: (state, kind, name)}."""
+  return {int(i): (st, kind, name) for i, st, kind, name in BUILD_RE.findall(sb.cli("builds", "-n", n).stdout)}
+
+
+def head(path: Path) -> str:
+  return subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def add_code(sb: Sandbox, name: str, files: dict | None = None) -> Path:
+  """A code NAME: a copy of the demo repository (files changed and committed), on machine local."""
+  d = sb.tmp / name
+  shutil.copytree(sb.code, d)
+  if files:
+    for rel, text in files.items():
+      (d / rel).write_text(text)
+    git("commit", "-qam", f"{name}: changed", cwd=d)
+  sb.write(f"codes/{name}.toml", f"""\
+    [codes.{name}]
+    path = "{d}"
+    machines = ["local"]
+    build_system = "cmake"
+    """)
+  return d
+
+
+def wait_no_process_of(sb: Sandbox, timeout=60):
+  """Until no process has the sandbox's state directory on its command line (a shipyard drive in the background)."""
+  key = str(sb.state).encode()
+
+  def none():
+    for p in Path("/proc").iterdir():
+      if p.name.isdigit() and p.name != str(os.getpid()):
+        try:
+          if key in (p / "cmdline").read_bytes():
+            return False
+        except OSError:
+          pass
+    return True
+  sb.wait_for(none, timeout, msg="a shipyard process of the sandbox still runs")
+
+
+def procs_in(path: Path) -> list:
+  """Pids of processes (of this user) whose working directory is under path (a build's commands)."""
+  found = []
+  for p in Path("/proc").iterdir():
+    if p.name.isdigit():
+      try:
+        cwd = os.readlink(p / "cwd")
+      except OSError:
+        continue
+      if cwd == str(path) or cwd.startswith(str(path) + "/"):
+        found.append(int(p.name))
+  return found
+
+
+class CliErrorsTest(unittest.TestCase):
+  """Unknown codes, machines, variants, studies and bad specs: a message on stderr and exit 2 (nothing built)."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.sb.close()
+
+  def fails(self, *args, code=2, own=True) -> str:
+    """shipyard ARGS fails with exit code; own: its message is shipyard's (not argparse's usage)."""
+    r = self.sb.cli(*args, check=False)
+    self.assertEqual(r.returncode, code, f"{args}: {r.stdout}\n{r.stderr}")
+    if own and code == 2:
+      self.assertTrue(r.stderr.startswith("shipyard: "), r.stderr)
+    return r.stderr
+
+  def test_unknown_code_machine_variant(self):
+    for cmd in ("update", "show", "explain"):
+      with self.subTest(cmd=cmd):
+        err = self.fails(cmd, "nope@local")
+        self.assertIn("No code 'nope'", err)
+        self.assertIn("known: demo", err)
+        err = self.fails(cmd, "demo@nowhere")
+        self.assertIn("No machine 'nowhere'", err)
+        self.assertIn("local%default", err)
+        err = self.fails(cmd, "demo@local:novar")
+        self.assertIn("no variant 'novar'", err)
+    self.assertEqual(builds_of(self.sb), {}, "a failed request queued builds")
+
+  def test_bad_spec(self):
+    err = self.fails("update", "a b@!!")
+    self.assertIn("Not code@machine:variant", err)
+
+  def test_log_and_cancel_without_builds(self):
+    for cmd in ("log", "errors", "warnings"):
+      self.assertIn("No builds yet", self.fails(cmd))
+    self.assertIn("not found", self.fails("log", "99"))
+    self.assertIn("No build of", self.fails("log", "demo@local%default"))
+    self.assertIn("not found", self.fails("cancel", "99"))
+
+  def test_unknown_study(self):
+    for args in (("study", "plan", "nope"), ("study", "status", "nope"), ("study", "results", "nope"),
+                 ("study", "try", "nope", "--point", "n=1", "--on", "local", "--repeats", "1")):
+      with self.subTest(args=args):
+        err = self.fails(*args)
+        self.assertIn("'nope'", err)
+        self.assertIn("demo", err)  # (the studies there are)
+
+  def test_study_with_unknown_target(self):
+    self.sb.add_study("badtarget", """\
+      name = "badtarget"
+      code = "demo"
+      targets = ["nowhere"]
+      script = "job.sh"
+      [axes]
+      n = [1]
+      """)
+    self.addCleanup(shutil.rmtree, self.sb.studies / "badtarget")
+    self.assertIn("no machine 'nowhere'", self.fails("study", "plan", "badtarget"))
+    out = self.sb.cli("study", "list").stdout  # (the others listed still, this one with its problem)
+    self.assertRegex(out, r"(?m)^badtarget: .*no machine 'nowhere'")
+    self.assertRegex(out, r"(?m)^demo\s+demo on local%default")
+
+  def test_try_needs_valid_repeats_and_values(self):
+    base = ("study", "try", "demo", "--point", "n=1", "--on", "local%default")
+    self.assertIn("repeat", self.fails(*base, "--repeats", "0"))
+    r = self.sb.cli(*base, "--repeats", "1", "--values", "bad", check=False)
+    self.assertNotEqual(r.returncode, 0)  # (exit 1 today, its own message: not pinned)
+    self.assertIn("NAME=VALUE", r.stderr)
+    self.assertIn("--repeats", self.fails(*base, own=False))  # (argparse: it is required)
+    self.assertEqual(builds_of(self.sb), {})
+    self.assertIn("no trial runs", self.sb.cli("study", "status", "demo", "--trial").stdout)
+
+  def test_unknown_run(self):
+    err = self.fails("study", "log", "demo", "n=9", "--trial")
+    self.assertIn("no run n=9", err)
+    self.assertIn("no run n=1", self.fails("study", "reset", "demo", "n=1"))
+
+
+class CliBuildTest(unittest.TestCase):
+  """One update of demo@local, and what status, builds, log, show and explain say before and after it."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = sb = Sandbox()
+    try:
+      cls.before = {k: sb.cli("status", *a).stdout for k, a in
+                    (("all", ()), ("never", ("--never",)), ("failed", ("--failed",)), ("by", ("--by", "machine")))}
+      cls.update = sb.cli("update", "demo@local")
+      cls.bid = int(re.match(r"update (\d+): ", cls.update.stdout).group(1))
+    except BaseException:
+      sb.close()
+      raise
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.sb.close()
+
+  def test_status_before_build(self):
+    cells = status_cells(self.before["all"])
+    self.assertEqual(list(cells), ["demo"])
+    self.assertTrue(cells["demo"]["local%default"].startswith("never built"), cells)
+    self.assertIn(head(self.sb.code)[:10], self.before["all"].splitlines()[0])  # (the clone's commit)
+    self.assertIn("never built", status_cells(self.before["never"])["demo"]["local%default"])
+    self.assertEqual(self.before["failed"].strip(), "Nothing matches.")
+    by = self.before["by"].splitlines()
+    self.assertEqual(by[0], "local%default")
+    self.assertRegex(by[1], r"^\s+demo\s+never built")
+
+  def test_update_runs_every_step_and_installs(self):
+    out = self.update.stdout
+    self.assertEqual(out.splitlines()[0], f"update {self.bid}: demo@local%default:default (queued)")
+    steps = re.findall(r"(?m)\[shipyard\] (configure|build|install)(?= \(|$)", out)
+    self.assertEqual(steps, ["configure", "build", "install"])
+    self.assertIn("Built target demo", out)
+    self.assertEqual(out.strip().splitlines()[-1], f"--- update {self.bid}: demo@local%default:default done")
+    prog = self.sb.root / "envs/default/install/demo/default/bin/demo"
+    r = subprocess.run([prog, "--n", "4"], capture_output=True, text=True, cwd=self.sb.tmp, check=True)
+    self.assertIn("time: 2.000", r.stdout)
+
+  def test_status_after_build(self):
+    out = self.sb.cli("status").stdout
+    line = status_cells(out)["demo"]["local%default"]
+    self.assertTrue(line.startswith("up to date"), line)
+    self.assertIn(f"{head(self.sb.code)[:10]} on main", line)
+    self.assertIn(f"build {self.bid}", line)
+    self.assertEqual(self.sb.cli("status", "--never").stdout.strip(), "Nothing matches.")
+    self.assertEqual(self.sb.cli("status", "--stale").stdout.strip(), "Nothing matches.")
+    self.assertIn("demo", status_cells(self.sb.cli("status", "demo@local").stdout))  # (a filter: its machine, no env)
+    self.assertIn("demo", status_cells(self.sb.cli("status", "@*%default").stdout))
+    self.assertEqual(self.sb.cli("status", "@other").stdout.strip(), "Nothing matches.")
+
+  def test_builds_lists_the_update(self):
+    out = self.sb.cli("builds").stdout
+    self.assertEqual(builds_of(self.sb), {self.bid: ("done", "update", "demo@local%default:default")})
+    self.assertIn(f"{head(self.sb.code)[:10]} on main", out)
+
+  def test_log_by_id_spec_and_last(self):
+    by_id = self.sb.cli("log", self.bid).stdout
+    self.assertIn("[shipyard] configure (first time in this build directory)", by_id)
+    self.assertIn("Built target demo", by_id)
+    self.assertEqual(by_id.strip().splitlines()[-1], f"--- update {self.bid}: demo@local%default:default done")
+    self.assertEqual(self.sb.cli("log").stdout, by_id)  # (the last build)
+    self.assertEqual(self.sb.cli("log", "demo@local%default").stdout, by_id)
+
+  def test_log_phase(self):
+    conf = self.sb.cli("log", self.bid, "-p", "configure").stdout
+    self.assertIn("Configuring done", conf)
+    self.assertNotIn("Built target demo", conf)
+    self.assertNotIn("[shipyard] install", conf)
+    build = self.sb.cli("log", self.bid, "-p", "build").stdout
+    self.assertIn("Built target demo", build)
+    self.assertNotIn("Configuring done", build)
+    self.assertNotIn("Installing:", build)
+    inst = self.sb.cli("log", self.bid, "-p", "install").stdout
+    self.assertIn("bin/demo", inst)
+    self.assertNotIn("Built target demo", inst)
+
+  def test_show(self):
+    out = self.sb.cli("show", "demo@local").stdout
+    self.assertTrue(out.startswith("### demo@local%default:default"), out[:200])
+    for part in ("# env.sh", "# configure.sh", "# build.sh"):
+      self.assertIn(part, out)
+    conf = out.split("# configure.sh", 1)[1].split("# build.sh", 1)[0]
+    self.assertIn("-DCMAKE_BUILD_TYPE=Release", conf)  # (build_type of the code)
+    self.assertIn(f"-DCMAKE_INSTALL_PREFIX={self.sb.root}/envs/default/install/demo/default", conf)
+    self.assertIn(f"cmake --build {self.sb.root}/envs/default/build/demo/default -j 2", out)  # (jobs = 2 of the machine)
+    self.assertEqual(self.sb.cli("show", "demo").stdout.count("### "), 1)  # (parts left out: every machine of it)
+
+  def test_explain(self):
+    full = self.sb.cli("explain", "demo@local").stdout
+    self.assertTrue(full.startswith("### demo@local%default:default\nbuild system: cmake"), full[:200])
+    for section in ("configure", "build", "install"):
+      self.assertRegex(full, rf"(?m)^{section}: generated \(build system cmake\)")
+    self.assertRegex(full, r"(?m)^\s+build_type\s+= Release$")
+    self.assertRegex(full, r"(?m)^\s+-DCMAKE_BUILD_TYPE\b.*\bbuild_type\b.*\bcode demo\b")  # (where it comes from)
+    only = self.sb.cli("explain", "demo@local", "-c", "configure").stdout
+    self.assertRegex(only, r"(?m)^configure: generated")
+    self.assertNotRegex(only, r"(?m)^(build|install): ")
+
+
+class CliFailureTest(unittest.TestCase):
+  """A code that builds, then a commit that breaks it: stale, then a failed update (exit 1) and what status, builds,
+  log and errors say; a code whose CMakeLists stops its configure; a queued build cancelled."""
+
+  BROKEN = "int main() { this is not C++; }\n"
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = sb = Sandbox(study=False)
+    try:
+      cls.other = add_code(sb, "other")
+      cls.first = sb.cli("update", "other@local")
+      cls.ok_sha = head(cls.other)
+      (cls.other / "main.cpp").write_text(cls.BROKEN)
+      git("commit", "-qam", "broken", cwd=cls.other)
+      cls.stale = sb.cli("status", "--stale").stdout
+      cls.failed = sb.cli("update", "other@local", check=False)
+      cls.bad = add_code(sb, "badcmake", {"CMakeLists.txt": "cmake_minimum_required(VERSION 3.16)\nproject(bad CXX)\n"
+                                                             "message(FATAL_ERROR \"deliberately broken\")\n"})
+      cls.badrun = sb.cli("update", "badcmake@local", check=False)
+    except BaseException:
+      sb.close()
+      raise
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.sb.close()
+
+  def ids(self, r):
+    return [int(i) for i in re.findall(r"(?m)^update (\d+): ", r.stdout)]
+
+  def test_commit_makes_it_stale(self):
+    self.assertEqual(self.first.returncode, 0)
+    cells = status_cells(self.stale)
+    self.assertEqual(list(cells), ["other"])  # (demo, never built, is not stale)
+    line = cells["other"]["local%default"]
+    self.assertTrue(line.startswith("stale"), line)
+    self.assertIn("(code changed)", line)
+    self.assertIn(self.ok_sha[:10], line)  # (what is built there still)
+
+  def test_failed_update_exits_1_with_the_compiler_error(self):
+    r, bid = self.failed, self.ids(self.failed)[0]
+    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+    self.assertIn("error", r.stdout)
+    self.assertIn("main.cpp:1:", r.stdout)
+    self.assertRegex(r.stdout.strip().splitlines()[-1], rf"^--- update {bid}: other@local%default:default failed \(.+\)$")
+    self.assertNotIn("[shipyard] install", r.stdout)  # (it stops at the failed step)
+
+  def test_status_and_builds_after_the_failure(self):
+    bid, ok = self.ids(self.failed)[0], self.ids(self.first)[0]
+    line = status_cells(self.sb.cli("status", "--failed").stdout)["other"]["local%default"]
+    self.assertTrue(line.startswith("failed"), line)
+    self.assertIn(f"build {ok}", line)  # (the build that is there, and the one that failed)
+    self.assertIn(f"(build {bid}: ", line)
+    b = builds_of(self.sb)
+    self.assertEqual(b[ok][0], "done")
+    self.assertEqual(b[bid][:2], ("failed", "update"))
+    row = next(l for l in self.sb.cli("builds").stdout.splitlines() if l.split()[0] == str(bid))
+    self.assertIn(head(self.other)[:10], row)
+    self.assertRegex(row, r"exit code \d+$")  # (its error)
+
+  def test_errors_of_the_failed_build(self):
+    out = self.sb.cli("errors", "other@local%default").stdout
+    self.assertRegex(out, r"(?m)^error .*main\.cpp:1:\d+: ")
+    self.assertRegex(out, r"(?m)^--- update \d+: other@local%default:default: 0 warnings .*1 errors$")
+
+  def test_log_of_a_part_it_skipped(self):
+    """The failed update did not configure (nothing changed): its configure part is that of the update before."""
+    bid, ok = self.ids(self.failed)[0], self.ids(self.first)[0]
+    out = self.sb.cli("log", "other@local%default", "-p", "configure").stdout
+    self.assertIn(f"update {bid} did not run configure: that of update {ok}", out)
+    self.assertIn("Configuring done", out)
+    self.assertIn("[shipyard] configure: skipped", self.sb.cli("log", bid).stdout)
+
+  def test_broken_cmakelists(self):
+    r, bid = self.badrun, self.ids(self.badrun)[0]
+    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+    self.assertIn("deliberately broken", r.stdout)
+    self.assertNotRegex(r.stdout, r"(?m)\[shipyard\] build$")
+    last = r.stdout.strip().splitlines()[-1]
+    self.assertTrue(last.startswith(f"--- update {bid}: badcmake@local%default:default failed (configure"), last)
+    self.assertEqual(builds_of(self.sb)[bid][0], "failed")
+    line = status_cells(self.sb.cli("status", "badcmake").stdout)["badcmake"]["local%default"]
+    self.assertTrue(line.startswith("failed"), line)
+    self.assertIn(f"(build {bid}: configure", line)
+
+  def test_cancel_a_queued_build(self):
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      try:
+        [bid] = y.request([("demo", "local%default", "default")])  # (no engine runs here: it stays queued)
+      finally:
+        y.db.close()
+    self.assertEqual(builds_of(self.sb)[bid][0], "queued")
+    self.assertEqual(self.sb.cli("cancel", bid).stdout.strip(), f"build {bid}: cancelled")
+    self.assertEqual(builds_of(self.sb)[bid][0], "cancelled")
+    r = self.sb.cli("cancel", bid, check=False)
+    self.assertEqual(r.returncode, 2)
+    self.assertIn(f"Build {bid} is cancelled", r.stderr)
+    r = self.sb.cli("cancel", self.ids(self.first)[0], check=False)  # (one that ended)
+    self.assertEqual(r.returncode, 2)
+    self.assertIn("is done", r.stderr)
+
+
+class CliCancelRunningTest(unittest.TestCase):
+  """update -d returns at once (the build goes on in the background); cancel stops it while it runs."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = sb = Sandbox(study=False)
+    add_code(sb, "slow", {"CMakeLists.txt": "cmake_minimum_required(VERSION 3.16)\nproject(slow CXX)\n"
+                                            "execute_process(COMMAND sleep 120)\nadd_executable(demo main.cpp)\n"})
+
+  @classmethod
+  def tearDownClass(cls):
+    try:
+      wait_no_process_of(cls.sb)
+    finally:
+      cls.sb.close()
+
+  def test_detach_then_cancel_while_running(self):
+    t = time.time()
+    r = self.sb.cli("update", "slow@local", "-d")
+    self.assertLess(time.time() - t, 30)  # (not the 120 s of its configure)
+    bid = int(re.match(r"update (\d+): slow@local%default:default \(queued\)", r.stdout).group(1))
+    self.addCleanup(self.sb.cli, "cancel", bid, check=False)  # (should the test fail before it cancels)
+    self.assertIn(f"shipyard log -f {bid}", r.stdout)
+    self.sb.wait_for(lambda: builds_of(self.sb)[bid][0] == "running", 60, 0.3, msg="the build running")
+    self.sb.wait_for(lambda: procs_in(self.sb.root), 60, 0.3, msg="its configure running on the machine")
+    self.assertTrue(status_cells(self.sb.cli("status", "--running").stdout)["slow"]["local%default"])
+    self.assertEqual(self.sb.cli("cancel", bid).stdout.strip(), f"build {bid}: asked to stop")
+    self.sb.wait_for(lambda: builds_of(self.sb)[bid][0] == "cancelled", 60, 0.5, msg="the build cancelled")
+    self.sb.wait_for(lambda: not procs_in(self.sb.root), 30, 0.3, msg="its configure (sleep 120) stopped")
+    log = self.sb.cli("log", bid).stdout
+    self.assertIn("[shipyard] configure", log)
+    self.assertNotRegex(log, r"(?m)\[shipyard\] build$")  # (stopped in its configure)
+    self.assertTrue(log.strip().endswith(f"--- update {bid}: slow@local%default:default cancelled"), log[-300:])
+    self.assertEqual(self.sb.cli("status", "--running").stdout.strip(), "Nothing matches.")
+    self.assertFalse((self.sb.root / "envs/default/install/slow/default/bin/demo").exists())
+
+
+class CliRebuildTest(unittest.TestCase):
+  """Updates of demo again: with nothing changed (no configure, nothing compiled), then with a change not committed
+  (stale, +changes; the update builds what is in the clone)."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = sb = Sandbox(study=False)
+    try:
+      cls.first = sb.cli("update", "demo@local")
+      cls.again = sb.cli("update", "demo@local")
+      cls.sha = head(sb.code)
+      main = sb.code / "main.cpp"
+      main.write_text(main.read_text().replace("0.5 * n", "0.25 * n"))  # (not committed)
+      cls.stale = sb.cli("status").stdout
+      cls.dirty = sb.cli("update", "demo@local")
+      cls.after = sb.cli("status").stdout
+    except BaseException:
+      sb.close()
+      raise
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.sb.close()
+
+  def bid(self, r) -> int:
+    return int(re.match(r"update (\d+): ", r.stdout).group(1))
+
+  def test_update_again_skips_configure_and_compiles_nothing(self):
+    first, again = self.first.stdout, self.again.stdout
+    self.assertIn("Building CXX object", first)
+    self.assertRegex(again, r"(?m)\[shipyard\] configure: skipped")
+    self.assertNotIn("Configuring done", again)
+    self.assertNotIn("Building CXX object", again)
+    self.assertRegex(again, r"(?m)\[shipyard\] install$")
+    self.assertGreater(self.bid(self.again), self.bid(self.first))
+    self.assertEqual({b: s[0] for b, s in builds_of(self.sb).items()},
+                     {self.bid(self.first): "done", self.bid(self.again): "done", self.bid(self.dirty): "done"})
+
+  def test_errors_of_a_clean_build(self):
+    out = self.sb.cli("errors", self.bid(self.first)).stdout
+    self.assertRegex(out, rf"(?m)^--- update {self.bid(self.first)}: .*\b0 errors$")
+    self.assertNotRegex(out, r"(?m)^error ")
+
+  def test_change_not_committed_makes_it_stale(self):
+    header = self.stale.splitlines()[0]
+    self.assertIn("+changes", header)  # (the clone's state)
+    line = status_cells(self.stale)["demo"]["local%default"]
+    self.assertTrue(line.startswith("stale"), line)
+    self.assertIn("(code changed)", line)
+    self.assertIn(f"{self.sha[:10]} on main, build {self.bid(self.again)}", line)  # (what is built there)
+    self.assertNotIn("+changes", line)
+
+  def test_update_builds_the_change_not_committed(self):
+    self.assertIn("Building CXX object", self.dirty.stdout)  # (main.cpp compiled again)
+    line = status_cells(self.after)["demo"]["local%default"]
+    self.assertTrue(line.startswith("up to date"), line)
+    self.assertIn("+changes", line)
+    self.assertIn(f"build {self.bid(self.dirty)}", line)
+    prog = self.sb.root / "envs/default/install/demo/default/bin/demo"
+    r = subprocess.run([prog, "--n", "4"], capture_output=True, text=True, cwd=self.sb.tmp, check=True)
+    self.assertIn("time: 1.000", r.stdout)  # (0.25 * 4: the change, not the commit's 0.5 * 4)
+
+
+class CliStudyTest(unittest.TestCase):
+  """The study demo (n = 1, 2 on local%default): plan, a Try of n=1 (it builds demo first), status --trial, results,
+  log, list; a Try of n=2 held running: reset refused, study cancel, then reset."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = sb = Sandbox()
+    try:
+      cls.plan = sb.cli("study", "plan", "demo")
+      cls.status = sb.cli("study", "status", "demo").stdout
+      cls.tried = sb.cli("study", "try", "demo", "--point", "n=1", "--on", "local%default", "--repeats", "1")
+      cls.completed("n=1")
+    except BaseException:
+      sb.close()
+      raise
+
+  @classmethod
+  def tearDownClass(cls):
+    try:
+      cls.sb.wait_jobs()
+      wait_no_process_of(cls.sb)
+    finally:
+      cls.sb.close()
+
+  @classmethod
+  def completed(cls, point):
+    return cls.sb.wait_for(lambda: re.search(rf"(?m)^\s+{re.escape(point)}\s+completed",
+                                             o := cls.sb.cli("study", "status", "demo", "--trial").stdout) and o,
+                           120, msg=f"trial run {point} completed")
+
+  def test_plan(self):
+    out = self.plan.stdout
+    self.assertEqual(self.plan.returncode, 0)
+    self.assertTrue(out.startswith("demo: demo:default on local%default, 2 runs (n 2)"), out)
+    self.assertRegex(out, r"(?m)^builds \(1\):\n\s+never built\s+demo@local%default")
+    self.assertRegex(out, r"(?m)^\s+n=1\s+new$")
+    self.assertRegex(out, r"(?m)^\s+n=2\s+new$")
+    self.assertIn(head(self.sb.code)[:12], out)  # (the commit it would pin)
+    after = self.sb.cli("study", "plan", "demo").stdout  # (the Try built it)
+    self.assertRegex(after, r"(?m)^builds \(1\):\n\s+up to date\s+demo@local%default")
+
+  def test_status_before_anything_was_submitted(self):
+    self.assertIn("nothing submitted yet", self.status)
+
+  def test_try_builds_then_submits(self):
+    out = self.tried.stdout
+    self.assertRegex(out, r"(?m)^1 trial runs to submit; builds: \d+$")
+    self.assertRegex(out, r"(?m)^--- update \d+: demo@local%default:default done$")
+    self.assertRegex(out, r"(?m)^submitted: 1 ")
+    self.assertIn("study status demo --trial", out)
+
+  def test_status_trial(self):
+    out = self.completed("n=1")
+    self.assertRegex(out, r"^demo: \d+ completed")
+    self.assertRegex(out, r"(?m)^local%default$")
+    self.assertNotRegex(out, r"(?m)^\s+n=2\s")  # (only the point tried)
+
+  def test_trials_stay_out_of_the_study(self):
+    self.assertIn("nothing submitted yet", self.sb.cli("study", "status", "demo").stdout)
+    self.assertRegex(self.sb.cli("study", "list").stdout, r"(?m)^demo\s+demo on local%default: not submitted")
+    r = self.sb.cli("study", "results", "demo")
+    path = Path(r.stdout.splitlines()[0].split(" (")[0])
+    self.assertEqual(path, self.sb.studies / "demo/results/results.csv")
+    rows = list(csv.DictReader(io.StringIO(path.read_text())))
+    self.assertEqual(rows, [])
+
+  def test_results_trial(self):
+    r = self.sb.cli("study", "results", "demo", "--trial")
+    first, _, table = r.stdout.partition("\n")
+    path = Path(first.split(" (")[0])
+    self.assertEqual(path, self.sb.studies / "demo/trial/results/results.csv")
+    self.assertEqual(table, path.read_text())  # (it prints the file)
+    rows = [x for x in csv.DictReader(io.StringIO(table)) if x["n"] == "1"]
+    self.assertEqual(len(rows), 1, table)
+    row = rows[0]
+    self.assertEqual((row["target"], row["repeat"], row["state"]), ("local%default", "1", "completed"))
+    self.assertEqual(row["commit"], head(self.sb.code))
+    self.assertTrue(row["stdout"])
+    self.assertIn("time: 0.500", (path.parent / row["stdout"]).read_text())  # (kept in the results folder)
+
+  def test_log_of_a_trial_run(self):
+    r = self.sb.cli("study", "log", "demo", "n=1", "--trial")
+    self.assertIn("--- stdout\ndemo n=1\ntime: 0.500", r.stdout)
+    self.assertEqual(r.stdout.strip().splitlines()[-1], "--- local%default n=1 r1: completed")
+    by_target = self.sb.cli("study", "log", "demo", "n=1", "--trial", "--target", "local").stdout
+    self.assertEqual(by_target, r.stdout)
+
+  def test_reset_refused_under_way_then_cancel_and_reset(self):
+    (self.sb.slurm / "hold").touch()
+    try:
+      self.sb.cli("study", "try", "demo", "--point", "n=2", "--on", "local%default", "--repeats", "1")
+    finally:
+      (self.sb.slurm / "hold").unlink()
+    self.addCleanup(self.sb.cli, "study", "cancel", "demo", "n=2", "--trial", check=False)  # (should the test fail)
+    self.sb.wait_for(lambda: re.search(r"(?m)^\s+n=2\s+running", self.sb.cli("study", "status", "demo", "--trial").stdout),
+                     60, msg="n=2 running")
+    r = self.sb.cli("study", "reset", "demo", "n=2", "--trial", check=False)
+    self.assertEqual(r.returncode, 2)
+    self.assertIn("cancel it first", r.stderr)
+    out = self.sb.cli("study", "cancel", "demo", "n=2", "--trial").stdout
+    self.assertTrue(out.startswith("1 runs cancelled"), out)
+    self.sb.wait_for(lambda: re.search(r"(?m)^\s+n=2\s+cancelled", self.sb.cli("study", "status", "demo", "--trial").stdout),
+                     60, msg="n=2 cancelled")
+    there = [d for d in (self.sb.root / "studies").rglob("n=2") if d.is_dir()]  # (its directory on the machine)
+    self.assertTrue(there, "no directory of the run n=2 on the machine")
+    out = self.sb.cli("study", "reset", "demo", "n=2", "--trial").stdout
+    self.assertEqual(out.strip(), "demo: local%default n=2 r1 deleted")
+    self.assertEqual([d for d in there if d.exists()], [])
+    self.assertTrue([d for d in (self.sb.root / "studies").rglob("n=1") if d.is_dir()])  # (the other run's stays)
+    status = self.sb.cli("study", "status", "demo", "--trial").stdout
+    self.assertNotRegex(status, r"(?m)^\s+n=2\s")
+    self.assertRegex(status, r"(?m)^\s+n=1\s+completed")  # (the other run stays)
+    self.assertFalse((self.sb.studies / "demo/trial/runs/local@default/n=2").exists())
+    self.assertTrue((self.sb.studies / "demo/trial/runs/local@default/n=1/r1").is_dir())
+
+
+if __name__ == "__main__":
+  unittest.main()
