@@ -9,15 +9,15 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from .hub import EOF, SSH, TIMESTAMPER, git, job_script, job_state_sh
-from .common import (ACTIVE, BAD, CONFIG_LOG_MAX, CONFIGURED, JOB_KINDS, KEEP_JOBS, KIND_LABEL, LOG_CHUNK, MARK, POLL_SECONDS, STAGES,
-                     log)
-from .logs import (COUNT_SH, parse_listing, PROGRESS_GREP, fingerprint_diff, fingerprint_sh, log_sections, missing_of, parse_progress,
-                   parse_tests, scan_diagnostics, tests_text)
-from .machines import Machine
-from .buildsys import cache_compare, parse_cache
-from .names import base_of, on_branch, parse_spec, ref_name
-from .tunnel import PREFLIGHT
+from ..hub import EOF, SSH, TIMESTAMPER, git, job_script, job_state_sh
+from ..common import (ACTIVE, BAD, CONFIG_LOG_MAX, CONFIGURED, JOB_KINDS, KEEP_JOBS, KIND_LABEL, LOG_CHUNK, MARK, POLL_SECONDS, STAGES,
+                      log)
+from ..logs import (COUNT_SH, parse_listing, PROGRESS_GREP, fingerprint_diff, fingerprint_sh, log_sections, missing_of, parse_progress,
+                    parse_tests, scan_diagnostics, tests_text)
+from ..machines import Machine
+from ..buildsys import cache_compare, parse_cache
+from ..names import base_of, on_branch, parse_spec, ref_name
+from ..tunnel import PREFLIGHT
 
 
 class Jobs:
