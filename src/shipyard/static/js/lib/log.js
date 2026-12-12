@@ -1,6 +1,6 @@
 // Logs and file views: their lines in blocks, the boxes over them (line numbers, timestamps, autoscroll); ANSI colours
 import {app} from '../app.js';
-import {partVer, renderDetail} from '../page.js';
+import {partVer, renderDetail} from '../builds/detail.js';
 import {esc, fmtSecs} from './util.js';
 // the options of the log view (kept in the browser): autoscroll, timestamps, line numbers; by default timestamps only
 export let autoScroll = false, logOpt = {ts: true, ln: false};

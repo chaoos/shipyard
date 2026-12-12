@@ -1,0 +1,528 @@
+// A cell's detail: its builds, the build log in parts, stages, chips, warnings and errors, targets and tests
+import {app} from '../app.js';
+import {ANSI, autoScroll, fmtLog, lnWidth, logAppend, logChunks, logOptsHtml, logPreCls, scriptView, textView} from '../lib/log.js';
+import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText, toast} from '../lib/util.js';
+import {combo, comboHtml, comboRender} from '../lib/widgets.js';
+import {buildBadge, explainHtml, instancesHtml, versionRef} from '../page.js';
+import {cellKey, pend, runTests, settle, stage} from './actions.js';
+import {lastDone, matrixCell, remoteDetail, renderMatrix} from './matrix.js';
+let logOffset = 0, logBusy = false;
+// The log of the shown build, split at shipyard's markers into its phases: prep (checkout, clean, environment),
+// configure ([shipyard] configure (…)) and build ([shipyard] build). logPane: the part chosen (null: the current one).
+const PANES = [['prep', 'Preparation'], ['configure', 'Configure'], ['build', 'Build'], ['install', 'Install'], ['test', 'Test']];
+const emptyLog = () => ({prep: '', configure: '', build: '', install: '', test: ''});
+let logHtml = emptyLog(), logPending = '', logNote = '', shownPane = null;
+export let logPhase = 'prep';
+// While a log is loading (the first read, from the machine for a running build, and a long log in chunks),
+// the log area says so, and the parts show once it caught up: logLoading = {size} or null.
+let logLoading = {size: null};
+// Each part of the log has versions of its own: a part the shown job did not run (Build alone: no configure)
+// shows the last job before it that ran it, and older versions can be chosen (partVer). otherLogs: those parts,
+// loaded from the server ({html, offset, size, busy, ansi}, by "id:part").
+export let partVer = {};
+let otherLogs = {};
+function partSource(p) {
+  const d = app.cellData || {builds: []}, b = d.builds.find(x => x.id === app.shownBuild);
+  if (!b) return null;
+  if (partVer[p] && partVer[p] !== app.shownBuild && d.builds.some(x => x.id === partVer[p])) return partVer[p];
+  if (p === 'prep' || logHtml[p].trim() || (b.sections && b.sections.includes(p))) return b.id;
+  const before = d.builds.find(x => x.id < b.id && x.sections && x.sections.includes(p));
+  return before ? before.id : null;
+}
+// A part is outdated when a job after it (up to the shown one) ran an earlier stage, or cleaned: e.g. the build
+// part after a Configure, which it did not run on. (The shown job: also the parts it ran so far.)
+const STAGE_ORDER = {configure: 1, build: 2, install: 3, test: 4};
+const partsOf = j => [...new Set([...(j.sections || []), ...(j.id === app.shownBuild ? Object.keys(logHtml).filter(k => logHtml[k].trim()) : [])])];
+// what a later job changed, said once: "configure 34 (configured again)", "update 40 (configured and built again)"
+function oldText(o) {
+  const what = o.why === 'cleaned' ? 'removed the build directory'
+    : o.why.split(', ').map(q => ({configure: 'configured', build: 'built', install: 'installed'}[q])).join(' and ') + ' again';
+  return `${kindOf(o.job)} ${o.job.id} ${what} after it`;
+}
+function outdated(p, src, upto = app.shownBuild) {
+  if (!STAGE_ORDER[p] || src === null || !app.cellData) return null;
+  for (const j of app.cellData.builds) {  // (newest first)
+    if (j.id > upto || j.id <= src || (ACTIVE.includes(j.state) && j.id !== app.shownBuild)) continue;  // (the shown one: as far as it got)
+    if (j.kind === 'clean' && j.state === 'done') return {job: j, why: 'cleaned'};
+    const before = partsOf(j).filter(q => STAGE_ORDER[q] && STAGE_ORDER[q] < STAGE_ORDER[p]);
+    if (before.length) return {job: j, why: before.join(', ')};
+  }
+  return null;
+}
+// The stage buttons: an icon, and how the stage stands now: ✓ its last run succeeded and nothing ran before
+// it since, ✗ it failed (tests: some failed), ⚠ outdated by a later earlier stage, ● running; none: never ran.
+function stageStatus(p) {
+  const bs = app.cellData ? app.cellData.builds : [];
+  const run = bs.find(x => x.state === 'running' && x.progress && x.progress.phase === p);
+  if (run) return {mark: 'run', sign: '●', tip: `${kindOf(run)} ${run.id}: running`};
+  const src = bs.find(x => !ACTIVE.includes(x.state) && x.sections && x.sections.includes(p));
+  if (!src) return null;
+  const when = `${kindOf(src)} ${src.id}, ${ago(src.finished)}`;
+  if (src.state !== 'done' && src.phase === p) return {mark: 'bad', sign: '✗', tip: `${p} ${src.state === 'cancelled' ? 'cancelled' : 'failed'} (${when})`};
+  if (p === 'test' && src.tests && (src.tests.exit !== 0 || src.tests.failed))
+    return {mark: 'bad', sign: '✗', tip: `${src.tests.failed ? `${src.tests.failed} of ${src.tests.total} tests failed` : 'tests failed'} (${when})`};
+  const old = outdated(p, src.id, Infinity);
+  if (!old && p === 'build' && src.target) return {mark: 'part', sign: '◐', tip: `only ${src.target} built (${when}): Build builds all`};
+  if (old) return {mark: 'old', sign: '⚠', tip: `ran (${when}), but is not up to date: ${oldText(old)}`};
+  return {mark: 'ok', sign: '✓', tip: `${p === 'test' && src.tests && src.tests.total != null ? src.tests.total + ' tests passed' : 'succeeded'} (${when})`};
+}
+function stageLabel(name, label, part) {
+  const st = part ? stageStatus(part) : null;
+  return `${STAGE_ICON[name]}${label}${st ? `<span class="sm ${st.mark}" title="${esc(st.tip)}">${st.sign}</span>` : ''}`;
+}
+const partVersions = p => (app.cellData ? app.cellData.builds : []).filter(x => (x.sections && x.sections.includes(p)) || (x.id === app.shownBuild && logHtml[p].trim()));
+async function loadOther(id, p) {
+  const k = id + ':' + p, o = otherLogs[k] = otherLogs[k] || {html: '', offset: 0, size: null, busy: false, ansi: {}};
+  if (o.busy || (o.size !== null && o.offset >= o.size)) return;
+  o.busy = true;
+  try {
+    while (o.size === null || o.offset < o.size) {
+      const r = await api(`/api/build/${id}/log?offset=${o.offset}&part=${p}`);
+      const keep = app.ansiState; app.ansiState = o.ansi;  // (its colors carry over its own lines only)
+      if (r.text) o.html += fmtLog(r.text.replace(/\n$/, '')) + '\n';
+      o.ansi = app.ansiState; app.ansiState = keep;
+      o.offset = r.offset; o.size = r.size;
+      if (!r.text) break;
+    }
+  } catch (e) { o.error = e.message; }
+  o.busy = false;
+  renderDetail();
+}
+
+export function resetLog() {
+  logOffset = 0; logLoading = {size: null}; logHtml = emptyLog(); logPhase = 'prep'; logPending = ''; app.logPane = null; logNote = ''; app.ansiState = {};
+  partVer = {};
+  const pre = $('#logpre'); if (pre) pre.innerHTML = '';
+}
+const paneNow = () => app.logPane || logPhase;
+
+// progress of a running build (from its log: cmake [ 48%], ninja [12/400]; the server estimates the time left)
+// memory of a running build's processes (with the machine's: free of total, red when little is left)
+export function memText(p, long) {
+  const m = p && p.mem;
+  if (!m) return '';
+  const low = m.total && m.avail < 0.1 * m.total;
+  return `<span class="mem${low ? ' low' : ''}" title="resident memory of the build's ${m.procs} processes (peak ${fmtMem(m.peak)}); the machine: ${fmtMem(m.avail)} of ${fmtMem(m.total)} available">`
+    + `${fmtMem(m.rss)}` + (long ? ` in ${m.procs} processes · peak ${fmtMem(m.peak)} · machine: ${fmtMem(m.avail)} of ${fmtMem(m.total)} free` : '') + '</span>';
+}
+// the build type (CMAKE_BUILD_TYPE) of a cell: as built, and what the next build configures with if that differs
+export function btChip(bt, built) {
+  if (!bt || (!bt.built && !bt.next)) return '';
+  if ((built || bt.built) && (bt.next || null) !== (bt.built || null))
+    return `<span class="bt change" title="built as ${esc(bt.built || '(none)')}; the next build configures as ${esc(bt.next || '(none)')}">${esc(bt.built || '–')} → ${esc(bt.next || '–')}</span>`;
+  return `<span class="bt" title="CMAKE_BUILD_TYPE">${esc(bt.built || bt.next)}</span>`;
+}
+// the result of a build's tests (its own test step, or the latest test run of it)
+export function testChip(t, run) {
+  if (!t) return '';
+  const total = t.total != null ? t.total : null, ok = t.exit === 0 && !t.failed;
+  const title = (ok ? (total != null ? `${total} tests passed` : 'tests passed') : t.failed ? `${t.failed} of ${total} tests failed` : `tests failed (exit code ${t.exit})`)
+    + (t.failed_tests && t.failed_tests.length ? ': ' + t.failed_tests.map(f => f.name).join(', ') : '') + (run ? ` (${t.kind === 'test' ? 'test run' : 'build'} ${t.run})` : '');
+  return `<span class="wn ${ok ? 'zero' : 'err'}" title="${esc(title)}">${ok ? '✓' : '✗'} ${ok ? (total != null ? total : 'tests') : t.failed ? `${t.failed}/${total}` : 'tests'}</span>`;
+}
+// compiler warnings and errors of a build: distinct ones (same file, line and message), new since the previous
+// successful build; while it runs, the warning and error lines so far
+export function warnChip(b, zero) {
+  if (!b) return '';
+  const live = b.progress && b.progress.counts;
+  if (live) return (live.errors ? `<span class="wn err" title="error lines so far">✖ ${live.errors}</span> ` : '')
+    + (live.warnings ? `<span class="wn" title="warning lines so far">⚠ ${live.warnings}</span>` : '');
+  if (b.warnings == null) return '';
+  const e = b.errors ? `<span class="wn err" title="${b.errors} distinct compiler errors">✖ ${b.errors}</span> ` : '';
+  if (!b.warnings) return e + (zero && !b.errors ? '<span class="wn zero" title="no compiler warnings">⚠ 0</span>' : '');
+  return e + `<span class="wn" title="${b.warnings} distinct compiler warnings (${b.warnings_total} warning lines)${b.warnings_new ? `, ${b.warnings_new} new since the previous successful build` : ''}${b.cmake_warnings ? `; ${b.cmake_warnings} CMake warnings` : ''}">⚠ ${b.warnings}${b.warnings_new ? ` · ${b.warnings_new} new` : ''}</span>`;
+}
+export function progText(p) {
+  if (!p) return '';
+  if (p.phase === 'configure') return 'configuring';
+  if (p.phase === 'install') return 'installing';
+  if (p.phase === 'test') return p.total ? `testing ${p.done}/${p.total}` : 'testing';
+  if (p.pct === undefined) return 'building';
+  return `${Math.floor(p.pct)}%` + (p.total ? ` (${p.done}/${p.total})` : '') + (p.eta != null ? ` · ${p.eta < 60 ? '' : '~'}${fmtLeft(p.eta)} left` : '');
+}
+export function progBar(p) {
+  if (!p) return '';
+  const busy = p.pct === undefined;
+  return `<div class="pbar${busy ? ' busy' : ''}"><div style="width:${busy ? 30 : p.pct}%"></div></div>`;
+}
+// --- detail of a cell ---------------------------------------------------------------------------------
+export async function loadCell() {
+  if (!app.sel) return;
+  let next;
+  const asked = q(app.sel);  // (another cell chosen meanwhile, e.g. #/build/ID: this answer is not its)
+  try { next = await api('/api/cell?' + asked); } catch (e) { next = {error: e.message, builds: [], cell: null}; }
+  if (next.cell && next.cell.instances) {
+    try { next.instances = (await api('/api/instances?' + asked)).instances; } catch (e) { next.instances = []; }
+  }
+  if (!app.sel || q(app.sel) !== asked) return;
+  const same = app.cellData && $('#detail .detail') && JSON.stringify(next) === JSON.stringify({...app.cellData, full: undefined});
+  if (app.cellData && app.cellData.full) next.full = app.cellData.full;
+  app.cellData = next;
+  if (settle()) renderMatrix();
+  else if (same && app.shownBuild !== null) { if (app.tab === 'log') pollLog(); return; }  // (nothing of this cell changed: no redraw)
+  if (app.shownBuild === null || !app.cellData.builds.some(b => b.id === app.shownBuild)) {
+    const b = app.cellData.builds.find(x => x.state === 'running' || x.state === 'starting') || app.cellData.builds[0];  // (rather what runs than what waits)
+    if (b && b.id !== app.shownBuild) { app.shownBuild = b.id; resetLog(); }
+  }
+  renderDetail();
+}
+
+export function renderDetail() {
+  if (!app.sel) { $('#detail').innerHTML = ''; return; }
+  const d = app.cellData || {builds: []}, c = d.cell;
+  const b = d.builds.find(x => x.id === app.shownBuild);
+  // the build whose warnings and errors count: for a test run (nothing compiled) the build it tested
+  const wb = b && b.kind === 'test' && b.tests_of
+    ? d.builds.find(x => x.id === b.tests_of) || {id: b.tests_of, state: 'done', kind: 'build'} : b;
+  const active = d.builds.filter(x => ACTIVE.includes(x.state));
+  // the job buttons: with jobs of it queued or running, a click queues one more after them (they run in order);
+  // a stage that cannot run says why; the one clicked pulses until its job shows
+  const ck = cellKey(app.sel), pb = pend.get('build:' + ck);
+  const bbtn = (name, cls, title, label, why) => `<button class="${cls}${pb && pb.btn === name ? ' busy' : ''}" data-do="${name}"
+    title="${esc(why || title)}${active.length && !why ? ' (queued after the jobs before it)' : ''}" ${pb || why ? 'disabled' : ''}>${label}</button>`;
+  const why = k => c && c.stages ? c.stages[k] : 'loading';
+  const pane = paneNow();
+  const keepScroll = $('#logpre') && app.tab === 'log' && shownPane === pane ? $('#logpre').scrollTop : null;
+  let body = '';
+  if (app.tab === 'log' && b && logLoading) {
+    const where = b.state === 'running' ? ` from ${esc(app.sel.machine)}` : '';
+    const prog = logLoading.size ? ` · ${fmtBytes(logOffset)} of ${fmtBytes(logLoading.size)}` : '';
+    body = `<div class="segs loading">${PANES.map(([, l]) => `<a class="empty">${l}</a>`).join('')}</div>
+      <pre class="log loadlog"><span class="pulse">Loading the log of ${kindOf(b)} ${b.id}${where}…${prog}</span></pre>`;
+  } else if (app.tab === 'log') {
+    const label = (p, l) => {
+      const note = p === 'configure' && !logHtml.configure.trim() ? (logNote || (b && b.configured === 'skipped' ? 'skipped' : '')) : '';
+      const src = partSource(p), other = src !== null && src !== b.id, old = outdated(p, src);
+      const empty = !logHtml[p].trim() && !note && !other;
+      const tip = p === logPhase && b && ACTIVE.includes(b.state) ? 'running now'
+        : (other ? `from ${kindOf(d.builds.find(x => x.id === src))} ${src}` : '') + (old ? `${other ? '; ' : ''}not up to date: ${oldText(old)}` : '');
+      return `<a class="${pane === p ? 'on' : ''}${empty ? ' empty' : ''}${old ? ' old' : ''}" data-pane="${p}" title="${esc(tip)}">${l}${other ? ` <span class="meta">· ${src}</span>` : note ? ` <span class="meta">(${note})</span>` : ''}${old ? ' <span class="oldmark">⚠</span>' : ''}${p === logPhase && b && ACTIVE.includes(b.state) ? ' <span class="live">●</span>' : ''}</a>`;
+    };
+    // the part shown: this job's, or the version of another job (the last one that ran it, or the one chosen)
+    const src = partSource(pane), srcJob = d.builds.find(x => x.id === src), vers = partVersions(pane);
+    let text = logHtml[pane], from = '';
+    if (src !== null && src !== b.id) {
+      const o = otherLogs[src + ':' + pane];
+      if (!o || o.size === null || o.busy) { loadOther(src, pane); text = `<span class="pulse">Loading the ${pane} part of ${kindOf(srcJob)} ${src}…</span>`; }
+      else text = o.error ? `<span class="cellerr">${esc(o.error)}</span>` : o.html;
+      from = `${kindOf(srcJob)} ${src}, ${ago(srcJob.finished || srcJob.started)}` + (partVer[pane] ? '' : ` — ${kindOf(b)} ${b.id} did not run this part${pane === 'configure' && b.configured === 'skipped' ? ' (nothing had changed)' : ''}`);
+    }
+    const old = outdated(pane, src);
+    const oldNote = old ? `<div class="partold">⚠ Not up to date: ${esc(oldText(old))}, so this ${pane} part ${pane === 'test' ? 'did not test' : 'did not run on'} what is there now. ${pane === 'build' ? 'Build' : pane === 'install' ? 'Install' : pane === 'test' ? 'Test' : 'Configure'} (or Update) runs it again.</div>` : '';
+    const verSel = vers.length > 1 || (src !== null && src !== b.id)
+      ? `<div class="partver meta">${from ? `<span>${esc(from)}</span>` : `<span>this ${kindOf(b)}'s</span>`}
+          <select data-partver="${pane}" title="the ${pane} part of other jobs">${vers.map(x => `<option value="${x.id}" ${x.id === src ? 'selected' : ''}>${kindOf(x)} ${x.id} · ${ago(x.finished || x.started || x.queued)}${x.id === b.id ? ' (this one)' : ''}</option>`).join('')}</select></div>` : '';
+    const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
+      ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
+    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${failed}${verSel}${oldNote}
+      <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre" data-logv>${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
+      : '<p class="meta">Never built.</p>';
+  }
+  else if (['env', 'configure', 'build', 'install', 'test'].includes(app.tab)) {
+    const rec = b && b.id ? (d.full && d.full.id === b.id ? d.full : null) : null;
+    const k = app.tab + '_sh', file = app.tab + '.sh';
+    const text = rec ? rec[k] : d.preview ? d.preview[k] : '';
+    const ran = rec && app.tab === 'configure' && rec.configure_sh ? ({ran: ' It ran in this build.', skipped: ' It was skipped in this build (nothing had changed since the last one).'}[rec.configured] || '') : '';
+    body = (rec ? `<p class="meta">as used by build ${rec.id}${rec.wrapper ? `, run inside <code>${esc(rec.wrapper)}</code>` : ''}; written next to the build as <code>${file}</code>.${ran}</p>`
+                : `<p class="meta">as the next build would run it${d.preview && d.preview.wrapper ? `, inside <code>${esc(d.preview.wrapper)}</code>` : ''}</p>`)
+      + (d.error && !rec ? `<div class="banner err">${esc(d.error)}</div>` : '')
+      + (['configure', 'install', 'test'].includes(app.tab) && !text && !(d.error && !rec)
+         ? `<p class="meta">${{configure: 'No configure step (a code without one, e.g. plain make, builds right away).', install: 'No install step.',
+                              test: rec ? 'This build did not run tests.' : 'No test step.'}[app.tab]}</p>` : scriptView(text || ''));
+    if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
+  } else if (app.tab === 'conflog') {
+    body = b ? confLogHtml(b) : '<p class="meta">Never built.</p>';
+  } else if (app.tab === 'why') {
+    body = d.error ? `<div class="banner err">${esc(d.error)}</div>`
+      : d.preview && d.preview.explain ? `<p class="meta">How the commands of the next build come about, with the configuration as it is now (edit it under Config: the code's <b>Commands</b> shows them as you type)</p>` + explainHtml(d.preview.explain, {code: app.sel.code, cell: true}) : '';
+  } else if (app.tab === 'warn') {
+    body = b ? diagParts(b) : '<p class="meta">Never built.</p>';
+  } else if (app.tab === 'next') {
+    body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p>${scriptView(d.preview.env_sh)}${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Configure)</p>${scriptView(d.preview.configure_sh)}` : ''}<p class="meta">build.sh</p>${scriptView(d.preview.build_sh)}`
+      + (d.preview.install_sh ? `<p class="meta">install.sh</p>${scriptView(d.preview.install_sh)}` : '')
+      + (d.preview.test_sh ? `<p class="meta">test.sh (with Test, or on every update with test on build${d.preview.test_wrapper ? `; inside <code>${esc(d.preview.test_wrapper)}</code>` : ''})</p>${scriptView(d.preview.test_sh)}` : '');
+  } else if (app.tab === 'fp') {
+    const rec = d.full && b && d.full.id === b.id ? d.full : null;
+    if (b && !rec) loadFull(b.id);
+    const chk = c && c.check;
+    body = `<p class="meta">What build ${b ? b.id : '–'} was made with (after loading its environment). <b>Check</b> compares it with the machine now.</p>
+      ${chk ? `<p>${chk.diff ? badge('stale') + ' the environment changed' : badge('up to date') + ' the environment is the same'} <span class="meta">(checked ${ago(chk.at)})</span></p>
+        ${chk.diff ? `<pre class="diff">${chk.diff.split('\n').map(l => `<span class="${l[0] === '+' ? 'add' : 'del'}">${esc(l)}</span>`).join('\n')}</pre><p></p>` : ''}` : ''}
+      <pre>${esc(rec ? rec.fingerprint || '(none recorded)' : '')}</pre>`;
+  }
+  if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);  // (what it was built against, made from: on every tab)
+  const deps = (d.full && b && d.full.id === b.id && Object.keys(d.full.deps || {}).length
+    ? `<div class="meta">built against ${Object.entries(d.full.deps).map(([k, v]) => `${esc(k)} (build ${v})`).join(', ')}</div>` : '')
+    + (d.full && b && d.full.id === b.id && (d.full.settings || []).length
+    ? `<div class="meta" title="The settings (configuration) it was made from: each a version in its history">made from ${d.full.settings.map(s => versionRef(s, `${{code: 'code', machine: 'machine', needs: 'needs'}[s.role]} ${s.shown}`)).join(', ')}</div>` : '');
+  const fo = document.activeElement && ['bt-target', 'ts-target', 'xc-filter'].includes(document.activeElement.id) ? document.activeElement : null;  // (typing a target: kept)
+  const foId = fo && fo.id;
+  const foSel = fo ? [fo.selectionStart, fo.selectionEnd] : null;
+  $('#detail').innerHTML = `<div class="detail">
+    <div class="row"><h3>${ico('code', 'code')}${esc(app.sel.code)}<span class="dsep">@</span>${ico(app.sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${esc(app.sel.machine)}${app.sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(app.sel.variant)}` : ''}</h3>${c ? buildBadge(c.state, app.sel.code, app.sel.machine, app.sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
+      ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
+      <span style="margin-left:auto" class="row">
+        ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), stageLabel('update', 'Update'), c && c.stages ? c.stages.update : null)}
+        <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', stageLabel('configure', 'Configure', 'configure'), why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', stageLabel('compile', 'Build', 'build'), why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', stageLabel('install', 'Install', 'install'), why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', stageLabel('test', 'Test', 'test'), why('test'))}${bbtn('clean', '', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix too, if you choose", stageLabel('clean', 'Clean'), why('clean'))}</span>
+        <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) ? 'disabled' : ''} title="Compare the environment on the machine now with the one of the last build">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
+        ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
+        ${(mc => mc && lastDone(mc) ? `<button data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}
+        <button data-do="close">✕</button></span></div>
+    ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
+    ${remoteDetail(d.remote)}
+    ${active.length ? `<div class="queue">jobs: ${active.slice().sort((x, y) => x.id - y.id).map(x => `<span class="kind">${kindOf(x)}</span> ${x.id} (${esc(x.state)})`).join(' → ')}</div>` : ''}
+    ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})${b.target ? ` of <b class="mono">${esc(b.target)}</b> only` : ''}` : b.target ? `${KIND[b.kind || 'build']} ${b.id} of <b class="mono">${esc(b.target)}</b> only` : `${kindOf(b)} ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean first' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
+    ${deps}
+    ${instancesHtml(d.instances)}
+    ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(app.sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
+    ${restrictHtml(d.preview)}
+    ${btRow(c)}
+    ${targetRow(d, why('compile'), pb)}
+    ${testRow(d, why('test'), pb)}
+    ${b && b.state === 'running' && b.progress ? `<div class="prog">${progBar(b.progress)}<div class="row"><b style="color:var(--run);font-size:13px">${esc(progText(b.progress))}</b>
+      <span class="step" style="flex:1;min-width:0">${esc(b.progress.step || '')}</span></div>
+      ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
+    ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(app.sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
+    <div class="cols"><div>
+      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${app.tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
+</div>
+      ${body}</div>
+      <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
+        <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
+    </div></div>`;
+  if (foSel && $('#' + foId)) { $('#' + foId).focus(); $('#' + foId).setSelectionRange(...foSel); }
+  if (combo) comboRender();  // (an open list stays open)
+  const pre = $('#logpre');
+  lnWidth(pre);
+  if (pre) pre.scrollTop = keepScroll !== null ? keepScroll : autoScroll ? pre.scrollHeight : 0;
+  shownPane = app.tab === 'log' ? pane : null;
+  if (app.tab === 'log' && b) pollLog();
+}
+
+// The config.log of a build's configure step (autotools: what configure tried, and why it failed), or of the last
+// build before it with one (its configure skipped); fetched once per build. confLogs: {build id: {busy, out, error}}
+const confLogs = {};
+// what an update builds only (the code's targets, a layer's), where that comes from, and its install step
+function restrictHtml(p) {
+  const r = p && p.restrict;
+  if (!r || !r.targets || r.targets_from !== 'layer') return '';
+  return `<div class="meta">builds only <b class="mono">${r.targets.map(esc).join(' ')}</b> <span title="the most specific table that says (build only these targets)">(<code>${esc(r.targets_table)}.targets</code>)</span>: ${r.install_target ? 'then its install target' : 'no install step (runs use the build directory, <code>{build}</code>)'}</div>`;
+}
+function confLogHtml(b) {
+  const c = confLogs[b.id];
+  if (!c) {
+    confLogs[b.id] = {busy: true};
+    api(`/api/build/${b.id}/config_log`).then(out => { confLogs[b.id] = {out}; }, e => { confLogs[b.id] = {error: e.message}; })
+      .then(() => { if (app.tab === 'conflog' && app.shownBuild === b.id) { renderDetail(); const p = $('#conflog'); if (p) { p.scrollTop = p.scrollHeight; requestAnimationFrame(() => { p.scrollTop = p.scrollHeight; }); } } });  // (again once drawn: its blocks' heights were estimates)
+  }
+  if (!c || c.busy) return `<p class="meta pulse">Loading the config.log of ${kindOf(b)} ${b.id}…</p>`;
+  if (c.error) return `<div class="banner err">${esc(c.error)}</div>`;
+  const o = c.out;
+  if (!o.build) return `<p class="meta">No config.log: ${kindOf(b)} ${b.id} ${b.configured === 'skipped' ? 'skipped its configure step, and no build before it kept one' : b.configured === 'ran' ? 'ran a configure step that wrote none (not autotools?)' : 'did not run a configure step'}.</p>`;
+  // (red: why configure stopped; its other errors are mostly checks that are meant to fail, e.g. gcc -V)
+  const errs = o.text.split('\n').filter(l => /^configure:(\d+:)? error/.test(l)).length;
+  const lines = esc(o.text).split('\n').map(l => /^configure:(\d+:)? error/.test(l) ? `<b class="cellerr">${l}</b>` : /^## [-A-Za-z ]+ ##$/.test(l) || /^-{4,}/.test(l) ? `<span class="meta">${l}</span>` : l).join('\n');
+  return `<p class="meta">The <code>config.log</code> of ${o.build === b.id ? `this ${kindOf(b)}'s configure step` : `the configure step of build ${o.build} (${kindOf(b)} ${b.id} did not run one: the build directory is as that one configured it)`}: what configure tried, each check with the command and what it printed (errors of checks are often meant: a check that fails)${errs ? `; <span class="cellerr">why it stopped</span> in red, at its end` : ''}. ${fmtBytes(o.size)}${o.cut ? ' (only its end: it is longer)' : ''}; shown from its end.</p>
+    ${textView(lines, 'id="conflog" style="max-height:60vh;overflow:auto"')}`;
+}
+// The Warnings tab, like the log: by part (prep, configure, build, install, test), each part from the job that ran
+// it last (partSource, the same versions as the log's); errors first, then warnings (new ones first), filtered by flag.
+let diagCache = {}, diagFlag = null, diagFlagPart = null;
+function diagOf(id) {  // the diagnostics of a finished job (loaded once)
+  if (!(id in diagCache)) {
+    diagCache[id] = null;
+    api(`/api/build/${id}/diagnostics`).then(d => { diagCache[id] = d; renderDetail(); }).catch(e => { delete diagCache[id]; toast(e.message); });
+  }
+  return diagCache[id];
+}
+// [warnings, errors] of a part, from the builds list (null: not known yet)
+function partCounts(p) {
+  const src = partSource(p), j = src !== null && app.cellData ? app.cellData.builds.find(x => x.id === src) : null;
+  if (!j || ACTIVE.includes(j.state)) return null;
+  const d = diagCache[j.id];
+  if (d && d.parts) return d.parts[p] || [0, 0];
+  return j.diag_parts ? j.diag_parts[p] || [0, 0] : null;
+}
+function warnTabCount(b, wb) {
+  if (!b) return '';
+  const cs = PANES.map(([p]) => partSource(p) === null ? [0, 0] : partCounts(p));
+  let w, e;
+  if (cs.every(x => x)) { w = cs.reduce((a, x) => a + x[0], 0); e = cs.reduce((a, x) => a + x[1], 0); }
+  else if (wb && wb.warnings != null) { w = wb.warnings; e = wb.errors; }
+  else return '';
+  return ` (${w}${e ? ` · <span class="tab-err">${e}</span>` : ''})`;
+}
+// the part shown first: the one chosen (also in the log), else one with errors, else the build, else one with any
+function diagPane() {
+  if (app.logPane) return app.logPane;
+  const cs = Object.fromEntries(PANES.map(([p]) => [p, partCounts(p)]));
+  return PANES.map(([p]) => p).find(p => cs[p] && cs[p][1]) || (cs.build && cs.build[0] ? 'build' : null)
+    || PANES.map(([p]) => p).find(p => cs[p] && cs[p][0]) || 'build';
+}
+function diagParts(b) {
+  const d = app.cellData, pane = diagPane();
+  const segs = PANES.map(([p, l]) => {
+    const src = partSource(p), other = src !== null && src !== b.id, old = outdated(p, src), n = partCounts(p);
+    const tip = (other ? `from ${kindOf(d.builds.find(x => x.id === src))} ${src}` : '') + (old ? `${other ? '; ' : ''}not up to date: ${oldText(old)}` : '');
+    const count = (n && n[0] ? ` <span class="wn" title="${n[0]} distinct warnings">${n[0]}</span>` : '') + (n && n[1] ? ` <span class="wn err" title="${n[1]} errors">${n[1]}</span>` : '');
+    return `<a class="${pane === p ? 'on' : ''}${src === null || (n && !n[0] && !n[1]) ? ' empty' : ''}${old ? ' old' : ''}" data-pane="${p}" title="${esc(tip)}">${l}${other ? ` <span class="meta">· ${src}</span>` : ''}${count}${old ? ' <span class="oldmark">⚠</span>' : ''}</a>`;
+  }).join('');
+  const src = partSource(pane), srcJob = src !== null ? d.builds.find(x => x.id === src) : null, vers = partVersions(pane);
+  const from = srcJob && src !== b.id ? `${kindOf(srcJob)} ${src}, ${ago(srcJob.finished || srcJob.started)}` + (partVer[pane] ? '' : ` — ${kindOf(b)} ${b.id} did not run this part`) : '';
+  const verSel = vers.length > 1 || from
+    ? `<div class="partver meta">${from ? `<span>${esc(from)}</span>` : `<span>this ${kindOf(b)}'s</span>`}
+        <select data-partver="${pane}" title="the ${pane} part of other jobs">${vers.map(x => `<option value="${x.id}" ${x.id === src ? 'selected' : ''}>${kindOf(x)} ${x.id} · ${ago(x.finished || x.started || x.queued)}${x.id === b.id ? ' (this one)' : ''}</option>`).join('')}</select></div>` : '';
+  const old = outdated(pane, src);
+  const oldNote = old ? `<div class="partold">⚠ Not up to date: ${esc(oldText(old))}.</div>` : '';
+  return `<div class="segs">${segs}</div>${verSel}${oldNote}` + (srcJob ? diagView(srcJob, pane) : `<p class="meta">No job ran the ${pane} part yet.</p>`);
+}
+function diagView(b, part) {
+  if (ACTIVE.includes(b.state)) return `<p class="meta">Warnings and errors are counted when ${kindOf(b)} ${b.id} has ended (the badge shows the lines so far).</p>`;
+  const d = diagOf(b.id);
+  if (!d) return '<p class="meta">Loading…</p>';
+  if (diagFlagPart !== part) { diagFlag = null; diagFlagPart = part; }
+  const all = d.items.filter(x => (x.phase || 'build') === part);
+  const cm = part === 'configure' && d.cmake_warnings ? `; ${d.cmake_warnings} CMake warnings (see the log)` : '';
+  if (!all.length) return `<p class="meta">No compiler warnings or errors in the ${part} part of ${kindOf(b)} ${b.id}${cm}.</p>`;
+  const flags = {};
+  for (const x of all) if (x.kind === 'warning') flags[x.flag || '(no flag)'] = (flags[x.flag || '(no flag)'] || 0) + 1;
+  const nw = all.filter(x => x.kind === 'warning').length, ne = all.length - nw, nn = all.filter(x => x.new).length;
+  const items = all.filter(x => !diagFlag || (diagFlag === 'error' ? x.kind === 'error' : diagFlag === 'new' ? x.new : (x.flag || '(no flag)') === diagFlag && x.kind === 'warning'))
+    .sort((a, c) => (a.kind !== 'error') - (c.kind !== 'error') || !!c.new - !!a.new || (a.file < c.file ? -1 : a.file > c.file) || (a.line || 0) - (c.line || 0));
+  const chip = (k, label, n) => `<a data-dflag="${esc(k)}" class="${diagFlag === k ? 'on' : ''}">${esc(label)} ${n}</a>`;
+  return `<div class="diag"><div class="meta">${nw} distinct warnings${nn ? `, ${nn} new since the last successful job that ran this part` : ''}, ${ne} errors${cm}</div>
+    <div class="flags">${diagFlag ? '<a data-dflag="">all</a>' : ''}${ne ? chip('error', 'errors', ne) : ''}${nn ? chip('new', 'new', nn) : ''}
+      ${Object.entries(flags).sort((a, c) => c[1] - a[1]).map(([f, n]) => chip(f, f, n)).join('')}</div>
+    <table><tr><th></th><th>where · message</th></tr>${items.slice(0, 500).map(x => `<tr class="${x.kind}"><td>${x.kind === 'error' ? '<span class="wn err">error</span>' : x.new ? '<span class="wn">new</span>' : ''}</td>
+      <td><div class="loc">${esc(x.file)}${x.line ? ':' + x.line : ''}${x.col ? ':' + x.col : ''}${x.n > 1 ? ` · ×${x.n}` : ''}</div><div class="msg">${esc(x.msg)}</div></td></tr>`).join('')}</table>
+    ${items.length > 500 ? `<p class="meta">… and ${items.length - 500} more (shipyard warnings ${b.id} -p ${part})</p>` : ''}</div>`;
+}
+export function wireDiagFlags() {
+  document.addEventListener('click', ev => {
+    const f = ev.target.closest('[data-dflag]');
+    if (f) { diagFlag = f.dataset.dflag || null; renderDetail(); }
+  });
+}
+
+// the build type (set in the configuration: build_type), and an error if no command uses it
+// Build of some targets only (the code's build_target command, in the same build directory): a field with the
+// targets found (those its configuration names, the rules of its Makefiles, its CMake targets) that also takes any name
+export let targetText = {};  // per cell (cellKey): what is typed in
+function targetRow(d, whyNot, pb) {
+  const p = d.preview;
+  if (!app.sel || !p) return '';
+  const t = p.targets || {}, seen = new Set(), opts = [], ls = p.listing || {};
+  for (const [list, label] of [[t.configured, 'its configuration'], [ls.targets, 'build directory'], [t.make, 'Makefile'], [t.cmake, 'CMake files']])
+    for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
+  const edit = `<a href="#/config/codes/${esc(app.sel.code)}">edit</a>`;
+  if (!p.build_target)
+    return `<div class="btrow meta">To build single targets, give ${esc(app.sel.code)} a <code>build_target</code> command with <code>{build_target}</code> (e.g. <code>make -j {jobs} {build_target}</code>, <code>cmake --build {build} --target {build_target}</code>; ${edit})${opts.length ? ` — ${opts.length} targets found` : ''}</div>`;
+  const val = targetText[cellKey(app.sel)] || '';
+  return `<div class="btrow"><span title="Build only these targets (separated by spaces) with the code's build_target command, in the same build directory: no configure, no install, not the codes it needs; the build stays as it was">build only</span>
+    ${comboHtml('bt-target', val, opts, opts.length ? 'pick or type targets' : 'type a target', true)}
+    <button data-do="compile-target" ${!val.trim() || pb || whyNot ? 'disabled' : ''} title="${esc(whyNot || 'Build these targets only')}">Build target</button>
+    ${listHtml(p, 'targets')}</div>`;
+}
+// A test run of one test only (the code's test_target command, {test_target} a name or regex): the tests offered
+// are the code's test_targets, the tests that failed in the last run, and the CTest tests of the clone
+export let testText = {};  // per cell (cellKey): what is typed in
+function testRow(d, whyNot, pb) {
+  const p = d.preview;
+  if (!app.sel || !p || !p.test_sh) return '';
+  const t = p.tests || {}, seen = new Set(), opts = [], ls = p.listing || {};
+  for (const [list, label] of [[t.configured, 'tests'], [t.failed, 'failed last time'], [ls.tests, 'build directory'], [t.ctest, 'CMake files']])
+    for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
+  if (!p.test_target)
+    return `<div class="btrow meta">To run single tests, give ${esc(app.sel.code)} a <code>test_target</code> command with <code>{test_target}</code> (e.g. <code>ctest --test-dir {build} --output-on-failure -R {test_target}</code>; <a href="#/config/codes/${esc(app.sel.code)}">edit</a>)${opts.length ? ` — ${opts.length} tests found` : ''}</div>`;
+  const val = testText[cellKey(app.sel)] || '';
+  return `<div class="btrow"><span title="Run only this test (a name or a regex, as the code's test_target command takes it) against what is built; its result is not the build's">test only</span>
+    ${comboHtml('ts-target', val, opts, 'pick a test, or type a name or regex')}
+    <button data-do="test-target" ${!val.trim() || pb || whyNot ? 'disabled' : ''} title="${esc(whyNot || 'Run this test only')}">Run test</button>
+    ${listHtml(p, 'tests')}</div>`;
+}
+// Where the names come from: the code's list_targets / list_tests, run in the build directory (after each build of
+// all, and with List), else only what the sources show
+function listHtml(p, kind) {
+  const ls = p.listing, cmd = 'list_' + kind, edit = `<a href="#/config/codes/${esc(app.sel.code)}">edit</a>`;
+  const busy = pend.has('list:' + cellKey(app.sel));
+  if (!(p.lists || []).includes(kind))
+    return `<span class="meta">from the sources only; for the ${kind} of the build, give ${esc(app.sel.code)} a <code>${cmd}</code> command (e.g. <code>${kind === 'tests' ? 'ctest --test-dir {build} -N' : 'cmake --build {build} --target help'}</code>; ${edit})</span>`;
+  const n = ls && ls[kind] ? ls[kind].length : null;
+  return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(app.sel.machine)} now (they also run after every build and configure)">${busy ? 'Listing…' : 'List'}</button>
+    <span class="meta">${n !== null ? `${n} ${kind} in the build directory (${ago(ls.at)})` : ls ? `${cmd} not run yet` : 'not listed yet'}${ls && ls.error ? ` — <span class="cellerr">${esc(ls.error)}</span>` : ''}</span>`;
+}
+const TARGET_FIELDS = {'bt-target': [targetText, 'compile-target', 'compile'], 'ts-target': [testText, 'test-target', 'test']};
+export function wireTargetFields() {
+  document.addEventListener('input', ev => {
+    const f = TARGET_FIELDS[ev.target.id];
+    if (!f || !app.sel) return;
+    f[0][cellKey(app.sel)] = ev.target.value;
+    const b = $(`[data-do="${f[1]}"]`), c = app.cellData && app.cellData.cell;
+    if (b) b.disabled = !ev.target.value.trim() || pend.has('build:' + cellKey(app.sel)) || !!(c && c.stages && c.stages[f[2]]);
+  });
+  document.addEventListener('keydown', ev => {
+    if (!TARGET_FIELDS[ev.target.id] || ev.key !== 'Enter' || !app.sel || !ev.target.value.trim()) return;
+    ev.preventDefault();
+    if (ev.target.id === 'bt-target') stage([app.sel], 'compile', ev.target.value.trim()); else runTests([app.sel], ev.target.value.trim());
+  });
+}
+
+function btRow(c) {
+  if (!app.sel || !c || !c.build_type) return '';
+  const bt = c.build_type;
+  if (!bt.set && !bt.built && !bt.next && !bt.unused) return '';
+  return `<div class="btrow"><span>build type ${btChip(bt, !!c.ok) || '<span class="meta">none</span>'}</span>
+    ${bt.unused ? `<span class="cellerr">build_type ${esc(bt.set)} is set, but no command uses it: add <code>{cmake_build_type}</code> (or <code>-DCMAKE_BUILD_TYPE={build_type}</code>) to the configure command (<a href="#/config/codes/${esc(app.sel.code)}">edit</a>)</span>` : ''}</div>`;
+}
+
+async function loadFull(id) {
+  if (loadFull.busy === id) return;
+  loadFull.busy = id;
+  try { const r = await api(`/api/build/${id}`); if (app.cellData) { app.cellData.full = r; renderDetail(); } } catch (e) { toast(e.message); }
+  loadFull.busy = null;
+}
+
+export async function pollLog() {
+  if (logBusy || app.shownBuild === null) return;
+  logBusy = true;
+  const id = app.shownBuild;
+  try {
+    const r = await api(`/api/build/${id}/log?offset=${logOffset}`);
+    if (id === app.shownBuild && (r.text || (logPending && !ACTIVE.includes(r.state)))) {
+      const paneBefore = paneNow(), phaseBefore = logPhase, noteBefore = logNote, srcBefore = partSource(paneBefore);
+      // complete lines go to the part of the phase they are in (a running log's last line waits for its end)
+      const lines = (logPending + r.text).split('\n');
+      logPending = ACTIVE.includes(r.state) ? lines.pop() : '';
+      if (!ACTIVE.includes(r.state) && lines.length && lines[lines.length - 1] === '') lines.pop();  // (the newline that ends the log: no empty line after it)
+      logOffset = r.offset;
+      const added = emptyLog();
+      for (const line of lines) {
+        const plain = line.replace(ANSI, '').replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /, '');
+        if (plain.startsWith('[shipyard] configure (')) logPhase = 'configure';
+        else if (['[shipyard] build', '[shipyard] install', '[shipyard] test'].includes(plain)) logPhase = plain.split(' ')[1];
+        else if (/^\[shipyard\] configure: (skipped|none)/.test(plain)) logNote = plain.includes('none') ? 'none' : 'skipped';
+        added[logPhase] += fmtLog(line) + '\n';
+      }
+      for (const p in added) logHtml[p] += added[p];
+      if (logLoading) { /* (shown when caught up) */ }
+      else if (paneNow() !== paneBefore || logPhase !== phaseBefore || logNote !== noteBefore || partSource(paneNow()) !== srcBefore
+               || srcBefore !== id) renderDetail();  // (other part, labels, or a part that showed another job's version)
+      else {
+        const pre = $('#logpre');
+        if (pre && added[paneNow()]) {  // (only new text moves it: a finished log stays where it is scrolled to)
+          logAppend(pre, added[paneNow()]);
+          lnWidth(pre);
+          if (autoScroll) pre.scrollTop = pre.scrollHeight;
+        }
+      }
+    } else if (id === app.shownBuild) logOffset = r.offset;
+    if (id === app.shownBuild) {  // (still behind: the next chunk at once; caught up: the parts show)
+      const behind = r.size != null && logOffset < r.size && r.text;
+      const was = logLoading;
+      logLoading = behind ? {size: r.size} : null;
+      if (was || logLoading) renderDetail();
+      if (behind) setTimeout(pollLog, 0);
+    }
+  } catch (e) { /* the machine may be unreachable: try again later */ }
+  logBusy = false;
+}

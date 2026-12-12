@@ -1,0 +1,344 @@
+// The Builds matrix: its view and filter, the cells and their badges (remotes, new), Recent builds, the connections
+import {app} from '../app.js';
+import {$, ago, badge, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText} from '../lib/util.js';
+import {buildBadge, renderNav, state, view} from '../page.js';
+import {pend, remCheckTotal, remChecking} from './actions.js';
+import {btChip, memText, progBar, progText, testChip, warnChip} from './detail.js';
+// --- matrix -----------------------------------------------------------------------------------------
+// The view (remembered in this browser): rows codes ▸ variants and columns machines ▸ environments, or swapped;
+// a filter (the CLI's code@machine%env:variant, with * and ?, several separated by spaces or commas) and a state;
+// collapsed groups (a code's variants, a machine's environments: one summary cell each); compact (squares).
+const MV_KEY = 'shipyard.matrix';
+export let mv = {q: '', st: 'all', rows: 'code', compact: false, collapsed: {}, ms: [], cs: []};  // (ms, cs: the machines, codes picked)
+try { Object.assign(mv, JSON.parse(localStorage.getItem(MV_KEY) || '{}')); } catch { }
+if (!Array.isArray(mv.ms)) mv.ms = [];
+if (!Array.isArray(mv.cs)) mv.cs = [];
+export function saveMv() { try { localStorage.setItem(MV_KEY, JSON.stringify(mv)); } catch { } }
+const ACTIVE_STATES = ['running', 'starting', 'queued'];
+// (new: a build finished since the cell was last looked at; one looked at while the chip is on stays shown while it is
+// on: newShown)
+export const ST_CHIPS = [['new', 'new', c => isNew(c) || newShown.has(seenKey(c))], ['stale', 'stale', c => c.state === 'stale'], ['failed', 'failed', c => ['failed', 'lost', 'skipped'].includes(c.state)],
+  ['running', 'running', c => ACTIVE_STATES.includes(c.state) || (c.active && c.active.length > 0)], ['never', 'never built', c => c.state === 'never built'],
+  ['remote', 'remote ahead', c => !!c.remote_behind]];
+const RANK = {failed: 0, lost: 0, skipped: 0, stale: 1, running: 2, starting: 2, queued: 2, 'never built': 3, configured: 4, cleaned: 4, checking: 5, 'up to date': 6};
+const rank = c => RANK[c.state] ?? 5;
+const globRe = p => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+// the readings of code@machine:variant or code:variant@machine (each part may be left out): names may have
+// colons (gnu:12), so code@daint%gnu:12:debug is daint%gnu with 12:debug, or daint%gnu:12 with debug
+export function specSplits(t) {
+  const at = t.indexOf('@'), left = at < 0 ? t : t.slice(0, at), right = at < 0 ? '' : t.slice(at + 1);
+  const c = left.indexOf(':'), code = c < 0 ? left : left.slice(0, c), variant = c < 0 ? '' : left.slice(c + 1);
+  if (c >= 0 || at < 0) return [[code, right, variant]];
+  const out = [[code, right, '']];
+  for (let i = 0; i < right.length; i++) if (right[i] === ':') out.push([code, right.slice(0, i), right.slice(i + 1)]);
+  return out;
+}
+export function parseTerm(t) {  // (a list: any reading matches)
+  return specSplits(t).map(([code, machine, variant]) => ({code: code ? globRe(code) : null, machine: machine ? globRe(machine) : null, variant: variant ? globRe(variant) : null}));
+}
+export function queryOk(c, terms) {
+  return !terms.length || terms.some(t => (!t.code || t.code.test(c.code)) && (!t.variant || t.variant.test(c.variant))
+    && (!t.machine || t.machine.test(c.machine) || t.machine.test(c.machine.split('%')[0])));
+}
+// the two axes: code groups (leaves: its variants) and machine groups (leaves: its environments, or itself)
+function matrixAxes(s) {
+  const codes = [], machs = [];
+  for (const r of s.rows) {
+    let g = codes.find(x => x.key === r.code);
+    if (!g) codes.push(g = {kind: 'code', key: r.code, leaves: []});
+    g.leaves.push({key: r.code + ':' + r.variant, row: r, variant: r.variant});
+  }
+  for (const m of s.machines) {
+    const name = m.machine || m.name;
+    let g = machs.find(x => x.key === name);
+    if (!g) machs.push(g = {kind: 'machine', key: name, m, leaves: []});
+    g.leaves.push({key: m.name, m, env: m.env});
+  }
+  return {codes, machs};
+}
+const sub = g => g.kind === 'code' ? g.leaves.length > 1 || g.leaves[0].variant !== 'default' : g.leaves.some(l => l.env);
+const isCollapsed = g => !!mv.collapsed[g.kind + ':' + g.key] && g.leaves.length > 1;
+const facts = (name, m) => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(name)}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
+// a name's tooltip: its description (only ever shown there), and what a click on it does
+const tipOf = (desc, only) => esc((desc ? mdPlain(desc) + '\n' : '') + `(click: only ${only})`);
+const tw = g => g.leaves.length > 1 ? `<span class="tw" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
+
+// the remote of a code's variant (as last checked) and what is only in the clone; full: with words for the detail;
+// code: while its remote is being asked (Check remotes), checking… instead of what the last check said
+function remoteBadges(r, full, code) {
+  if (!r || r.kind === 'none') return '';
+  const o = esc(r.remote || 'origin'), at = r.remote_sha ? r.remote_sha.slice(0, 10) : '', out = [];
+  if (code && remChecking.has(code) && ['branch', 'tag'].includes(r.kind))
+    out.push(`<span class="rb none pulse" title="asking ${o} for ${esc(r.ref || r.branch || '')}${r.checked ? ` (last checked ${ago(r.checked)})` : ''}">checking…</span>`);
+  else if (r.error) out.push(`<span class="rb err" title="${esc(r.error)}">${r.missing ? 'needs ' + esc(r.need) : r.login ? esc(r.need) + ': log in' : 'remote: error'}</span>`);
+  else if (r.kind === 'pinned') out.push(`<span class="rb none" title="built from the commit ${esc(r.branch)}: nothing on a remote to follow">pinned</span>`);
+  else if (r.kind === 'detached') out.push(`<span class="rb none" title="the clone has no branch checked out: nothing on a remote to compare with">detached</span>`);
+  else if (r.absent) out.push(`<span class="rb err" title="${o} has no ${r.kind} ${esc(r.ref)}">${esc(r.ref)} not on ${o}</span>`);
+  else if (r.behind) out.push(`<span class="rb down" title="${o}/${esc(r.ref)} (${at}) has ${r.behind} commit(s) the ${r.local ? 'branch ' + esc(r.local) : 'clone'} has not">↓ ${r.behind} on ${o}</span>`);
+  else if (r.moved) out.push(`<span class="rb down" title="${o}/${esc(r.ref)} is at ${at}, a commit the clone does not have yet: Fetch to see what changed">↓ ${o} moved</span>`);
+  else if (r.remote_sha && !r.ahead) out.push(`<span class="rb ok" title="${o}/${esc(r.ref)} is at ${at}, as here">in sync</span>`);
+  if (r.ahead) out.push(`<span class="rb up" title="commits of ${esc(r.local)} that ${r.no_remote_branch ? `are on no remote (${o} has no branch ${esc(r.ref)})` : `are not on ${o}`}">↑ ${r.ahead} not pushed</span>`);
+  if (r.changed || r.untracked) {
+    const what = [r.changed ? r.changed + ' changed' : '', r.untracked ? r.untracked + ' untracked' : ''].filter(Boolean).join(', ');
+    const how = r.builds_changes === 'all' ? 'built: the variant builds the current state of the clone, untracked files too'
+      : r.builds_changes === 'tracked' ? 'the changes of tracked files are built (as +changes); untracked files are not'
+      : `not built: the variant builds ${r.kind === 'pinned' ? 'the commit' : r.kind === 'tag' ? 'the tag' : 'the branch'} ${esc(r.branch || '')} as committed`;
+    out.push(`<span class="rb edit${r.builds_changes === 'none' ? ' dim' : ''}" title="uncommitted changes in the working tree of the clone: ${how}">✎ ${what}${full && r.builds_changes === 'none' ? ' · not built' : ''}</span>`);
+  }
+  if (!r.checked && ['branch', 'tag'].includes(r.kind) && full) out.push('<span class="meta">remote not checked yet</span>');
+  return out.join(' ');
+}
+export function remoteDetail(r) {
+  if (!r || !app.sel) return '';
+  const src = r.ref ? `${esc(r.remote)}/${esc(r.ref)}` : '', rk = 'remote:' + app.sel.code + ':' + app.sel.variant;
+  const busy = pend.has(rk), list = (cs, sign) => cs && cs.length ? `<div class="rlist">${cs.map(x => `<div>${sign} <span class="mono">${esc(x.sha)}</span>${esc(x.subject)} <span class="meta">— ${esc(x.author || '')}${x.time ? ', ' + ago(x.time) : ''}</span></div>`).join('')}</div>` : '';
+  let h = `<div class="meta remote">${r.kind === 'none' ? esc(r.why || 'no remote') : r.kind === 'pinned' ? 'a fixed commit' : r.kind === 'detached' ? 'no branch checked out'
+      : `${r.kind === 'tag' ? 'tag' : 'remote'} <span class="mono">${src}</span>${r.remote_sha ? ` at <span class="mono">${r.remote_sha.slice(0, 10)}</span>` : ''}`}
+    ${remoteBadges(r, true, app.sel.code)}${r.checked ? ` <span>(checked ${ago(r.checked)}${r.via ? ', logged in with ' + esc(r.via) : ''})</span>` : ''}
+    ${['branch', 'tag'].includes(r.kind) ? `<button class="small${busy ? ' busy' : ''}" data-rcheck ${busy ? 'disabled' : ''} title="Ask ${esc(r.remote)} for ${esc(r.ref)} (git ls-remote: nothing changes here)">⟳ Check</button>` : ''}
+    ${r.kind === 'branch' ? `<button class="small${busy ? ' busy' : ''}" data-rfetch ${busy ? 'disabled' : ''} title="git fetch ${src}: brings its commits into the clone (${src} moves; no pull, no merge: your branch and files stay)">Fetch</button>` : ''}</div>`;
+  if (r.error) h += `<div class="banner err">${esc(r.error)}${r.missing ? `<div class="meta">Install ${esc(r.need)}, then log in once in a terminal:</div><pre>${esc(r.need)} auth login${r.host && !['github.com', 'gitlab.com'].includes(r.host) ? ' --hostname ' + esc(r.host) : ''}</pre>`
+    : r.login ? `<pre>${esc(r.need)} auth login${r.host && !['github.com', 'gitlab.com'].includes(r.host) ? ' --hostname ' + esc(r.host) : ''}</pre>` : ''}</div>`;
+  if (r.behind) h += `<div class="meta">↓ on ${esc(r.remote)}, not in what is built from: ${r.local ? (r.ahead ? `the branch ${esc(r.local)} and ${src} diverged: <code>git pull --rebase</code> (or merge) in the clone, then Update`
+      : `<code>git pull</code> in the clone (the branch ${esc(r.local)}), then Update`) : 'Fetch, then Update builds them'}</div>` + list(r.on_remote, '↓');
+  else if (r.moved) h += `<div class="meta">${src} moved to a commit the clone does not have: Fetch to see the commits</div>`;
+  if (r.not_pushed && r.not_pushed.length) h += `<div class="meta">↑ not pushed (built here, but on no remote)</div>` + list(r.not_pushed, '↑');
+  const files = (r.changed_files || []).map(f => `<div>✎ <span class="mono">${esc(f)}</span></div>`).concat((r.untracked_files || []).map(f => `<div>✎ <span class="mono">${esc(f)}</span><span class="meta">untracked</span></div>`));
+  if (files.length) h += `<div class="meta">uncommitted (${r.builds_changes === 'all' ? 'built' : r.builds_changes === 'tracked' ? 'tracked files built, untracked not' : 'not built'})</div><div class="rlist">${files.join('')}</div>`;
+  return h;
+}
+
+// the builds finished since a cell was last looked at (clicked): the newest finished job each cell has been seen
+// with, in this browser. A cell met for the first time counts as seen; so does the one shown below the matrix
+const SEEN_KEY = 'shipyard.seen';
+let seen = null;
+try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || 'null'); } catch { }
+const seenKey = c => `${c.code}@${c.machine}:${c.variant}`;
+export const lastDone = c => Math.max(0, ...[c.ok, c.last, c.partial].filter(b => b && b.finished).map(b => b.id));
+export const isNew = c => !!seen && lastDone(c) > (seen[seenKey(c)] || 0);
+const newShown = new Set();
+export const matrixCell = s => { for (const r of (state && state.rows) || []) for (const c of Object.values(r.cells)) if (c.code === s.code && c.machine === s.machine && c.variant === s.variant) return c; return null; };
+export function markUnread(s) {  // (a cell's finished builds as not looked at: new again, yellow, until it is clicked)
+  const c = matrixCell(s);
+  if (!c || !seen) return;
+  seen[seenKey(c)] = 0;
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
+}
+export function syncSeen() {
+  const first = !seen;
+  if (first) seen = {};
+  let changed = first;
+  for (const r of state.rows || []) for (const c of Object.values(r.cells)) {
+    const k = seenKey(c), n = lastDone(c);
+    const look = view === 'builds' && app.sel && k === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
+    if ((!(k in seen) || look) && seen[k] !== n) {
+      if (look && mv.st === 'new' && isNew(c)) newShown.add(k);
+      seen[k] = n; changed = true;
+    }
+  }
+  if (changed) try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
+}
+export const BAD_STATES = ['failed', 'cancelled', 'lost', 'skipped'];
+const newTip = c => isNew(c) ? ` · new: build ${lastDone(c)} finished since you last looked (click)` : '';
+
+function cellHtml(c, dim) {
+  const key = `${c.code}@${c.machine}:${c.variant}`;
+  const ok = c.ok, act = c.active.length ? c.active[c.active.length - 1] : null;
+  const issel = app.sel && key === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
+  const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
+  if (mv.compact) {
+    const tip = `${c.code}@${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${ago(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.join(', ') : ''}${c.error ? ' · ' + c.error : ''}`;
+    return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}" title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
+  }
+  return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}"${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
+    <div class="row">${buildBadge(c.state, c.code, c.machine, c.variant, c.reasons)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
+      <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
+    ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
+    ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
+    ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${ago(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
+    ${c.instances ? `<div class="meta" title="builds of this variant for studies (their changes to the build, a pinned commit): in its detail">+${c.instances} study build${c.instances > 1 ? 's' : ''}</div>` : ''}
+    ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
+    ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">${c.last.target ? kindOf(c.last) : 'build'} ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
+    ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
+    ${c.build_type && c.build_type.unused ? `<div class="cellerr" title="add {cmake_build_type} (or -DCMAKE_BUILD_TYPE={build_type}) to the configure command">build_type ${esc(c.build_type.set)} not used by any command</div>` : ''}
+    ${c.missing && c.missing.length ? `<div class="cellerr" title="requires_env: the environment there does not set them">not set: ${c.missing.map(esc).join(', ')}</div>` : ''}</td>`;
+}
+// a collapsed group's cell: a dot per cell (the shown ones), the worst state, and an Update of its stale ones
+function groupCellHtml(cs, expand) {
+  if (!cs.length) return `<td class="na">—</td>`;
+  const worst = cs.reduce((a, c) => rank(c) < rank(a) ? c : a, cs[0]);
+  const n = cs.filter(c => c.state === worst.state).length, stale = cs.filter(c => c.state === 'stale');
+  const counts = {};
+  for (const c of cs) counts[c.state] = (counts[c.state] || 0) + 1;
+  const tip = cs.map(c => `${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} (${c.code}): ${c.state}`).join('\n');
+  const specs = esc(JSON.stringify(stale.map(c => ({code: c.code, machine: c.machine, variant: c.variant}))));
+  const nw = cs.some(isNew) ? ' new' : '';
+  if (mv.compact) return `<td class="cell sqc sum${nw}" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : ''}</div></td>`;
+  return `<td class="cell sum${nw}" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip + '\n(click: expand)')}">
+    <div class="row"><span class="dots">${cs.map(c => `<span class="${cls(c.state)}">●</span>`).join('')}</span>
+      <span class="badge ${cls(worst.state)}">${n === cs.length && cs.length > 1 ? 'all ' : n + ' '}${esc(worst.state)}</span>
+      ${stale.length ? `<span style="margin-left:auto"><button class="small" data-build-many="${specs}" title="Update the stale ones">Update ${stale.length}</button></span>` : ''}</div>
+    <div class="meta">${Object.entries(counts).filter(([k]) => k !== worst.state).map(([k, v]) => `${v} ${esc(k)}`).join(' · ')}</div></td>`;
+}
+
+export function renderMatrix() {
+  const s = state;
+  renderNav();  // (a cell clicked: looked at)
+  $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
+  $('#banner').innerHTML = (s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '')
+    + ((s.no_envs || []).length ? `<div class="banner">${s.no_envs.map(m => `<a href="#/config/machines/${esc(m)}">${esc(m)}</a>`).join(', ')}: no environment, so nothing is built there. A machine's env lines (modules, compilers …) belong to an environment: add one to it.</div>` : '');
+  const {codes, machs} = matrixAxes(s);
+  const all = s.rows.flatMap(r => Object.values(r.cells));
+  const terms = mv.q.split(/[\s,]+/).filter(Boolean).flatMap(parseTerm);
+  const inQuery = all.filter(c => queryOk(c, terms) && (!mv.ms.length || mv.ms.includes(c.machine.split('%')[0])) && (!mv.cs.length || mv.cs.includes(c.code)));
+  const chip = ST_CHIPS.find(x => x[0] === mv.st);
+  // the machines and codes picked (none: all of them); a name no longer there is dropped
+  const mOf = c => c.machine.split('%')[0];
+  mv.ms = mv.ms.filter(m => machs.some(g => g.key === m)); mv.cs = mv.cs.filter(c => codes.some(g => g.key === c));
+  const mOk = c => !mv.ms.length || mv.ms.includes(mOf(c)), cOk = c => !mv.cs.length || mv.cs.includes(c.code);
+  const base = c => queryOk(c, terms) && (!chip || chip[2](c));
+  const pass = c => base(c) && mOk(c) && cOk(c);
+  const filtering = terms.length || chip || mv.ms.length || mv.cs.length;
+  // the machines' and codes' chips: each counted with the other filters (not its own kind's)
+  const pick = (kind, name, n, on) => `<a class="chip${on ? ' on' : ''}${n ? '' : ' zero'}" data-mpick="${kind}" data-name="${esc(name)}" title="${on ? 'shown: click to leave out' : 'click: show it (with the others picked)'}">${ico(kind === 'ms' ? 'machine' : 'code')}${esc(name)} ${n}</a>`;
+  $('#mfilt').innerHTML = `<span class="chips"><span class="mflabel">${ico('machine')}machines</span><a class="chip${mv.ms.length ? '' : ' on'}" data-mpick="ms" data-name="">all</a>${
+      machs.map(g => pick('ms', g.key, all.filter(c => base(c) && cOk(c) && mOf(c) === g.key).length, mv.ms.includes(g.key))).join('')}</span>
+    <span class="chips"><span class="mflabel">${ico('code')}codes</span><a class="chip${mv.cs.length ? '' : ' on'}" data-mpick="cs" data-name="">all</a>${
+      codes.map(g => pick('cs', g.key, all.filter(c => base(c) && mOk(c) && c.code === g.key).length, mv.cs.includes(g.key))).join('')}</span>`;
+  // the bar: the state chips (counted within the query), the layout, compact
+  $('#mchips').innerHTML = `<a class="chip${!chip ? ' on' : ''}" data-mst="all">all ${inQuery.length}</a>`
+    + ST_CHIPS.map(([k, l, f]) => { const n = inQuery.filter(f).length; return `<a class="chip${mv.st === k ? ' on' : ''}${n ? '' : ' zero'}" data-mst="${k}">${l} ${n}</a>`; }).join('')
+    + (filtering ? '<a class="chip" data-mclear title="show everything">✕ clear</a>' : '');
+  $('#mopts').innerHTML = `<span class="seg"><a class="${mv.rows === 'code' ? 'on' : ''}" data-mrows="code" title="rows: codes and their variants; columns: machines and their environments">codes × machines</a><a class="${mv.rows === 'machine' ? 'on' : ''}" data-mrows="machine" title="rows: machines and their environments; columns: codes and their variants">machines × codes</a></span>
+    <span class="seg"><a class="${mv.compact ? '' : 'on'}" data-mcompact="0">detailed</a><a class="${mv.compact ? 'on' : ''}" data-mcompact="1" title="a square per build, the details in its tooltip">compact</a></span>`;
+  const [R, C] = mv.rows === 'machine' ? [machs, codes] : [codes, machs];
+  const get = (r, c) => { const [cl, ml] = mv.rows === 'machine' ? [c, r] : [r, c]; return cl.row.cells[ml.m.name] || null; };
+  // what is shown: the leaves with a cell that passes (everything without a filter)
+  const rowLeafOk = l => !filtering || C.some(g => g.leaves.some(o => { const c = get(l, o); return c && pass(c); }));
+  const colLeafOk = l => !filtering || R.some(g => g.leaves.some(o => { const c = get(o, l); return c && pass(c); }));
+  const rows = R.map(g => ({...g, vis: g.leaves.filter(rowLeafOk)})).filter(g => g.vis.length);
+  const cols = C.map(g => ({...g, vis: g.leaves.filter(colLeafOk)})).filter(g => g.vis.length);
+  const folded = g => isCollapsed(g) && g.vis.length > 1;  // (one left by the filter: shown as it is)
+  const colsOf = g => folded(g) ? [{group: g, leaves: g.vis}] : g.vis.map(l => ({group: g, leaves: [l]}));
+  const flatCols = cols.flatMap(colsOf);
+  const twoRows = cols.some(g => sub(g) && !folded(g));
+  const cellsIn = (rl, cl) => rl.flatMap(r => cl.map(c => get(r, c))).filter(c => c && (!filtering || pass(c)));
+  // the header: groups, then (if any has them) environments or variants
+  const corner = mv.rows === 'machine' ? 'machine' : 'code';
+  const gHead = g => g.kind === 'machine'
+    ? `<a class="focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${ico('machine')}${esc(g.key)}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
+    : `<a class="focus" data-focus="${esc(g.key)}" title="${tipOf(g.leaves[0].row.description, g.key)}">${ico('code')}${esc(g.key)}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}`;
+  const lHead = (g, l) => g.kind === 'machine'
+    ? `<a class="focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">${ico('env')}%${esc(l.env)}</a>${facts(l.key, l.m)}`
+    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>`;
+  // two header columns if a row group has variants or environments (the group spans them, like the columns)
+  const twoCols = rows.some(g => sub(g) && !folded(g));
+  const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
+  let h = colgroup + `<thead><tr><th ${twoRows ? 'rowspan="2"' : ''} class="corner${twoCols ? ' c2' : ''}" ${twoCols ? 'colspan="2"' : ''}>${ico(corner)}${corner}</th>${cols.map(g => {
+    const n = colsOf(g).length, two = sub(g) && !folded(g);
+    return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}" ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''}>${tw(g)}${gHead(g)}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
+  }).join('')}</tr>`;
+  if (twoRows) h += `<tr>${cols.filter(g => sub(g) && !folded(g)).flatMap(g => g.vis.map(l => `<th class="envh">${lHead(g, l)}</th>`)).join('')}</tr>`;
+  h += '</thead><tbody>';  // (the header rows stay on top, the code and variant columns on the left, as the matrix scrolls)
+  // the rows: the group (machine or code) in the first column, spanning the rows of its environments or
+  // variants, each of them alike in the second; a group without them, or folded: one row over both columns
+  const gCell = (g, span, both) => {
+    const n = folded(g) ? `<div class="meta">${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</div>` : '';
+    let body;
+    if (g.kind === 'code') {
+      const r = g.vis[0].row;
+      body = `<a class="name focus" data-focus="${esc(g.key)}" title="${tipOf(r.description, g.key)}">${ico('code')}${esc(g.key)}</a>
+        <div class="meta" title="${esc(r.path)}">${esc(r.path)}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
+    } else {
+      body = `<a class="name focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${ico('machine')}${esc(g.key)}</a>
+        <div class="meta">${esc(g.m.host || 'this machine')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
+    }
+    return `<td class="code grp" data-sort="${esc(g.key)}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
+  };
+  // what a variant or environment shows: the clone (commit, remote) or the environment's facts
+  function leafInfo(g, l) {
+    if (g.kind === 'code') {
+      const r = l.row, any = Object.values(r.cells)[0], loc = any ? any.local : null;
+      return (loc ? (loc.error ? `<div class="cellerr">${esc(loc.error)}</div>` : `<div class="meta mono">${shaText(loc)}</div>`) : '')
+        + `<div class="rbs">${remoteBadges(r.remote, false, r.code)}</div>`;
+    }
+    return `<div>${facts(l.key, l.m)}</div>`;
+  }
+  const lCell = (g, l) => `<td class="code leaf" data-sort="${esc(g.kind === 'code' ? l.variant : l.env)}">${g.kind === 'code'
+    ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
+    : `<a class="variant focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">${ico('env')}%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
+  for (const g of rows) {
+    const split = sub(g) && !folded(g), leaves = folded(g) ? [null] : g.vis;
+    for (const [i, l] of leaves.entries()) {
+      h += `<tr class="${i === leaves.length - 1 ? 'glast' : 'gin'}">` + (i === 0 ? gCell(g, split ? leaves.length : 1, !split) : '') + (split ? lCell(g, l) : '');
+      for (const col of flatCols) {
+        const rl = l ? [l] : g.vis, collapsedHere = !l || col.leaves.length > 1;
+        if (collapsedHere) { h += groupCellHtml(cellsIn(rl, col.leaves), `${g.kind}:${g.key}|${col.group.kind}:${col.group.key}`); continue; }
+        const c = get(l, col.leaves[0]);
+        h += c ? cellHtml(c, filtering && !pass(c)) : '<td class="na">—</td>';
+      }
+      h += '</tr>';
+    }
+  }
+  if (!s.rows.length || !s.machines.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">No ${s.machines.length ? 'codes' : 'machines'} configured yet: add them under <a href="#/config">Configuration</a>.</td></tr>`;
+  else if (!rows.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">Nothing matches the filter.</td></tr>`;
+  const t = $('#matrix');
+  t.innerHTML = h + '</tbody>';
+  t.classList.toggle('compact', mv.compact);
+  t.style.minWidth = mv.compact ? `${(twoCols ? 250 : 200) + 30 * flatCols.length}px` : `${(twoCols ? 340 : 260) + 190 * flatCols.length}px`;
+  const stale = all.filter(c => c.state === 'stale' && (!filtering || pass(c)));
+  $('#rchecked').textContent = remChecking.size ? `checking remotes: ${remCheckTotal - remChecking.size} of ${remCheckTotal}…`
+    : s.remotes_checked ? `remotes checked ${ago(s.remotes_checked)}` : '';
+  $('#build-stale').disabled = !stale.length;
+  $('#build-stale').textContent = (filtering ? 'Update stale shown' : 'Update all stale') + (stale.length ? ` (${stale.length})` : '');
+}
+// the view's controls
+export function wireMatrix() {
+  document.addEventListener('click', ev => {
+    const t = ev.target;
+    const set = (k, v) => { mv[k] = v; saveMv(); renderMatrix(); };
+    const a = t.closest('[data-mst]'); if (a) { newShown.clear(); return set('st', a.dataset.mst === mv.st ? 'all' : a.dataset.mst); }
+    if (t.closest('[data-mclear]')) { newShown.clear(); mv.st = 'all'; mv.ms = []; mv.cs = []; $('#mq').value = ''; return set('q', ''); }
+    const pk = t.closest('[data-mpick]');
+    if (pk) {  // (a machine or code: in or out of those shown; all: none picked)
+      const k = pk.dataset.mpick, n = pk.dataset.name;
+      return set(k, !n ? [] : mv[k].includes(n) ? mv[k].filter(x => x !== n) : [...mv[k], n]);
+    }
+    const r = t.closest('[data-mrows]'); if (r) return set('rows', r.dataset.mrows);
+    const cp = t.closest('[data-mcompact]'); if (cp) return set('compact', cp.dataset.mcompact === '1');
+    const tg = t.closest('[data-toggle]');
+    if (tg) { ev.stopPropagation(); mv.collapsed[tg.dataset.toggle] = !mv.collapsed[tg.dataset.toggle]; if (!mv.collapsed[tg.dataset.toggle]) delete mv.collapsed[tg.dataset.toggle]; saveMv(); return renderMatrix(); }
+    const f = t.closest('#matrix [data-focus]');
+    if (f) { ev.preventDefault(); ev.stopPropagation(); $('#mq').value = f.dataset.focus; return set('q', f.dataset.focus); }
+  }, true);
+}
+export function wireFilter() {
+  document.addEventListener('input', ev => { if (ev.target.id === 'mq') { mv.q = ev.target.value; saveMv(); renderMatrix(); } });
+  $('#mq').value = mv.q;
+}
+
+export function renderRecent() {
+  $('#recent').innerHTML = '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
+    (state.builds.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
+      <td>${b.id}</td><td>${badge(b.state)}</td><td>${esc(b.code)}@${esc(b.machine)}${b.variant !== 'default' ? ':' + esc(b.variant) : ''}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
+      <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
+      <td class="meta">${esc(b.error || '')}</td></tr>`).join('') || '<tr><td class="meta" colspan="7">No builds yet.</td></tr>');
+}
+
+export function renderConns() {
+  const cs = state.connections;
+  $('#conns').innerHTML = Object.entries(cs).map(([n, c]) =>
+    `<span class="conn" data-m="${esc(n)}" title="${esc(c.error || c.state)}"><span class="dot ${c.state}"></span>${esc(n)}</span>`).join('');
+  if (app.popFor) renderPop();
+}
+
+export function renderPop() {
+  const c = state.connections[app.popFor];
+  if (!c) { $('#pop').innerHTML = ''; app.popFor = null; return; }
+  $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${esc(app.popFor)}</b><span class="meta">${esc(c.host)}</span>${badge(c.state)}
+    <span style="margin-left:auto"><button class="small" data-close>✕</button></span></div>
+    ${c.error ? `<pre class="meta">${esc(c.error)}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(c.poll_error)}</pre>` : ''}
+    <p class="meta">${c.ok_at ? `last call worked ${ago(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
+    <div class="row" style="align-items:center;gap:6px"><pre style="margin:0;flex:1">shipyard connect ${esc(app.popFor)}</pre><button class="small" data-copy="${esc('shipyard connect ' + app.popFor)}" title="Copy the command, to paste it into a terminal">Copy</button></div>
+    <div class="row"><button data-act="connect">Connect</button><button data-act="reconnect">Reconnect</button><button data-act="disconnect">Disconnect</button></div></div>`;
+}
