@@ -1,0 +1,47 @@
+// The page's state that more than one of its parts sets: app.X (a module cannot assign another's variable; a property, yes)
+export const app = {
+  // --- builds
+  sel: null, tab: 'log', shownBuild: null, cellData: null, popFor: null,
+  logPane: null,  // logPane: the part chosen (null: the current one)
+  ansiState: {},  // The state carries over lines and chunks of the same log (ansiState, reset with the log).
+
+  // --- configuration
+  cfgSel: null, cfgTab: 'form', cfgDirty: false, cfgShown: null, cfgOut: '',
+  cfgOrig: '',  // (the machine's or code's form or TOML as shown: cfgChanged compares with it)
+  cfgRestore: null,  // (a version loaded into the TOML tab, not saved: {key KIND/NAME, n, raw})
+  cfgStep: '', cfgStepOf: '',
+  cmdData: null,
+  envSeq: 0,  // (an environment's build block and its run block share an id: data-envid)
+
+  // --- run: studies
+  runSel: null, runData: null, runTab: 'runs', runPick: null, runLog: null, runLogTab: null,
+  runBr: null,  // (the picked run's files, browsed: brState)
+  runNew: false,
+  runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
+  runReps: null,  // (as ticked, not saved yet; null: as saved)
+  // The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
+  // study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
+  runOld: false,
+  runResTarget: '',  // (the results table: the runs of this target only; '' all)
+  runHistOpen: null,  // (a study whose Settings → History opens when its form is loaded)
+  runPost: null,  // {name, form: {extract, derive, combine}, orig, outputs, out, busy, run, file, timer, seq, error}
+  runPlot: null,  // {name, plots, orig, out, busy, seq, pick: {i, k, li, pi}, cache: [the data of each plot (plotAll)]}
+  runVerify: null,  // {name, data: {units, ok}, busy: Set of 'all' or 'TARGET\0INSTANCE', error}
+  lastHash: null,  // (location.hash, set once the page has read it)
+
+  // --- the form of a study
+  runForm: null, runFormFor: undefined, runFormInfo: {}, runFormDirty: false, runFormErr: null,  // (the study's form)
+  runFormTab: 'where', runFormOrig: null,  // (the form's tab shown; the form as last saved)
+  runLoc: '',
+  runRestore: null, runRestoreOf: null,  // (a version loaded into the form or the TOML, not saved: its number; of a removed study: its history's key)
+  runPrev: null, runPrevPick: null, runPrevTab: 'script', runTest: null,
+  runLastField: null,  // (where a click on a placeholder writes it)
+  runSrc: {busy: false, out: null, sent: null},
+  runProgs: {busy: false, out: null},  // (the programs of the build, on its machine: for the job script)
+  runPatch: {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null},  // (tab Patch: the source's files, the file being edited)
+  runBuilds: {busy: false, out: null, sent: null, timer: null},  // (the builds the form's runs need: tab Build)
+  runProf: {},  // (the profiler check of each job script: 0 the first, k the k-th of [[job]])
+  jobOpen: {},  // (with several job scripts: k open (true); not set: closed. The only one: always open)
+  jobPickOpen: null,  // (the job script whose machine list is open)
+  sfScriptCode: null,  // (several job scripts: whose the tab Job script shows; the field says whose it holds: data-unit)
+};

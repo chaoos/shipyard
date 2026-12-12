@@ -1,3 +1,4 @@
+import {app} from './app.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 // The items of a banner (problems, warnings): one as it is, several a bulleted list; max: the first so many, then how many more
@@ -70,9 +71,8 @@ const hasWarm = d => !!d && !!(d.warmup || [...(d.runs || []), ...(d.gone || [])
 // which repeats Plot, Results and Post-process use (a study with warm-up repeats): the others (default), the warm-up
 // ones, or both. The study's show_repeats (saved with the plots: Plot → Save); summary.csv and results.csv stay as they are
 const REPS_OF = {repeats: {warm: false, rep: true}, warmup: {warm: true, rep: false}, both: {warm: true, rep: true}};
-let runReps = null;  // (as ticked, not saved yet; null: as saved)
-const savedReps = () => (runData && runData.name === runSel && runData.show_repeats) || 'repeats';
-const repsNow = () => runReps || REPS_OF[savedReps()] || REPS_OF.repeats;
+const savedReps = () => (app.runData && app.runData.name === app.runSel && app.runData.show_repeats) || 'repeats';
+const repsNow = () => app.runReps || REPS_OF[savedReps()] || REPS_OF.repeats;
 const repsOk = (x, warmup) => !warmup ? true : isWarm(x) ? repsNow().warm : repsNow().rep;
 const repsArg = () => repsNow().warm ? (repsNow().rep ? 'both' : 'warmup') : 'repeats';
 const repsDirty = () => repsArg() !== savedReps();
@@ -80,12 +80,11 @@ const repsText = () => repsNow().warm ? (repsNow().rep ? 'warm-up and repeat run
 function repsHtml(warmup) {  // (the two boxes; none without warm-up repeats)
   if (!warmup) return '';
   const box = (k, l, t) => `<label title="${esc(t)}"><input type="checkbox" data-reps="${k}" ${repsNow()[k] ? 'checked' : ''}> ${l}</label>`;
-  return `<span class="row meta" style="gap:10px" title="the runs Plot, Results and Post-process use (the same for the three; summary.csv and results.csv stay as they are)">${box('warm', 'warm-up runs', 'the warm-up runs (of each batch of runs of a point: the first ones)')}${box('rep', 'repeat runs', 'the repeats after the warm-up')}${repsDirty() ? `<span class="meta" title="saved with the plots (show_repeats in study.toml)">${runTab === 'plot' ? 'not saved yet' : 'not saved yet: Save in Plot'}</span>` : ''}</span>`;
+  return `<span class="row meta" style="gap:10px" title="the runs Plot, Results and Post-process use (the same for the three; summary.csv and results.csv stay as they are)">${box('warm', 'warm-up runs', 'the warm-up runs (of each batch of runs of a point: the first ones)')}${box('rep', 'repeat runs', 'the repeats after the warm-up')}${repsDirty() ? `<span class="meta" title="saved with the plots (show_repeats in study.toml)">${app.runTab === 'plot' ? 'not saved yet' : 'not saved yet: Save in Plot'}</span>` : ''}</span>`;
 }
 const warmBadge = x => isWarm(x) ? ` <span class="badge warm" title="${esc(WARM_TIP)}">warm-up</span>` : '';
 // The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
 // study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
-let runOld = false;
 const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...(r.run.outdated || []), ...(r.run.points && (r.run.subs_gone || []).includes(r.slug) ? ['no longer one of the study\'s points'] : [])];
 // the outdated badge of a run: click, what changed (openOutdated; before the run's own click: its output)
 document.addEventListener('click', ev => {
@@ -100,7 +99,7 @@ document.addEventListener('click', ev => {
 const buildBadge = (state, code, machine, variant, reasons) => state === 'stale' && code && machine
   ? `<span class="badge ${cls('stale')} staleb" data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
 const oldBadge = (id, why) => `<span class="badge s-stale oldb" data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
-const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has): left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
+const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has): left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${app.runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
 const ACTIVE = ['queued', 'starting', 'running'];
 // the options of the log view (kept in the browser): autoscroll, timestamps, line numbers; by default timestamps only
 let autoScroll = false, logOpt = {ts: true, ln: false};
@@ -164,8 +163,8 @@ function textView(html, attrs = '', cls = '') {
 // a log view: the text of a log (its colours, its timestamps) in blocks, with the boxes; from: the number of lines before it
 // (a tail); attrs: of its pre (an id, data-keep …, a max-height)
 function logView(text, attrs = '', from = 0) {
-  const keep = ansiState; ansiState = {};  // (its colours: its own)
-  const html = fmtLog(text.replace(/\n$/, '')); ansiState = keep;
+  const keep = app.ansiState; app.ansiState = {};  // (its colours: its own)
+  const html = fmtLog(text.replace(/\n$/, '')); app.ansiState = keep;
   const n = from + text.replace(/\n$/, '').split('\n').length;
   return `<div class="logbox">${logOptsHtml(html.includes('class="ts"'))}<pre class="${logPreCls()}" data-logv style="--lnw:${String(n).length}ch" ${attrs}>${logChunks(html, from)}</pre></div>`;
 }
@@ -217,12 +216,12 @@ document.addEventListener('change', ev => {
     document.querySelectorAll('pre[data-textv]').forEach(p => p.classList.toggle('lnum', on));
   }
 });
-let hashOpen = false, state = null, sel = null, tab = 'log', shownBuild = null, logOffset = 0, logBusy = false, cellData = null, popFor = null;
+let hashOpen = false, state = null, logOffset = 0, logBusy = false;
 // The log of the shown build, split at shipyard's markers into its phases: prep (checkout, clean, environment),
 // configure ([shipyard] configure (…)) and build ([shipyard] build). logPane: the part chosen (null: the current one).
 const PANES = [['prep', 'Preparation'], ['configure', 'Configure'], ['build', 'Build'], ['install', 'Install'], ['test', 'Test']];
 const emptyLog = () => ({prep: '', configure: '', build: '', install: '', test: ''});
-let logHtml = emptyLog(), logPhase = 'prep', logPending = '', logPane = null, logNote = '', shownPane = null;
+let logHtml = emptyLog(), logPhase = 'prep', logPending = '', logNote = '', shownPane = null;
 // While a log is loading (the first read, from the machine for a running build, and a long log in chunks),
 // the log area says so, and the parts show once it caught up: logLoading = {size} or null.
 let logLoading = {size: null};
@@ -231,9 +230,9 @@ let logLoading = {size: null};
 // loaded from the server ({html, offset, size, busy, ansi}, by "id:part").
 let partVer = {}, otherLogs = {};
 function partSource(p) {
-  const d = cellData || {builds: []}, b = d.builds.find(x => x.id === shownBuild);
+  const d = app.cellData || {builds: []}, b = d.builds.find(x => x.id === app.shownBuild);
   if (!b) return null;
-  if (partVer[p] && partVer[p] !== shownBuild && d.builds.some(x => x.id === partVer[p])) return partVer[p];
+  if (partVer[p] && partVer[p] !== app.shownBuild && d.builds.some(x => x.id === partVer[p])) return partVer[p];
   if (p === 'prep' || logHtml[p].trim() || (b.sections && b.sections.includes(p))) return b.id;
   const before = d.builds.find(x => x.id < b.id && x.sections && x.sections.includes(p));
   return before ? before.id : null;
@@ -241,17 +240,17 @@ function partSource(p) {
 // A part is outdated when a job after it (up to the shown one) ran an earlier stage, or cleaned: e.g. the build
 // part after a Configure, which it did not run on. (The shown job: also the parts it ran so far.)
 const STAGE_ORDER = {configure: 1, build: 2, install: 3, test: 4};
-const partsOf = j => [...new Set([...(j.sections || []), ...(j.id === shownBuild ? Object.keys(logHtml).filter(k => logHtml[k].trim()) : [])])];
+const partsOf = j => [...new Set([...(j.sections || []), ...(j.id === app.shownBuild ? Object.keys(logHtml).filter(k => logHtml[k].trim()) : [])])];
 // what a later job changed, said once: "configure 34 (configured again)", "update 40 (configured and built again)"
 function oldText(o) {
   const what = o.why === 'cleaned' ? 'removed the build directory'
     : o.why.split(', ').map(q => ({configure: 'configured', build: 'built', install: 'installed'}[q])).join(' and ') + ' again';
   return `${kindOf(o.job)} ${o.job.id} ${what} after it`;
 }
-function outdated(p, src, upto = shownBuild) {
-  if (!STAGE_ORDER[p] || src === null || !cellData) return null;
-  for (const j of cellData.builds) {  // (newest first)
-    if (j.id > upto || j.id <= src || (ACTIVE.includes(j.state) && j.id !== shownBuild)) continue;  // (the shown one: as far as it got)
+function outdated(p, src, upto = app.shownBuild) {
+  if (!STAGE_ORDER[p] || src === null || !app.cellData) return null;
+  for (const j of app.cellData.builds) {  // (newest first)
+    if (j.id > upto || j.id <= src || (ACTIVE.includes(j.state) && j.id !== app.shownBuild)) continue;  // (the shown one: as far as it got)
     if (j.kind === 'clean' && j.state === 'done') return {job: j, why: 'cleaned'};
     const before = partsOf(j).filter(q => STAGE_ORDER[q] && STAGE_ORDER[q] < STAGE_ORDER[p]);
     if (before.length) return {job: j, why: before.join(', ')};
@@ -287,7 +286,7 @@ $('#nav-run').insertAdjacentHTML('afterbegin', ico('study'));
 $('#nav-config').insertAdjacentHTML('afterbegin', ico('config'));
 { const [h1, h2] = document.querySelectorAll('#v-builds > h2'); h1.insertAdjacentHTML('afterbegin', ico('builds')); h2.insertAdjacentHTML('afterbegin', ico('recent')); }
 function stageStatus(p) {
-  const bs = cellData ? cellData.builds : [];
+  const bs = app.cellData ? app.cellData.builds : [];
   const run = bs.find(x => x.state === 'running' && x.progress && x.progress.phase === p);
   if (run) return {mark: 'run', sign: '●', tip: `${kindOf(run)} ${run.id}: running`};
   const src = bs.find(x => !ACTIVE.includes(x.state) && x.sections && x.sections.includes(p));
@@ -305,7 +304,7 @@ function stageLabel(name, label, part) {
   const st = part ? stageStatus(part) : null;
   return `${STAGE_ICON[name]}${label}${st ? `<span class="sm ${st.mark}" title="${esc(st.tip)}">${st.sign}</span>` : ''}`;
 }
-const partVersions = p => (cellData ? cellData.builds : []).filter(x => (x.sections && x.sections.includes(p)) || (x.id === shownBuild && logHtml[p].trim()));
+const partVersions = p => (app.cellData ? app.cellData.builds : []).filter(x => (x.sections && x.sections.includes(p)) || (x.id === app.shownBuild && logHtml[p].trim()));
 async function loadOther(id, p) {
   const k = id + ':' + p, o = otherLogs[k] = otherLogs[k] || {html: '', offset: 0, size: null, busy: false, ansi: {}};
   if (o.busy || (o.size !== null && o.offset >= o.size)) return;
@@ -313,9 +312,9 @@ async function loadOther(id, p) {
   try {
     while (o.size === null || o.offset < o.size) {
       const r = await api(`/api/build/${id}/log?offset=${o.offset}&part=${p}`);
-      const keep = ansiState; ansiState = o.ansi;  // (its colors carry over its own lines only)
+      const keep = app.ansiState; app.ansiState = o.ansi;  // (its colors carry over its own lines only)
       if (r.text) o.html += fmtLog(r.text.replace(/\n$/, '')) + '\n';
-      o.ansi = ansiState; ansiState = keep;
+      o.ansi = app.ansiState; app.ansiState = keep;
       o.offset = r.offset; o.size = r.size;
       if (!r.text) break;
     }
@@ -325,11 +324,11 @@ async function loadOther(id, p) {
 }
 
 function resetLog() {
-  logOffset = 0; logLoading = {size: null}; logHtml = emptyLog(); logPhase = 'prep'; logPending = ''; logPane = null; logNote = ''; ansiState = {};
+  logOffset = 0; logLoading = {size: null}; logHtml = emptyLog(); logPhase = 'prep'; logPending = ''; app.logPane = null; logNote = ''; app.ansiState = {};
   partVer = {};
   const pre = $('#logpre'); if (pre) pre.innerHTML = '';
 }
-const paneNow = () => logPane || logPhase;
+const paneNow = () => app.logPane || logPhase;
 
 // progress of a running build (from its log: cmake [ 48%], ninja [12/400]; the server estimates the time left)
 function fmtLeft(s) { return s < 60 ? '<1m' : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m`; }
@@ -493,12 +492,12 @@ function remoteBadges(r, full, code) {
   return out.join(' ');
 }
 function remoteDetail(r) {
-  if (!r || !sel) return '';
-  const src = r.ref ? `${esc(r.remote)}/${esc(r.ref)}` : '', rk = 'remote:' + sel.code + ':' + sel.variant;
+  if (!r || !app.sel) return '';
+  const src = r.ref ? `${esc(r.remote)}/${esc(r.ref)}` : '', rk = 'remote:' + app.sel.code + ':' + app.sel.variant;
   const busy = pend.has(rk), list = (cs, sign) => cs && cs.length ? `<div class="rlist">${cs.map(x => `<div>${sign} <span class="mono">${esc(x.sha)}</span>${esc(x.subject)} <span class="meta">— ${esc(x.author || '')}${x.time ? ', ' + ago(x.time) : ''}</span></div>`).join('')}</div>` : '';
   let h = `<div class="meta remote">${r.kind === 'none' ? esc(r.why || 'no remote') : r.kind === 'pinned' ? 'a fixed commit' : r.kind === 'detached' ? 'no branch checked out'
       : `${r.kind === 'tag' ? 'tag' : 'remote'} <span class="mono">${src}</span>${r.remote_sha ? ` at <span class="mono">${r.remote_sha.slice(0, 10)}</span>` : ''}`}
-    ${remoteBadges(r, true, sel.code)}${r.checked ? ` <span>(checked ${ago(r.checked)}${r.via ? ', logged in with ' + esc(r.via) : ''})</span>` : ''}
+    ${remoteBadges(r, true, app.sel.code)}${r.checked ? ` <span>(checked ${ago(r.checked)}${r.via ? ', logged in with ' + esc(r.via) : ''})</span>` : ''}
     ${['branch', 'tag'].includes(r.kind) ? `<button class="small${busy ? ' busy' : ''}" data-rcheck ${busy ? 'disabled' : ''} title="Ask ${esc(r.remote)} for ${esc(r.ref)} (git ls-remote: nothing changes here)">⟳ Check</button>` : ''}
     ${r.kind === 'branch' ? `<button class="small${busy ? ' busy' : ''}" data-rfetch ${busy ? 'disabled' : ''} title="git fetch ${src}: brings its commits into the clone (${src} moves; no pull, no merge: your branch and files stay)">Fetch</button>` : ''}</div>`;
   if (r.error) h += `<div class="banner err">${esc(r.error)}${r.missing ? `<div class="meta">Install ${esc(r.need)}, then log in once in a terminal:</div><pre>${esc(r.need)} auth login${r.host && !['github.com', 'gitlab.com'].includes(r.host) ? ' --hostname ' + esc(r.host) : ''}</pre>`
@@ -534,7 +533,7 @@ function syncSeen() {
   let changed = first;
   for (const r of state.rows || []) for (const c of Object.values(r.cells)) {
     const k = seenKey(c), n = lastDone(c);
-    const look = view === 'builds' && sel && k === `${sel.code}@${sel.machine}:${sel.variant}`;
+    const look = view === 'builds' && app.sel && k === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
     if ((!(k in seen) || look) && seen[k] !== n) {
       if (look && mv.st === 'new' && isNew(c)) newShown.add(k);
       seen[k] = n; changed = true;
@@ -553,7 +552,7 @@ function syncRunSeen() {
   if (first) rseen = {};
   let changed = first;
   for (const [n, s] of Object.entries(st)) {
-    const look = view === 'run' && runSel === n;
+    const look = view === 'run' && app.runSel === n;
     if ((!(n in rseen) || look) && rseen[n] !== s.last) { rseen[n] = s.last; changed = true; }
     if (look || first) s.new = {};
   }
@@ -591,7 +590,7 @@ const newTip = c => isNew(c) ? ` · new: build ${lastDone(c)} finished since you
 function cellHtml(c, dim) {
   const key = `${c.code}@${c.machine}:${c.variant}`;
   const ok = c.ok, act = c.active.length ? c.active[c.active.length - 1] : null;
-  const issel = sel && key === `${sel.code}@${sel.machine}:${sel.variant}`;
+  const issel = app.sel && key === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
   const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
   if (mv.compact) {
     const tip = `${c.code}@${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${ago(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.join(', ') : ''}${c.error ? ' · ' + c.error : ''}`;
@@ -776,38 +775,38 @@ function renderConns() {
   const cs = state.connections;
   $('#conns').innerHTML = Object.entries(cs).map(([n, c]) =>
     `<span class="conn" data-m="${esc(n)}" title="${esc(c.error || c.state)}"><span class="dot ${c.state}"></span>${esc(n)}</span>`).join('');
-  if (popFor) renderPop();
+  if (app.popFor) renderPop();
 }
 
 function renderPop() {
-  const c = state.connections[popFor];
-  if (!c) { $('#pop').innerHTML = ''; popFor = null; return; }
-  $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${esc(popFor)}</b><span class="meta">${esc(c.host)}</span>${badge(c.state)}
+  const c = state.connections[app.popFor];
+  if (!c) { $('#pop').innerHTML = ''; app.popFor = null; return; }
+  $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${esc(app.popFor)}</b><span class="meta">${esc(c.host)}</span>${badge(c.state)}
     <span style="margin-left:auto"><button class="small" data-close>✕</button></span></div>
     ${c.error ? `<pre class="meta">${esc(c.error)}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(c.poll_error)}</pre>` : ''}
     <p class="meta">${c.ok_at ? `last call worked ${ago(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
-    <div class="row" style="align-items:center;gap:6px"><pre style="margin:0;flex:1">shipyard connect ${esc(popFor)}</pre><button class="small" data-copy="${esc('shipyard connect ' + popFor)}" title="Copy the command, to paste it into a terminal">Copy</button></div>
+    <div class="row" style="align-items:center;gap:6px"><pre style="margin:0;flex:1">shipyard connect ${esc(app.popFor)}</pre><button class="small" data-copy="${esc('shipyard connect ' + app.popFor)}" title="Copy the command, to paste it into a terminal">Copy</button></div>
     <div class="row"><button data-act="connect">Connect</button><button data-act="reconnect">Reconnect</button><button data-act="disconnect">Disconnect</button></div></div>`;
 }
 
 // --- detail of a cell ---------------------------------------------------------------------------------
 async function loadCell() {
-  if (!sel) return;
+  if (!app.sel) return;
   let next;
-  const asked = q(sel);  // (another cell chosen meanwhile, e.g. #/build/ID: this answer is not its)
+  const asked = q(app.sel);  // (another cell chosen meanwhile, e.g. #/build/ID: this answer is not its)
   try { next = await api('/api/cell?' + asked); } catch (e) { next = {error: e.message, builds: [], cell: null}; }
   if (next.cell && next.cell.instances) {
     try { next.instances = (await api('/api/instances?' + asked)).instances; } catch (e) { next.instances = []; }
   }
-  if (!sel || q(sel) !== asked) return;
-  const same = cellData && $('#detail .detail') && JSON.stringify(next) === JSON.stringify({...cellData, full: undefined});
-  if (cellData && cellData.full) next.full = cellData.full;
-  cellData = next;
+  if (!app.sel || q(app.sel) !== asked) return;
+  const same = app.cellData && $('#detail .detail') && JSON.stringify(next) === JSON.stringify({...app.cellData, full: undefined});
+  if (app.cellData && app.cellData.full) next.full = app.cellData.full;
+  app.cellData = next;
   if (settle()) renderMatrix();
-  else if (same && shownBuild !== null) { if (tab === 'log') pollLog(); return; }  // (nothing of this cell changed: no redraw)
-  if (shownBuild === null || !cellData.builds.some(b => b.id === shownBuild)) {
-    const b = cellData.builds.find(x => x.state === 'running' || x.state === 'starting') || cellData.builds[0];  // (rather what runs than what waits)
-    if (b && b.id !== shownBuild) { shownBuild = b.id; resetLog(); }
+  else if (same && app.shownBuild !== null) { if (app.tab === 'log') pollLog(); return; }  // (nothing of this cell changed: no redraw)
+  if (app.shownBuild === null || !app.cellData.builds.some(b => b.id === app.shownBuild)) {
+    const b = app.cellData.builds.find(x => x.state === 'running' || x.state === 'starting') || app.cellData.builds[0];  // (rather what runs than what waits)
+    if (b && b.id !== app.shownBuild) { app.shownBuild = b.id; resetLog(); }
   }
   renderDetail();
 }
@@ -815,7 +814,6 @@ async function loadCell() {
 // ANSI escape sequences: SGR (colors, bold, ...) as spans, everything else (erase line, cursor, OSC) dropped.
 // The state carries over lines and chunks of the same log (ansiState, reset with the log).
 const ANSI = /\x1b\[([0-9;:?]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[()][A-Za-z0-9]|\x1b[=>78DEHMc]/g;
-let ansiState = {};
 function ansi256(n) {
   if (n < 16) return `var(--a${n})`;
   if (n >= 232) { const g = 8 + (n - 232) * 10; return `rgb(${g},${g},${g})`; }
@@ -851,11 +849,11 @@ function ansiStyle(st) {
 }
 function ansiLine(line) {
   let out = '', last = 0, m;
-  const seg = text => { if (!text) return; const css = ansiStyle(ansiState); out += css ? `<span style="${css}">${esc(text)}</span>` : esc(text); };
+  const seg = text => { if (!text) return; const css = ansiStyle(app.ansiState); out += css ? `<span style="${css}">${esc(text)}</span>` : esc(text); };
   ANSI.lastIndex = 0;
   while ((m = ANSI.exec(line))) {
     seg(line.slice(last, m.index));
-    if (m[2] === 'm') ansiState = sgr({...ansiState}, m[1]);
+    if (m[2] === 'm') app.ansiState = sgr({...app.ansiState}, m[1]);
     last = ANSI.lastIndex;
   }
   seg(line.slice(last));
@@ -868,35 +866,35 @@ function fmtLog(text) {
     const head = ts ? `<span class="ts" data-ts="${ts[0]}"></span>` : '';
     const ll = h => `<span class="ll">${h}</span>`;  // (a line: its number is drawn before it)
     if (/^\[shipyard\]/.test(rest)) return ll(head + `<span class="sy">${esc(rest.replace(ANSI, ''))}</span>`);
-    if (!rest.includes('\x1b') && !ansiStyle(ansiState) && /\b(?:error|Error|ERROR)\b/.test(rest))
+    if (!rest.includes('\x1b') && !ansiStyle(app.ansiState) && /\b(?:error|Error|ERROR)\b/.test(rest))
       return ll(head + `<span class="e">${esc(rest)}</span>`);  // (uncolored output: errors in red)
     return ll(head + ansiLine(rest));
   }).join('\n');
 }
 
 function renderDetail() {
-  if (!sel) { $('#detail').innerHTML = ''; return; }
-  const d = cellData || {builds: []}, c = d.cell;
-  const b = d.builds.find(x => x.id === shownBuild);
+  if (!app.sel) { $('#detail').innerHTML = ''; return; }
+  const d = app.cellData || {builds: []}, c = d.cell;
+  const b = d.builds.find(x => x.id === app.shownBuild);
   // the build whose warnings and errors count: for a test run (nothing compiled) the build it tested
   const wb = b && b.kind === 'test' && b.tests_of
     ? d.builds.find(x => x.id === b.tests_of) || {id: b.tests_of, state: 'done', kind: 'build'} : b;
   const active = d.builds.filter(x => ACTIVE.includes(x.state));
   // the job buttons: with jobs of it queued or running, a click queues one more after them (they run in order);
   // a stage that cannot run says why; the one clicked pulses until its job shows
-  const ck = cellKey(sel), pb = pend.get('build:' + ck);
+  const ck = cellKey(app.sel), pb = pend.get('build:' + ck);
   const bbtn = (name, cls, title, label, why) => `<button class="${cls}${pb && pb.btn === name ? ' busy' : ''}" data-do="${name}"
     title="${esc(why || title)}${active.length && !why ? ' (queued after the jobs before it)' : ''}" ${pb || why ? 'disabled' : ''}>${label}</button>`;
   const why = k => c && c.stages ? c.stages[k] : 'loading';
   const pane = paneNow();
-  const keepScroll = $('#logpre') && tab === 'log' && shownPane === pane ? $('#logpre').scrollTop : null;
+  const keepScroll = $('#logpre') && app.tab === 'log' && shownPane === pane ? $('#logpre').scrollTop : null;
   let body = '';
-  if (tab === 'log' && b && logLoading) {
-    const where = b.state === 'running' ? ` from ${esc(sel.machine)}` : '';
+  if (app.tab === 'log' && b && logLoading) {
+    const where = b.state === 'running' ? ` from ${esc(app.sel.machine)}` : '';
     const prog = logLoading.size ? ` · ${fmtBytes(logOffset)} of ${fmtBytes(logLoading.size)}` : '';
     body = `<div class="segs loading">${PANES.map(([, l]) => `<a class="empty">${l}</a>`).join('')}</div>
       <pre class="log loadlog"><span class="pulse">Loading the log of ${kindOf(b)} ${b.id}${where}…${prog}</span></pre>`;
-  } else if (tab === 'log') {
+  } else if (app.tab === 'log') {
     const label = (p, l) => {
       const note = p === 'configure' && !logHtml.configure.trim() ? (logNote || (b && b.configured === 'skipped' ? 'skipped' : '')) : '';
       const src = partSource(p), other = src !== null && src !== b.id, old = outdated(p, src);
@@ -925,30 +923,30 @@ function renderDetail() {
       <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre" data-logv>${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
       : '<p class="meta">Never built.</p>';
   }
-  else if (['env', 'configure', 'build', 'install', 'test'].includes(tab)) {
+  else if (['env', 'configure', 'build', 'install', 'test'].includes(app.tab)) {
     const rec = b && b.id ? (d.full && d.full.id === b.id ? d.full : null) : null;
-    const k = tab + '_sh', file = tab + '.sh';
+    const k = app.tab + '_sh', file = app.tab + '.sh';
     const text = rec ? rec[k] : d.preview ? d.preview[k] : '';
-    const ran = rec && tab === 'configure' && rec.configure_sh ? ({ran: ' It ran in this build.', skipped: ' It was skipped in this build (nothing had changed since the last one).'}[rec.configured] || '') : '';
+    const ran = rec && app.tab === 'configure' && rec.configure_sh ? ({ran: ' It ran in this build.', skipped: ' It was skipped in this build (nothing had changed since the last one).'}[rec.configured] || '') : '';
     body = (rec ? `<p class="meta">as used by build ${rec.id}${rec.wrapper ? `, run inside <code>${esc(rec.wrapper)}</code>` : ''}; written next to the build as <code>${file}</code>.${ran}</p>`
                 : `<p class="meta">as the next build would run it${d.preview && d.preview.wrapper ? `, inside <code>${esc(d.preview.wrapper)}</code>` : ''}</p>`)
       + (d.error && !rec ? `<div class="banner err">${esc(d.error)}</div>` : '')
-      + (['configure', 'install', 'test'].includes(tab) && !text && !(d.error && !rec)
+      + (['configure', 'install', 'test'].includes(app.tab) && !text && !(d.error && !rec)
          ? `<p class="meta">${{configure: 'No configure step (a code without one, e.g. plain make, builds right away).', install: 'No install step.',
-                              test: rec ? 'This build did not run tests.' : 'No test step.'}[tab]}</p>` : scriptView(text || ''));
+                              test: rec ? 'This build did not run tests.' : 'No test step.'}[app.tab]}</p>` : scriptView(text || ''));
     if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
-  } else if (tab === 'conflog') {
+  } else if (app.tab === 'conflog') {
     body = b ? confLogHtml(b) : '<p class="meta">Never built.</p>';
-  } else if (tab === 'why') {
+  } else if (app.tab === 'why') {
     body = d.error ? `<div class="banner err">${esc(d.error)}</div>`
-      : d.preview && d.preview.explain ? `<p class="meta">How the commands of the next build come about, with the configuration as it is now (edit it under Config: the code's <b>Commands</b> shows them as you type)</p>` + explainHtml(d.preview.explain, {code: sel.code, cell: true}) : '';
-  } else if (tab === 'warn') {
+      : d.preview && d.preview.explain ? `<p class="meta">How the commands of the next build come about, with the configuration as it is now (edit it under Config: the code's <b>Commands</b> shows them as you type)</p>` + explainHtml(d.preview.explain, {code: app.sel.code, cell: true}) : '';
+  } else if (app.tab === 'warn') {
     body = b ? diagParts(b) : '<p class="meta">Never built.</p>';
-  } else if (tab === 'next') {
+  } else if (app.tab === 'next') {
     body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p>${scriptView(d.preview.env_sh)}${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Configure)</p>${scriptView(d.preview.configure_sh)}` : ''}<p class="meta">build.sh</p>${scriptView(d.preview.build_sh)}`
       + (d.preview.install_sh ? `<p class="meta">install.sh</p>${scriptView(d.preview.install_sh)}` : '')
       + (d.preview.test_sh ? `<p class="meta">test.sh (with Test, or on every update with test on build${d.preview.test_wrapper ? `; inside <code>${esc(d.preview.test_wrapper)}</code>` : ''})</p>${scriptView(d.preview.test_sh)}` : '');
-  } else if (tab === 'fp') {
+  } else if (app.tab === 'fp') {
     const rec = d.full && b && d.full.id === b.id ? d.full : null;
     if (b && !rec) loadFull(b.id);
     const chk = c && c.check;
@@ -966,14 +964,14 @@ function renderDetail() {
   const foId = fo && fo.id;
   const foSel = fo ? [fo.selectionStart, fo.selectionEnd] : null;
   $('#detail').innerHTML = `<div class="detail">
-    <div class="row"><h3>${ico('code', 'code')}${esc(sel.code)}<span class="dsep">@</span>${ico(sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${esc(sel.machine)}${sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(sel.variant)}` : ''}</h3>${c ? buildBadge(c.state, sel.code, sel.machine, sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
+    <div class="row"><h3>${ico('code', 'code')}${esc(app.sel.code)}<span class="dsep">@</span>${ico(app.sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${esc(app.sel.machine)}${app.sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(app.sel.variant)}` : ''}</h3>${c ? buildBadge(c.state, app.sel.code, app.sel.machine, app.sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
         ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), stageLabel('update', 'Update'), c && c.stages ? c.stages.update : null)}
         <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', stageLabel('configure', 'Configure', 'configure'), why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', stageLabel('compile', 'Build', 'build'), why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', stageLabel('install', 'Install', 'install'), why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', stageLabel('test', 'Test', 'test'), why('test'))}${bbtn('clean', '', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix too, if you choose", stageLabel('clean', 'Clean'), why('clean'))}</span>
         <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) ? 'disabled' : ''} title="Compare the environment on the machine now with the one of the last build">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
-        ${(mc => mc && lastDone(mc) ? `<button data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(sel))}
+        ${(mc => mc && lastDone(mc) ? `<button data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}
         <button data-do="close">✕</button></span></div>
     ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
     ${remoteDetail(d.remote)}
@@ -981,7 +979,7 @@ function renderDetail() {
     ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})${b.target ? ` of <b class="mono">${esc(b.target)}</b> only` : ''}` : b.target ? `${KIND[b.kind || 'build']} ${b.id} of <b class="mono">${esc(b.target)}</b> only` : `${kindOf(b)} ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean first' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
     ${instancesHtml(d.instances)}
-    ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
+    ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(app.sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
     ${restrictHtml(d.preview)}
     ${btRow(c)}
     ${targetRow(d, why('compile'), pb)}
@@ -989,12 +987,12 @@ function renderDetail() {
     ${b && b.state === 'running' && b.progress ? `<div class="prog">${progBar(b.progress)}<div class="row"><b style="color:var(--run);font-size:13px">${esc(progText(b.progress))}</b>
       <span class="step" style="flex:1;min-width:0">${esc(b.progress.step || '')}</span></div>
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
-    ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
+    ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(app.sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
     <div class="cols"><div>
-      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
+      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${app.tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
 </div>
       ${body}</div>
-      <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === shownBuild ? 'on' : ''}">
+      <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
         <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
     </div></div>`;
   if (foSel && $('#' + foId)) { $('#' + foId).focus(); $('#' + foId).setSelectionRange(...foSel); }
@@ -1002,8 +1000,8 @@ function renderDetail() {
   const pre = $('#logpre');
   lnWidth(pre);
   if (pre) pre.scrollTop = keepScroll !== null ? keepScroll : autoScroll ? pre.scrollHeight : 0;
-  shownPane = tab === 'log' ? pane : null;
-  if (tab === 'log' && b) pollLog();
+  shownPane = app.tab === 'log' ? pane : null;
+  if (app.tab === 'log' && b) pollLog();
 }
 
 // The config.log of a build's configure step (autotools: what configure tried, and why it failed), or of the last
@@ -1020,7 +1018,7 @@ function confLogHtml(b) {
   if (!c) {
     confLogs[b.id] = {busy: true};
     api(`/api/build/${b.id}/config_log`).then(out => { confLogs[b.id] = {out}; }, e => { confLogs[b.id] = {error: e.message}; })
-      .then(() => { if (tab === 'conflog' && shownBuild === b.id) { renderDetail(); const p = $('#conflog'); if (p) { p.scrollTop = p.scrollHeight; requestAnimationFrame(() => { p.scrollTop = p.scrollHeight; }); } } });  // (again once drawn: its blocks' heights were estimates)
+      .then(() => { if (app.tab === 'conflog' && app.shownBuild === b.id) { renderDetail(); const p = $('#conflog'); if (p) { p.scrollTop = p.scrollHeight; requestAnimationFrame(() => { p.scrollTop = p.scrollHeight; }); } } });  // (again once drawn: its blocks' heights were estimates)
   }
   if (!c || c.busy) return `<p class="meta pulse">Loading the config.log of ${kindOf(b)} ${b.id}…</p>`;
   if (c.error) return `<div class="banner err">${esc(c.error)}</div>`;
@@ -1044,7 +1042,7 @@ function diagOf(id) {  // the diagnostics of a finished job (loaded once)
 }
 // [warnings, errors] of a part, from the builds list (null: not known yet)
 function partCounts(p) {
-  const src = partSource(p), j = src !== null && cellData ? cellData.builds.find(x => x.id === src) : null;
+  const src = partSource(p), j = src !== null && app.cellData ? app.cellData.builds.find(x => x.id === src) : null;
   if (!j || ACTIVE.includes(j.state)) return null;
   const d = diagCache[j.id];
   if (d && d.parts) return d.parts[p] || [0, 0];
@@ -1061,13 +1059,13 @@ function warnTabCount(b, wb) {
 }
 // the part shown first: the one chosen (also in the log), else one with errors, else the build, else one with any
 function diagPane() {
-  if (logPane) return logPane;
+  if (app.logPane) return app.logPane;
   const cs = Object.fromEntries(PANES.map(([p]) => [p, partCounts(p)]));
   return PANES.map(([p]) => p).find(p => cs[p] && cs[p][1]) || (cs.build && cs.build[0] ? 'build' : null)
     || PANES.map(([p]) => p).find(p => cs[p] && cs[p][0]) || 'build';
 }
 function diagParts(b) {
-  const d = cellData, pane = diagPane();
+  const d = app.cellData, pane = diagPane();
   const segs = PANES.map(([p, l]) => {
     const src = partSource(p), other = src !== null && src !== b.id, old = outdated(p, src), n = partCounts(p);
     const tip = (other ? `from ${kindOf(d.builds.find(x => x.id === src))} ${src}` : '') + (old ? `${other ? '; ' : ''}not up to date: ${oldText(old)}` : '');
@@ -1115,14 +1113,14 @@ document.addEventListener('click', ev => {
 let targetText = {};  // per cell (cellKey): what is typed in
 function targetRow(d, whyNot, pb) {
   const p = d.preview;
-  if (!sel || !p) return '';
+  if (!app.sel || !p) return '';
   const t = p.targets || {}, seen = new Set(), opts = [], ls = p.listing || {};
   for (const [list, label] of [[t.configured, 'its configuration'], [ls.targets, 'build directory'], [t.make, 'Makefile'], [t.cmake, 'CMake files']])
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
-  const edit = `<a href="#/config/codes/${esc(sel.code)}">edit</a>`;
+  const edit = `<a href="#/config/codes/${esc(app.sel.code)}">edit</a>`;
   if (!p.build_target)
-    return `<div class="btrow meta">To build single targets, give ${esc(sel.code)} a <code>build_target</code> command with <code>{build_target}</code> (e.g. <code>make -j {jobs} {build_target}</code>, <code>cmake --build {build} --target {build_target}</code>; ${edit})${opts.length ? ` — ${opts.length} targets found` : ''}</div>`;
-  const val = targetText[cellKey(sel)] || '';
+    return `<div class="btrow meta">To build single targets, give ${esc(app.sel.code)} a <code>build_target</code> command with <code>{build_target}</code> (e.g. <code>make -j {jobs} {build_target}</code>, <code>cmake --build {build} --target {build_target}</code>; ${edit})${opts.length ? ` — ${opts.length} targets found` : ''}</div>`;
+  const val = targetText[cellKey(app.sel)] || '';
   return `<div class="btrow"><span title="Build only these targets (separated by spaces) with the code's build_target command, in the same build directory: no configure, no install, not the codes it needs; the build stays as it was">build only</span>
     ${comboHtml('bt-target', val, opts, opts.length ? 'pick or type targets' : 'type a target', true)}
     <button data-do="compile-target" ${!val.trim() || pb || whyNot ? 'disabled' : ''} title="${esc(whyNot || 'Build these targets only')}">Build target</button>
@@ -1133,13 +1131,13 @@ function targetRow(d, whyNot, pb) {
 let testText = {};  // per cell (cellKey): what is typed in
 function testRow(d, whyNot, pb) {
   const p = d.preview;
-  if (!sel || !p || !p.test_sh) return '';
+  if (!app.sel || !p || !p.test_sh) return '';
   const t = p.tests || {}, seen = new Set(), opts = [], ls = p.listing || {};
   for (const [list, label] of [[t.configured, 'tests'], [t.failed, 'failed last time'], [ls.tests, 'build directory'], [t.ctest, 'CMake files']])
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
   if (!p.test_target)
-    return `<div class="btrow meta">To run single tests, give ${esc(sel.code)} a <code>test_target</code> command with <code>{test_target}</code> (e.g. <code>ctest --test-dir {build} --output-on-failure -R {test_target}</code>; <a href="#/config/codes/${esc(sel.code)}">edit</a>)${opts.length ? ` — ${opts.length} tests found` : ''}</div>`;
-  const val = testText[cellKey(sel)] || '';
+    return `<div class="btrow meta">To run single tests, give ${esc(app.sel.code)} a <code>test_target</code> command with <code>{test_target}</code> (e.g. <code>ctest --test-dir {build} --output-on-failure -R {test_target}</code>; <a href="#/config/codes/${esc(app.sel.code)}">edit</a>)${opts.length ? ` — ${opts.length} tests found` : ''}</div>`;
+  const val = testText[cellKey(app.sel)] || '';
   return `<div class="btrow"><span title="Run only this test (a name or a regex, as the code's test_target command takes it) against what is built; its result is not the build's">test only</span>
     ${comboHtml('ts-target', val, opts, 'pick a test, or type a name or regex')}
     <button data-do="test-target" ${!val.trim() || pb || whyNot ? 'disabled' : ''} title="${esc(whyNot || 'Run this test only')}">Run test</button>
@@ -1148,12 +1146,12 @@ function testRow(d, whyNot, pb) {
 // Where the names come from: the code's list_targets / list_tests, run in the build directory (after each build of
 // all, and with List), else only what the sources show
 function listHtml(p, kind) {
-  const ls = p.listing, cmd = 'list_' + kind, edit = `<a href="#/config/codes/${esc(sel.code)}">edit</a>`;
-  const busy = pend.has('list:' + cellKey(sel));
+  const ls = p.listing, cmd = 'list_' + kind, edit = `<a href="#/config/codes/${esc(app.sel.code)}">edit</a>`;
+  const busy = pend.has('list:' + cellKey(app.sel));
   if (!(p.lists || []).includes(kind))
-    return `<span class="meta">from the sources only; for the ${kind} of the build, give ${esc(sel.code)} a <code>${cmd}</code> command (e.g. <code>${kind === 'tests' ? 'ctest --test-dir {build} -N' : 'cmake --build {build} --target help'}</code>; ${edit})</span>`;
+    return `<span class="meta">from the sources only; for the ${kind} of the build, give ${esc(app.sel.code)} a <code>${cmd}</code> command (e.g. <code>${kind === 'tests' ? 'ctest --test-dir {build} -N' : 'cmake --build {build} --target help'}</code>; ${edit})</span>`;
   const n = ls && ls[kind] ? ls[kind].length : null;
-  return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(sel.machine)} now (they also run after every build and configure)">${busy ? 'Listing…' : 'List'}</button>
+  return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(app.sel.machine)} now (they also run after every build and configure)">${busy ? 'Listing…' : 'List'}</button>
     <span class="meta">${n !== null ? `${n} ${kind} in the build directory (${ago(ls.at)})` : ls ? `${cmd} not run yet` : 'not listed yet'}${ls && ls.error ? ` — <span class="cellerr">${esc(ls.error)}</span>` : ''}</span>`;
 }
 // A combo box: a text field (any text) with a list of suggestions [[name, group], ...] that opens with ▾, ↓ or
@@ -1264,39 +1262,39 @@ new MutationObserver(() => { if (combo && !(combo.pop && combo.pop.isConnected))
 const TARGET_FIELDS = {'bt-target': [targetText, 'compile-target', 'compile'], 'ts-target': [testText, 'test-target', 'test']};
 document.addEventListener('input', ev => {
   const f = TARGET_FIELDS[ev.target.id];
-  if (!f || !sel) return;
-  f[0][cellKey(sel)] = ev.target.value;
-  const b = $(`[data-do="${f[1]}"]`), c = cellData && cellData.cell;
-  if (b) b.disabled = !ev.target.value.trim() || pend.has('build:' + cellKey(sel)) || !!(c && c.stages && c.stages[f[2]]);
+  if (!f || !app.sel) return;
+  f[0][cellKey(app.sel)] = ev.target.value;
+  const b = $(`[data-do="${f[1]}"]`), c = app.cellData && app.cellData.cell;
+  if (b) b.disabled = !ev.target.value.trim() || pend.has('build:' + cellKey(app.sel)) || !!(c && c.stages && c.stages[f[2]]);
 });
 document.addEventListener('keydown', ev => {
-  if (!TARGET_FIELDS[ev.target.id] || ev.key !== 'Enter' || !sel || !ev.target.value.trim()) return;
+  if (!TARGET_FIELDS[ev.target.id] || ev.key !== 'Enter' || !app.sel || !ev.target.value.trim()) return;
   ev.preventDefault();
-  if (ev.target.id === 'bt-target') stage([sel], 'compile', ev.target.value.trim()); else runTests([sel], ev.target.value.trim());
+  if (ev.target.id === 'bt-target') stage([app.sel], 'compile', ev.target.value.trim()); else runTests([app.sel], ev.target.value.trim());
 });
 
 function btRow(c) {
-  if (!sel || !c || !c.build_type) return '';
+  if (!app.sel || !c || !c.build_type) return '';
   const bt = c.build_type;
   if (!bt.set && !bt.built && !bt.next && !bt.unused) return '';
   return `<div class="btrow"><span>build type ${btChip(bt, !!c.ok) || '<span class="meta">none</span>'}</span>
-    ${bt.unused ? `<span class="cellerr">build_type ${esc(bt.set)} is set, but no command uses it: add <code>{cmake_build_type}</code> (or <code>-DCMAKE_BUILD_TYPE={build_type}</code>) to the configure command (<a href="#/config/codes/${esc(sel.code)}">edit</a>)</span>` : ''}</div>`;
+    ${bt.unused ? `<span class="cellerr">build_type ${esc(bt.set)} is set, but no command uses it: add <code>{cmake_build_type}</code> (or <code>-DCMAKE_BUILD_TYPE={build_type}</code>) to the configure command (<a href="#/config/codes/${esc(app.sel.code)}">edit</a>)</span>` : ''}</div>`;
 }
 
 async function loadFull(id) {
   if (loadFull.busy === id) return;
   loadFull.busy = id;
-  try { const r = await api(`/api/build/${id}`); if (cellData) { cellData.full = r; renderDetail(); } } catch (e) { toast(e.message); }
+  try { const r = await api(`/api/build/${id}`); if (app.cellData) { app.cellData.full = r; renderDetail(); } } catch (e) { toast(e.message); }
   loadFull.busy = null;
 }
 
 async function pollLog() {
-  if (logBusy || shownBuild === null) return;
+  if (logBusy || app.shownBuild === null) return;
   logBusy = true;
-  const id = shownBuild;
+  const id = app.shownBuild;
   try {
     const r = await api(`/api/build/${id}/log?offset=${logOffset}`);
-    if (id === shownBuild && (r.text || (logPending && !ACTIVE.includes(r.state)))) {
+    if (id === app.shownBuild && (r.text || (logPending && !ACTIVE.includes(r.state)))) {
       const paneBefore = paneNow(), phaseBefore = logPhase, noteBefore = logNote, srcBefore = partSource(paneBefore);
       // complete lines go to the part of the phase they are in (a running log's last line waits for its end)
       const lines = (logPending + r.text).split('\n');
@@ -1323,8 +1321,8 @@ async function pollLog() {
           if (autoScroll) pre.scrollTop = pre.scrollHeight;
         }
       }
-    } else if (id === shownBuild) logOffset = r.offset;
-    if (id === shownBuild) {  // (still behind: the next chunk at once; caught up: the parts show)
+    } else if (id === app.shownBuild) logOffset = r.offset;
+    if (id === app.shownBuild) {  // (still behind: the next chunk at once; caught up: the parts show)
       const behind = r.size != null && logOffset < r.size && r.text;
       const was = logLoading;
       logLoading = behind ? {size: r.size} : null;
@@ -1345,7 +1343,7 @@ const cellKey = c => `${c.code}@${c.machine}:${c.variant || 'default'}`;
 function buildStates() {
   const m = new Map();
   for (const b of (state && state.builds) || []) m.set(b.id, b.state);
-  for (const b of (cellData && cellData.builds) || []) m.set(b.id, b.state);
+  for (const b of (app.cellData && app.cellData.builds) || []) m.set(b.id, b.state);
   return m;
 }
 function settle() {  // whether an action's effect showed (its buttons change)
@@ -1357,7 +1355,7 @@ function settle() {  // whether an action's effect showed (its buttons change)
   }
   return changed;
 }
-function rerender() { if (view === 'builds' && state) renderMatrix(); if (sel) renderDetail(); }
+function rerender() { if (view === 'builds' && state) renderMatrix(); if (app.sel) renderDetail(); }
 function pulse(el, on) { if (el) { el.classList.toggle('busy', on); el.disabled = on; } }
 
 async function runTests(specs, target) {
@@ -1369,7 +1367,7 @@ async function runTests(specs, target) {
     keys.forEach((k, i) => r.ids[i] ? pend.set(k, {kind: 'build', btn, ids: [r.ids[i]]}) : pend.delete(k));
     toast(`Queued: test run ${r.ids.join(', ')}${target ? ' of ' + target : ''}`);
   } catch (e) { keys.forEach(k => pend.delete(k)); toast(e.message, 6000); }
-  await refresh(); if (sel) { shownBuild = null; await loadCell(); }
+  await refresh(); if (app.sel) { app.shownBuild = null; await loadCell(); }
   settle(); rerender();
 }
 
@@ -1382,7 +1380,7 @@ async function stage(specs, name, target, install) {
 // Clean: what goes (the build directory; the install prefix only if ticked), as a dialog: null (cancelled) or {install}
 function askClean(s) {
   const name = `${s.code}@${s.machine}${s.variant !== 'default' ? ':' + s.variant : ''}`;
-  const pre = (((cellData || {}).preview || {}).explain || {}).placeholders, prefix = pre && pre.prefix ? pre.prefix.value : '';
+  const pre = (((app.cellData || {}).preview || {}).explain || {}).placeholders, prefix = pre && pre.prefix ? pre.prefix.value : '';
   return new Promise(res => {
     const d = document.createElement('dialog');
     d.className = 'ask';
@@ -1407,7 +1405,7 @@ async function queueJobs(specs, btn, url, extra, label) {
     keys.forEach((k, i) => r.ids[i] ? pend.set(k, {kind: 'build', btn, ids: [r.ids[i]]}) : pend.delete(k));  // (ids: one per spec)
     toast(`Queued: ${label} ${r.ids.filter(x => x).join(', ') || '(nothing to do)'}`);
   } catch (e) { keys.forEach(k => pend.delete(k)); toast(e.message, 6000); }
-  await refresh(); if (sel) { shownBuild = null; await loadCell(); }
+  await refresh(); if (app.sel) { app.shownBuild = null; await loadCell(); }
   settle(); rerender();
 }
 
@@ -1425,23 +1423,23 @@ document.addEventListener('click', async ev => {
   const cell = t.closest('td.cell, .recent tr[data-id]');
   if (cell) {
     const next = {code: cell.dataset.code, machine: cell.dataset.machine, variant: cell.dataset.variant};
-    const same = sel && q(sel) === q(next);
-    sel = next;
+    const same = app.sel && q(app.sel) === q(next);
+    app.sel = next;
     const id = cell.dataset.id ? +cell.dataset.id : null;
-    if (!same || id) { shownBuild = id; resetLog(); cellData = null; tab = 'log'; $('#detail').innerHTML = ''; }
+    if (!same || id) { app.shownBuild = id; resetLog(); app.cellData = null; app.tab = 'log'; $('#detail').innerHTML = ''; }
     setHash(); renderMatrix(); await loadCell();
     if (!same) $('#detail').scrollIntoView({behavior: 'smooth', block: 'nearest'});
     return;
   }
   const hb = t.closest('.hist [data-b]');
-  if (hb) { shownBuild = +hb.dataset.b; resetLog(); tab = 'log'; return renderDetail(); }
+  if (hb) { app.shownBuild = +hb.dataset.b; resetLog(); app.tab = 'log'; return renderDetail(); }
   const tb = t.closest('[data-tab]');
-  if (tb && tb.dataset.tab) { tab = tb.dataset.tab; return renderDetail(); }
+  if (tb && tb.dataset.tab) { app.tab = tb.dataset.tab; return renderDetail(); }
   const pn = t.closest('[data-pane]');
-  if (pn) { logPane = pn.dataset.pane === logPhase && cellData && cellData.builds.some(x => x.id === shownBuild && ACTIVE.includes(x.state)) ? null : pn.dataset.pane; return renderDetail(); }
+  if (pn) { app.logPane = pn.dataset.pane === logPhase && app.cellData && app.cellData.builds.some(x => x.id === app.shownBuild && ACTIVE.includes(x.state)) ? null : pn.dataset.pane; return renderDetail(); }
   const rc = t.closest('[data-rcheck], [data-rfetch]');
-  if (rc && sel) {
-    const s0 = {...sel}, key = 'remote:' + s0.code + ':' + s0.variant, fetch_ = rc.hasAttribute('data-rfetch');
+  if (rc && app.sel) {
+    const s0 = {...app.sel}, key = 'remote:' + s0.code + ':' + s0.variant, fetch_ = rc.hasAttribute('data-rfetch');
     if (pend.has(key)) return;
     pend.set(key, {kind: 'call'}); renderDetail();
     try {
@@ -1456,24 +1454,24 @@ document.addEventListener('click', async ev => {
     return;
   }
   const act = t.closest('[data-do]');
-  if (act && sel) {
+  if (act && app.sel) {
     const what = act.dataset.do;
-    if (what === 'close' || what === 'unread') { if (what === 'unread') markUnread(sel); sel = null; cellData = null; setHash(); renderDetail(); return renderMatrix(); }
-    if (what === 'update') return build([sel], what);
-    if (what === 'test') return runTests([sel]);
-    if (what === 'clean') { const s0 = {...sel}, a = await askClean(s0); return a ? stage([s0], 'clean', undefined, a.install) : undefined; }
-    if (['configure', 'compile', 'install', 'clean'].includes(what)) return stage([sel], what);
-    if (what === 'compile-target') return stage([sel], 'compile', (targetText[cellKey(sel)] || '').trim());
+    if (what === 'close' || what === 'unread') { if (what === 'unread') markUnread(app.sel); app.sel = null; app.cellData = null; setHash(); renderDetail(); return renderMatrix(); }
+    if (what === 'update') return build([app.sel], what);
+    if (what === 'test') return runTests([app.sel]);
+    if (what === 'clean') { const s0 = {...app.sel}, a = await askClean(s0); return a ? stage([s0], 'clean', undefined, a.install) : undefined; }
+    if (['configure', 'compile', 'install', 'clean'].includes(what)) return stage([app.sel], what);
+    if (what === 'compile-target') return stage([app.sel], 'compile', (targetText[cellKey(app.sel)] || '').trim());
     if (what === 'list-names') {
-      const key = 'list:' + cellKey(sel), s = sel;
+      const key = 'list:' + cellKey(app.sel), s = app.sel;
       pend.set(key, {}); renderDetail();
       try { const r = await api('/api/list', s); toast(`Listed: ${(r.targets || []).length} targets, ${(r.tests || []).length} tests${r.error ? ' — ' + r.error : ''}`, r.error ? 8000 : 3000); }
       catch (e) { toast(e.message, 8000); }
       pend.delete(key); return loadCell();
     }
-    if (what === 'test-target') return runTests([sel], (testText[cellKey(sel)] || '').trim());
+    if (what === 'test-target') return runTests([app.sel], (testText[cellKey(app.sel)] || '').trim());
     if (what === 'cancel') {
-      const ids = cellData.builds.filter(x => ACTIVE.includes(x.state)).map(x => x.id), key = 'cancel:' + cellKey(sel);
+      const ids = app.cellData.builds.filter(x => ACTIVE.includes(x.state)).map(x => x.id), key = 'cancel:' + cellKey(app.sel);
       pend.set(key, {kind: 'cancel', ids}); renderDetail();
       for (const id of ids) {
         try { await api(`/api/build/${id}/cancel`, {}); } catch (e) { toast(e.message); }
@@ -1482,25 +1480,25 @@ document.addEventListener('click', async ev => {
       return;
     }
     if (what === 'check') {
-      const key = 'check:' + cellKey(sel);
+      const key = 'check:' + cellKey(app.sel);
       pend.set(key, {kind: 'call'}); renderDetail();
       try {
-        const r = await api('/api/check', sel);
+        const r = await api('/api/check', app.sel);
         toast((r.missing.length ? `Not set there: ${r.missing.join(', ')}. ` : r.requires_env.length ? 'The required variables are set. ' : '')
           + (r.build === null ? 'Never built: nothing to compare with' : r.diff.length ? `The environment changed since build ${r.build}` : `The environment is as for build ${r.build}`), 6000);
-        pend.delete(key); tab = 'fp'; await loadCell(); renderDetail();
+        pend.delete(key); app.tab = 'fp'; await loadCell(); renderDetail();
       } catch (e) { pend.delete(key); toast(e.message, 6000); renderDetail(); }
       return;
     }
   }
   const cn = t.closest('.conn');
-  if (cn) { popFor = popFor === cn.dataset.m ? null : cn.dataset.m; return popFor ? renderPop() : ($('#pop').innerHTML = ''); }
-  if (t.closest('[data-close]')) { popFor = null; $('#pop').innerHTML = ''; return; }
+  if (cn) { app.popFor = app.popFor === cn.dataset.m ? null : cn.dataset.m; return app.popFor ? renderPop() : ($('#pop').innerHTML = ''); }
+  if (t.closest('[data-close]')) { app.popFor = null; $('#pop').innerHTML = ''; return; }
   const ca = t.closest('#pop [data-act]');
   if (ca) {
     if (ca.classList.contains('busy')) return;
     pulse(ca, true);
-    try { const r = await api(`/api/machine/${encodeURIComponent(popFor)}/${ca.dataset.act}`, {}); toast(r.output, 6000); }
+    try { const r = await api(`/api/machine/${encodeURIComponent(app.popFor)}/${ca.dataset.act}`, {}); toast(r.output, 6000); }
     catch (e) { toast(e.message, 8000); }
     pulse(ca, false);
     return refresh();
@@ -1522,7 +1520,7 @@ $('#check-remotes').onclick = async () => {
   if (!codes.length) return toast('No code builds from a branch or tag of a remote', 5000);
   pulse(b, true);
   remChecking = new Set(codes); remCheckTotal = codes.length;
-  renderMatrix(); if (sel && cellData) renderDetail();
+  renderMatrix(); if (app.sel && app.cellData) renderDetail();
   const results = [], queue = [...codes];
   const worker = async () => {
     for (let c; (c = queue.shift());) {
@@ -1538,7 +1536,7 @@ $('#check-remotes').onclick = async () => {
   const bad = results.filter(x => x.error), now = new Set(state.rows.filter(x => x.remote && (x.remote.behind || x.remote.moved)).map(x => x.code));
   toast(bad.length ? `${bad.length} of ${results.length} remote(s) could not be checked: ${bad[0].codes.join(', ')}: ${bad[0].error}`
     : now.size ? `New commits on the remote of ${[...now].join(', ')}` : `${codes.length} code(s) checked: nothing new`, bad.length ? 10000 : 5000);
-  if (sel) await loadCell();
+  if (app.sel) await loadCell();
   pulse(b, false);
 };
 
@@ -1556,8 +1554,8 @@ $('#build-stale').onclick = async () => {
 function setHash() {
   if (view !== 'builds') return;
   // (code:variant@machine: one reading; a study's build, default[+…]#…: #/build/ID)
-  const h = sel && shownBuild !== null && !/^[\w.\/:-]+$/.test(sel.variant) ? `#/build/${shownBuild}`
-    : sel ? `#${sel.code}${sel.variant !== 'default' ? ':' + sel.variant : ''}@${sel.machine.replace('%', '%25')}` : ' ';
+  const h = app.sel && app.shownBuild !== null && !/^[\w.\/:-]+$/.test(app.sel.variant) ? `#/build/${app.shownBuild}`
+    : app.sel ? `#${app.sel.code}${app.sel.variant !== 'default' ? ':' + app.sel.variant : ''}@${app.sel.machine.replace('%', '%25')}` : ' ';
   history.replaceState(null, '', h === ' ' ? location.pathname : h);
 }
 function fromHash() {
@@ -1568,21 +1566,21 @@ function fromHash() {
     view = 'builds';
     const id = +bm[1];
     api(`/api/build/${id}`).then(b => {
-      sel = {code: b.code, machine: b.machine, variant: b.variant}; shownBuild = id; resetLog(); cellData = null; tab = 'log';
+      app.sel = {code: b.code, machine: b.machine, variant: b.variant}; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = 'log';
       $('#detail').innerHTML = ''; if (state) renderMatrix(); loadCell();
     }).catch(e => toast(`build ${id}: ${e.message}`, 6000));
   } else if (rm) {
     view = 'run';
-    if ((rm[1] || null) !== runSel) { runSel = rm[1] || null; runData = null; sfScriptCode = null; runResTarget = ''; runReps = null; runPick = null; runPoints.clear(); runBuildSel.clear(); runOn = ''; runForm = null; runFormFor = undefined; runFormDirty = false; runFormErr = null; if (runSel) runNew = false; }
+    if ((rm[1] || null) !== app.runSel) { app.runSel = rm[1] || null; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runPick = null; runPoints.clear(); runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; if (app.runSel) app.runNew = false; }
   } else if (c) {
     view = 'config';
-    cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
+    app.cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
   } else {
     view = 'builds';
     let alts = /^[\w.-]+(:[\w.\/:-]+)?@[\w.%\/:-]+$/.test(h) ? specSplits(h) : [];
     // (an older link code@machine:variant: the reading that is a cell, if the matrix is there yet)
     if (alts.length > 1 && state) alts = alts.filter(([c, m, v]) => state.rows.some(r => r.code === c && r.variant === (v || 'default') && r.cells[m])).concat(alts);
-    if (alts.length) { const [c, m, v] = alts[alts.length > 1 && !state ? 1 : 0]; sel = {code: c, machine: m, variant: v || 'default'}; shownBuild = null; resetLog(); cellData = null; }
+    if (alts.length) { const [c, m, v] = alts[alts.length > 1 && !state ? 1 : 0]; app.sel = {code: c, machine: m, variant: v || 'default'}; app.shownBuild = null; resetLog(); app.cellData = null; }
     hashOpen = alts.length > 1 && !state;  // (read again when the matrix is there)
   }
   $('#v-builds').hidden = view !== 'builds';
@@ -1591,14 +1589,12 @@ function fromHash() {
   $('#nav-run').classList.toggle('active', view === 'run');
   $('#nav-builds').classList.toggle('active', view === 'builds');
   $('#nav-config').classList.toggle('active', view === 'config');
-  if (view === 'config' && cfgSel && cfgSel.kind === 'machines' && cfgSel.name) cleanLoad(cfgSel.name);  // (back: its clean-up as it is now)
+  if (view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name) cleanLoad(app.cfgSel.name);  // (back: its clean-up as it is now)
   if (state) renderNav();
 }
 
 // --- configuration ---------------------------------------------------------------------------------------
-let view = 'builds', cfgData = null, cfgSel = null, cfgTab = 'form', cfgDirty = false, cfgShown = null, cfgOut = '';
-let cfgOrig = '';  // (the machine's or code's form or TOML as shown: cfgChanged compares with it)
-let cfgRestore = null;  // (a version loaded into the TOML tab, not saved: {key KIND/NAME, n, raw})
+let view = 'builds', cfgData = null;
 const KINDS = {machines: 'Machine', codes: 'Code'};
 
 async function loadConfig() {
@@ -1612,7 +1608,7 @@ function renderCfgList() {
   const d = cfgData;
   $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
     + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '');
-  const item = (kind, n, e) => `<a class="item ${cfgSel && cfgSel.kind === kind && cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(n)}
+  const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(n)}
       <span class="meta">${esc(kind === 'machines' ? (e.form.host || 'this machine') : (mdLine(e.form.description) || e.form.path))}</span></a>`;
   $('#cfg-list').innerHTML = `
     <h4>${ico('machine')}Machines <button class="small" data-cfg-new="machines">+ Add</button></h4>
@@ -2061,7 +2057,7 @@ document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-xcache]');
   if (!b) return;
   pulse(b, true);
-  try { await api('/api/cmake-cache', {code: sel.code, machine: sel.machine, variant: sel.variant}); await loadCell(); }
+  try { await api('/api/cmake-cache', {code: app.sel.code, machine: app.sel.machine, variant: app.sel.variant}); await loadCell(); }
   catch (e) { toast(e.message, 6000); } finally { pulse(b, false); }
 });
 document.addEventListener('change', ev => {
@@ -2075,10 +2071,10 @@ document.addEventListener('change', ev => {
 
 // The code form's command panel: how the commands of one of its builds come about with the form as it is (not
 // saved), updated as you type.
-let cmdOpen = false, cmdWant = {machine: null, variant: null}, cmdData = null, cmdTimer = null, cmdSeq = 0;
+let cmdOpen = false, cmdWant = {machine: null, variant: null}, cmdTimer = null, cmdSeq = 0;
 function cmdPanelHtml() {
-  return `<div id="cmdpanel"><div class="row"><b>Commands</b><select id="cmd-target" title="the build shown">${(cmdData && cmdData.targets || []).map(([m, v]) =>
-      `<option value="${esc(JSON.stringify([m, v]))}" ${cmdData.machine === m && cmdData.variant === v ? 'selected' : ''}>${esc(m)}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>
+  return `<div id="cmdpanel"><div class="row"><b>Commands</b><select id="cmd-target" title="the build shown">${(app.cmdData && app.cmdData.targets || []).map(([m, v]) =>
+      `<option value="${esc(JSON.stringify([m, v]))}" ${app.cmdData.machine === m && app.cmdData.variant === v ? 'selected' : ''}>${esc(m)}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>
     <span class="meta" id="cmd-state"></span><span style="margin-left:auto"><button class="small" data-cmd-close>✕</button></span></div>
     <p class="help">With the settings as they are in the form, not saved yet: how the commands of this build come about.</p>
     <div id="cmd-body"><p class="meta">Loading…</p></div></div>`;
@@ -2086,29 +2082,29 @@ function cmdPanelHtml() {
 function cmdPanelRender() {
   const b = $('#cmd-body');
   if (!b) return;
-  const d = cmdData;
+  const d = app.cmdData;
   if (!d) return;
   const sel = $('#cmd-target');
   if (sel) sel.innerHTML = (d.targets || []).map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(m)}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('');
   const keep = b.scrollTop;
   b.innerHTML = (d.error ? `<div class="err-inline">${esc(d.error)}</div>` : '')
-    + (d.explain ? explainHtml(d.explain, {code: cfgSel && cfgSel.name || '', form: cfgTab === 'form', target: d.machine}) : '');
+    + (d.explain ? explainHtml(d.explain, {code: app.cfgSel && app.cfgSel.name || '', form: app.cfgTab === 'form', target: d.machine}) : '');
   b.scrollTop = keep;
 }
 async function cmdRefresh() {
-  if (!cfgSel || cfgSel.kind !== 'codes' || !($('#cmdpanel') || $('#cfg-ph'))) return;  // (Commands, or the placeholders' values)
+  if (!app.cfgSel || app.cfgSel.kind !== 'codes' || !($('#cmdpanel') || $('#cfg-ph'))) return;  // (Commands, or the placeholders' values)
   const seq = ++cmdSeq, st = $('#cmd-state');
   let body;
   try {
-    body = cfgTab === 'toml' ? {raw: $('#cfg-raw').value} : (f => ({form: f, new_name: f.name}))(gatherForm());
-  } catch (e) { cmdData = {...(cmdData || {}), explain: null, error: e.message}; cfgPhRender(); return cmdPanelRender(); }
+    body = app.cfgTab === 'toml' ? {raw: $('#cfg-raw').value} : (f => ({form: f, new_name: f.name}))(gatherForm());
+  } catch (e) { app.cmdData = {...(app.cmdData || {}), explain: null, error: e.message}; cfgPhRender(); return cmdPanelRender(); }
   if (st) st.textContent = 'updating…';
   try {
-    const r = await api('/api/config/explain', {...body, name: cfgSel.name || '', machine: cmdWant.machine, variant: cmdWant.variant});
+    const r = await api('/api/config/explain', {...body, name: app.cfgSel.name || '', machine: cmdWant.machine, variant: cmdWant.variant});
     if (seq !== cmdSeq) return;
-    cmdData = r;
+    app.cmdData = r;
     cmdPanelRender(); cfgPhRender();
-  } catch (e) { if (seq === cmdSeq) { cmdData = {...(cmdData || {}), explain: null, error: e.message}; cmdPanelRender(); cfgPhRender(); } }
+  } catch (e) { if (seq === cmdSeq) { app.cmdData = {...(app.cmdData || {}), explain: null, error: e.message}; cmdPanelRender(); cfgPhRender(); } }
   const st2 = $('#cmd-state'); if (st2 && seq === cmdSeq) st2.textContent = '';
 }
 const cmdLater = () => { clearTimeout(cmdTimer); cmdTimer = setTimeout(cmdRefresh, 500); };
@@ -2139,7 +2135,7 @@ function renderCfgEditorKeep() {
   if (!ed) return;
   ed.classList.toggle('withcmd', cmdOpen);
   const p = $('#cmdpanel');
-  if (cmdOpen && !p) { ed.insertAdjacentHTML('beforeend', cmdPanelHtml()); cmdData = null; cmdRefresh(); }
+  if (cmdOpen && !p) { ed.insertAdjacentHTML('beforeend', cmdPanelHtml()); app.cmdData = null; cmdRefresh(); }
   if (!cmdOpen && p) p.remove();
   const b = ed.querySelector('[data-cmd-open]'); if (b) b.classList.toggle('on', cmdOpen);
 }
@@ -2179,7 +2175,7 @@ function xgoto(ref) {
   el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
 }
 function xcustomise(cmd) {
-  const d = cmdData, c = d && d.explain && d.explain.commands[cmd];
+  const d = app.cmdData, c = d && d.explain && d.explain.commands[cmd];
   if (!c || !c.template) return;
   let b = xblock(['on', d.machine]);
   if (!b) { $('#cfg-on').insertAdjacentHTML('beforeend', onBlock(d.machine, EMPTY_LAYER, true)); b = xblock(['on', d.machine]); bsMode(); }
@@ -2191,7 +2187,7 @@ function xcustomise(cmd) {
   if (ta.value.trim() && !confirm(`on ${d.machine} has a ${cmd} command already: replace it?`)) return;
   ta.value = c.template;
   ta.dispatchEvent(new Event('input', {bubbles: true}));
-  cfgDirty = true;
+  app.cfgDirty = true;
   xgoto(['on', d.machine]);
   toast(`The generated ${cmd} command is now in “on ${d.machine}”: change it there (Save to keep it)`, 6000);
 }
@@ -2394,7 +2390,7 @@ function bsSync(det) {  // the fields → the hidden JSON; errors under them
   det.classList.toggle('bad', errs.length > 0);
 }
 function bsDirInfo(b) {  // (what the clone's Makefile in a directory has: its targets to add, its variables offered)
-  const d = cmProject[cfgSel && cfgSel.name + ':make'] || {}, name = b.querySelector('[data-dirname]').value.trim().replace(/\/+$/, '');
+  const d = cmProject[app.cfgSel && app.cfgSel.name + ':make'] || {}, name = b.querySelector('[data-dirname]').value.trim().replace(/\/+$/, '');
   const m = (d.dirs || []).find(x => x.name === name), info = b.querySelector('.bs-dirinfo');
   const i = (d.dirs || []).indexOf(m);
   for (const inp of b.querySelectorAll('input.bs-add')) {
@@ -2407,7 +2403,7 @@ function bsDirInfo(b) {  // (what the clone's Makefile in a directory has: its t
 }
 document.addEventListener('click', ev => {
   const rm = ev.target.closest('[data-dirrm]'), tg = ev.target.closest('[data-dirtarget]');
-  if (rm) { const det = rm.closest('details.bsys'); rm.closest('.bs-dir').remove(); bsSync(det); cfgDirty = true; return; }
+  if (rm) { const det = rm.closest('details.bsys'); rm.closest('.bs-dir').remove(); bsSync(det); app.cfgDirty = true; return; }
   if (tg) {
     const inp = [...tg.closest('.bs-dir').querySelectorAll('[data-c="targets"]')].find(e => e.closest('.bs-dir') === tg.closest('.bs-dir'));
     const have = cmParseList(inp.value);
@@ -2418,7 +2414,7 @@ function bsAddDir(det) {  // (a Makefile: a block with its directory to name, th
   det.querySelector('.bs-dirsgrp').classList.remove('off'); det.classList.add('shown'); det.open = true;
   det.querySelector('.bs-dirs').insertAdjacentHTML('beforeend', bsDirHtml('', {}, !!det.closest('.sub')));
   const b = [...det.querySelectorAll('.bs-dir')].pop();
-  bsDirInfo(b); bsSync(det); cfgDirty = true;
+  bsDirInfo(b); bsSync(det); app.cfgDirty = true;
   b.querySelector('[data-dirname]').focus();
 }
 document.addEventListener('click', ev => {
@@ -2430,7 +2426,7 @@ for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
   if (ev.target.matches('[data-dirname]')) bsDirInfo(ev.target.closest('.bs-dir'));
   const det = ev.target.closest('details.bsys');
   if (det && !ev.target.matches('input[type=hidden]')) bsSync(det);
-  if (ev.target.matches('select[data-f=build_system]')) { bsMode(); if (cfgSel && cfgSel.kind === 'codes') bsOffer(cfgSel.name); }
+  if (ev.target.matches('select[data-f=build_system]')) { bsMode(); if (app.cfgSel && app.cfgSel.kind === 'codes') bsOffer(app.cfgSel.name); }
 });
 // What the fields offer: the names the project declares (CMake options, a Makefile's variables, configure's --enable
 // and --with, meson's options) and, for CMake, those in the caches of its builds and its presets (/api/project-names).
@@ -2441,7 +2437,7 @@ async function bsOffer(code) {
   if (system === 'custom') return;
   const fill = d => {
     const ed = $('#cfg-editor .editor');
-    if (!ed || !cfgSel || cfgSel.name !== code) return;
+    if (!ed || !app.cfgSel || app.cfgSel.name !== code) return;
     let dl = $('#bs-lists');
     if (!dl) { ed.insertAdjacentHTML('beforeend', '<div id="bs-lists" hidden></div>'); dl = $('#bs-lists'); }
     dl.innerHTML = Object.entries(d.maps || {}).map(([k, xs]) => `<datalist id="bs-${esc(d.system)}-${esc(k)}">${xs.map(o => `<option value="${esc(o.name)}">${esc((o.help || '').slice(0, 90))}${o.type ? ` — ${esc(o.type)} ${esc(o.default ?? '')}` : ''}${o.src ? ` (${esc(o.src)})` : ''}</option>`).join('')}</datalist>`).join('')
@@ -2460,7 +2456,7 @@ async function bsOffer(code) {
 }
 function bsAddName(inp) {
   const name = inp.value.trim(), det = inp.closest('details.bsys'), k = inp.dataset.add;
-  const d = cmProject[cfgSel && cfgSel.name + ':' + det.dataset.sys] || {};
+  const d = cmProject[app.cfgSel && app.cfgSel.name + ':' + det.dataset.sys] || {};
   if (!name) return;
   const o = ((d.maps || {})[k] || []).find(x => x.name === name);
   const scope = inp.closest('.bs-dir');
@@ -2608,7 +2604,7 @@ document.addEventListener('click', ev => {
 });
 // the targets offered for "build only these targets": those the code's configuration names, and what its builds listed
 function knownTargetOpts(inherit) {
-  const c = cfgSel && cfgSel.kind === 'codes' && ((cfgData || {}).codes || {})[cfgSel.name], k = (c && c.targets_known) || {};
+  const c = app.cfgSel && app.cfgSel.kind === 'codes' && ((cfgData || {}).codes || {})[app.cfgSel.name], k = (c && c.targets_known) || {};
   const out = [...(inherit ? [['*', 'all of them again']] : []), ...(k.configured || []).map(x => [x, 'named in its configuration']), ...(k.listed || []).map(x => [x, 'listed by its builds'])];
   return out.filter((x, i) => out.findIndex(y => y[0] === x[0]) === i);
 }
@@ -2671,14 +2667,14 @@ function layerFieldsAll(l, inherit) {
     + fld('test on build', 'test_on_build', '', {html: `<div class="checks"><label><input type="checkbox" data-f="test_on_build" ${l.test_on_build ? 'checked' : ''}>run the tests after every build</label></div>`})
     + fld('wrapper', 'wrapper', l.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix the build runs inside' + over})
     + fld('build vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: BUILD_VARS_HINT + (inherit ? ' Added to those of the machine and the code; of the same name: these win (the most specific table)' : ' Over those of the machine of the same name; a table below (by, on, variant) can override them')})
-    + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', multi: true, combo: Object.entries((cfgData || {}).codes || {}).filter(([c]) => !(cfgSel && cfgSel.kind === 'codes' && cfgSel.name === c))
+    + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', multi: true, combo: Object.entries((cfgData || {}).codes || {}).filter(([c]) => !(app.cfgSel && app.cfgSel.kind === 'codes' && app.cfgSel.name === c))
         .flatMap(([c, x]) => [[c, 'codes'], ...Object.keys((x.form || {}).variants || {}).map(v => [`${c}:${v}`, 'variants of codes'])]), hint: 'codes it is built against: {quda.prefix}, …' + over})
     + fld('tunnel', 'tunnel', l.tunnel || '', {mono: true, ph: inherit ? 'empty: as for the code' : 'empty: none; all; or hosts: gitlab.example.org …',
         combo: [['all', 'every download (http_proxy, https_proxy)'], ...(inherit ? [['none', 'no tunnel (over the code\'s)']] : []), ...tunnelHosts().map(h => [h, 'hosts of the tunnels of codes'])],
         hint: inherit ? 'downloads of the build through shipyard (this computer), as in the step Tunnel: hosts (git to them only), or all; empty: as for the code; none: no tunnel'
           : 'hosts, separated by spaces (git to them only), or all (every download); empty: none'})
     + fld('build type', 'build_type', l.build_type, {mono: true, ph: inherit ? '' : 'Release',
-        combo: [...((cfgSel && cfgSel.kind === 'codes' && ((cfgData || {}).codes || {})[cfgSel.name] || {}).build_types || []).map(x => [x, 'the project\'s own']),
+        combo: [...((app.cfgSel && app.cfgSel.kind === 'codes' && ((cfgData || {}).codes || {})[app.cfgSel.name] || {}).build_types || []).map(x => [x, 'the project\'s own']),
                 ...((cfgData || {}).standard_build_types || []).map(x => [x, 'CMake'])].filter((x, i, a) => a.findIndex(y => y[0] === x[0]) === i),
           hint: 'CMAKE_BUILD_TYPE: {build_type}, and {cmake_build_type} = -DCMAKE_BUILD_TYPE=…' + (inherit ? ' (empty: as for the code)' : ' (empty: none)')
             + '; e.g. Debug, Release, RelWithDebInfo, MinSizeRel, or the project\'s own'})
@@ -2693,7 +2689,7 @@ const onBlock = (m, l, isNew) => `<div class="${subCls('on', isNew ? '' : m)}" d
 // What is built: a branch, tag or commit of the local clone, or (checkbox, instead) its current state.
 let comboSeq = 0;  // (combo boxes added more than once, e.g. a variant's: an id each)
 const REF_LABEL = {branch: 'branches', origin: 'branches on origin', tag: 'tags'};
-const codeRefOpts = () => ((cfgSel && cfgSel.kind === 'codes' && cfgData && (cfgData.codes[cfgSel.name] || {}).refs) || []).map(([r, k]) => [r, REF_LABEL[k] || k]);
+const codeRefOpts = () => ((app.cfgSel && app.cfgSel.kind === 'codes' && cfgData && (cfgData.codes[app.cfgSel.name] || {}).refs) || []).map(([r, k]) => [r, REF_LABEL[k] || k]);
 const sourceFields = (l, inherit) => fld('branch', 'branch', l.current ? '' : (l.branch || ''), {mono: true,
     html: (opts => comboHtml('cfg-branch-' + (++comboSeq), l.current ? '' : (l.branch || ''), opts,
       inherit ? 'empty: as for the code' : 'empty: what is checked out (with uncommitted changes to tracked files)', false,
@@ -2712,7 +2708,7 @@ function syncSource(fields) {
 }
 // (an environment, a variant: closed but for those opened before, in this machine or code; a new one open)
 const subOpen = new Set();
-const subKey = (layer, n) => `${cfgSel ? cfgSel.kind + '/' + cfgSel.name : ''}/${layer}/${n}`;
+const subKey = (layer, n) => `${app.cfgSel ? app.cfgSel.kind + '/' + app.cfgSel.name : ''}/${layer}/${n}`;
 const subCls = (layer, n) => `sub coll${n && !subOpen.has(subKey(layer, n)) ? ' closed' : ''}`;
 // A closed block's line: its description, then what it sets (the names of its fields that have something; an
 // environment's build block not its run settings, its run block only those)
@@ -2740,8 +2736,7 @@ const variantBlock = (v, l) => `<div class="${subCls('variants', v)}" data-layer
   <div class="fields">${fld('description', 'description', l.description || '', {hint: 'shown as a tooltip on the variant'})}${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
 // over its builds so far (stale: they were built without it, in other directories).
-let envSeq = 0;  // (an environment's build block and its run block share an id: data-envid)
-const envBlock = (n, l, adopt, id = ++envSeq) => `<div class="${subCls('envs', n)}" data-layer="envs" data-envid="${id}"><div class="row">${subHead(l)}<b>environment</b>${subName(n, 'gnu')} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="meta subsum"></span>
+const envBlock = (n, l, adopt, id = ++app.envSeq) => `<div class="${subCls('envs', n)}" data-layer="envs" data-envid="${id}"><div class="row">${subHead(l)}<b>environment</b>${subName(n, 'gnu')} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="meta subsum"></span>
   ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
@@ -2834,7 +2829,6 @@ const EMPTY_LAYER = {env: '', tunnel: '', targets: '', pre_configure: '', pre_bu
 
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
 // page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
-let cfgStep = '', cfgStepOf = '';
 const CFG_STEPS = isNew => ({
   machines: [['machine', 'Machine', 'The machine', 'Where it is: its ssh host (empty: this computer) and the directory there that shipyard keeps everything in.'],
     ['builds', 'Builds', 'What every build there shares', 'A command prefix every build runs inside (a uenv, or srun … to build on a compute node), parallel compile jobs, builds at once, vars the codes use as <code>{name}</code>, and compiler flags for every code.'],
@@ -2858,17 +2852,17 @@ const CFG_STEPS = isNew => ({
     ['summary', 'Summary', 'Summary', isNew ? 'The code as it will be added, what is still missing, and its TOML.' : 'The code as it will be saved, what is wrong, and its TOML.']]});
 function cfgStepsHtml(kind, isNew, parts) {
   const S = CFG_STEPS(isNew)[kind];
-  if (!S.some(x => x[0] === cfgStep)) cfgStep = S[0][0];
+  if (!S.some(x => x[0] === app.cfgStep)) app.cfgStep = S[0][0];
   const nav = (i, label) => `<button data-cstep="${S[i][0]}">${label}</button>`;
   const save = `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`;
-  return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
-    + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, (kind === 'codes' ? `<div data-cflow="${k}"></div>` : '') + (k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || ''), (typeof extra === 'function' ? extra() : extra) || '')}
+  return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === app.cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
+    + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === app.cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, (kind === 'codes' ? `<div data-cflow="${k}"></div>` : '') + (k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || ''), (typeof extra === 'function' ? extra() : extra) || '')}
       <div class="row" style="margin-top:14px">${i ? nav(i - 1, '← ' + S[i - 1][1]) : ''}<span style="margin-left:auto"></span>${i + 1 < S.length ? nav(i + 1, S[i + 1][1] + ' →') : save}</div></div>`).join('');
 }
 function cfgGoStep(k, quiet) {
   const ed = $('#cfg-editor .editor');
   if (!ed || !ed.querySelector(`[data-cpanel="${k}"]`)) return;
-  cfgStep = k;
+  app.cfgStep = k;
   ed.querySelectorAll('[data-cpanel]').forEach(x => { x.hidden = x.dataset.cpanel !== k; });
   ed.querySelectorAll('.csteps [data-cstep]').forEach(x => x.classList.toggle('on', x.dataset.cstep === k));
   if (k === 'summary') cfgSummary();
@@ -2891,7 +2885,7 @@ for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
   const p = ev.target.closest && ev.target.closest('#cfg-editor [data-cpanel]');
   if (!p) return;
   const ed = p.closest('.editor');
-  if (cfgSel && cfgSel.name) { const d = ed.querySelector(`.csteps [data-cstep="${p.dataset.cpanel}"] .dot`); if (d) d.hidden = false; }
+  if (app.cfgSel && app.cfgSel.name) { const d = ed.querySelector(`.csteps [data-cstep="${p.dataset.cpanel}"] .dot`); if (d) d.hidden = false; }
   cfgStepMarks();
 });
 // The Summary: what the form says (step by step), what is missing, and the TOML it is saved as (the server's: and
@@ -2923,8 +2917,8 @@ function layerSummary(l) {  // (what a layer (by, on, variant, environment) sets
 }
 async function cfgSummary() {
   const box = $('#cfg-summary');
-  if (!box || !cfgSel) return;
-  const {kind, name} = cfgSel, isNew = !name, seq = ++cfgSumSeq;
+  if (!box || !app.cfgSel) return;
+  const {kind, name} = app.cfgSel, isNew = !name, seq = ++cfgSumSeq;
   let f;
   try { f = gatherForm(); } catch (e) { box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
   const row = (label, st, v) => `<tr><th><a data-cstep="${st}" title="Go to it">${label}</a></th><td>${v || '<span class="meta">—</span>'}</td></tr>`;
@@ -3000,7 +2994,7 @@ function cphFromOf(n, x) {
   return {code: 'code', variant: 'variants', machine: 'where', env: 'where', root: 'machine', jobs: 'machine', build_type: 'build', cmake_build_type: 'build'}[n] || 'shipyard';
 }
 function cphItems() {
-  const av = cmdData && cmdData.explain && cmdData.explain.available;
+  const av = app.cmdData && app.cmdData.explain && app.cmdData.explain.available;
   if (av) return Object.entries(av).map(([n, x]) => ({name: n, ...x, from: cphFromOf(n, x)}));
   return CPH_STATIC.map(n => { const g = /flags$/.test(n) ? 'flags' : 'build'; return {name: n, group: g, from: cphFromOf(n, {group: g}), source: CPH_HELP[n] || ''}; });
 }
@@ -3008,13 +3002,13 @@ const cphGroupOf = x => CPH_SPECIAL.includes(x.name) ? 'special' : ['build_type'
 function cphFrom(k) {
   if (k === 'machine') return '<span class="phfrom" title="from the machine (and its environment): Configuration → Machines">⚙</span>';
   if (k === 'shipyard') return '<span class="phfrom" title="made by shipyard">·</span>';
-  const S = CFG_STEPS(!(cfgSel && cfgSel.name)).codes, i = S.findIndex(x => x[0] === k);
+  const S = CFG_STEPS(!(app.cfgSel && app.cfgSel.name)).codes, i = S.findIndex(x => x[0] === k);
   return `<a class="phfrom" data-cstep="${k}" title="defined in the step ${esc(i >= 0 ? S[i][1] : k)}">${i + 1}</a>`;
 }
 function cfgPhHtml() {
-  const d = cmdData, items = cphItems(), tg = (d && d.targets) || [], has = !!(d && d.explain);
+  const d = app.cmdData, items = cphItems(), tg = (d && d.targets) || [], has = !!(d && d.explain);
   const pick = tg.length ? `Values: of <select id="cph-target" style="max-width:100%">${tg.map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(m)}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>` : '';
-  const state = d && d.error && !(cfgSel && cfgSel.name) && !tg.length ? 'Values: once it has a name, a path and somewhere to be built.'
+  const state = d && d.error && !(app.cfgSel && app.cfgSel.name) && !tg.length ? 'Values: once it has a name, a path and somewhere to be built.'
     : d && d.error ? `<div class="cellerr">No values: ${esc(d.error)}</div>` : !d ? '<span class="pulse">working out the values…</span>' : !has && !tg.length ? 'Values: once it is built somewhere (Where).' : '';
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by its value in env, the commands, the wrapper and vars. Click one to write it where the cursor is; the number is the step that defines it (⚙ the machine, · shipyard).
     <ul><li><code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set)</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>${pick}${state}</div>`;
@@ -3063,29 +3057,29 @@ document.addEventListener('click', ev => {
 });
 function renderCfgEditor() {
   const ed = $('#cfg-editor');
-  if (!cfgData || !cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; cfgShown = null; return; }
-  const {kind, name} = cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
+  if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; return; }
+  const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; return; }
-  const key = `${kind}/${name}/${cfgTab}`;
-  if (cfgShown === key) return;  // (keeps what is being typed)
-  if (cfgRestore && (cfgRestore.key !== `${kind}/${name || ''}` || cfgTab !== 'toml')) cfgRestore = null;
-  cfgShown = key; cfgDirty = false; cfgOut = '';
+  const key = `${kind}/${name}/${app.cfgTab}`;
+  if (app.cfgShown === key) return;  // (keeps what is being typed)
+  if (app.cfgRestore && (app.cfgRestore.key !== `${kind}/${name || ''}` || app.cfgTab !== 'toml')) app.cfgRestore = null;
+  app.cfgShown = key; app.cfgDirty = false; app.cfgOut = '';
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
-  if (cfgStepOf !== kind + '/' + name) { cfgStep = ''; cfgStepOf = kind + '/' + name; }
+  if (app.cfgStepOf !== kind + '/' + name) { app.cfgStep = ''; app.cfgStepOf = kind + '/' + name; }
   const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
     : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
   const file = e ? (e.alone ? `<div class="meta">file <code>${esc(e.file)}</code></div>`
     : `<div class="meta">defined in <code>${esc(e.file)}</code> with others: saving moves it into <code>${esc(cfgData.dir)}/${kind}/${esc(name)}.toml</code> (the rest of that file stays as it is)</div>`)
     : `<div class="meta">goes into <code>${esc(cfgData.dir)}/${kind}/NAME.toml</code></div>`;
   let body;
-  if (cfgTab === 'history') {
+  if (app.cfgTab === 'history') {
     body = `<p class="help">Each save of the ${kind.slice(0, -1)} is a version (from the form, the TOML, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the TOML tab, not saved: <b>Save</b> there makes it the current one (checked as a whole first).</p>
       <div class="vhist">${vhistHtml(kind, name)}</div>`;
-  } else if (cfgTab === 'toml') {
-    const raw = cfgRestore ? cfgRestore.raw : e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.NAME.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n'
+  } else if (app.cfgTab === 'toml') {
+    const raw = app.cfgRestore ? app.cfgRestore.raw : e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.NAME.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n'
       : '[codes.NAME]\npath = "~/projects/NAME"\nbuild = \'\'\'\n\n\'\'\'\n');
-    body = `${cfgRestore ? `<div class="banner info" style="margin:8px 0">${cfgRestore.of ? `Version ${cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a data-hback>Start empty instead</a>`
-      : `Version ${cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a>`}</div>` : ''}
+    body = `${app.cfgRestore ? `<div class="banner info" style="margin:8px 0">${app.cfgRestore.of ? `Version ${app.cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(app.cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a data-hback>Start empty instead</a>`
+      : `Version ${app.cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a>`}</div>` : ''}
       <p class="help">The ${kind.slice(0, -1)} as TOML: comments stay. The tables must all be <code>[${kind}.NAME…]</code> of one ${kind.slice(0, -1)} (renaming it here renames it).</p>
       <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>`;
   } else if (kind === 'machines') {
@@ -3105,7 +3099,7 @@ function renderCfgEditor() {
         envs: `<div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${envs.map(([n, l, id]) => envBlock(n, l, false, id)).join('') || '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>'}</div>`,
         run: `<div class="fields">${runFields(f, '')}</div>`,
         runenvs: `<div id="cfg-runenvs">${envs.map(([n, l, id]) => runEnvBlock(n, l, id)).join('')}<p class="meta renvnone"${envs.length ? ' hidden' : ''}>No environment yet: add one in Build environments.</p></div>`}))(
-        (Object.keys(f.envs || {}).length ? Object.entries(f.envs) : isNew ? [['default', {}]] : []).map(([n, l]) => [n, l, ++envSeq]))});
+        (Object.keys(f.envs || {}).length ? Object.entries(f.envs) : isNew ? [['default', {}]] : []).map(([n, l]) => [n, l, ++app.envSeq]))});
   } else {
     const lf = layerFields(f, false);
     body = cfgStepsHtml(kind, isNew, {code: `<div class="fields">
@@ -3133,29 +3127,29 @@ function renderCfgEditor() {
         ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
         ${kind === 'codes' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
         ${!isNew ? '<button data-cfg="delete">Delete</button>' : ''}
-        ${cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
+        ${app.cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
     ${file}
-    <div class="tabs"><a class="${cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a>${isNew ? '' : `<a class="${cfgTab === 'history' ? 'on' : ''}" data-ctab="history" title="Its versions: each save one, what it changed, restoring one">History</a>`}</div>
-    ${cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
-    ${kind === 'codes' && cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
+    <div class="tabs"><a class="${app.cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${app.cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a>${isNew ? '' : `<a class="${app.cfgTab === 'history' ? 'on' : ''}" data-ctab="history" title="Its versions: each save one, what it changed, restoring one">History</a>`}</div>
+    ${app.cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
+    ${kind === 'codes' && app.cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
     <div id="cfg-clean"></div><div id="cfg-out"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
   ed.querySelectorAll('.fields').forEach(syncSource);
-  if (cfgTab === 'history') vhistLoad(kind, name);
-  if (cfgRestore) cfgDirty = true;
+  if (app.cfgTab === 'history') vhistLoad(kind, name);
+  if (app.cfgRestore) app.cfgDirty = true;
   bsMode();
-  cfgOrig = cfgSnap();
+  app.cfgOrig = cfgSnap();
   if (kind === 'codes' && name) bsOffer(name);
   validateCfg(); cfgStepMarks(); subSumAll(ed);
-  if (cfgStep === 'summary') cfgSummary();
-  if (kind === 'codes' && cfgTab === 'form') cfgFlowsRender();
-  if (withCmd || (kind === 'codes' && cfgTab === 'form')) { cmdData = null; cfgPhRender(); cmdRefresh(); }
+  if (app.cfgStep === 'summary') cfgSummary();
+  if (kind === 'codes' && app.cfgTab === 'form') cfgFlowsRender();
+  if (withCmd || (kind === 'codes' && app.cfgTab === 'form')) { app.cmdData = null; cfgPhRender(); cmdRefresh(); }
 }
 
 // A build type that no command uses: the configure fields get a red border and say so (as you type).
 // Used: {build_type} or {cmake_build_type} in configure, build or a var (of any layer of the code).
 function validateCfg() {
   const ed = $('#cfg-editor .editor');
-  if (!ed || !cfgSel || cfgSel.kind !== 'codes' || cfgTab !== 'form') return;
+  if (!ed || !app.cfgSel || app.cfgSel.kind !== 'codes' || app.cfgTab !== 'form') return;
   const fields = [...ed.querySelectorAll('[data-f]')];
   const bsys = ed.querySelector('select[data-f=build_system]');
   if (bsys && bsys.value !== 'custom' && !fields.some(e => e.dataset.f === 'configure' && e.value.trim())) {  // (the generated configure has {cmake_build_type})
@@ -3180,7 +3174,7 @@ function validateCfg() {
   }
 }
 document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor')) validateCfg(); });
-document.addEventListener('toggle', ev => { if (ev.target.matches && ev.target.matches('details.jpick')) jobPickOpen = ev.target.open ? +ev.target.dataset.job : jobPickOpen === +ev.target.dataset.job ? null : jobPickOpen; }, true);
+document.addEventListener('toggle', ev => { if (ev.target.matches && ev.target.matches('details.jpick')) app.jobPickOpen = ev.target.open ? +ev.target.dataset.job : app.jobPickOpen === +ev.target.dataset.job ? null : app.jobPickOpen; }, true);
 document.addEventListener('input', ev => {  // (the profiler's command: what {profile} is)
   const o = $('#sf-profis');
   if (o && ev.target.matches('[data-s="profile.command"], [data-s="profile.runs"]')) o.innerHTML = profIsHtml(readStudyForm().profile);
@@ -3206,7 +3200,7 @@ function gatherForm() {
   const bad = ed.querySelector('details.bsys.bad .bs-err');
   if (bad) throw new Error(BS[bad.closest('details.bsys').dataset.sys].label + ': ' + bad.textContent);
   const f = gatherLayer(ed);
-  if (cfgSel.kind === 'machines') {
+  if (app.cfgSel.kind === 'machines') {
     f.envs = {};
     for (const b of ed.querySelectorAll('.sub[data-layer=envs]')) {
       const k = b.querySelector('[data-key]').value.trim(), orig = b.querySelector('[data-key]').dataset.orig;
@@ -3219,7 +3213,7 @@ function gatherForm() {
       if (ad && ad.checked) (f.renames = f.renames || {})[''] = k;  // (the builds so far: into this one)
     }
   }
-  if (cfgSel.kind === 'codes') {
+  if (app.cfgSel.kind === 'codes') {
     f.on = {}; f.variants = {}; f.by = {};
     for (const b of ed.querySelectorAll('.sub[data-layer=by]')) {
       const v = b.querySelector('[data-key]').value.trim(), val = b.querySelector('[data-key2]').value.trim();
@@ -3246,7 +3240,7 @@ const cleanSt = {};  // {machine: its state (the server's cleanup_state)}
 const cleanErr = {};  // {machine: why Remove selected was refused (beside it, until it is pressed again or the list changes)}
 let cleanTimer = null;
 const cleanBusy = st => st && (st.state === 'looking' || st.state === 'removing');
-const cleanShown = name => view === 'config' && cfgSel && cfgSel.kind === 'machines' && cfgSel.name === name;
+const cleanShown = name => view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name === name;
 async function cleanLoad(name) {
   clearTimeout(cleanTimer);
   try { cleanSt[name] = await api(`/api/machine/${encodeURIComponent(name)}/cleanup`); } catch (e) { return; }
@@ -3323,17 +3317,17 @@ function cleanHtml(name, st) {
       <tfoot><tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td class="num">${nfmt(items.reduce((a, i) => a + (i.files || 0), 0))}</td><td></td></tr></tfoot></table>
     <div class="row"><button class="primary" data-clean="remove">Remove selected</button>${cleanErr[name] ? `<span class="clean-err">${esc(cleanErr[name])}</span>` : ''}</div>`;
 }
-function cfgShowOut(html) { cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
+function cfgShowOut(html) { app.cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
 
 async function cfgAction(what) {
-  const {kind, name} = cfgSel;
+  const {kind, name} = app.cfgSel;
   try {
     if (what === 'save') {
       let body;
-      if (cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: cfgRestore ? cfgRestore.n : null, restore_of: cfgRestore ? cfgRestore.of : null};
+      if (app.cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: app.cfgRestore ? app.cfgRestore.n : null, restore_of: app.cfgRestore ? app.cfgRestore.of : null};
       else { const f = gatherForm(); body = {form: f, name: f.name}; }
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
-      cfgDirty = false; cfgShown = null; cfgRestore = null;
+      app.cfgDirty = false; app.cfgShown = null; app.cfgRestore = null;
       const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
       toast(`Saved ${r.file}.` + moved, moved ? 8000 : 3000);
       await loadConfig();
@@ -3341,7 +3335,7 @@ async function cfgAction(what) {
     } else if (what === 'delete') {
       if (!confirm(`Delete ${kind.slice(0, -1)} ${name}? (Its builds stay on the machines and in the history.)`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
-      toast(`Removed from ${r.file}`); cfgDirty = false; cfgShown = null; cfgHash(); await loadConfig();
+      toast(`Removed from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; cfgHash(); await loadConfig();
     } else if (what === 'test') {
       cfgShowOut('<p class="meta">Testing…</p>');
       const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
@@ -3353,44 +3347,44 @@ async function cfgAction(what) {
 // The form or TOML differs from the machine or code as shown (cfgDirty: something was typed or clicked there; a field
 // left as it was, a block opened and closed: no change); a version restored, not saved: changed
 function cfgSnap() {
-  if (cfgTab === 'toml') { const r = $('#cfg-raw'); return r ? r.value : ''; }
-  if (cfgTab !== 'form' || !$('#cfg-editor .editor')) return '';
+  if (app.cfgTab === 'toml') { const r = $('#cfg-raw'); return r ? r.value : ''; }
+  if (app.cfgTab !== 'form' || !$('#cfg-editor .editor')) return '';
   const bs = x => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k in BS && typeof v === 'string' && v ? JSON.parse(v)  // (a build system's
     : v && typeof v === 'object' && !Array.isArray(v) ? bs(v) : v]));                                                    // settings: JSON, their order as touched)
   try { return sortedJson(bs(gatherForm())); } catch (e) { return 'error: ' + e.message; }
 }
-const cfgChanged = () => cfgDirty && (!!cfgRestore || cfgSnap() !== cfgOrig);
+const cfgChanged = () => app.cfgDirty && (!!app.cfgRestore || cfgSnap() !== app.cfgOrig);
 function leaveCfg() {  // (discarded: not asked again, as the hash changes)
   if (!cfgChanged()) return true;
   if (!confirm('Discard the changes you have not saved?')) return false;
-  cfgDirty = false; return true;
+  app.cfgDirty = false; return true;
 }
 
-document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) cfgDirty = true; });
+document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) app.cfgDirty = true; });
 document.addEventListener('change', ev => {
-  if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) cfgDirty = true;  // (what to clean up: no setting)
+  if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) app.cfgDirty = true;  // (what to clean up: no setting)
 });
 document.addEventListener('click', ev => {
   const t = ev.target;
   const li = t.closest('#cfg-list a.item[href]');  // (a removed one: its history opened, nothing left; asked as one is restored)
   if (li && li.getAttribute('href') === location.hash) {  // (the one shown: discarded, as it is again)
-    if (cfgChanged() && leaveCfg()) { cfgShown = null; renderCfgEditor(); }
+    if (cfgChanged() && leaveCfg()) { app.cfgShown = null; renderCfgEditor(); }
     return;
   }
   if (li && !leaveCfg()) { ev.preventDefault(); return; }
   const n = t.closest('[data-cfg-new]');
-  if (n) { if (leaveCfg()) { cfgTab = 'form'; cfgShown = null; cfgHash(n.dataset.cfgNew); } return; }
+  if (n) { if (leaveCfg()) { app.cfgTab = 'form'; app.cfgShown = null; cfgHash(n.dataset.cfgNew); } return; }
   const ct = t.closest('[data-ctab]');
-  if (ct) { if (ct.dataset.ctab !== cfgTab && leaveCfg()) { cfgTab = ct.dataset.ctab; renderCfgEditor(); } return; }
-  if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { cfgRestore = null; cfgShown = null; renderCfgEditor(); } return; }
+  if (ct) { if (ct.dataset.ctab !== app.cfgTab && leaveCfg()) { app.cfgTab = ct.dataset.ctab; renderCfgEditor(); } return; }
+  if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { app.cfgRestore = null; app.cfgShown = null; renderCfgEditor(); } return; }
   const c = t.closest('[data-cfg]');
-  if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(cfgSel.name); return; }  // (in the background: cleanLoad follows it)
+  if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(app.cfgSel.name); return; }  // (in the background: cleanLoad follows it)
   if (c) { if (c.classList.contains('busy')) return; pulse(c, true); cfgAction(c.dataset.cfg).finally(() => pulse(c, false)); return; }
   const cl = t.closest('[data-clean]');
-  if (cl && !cl.disabled) { cleanAct(cl.dataset.clean, cfgSel && cfgSel.name); return; }
+  if (cl && !cl.disabled) { cleanAct(cl.dataset.clean, app.cfgSel && app.cfgSel.name); return; }
   const add = t.closest('[data-cfg-add]');
   if (add) {
-    cfgDirty = true;
+    app.cfgDirty = true;
     if (add.dataset.cfgAdd === 'by') {
       const last = [...document.querySelectorAll('#cfg-by .sub [data-key]')].pop();
       $('#cfg-by').insertAdjacentHTML('beforeend', byBlock(last ? last.value : '', '', EMPTY_LAYER));
@@ -3398,18 +3392,18 @@ document.addEventListener('click', ev => {
     else if (add.dataset.cfgAdd === 'envs') {
       const box = $('#cfg-envs'), adopt = box.dataset.had === '0' && !box.querySelector('[data-adopt]');
       const none = box.querySelector('p.cellerr'); if (none) none.remove();
-      const id = ++envSeq;
+      const id = ++app.envSeq;
       box.insertAdjacentHTML('beforeend', envBlock('', {}, adopt, id));
       const rb = $('#cfg-runenvs'); if (rb) { rb.querySelector('.renvnone').before(document.createRange().createContextualFragment(runEnvBlock('', {}, id))); rb.querySelector('.renvnone').hidden = true; }
     } else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
     const nw = document.querySelector('#cfg-editor .sub.coll:last-child:has([data-key][data-orig=""])'); if (nw) nw.querySelector('[data-key]').focus();
-    bsMode(); if (cfgSel && cfgSel.kind === 'codes') bsOffer(cfgSel.name);
+    bsMode(); if (app.cfgSel && app.cfgSel.kind === 'codes') bsOffer(app.cfgSel.name);
     validateCfg();
     return;
   }
   const rm = t.closest('[data-cfg-rm]');
   if (rm) {
-    cfgDirty = true;
+    app.cfgDirty = true;
     const s = rm.closest('.sub');
     if (s.dataset.layer === 'envs') {  // (and its run environment)
       const r = document.querySelector(`#cfg-runenvs .sub[data-envid="${s.dataset.envid}"]`); if (r) r.remove();
@@ -3418,27 +3412,24 @@ document.addEventListener('click', ev => {
     s.remove(); validateCfg();
   }
 });
-window.addEventListener('beforeunload', ev => { if ((view === 'config' && cfgChanged()) || (view === 'run' && runFormDirty)) { ev.preventDefault(); ev.returnValue = ''; } });
+window.addEventListener('beforeunload', ev => { if ((view === 'config' && cfgChanged()) || (view === 'run' && app.runFormDirty)) { ev.preventDefault(); ev.returnValue = ''; } });
 
 // --- run: studies ---------------------------------------------------------------------------------------
 // A study (its study.toml): its points × targets × repeats, the builds they need, their jobs and results.
-let runSel = null, runData = null, runList = null, runTab = 'runs', runPick = null, runLog = null, runLogTab = null, runAt = 0;
-let runBr = null;  // (the picked run's files, browsed: brState)
-let runShown = null, runNew = false, runMeta = {locations: [], codes: {}, machines: {}};
-let runForm = null, runFormFor, runFormInfo = {}, runFormDirty = false, runFormErr = null, runLoc = '';  // (the study's form)
+let runList = null, runAt = 0;
+let runShown = null, runMeta = {locations: [], codes: {}, machines: {}};
 const runPoints = new Set();  // (the points the actions are limited to; none: all)
 const runBuildSel = new Set();  // (the builds Build is limited to, ticked in the tab Builds: target and instance; none: what the runs need)
 const bselKey = b => (b.code || '') + ' ' + b.target + ' ' + b.variant;  // (not \0: an attribute cannot hold it)
 const needsBuild = b => !['up to date', 'running', 'starting', 'queued', 'error'].includes(b.state);
-let runOn = '';  // (the target the actions are limited to, e.g. a machine added later; '': all)
 // Trials (trial runs: Try) or the real runs: what the study's tabs show and act on, per study (as chosen last; not
 // chosen yet: trials while a study has trial runs and no real ones)
 let runTrialMap = {}; try { runTrialMap = JSON.parse(localStorage.getItem('shipyard.trialmode') || '{}') || {}; } catch (e) { runTrialMap = {}; }
-const inTrial = () => runTrialMap[runSel] === true;
-function setTrial(on) { runTrialMap[runSel] = !!on; try { localStorage.setItem('shipyard.trialmode', JSON.stringify(runTrialMap)); } catch (e) { /* (not kept) */ } }
+const inTrial = () => runTrialMap[app.runSel] === true;
+function setTrial(on) { runTrialMap[app.runSel] = !!on; try { localStorage.setItem('shipyard.trialmode', JSON.stringify(runTrialMap)); } catch (e) { /* (not kept) */ } }
 // a kept trial shown instead of the trial now (the trial runs as they were before a Try replaced some): K, per study
 const runKept = {};
-const keptSel = () => inTrial() && runKept[runSel] || null;
+const keptSel = () => inTrial() && runKept[app.runSel] || null;
 const trialArg = () => inTrial() ? (keptSel() ? `kept:${keptSel()}` : true) : false;  // (what the server's trial is)
 const trialQ = () => inTrial() ? (keptSel() ? `?trial=kept:${keptSel()}` : '?trial=1') : '';
 const fmtWhen = t => t ? new Date(t * 1000).toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';
@@ -3453,8 +3444,8 @@ const runGroupsText = d => {  // (the study's run groups, and whether other buil
   return (d.run_groups.length > 1 ? 'run groups: ' : 'run group: ') + d.run_groups.map(g => g.map(esc).join(' + ')).join('; ') + (n < all.length ? ', the others a run of each' : '');
 };
 const TRIAL_OK = {ok: 'done', outdated: 'stale', failed: 'failed', 'no values': 'failed', 'under way': 'running', none: 'new'};  // (badge colours)
-const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!runOn || r.target === runOn);  // (a run the actions are for)
-const bOn = b => !runOn || b.target === runOn;  // (a build shown in the tab Builds, and that Build may act on)
+const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for)
+const bOn = b => !app.runOn || b.target === app.runOn;  // (a build shown in the tab Builds, and that Build may act on)
 const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
 const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
 const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
@@ -3495,74 +3486,73 @@ async function loadRun(now) {
   try {
     const st = await api('/api/studies');
     runList = st.studies; runMeta = st;
-    if (runSel) {
-      try { runData = await api('/api/study/' + encodeURIComponent(runSel) + trialQ()); }
-      catch (e) { if (!keptSel()) throw e; delete runKept[runSel]; runData = await api('/api/study/' + encodeURIComponent(runSel) + trialQ()); }  // (a kept trial deleted meanwhile: the trial now)
-      if (runTrialMap[runSel] === undefined && !runData.error && runData.trial_runs && !runData.runs.some(r => r.run) && !(runData.gone || []).length) {
-        setTrial(true); runData = await api('/api/study/' + encodeURIComponent(runSel) + trialQ());
+    if (app.runSel) {
+      try { app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ()); }
+      catch (e) { if (!keptSel()) throw e; delete runKept[app.runSel]; app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ()); }  // (a kept trial deleted meanwhile: the trial now)
+      if (runTrialMap[app.runSel] === undefined && !app.runData.error && app.runData.trial_runs && !app.runData.runs.some(r => r.run) && !(app.runData.gone || []).length) {
+        setTrial(true); app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ());
       }
     }
-    if (runSel && (runTab === 'settings' || (runData && runData.error)) && runFormFor !== runSel) await loadStudyForm();
-    if (runSel && runTab === 'verify') await loadVerify(false);  // (built since, the job script changed: outdated)
+    if (app.runSel && (app.runTab === 'settings' || (app.runData && app.runData.error)) && app.runFormFor !== app.runSel) await loadStudyForm();
+    if (app.runSel && app.runTab === 'verify') await loadVerify(false);  // (built since, the job script changed: outdated)
     $('#run-banner').innerHTML = '';
   } catch (e) {
     $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
   }
-  if (runPick && runTab === 'runs') await loadRunLog();
-  if (runPick && runTab === 'runs' && runBr && runBr.run === runPick) await brRefresh();
+  if (app.runPick && app.runTab === 'runs') await loadRunLog();
+  if (app.runPick && app.runTab === 'runs' && app.runBr && app.runBr.run === app.runPick) await brRefresh();
   // a refresh redraws the study only when something changed (or runs are running: their times), and never the
   // form of a new study or while one is in a text field, a list or the editor
-  const ae = document.activeElement, key = JSON.stringify([runList, runData, runLog, runVerify]);
+  const ae = document.activeElement, key = JSON.stringify([runList, app.runData, app.runLog, app.runVerify]);
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
-  const running = runData && runData.runs && [...runData.runs, ...(runData.gone || [])].some(r => r.run && r.run.state === 'running');
+  const running = app.runData && app.runData.runs && [...app.runData.runs, ...(app.runData.gone || [])].some(r => r.run && r.run.state === 'running');
   renderRunList();
-  const form = runNew || (runSel && (runTab === 'settings' || runTab === 'process' || runTab === 'plot' || (runData && runData.error)));  // (the form, Post-process, Plot: only when asked)
+  const form = app.runNew || (app.runSel && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error)));  // (the form, Post-process, Plot: only when asked)
   if (!now && (form || typing || (key === runShown && !running))) return;
   runShown = key;
   renderRunInnerKeep();
 }
 async function loadStudyForm() {
-  runFormFor = runSel; runForm = null; runFormInfo = {}; runFormDirty = false; runFormErr = null; runRestore = null; runRestoreOf = null;
-  runPrev = null; runPrevPick = null; runTest = null;
-  runProf = {}; jobOpen = {}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
-  const tomlOn = !!(runToml && runToml.on && runToml.name === runSel);
+  app.runFormFor = app.runSel; app.runForm = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runRestore = null; app.runRestoreOf = null;
+  app.runPrev = null; app.runPrevPick = null; app.runTest = null;
+  app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
+  const tomlOn = !!(runToml && runToml.on && runToml.name === app.runSel);
   runToml = null;
   try {
-    const r = await api(`/api/study/${encodeURIComponent(runSel)}/form`); runForm = r.form; runFormInfo = r; runFormOrig = JSON.parse(JSON.stringify(r.form));
-    runToml = {name: runSel, on: tomlOn || !!r.toml_error, text: r.raw || '', orig: r.raw || ''};
-    if (runHistOpen === runSel) { runHistOpen = null; runToml.hist = true; runToml.on = false; vhistLoad('studies', runSel); }
+    const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/form`); app.runForm = r.form; app.runFormInfo = r; app.runFormOrig = JSON.parse(JSON.stringify(r.form));
+    runToml = {name: app.runSel, on: tomlOn || !!r.toml_error, text: r.raw || '', orig: r.raw || ''};
+    if (app.runHistOpen === app.runSel) { app.runHistOpen = null; runToml.hist = true; runToml.on = false; vhistLoad('studies', app.runSel); }
   }
-  catch (e) { runFormInfo = {loadError: e.message}; }
+  catch (e) { app.runFormInfo = {loadError: e.message}; }
 }
 // The study's study.toml as text (Settings → TOML, as a code's or a machine's): comments stay; saved as typed, checked
 // as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file)}
 export let runToml = null;
-const studyTomlSeg = mode => `<span class="segs" style="margin:0 0 0 10px"><a class="${mode === 'form' ? 'on' : ''}" data-stoml="form" title="${runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${mode === 'toml' ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a><a class="${mode === 'history' ? 'on' : ''}" data-stoml="history" title="Its versions: each save one, what it changed, restoring one">History</a></span>`;
-let runRestore = null, runRestoreOf = null;  // (a version loaded into the form or the TOML, not saved: its number; of a removed study: its history's key)
-const restoreBanner = () => !runRestore ? '' : runRestoreOf ? `<div class="banner info" style="margin-top:8px">Version ${runRestore} of the removed study ${esc(runRestoreOf.split('~')[0])}, not saved: creating it makes it again, a new study (its history goes on; its id the next one).</div>`
-  : `<div class="banner info" style="margin-top:8px">Version ${runRestore} of the study, not saved: <b>Save</b> makes it the current one (checked as a whole first); <b>Revert</b> goes back to how it is now.</div>`;
+const studyTomlSeg = mode => `<span class="segs" style="margin:0 0 0 10px"><a class="${mode === 'form' ? 'on' : ''}" data-stoml="form" title="${app.runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${mode === 'toml' ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a><a class="${mode === 'history' ? 'on' : ''}" data-stoml="history" title="Its versions: each save one, what it changed, restoring one">History</a></span>`;
+const restoreBanner = () => !app.runRestore ? '' : app.runRestoreOf ? `<div class="banner info" style="margin-top:8px">Version ${app.runRestore} of the removed study ${esc(app.runRestoreOf.split('~')[0])}, not saved: creating it makes it again, a new study (its history goes on; its id the next one).</div>`
+  : `<div class="banner info" style="margin-top:8px">Version ${app.runRestore} of the study, not saved: <b>Save</b> makes it the current one (checked as a whole first); <b>Revert</b> goes back to how it is now.</div>`;
 function studyHistHtml() {
   return `<div class="editor" id="study-hist" style="margin-top:8px">
     <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('history')}
       <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button></span></div>
     <p class="help">Each save of the study is a version: its study.toml, job script and the files it names (from the form, the TOML, Post-process, Plot, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the form (or the TOML, if only study.toml differs: its comments stay), not saved: <b>Save</b> makes it the current one.</p>
-    <div class="vhist">${vhistHtml('studies', runSel)}</div></div>`;
+    <div class="vhist">${vhistHtml('studies', app.runSel)}</div></div>`;
 }
 function studyTomlHtml() {
-  const T = runToml, dirty = T.text !== T.orig, err = runFormInfo.toml_error;
+  const T = runToml, dirty = T.text !== T.orig, err = app.runFormInfo.toml_error;
   return `<div class="editor" id="study-toml" style="margin-top:8px">
     <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('toml')}<span class="meta" data-stomlstate>${dirty ? 'changed' : ''}</span>
       <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
         <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div>
     ${restoreBanner()}
-    ${runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(runFormErr)}</div>` : ''}
+    ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}
     ${err ? `<div class="banner err" style="margin-top:8px">${esc(err)}<br>It does not read as TOML, so the form cannot show it: put it right here.</div>` : ''}
-    <p class="help">The study's <code>${esc(runFormInfo.path || 'study.toml')}</code> as it is in the file: its comments stay (the form's Save writes it anew, without them). <b>Save</b> checks it as a whole first, as the form's (nothing is written if it is wrong), then takes the values anew from the runs' files. Its id <code>${esc(runSel)}</code> stays (the name shown: <code>title = "…"</code>); the job script and the files it names are files of their own, next to it.</p>
+    <p class="help">The study's <code>${esc(app.runFormInfo.path || 'study.toml')}</code> as it is in the file: its comments stay (the form's Save writes it anew, without them). <b>Save</b> checks it as a whole first, as the form's (nothing is written if it is wrong), then takes the values anew from the runs' files. Its id <code>${esc(app.runSel)}</code> stays (the name shown: <code>title = "…"</code>); the job script and the files it names are files of their own, next to it.</p>
     <textarea class="raw" id="study-raw" data-lang="toml" spellcheck="false">${esc(T.text)}</textarea></div>`;
 }
 function studyTomlMark() {  // (typed: changed or not, without drawing it anew)
   const dirty = runToml.text !== runToml.orig;
-  runFormDirty = dirty;
+  app.runFormDirty = dirty;
   const st = $('[data-stomlstate]'); if (st) st.textContent = dirty ? 'changed' : '';
   for (const b of document.querySelectorAll('[data-stomlsave], [data-stomlrevert]')) b.disabled = !dirty;
 }
@@ -3572,45 +3562,44 @@ $('#run-view').addEventListener('click', async ev => {
   if (sw && runToml) {
     const mode = sw.dataset.stoml, cur = runToml.hist ? 'history' : runToml.on ? 'toml' : 'form';
     if (mode === cur) return;
-    if (mode === 'form' && runFormInfo.toml_error) return toast('The file does not read as TOML: put it right first (Save), then the form shows it', 6000);
+    if (mode === 'form' && app.runFormInfo.toml_error) return toast('The file does not read as TOML: put it right first (Save), then the form shows it', 6000);
     if (formDirty() && !confirm(cur === 'form' ? (mode === 'toml' ? 'The form has changes not saved: the TOML is the file as saved. Discard them?' : 'The form has changes not saved. Discard them?') : 'The TOML has changes not saved. Discard them?')) return;
-    runToml.on = mode === 'toml'; runFormDirty = false; runFormErr = null;
+    runToml.on = mode === 'toml'; app.runFormDirty = false; app.runFormErr = null;
     await loadStudyForm();  // (as in the file now: the form, its TOML)
     runToml.hist = mode === 'history';
-    if (runToml.hist) vhistLoad('studies', runSel);
+    if (runToml.hist) vhistLoad('studies', app.runSel);
     return renderRunInnerKeep();
   }
-  if (t.closest('[data-stomlrevert]') && runToml) { runToml.text = runToml.orig; runFormErr = null; runFormDirty = false; runRestore = null; return renderRunInnerKeep(); }
+  if (t.closest('[data-stomlrevert]') && runToml) { runToml.text = runToml.orig; app.runFormErr = null; app.runFormDirty = false; app.runRestore = null; return renderRunInnerKeep(); }
   const sv = t.closest('[data-stomlsave]');
   if (sv && runToml) {
     sv.disabled = true; sv.classList.add('busy');
     try {
-      await api(`/api/study/${encodeURIComponent(runSel)}/toml`, {raw: runToml.text, restore: runRestore});
-      runFormDirty = false; runFormErr = null; toast('Saved');
+      await api(`/api/study/${encodeURIComponent(app.runSel)}/toml`, {raw: runToml.text, restore: app.runRestore});
+      app.runFormDirty = false; app.runFormErr = null; toast('Saved');
       await loadStudyForm();
       return loadRun(true);
-    } catch (e) { runFormErr = e.message; renderRunInnerKeep(); const ed = $('#study-toml'); if (ed) ed.scrollIntoView({block: 'start'}); }
+    } catch (e) { app.runFormErr = e.message; renderRunInnerKeep(); const ed = $('#study-toml'); if (ed) ed.scrollIntoView({block: 'start'}); }
   }
 });
 // --- History: the versions of a machine, code or study (a save each), what each changed, restoring one ----------------
 // vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now), diff, err}
 let vhist = null;
 // from the dialog to its History tab (the version shown there too)
-let runHistOpen = null;  // (a study whose Settings → History opens when its form is loaded)
 function vhistGoto() {
   const h = vhist, dl = $('#vhist-dlg');
   if (dl) dl.close();
   if (h.kind === 'studies') {
-    runTab = 'settings';
-    if (runSel === h.name && runToml && runToml.name === h.name) { runToml.hist = true; runToml.on = false; vhistLoad('studies', h.name); renderRun(); }
+    app.runTab = 'settings';
+    if (app.runSel === h.name && runToml && runToml.name === h.name) { runToml.hist = true; runToml.on = false; vhistLoad('studies', h.name); renderRun(); }
     else {
-      runHistOpen = h.name;
-      if (runSel === h.name) { runFormFor = undefined; renderRun(); loadRun(true); }  // (its form not loaded yet: then, at its History)
+      app.runHistOpen = h.name;
+      if (app.runSel === h.name) { app.runFormFor = undefined; renderRun(); loadRun(true); }  // (its form not loaded yet: then, at its History)
       else location.hash = '#/runs/' + h.name;
     }
   } else {
     if (!leaveCfg()) return;
-    cfgTab = 'history'; cfgShown = null;
+    app.cfgTab = 'history'; app.cfgShown = null;
     if (location.hash === `#/config/${h.kind}/${h.name}`) renderCfgEditor(); else cfgHash(h.kind, h.name);
   }
 }
@@ -3681,28 +3670,28 @@ async function vhistRestore(n) {
     if (h.kind === 'studies') {
       if (formDirty() && !confirm('Discard the changes you have not saved?')) return;
       if (dl) dl.close();
-      startNewStudy(); runForm = Object.assign(STUDY_DEFAULTS(), r.form); runFormDirty = true; runRestore = n; runRestoreOf = h.name;
-      runSel = null; runData = null; history.replaceState(null, '', '#/runs'); lastHash = location.hash;
+      startNewStudy(); app.runForm = Object.assign(STUDY_DEFAULTS(), r.form); app.runFormDirty = true; app.runRestore = n; app.runRestoreOf = h.name;
+      app.runSel = null; app.runData = null; history.replaceState(null, '', '#/runs'); app.lastHash = location.hash;
       renderRun();
     } else {
       if (!leaveCfg()) return;
       if (dl) dl.close();
-      cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.shown}; cfgTab = 'toml'; cfgShown = null; cfgDirty = false;
+      app.cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.shown}; app.cfgTab = 'toml'; app.cfgShown = null; app.cfgDirty = false;
       if (location.hash === `#/config/${h.kind}/_new`) renderCfgEditor(); else cfgHash(h.kind);
     }
     return;
   }
   if (h.kind === 'studies') {
-    if (runSel !== h.name || !runToml) return;
-    runRestore = n; runToml.hist = false; runFormErr = null;
-    if (r.toml_only) { runToml.on = true; runToml.text = r.raw; runFormDirty = runToml.text !== runToml.orig; }
-    else { runToml.on = false; runForm = r.form; runFormDirty = true; }
+    if (app.runSel !== h.name || !runToml) return;
+    app.runRestore = n; runToml.hist = false; app.runFormErr = null;
+    if (r.toml_only) { runToml.on = true; runToml.text = r.raw; app.runFormDirty = runToml.text !== runToml.orig; }
+    else { runToml.on = false; app.runForm = r.form; app.runFormDirty = true; }
     renderRunInnerKeep();
     if (!r.toml_only) schedulePreview(50);
     toast(`Version ${n} loaded${r.toml_only ? ' into the TOML (only study.toml differs: its comments stay)' : ' into the form'}: not saved yet`, 5000);
   } else {
-    cfgRestore = {key: `${h.kind}/${h.name}`, n, raw: r.raw};
-    cfgTab = 'toml'; cfgShown = null; renderCfgEditor();
+    app.cfgRestore = {key: `${h.kind}/${h.name}`, n, raw: r.raw};
+    app.cfgTab = 'toml'; app.cfgShown = null; renderCfgEditor();
   }
 }
 // the removed machines, codes (the configuration's list) and studies (the studies' list): their histories, to restore one
@@ -4126,7 +4115,7 @@ function askRun(d, how, toBuild) {
     const valsOf = r => (axes.length ? axes : Object.keys(r.values || {})).filter(n => !one.includes(n)).map(n => `${n}=${r.values[n] === undefined ? '' : valText(r.values[n])}`).join('  ') || r.slug;
     let repin = new Set();  // (the commits ticked to build anew: the runs there are of their builds no longer count)
     const low = x => x.pins.some(k => repin.has(k)) ? 0 : Math.min(...Object.values(x.have));
-    const ptOn = runPoints.size ? new Set(runPoints) : new Set(pts.keys()), tOn = new Set(runOn ? [runOn] : targets);
+    const ptOn = runPoints.size ? new Set(runPoints) : new Set(pts.keys()), tOn = new Set(app.runOn ? [app.runOn] : targets);
     const trials = targets.map(t => [t, (d.trials || {})[t] || {state: 'none', text: 'not tried'}]);
     const notOk = trials.filter(([, x]) => x.state !== 'ok');
     dl.innerHTML = `<form method="dialog"><h4>Run ${esc(d.title || d.name)}</h4>
@@ -4217,33 +4206,33 @@ function askRun(d, how, toBuild) {
 const FILES_TAB = '@files';  // (the tab Files: the browser of the run's files)
 const logFileQ = f => f && f !== 'stdout' && f !== 'stderr' && f !== FILES_TAB && !brOf(f) ? `?file=${encodeURIComponent(f)}` : '';
 function runLogTabOf(x, L) {  // (the tabs: stdout, stderr, the files opened from Files, Files)
-  if (runLogTab === 'stdout' || runLogTab === 'stderr' || runLogTab === FILES_TAB) return runLogTab;
-  if (brOf(runLogTab) && runBr && runBr.run === runPick && runBr.tabs.includes(runLogTab)) return runLogTab;
+  if (app.runLogTab === 'stdout' || app.runLogTab === 'stderr' || app.runLogTab === FILES_TAB) return app.runLogTab;
+  if (brOf(app.runLogTab) && app.runBr && app.runBr.run === app.runPick && app.runBr.tabs.includes(app.runLogTab)) return app.runLogTab;
   const failed = RUN_FAILED.includes(x.state);
   return failed && L.stderr ? 'stderr' : !L.stdout && L.stderr ? 'stderr' : 'stdout';
 }
 async function loadRunLog() {
   try {
     let L;
-    try { L = await api(`/api/run/${runPick}/log${logFileQ(runLogTab)}`); }
-    catch (e) { if (!logFileQ(runLogTab)) throw e; runLogTab = null; L = await api(`/api/run/${runPick}/log`); }
-    const r = runById(runData, runPick), tab = r ? runLogTabOf(r.run, L) : 'stdout';
-    if (logFileQ(tab) && L.file !== tab) L = await api(`/api/run/${runPick}/log${logFileQ(tab)}`);
-    runLog = L;
+    try { L = await api(`/api/run/${app.runPick}/log${logFileQ(app.runLogTab)}`); }
+    catch (e) { if (!logFileQ(app.runLogTab)) throw e; app.runLogTab = null; L = await api(`/api/run/${app.runPick}/log`); }
+    const r = runById(app.runData, app.runPick), tab = r ? runLogTabOf(r.run, L) : 'stdout';
+    if (logFileQ(tab) && L.file !== tab) L = await api(`/api/run/${app.runPick}/log${logFileQ(tab)}`);
+    app.runLog = L;
     // (a failed run whose reason is in a file of it: that file opened, once, as from Files)
     const m = r && RUN_FAILED.includes(r.run.state) && /\(in (.+)\)$/.exec(r.run.error || ''), B = r && brState();
     if (m && !B.auto && (L.files || []).some(f => f.name === m[1])) {
       B.auto = true;
       const k = brKey('local', m[1]);
       if (!B.tabs.includes(k)) B.tabs.push(k);
-      runLogTab = k;
+      app.runLogTab = k;
       await brLoadFile(k);
     }
-  } catch (e) { runLog = {error: e.message}; }
+  } catch (e) { app.runLog = {error: e.message}; }
 }
 function renderRun() { renderRunList(); renderRunInnerKeep(); }
 function renderRunList() {
-  $('#run-list').innerHTML = `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === runSel ? ' on' : ''}${st.done ? ' done' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
+  $('#run-list').innerHTML = `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc((st.codes || [st.code]).join(', '))} · ${esc(st.targets.join(', '))}`}</span>
     ${st.counts && Object.keys(st.counts).length || st.done ? `<span class="meta">${st.done ? `${DONE_CHIP} ` : ''}${Object.entries(st.counts || {}).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}
     ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')
@@ -4259,18 +4248,18 @@ function renderRunInnerKeep() {
   logFollow(v);
   const wrap2 = v.querySelector('.wrap');
   if (wrap2) { wrap2.scrollTop = wrapTop; wrap2.scrollLeft = wrapLeft; }
-  if ($('#study-form') && !runPrev && !runPrevBusy) schedulePreview(50);
+  if ($('#study-form') && !app.runPrev && !runPrevBusy) schedulePreview(50);
   markFields();
 }
 function renderRunInner(v) {
-  if (runNew) return v.innerHTML = studyEditorHtml(true);
-  if (!runSel) { v.innerHTML = `<div class="detail"><p class="meta">Choose a study, or make one with <b>+ New</b>: a program, where it runs, what varies from run to run (e.g. a strong or weak scaling), the job script and files of a run, and what to take from its output.</p></div>`; return; }
-  const d = runData;
+  if (app.runNew) return v.innerHTML = studyEditorHtml(true);
+  if (!app.runSel) { v.innerHTML = `<div class="detail"><p class="meta">Choose a study, or make one with <b>+ New</b>: a program, where it runs, what varies from run to run (e.g. a strong or weak scaling), the job script and files of a run, and what to take from its output.</p></div>`; return; }
+  const d = app.runData;
   if (!d) { v.innerHTML = '<div class="detail"><p class="meta pulse">loading…</p></div>'; return; }
   if (d.error) { v.innerHTML = `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${errHtml(d.error)}</div>${studyEditorHtml(false)}</div>`; return; }
   const trial = !!d.trial, targetsOf = trial ? d.all_targets || [] : [...new Set(d.runs.map(r => r.target))];
-  if (runOn && !targetsOf.includes(runOn)) runOn = '';
-  const sel = runPoints.size || runOn ? ` (${[runPoints.size ? `${runPoints.size} point${runPoints.size > 1 ? 's' : ''}` : '', runOn ? 'on ' + runOn : ''].filter(Boolean).join(', ')})` : '';
+  if (app.runOn && !targetsOf.includes(app.runOn)) app.runOn = '';
+  const sel = runPoints.size || app.runOn ? ` (${[runPoints.size ? `${runPoints.size} point${runPoints.size > 1 ? 's' : ''}` : '', app.runOn ? 'on ' + app.runOn : ''].filter(Boolean).join(', ')})` : '';
   const underWay = d.runs.some(r => r.run && UNDER_WAY.includes(r.run.state) && runIn(r));
   const nNew = d.runs.filter(r => !r.run && !r.problem && runIn(r)).length;
   const nDone = d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r)).length;
@@ -4282,21 +4271,21 @@ function renderRunInner(v) {
   const btn = (act, label, title, dis, primary) => `<button data-run="${act}" class="${primary ? 'primary' : ''}${runBusy.has(act) ? ' busy' : ''}" ${dis || runBusy.has(act) ? 'disabled' : ''} title="${esc(title)}">${label}</button>`;
   const pins = Object.entries(d.pins).map(([k, p]) => `${(d.codes || []).length > 1 ? '' : esc(d.code) + ':'}${esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned && p.now ? ` (pinned; <span title="${esc(`the clone is at ${p.now.slice(0, 12)} now${p.subject ? ': ' + p.subject : ''}; Run… (or Build) can build that one instead`)}">the clone has moved on: <span class="mono">${esc(p.now.slice(0, 12))}</span></span>)` : p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on Build or Run)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ');
   let body = '';
-  if (runTab === 'runs') body = runsTable(d);
-  else if (runTab === 'builds') body = (multiB => `<table class="runs"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(b => bOn(b) && needsBuild(b)).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(b => bOn(b) && needsBuild(b)).length)}</th>${multiB ? '<th>code</th>' : ''}<th>${onFilter(d.builds, 'builds')}</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.filter(bOn).map(b => {
+  if (app.runTab === 'runs') body = runsTable(d);
+  else if (app.runTab === 'builds') body = (multiB => `<table class="runs"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(b => bOn(b) && needsBuild(b)).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(b => bOn(b) && needsBuild(b)).length)}</th>${multiB ? '<th>code</th>' : ''}<th>${onFilter(d.builds, 'builds')}</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.filter(bOn).map(b => {
     const id = ((b.active || [])[0] || b.last || {}).id;  // (its log, scripts, diagnostics: in the Builds view)
     return `<tr><td>${b.state === 'error' ? '' : `<input type="checkbox" data-bsel="${esc(bselKey(b))}" ${runBuildSel.has(bselKey(b)) ? 'checked' : ''} title="Build: only the builds ticked here${needsBuild(b) ? '' : ` (this one is ${esc(b.state)}: Build leaves it)`}">`}</td>${multiB ? `<td class="mono">${esc(b.code || d.code)}</td>` : ''}<td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${buildBadge(b.state, b.code || d.code, b.target, b.variant, b.reasons)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
       <td>${id ? `<a href="#/build/${id}" title="Build ${id} in the Builds view: its log, scripts and diagnostics">build ${id} →</a>` : ''}</td></tr>`;
   }).join('') || `<tr><td colspan="${multiB ? 7 : 6}" class="meta">none</td></tr>`}</table>`)((d.codes || []).length > 1);
-  else if (runTab === 'verify') body = verifyHtml(d);
-  else if (runTab === 'results') body = resultsTable(d);
-  else if (runTab === 'process') body = postHtml();
-  else if (runTab === 'plot') body = plotTabHtml();
+  else if (app.runTab === 'verify') body = verifyHtml(d);
+  else if (app.runTab === 'results') body = resultsTable(d);
+  else if (app.runTab === 'process') body = postHtml();
+  else if (app.runTab === 'plot') body = plotTabHtml();
   else body = null;
   v.innerHTML = `<div class="detail">
     <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${(runList || []).some(x => x.name === d.name && x.done) ? DONE_CHIP : ''}${countChips(d.counts, d.trial && d.kept == null ? "all its trial runs: the trial now's, those of the kept trials" : '')}
       <span style="margin-left:auto" class="row">
-        ${targetsOf.length > 1 ? `<label class="meta" title="What Build and Cancel act on: every machine, or one (Run… and Try… ask which)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, t])].map(([v, l]) => `<option value="${esc(v)}" ${v === runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
+        ${targetsOf.length > 1 ? `<label class="meta" title="What Build and Cancel act on: every machine, or one (Run… and Try… ask which)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, t])].map(([v, l]) => `<option value="${esc(v)}" ${v === app.runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
         ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? (chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`) : building ? 'Builds are under way (tab Builds)' : chosenB.length ? 'The chosen builds are built (or under way)' : 'Everything the runs need is built', !toBuild)}
         ${d.kept ? btn('again', 'Try again' + (nDone ? ` ${nDone}` : ''), `Try again the runs of kept trial ${d.kept}${sel || ' (all: tick points to choose)'} as trial runs of the trial now: with the study as it is now, the repeats and warm-up of then (the trial now is kept first, if they replace runs of it)`, !nDone) : trial ? `${btn('try', 'Try…', 'Trial runs: choose the values, the points, the machines and the repeats (asked each time; those of the trial now, or its failed ones: a click). A run tried again replaces the one there was. They run in their own directories and are never in the results of the study', false, true)}
 `
@@ -4319,32 +4308,31 @@ function renderRunInner(v) {
       ${d.kept_info && d.kept_info.version && d.versions && d.versions.ids[d.kept_info.version] ? `<div style="margin-top:4px">Its settings then: ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[d.kept_info.version], now: d.versions.now}, 'study')}</div>` : ''}
       ${d.kept_info && d.kept_info.study ? `<details style="margin-top:4px"><summary>the study.toml then</summary><pre class="log" data-lang="toml" style="max-height:40vh;overflow:auto;white-space:pre-wrap">${esc(d.kept_info.study)}</pre></details>` : ''}</div>`
       : trial ? `<div class="banner trial">Trials: the tabs show and act on the trial runs, their Post-process, Plot and Results as for real runs (results in <code>trial/results/</code>, never in the study's). Trying runs again keeps the trial as it was first (a kept trial, chosen beside <i>Trials</i>); Delete trial data… removes them.${d.values_tried ? `<div style="margin-top:4px">The trial now is of these values only (Try…): <span class="mono">${esc(valuesText(d.values_tried))}</span></div>` : ''}</div>` : ''}
-    <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['verify', verifyTabLabel()], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
+    <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['verify', verifyTabLabel()], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${app.runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
       ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}
       ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a data-run="clearbuilds">all</a></span>` : ''}</div>
-    ${body === null ? studyEditorHtml(false) : runTab === 'process' ? `<div id="pp">${body}</div>` : runTab === 'plot' ? `<div id="pl">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
-    ${runPick && runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
+    ${body === null ? studyEditorHtml(false) : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
+    ${app.runPick && app.runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
 }
 // --- the study's Verify tab: its job scripts on the machines, with what is built: on a login node, in the run's
 // uenv, the run environment loaded, each program launched found and ldd run on it (every library found?);
 // remembered per machine and build until the job script, environment or build changes. Run…, Try… and Run again
 // ask first while a machine is not verified (verifyGate) ---------------------------------------------------------
-let runVerify = null;  // {name, data: {units, ok}, busy: Set of 'all' or 'TARGET\0INSTANCE', error}
 const VERIFY_TIP = {verified: 'verified: the environment loads, the programs are there, ldd finds every library (click: what ran)',
   failed: 'the last check failed (click: why)', outdated: 'verified, but the job script, the environment or the build changed since: verify again (click: the last check)',
   'not verified': 'never verified on this machine (with this build)', checking: 'being checked on the machine now',
   disconnected: 'the machine is not connected: nothing is checked there (click: why, how to connect it)'};
 async function loadVerify(render = true) {
-  const name = runSel;
+  const name = app.runSel;
   try {
     const data = await api(`/api/study/${encodeURIComponent(name)}/verify`);
-    if (runSel !== name) return;
-    runVerify = {name, data, busy: runVerify && runVerify.name === name ? runVerify.busy : new Set(), error: null};
-  } catch (e) { runVerify = {name, data: null, busy: new Set(), error: e.message}; }
+    if (app.runSel !== name) return;
+    app.runVerify = {name, data, busy: app.runVerify && app.runVerify.name === name ? app.runVerify.busy : new Set(), error: null};
+  } catch (e) { app.runVerify = {name, data: null, busy: new Set(), error: e.message}; }
   if (render) renderRun();
 }
 function verifyTabLabel() {
-  const v = runVerify && runVerify.name === runSel && runVerify.data;
+  const v = app.runVerify && app.runVerify.name === app.runSel && app.runVerify.data;
   const bad = v ? v.units.filter(u => u.state !== 'verified').length : 0;
   return v && v.units.length ? (bad ? `Verify <span class="badge s-not-verified" title="${bad} not verified (or changed since)">${bad}</span>` : 'Verify ✓') : 'Verify';
 }
@@ -4352,19 +4340,19 @@ const verifyKey = u => u.target + '\u0000' + u.instance;
 const verifyBusy = (v, u) => v.busy.has('all') || v.busy.has(verifyKey(u));
 const verifyShown = (u, busy) => busy ? 'checking' : u.offline ? 'disconnected' : u.state;  // (the state column)
 async function doVerify(units) {  // (units: [[target, instance]]; none: all)
-  const name = runSel, key = units && units.length === 1 ? units[0].join('\u0000') : 'all';
-  if (!runVerify || runVerify.name !== name) runVerify = {name, data: null, busy: new Set(), error: null};
-  runVerify.busy.add(key); renderRun();
+  const name = app.runSel, key = units && units.length === 1 ? units[0].join('\u0000') : 'all';
+  if (!app.runVerify || app.runVerify.name !== name) app.runVerify = {name, data: null, busy: new Set(), error: null};
+  app.runVerify.busy.add(key); renderRun();
   try {
     const data = await api(`/api/study/${encodeURIComponent(name)}/verify`, units ? {units} : {});
-    if (runVerify.name === name) runVerify.data = data;
+    if (app.runVerify.name === name) app.runVerify.data = data;
     const asked = data.units.filter(u => !units || units.some(([t, i]) => t === u.target && i === u.instance));
     const off = asked.filter(u => u.offline), bad = asked.filter(u => !u.offline && u.state !== 'verified');
     toast([off.length ? `${off.map(u => u.target).join(', ')}: disconnected` : '', bad.length ? `${bad.length} failed` : '',
            !off.length && !bad.length ? (asked.length > 1 ? `Verified on all ${asked.length}` : 'Verified') : ''].filter(x => x).join('; ')
           + (off.length || bad.length ? ' (click the state for why)' : ''), off.length || bad.length ? 6000 : 3000);
   } catch (e) { toast(e.message, 8000); }
-  finally { if (runVerify.name === name) runVerify.busy.delete(key); if (runSel === name) renderRun(); }
+  finally { if (app.runVerify.name === name) app.runVerify.busy.delete(key); if (app.runSel === name) renderRun(); }
 }
 const verifyPre = t => t ? `<pre class="log" style="max-height:40vh;overflow:auto;white-space:pre-wrap;margin:4px 0">${esc(t)}</pre>` : '';
 function verifyResultHtml(r) {  // (the modal: all of a check, what ran first)
@@ -4406,7 +4394,7 @@ function verifyShow(u) {  // (a state clicked: all of it, in a modal)
   dl.showModal();
 }
 function verifyHtml(d) {
-  const v = runVerify && runVerify.name === runSel ? runVerify : null;
+  const v = app.runVerify && app.runVerify.name === app.runSel ? app.runVerify : null;
   if (!v) { loadVerify(); return '<div class="meta">…</div>'; }
   if (v.error) return `<div class="banner err">${esc(v.error)}</div>`;
   if (!v.data) return '<div class="meta">…</div>';
@@ -4429,7 +4417,7 @@ function verifyHtml(d) {
 }
 async function verifyGate(on) {  // (before runs go in: true to go on; the machines not verified: ask)
   let st;
-  try { st = await api(`/api/study/${encodeURIComponent(runSel)}/verify` + (on && on.length ? '?on=' + encodeURIComponent(on.join(',')) : '')); }
+  try { st = await api(`/api/study/${encodeURIComponent(app.runSel)}/verify` + (on && on.length ? '?on=' + encodeURIComponent(on.join(',')) : '')); }
   catch (e) { return true; }  // (no answer: no reason to stop)
   const bad = st.units.filter(u => u.state !== 'verified');
   if (!bad.length) return true;
@@ -4445,7 +4433,7 @@ async function verifyGate(on) {  // (before runs go in: true to go on; the machi
     dl.showModal();
   });
   if (go === 'verify') {
-    runTab = 'verify';
+    app.runTab = 'verify';
     const units = bad.filter(u => !u.not_built.length).map(u => [u.target, u.instance]);
     if (units.length) doVerify(units); else loadVerify();
   }
@@ -4453,15 +4441,14 @@ async function verifyGate(on) {  // (before runs go in: true to go on; the machi
 }
 $('#run-view').addEventListener('click', ev => {
   const sh = ev.target.closest('[data-vshow]');
-  if (sh) return verifyShow(((runVerify && runVerify.data && runVerify.data.units) || [])[+sh.dataset.vshow]);
+  if (sh) return verifyShow(((app.runVerify && app.runVerify.data && app.runVerify.data.units) || [])[+sh.dataset.vshow]);
   const b = ev.target.closest('[data-verify]');
   if (!b) return;
-  const u = b.dataset.verify === 'all' ? null : ((runVerify && runVerify.data && runVerify.data.units) || [])[+b.dataset.verify];  // (by its row: a key with \u0000 does not survive an attribute)
+  const u = b.dataset.verify === 'all' ? null : ((app.runVerify && app.runVerify.data && app.runVerify.data.units) || [])[+b.dataset.verify];  // (by its row: a key with \u0000 does not survive an attribute)
   if (b.dataset.verify === 'all' || u) doVerify(u ? [[u.target, u.instance]] : null);
 });
 // --- the study's Post-process tab: values taken from the runs' copied-back files, derived columns, repeats combined;
 // tried live on the finished runs while it is edited, saved into study.toml (results.csv anew) --------
-let runPost = null;  // {name, form: {extract, derive, combine}, orig, outputs, out, busy, run, file, timer, seq, error}
 // a CSV value's condition (where): which rows count
 const PP_WHERE = 'only the rows where this holds (empty: every row): columns by name (`a name` in backticks: any name, or a column by its number from 0), numbers, "texts", the run\'s values as placeholders ({lattice[0]}, {prod(lattice)}, {solver}; also inside "…"), + - * / // % **, == != < <= > >=, and, or, not, ( ) and the functions of derived columns (prod, sum, abs …). E.g. solver == "cg" and Nx*Ny*Nz*Nt == {prod(lattice)}. A number compares as a number, with a text as text.';
 const PP_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression (Python): the part in ( ) is the value (which ( ): the choice next to it)'],
@@ -4502,38 +4489,38 @@ function ppSelected(f, name) {
   const hit = p => { if (!/[*?[]/.test(p)) return name.includes(p); try { return glob(p).test(name); } catch (e) { return false; } };
   return {only: !only.length || only.some(hit), left: (f.leave_out || []).includes(name)};
 }
-const postDirty = () => !!(runPost && runPost.form && ppKey(runPost.form) !== runPost.orig);
+const postDirty = () => !!(app.runPost && app.runPost.form && ppKey(app.runPost.form) !== app.runPost.orig);
 async function loadPost() {
-  const name = runSel;
-  runPost = {name, busy: true, file: 'stdout', run: null, seq: 0};
+  const name = app.runSel;
+  app.runPost = {name, busy: true, file: 'stdout', run: null, seq: 0};
   try {
     const r = await api(`/api/study/${encodeURIComponent(name)}/form`), f = r.form;
     const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', show: e.show || '', files: e.files || 'all', code: e.code || '', where: e.where || ''})),
                   derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || '', show: x.show || '', code: x.code || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || [],
                   codes: formCodes(f)};
-    Object.assign(runPost, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
-    try { runPost.captured = (await api(`/api/study/${encodeURIComponent(name)}/captured`)).files || {}; } catch (e) { runPost.captured = {}; }
-    runPlot = {name, plots: JSON.parse(JSON.stringify(f.plots || [])), orig: JSON.stringify(f.plots || []), out: null, seq: 0, pick: null, cache: []};
-  } catch (e) { runPost.error = e.message; }
-  runPost.busy = false;
-  if (runSel === name && runTab === 'process') { renderRunInnerKeep(); loadPostPreview(); }
-  if (runSel === name && runTab === 'plot') { renderRunInnerKeep(); loadPlotData(); }
+    Object.assign(app.runPost, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
+    try { app.runPost.captured = (await api(`/api/study/${encodeURIComponent(name)}/captured`)).files || {}; } catch (e) { app.runPost.captured = {}; }
+    app.runPlot = {name, plots: JSON.parse(JSON.stringify(f.plots || [])), orig: JSON.stringify(f.plots || []), out: null, seq: 0, pick: null, cache: []};
+  } catch (e) { app.runPost.error = e.message; }
+  app.runPost.busy = false;
+  if (app.runSel === name && app.runTab === 'process') { renderRunInnerKeep(); loadPostPreview(); }
+  if (app.runSel === name && app.runTab === 'plot') { renderRunInnerKeep(); loadPlotData(); }
 }
 // the Output tab: what each output file's path matches in the study's last finished run (copied back, or on the machine)
 let runOutM = {key: null, out: null, busy: false, remote: false, timer: null, err: null, study: null, run: null};  // (run: the one picked; null: the last finished)
-const outKey = f => JSON.stringify([runSel, runOutM.remote, runOutM.run, (f.outputs || []).map(o => [o.name, o.path])]);
+const outKey = f => JSON.stringify([app.runSel, runOutM.remote, runOutM.run, (f.outputs || []).map(o => [o.name, o.path])]);
 function scheduleOutMatches(ms = 400) {
   clearTimeout(runOutM.timer);
   runOutM.timer = setTimeout(loadOutMatches, ms);
 }
 async function loadOutMatches() {
   const f = readStudyForm();
-  if (!f || runNew || !runSel || runFormTab !== 'outputs' || !(f.outputs || []).length) return;
-  if (runOutM.study === runSel && outKey(f) === runOutM.key && (runOutM.out || runOutM.busy)) return;
-  if (runOutM.study !== runSel) Object.assign(runOutM, {study: runSel, out: null, remote: false, run: null, key: outKey(f)});
+  if (!f || app.runNew || !app.runSel || app.runFormTab !== 'outputs' || !(f.outputs || []).length) return;
+  if (runOutM.study === app.runSel && outKey(f) === runOutM.key && (runOutM.out || runOutM.busy)) return;
+  if (runOutM.study !== app.runSel) Object.assign(runOutM, {study: app.runSel, out: null, remote: false, run: null, key: outKey(f)});
   runOutM.key = outKey(f); runOutM.busy = true; runOutM.err = null; updateOutMatches();
   const key = runOutM.key;
-  try { const o = await api(`/api/study/${encodeURIComponent(runSel)}/outputs`, {outputs: f.outputs, remote: runOutM.remote, run: runOutM.run}); if (runOutM.key === key) runOutM.out = o; }
+  try { const o = await api(`/api/study/${encodeURIComponent(app.runSel)}/outputs`, {outputs: f.outputs, remote: runOutM.remote, run: runOutM.run}); if (runOutM.key === key) runOutM.out = o; }
   catch (e) { if (runOutM.key === key) { runOutM.out = null; runOutM.err = e.message; } }
   if (runOutM.key === key) { runOutM.busy = false; updateOutMatches(); }
 }
@@ -4543,7 +4530,7 @@ function updateOutMatches() {
   document.querySelectorAll('[data-omatch]').forEach(e => { const o = (f.outputs || [])[+e.dataset.omatch]; if (o) e.innerHTML = outMatchHtml(o); });
 }
 function outMatchHead() {
-  const o = runOutM.study === runSel ? runOutM.out : null;
+  const o = runOutM.study === app.runSel ? runOutM.out : null;
   if (runOutM.err) return `<span class="bad">${esc(runOutM.err)}</span>`;
   if (!o) return runOutM.busy ? '<span class="pulse">looking for the files…</span>' : '';
   if (!o.run) return `no finished run ${runOutM.remote ? 'with a directory on its machine' : 'with its files copied back'} yet: once one has finished, what each path matches is shown here`;
@@ -4620,7 +4607,7 @@ function scriptOutPaths(f) {
   return out.sort((a, b) => rank(a[1]) - rank(b[1]) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));  // (a group's together: shipyard_capture first, the job script's first)
 }
 function outMatchHtml(o) {
-  const out = runOutM.study === runSel ? runOutM.out : null, n = (o.name || '').trim() || (o.path || '').trim();
+  const out = runOutM.study === app.runSel ? runOutM.out : null, n = (o.name || '').trim() || (o.path || '').trim();
   if (!out || !out.run || !(o.path || '').trim()) return '';
   if (out.errors && out.errors[n]) return `<span class="bad">${esc(out.errors[n])}</span>`;
   const ms = (out.matches || {})[n];
@@ -4644,16 +4631,16 @@ $('#run-view').addEventListener('change', ev => {
 // (NAME: its path in the run's directory); or, as a value's file, any path typed with wildcards (bench_out/*.csv):
 // the value is read from the first, the last, the n-th or all of the files it matches (FILES_PICK, below it; also
 // for an output with wildcards named as the file, as saved before)
-const ppMany = o => { const p = (o.path || '').trim(), files = ((runPost.captured || {})[(o.name || '').trim() || p] || []).map(x => x.name);
+const ppMany = o => { const p = (o.path || '').trim(), files = ((app.runPost.captured || {})[(o.name || '').trim() || p] || []).map(x => x.name);
   return /[*?[]/.test(p.replace(/\{[^{}]*\}/g, '')) || files.some(f => f !== p && !/\{/.test(p)); };  // (wildcards, or a directory)
 // a value's file is a pattern: an output with wildcards or a directory, or a path with wildcards (as saved before)
-const ppIsPattern = v => !!v && ((runPost.outputs || []).some(o => ((o.name || '').trim() || o.path.trim()) === v && ppMany(o))
-  || !(runPost.outputs || []).some(o => ((o.name || '').trim() || o.path.trim()) === v) && /[*?[]/.test(v));
+const ppIsPattern = v => !!v && ((app.runPost.outputs || []).some(o => ((o.name || '').trim() || o.path.trim()) === v && ppMany(o))
+  || !(app.runPost.outputs || []).some(o => ((o.name || '').trim() || o.path.trim()) === v) && /[*?[]/.test(v));
 function ppFileOpts() {  // (the suggestions for a value's file: [value, group, hint])
-  const opts = [['stdout', 'the run', 'what it prints'], ['stderr', 'the run', 'its errors']], cap = runPost.captured || {};
-  for (const o of runPost.outputs || []) {
+  const opts = [['stdout', 'the run', 'what it prints'], ['stderr', 'the run', 'its errors']], cap = app.runPost.captured || {};
+  for (const o of app.runPost.outputs || []) {
     const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim();
-    if (/\{[^{}]*\}/.test(p)) { if (!opts.some(([v]) => v === p)) opts.push([p, 'output files (Settings → Output)', `${n}: ${(p.match(/\{[^{}]*\}/g) || []).join(' ')} filled in for each run${(runData && (runData.one_run || []).length) ? ' (each point)' : ''}`]); continue; }  // (its pattern: each run's, each point's own file)
+    if (/\{[^{}]*\}/.test(p)) { if (!opts.some(([v]) => v === p)) opts.push([p, 'output files (Settings → Output)', `${n}: ${(p.match(/\{[^{}]*\}/g) || []).join(' ')} filled in for each run${(app.runData && (app.runData.one_run || []).length) ? ' (each point)' : ''}`]); continue; }  // (its pattern: each run's, each point's own file)
     if (!ppMany(o)) { if (!opts.some(([v]) => v === n)) opts.push([n, 'output files (Settings → Output)', n === p ? '' : p]); continue; }
     for (const x of cap[n] || []) if (!opts.some(([v]) => v === x.name)) opts.push([x.name, `the files ${n} captured`, '']);
   }
@@ -4666,29 +4653,29 @@ function ppFilesPick(files, hidden) {
     + `<input type="number" data-r="filesnth" min="0" step="1" value="${esc(num ? s : '0')}" title="n: 0 is the first file, 1 the second, …" ${v === 'nth' ? '' : 'hidden'}></span>`;
 }
 function ppFileSelect(cur, attr, title) {
-  const opts = [['stdout', 'stdout'], ['stderr', 'stderr']], cap = runPost.captured || {};
-  for (const o of runPost.outputs || []) {
+  const opts = [['stdout', 'stdout'], ['stderr', 'stderr']], cap = app.runPost.captured || {};
+  for (const o of app.runPost.outputs || []) {
     const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim(), files = (cap[n] || []).map(x => x.name);
     if (!ppMany(o)) { if (!opts.some(([v]) => v === n)) opts.push([n, n === p ? n : `${n}: ${p}`]); continue; }  // (a file another output's path captured already: listed once)
     for (const f of files) if (!opts.some(([v]) => v === f)) opts.push([f, `${n}: ${f}`]);
   }
-  for (const e of (runPost.form || {}).extract || []) if (e.file && !opts.some(([v]) => v === e.file)) opts.push([e.file, e.file]);  // (a pattern typed)
+  for (const e of (app.runPost.form || {}).extract || []) if (e.file && !opts.some(([v]) => v === e.file)) opts.push([e.file, e.file]);  // (a pattern typed)
   cur = cur || 'stdout';
   if (!opts.some(([v]) => v === cur)) opts.push([cur, cur]);  // (as saved before, or a path with wildcards: shown as it is)
   return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(([v, l, off]) => `<option value="${esc(v)}" ${off ? 'disabled' : v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 }
 function postHtml() {
-  if (runSel && !runNew && (!runPost || runPost.name !== runSel)) setTimeout(loadPost, 0);  // (another study: its own)
-  if (!runPost || runPost.name !== runSel || (runPost.busy && !runPost.form)) return '<p class="meta pulse" style="padding:8px">loading…</p>';
-  if (runPost.error && !runPost.form) return `<div class="banner err" style="margin-top:8px">${esc(runPost.error)}</div>`;
-  const f = runPost.form, dirty = postDirty();
+  if (app.runSel && !app.runNew && (!app.runPost || app.runPost.name !== app.runSel)) setTimeout(loadPost, 0);  // (another study: its own)
+  if (!app.runPost || app.runPost.name !== app.runSel || (app.runPost.busy && !app.runPost.form)) return '<p class="meta pulse" style="padding:8px">loading…</p>';
+  if (app.runPost.error && !app.runPost.form) return `<div class="banner err" style="margin-top:8px">${esc(app.runPost.error)}</div>`;
+  const f = app.runPost.form, dirty = postDirty();
   const opt = (v, cur, l) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
   const exRow = (e, i) => {
     const how = PP_HOW[e.how] ? e.how : 'regex', detail = how === 'regex' ? e.regex : how === 'csv' ? e.column : e.key;
     const pick = ppIsPattern(e.file);
     // (on lines of their own, each field with its label: what it is, where it is, how it is read, which one)
     const fld = (label, html, cls = '') => `<div class="ppf${cls}"><span class="meta">${label}</span>${html}</div>`;
-    const open = !!(runPost.exOpen || [])[i];
+    const open = !!(app.runPost.exOpen || [])[i];
     return `<div class="srow ppex${open ? '' : ' closed'}" data-pprow="extract" data-files="${esc(e.files ?? 'all')}">
       <div class="pphead" data-pptog="${i}" title="${open ? 'Close' : 'Open'}"><span class="subtog">▸</span><span class="ppsum">${ppExSum(e)}</span><button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>
       <div class="ppline">${fld('name', `<input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">`, ' grow')}
@@ -4716,7 +4703,7 @@ function postHtml() {
     <button class="small" data-pprm="derive" data-i="${i}">Remove</button>
     <div class="ppwarn" data-ppdwarn="${i}">${ppColHtml('derive', i)}</div></div>`;
   return `<div id="pp-editor">
-    <div class="row" style="margin:8px 0"><button class="primary${runPost.saving ? ' busy' : ''}" data-ppsave ${dirty && !runPost.saving ? '' : 'disabled'}>Save</button>
+    <div class="row" style="margin:8px 0"><button class="primary${app.runPost.saving ? ' busy' : ''}" data-ppsave ${dirty && !app.runPost.saving ? '' : 'disabled'}>Save</button>
       <button data-pprevert ${dirty ? '' : 'disabled'}>Revert</button>
       <span class="meta" id="pp-state">${dirty ? 'not saved yet: saving writes study.toml and takes the values anew from every finished run (results.csv)' : 'as saved'}</span></div>
     <div class="subhead">Runs <span class="help">the finished runs in the results (results.csv, summary.csv): those matching one of these (none: all), each a part of the run's name <code>MACHINE/POINT/rN</code> (e.g. <code>SOLVER=cg</code>) or a pattern of the whole name with <code>*</code> <code>?</code> (e.g. <code>*/N=32_*/r1</code>); and of those the ones ticked in the table below. The others stay in <code>runs/</code>, only not in the results</span></div>
@@ -4751,10 +4738,10 @@ function ppNames(f) {
 // value being written (when it reads the file shown; else the server takes the first value's of that file).
 const ppRowKey = r => r.sub !== undefined && r.sub !== null ? `${r.id}.${r.sub}` : String(r.id);
 function ppCode() {
-  const e = runPost && runPost.form && Number.isInteger(runPost.focus) && (runPost.form.extract || [])[runPost.focus];
-  return e && e.code && (e.file || 'stdout') === (runPost.file || 'stdout') ? e.code : null;
+  const e = app.runPost && app.runPost.form && Number.isInteger(app.runPost.focus) && (app.runPost.form.extract || [])[app.runPost.focus];
+  return e && e.code && (e.file || 'stdout') === (app.runPost.file || 'stdout') ? e.code : null;
 }
-const ppFocusName = () => runPost && runPost.form && Number.isInteger(runPost.focus) ? ppNames(runPost.form)[runPost.focus] : null;
+const ppFocusName = () => app.runPost && app.runPost.form && Number.isInteger(app.runPost.focus) ? ppNames(app.runPost.form)[app.runPost.focus] : null;
 function ppHighlight(text, spans, focus) {  // (the matches marked: the part in ( ) and the match used in their own colours)
   const pts = new Set([0, text.length]);
   for (const s of spans) { pts.add(s.s); pts.add(s.e); if (s.g) { pts.add(s.g[0]); pts.add(s.g[1]); } }
@@ -4772,18 +4759,18 @@ function ppHighlight(text, spans, focus) {  // (the matches marked: the part in 
 }
 // the columns a CSV value can pick: of the file it reads, in the run the live view shows
 function ppColumns(i) {
-  const e = ((readPost() || runPost.form).extract || [])[i], c = e && runPost.out && (runPost.out.columns || {})[e.file || 'stdout'];
+  const e = ((readPost() || app.runPost.form).extract || [])[i], c = e && app.runPost.out && (app.runPost.out.columns || {})[e.file || 'stdout'];
   if (!c) return [];
   const from = `${c.rel}, run ${c.run}`;
   return c.cols.map(([n, v]) => [n, from, v ? `e.g. ${v}` : '']);
 }
 function ppLiveHtml() {
-  const o = runPost && runPost.out;
-  if (!o) return `<p class="meta${runPost && runPost.busy ? ' pulse' : ''}">${runPost && runPost.busy ? 'trying…' : ''}</p>`;
+  const o = app.runPost && app.runPost.out;
+  if (!o) return `<p class="meta${app.runPost && app.runPost.busy ? ' pulse' : ''}">${app.runPost && app.runPost.busy ? 'trying…' : ''}</p>`;
   if (o.error) return `<div class="banner err">${esc(o.error)}</div>`;
-  const errNow = runPost.err ? `<div class="banner err" style="margin:6px 0">${esc(runPost.err)}</div>` : '';
+  const errNow = app.runPost.err ? `<div class="banner err" style="margin:6px 0">${esc(app.runPost.err)}</div>` : '';
   // (the values: by the key the server has them under; one without a name yet shown as <unnamed>)
-  const f = runPost.form, keys = ppNames(f), noName = (f.extract || []).filter(e => !String(e.name || '').trim()).length;
+  const f = app.runPost.form, keys = ppNames(f), noName = (f.extract || []).filter(e => !String(e.name || '').trim()).length;
   const vals = (f.extract || []).map((e, i) => ({e, n: keys[i], label: String(e.name || '').trim() || (noName > 1 ? `<unnamed ${(f.extract.slice(0, i + 1).filter(x => !String(x.name || '').trim()).length)}>` : '<unnamed>'), unnamed: !String(e.name || '').trim()})).filter(v => v.e.regex || v.e.column || v.e.key);
   const vLabel = v => v.unnamed ? `<span title="no name yet: give it one (in the results under that name)">${esc(v.label)}</span>` : esc(v.label);
   const pp = ppPost(f), ck = colKeys([...pp.extract, ...pp.derive]);  // (each one's column, as the server has them: NAME, or NAME [UNIT] of a name in several units)
@@ -4793,13 +4780,13 @@ function ppLiveHtml() {
   const runs = o.runs || [];
   const fs = o.file;
   const pick = `<div class="row" style="margin:6px 0">
-    <select id="pp-run" style="width:auto;max-width:70%">${(runPost.realRuns || []).map(r => `<option value="${ppRowKey(r)}" ${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'selected' : ''}>run ${r.id}: ${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · r' + r.rep : ''} (${esc(r.state)})</option>`).join('')}</select>
-    ${ppFileSelect(runPost.file, 'id="pp-file" style="width:auto"', 'the file shown')}
+    <select id="pp-run" style="width:auto;max-width:70%">${(app.runPost.realRuns || []).map(r => `<option value="${ppRowKey(r)}" ${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'selected' : ''}>run ${r.id}: ${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · r' + r.rep : ''} (${esc(r.state)})</option>`).join('')}</select>
+    ${ppFileSelect(app.runPost.file, 'id="pp-file" style="width:auto"', 'the file shown')}
     ${fs && fs.files && fs.files.length > 1 ? `<select id="pp-rel" class="mono" style="width:auto;max-width:40%" title="${fs.files.length} files match ${esc(fs.pattern)}: the one shown (✓: read by the values of this file)">${fs.files.map(x => `<option value="${esc(x)}" ${x === fs.rel ? 'selected' : ''}>${esc(x)}${(fs.used || []).includes(x) ? ' ✓' : ''}</option>`).join('')}</select><span class="meta">${fs.files.length} files match <code>${esc(fs.pattern)}</code></span>` : ''}</div>`;
   const sel = r => ppSelected(f, r.name), isIn = r => { const s = sel(r); return s.only && !s.left; };
   const inRuns = runs.filter(isIn), unticked = (f.leave_out || []).length;
   const counts = cols.map(v => [v, inRuns.filter(r => r.metrics[v.k] !== undefined || (r.derived || {})[v.k] !== undefined).length]);
-  const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (runPost.file || 'stdout')).map(v => {
+  const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (app.runPost.file || 'stdout')).map(v => {
     const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`, rd = (fs.reads || {})[n];
     if (rd && !rd.includes(fs.rel)) return `<span class="meta">${c}: not read from this file: ${rd.length ? `it reads ${rd.slice(0, 3).map(x => `<code>${esc(x)}</code>`).join(', ')}${rd.length > 3 ? ` and ${rd.length - 3} more` : ''}` : `<span class="bad">there is no file number ${esc(e.files)}</span> (${fs.files.length} match, from 0)`}</span>`;
     if (e.how === 'csv') { const cs = sp.filter(x => !x.head), rows = cs.length, used = cs.filter(x => x.used).length, at = cs.findIndex(x => x.used) + 1;
@@ -4809,7 +4796,7 @@ function ppLiveHtml() {
   }).join(' · ') : '';
   const fileView = !fs ? '' : fs.text === undefined ? `<p class="meta">This run has no file <code>${esc(fs.pattern)}</code>${fs.files && fs.files.length ? '' : ' (not written, or not copied back)'}.</p>`
     : `<div class="meta" style="margin:4px 0">${legend}${fs.size > fs.text.length ? ` · the first ${fs.text.length} of ${fs.size} characters shown` : ''} <span class="pmkey"><mark class="pm">match</mark> <mark class="pm grp">( )</mark> <mark class="pm used grp">used</mark></span></div>
-      ${textView(ppHighlight(fs.text, fs.spans || [], ppFocusName()), `id="pp-text" style="max-height:40vh" title="${runPost.pending ? 'trying what you wrote…' : ''}"`, 'pptext' + (runPost.pending || runPost.err ? ' stale' : ''))}`;
+      ${textView(ppHighlight(fs.text, fs.spans || [], ppFocusName()), `id="pp-text" style="max-height:40vh" title="${app.runPost.pending ? 'trying what you wrote…' : ''}"`, 'pptext' + (app.runPost.pending || app.runPost.err ? ' stale' : ''))}`;
   // (a run of several points whose points all got the same value: marked, said why if its file is the same for each)
   const grp = r => `${r.id}\u0000${(r.values || {}).code || ''}`, inGrp = {};
   for (const r of runs) if (r.run_slug) (inGrp[grp(r)] = inGrp[grp(r)] || []).push(r);
@@ -4821,14 +4808,14 @@ function ppLiveHtml() {
     <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th><input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none"></th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num" title="${esc(v.k)}">${vLabel(v)}${showUnit(v.e) ? `<br><span class="meta">${esc(showUnit(v.e))}</span>` : ''}</th>`).join('')}${dcols.map(d => `<th class="num" title="derived: ${esc(d.k)}">${esc(d.x.name)}${showUnit(d.x) ? `<br><span class="meta">${esc(showUnit(d.x))}</span>` : ''}</th>`).join('')}</tr>
     ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td><input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}"></td><td>${r.id}</td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${(r.outdated || []).length ? ' ' + oldBadge(r.id, r.outdated) : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
   // (no runs shown: none finished yet, or outdated ones (or warm-up ones) left out: the boxes, to show them)
-  const none = runs.length || o.error ? '' : `<div class="meta" style="margin:0 0 6px">No ${o.outdated && !runOld ? 'current ' : ''}finished runs${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''}${o.outdated || o.warmup ? '' : ' yet: the values are tried on their copied-back files once runs have finished'}</div>`;
+  const none = runs.length || o.error ? '' : `<div class="meta" style="margin:0 0 6px">No ${o.outdated && !app.runOld ? 'current ' : ''}finished runs${o.target ? ` on <b>${esc(o.target)}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''}${o.outdated || o.warmup ? '' : ' yet: the values are tried on their copied-back files once runs have finished'}</div>`;
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
   return errNow + (runs.length ? pick : '') + none + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(probs, esc, 8)}</div>` : '') + sum;
 }
 function readPost() {
   const ed = $('#pp-editor');
-  if (!ed || !runPost || !runPost.form) return runPost && runPost.form;
+  if (!ed || !app.runPost || !app.runPost.form) return app.runPost && app.runPost.form;
   const rows = k => [...ed.querySelectorAll(`[data-pprow="${k}"]`)], val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? e.value : ''; };
   const extract = rows('extract').map(r => { const how = val(r, 'how') || 'regex', d = val(r, 'detail');
     return {name: val(r, 'name').trim(), file: val(r, 'file').trim() || 'stdout', how, regex: how === 'regex' ? d : '', column: how === 'csv' ? d.trim() : '', key: how === 'json' ? d.trim() : '', type: val(r, 'type') || 'float', match: matchOf(val(r, 'match'), val(r, 'nth')), unit: val(r, 'unit').trim(), show: val(r, 'show').trim(),
@@ -4837,25 +4824,25 @@ function readPost() {
   const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim(), show: val(r, 'show').trim(), code: val(r, 'code')}));
   const c = ed.querySelector('[data-ppcombine]');
   const sel = ed.querySelector('[data-ppsel]');
-  return {extract, derive, combine: c ? c.value : runPost.form.combine, only: sel ? sel.value : runPost.form.only || '', leave_out: runPost.form.leave_out || [], codes: runPost.form.codes || []};
+  return {extract, derive, combine: c ? c.value : app.runPost.form.combine, only: sel ? sel.value : app.runPost.form.only || '', leave_out: app.runPost.form.leave_out || [], codes: app.runPost.form.codes || []};
 }
-function schedulePostPreview(ms = 350) { clearTimeout(runPost.timer); runPost.pending = true; runPost.timer = setTimeout(loadPostPreview, ms); }
+function schedulePostPreview(ms = 350) { clearTimeout(app.runPost.timer); app.runPost.pending = true; app.runPost.timer = setTimeout(loadPostPreview, ms); }
 async function loadPostPreview() {
-  if (!runPost || !runPost.form || runPost.name !== runSel) return;
-  const seq = ++runPost.seq;
-  if (ppCode() !== runPost.sentCode && runPost.run) runPost.run = String(runPost.run).split('.')[0];  // (a value of another code: its point of the run)
-  runPost.sentCode = ppCode();
-  runPost.busy = true;
-  const heads = [...new Set(runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
-  const post = {...ppPost(runPost.form), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
+  if (!app.runPost || !app.runPost.form || app.runPost.name !== app.runSel) return;
+  const seq = ++app.runPost.seq;
+  if (ppCode() !== app.runPost.sentCode && app.runPost.run) app.runPost.run = String(app.runPost.run).split('.')[0];  // (a value of another code: its point of the run)
+  app.runPost.sentCode = ppCode();
+  app.runPost.busy = true;
+  const heads = [...new Set(app.runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
+  const post = {...ppPost(app.runPost.form), combine: app.runPost.form.combine, only: app.runPost.form.only || '', leave_out: app.runPost.form.leave_out || []};
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post, run: runPost.run || null, file: runPost.file, code: ppCode(), rel: runPost.rel || null, heads, trial: trialArg(), target: runPost.target || null, reps: repsArg(), outdated: runOld}); }
+  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post, run: app.runPost.run || null, file: app.runPost.file, code: ppCode(), rel: app.runPost.rel || null, heads, trial: trialArg(), target: app.runPost.target || null, reps: repsArg(), outdated: app.runOld}); }
   catch (e) { out = {error: e.message}; }
-  if (seq !== runPost.seq) return;  // (a newer one is under way)
-  runPost.busy = false; runPost.pending = false;
-  if (out.error && runPost.out && !runPost.out.error) runPost.err = out.error;  // (the last good result stays, faint)
-  else { runPost.err = null; runPost.out = out; }
-  if (out.runs) runPost.realRuns = out.runs.map(r => ({id: r.id, sub: r.sub, target: r.target, slug: r.slug, rep: r.rep, state: r.state}));
+  if (seq !== app.runPost.seq) return;  // (a newer one is under way)
+  app.runPost.busy = false; app.runPost.pending = false;
+  if (out.error && app.runPost.out && !app.runPost.out.error) app.runPost.err = out.error;  // (the last good result stays, faint)
+  else { app.runPost.err = null; app.runPost.out = out; }
+  if (out.runs) app.runPost.realRuns = out.runs.map(r => ({id: r.id, sub: r.sub, target: r.target, slug: r.slug, rep: r.rep, state: r.state}));
   updatePostLive();
 }
 // The file view follows the value being written: to its match (the one used, else the first) when that is out of
@@ -4867,12 +4854,12 @@ function ppReveal(pre, m) {
 }
 function updatePostLive() {
   const l = $('#pp-live'); if (!l) return;
-  const pre0 = $('#pp-text'), fs = runPost.out && runPost.out.file, shown = fs ? `${fs.run}|${fs.name}` : '';
-  const keep = pre0 && runPost.shown === shown ? [pre0.scrollTop, pre0.scrollLeft] : null;
+  const pre0 = $('#pp-text'), fs = app.runPost.out && app.runPost.out.file, shown = fs ? `${fs.run}|${fs.name}` : '';
+  const keep = pre0 && app.runPost.shown === shown ? [pre0.scrollTop, pre0.scrollLeft] : null;
   l.innerHTML = ppLiveHtml();
   const pre = $('#pp-text');
   if (pre) {
-    runPost.shown = shown;
+    app.runPost.shown = shown;
     if (keep) [pre.scrollTop, pre.scrollLeft] = keep;
     const n = ppFocusName(), sel = n ? `mark[data-pn~="${CSS.escape(n)}"]` : 'mark';
     const m = n || !keep ? pre.querySelector(sel + '.used') || pre.querySelector(sel) : null;
@@ -4883,12 +4870,12 @@ function updatePostLive() {
   const st = $('#pp-state'), dirty = postDirty();
   if (st) st.textContent = dirty ? 'not saved yet: saving writes study.toml and takes the values anew from every finished run (results.csv)' : 'as saved';
   const sv = $('[data-ppsave]'), rv = $('[data-pprevert]');
-  if (sv) sv.disabled = !dirty || runPost.saving; if (rv) rv.disabled = !dirty;
+  if (sv) sv.disabled = !dirty || app.runPost.saving; if (rv) rv.disabled = !dirty;
 }
 // a value each point of a run reads from the same file (values in one run: a path without {NAME}): said at the value,
 // with the output files whose paths have it (a click: that path)
 function ppSameFile(i) {
-  const f = runPost && runPost.form, o = runPost && runPost.out, e = f && f.extract[i];
+  const f = app.runPost && app.runPost.form, o = app.runPost && app.runPost.out, e = f && f.extract[i];
   if (!e || !o || !o.same_file) return null;
   const n = ppNames(f)[i];
   return o.same_file.find(x => x.name === n && (x.code || '') === (e.code || '')) || null;
@@ -4933,7 +4920,7 @@ const exprNames = ex => [...new Set((String(ex || '').match(/\b[A-Za-z_]\w*\b(?!
 // of every code: an error. Its unit not convertible into the one in the results, a derived column using a name in
 // several units: an error
 function ppColHtml(kind, i) {
-  const f = runPost.form || {}, all = [...(f.extract || []).map(x => ['value taken', x]), ...(f.derive || []).map(x => ['derived column', x])];
+  const f = app.runPost.form || {}, all = [...(f.extract || []).map(x => ['value taken', x]), ...(f.derive || []).map(x => ['derived column', x])];
   const at = (kind === 'derive' ? (f.extract || []).length : 0) + i, [, e] = all[at] || [], n = e && String(e.name || '').trim();
   if (!n) return '';
   const same = all.filter(([, x]) => String(x.name || '').trim() === n), of = x => x.code ? ` of ${esc(x.code)}` : ' of every code';
@@ -4957,7 +4944,7 @@ function ppColHtml(kind, i) {
 }
 // buttons putting each value taken and derived column of a name in one unit in the results: those all can be in
 function ppOneUnitBtns(n) {
-  const f = runPost.form || {}, xs = [...(f.extract || []), ...(f.derive || [])].filter(x => String(x.name || '').trim() === n && x.type !== 'str');
+  const f = app.runPost.form || {}, xs = [...(f.extract || []), ...(f.derive || [])].filter(x => String(x.name || '').trim() === n && x.type !== 'str');
   const cand = [...new Set(xs.flatMap(x => [showUnit(x), String(x.unit || '').trim()]).filter(Boolean))];
   const ok = cand.filter(c => xs.every(x => (String(x.unit || '').trim() || showUnit(x)) && unitFactor(String(x.unit || '').trim() || showUnit(x), c) !== null));
   return ok.map(c => ` <button class="small" data-ppshow="${esc(n)}" data-u="${esc(c)}" title="each ${esc(n)} in ${esc(c)} in the results (converted); then Save">all in ${esc(c)}</button>`).join('');
@@ -4970,32 +4957,32 @@ function ppSameHtml(i) {
   if (!x) return '';
   const miss = (x.why.match(/no \{(\w+)\}/) || [])[1];
   // (the output files whose path has {NAME}: the one whose path is the value's with * for it first, alone if there is one)
-  const all = (runPost.outputs || []).map(o => o.path.trim()).filter(p => miss && p.includes(`{${miss}}`));
+  const all = (app.runPost.outputs || []).map(o => o.path.trim()).filter(p => miss && p.includes(`{${miss}}`));
   const like = all.filter(p => p.replace(/\{[^{}]*\}/g, '*') === x.pattern.replace(/\{[^{}]*\}/g, '*')), outs = like.length ? like : all;
   return `<div class="banner warn" style="margin:0">Each point of a run gets the same value: it ${esc(x.why)}.${outs.length ? `<div style="margin-top:4px">${like.length ? 'Read instead' : `Output files with {${esc(miss)}} in their path`}: ${outs.map(p => `<a class="phchip" data-ppusefile="${esc(p)}" data-i="${i}" title="read each point's own file: ${esc(p)}, {${esc(miss)}} filled in"><code>${esc(p)}</code></a>`).join(' ')}</div>` : ''}</div>`;
 }
 function rerenderPost() { const p = $('#pp'); if (p) p.innerHTML = postHtml(); }
 $('#run-view').addEventListener('input', ev => {
   const t = ev.target;
-  if (!runPost || !t.closest('#pp')) return;
+  if (!app.runPost || !t.closest('#pp')) return;
   if (t.closest('#pp-editor')) {
     if (t.matches('[data-r=file]')) { const m = t.closest('.ppfile').querySelector('.matchsel'); if (m) m.hidden = !ppIsPattern(t.value.trim()); }
     const gsel = t.matches('[data-r=detail]') && t.closest('[data-pprow]').querySelector('[data-r=group]');
-    if (gsel) { const i = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(t.closest('[data-pprow]')), was = (runPost.form.extract[i] || {}).group; gsel.innerHTML = ppGroupOpts(t.value, was); }
-    ppFocus(t); runPost.form = readPost(); runPost.pending = true; updatePostLive(); schedulePostPreview();
+    if (gsel) { const i = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(t.closest('[data-pprow]')), was = (app.runPost.form.extract[i] || {}).group; gsel.innerHTML = ppGroupOpts(t.value, was); }
+    ppFocus(t); app.runPost.form = readPost(); app.runPost.pending = true; updatePostLive(); schedulePostPreview();
   }
 });
 function ppFocus(t) {  // (the value whose row is being written: the file view shows its file and follows its match)
   const row = t.closest('[data-pprow="extract"]');
   if (!row) return;
-  runPost.focus = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(row);
+  app.runPost.focus = [...$('#pp-editor').querySelectorAll('[data-pprow="extract"]')].indexOf(row);
   const fsel = row.querySelector('[data-r="file"]'), file = fsel ? fsel.value.trim() || 'stdout' : null;
-  const fileNew = file && file !== (runPost.file || 'stdout');
-  if (fileNew) { runPost.file = file; const ps = $('#pp-file'); if (ps) ps.value = file; }
-  if (fileNew || ppCode() !== runPost.sentCode) { runPost.rel = null; schedulePostPreview(50); }  // (a value of another code: a point of its code)
+  const fileNew = file && file !== (app.runPost.file || 'stdout');
+  if (fileNew) { app.runPost.file = file; const ps = $('#pp-file'); if (ps) ps.value = file; }
+  if (fileNew || ppCode() !== app.runPost.sentCode) { app.runPost.rel = null; schedulePostPreview(50); }  // (a value of another code: a point of its code)
 }
 $('#run-view').addEventListener('focusin', ev => {
-  if (!runPost || !ev.target.closest('#pp-editor')) return;
+  if (!app.runPost || !ev.target.closest('#pp-editor')) return;
   ppFocus(ev.target);
   updatePostLive();  // (its matches stand out)
   const pre = $('#pp-text'), n = ppFocusName(), m = pre && n && (pre.querySelector(`mark.used[data-pn~="${CSS.escape(n)}"]`) || pre.querySelector(`mark[data-pn~="${CSS.escape(n)}"]`));
@@ -5003,23 +4990,23 @@ $('#run-view').addEventListener('focusin', ev => {
 });
 $('#run-view').addEventListener('change', ev => {
   const t = ev.target;
-  if (!runPost || !t.closest('#pp')) return;
-  if (t.id === 'pp-run') { runPost.run = t.value; runPost.rel = null; return loadPostPreview(); }
-  if (t.id === 'pp-file') { runPost.file = t.value; runPost.rel = null; return loadPostPreview(); }
-  if (t.matches('[data-ppfilter]')) { runPost.target = t.value; runPost.rel = null; return loadPostPreview(); }
-  if (t.id === 'pp-rel') { runPost.rel = t.value; return loadPostPreview(); }
+  if (!app.runPost || !t.closest('#pp')) return;
+  if (t.id === 'pp-run') { app.runPost.run = t.value; app.runPost.rel = null; return loadPostPreview(); }
+  if (t.id === 'pp-file') { app.runPost.file = t.value; app.runPost.rel = null; return loadPostPreview(); }
+  if (t.matches('[data-ppfilter]')) { app.runPost.target = t.value; app.runPost.rel = null; return loadPostPreview(); }
+  if (t.id === 'pp-rel') { app.runPost.rel = t.value; return loadPostPreview(); }
   if (t.matches('[data-ppin], [data-ppinall]')) {  // (a run ticked or unticked: in the results or not)
-    const f = runPost.form, names = t.matches('[data-ppin]') ? [t.dataset.ppin] : ((runPost.out || {}).runs || []).filter(r => r.id && ppSelected(f, r.name).only).map(r => r.name);
+    const f = app.runPost.form, names = t.matches('[data-ppin]') ? [t.dataset.ppin] : ((app.runPost.out || {}).runs || []).filter(r => r.id && ppSelected(f, r.name).only).map(r => r.name);
     const left = new Set(f.leave_out || []);
     names.forEach(n => t.checked ? left.delete(n) : left.add(n));
     f.leave_out = [...left]; updatePostLive(); return schedulePostPreview(100);
   }
-  if (t.closest('#pp-editor')) { ppFocus(t); runPost.form = readPost(); runPost.pending = true; if (t.matches('[data-r=how]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
+  if (t.closest('#pp-editor')) { ppFocus(t); app.runPost.form = readPost(); app.runPost.pending = true; if (t.matches('[data-r=how]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
 });
 $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;
-  if (!runPost || !t.closest('#pp') || t.matches('input[type=checkbox]')) return;
-  if (t.closest('[data-ppall]')) { runPost.form.leave_out = []; updatePostLive(); return schedulePostPreview(100); }
+  if (!app.runPost || !t.closest('#pp') || t.matches('input[type=checkbox]')) return;
+  if (t.closest('[data-ppall]')) { app.runPost.form.leave_out = []; updatePostLive(); return schedulePostPreview(100); }
   const uf = t.closest('[data-ppusefile]');
   if (uf) {  // (each point's own file: the path of an output with {NAME})
     const inp = $('#pp-editor').querySelectorAll('[data-pprow="extract"]')[+uf.dataset.i]?.querySelector('[data-r="file"]');
@@ -5028,51 +5015,50 @@ $('#run-view').addEventListener('click', async ev => {
   }
   const one = t.closest('[data-ppshow]');
   if (one) {  // (each of the name in this unit in the results: as read when that is its unit)
-    runPost.form = readPost();
-    for (const x of [...runPost.form.extract, ...runPost.form.derive]) if (String(x.name || '').trim() === one.dataset.ppshow && x.type !== 'str') x.show = String(x.unit || '').trim() === one.dataset.u ? '' : one.dataset.u;
+    app.runPost.form = readPost();
+    for (const x of [...app.runPost.form.extract, ...app.runPost.form.derive]) if (String(x.name || '').trim() === one.dataset.ppshow && x.type !== 'str') x.show = String(x.unit || '').trim() === one.dataset.u ? '' : one.dataset.u;
     rerenderPost(); return schedulePostPreview(100);
   }
   const add = t.closest('[data-ppadd]'), rm = t.closest('[data-pprm]'), row = t.closest('[data-pprun]'), tog = !rm && t.closest('[data-pptog]');
   if (tog) {  // (a value taken: opened, its file shown; or closed, its line as it is now)
-    const i = +tog.dataset.pptog, r = tog.closest('.srow.ppex'), op = runPost.exOpen = runPost.exOpen || [];
+    const i = +tog.dataset.pptog, r = tog.closest('.srow.ppex'), op = app.runPost.exOpen = app.runPost.exOpen || [];
     op[i] = r.classList.toggle('closed') ? false : true;
     tog.title = op[i] ? 'Close' : 'Open';
-    runPost.form = readPost(); tog.querySelector('.ppsum').innerHTML = ppExSum(runPost.form.extract[i] || {});
+    app.runPost.form = readPost(); tog.querySelector('.ppsum').innerHTML = ppExSum(app.runPost.form.extract[i] || {});
     if (op[i]) { const inp = r.querySelector('[data-r="name"]'); if (inp) ppFocus(inp); }
     return;
   }
   if (add || rm) {
-    runPost.form = readPost();
-    const k = (add || rm).dataset[add ? 'ppadd' : 'pprm'], op = runPost.exOpen = runPost.exOpen || [];
-    if (k === 'extract') { if (add) op[runPost.form.extract.length] = true; else op.splice(+rm.dataset.i, 1); }
-    if (add) runPost.form[k] = [...runPost.form[k], k === 'extract' ? {name: '', file: runPost.file || 'stdout', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last', group: '', where: '', unit: '', show: ''} : {name: '', expr: '', unit: '', show: ''}];
-    else runPost.form[k] = runPost.form[k].filter((_, i) => i !== +rm.dataset.i);
+    app.runPost.form = readPost();
+    const k = (add || rm).dataset[add ? 'ppadd' : 'pprm'], op = app.runPost.exOpen = app.runPost.exOpen || [];
+    if (k === 'extract') { if (add) op[app.runPost.form.extract.length] = true; else op.splice(+rm.dataset.i, 1); }
+    if (add) app.runPost.form[k] = [...app.runPost.form[k], k === 'extract' ? {name: '', file: app.runPost.file || 'stdout', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last', group: '', where: '', unit: '', show: ''} : {name: '', expr: '', unit: '', show: ''}];
+    else app.runPost.form[k] = app.runPost.form[k].filter((_, i) => i !== +rm.dataset.i);
     rerenderPost(); return schedulePostPreview(100);
   }
-  if (row && parseInt(row.dataset.pprun, 10)) { runPost.run = row.dataset.pprun; return loadPostPreview(); }
+  if (row && parseInt(row.dataset.pprun, 10)) { app.runPost.run = row.dataset.pprun; return loadPostPreview(); }
   if (t.closest('[data-pprefresh]')) return loadPostPreview();
-  if (t.closest('[data-pprevert]')) { runPost.form = {...JSON.parse(runPost.orig), codes: runPost.form.codes}; runPost.exOpen = []; rerenderPost(); return schedulePostPreview(100); }
+  if (t.closest('[data-pprevert]')) { app.runPost.form = {...JSON.parse(app.runPost.orig), codes: app.runPost.form.codes}; app.runPost.exOpen = []; rerenderPost(); return schedulePostPreview(100); }
   if (t.closest('[data-ppsave]')) {
-    runPost.form = readPost();
-    const unnamed = runPost.form.extract.findIndex(e => !e.name && (e.regex || e.column || e.key));
+    app.runPost.form = readPost();
+    const unnamed = app.runPost.form.extract.findIndex(e => !e.name && (e.regex || e.column || e.key));
     if (unnamed >= 0) {  // (shown as <unnamed> while being tried; results.csv needs its column's name)
-      if (!(runPost.exOpen || [])[unnamed]) { (runPost.exOpen = runPost.exOpen || [])[unnamed] = true; rerenderPost(); }
+      if (!(app.runPost.exOpen || [])[unnamed]) { (app.runPost.exOpen = app.runPost.exOpen || [])[unnamed] = true; rerenderPost(); }
       const inp = document.querySelectorAll('#pp-editor [data-pprow="extract"]')[unnamed]?.querySelector('[data-r="name"]');
       if (inp) { inp.classList.add('invalid'); inp.addEventListener('input', () => inp.classList.toggle('invalid', false), {once: true}); inp.focus(); }
       return toast('Give the value a name first: its column in results.csv (it shows as <unnamed> until then)', 6000);
     }
-    runPost.saving = true; rerenderPost();
+    app.runPost.saving = true; rerenderPost();
     try {
-      await api(`/api/study/${encodeURIComponent(runSel)}/post`, {post: runPost.form});
-      runPost.orig = ppKey(runPost.form); toast('Saved: results.csv written anew'); runFormFor = undefined;
+      await api(`/api/study/${encodeURIComponent(app.runSel)}/post`, {post: app.runPost.form});
+      app.runPost.orig = ppKey(app.runPost.form); toast('Saved: results.csv written anew'); app.runFormFor = undefined;
     } catch (e) { toast(e.message, 8000); }
-    runPost.saving = false; rerenderPost(); loadPostPreview(); loadRun(true);
+    app.runPost.saving = false; rerenderPost(); loadPostPreview(); loadRun(true);
   }
 });
 
 // --- the study's Plot tab: plots of the values Post-process gives (as edited there, saved or not), drawn here; each
 // downloaded on request (SVG, PNG, its data, a matplotlib script), saved into study.toml ([[plot]]) ----------------
-let runPlot = null;  // {name, plots, orig, out, busy, seq, pick: {i, k, li, pi}, cache: [the data of each plot (plotAll)]}
 const PLOT_PAL = {light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'],
   dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263']};
 const PLOT_INK = {light: {bg: '#ffffff', ink: '#191919', muted: '#666666', grid: '#e7e7e7', axis: '#c2c2c2'},
@@ -5161,7 +5147,7 @@ const PLOT_TPL = [['strong', 'strong scaling'], ['weak', 'weak scaling'], ['thro
 const plotNum = v => typeof v === 'number' && isFinite(v);
 const plotCmp = (a, b) => plotNum(a) && plotNum(b) ? a - b : String(a).localeCompare(String(b), undefined, {numeric: true});
 const plotDark = () => { const c = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); return /^#/.test(c) && parseInt(c.slice(1, 3), 16) < 0x80; };
-const plotDirty = () => !!(runPlot && runPlot.orig !== undefined && JSON.stringify(runPlot.plots) !== runPlot.orig) || repsDirty();
+const plotDirty = () => !!(app.runPlot && app.runPlot.orig !== undefined && JSON.stringify(app.runPlot.plots) !== app.runPlot.orig) || repsDirty();
 // A run's value of a name: a value of its point, a derived column, a value taken, its machine, time, nodes, repeat.
 function plotField(r, k) {
   if (k === 'machine') return r.target;
@@ -5178,9 +5164,9 @@ const plotRunFields = runs => RUN_FIELDS.filter(k => new Set(runs.map(r => Strin
 // The runs plotted: ended (completed, or failed with the values it has: a point without a number is not drawn), in the
 // results (Post-process → Runs, as edited), of the repeats chosen (runReps).
 function plotRuns() {
-  const o = runPlot && runPlot.out;
-  if (!o || !o.runs || !runPost || !runPost.form) return [];
-  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r, o.warmup) && (runOld || !(r.outdated || []).length) && (s => s.only && !s.left)(ppSelected(runPost.form, r.name)));
+  const o = app.runPlot && app.runPlot.out;
+  if (!o || !o.runs || !app.runPost || !app.runPost.form) return [];
+  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r, o.warmup) && (app.runOld || !(r.outdated || []).length) && (s => s.only && !s.left)(ppSelected(app.runPost.form, r.name)));
 }
 function plotFields(runs) {  // ({values: of the points, numbers: what can be plotted})
   const vals = new Set(), nums = new Set();
@@ -5211,9 +5197,9 @@ function plotStat(ys, stat, err) {  // a point of its repeats: {y, lo, hi, n, sd
 function plotData(p) {
   const all = plotRuns(), fixed = p.fixed || {}, ser = p.series || '', as = p.as || 'value', scaling = p.scaling || 'strong';
   const runs = all.filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
-  const axes = ((runPlot.out || {}).axes || []).concat(plotRunFields(all));
+  const axes = ((app.runPlot.out || {}).axes || []).concat(plotRunFields(all));
   const out = {lines: [], warn: [], mixed: [], cat: false, cats: []};
-  if (!all.length) { out.none = `No ended runs in the results yet${(runPlot.out || {}).warmup ? ` (${repsText()})` : ''}.`; return out; }
+  if (!all.length) { out.none = `No ended runs in the results yet${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}.`; return out; }
   if (!runs.length) { out.none = 'No run has the values chosen under “fixed”.'; return out; }
   const xs = runs.map(r => plotField(r, p.x)).filter(v => v !== undefined && v !== null);
   out.cat = xs.some(v => !plotNum(v));
@@ -5261,13 +5247,13 @@ function plotData(p) {
     if (pts.length) out.lines.push(line);
   }
   if (!('nruns' in out.vars)) out.vars.nruns = plotNruns(out.lines.flatMap(l => l.pts));  // (the runs in the plot's points)
-  const one = (runData && runData.one_run) || [], jobWide = (p.y || []).filter(y => ['elapsed_s', 'node_hours'].includes(y));
+  const one = (app.runData && app.runData.one_run) || [], jobWide = (p.y || []).filter(y => ['elapsed_s', 'node_hours'].includes(y));
   if (jobWide.length && [p.x, ser].some(k => one.includes(k))) out.warn.push(`${jobWide.map(y => `<code>${y}</code>`).join(', ')} ${jobWide.length > 1 ? 'are' : 'is'} the whole run's, and ${one.filter(k => [p.x, ser].includes(k)).map(k => `<code>${esc(k)}</code>`).join(', ')} varies within a run (in one run): each of its points shows the same`);
   const ofFailed = new Set(out.lines.flatMap(l => l.pts.flatMap(q => q.runs.filter(r => r.state !== 'completed').map(r => r.id ?? r.name))));
   if (ofFailed.size) out.note = `${ofFailed.size} run${ofFailed.size > 1 ? 's' : ''} that did not complete (failed, timeout …): ${ofFailed.size > 1 ? 'their' : 'its'} points with numbers are shown, the others not`;
   out.mixed = [...mixed];
   if (out.mixed.length) out.warn.push(`a point mixes runs with different ${out.mixed.map(a => `<code>${esc(a)}</code>`).join(', ')}: fix ${out.mixed.length > 1 ? 'them' : 'it'} (below) or use ${out.mixed.length > 1 ? 'one' : 'it'} as series`);
-  const sp = runPost && runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(runPost.form)) : {};
+  const sp = app.runPost && app.runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(app.runPost.form)) : {};
   for (const y of [p.x, ...(p.y || [])]) if (sp[y]) out.warn.push(`<code>${esc(y)}</code> is in ${Object.keys(sp[y]).length} units in the results, so ${Object.keys(sp[y]).length} columns: ${unitsText(y, sp[y])}. Plot one of them, or give <code>${esc(y)}</code> one unit in the results (Post-process)`);
   if ((p.functions || []).some(f => String(f.expr || '').trim())) {  // (a plot's functions: x as numbers; each a formula)
     if (out.cat) out.warn.push('the functions (y = f(x)) need x as numbers: not drawn');
@@ -5279,7 +5265,7 @@ function plotData(p) {
 // The values one plot's texts can name ({NAME}, {NAME[i]}: a part of 4x8): those with one value in its runs (fixed, or
 // the same in all); a line's label also its series value and {y}; {nruns} the number of runs (in a line's label: of the line). Other braces stay as they are.
 function plotVars(runs, all) {
-  const names = [...new Set([...plotFields(all).values, ...((runPlot.out || {}).axes || []), ...RUN_FIELDS])], out = {};
+  const names = [...new Set([...plotFields(all).values, ...((app.runPlot.out || {}).axes || []), ...RUN_FIELDS])], out = {};
   for (const a of names) { const v = plotDistinct(runs, a); if (v.length === 1) out[a] = v[0]; }
   return out;
 }
@@ -5358,9 +5344,9 @@ function plotLogTicks(a, b, two) {  // (a log axis over [a, b]: powers of 2, or 
 const plotFmt = v => { if (!plotNum(v)) return String(v); const a = Math.abs(v); return a && (a >= 1e5 || a < 1e-3) ? v.toExponential(a >= 1e5 && Number.isInteger(v / 10 ** Math.floor(Math.log10(a))) ? 0 : 1).replace('e+', 'e') : String(+v.toPrecision(4)); };
 // Units of the values (Post-process: unit of a value taken or a derived column; as edited there), for labels: bw [GB/s]
 function unitOf(k) {
-  const f = runPost && runPost.name === runSel && runPost.form, p = f ? ppPost(f) : {extract: [], derive: []}, xs = [...p.extract, ...p.derive], i = colKeys(xs).indexOf(k);
+  const f = app.runPost && app.runPost.name === app.runSel && app.runPost.form, p = f ? ppPost(f) : {extract: [], derive: []}, xs = [...p.extract, ...p.derive], i = colKeys(xs).indexOf(k);
   if (i >= 0) return showUnit(xs[i]);  // (its column's: the unit in the results)
-  const u = (runData && runData.units) || {};
+  const u = (app.runData && app.runData.units) || {};
   return u[k] || {elapsed_s: 's', elapsed: 's'}[k] || '';
 }
 const withUnit = (n, u) => u && !String(n).endsWith(` [${u}]`) ? `${n} [${u}]` : n;  // (time_M [µs], a name in several units: as it is)
@@ -5578,7 +5564,7 @@ function plotFigSvg(p, P, mode, hit = true) {
 }
 // --- the tab ---
 function plotDefaults(tpl) {  // (new plots from a template: what the study's runs suggest)
-  const runs = plotRuns(), o = runPlot.out || {}, axes = o.axes || [], nums = plotFields(o.runs || []).numbers;
+  const runs = plotRuns(), o = app.runPlot.out || {}, axes = o.axes || [], nums = plotFields(o.runs || []).numbers;
   const vary = axes.filter(a => plotDistinct(runs, a).length > 1), numeric = a => runs.length && runs.every(r => plotNum(plotField(r, a)));
   let x = ['nodes', 'ntasks', 'ranks', 'gpus', 'threads'].find(a => vary.includes(a)) || vary.find(numeric) || vary[0] || (plotNum((runs[0] || {}).nnodes) ? 'nodes' : axes[0] || '');
   const time = nums.find(n => /time|elapsed|sec|dur|wall/i.test(n) && n !== 'elapsed_s') || nums.find(n => n !== 'node_hours' && n !== 'elapsed_s') || 'elapsed_s';
@@ -5586,7 +5572,7 @@ function plotDefaults(tpl) {  // (new plots from a template: what the study's ru
   const rest = vary.filter(a => a !== x), multi = new Set(runs.map(r => r.target)).size > 1;
   const series = multi ? 'machine' : rest[0] || '', fixed = {};
   rest.filter(a => a !== series).forEach(a => { fixed[a] = plotDistinct(runs, a)[0]; });
-  const names = new Set(runPlot.plots.map(p => p.name)), uniq = n => { let m = n, i = 2; while (names.has(m)) m = `${n}${i++}`; names.add(m); return m; };
+  const names = new Set(app.runPlot.plots.map(p => p.name)), uniq = n => { let m = n, i = 2; while (names.has(m)) m = `${n}${i++}`; names.add(m); return m; };
   const base = {template: tpl, x, series, fixed, stat: 'mean', error: 'std', lines: true, markers: true, legend: 'top right'};
   if (tpl === 'strong') return [{...base, name: uniq('strong scaling'), y: [time], as: 'value', scaling: 'strong', x_scale: 'log', y_scale: 'log', ideal: true},
     {...base, name: uniq('efficiency'), y: [time], as: 'efficiency', scaling: 'strong', x_scale: 'log', ideal: true}];
@@ -5596,22 +5582,22 @@ function plotDefaults(tpl) {  // (new plots from a template: what the study's ru
   return [{...base, name: uniq('plot'), y: [time], as: 'value', scaling: 'strong', ideal: false}];
 }
 function plotTabHtml() {
-  if (runSel && !runNew && (!runPost || runPost.name !== runSel)) setTimeout(loadPost, 0);  // (another study: its own)
-  if (!runPost || runPost.name !== runSel || !runPost.form || !runPlot || runPlot.name !== runSel) {
-    if (runPost && runPost.error && !runPost.form) return `<div class="banner err" style="margin-top:8px">${esc(runPost.error)}</div>`;
+  if (app.runSel && !app.runNew && (!app.runPost || app.runPost.name !== app.runSel)) setTimeout(loadPost, 0);  // (another study: its own)
+  if (!app.runPost || app.runPost.name !== app.runSel || !app.runPost.form || !app.runPlot || app.runPlot.name !== app.runSel) {
+    if (app.runPost && app.runPost.error && !app.runPost.form) return `<div class="banner err" style="margin-top:8px">${esc(app.runPost.error)}</div>`;
     return '<p class="meta pulse" style="padding:8px">loading…</p>';
   }
-  const o = runPlot.out, dirty = plotDirty();
-  const head = `<div class="row" style="margin:8px 0"><button class="primary${runPlot.saving ? ' busy' : ''}" data-plsave ${dirty && !runPlot.saving ? '' : 'disabled'}>Save</button>
+  const o = app.runPlot.out, dirty = plotDirty();
+  const head = `<div class="row" style="margin:8px 0"><button class="primary${app.runPlot.saving ? ' busy' : ''}" data-plsave ${dirty && !app.runPlot.saving ? '' : 'disabled'}>Save</button>
     <button data-plrevert ${dirty ? '' : 'disabled'}>Revert</button>
-    <span class="meta">${dirty ? 'not saved yet: saving writes the plots into study.toml' : runPlot.plots.length ? 'as saved' : ''}</span>
+    <span class="meta">${dirty ? 'not saved yet: saving writes the plots into study.toml' : app.runPlot.plots.length ? 'as saved' : ''}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
     ${oldHtml(o && (o.runs || []).filter(r => (r.outdated || []).length).length)}${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
     <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: the completed runs in the results${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
-  if (!o) return head + `<p class="meta${runPlot.busy ? ' pulse' : ''}" style="padding:8px">${runPlot.busy ? 'taking the values from the runs…' : ''}</p>`;
+  if (!o) return head + `<p class="meta${app.runPlot.busy ? ' pulse' : ''}" style="padding:8px">${app.runPlot.busy ? 'taking the values from the runs…' : ''}</p>`;
   if (o.error) return head + `<div class="banner err" style="margin-top:8px">${esc(o.error)}</div>`;
-  runPlot.cache = [];
-  const cards = runPlot.plots.map((p, i) => plotCardHtml(p, i)).join('');
+  app.runPlot.cache = [];
+  const cards = app.runPlot.plots.map((p, i) => plotCardHtml(p, i)).join('');
   return head + (cards || `<p class="meta" style="padding:8px">No plots yet: <b>+ Plot…</b> — <i>strong scaling</i> (time over ${esc((o.axes || []).includes('nodes') ? 'nodes' : 'the resources')}, log–log, with the ideal line; and the parallel efficiency), <i>weak scaling</i>, <i>throughput</i> (a value per node), or <i>free</i> (any x, any y, any series).</p>`);
 }
 // an axis's scale (a dropdown), with its base (log, symlog) and linear range (symlog, asinh)
@@ -5623,8 +5609,8 @@ function plotScaleCtl(p, ax, cat = false) {
   return `<label title="${esc(PLOT_SCALE_TIP)}">${ax} scale <select data-pk="${ax}_scale" style="width:auto">${PLOT_SCALES.map(([v, l]) => o(v, sc.kind, l)).join('')}</select></label>${base}${lin}`;
 }
 // open or closed, by its place in the list (not saved): the first open at first, a new one or a copy open
-const plotOpen = i => (runPlot.open || [])[i] ?? i === 0;
-function plotOpenSplice(i, del, ...add) { const o = runPlot.plots.map((_, j) => plotOpen(j)); o.splice(i, del, ...add); runPlot.open = o; }
+const plotOpen = i => (app.runPlot.open || [])[i] ?? i === 0;
+function plotOpenSplice(i, del, ...add) { const o = app.runPlot.plots.map((_, j) => plotOpen(j)); o.splice(i, del, ...add); app.runPlot.open = o; }
 function plotCardHtml(p, i) {
   const open = plotOpen(i), what = `${(p.y || []).join(', ') || '–'}${p.as && p.as !== 'value' ? ` (${(PLOT_AS.find(a => a[0] === p.as) || [, p.as])[1]})` : ''} over ${p.x || '–'}${p.series ? `, a line per ${p.series}` : ''}${p.panels ? `, a plot per ${p.panels}` : ''}`;
   const head = `<div class="row"><a class="subtog" data-pltog title="${open ? 'Close' : 'Open'}">▸</a><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
@@ -5633,8 +5619,8 @@ function plotCardHtml(p, i) {
       <button class="small" data-pldl="svg" title="The plot as SVG (light)">SVG</button><button class="small" data-pldl="png" title="The plot as PNG (light, 2×)">PNG</button>
       <button class="small" data-pldl="csv" title="Its points: x, value, error bar, repeats, ideal (CSV)">data</button><button class="small" data-pldl="py" title="A matplotlib script with the data in it: python3 NAME.py writes NAME.pdf and NAME.png">script</button>
       <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>`;
-  if (!open) { runPlot.cache[i] = null; return `<div class="plotcard closed" data-plot="${i}">${head}</div>`; }
-  const runs = plotRuns(), o = runPlot.out || {}, {values, numbers} = plotFields(o.runs || []);
+  if (!open) { app.runPlot.cache[i] = null; return `<div class="plotcard closed" data-plot="${i}">${head}</div>`; }
+  const runs = plotRuns(), o = app.runPlot.out || {}, {values, numbers} = plotFields(o.runs || []);
   const more = plotRunFields(runs), axes = (o.axes || []).concat(more);  // (machine, commit, version: to fix too)
   const opt = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l ?? v)}</option>`;
   const sel = (k, cur, opts, title, w) => `<select data-pk="${k}" style="width:auto${w ? ';max-width:' + w : ''}" title="${esc(title || '')}">${opts.map(o2 => Array.isArray(o2) ? opt(o2[0], cur, o2[1]) : opt(o2, cur)).join('')}${opts.some(o2 => String(Array.isArray(o2) ? o2[0] : o2) === String(cur ?? '')) ? '' : opt(cur, cur, `${cur} (not in the runs)`)}</select>`;
@@ -5643,10 +5629,10 @@ function plotCardHtml(p, i) {
   const xs = [...new Set([...values, ...numbers, 'machine', ...more])];
   const as = p.as || 'value';
   const P = plotAll(p), d = P.d;
-  runPlot.cache[i] = P;
+  app.runPlot.cache[i] = P;
   const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && a !== p.panels && plotDistinct(runs, a).length > 1), ...Object.keys(p.fixed || {}).filter(a => a !== p.panels)])];
   const fixedHtml = others.map(a => `<label title="only the runs with this ${esc(a)} (all: they are mixed into the points)">${esc(a)} <select data-pfix="${esc(a)}" style="width:auto">${opt('', (p.fixed || {})[a] ?? '', 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String((p.fixed || {})[a] ?? ''), String(v))).join('')}</select></label>`).join('');
-  const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (${(sp => sp ? `in ${Object.keys(sp).length} units: choose one` : 'not in the runs')((runPost && runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(runPost.form)) : {})[y])})`)}</select>`}${p.y.length > 1 ? `<button class="small" data-pyrm="${j}" title="Remove this y">✕</button>` : ''}</span>`).join('');
+  const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (${(sp => sp ? `in ${Object.keys(sp).length} units: choose one` : 'not in the runs')((app.runPost && app.runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(app.runPost.form)) : {})[y])})`)}</select>`}${p.y.length > 1 ? `<button class="small" data-pyrm="${j}" title="Remove this y">✕</button>` : ''}</span>`).join('');
   const has = k => p[k] && Object.keys(p[k]).length;
   const mode = plotDark() ? 'dark' : 'light', selS = (attr, cur, opts, title, auto) => `<select ${attr} class="psel${cur ? ' on' : ''}" title="${esc(title)}">${auto ? `<option value="">${esc(auto)}</option>` : ''}${opts.map(([v, l]) => opt(v, cur || '', l)).join('')}</select>`;
   const resets = (has('offsets') ? '<button class="small" data-poffreset title="Every line where its values are again">no shifts</button>' : '')
@@ -5664,7 +5650,7 @@ function plotCardHtml(p, i) {
   const chips = [...Object.keys(vars).filter(n => n !== p.series && n !== p.panels).map(n => [n, n === 'nruns' && !plotFields(plotRuns()).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`]),
     ...(p.panels ? [[p.panels, `${p.panels}: each plot's (of the plot series: in its title, its lines' labels)`]] : [])];
   const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor${n === 'nruns' ? '' : ` (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})`}"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
-  const pk = runPlot.pick && runPlot.pick.i === i ? runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
+  const pk = app.runPlot.pick && app.runPlot.pick.i === i ? app.runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
   const pick = pd && pd.lines[pk.li] && pd.lines[pk.li].pts[pk.pi];
   const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
     <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${esc(r.name)}" title="Leave this run out of the results (Post-process → Runs: unticked there; saved with Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
@@ -5692,7 +5678,7 @@ function plotCardHtml(p, i) {
     <div class="plotfig" data-fig="${i}">${plotFigHtml(p, i, P)}</div>${pickHtml}<div class="plottip"></div></div>`;
 }
 function plotFigHtml(p, i, P) {
-  P = P || plotAll(p); runPlot.cache[i] = P;
+  P = P || plotAll(p); app.runPlot.cache[i] = P;
   const warn = (P.warn.length ? `<div class="banner warn" style="margin:6px 0">${itemsHtml(P.warn, x => x)}</div>` : '') + (P.note ? `<p class="meta" style="margin:4px 0">${esc(P.note)}</p>` : '');
   if (P.none) return warn + `<p class="meta" style="padding:8px">${P.none}</p>`;
   return warn + plotFigSvg(p, P, plotDark() ? 'dark' : 'light');
@@ -5707,32 +5693,32 @@ function plotCardAnew(i) {
   const c = document.querySelector(`.plotcard[data-plot="${i}"]`);
   if (!c) return rerenderPlot();
   const ae = document.activeElement, k = ae && c.contains(ae) ? ae.dataset.pk || null : null;
-  c.outerHTML = plotCardHtml(runPlot.plots[i], i);
+  c.outerHTML = plotCardHtml(app.runPlot.plots[i], i);
   updatePlotHead();
   if (k) { const e = document.querySelector(`.plotcard[data-plot="${i}"] [data-pk="${k}"]`); if (e) e.focus(); }
 }
 function updatePlotHead() {
   const sv = $('[data-plsave]'), rv = $('[data-plrevert]'), dirty = plotDirty();
-  if (sv) sv.disabled = !dirty || runPlot.saving; if (rv) rv.disabled = !dirty;
-  const m = sv && sv.parentElement.querySelector('.meta'); if (m) m.textContent = dirty ? 'not saved yet: saving writes the plots into study.toml' : runPlot.plots.length ? 'as saved' : '';
+  if (sv) sv.disabled = !dirty || app.runPlot.saving; if (rv) rv.disabled = !dirty;
+  const m = sv && sv.parentElement.querySelector('.meta'); if (m) m.textContent = dirty ? 'not saved yet: saving writes the plots into study.toml' : app.runPlot.plots.length ? 'as saved' : '';
 }
 function ppPost() {  // (the post-processing as edited, to try: every value named)
-  const nm = ppNames(runPost.form);
-  return {extract: runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: runPost.form.derive.filter(x => x.name && x.expr), combine: runPost.form.combine, only: runPost.form.only || '', leave_out: runPost.form.leave_out || []};
+  const nm = ppNames(app.runPost.form);
+  return {extract: app.runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: app.runPost.form.derive.filter(x => x.name && x.expr), combine: app.runPost.form.combine, only: app.runPost.form.only || '', leave_out: app.runPost.form.leave_out || []};
 }
 async function loadPlotData() {
-  if (!runPost || !runPost.form || !runPlot || runPlot.name !== runSel) return;
-  const seq = runPlot.seq = (runPlot.seq || 0) + 1;
-  runPlot.busy = true; if (!runPlot.out) rerenderPlot();
+  if (!app.runPost || !app.runPost.form || !app.runPlot || app.runPlot.name !== app.runSel) return;
+  const seq = app.runPlot.seq = (app.runPlot.seq || 0) + 1;
+  app.runPlot.busy = true; if (!app.runPlot.out) rerenderPlot();
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, trial: trialArg(), outdated: true}); }
+  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, trial: trialArg(), outdated: true}); }
   catch (e) { out = {error: e.message}; }
-  if (seq !== runPlot.seq || runTab !== 'plot') return;
-  runPlot.busy = false; runPlot.out = out; rerenderPlot();
+  if (seq !== app.runPlot.seq || app.runTab !== 'plot') return;
+  app.runPlot.busy = false; app.runPlot.out = out; rerenderPlot();
 }
 // --- downloads: made here (light) ---
 function plotSave(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
-const studyTitle = () => (runData && runData.name === runSel && runData.title) || runSel;  // (the name shown; runSel: its id)
+const studyTitle = () => (app.runData && app.runData.name === app.runSel && app.runData.title) || app.runSel;  // (the name shown; runSel: its id)
 const plotFile = p => `${studyTitle()}-${String(p.name || 'plot').trim()}`.replace(/[^\w.-]+/g, '_');
 const PLOT_CSV = ['series', 'y', 'value', 'low', 'high', 'repeats', 'ideal'];
 const plotPanelCol = p => PLOT_CSV.includes(p.panels) ? 'plot' : p.panels;  // (a plot series: the column of each plot's value)
@@ -5859,7 +5845,7 @@ fig.savefig(${py(name + '.png')}, dpi=200)
 `;
 }
 function plotDownload(i, kind) {
-  const p = runPlot.plots[i], P = plotAll(p), name = plotFile(p), {W, H} = plotDims(p, P);
+  const p = app.runPlot.plots[i], P = plotAll(p), name = plotFile(p), {W, H} = plotDims(p, P);
   if (P.none) return toast('Nothing to download: the plot has no points');
   if (kind === 'csv') return plotSave(name + '.csv', new Blob([plotCsv(p, P)], {type: 'text/csv'}));
   if (kind === 'py') return plotSave(name + '.py', new Blob([plotPy(p, P)], {type: 'text/x-python'}));
@@ -5876,7 +5862,7 @@ function plotDownload(i, kind) {
 }
 // --- editing ---
 function plotSet(i, k, v) {
-  const p = runPlot.plots[i], old = p[k];
+  const p = app.runPlot.plots[i], old = p[k];
   if (k === 'panels' && old && v !== old && String(p.panel_title || '').includes(`{${old}`)) delete p.panel_title;  // (its title: of the plot series before)
   if (/^[xy]_(base|linthresh)$/.test(k) && v !== '' && v !== undefined) v = +v > 0 ? +v : '';
   if (v === '' || v === undefined) delete p[k]; else p[k] = v;
@@ -5889,16 +5875,16 @@ function plotSet(i, k, v) {
 }
 $('#run-view').addEventListener('input', ev => {
   const t = ev.target, c = t.closest('.plotcard');
-  if (runPlot && c && t.matches('input[data-poff]')) {  // (a line moved sideways: the figure only, the field keeps its focus)
-    const i = +c.dataset.plot, p = runPlot.plots[i], o = {...(p.offsets || {})}, v = Math.max(-200, Math.min(200, Math.round(+t.value || 0)));
+  if (app.runPlot && c && t.matches('input[data-poff]')) {  // (a line moved sideways: the figure only, the field keeps its focus)
+    const i = +c.dataset.plot, p = app.runPlot.plots[i], o = {...(p.offsets || {})}, v = Math.max(-200, Math.min(200, Math.round(+t.value || 0)));
     if (v) o[t.dataset.poff] = v; else delete o[t.dataset.poff];
     if (Object.keys(o).length) p.offsets = o; else delete p.offsets;
     t.classList.toggle('on', !!v);
     const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(p, i);
     return updatePlotHead();
   }
-  if (runPlot && c && t.matches('[data-pfn] input[type=text][data-fk]')) {  // (a function's formula, label, range: the figure only)
-    const i = +c.dataset.plot, p = runPlot.plots[i], j = +t.closest('[data-pfn]').dataset.pfn, f = (p.functions || [])[j];
+  if (app.runPlot && c && t.matches('[data-pfn] input[type=text][data-fk]')) {  // (a function's formula, label, range: the figure only)
+    const i = +c.dataset.plot, p = app.runPlot.plots[i], j = +t.closest('[data-pfn]').dataset.pfn, f = (p.functions || [])[j];
     if (!f) return;
     if (t.value.trim() || t.dataset.fk === 'expr') f[t.dataset.fk] = t.value.trim(); else delete f[t.dataset.fk];
     if (t.dataset.fk === 'expr') {
@@ -5910,36 +5896,36 @@ $('#run-view').addEventListener('input', ev => {
     const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(p, i);
     return updatePlotHead();
   }
-  if (!runPlot || !c || !t.matches('input[type=text][data-pk], input[type=text][data-plabel]')) return;
+  if (!app.runPlot || !c || !t.matches('input[type=text][data-pk], input[type=text][data-plabel]')) return;
   const i = +c.dataset.plot;
   if (t.dataset.plabel !== undefined) {  // (a line's own label: an empty one is the line label's)
-    const p = runPlot.plots[i], l = {...(p.labels || {})};
+    const p = app.runPlot.plots[i], l = {...(p.labels || {})};
     if (t.value.trim()) l[t.dataset.plabel] = t.value.trim(); else delete l[t.dataset.plabel];
     if (Object.keys(l).length) p.labels = l; else delete p.labels;
     const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(p, i);
     return updatePlotHead();
   }
   plotSet(i, t.dataset.pk, t.dataset.pk === 'name' ? t.value : t.value.trim());
-  if (t.dataset.pk === 'name') runPlot.plots[i].name = t.value;
-  const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(runPlot.plots[i], i);
+  if (t.dataset.pk === 'name') app.runPlot.plots[i].name = t.value;
+  const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(app.runPlot.plots[i], i);
   updatePlotHead();
 });
 $('#run-view').addEventListener('focusin', ev => {  // (the text a value chip goes into)
   const t = ev.target;
-  if (runPlot && t.closest && t.closest('.plotcard') && t.matches('input[type=text]:not([data-pk="name"])')) runPlot.lastText = t;
+  if (app.runPlot && t.closest && t.closest('.plotcard') && t.matches('input[type=text]:not([data-pk="name"])')) app.runPlot.lastText = t;
 });
 $('#run-view').addEventListener('change', ev => {
   const t = ev.target;
-  if (!runPlot || !t.closest('#pl')) return;
+  if (!app.runPlot || !t.closest('#pl')) return;
   if (t.matches('[data-pladd]')) {
     if (!t.value) return;
-    const add = plotDefaults(t.value); plotOpenSplice(runPlot.plots.length, 0, ...add.map(() => true));
-    runPlot.plots.push(...add); t.value = ''; rerenderPlot();
+    const add = plotDefaults(t.value); plotOpenSplice(app.runPlot.plots.length, 0, ...add.map(() => true));
+    app.runPlot.plots.push(...add); t.value = ''; rerenderPlot();
     const cs = document.querySelectorAll('.plotcard'); if (cs.length) cs[cs.length - 1].scrollIntoView({block: 'nearest'});
     return;
   }
   const c = t.closest('.plotcard'); if (!c) return;
-  const i = +c.dataset.plot, p = runPlot.plots[i];
+  const i = +c.dataset.plot, p = app.runPlot.plots[i];
   if (t.matches('input[type=text], input[data-poff]')) return;
   if (t.matches('[data-pk]')) plotSet(i, t.dataset.pk, t.type === 'checkbox' ? t.checked : t.value);
   else if (t.matches('[data-py]')) p.y[+t.dataset.py] = t.value;
@@ -5951,36 +5937,36 @@ $('#run-view').addEventListener('change', ev => {
     if (Object.keys(o).length) p[k] = o; else delete p[k];
   }
   else if (t.matches('[data-pfn] [data-fk]')) { const f = (p.functions || [])[+t.closest('[data-pfn]').dataset.pfn]; if (f) f[t.dataset.fk] = t.value; }
-  runPlot.pick = null;
+  app.runPlot.pick = null;
   rerenderPlotCard(i);
 });
 $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;
-  if (!runPlot || !t.closest('#pl')) return;
+  if (!app.runPlot || !t.closest('#pl')) return;
   if (t.closest('[data-plrefresh]')) return loadPlotData();
-  if (t.closest('[data-plrevert]')) { runPlot.plots = JSON.parse(runPlot.orig); runPlot.pick = null; runReps = null; return rerenderPlot(); }
+  if (t.closest('[data-plrevert]')) { app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; app.runReps = null; return rerenderPlot(); }
   if (t.closest('[data-plsave]')) {
-    const bad = runPlot.plots.find(p => !String(p.name || '').trim());
+    const bad = app.runPlot.plots.find(p => !String(p.name || '').trim());
     if (bad) return toast('Each plot needs a name', 6000);
-    runPlot.saving = true; updatePlotHead();
+    app.runPlot.saving = true; updatePlotHead();
     try {
       const shown = repsArg();
-      await api(`/api/study/${encodeURIComponent(runSel)}/plots`, {plots: runPlot.plots, show_repeats: shown});
-      runPlot.orig = JSON.stringify(runPlot.plots); if (runData) runData.show_repeats = shown; runReps = null; toast('Plots saved'); runFormFor = undefined;
+      await api(`/api/study/${encodeURIComponent(app.runSel)}/plots`, {plots: app.runPlot.plots, show_repeats: shown});
+      app.runPlot.orig = JSON.stringify(app.runPlot.plots); if (app.runData) app.runData.show_repeats = shown; app.runReps = null; toast('Plots saved'); app.runFormFor = undefined;
     }
     catch (e) { toast(e.message, 8000); }
-    runPlot.saving = false; return updatePlotHead();
+    app.runPlot.saving = false; return updatePlotHead();
   }
   const c = t.closest('.plotcard'); if (!c) return;
-  const i = +c.dataset.plot, p = runPlot.plots[i];
+  const i = +c.dataset.plot, p = app.runPlot.plots[i];
   const dl = t.closest('[data-pldl]'); if (dl) return plotDownload(i, dl.dataset.pldl);
-  if (t.closest('[data-pltog]')) { plotOpenSplice(i, 1, !plotOpen(i)); if (runPlot.pick && runPlot.pick.i === i) runPlot.pick = null; return rerenderPlotCard(i); }
-  if (t.closest('[data-plrm]')) { plotOpenSplice(i, 1); runPlot.plots.splice(i, 1); runPlot.pick = null; return rerenderPlot(); }
+  if (t.closest('[data-pltog]')) { plotOpenSplice(i, 1, !plotOpen(i)); if (app.runPlot.pick && app.runPlot.pick.i === i) app.runPlot.pick = null; return rerenderPlotCard(i); }
+  if (t.closest('[data-plrm]')) { plotOpenSplice(i, 1); app.runPlot.plots.splice(i, 1); app.runPlot.pick = null; return rerenderPlot(); }
   if (t.closest('[data-plcopy]')) {
-    const q = JSON.parse(JSON.stringify(p)), names = new Set(runPlot.plots.map(x => x.name)); let n = 2; while (names.has(`${p.name} ${n}`)) n++;
-    q.name = `${p.name} ${n}`; plotOpenSplice(i + 1, 0, true); runPlot.plots.splice(i + 1, 0, q); return rerenderPlot();
+    const q = JSON.parse(JSON.stringify(p)), names = new Set(app.runPlot.plots.map(x => x.name)); let n = 2; while (names.has(`${p.name} ${n}`)) n++;
+    q.name = `${p.name} ${n}`; plotOpenSplice(i + 1, 0, true); app.runPlot.plots.splice(i + 1, 0, q); return rerenderPlot();
   }
-  if (t.closest('[data-pyadd]')) { const nums = plotFields((runPlot.out || {}).runs || []).numbers; p.y = [...(p.y || []), nums.find(n => !(p.y || []).includes(n)) || nums[0] || 'elapsed_s']; return rerenderPlotCard(i); }
+  if (t.closest('[data-pyadd]')) { const nums = plotFields((app.runPlot.out || {}).runs || []).numbers; p.y = [...(p.y || []), nums.find(n => !(p.y || []).includes(n)) || nums[0] || 'elapsed_s']; return rerenderPlotCard(i); }
   if (t.closest('[data-pyrm]')) { p.y.splice(+t.closest('[data-pyrm]').dataset.pyrm, 1); return rerenderPlotCard(i); }
   if (t.closest('[data-pcolreset]')) { delete p.colors; return rerenderPlotCard(i); }
   if (t.closest('[data-poffreset]')) { delete p.offsets; return rerenderPlotCard(i); }
@@ -5990,29 +5976,29 @@ $('#run-view').addEventListener('click', async ev => {
   if (t.closest('[data-pfnrm]')) { p.functions.splice(+t.closest('[data-pfnrm]').dataset.pfnrm, 1); if (!p.functions.length) delete p.functions; return rerenderPlotCard(i); }
   const ph = t.closest('[data-plph]');
   if (ph) {  // (a value at the cursor of the text last typed in: the title if none)
-    const ae = runPlot.lastText && c.contains(runPlot.lastText) ? runPlot.lastText : c.querySelector('[data-pk="title"]');
+    const ae = app.runPlot.lastText && c.contains(app.runPlot.lastText) ? app.runPlot.lastText : c.querySelector('[data-pk="title"]');
     const a = ae.selectionStart ?? ae.value.length, b = ae.selectionEnd ?? a;
     ae.value = ae.value.slice(0, a) + ph.dataset.plph + ae.value.slice(b);
     ae.focus(); ae.setSelectionRange(a + ph.dataset.plph.length, a + ph.dataset.plph.length);
     return ae.dispatchEvent(new Event('input', {bubbles: true}));
   }
-  if (t.closest('[data-plpickx]')) { runPlot.pick = null; return rerenderPlotCard(i); }
+  if (t.closest('[data-plpickx]')) { app.runPlot.pick = null; return rerenderPlotCard(i); }
   const out = t.closest('[data-plout]');
   if (out) {  // (a run left out: as unticking it in Post-process)
-    runPost.form.leave_out = [...new Set([...(runPost.form.leave_out || []), out.dataset.plout])];
+    app.runPost.form.leave_out = [...new Set([...(app.runPost.form.leave_out || []), out.dataset.plout])];
     toast('Left out: saved with Post-process (Save there)', 5000);
     return rerenderPlot();
   }
   const pt = t.closest('[data-pt]');
-  if (pt) { const [k, li, pi] = pt.dataset.pt.split(':').map(Number); runPlot.pick = {i, k, li, pi}; return rerenderPlotCard(i); }
+  if (pt) { const [k, li, pi] = pt.dataset.pt.split(':').map(Number); app.runPlot.pick = {i, k, li, pi}; return rerenderPlotCard(i); }
 });
 $('#run-view').addEventListener('mousemove', ev => {
-  if (!runPlot) return;
+  if (!app.runPlot) return;
   const c = ev.target.closest && ev.target.closest('.plotcard'); if (!c) return;
   const tip = c.querySelector('.plottip'), pt = ev.target.closest('[data-pt]');
   if (!tip) return;  // (a closed plot)
   if (!pt) { tip.style.display = 'none'; return; }
-  const i = +c.dataset.plot, p = runPlot.plots[i], P = runPlot.cache[i], [k, li, pi] = pt.dataset.pt.split(':').map(Number);
+  const i = +c.dataset.plot, p = app.runPlot.plots[i], P = app.runPlot.cache[i], [k, li, pi] = pt.dataset.pt.split(':').map(Number);
   const pq = P && P.list[k], l = pq && pq.d.lines[li], q = l && l.pts[pi]; if (!q) return;
   const err = q.hi > q.lo ? (Math.abs(q.hi - q.y - (q.y - q.lo)) < 1e-9 * Math.abs(q.y || 1) ? ` ± ${plotFmt(q.hi - q.y)}` : ` (${plotFmt(q.lo)} – ${plotFmt(q.hi)})`) : '';
   tip.innerHTML = `${P.panels ? `<span class="meta">${esc(pq.title)}</span><br>` : ''}<b>${esc(l.label)}</b><br>${esc(p.x)} = ${esc(plotFmt(q.x))}${esc(unitOf(p.x) ? ' ' + unitOf(p.x) : '')}<br>${esc((p.y || []).length > 1 ? l.y : plotLabelY(p).replace(/ \[[^\]]*\]$/, ''))} = <b>${esc(plotFmt(q.y))}</b>${esc(err)}${esc((p.as || 'value') === 'value' && unitOf(l.y) ? ' ' + unitOf(l.y) : '')}<br><span class="meta">${q.n} repeat${q.n > 1 ? 's' : ''}${q.n > 1 && (p.as || 'value') === 'value' ? `, σ ${esc(plotFmt(q.sd))}` : ''} · click: its runs</span>`;
@@ -6024,14 +6010,8 @@ $('#run-view').addEventListener('mousemove', ev => {
 $('#run-view').addEventListener('mouseleave', () => document.querySelectorAll('.plottip').forEach(t => { t.style.display = 'none'; }), true);
 
 // --- the form of a study: everything it is (the page writes its study.toml, job script, files and hooks) ---------
-let runPrev = null, runPrevPick = null, runPrevTab = 'script', runPrevBusy = false, runPrevTimer = null, runTest = null, runTestBusy = false;
-let runLastField = null;  // (where a click on a placeholder writes it)
-export let runFormTab = 'where', runFormOrig = null;
+let runPrevBusy = false, runPrevTimer = null, runTestBusy = false;
 let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
-let runSrc = {busy: false, out: null, sent: null};
-let runProgs = {busy: false, out: null};  // (the programs of the build, on its machine: for the job script)
-let runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null};  // (tab Patch: the source's files, the file being edited)
-let runBuilds = {busy: false, out: null, sent: null, timer: null};
 // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 const STUDY_DEFAULTS = () => {
   const f = {name: '', title: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
@@ -6041,8 +6021,8 @@ const STUDY_DEFAULTS = () => {
   return f;
 };
 function startNewStudy() {
-  runNew = true; runForm = STUDY_DEFAULTS(); runFormFor = null; runFormInfo = {}; runFormDirty = false; runFormErr = null; runRestore = null; runRestoreOf = null;
-  runPrev = null; runPrevPick = null; runTest = null; runFormTab = 'where'; runFormOrig = null; runProf = {}; jobOpen = {}; runSrc = {busy: false, out: null, sent: null}; runProgs = {busy: false, out: null}; runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(runBuilds.timer); runBuilds = {busy: false, out: null, sent: null, timer: null};
+  app.runNew = true; app.runForm = STUDY_DEFAULTS(); app.runFormFor = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runRestore = null; app.runRestoreOf = null;
+  app.runPrev = null; app.runPrevPick = null; app.runTest = null; app.runFormTab = 'where'; app.runFormOrig = null; app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 // the names of the form's values, by where they are defined (to follow a renamed one)
@@ -6166,7 +6146,7 @@ function callPreviewHtml(u, f) {  // (how a script on the source is called, for 
   const names = useNames(u).map(n => n || 'NAME'), n = names[0];
   const axisOf = m => ((f && f.axes) || []).find(a => a.name.trim() === m);
   // (the combinations of its values the runs have: from the preview, e.g. what the scaling works out; else as typed)
-  const fromRuns = [...new Map(((runPrev && runPrev.runs) || []).filter(r => r.values && names.every(m => r.values[m] !== undefined && r.values[m] !== null))
+  const fromRuns = [...new Map(((app.runPrev && app.runPrev.runs) || []).filter(r => r.values && names.every(m => r.values[m] !== undefined && r.values[m] !== null))
     .map(r => { const c = names.map(m => valText(r.values[m])); return [c.join('\u0000'), c]; })).values()];
   const typed = names.length === 1 && axisOf(n) ? axisValues(axisOf(n)).map(x => [x.trim()]) : [];
   const all = typed.length ? typed : fromRuns, combos = all.slice(0, 4);
@@ -6180,7 +6160,7 @@ function callPreviewHtml(u, f) {  // (how a script on the source is called, for 
   return `<span class="meta">How it is called, in the source directory after the checkout (before configuring)${combos.length ? `, for ${combos.length < all.length ? `the first ${combos.length} of ${all.length}` : 'each of'} ${what}` : ` — <code>&lt;NAME&gt;</code> is its value: ${runPrevBusy ? 'working out its values…' : 'its values show once the form gives runs'}`}:</span><pre class="log" data-lang="sh">${esc(lines.join('\n'))}</pre>`;
 }
 function srcCheckHtml(file) {  // (whether a script of the code is in its repository: from the preview)
-  const hits = ((runPrev && runPrev.source_files) || []).filter(x => x.file === String(file || '').trim().replace(/^\.\//, ''));
+  const hits = ((app.runPrev && app.runPrev.source_files) || []).filter(x => x.file === String(file || '').trim().replace(/^\.\//, ''));
   if (!file || !hits.length) return `<span class="meta">${file ? 'looked for with the preview…' : ''}</span>`;
   const bad = hits.filter(x => !x.ok);
   return bad.length ? `<span class="bad">✗ not in the repository at ${bad.map(x => esc(x.sha.slice(0, 10)) + (hits.length > 1 ? ` (${esc(x.variant)})` : '')).join(', ')}</span>`
@@ -6243,17 +6223,17 @@ function errField(sp) {
 const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp ? ` <a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: ${sp.pp ? 'Post-process' : 'Settings'}, the field">→ ${esc(sp.label)}</a>` : ''); };
 async function errGo(sp) {  // (Settings, the form, the field: the line or the placeholder selected)
   if (sp.pp) return ppGo(sp.pp, sp.ppfile);
-  if (runTab !== 'settings' && !(runData && runData.error)) {
-    if (runTab === 'process' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
-    if (runTab === 'plot' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; runPlot.plots = JSON.parse(runPlot.orig); runPlot.pick = null; }
-    runTab = 'settings';
-    if (runFormFor !== runSel) { renderRun(); await loadStudyForm(); }
+  if (app.runTab !== 'settings' && !(app.runData && app.runData.error)) {
+    if (app.runTab === 'process' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
+    if (app.runTab === 'plot' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
+    app.runTab = 'settings';
+    if (app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
     renderRun();
   }
   if (runToml && (runToml.on || runToml.hist)) {  // (the TOML or the history: the form instead)
-    if (runFormInfo.toml_error) return toast('The file does not read as TOML: put it right in the TOML first', 6000);
+    if (app.runFormInfo.toml_error) return toast('The file does not read as TOML: put it right in the TOML first', 6000);
     if (formDirty() && !confirm('The TOML has changes not saved. Discard them?')) return;
-    runToml.on = false; runToml.hist = false; runFormDirty = false; runFormErr = null;
+    runToml.on = false; runToml.hist = false; app.runFormDirty = false; app.runFormErr = null;
     renderRun();
   }
   await new Promise(r => setTimeout(r, 30));  // (the code editors set up first: they move their textarea)
@@ -6272,12 +6252,12 @@ async function errGo(sp) {  // (Settings, the form, the field: the line or the p
   box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash');
 }
 async function ppGo(name, file) {  // (Post-process, the value taken of this name (of several: the one of this file): opened, its file field)
-  if (runTab !== 'process') {
-    if (runTab === 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return;
-    if (runTab === 'settings') { runFormFor = undefined; runFormDirty = false; }
-    runTab = 'process';
+  if (app.runTab !== 'process') {
+    if (app.runTab === 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return;
+    if (app.runTab === 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
+    app.runTab = 'process';
     renderRun();
-    if (!runPost || runPost.name !== runSel) await loadPost();
+    if (!app.runPost || app.runPost.name !== app.runSel) await loadPost();
   }
   await new Promise(r => setTimeout(r, 30));
   const rows = [...document.querySelectorAll('#pp-editor [data-pprow="extract"]')].filter(r => ((r.querySelector('[data-r="name"]') || {}).value || '').trim() === name);
@@ -6290,7 +6270,7 @@ async function ppGo(name, file) {  // (Post-process, the value taken of this nam
   row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
 }
 function fieldProblems() {  // ({field: the first problem naming it} of the preview)
-  const p = runPrev, out = {};
+  const p = app.runPrev, out = {};
   if (!p) return out;
   for (const x of [p.error, ...(p.problems || []), ...(p.runs || []).map(r => r.problem)]) {
     if (!x) continue;
@@ -6392,7 +6372,6 @@ function pointCount(f) {
 }
 const ONE_TIP = 'In one run: all its values go into each run, instead of a run per value (the runs are not multiplied by it). The job script goes through them: a block # shipyard: for NAME … # shipyard: end (written once per value, {NAME} that value), or {NAME} (all of them, separated by spaces) in a loop of your own. Each value is still a point of its own in the results and plots: give each its own output file ({NAME} in its path). Not for a value compiled in, nor one the #SBATCH lines use. Paired values: the group.';
 const formCodes = f => ((f && f.codes && f.codes.length ? f.codes : [f && f.code]) || []).filter(Boolean);  // (the study's codes)
-let sfScriptCode = null;  // (several job scripts: whose the tab Job script shows; the field says whose it holds: data-unit)
 // The builds of a study: each code with each of its variants, CODE:VARIANT. Builds can share runs (run groups,
 // numbered 1, 2 … in the form): a run has a build of each; the others run alone
 const variantsOfForm = (f, c) => ((((f.variants_of || {})[c]) || (c === f.code ? f.variants : null) || ['default'])).filter(Boolean);
@@ -6406,7 +6385,7 @@ function formUnits(f) {
   return out;
 }
 const unitCodes = u => [...new Set(u.builds.map(x => x.split(':')[0]))];
-const curUnit = f => (us => us.find(u => u.key === sfScriptCode) || us[0] || {key: f.code, builds: [], label: f.code})(formUnits(f));
+const curUnit = f => (us => us.find(u => u.key === app.sfScriptCode) || us[0] || {key: f.code, builds: [], label: f.code})(formUnits(f));
 // the builds and how they run (tab Where): a select each, its run group: –, 1, 2 …
 function runGroupsHtml(f) {
   const ids = buildIds(f), gs = tgGroups(f), units = formUnits(f);
@@ -6462,27 +6441,27 @@ function scriptCodesHtml(f) {  // (several job scripts: a code's builds that run
 }
 export function readStudyForm() {
   const root = $('#study-form');
-  if (!root || !runForm) return runForm;
-  const f = {...runForm, scaling: {...(runForm.scaling || {})}, profile: {...(runForm.profile || {})}};
+  if (!root || !app.runForm) return app.runForm;
+  const f = {...app.runForm, scaling: {...(app.runForm.scaling || {})}, profile: {...(app.runForm.profile || {})}};
   for (const el of root.querySelectorAll('[data-s]')) {
     if (el.type === 'radio' && !el.checked) continue;
     const [a, b] = el.dataset.s.split('.'), v = el.type === 'checkbox' ? el.checked : el.value;
     if (b) f[a][b] = v; else f[a] = v;
   }
   for (const k of ['variants', 'targets', 'codes']) if (k !== 'codes' || root.querySelector('[data-sl="codes"]')) f[k] = [...root.querySelectorAll(`[data-sl="${k}"]:checked`)].map(x => x.value);
-  f.jobs = jobsOf(runForm).map(j => ({...j, machines: (j.machines || []).filter(m => (f.targets || []).includes(m)), profile: {...(j.profile || {})}}));  // (a machine no longer run on: out of its job script)
+  f.jobs = jobsOf(app.runForm).map(j => ({...j, machines: (j.machines || []).filter(m => (f.targets || []).includes(m)), profile: {...(j.profile || {})}}));  // (a machine no longer run on: out of its job script)
   root.querySelectorAll('[data-jcard]').forEach(c => {
     const j = f.jobs[+c.dataset.jcard - 1];
     if (j) c.querySelectorAll('[data-j]').forEach(el => { const [a, b] = el.dataset.j.split('.'); if (b) j[a][b] = el.value; else j[a] = el.value; });
   });
-  f.codes = (f.codes || []).length ? f.codes : formCodes(runForm);
+  f.codes = (f.codes || []).length ? f.codes : formCodes(app.runForm);
   f.code = f.codes[0] || '';
   if (f.codes.length > 1) {  // (each code's variants; a code just ticked: its default)
     f.variants_of = Object.fromEntries(f.codes.map(x => { const els = root.querySelectorAll(`[data-sl="variants:${x}"]`);
-      return [x, els.length ? [...els].filter(e => e.checked).map(e => e.value) : ((runForm.variants_of || {})[x] || (x === runForm.code ? runForm.variants : null) || ['default'])]; }));
+      return [x, els.length ? [...els].filter(e => e.checked).map(e => e.value) : ((app.runForm.variants_of || {})[x] || (x === app.runForm.code ? app.runForm.variants : null) || ['default'])]; }));
     f.variants = f.variants_of[f.code];
   } else {
-    if (!root.querySelector('[data-sl="variants"]')) f.variants = ((runForm.variants_of || {})[f.code]) || runForm.variants || ['default'];
+    if (!root.querySelector('[data-sl="variants"]')) f.variants = ((app.runForm.variants_of || {})[f.code]) || app.runForm.variants || ['default'];
     f.variants_of = {[f.code]: f.variants};
   }
   delete f.codes_one_run;
@@ -6495,27 +6474,27 @@ export function readStudyForm() {
     f.run_groups = nums.map(k => ({builds: by[k]}));
   }
   {  // (each code its own targets: a field per code, data-btcode; one code: the field build_target)
-    const all = {...(runForm.build_targets || {})}, one = root.querySelector('[data-s="build_target"]');
-    if (one) all[formCodes(runForm)[0]] = one.value;
+    const all = {...(app.runForm.build_targets || {})}, one = root.querySelector('[data-s="build_target"]');
+    if (one) all[formCodes(app.runForm)[0]] = one.value;
     root.querySelectorAll('[data-btcode]').forEach(e => { all[e.dataset.btcode] = e.value; });
     if (f.codes.length > 1) { f.build_targets = Object.fromEntries(f.codes.map(x => [x, all[x] || ''])); f.build_target = f.build_targets[f.codes[0]]; }
     else { delete f.build_targets; f.build_target = all[f.codes[0]] ?? f.build_target ?? ''; }
   }
-  const units1 = formUnits(f), hadOne = !Object.keys(runForm.scripts || {}).length;  // (one job script so far)
+  const units1 = formUnits(f), hadOne = !Object.keys(app.runForm.scripts || {}).length;  // (one job script so far)
   if (units1.length > 1 && f.one_script === undefined) f.one_script = hadOne;  // (one script so far: it stays one)
   if (units1.length <= 1 && hadOne) delete f.scripts;  // (one before, one now (builds grouped otherwise, a code added): it stays, the checks say what no longer fits)
   else if (units1.length > 1 && f.one_script) delete f.scripts;  // (one job script for all: the field's)
-  else if (units1.length > 1 && runForm.one_script && hadOne) f.scripts = Object.fromEntries(units1.map(u => [u.key, f.script]));  // (a script each now: each starts as the one)
+  else if (units1.length > 1 && app.runForm.one_script && hadOne) f.scripts = Object.fromEntries(units1.map(u => [u.key, f.script]));  // (a script each now: each starts as the one)
   else {  // (a job script per unit, a code's builds that run alone or a group: the field holds data-unit's)
     const all = {}, units = formUnits(f), keys = units.map(u => u.key);
-    for (const [k, x] of Object.entries(runForm.scripts || {})) all[renum[k] || (k.startsWith('group:') && Object.keys(renum).length ? '' : k)] = x;
-    const ed = root.querySelector('[data-s="script"]'), shown = (ed && ed.dataset.unit) || (formUnits(runForm)[0] || {}).key;
+    for (const [k, x] of Object.entries(app.runForm.scripts || {})) all[renum[k] || (k.startsWith('group:') && Object.keys(renum).length ? '' : k)] = x;
+    const ed = root.querySelector('[data-s="script"]'), shown = (ed && ed.dataset.unit) || (formUnits(app.runForm)[0] || {}).key;
     const sk = shown && shown.startsWith('group:') && Object.keys(renum).length ? renum[shown] : shown;
-    if (sk && (ed || !Object.keys(runForm.scripts || {}).length)) all[sk] = f.script;  // (no field: f.script is the one script's only when there is one)
+    if (sk && (ed || !Object.keys(app.runForm.scripts || {}).length)) all[sk] = f.script;  // (no field: f.script is the one script's only when there is one)
     delete all[''];
     const soloText = () => (units.find(u => u.group === undefined && all[u.key] !== undefined) || {}).key;
     for (const u of units) if (all[u.key] === undefined) all[u.key] = u.group !== undefined ? scriptTemplate(f, u) : (soloText() ? all[soloText()] : scriptTemplate(f, u));
-    const cur = keys.includes(sfScriptCode) ? sfScriptCode : keys[0];
+    const cur = keys.includes(app.sfScriptCode) ? app.sfScriptCode : keys[0];
     if (keys.length > 1) f.scripts = Object.fromEntries(keys.map(k => [k, all[k]])); else delete f.scripts;
     f.script = all[cur] ?? f.script;
   }
@@ -6528,22 +6507,22 @@ export function readStudyForm() {
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || '', code: val(r, 'code')}));
   f.uses = rows('uses').map(r => ({...(r.querySelector('[data-mv]') ? (vs => ({value: vs[0] || '', values: vs}))([...r.querySelectorAll('[data-mv]:checked')].map(x => x.value)) : {value: val(r, 'value'), values: [val(r, 'value')]}), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here', patches: [...r.querySelectorAll('[data-upatch]:checked')].map(x => x.value), code: val(r, 'code')}));
   // (the values taken: the study's Post-process tab; the form keeps them as they are)
-  const loc = $('#sf-location'); if (loc) runLoc = loc.value;
+  const loc = $('#sf-location'); if (loc) app.runLoc = loc.value;
   return f;
 }
 const step = (n, title, help, body, extra = '') => `<section class="step"><h4><span class="num">${n}</span>${title}${extra}</h4>${help ? `<div class="help">${help}</div>` : ''}${body}</section>`;
 function studyEditorHtml(isNew) {
-  const f = runForm, L = runMeta.locations || [], codes = runMeta.codes || {};
-  if (!f) return runFormInfo.loadError ? `<div class="banner err">${esc(runFormInfo.loadError)}</div>` : '<p class="meta pulse">loading…</p>';
-  if (!isNew && runToml && runToml.hist && runToml.name === runSel) return studyHistHtml();
-  if (!isNew && runToml && runToml.on && runToml.name === runSel) return studyTomlHtml();
+  const f = app.runForm, L = runMeta.locations || [], codes = runMeta.codes || {};
+  if (!f) return app.runFormInfo.loadError ? `<div class="banner err">${esc(app.runFormInfo.loadError)}</div>` : '<p class="meta pulse">loading…</p>';
+  if (!isNew && runToml && runToml.hist && runToml.name === app.runSel) return studyHistHtml();
+  if (!isNew && runToml && runToml.on && runToml.name === app.runSel) return studyTomlHtml();
   const close = isNew ? '<button data-rnew-cancel title="Close without creating">✕</button>' : '';
   if (isNew && !L.length) return `<div class="editor"><div class="row"><h3>${ico('study')}New study</h3><span style="margin-left:auto">${close}</span></div>
     <p>First, where studies go: a directory with one directory per study.</p>
     <div class="fields"><label>directory</label><div><input type="text" id="rglob" value="~/studies/*/study.toml" spellcheck="false">
       <div class="hint">* is the study's id (a number: 1, 2, …). Kept in the configuration (${esc(runMeta.config_path || 'shipyard.toml')}).</div></div></div>
     <p><button class="primary" data-rglob>Use it</button></p></div>`;
-  if (isNew && !L.some(l => l.pattern === runLoc)) runLoc = L[0].pattern;
+  if (isNew && !L.some(l => l.pattern === app.runLoc)) app.runLoc = L[0].pattern;
   const c = codes[f.code] || {variants: {}}, vs = Object.keys(c.variants);
   const fc = formCodes(f), multi = fc.length > 1;
   const chosenOf = x => (((f.variants_of || {})[x]) || (x === f.code ? f.variants : null) || ['default']).filter(v => v in ((codes[x] || {}).variants || {}));
@@ -6642,7 +6621,7 @@ function studyEditorHtml(isNew) {
     <input type="text" data-r="about" value="${esc(o.about || '')}" placeholder="what is in it (optional)" spellcheck="false">
     <label class="meta" title="also in the results folder"><input type="checkbox" data-r="keep" ${o.keep !== false ? 'checked' : ''}> in results/</label>
     <button class="small" data-srm="outputs" data-i="${i}">Remove</button><div class="omatch meta" data-omatch="${i}">${outMatchHtml(o)}</div></div>`;
-  const doneRuns = !isNew && runData && runData.runs ? runData.runs.filter(r => r.run && r.run.state === 'completed') : [];
+  const doneRuns = !isNew && app.runData && app.runData.runs ? app.runData.runs.filter(r => r.run && r.run.state === 'completed') : [];
   const save = `<button class="primary" data-ssave>${isNew ? 'Create' : 'Save'}</button>`;
   const radio = (v, label, help) => `<label class="choice${(sc.kind || '') === v ? ' on' : ''}"><input type="radio" name="sf-kind" data-s="scaling.kind" value="${v}" ${(sc.kind || '') === v ? 'checked' : ''}><b>${label}</b><span>${help}</span></label>`;
   const vhead = `<div class="vrow vhead meta"><span>description</span><span>name</span><span>values</span><span></span></div>`;
@@ -6663,10 +6642,10 @@ function studyEditorHtml(isNew) {
     </div>` : ''}`;
   const sections = [
     ['where', 'Where', 'What runs where', 'A study runs a program that shipyard builds, on the machines you choose, once for every combination of the values in <i>What varies</i>.', `<div class="fields">
-      ${isNew ? sfld('in', '', '', {html: `<select id="sf-location">${L.map(l => `<option value="${esc(l.pattern)}" ${l.pattern === runLoc ? 'selected' : ''}>${esc(l.dir)}/</option>`).join('')}</select>`, hint: 'where shipyard keeps it (its own directory, numbered): results and copied-back outputs go there too'}) : ''}
+      ${isNew ? sfld('in', '', '', {html: `<select id="sf-location">${L.map(l => `<option value="${esc(l.pattern)}" ${l.pattern === app.runLoc ? 'selected' : ''}>${esc(l.dir)}/</option>`).join('')}</select>`, hint: 'where shipyard keeps it (its own directory, numbered): results and copied-back outputs go there too'}) : ''}
       ${sfld('name', 'title', f.title, {ph: 'Solver scaling on daint', hint: 'the name shown: any text, changed any time (nothing moves)'})}
-      ${sfld('directory', '', '', {html: isNew ? `<span class="meta">${esc(((L.find(l => l.pattern === runLoc) || {}).dir) || '')}/<i>the next number</i>, given when it is created</span>`
-        : pathCopy(runFormInfo.dir || ''), hint: isNew ? 'its id: the directory, its runs, its paths on the machines, the CLI (it never changes)'
+      ${sfld('directory', '', '', {html: isNew ? `<span class="meta">${esc(((L.find(l => l.pattern === app.runLoc) || {}).dir) || '')}/<i>the next number</i>, given when it is created</span>`
+        : pathCopy(app.runFormInfo.dir || ''), hint: isNew ? 'its id: the directory, its runs, its paths on the machines, the CLI (it never changes)'
         : `its id <code>${esc(f.name)}</code>: the directory, its runs, its paths on the machines, the CLI (<code>shipyard study submit ${esc(f.name)}</code>); it never changes`})}
       ${sfld('description', 'description', f.description, {md: true, ph: 'How the solver scales on 1 to 16 nodes', hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
       ${sfld(multi ? 'codes' : 'code', '', '', {html: checks('codes', Object.keys(codes).map(x => [x, esc(x), fc.includes(x)])),
@@ -6741,7 +6720,7 @@ function studyEditorHtml(isNew) {
       <div class="srow outfile builtin"><code>stdout</code><span class="meta">what the run prints</span>${kb('stdout')}</div>
       <div class="srow outfile builtin"><code>stderr</code><span class="meta">its errors</span>${kb('stderr')}</div>`; })()}
       ${[...new Set(jobProfiles(f).map(pr => (PROFILERS[pr.tool] || [])[3]).filter(Boolean))].map(x => `<div class="srow outfile builtin"><code>${x}</code><span class="meta">the profiler's reports (Job script → Profiling)</span></div>`).join('')}
-      ${(f.outputs || []).length && !isNew ? `<div class="meta" id="sf-omhead" style="margin:6px 0">${outMatchHead()}</div>${runFormTab === 'outputs' ? (setTimeout(loadOutMatches, 0), '') : ''}` : ''}
+      ${(f.outputs || []).length && !isNew ? `<div class="meta" id="sf-omhead" style="margin:6px 0">${outMatchHead()}</div>${app.runFormTab === 'outputs' ? (setTimeout(loadOutMatches, 0), '') : ''}` : ''}
       ${(f.outputs || []).map(outRow).join('')}
       ${(f.read_files || []).length ? `<p class="meta" style="margin:6px 0">Also copied back, as values of Post-process read them (as saved): ${f.read_files.map(x => `<code>${esc(x.path)}</code> (${x.by.map(esc).join(', ')})`).join(', ')}. No output file captures them: they are not in <code>results/</code>, and Post-process lists them only as the file each of those values reads; an output whose path captures them (e.g. <code>bench_out/*.csv</code>) does both.</p>` : ''}
       <div class="fields">
@@ -6750,20 +6729,20 @@ function studyEditorHtml(isNew) {
       `<button class="small" data-sadd="outputs">+ Output file</button>`],
     ['summary', 'Summary', 'Summary', isNew ? 'The study as it will be created, and what is still missing.' : 'The study as it will be saved, and what you changed since it was last saved.',
       `<div id="sf-summary">${summaryHtml(f)}</div>`]];
-  if (!sections.some(x => x[0] === runFormTab)) runFormTab = 'where';
+  if (!sections.some(x => x[0] === app.runFormTab)) app.runFormTab = 'where';
   for (const k in TAB_NUM) delete TAB_NUM[k];
   sections.forEach(([k], i) => { TAB_NUM[k] = i + 1; });
-  const at = sections.findIndex(x => x[0] === runFormTab), changed = formChangedTabs();
+  const at = sections.findIndex(x => x[0] === app.runFormTab), changed = formChangedTabs();
   const nav = (i, label) => i >= 0 && i < sections.length ? `<button data-sftab="${sections[i][0]}">${label}</button>` : '';
   return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
-    <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg('form') : ''}${runFormDirty ? '<span class="meta">changed</span>' : ''}
+    <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg('form') : ''}${app.runFormDirty ? '<span class="meta">changed</span>' : ''}
       <span style="margin-left:auto" class="row">${!isNew ? `<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>` : ''}
-        ${runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
+        ${app.runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
     ${restoreBanner()}
-    ${runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(runFormErr)}</div>` : ''}
-    <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div>
+    ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}
+    <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === app.runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div>
     <div class="sgrid"><div class="smain">
-    ${sections.map(([k, , title, help, body, extra], i) => `<div data-sfpanel="${k}" ${k === runFormTab ? '' : 'hidden'}>${step(i + 1, title, help, `<div id="sf-flow-${k}">${phFlowHtml(k, f)}</div>` + body, extra)}
+    ${sections.map(([k, , title, help, body, extra], i) => `<div data-sfpanel="${k}" ${k === app.runFormTab ? '' : 'hidden'}>${step(i + 1, title, help, `<div id="sf-flow-${k}">${phFlowHtml(k, f)}</div>` + body, extra)}
       <div class="row" style="margin-top:14px">${nav(i - 1, '← ' + (sections[i - 1] || [])[1])}<span style="margin-left:auto"></span>${nav(i + 1, (sections[i + 1] || [])[1] + ' →')}${k === 'summary' ? save : ''}</div></div>`).join('')}
     </div><aside class="sph" id="sf-ph">${placeholdersHtml()}</aside></div></div>`;
 }
@@ -6793,7 +6772,7 @@ function phCatalog(f) {
     add('build', 'where', [...unitCodes(u).flatMap(c => [c + '.prefix', c + '.build', c + '.src', c + '.variant']), ...byName.flatMap(b => [b + '.prefix', b + '.build', b + '.src', b + '.variant']), 'code', 'variant']);
   } else add('build', 'where', ['prefix', 'src', 'build', 'code', 'variant']);
   add('machine', 'where', ['machine', 'env', 'root']);
-  const p = runPrev;
+  const p = app.runPrev;
   for (const x of (p && p.placeholders) || []) add(x.group, x.group === 'point' ? 'varies' : x.group === 'vars' || x.group === 'runvars' || x.name.startsWith('sbatch:') ? 'config' : 'where', [x.name]);  // (vars, …)
   const vals = Object.fromEntries(((p && p.placeholders) || []).map(x => [x.name, x]));
   const exprOf = Object.fromEntries(((f && f.computed) || []).map(c => [c.name.trim(), '= ' + String(c.expr || '').trim()]));  // (as typed: before the preview)
@@ -6857,26 +6836,26 @@ const FORM_TAB = {name: 'where', title: 'where', description: 'where', tasks: 's
   scaling: 'varies', axes: 'varies', computed: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
-  if (!runFormOrig || runNew) return [];
-  const a = normForm(runFormOrig), b = normForm(cur || readStudyForm());
+  if (!app.runFormOrig || app.runNew) return [];
+  const a = normForm(app.runFormOrig), b = normForm(cur || readStudyForm());
   return Object.keys(FORM_TAB).filter(k => !same(a[k], b[k])).map(k => [k, a[k], b[k]]);
 }
 // Whether the study's settings have changes not saved (asked before leaving them): what is typed now against the study
 // as saved (a click, a tab, a control of the view, a field opened and left as it was: none); the TOML as typed against
 // the file; a version restored or a new study: until saved
 function formDirty() {
-  if (!runFormDirty) return false;
-  if (runNew || runRestore || !runFormOrig) return true;
+  if (!app.runFormDirty) return false;
+  if (app.runNew || app.runRestore || !app.runFormOrig) return true;
   if (runToml && runToml.on) return runToml.text !== runToml.orig;
-  return formChanges($('#study-form') ? undefined : runForm).length > 0;
+  return formChanges($('#study-form') ? undefined : app.runForm).length > 0;
 }
-function formChangedTabs() { return new Set(formChanges(runForm).map(([k]) => FORM_TAB[k])); }
+function formChangedTabs() { return new Set(formChanges(app.runForm).map(([k]) => FORM_TAB[k])); }
 function updateFormTabs() {  // (the marks of the changed tabs, and the summary, as the form is edited)
   if (!$('#study-form')) return;
   const ch = new Set(formChanges().map(([k]) => FORM_TAB[k]));
   document.querySelectorAll('#study-form [data-sftab] .dot').forEach(d => { d.hidden = !ch.has(d.parentNode.dataset.sftab); });
   const f = readStudyForm();
-  if (runFormTab === 'summary') { const e = $('#sf-summary'); if (e) e.innerHTML = summaryHtml(f); }
+  if (app.runFormTab === 'summary') { const e = $('#sf-summary'); if (e) e.innerHTML = summaryHtml(f); }
   const ph = $('#sf-ph'); if (ph) ph.innerHTML = placeholdersHtml(f);
   for (const k of ['varies']) { const e = $('#sf-flow-' + k); if (e) e.innerHTML = phFlowHtml(k, f); }
 }
@@ -6978,7 +6957,7 @@ function useRefs(u) {
   const names = useNames(u).filter(Boolean), t = String(u.text || ''), k = n => n.replace(/\W/g, '');
   if (['env', 'template'].includes(u.as)) return names;  // (the whole value, always)
   if (u.as === 'patch')  // (in the lines the edits chosen add)
-    return names.filter(n => ((runForm && runForm.patches) || []).filter(p => (u.patches || []).includes(p.file)).some(p => ptAdded(p.diff).some(l => new RegExp(`\\{${k(n)}(\\[\\d+\\])?\\}`).test(l))));
+    return names.filter(n => ((app.runForm && app.runForm.patches) || []).filter(p => (u.patches || []).includes(p.file)).some(p => ptAdded(p.diff).some(l => new RegExp(`\\{${k(n)}(\\[\\d+\\])?\\}`).test(l))));
   if (u.as === 'script' && u.src !== 'repo')  // (its environment: $NAME, ${NAME}, os.environ["NAME"], getenv("NAME"); the first also $VALUE)
     return names.filter((n, j) => new RegExp(`(\\$\\{?${k(n)}\\b|["']${k(n)}["'])`).test(t) || (j === 0 && /(\$\{?VALUE\b|["']VALUE["'])/.test(t)));
   if (!t.trim()) return names.slice(0, 1);  // (the default text: the value)
@@ -6998,7 +6977,7 @@ function useWarnHtml(u) {
 }
 function usePatchLinesHtml(u) {  // (the lines of the edits chosen that have the value)
   const re = new RegExp(`\\{${String(u.value || '').replace(/\W/g, '')}(\\[\\d+\\])?\\}`);
-  const ls = ((runForm && runForm.patches) || []).filter(p => (u.patches || []).includes(p.file)).flatMap(p => ptAdded(p.diff).filter(l => u.value && re.test(l)).map(l => [p.file, l.trim()]));
+  const ls = ((app.runForm && app.runForm.patches) || []).filter(p => (u.patches || []).includes(p.file)).flatMap(p => ptAdded(p.diff).filter(l => u.value && re.test(l)).map(l => [p.file, l.trim()]));
   return ls.length ? `<pre class="log" style="max-height:9em;margin:4px 0">${ls.slice(0, 12).map(([fl, l]) => `<span class="meta">${esc(fl)}:</span> ${ptMark(esc(l), [u.value])}`).join('\n')}${ls.length > 12 ? `\n… ${ls.length - 12} more` : ''}</pre>` : '';
 }
 // where each input file is named (the job script, a use's text, another input file, profiling): [{name, places}]
@@ -7069,7 +7048,7 @@ function partlyUsedValues(f) {
     ...(f.patches || []).flatMap(p => ptAdded(p.diff))].map(t => String(t || '')).join('\n');
   const nparts = n => {  // (the most parts its values have: as typed, else the preview's runs)
     const ax = (f.axes || []).find(a => a.name.trim() === n);
-    const vals = ax ? axisValues(ax) : ((runPrev && runPrev.runs) || []).map(r => r.values && r.values[n]).filter(v => v !== undefined && v !== null).map(valText);
+    const vals = ax ? axisValues(ax) : ((app.runPrev && app.runPrev.runs) || []).map(r => r.values && r.values[n]).filter(v => v !== undefined && v !== null).map(valText);
     return Math.max(0, ...vals.map(v => String(v).trim().split('x').length));
   };
   const wholeUse = n => (f.uses || []).some(u => {
@@ -7091,7 +7070,7 @@ function partlyUsedValues(f) {
 }
 function summaryHtml(f = readStudyForm()) {
   if (!f) return '';
-  const n = normForm(f), p = runPrev, codes = runMeta.codes || {}, c = codes[n.code] || {};
+  const n = normForm(f), p = app.runPrev, codes = runMeta.codes || {}, c = codes[n.code] || {};
   const row = (label, tab, v) => `<tr><th><a data-sftab="${tab}" title="Go to it">${label}</a></th><td>${v}</td></tr>`;
   const none = '<span class="meta">none</span>', list = xs => xs.length ? xs.map(x => `<code>${esc(x)}</code>`).join(' ') : none;
   const missing = [];
@@ -7113,11 +7092,11 @@ function summaryHtml(f = readStudyForm()) {
     if (j.profile.tool && !(j.script || '').includes('{profile}')) missing.push(['script', `{profile} in ${w} (where the profiler goes)`]);
     if (j.profile.tool === 'custom' && !(j.profile.command || '').trim()) missing.push(['script', `the profiler's command of ${w}`]);
   });
-  for (const [k, P] of Object.entries(runProf)) if (P.out && P.out.results && P.out.results.some(r => !r.ok)) missing.push(['script', `${P.out.tool} on ${P.out.results.filter(r => !r.ok).map(r => r.target).join(', ')}`]);
+  for (const [k, P] of Object.entries(app.runProf)) if (P.out && P.out.results && P.out.results.some(r => !r.ok)) missing.push(['script', `${P.out.tool} on ${P.out.results.filter(r => !r.ok).map(r => r.target).join(', ')}`]);
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w]) => `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
     : probs.length ? `<div class="banner err">${itemsHtml(probs, probHtml, 6)}</div>`
-    : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${runTest ? ` · Slurm test: ${esc(runTest.ok ? 'accepted' : runTest.ok === false ? 'refused' : runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
+    : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${app.runTest ? ` · Slurm test: ${esc(app.runTest.ok ? 'accepted' : app.runTest.ok === false ? 'refused' : app.runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
   const warns = !missing.length && p && (p.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(p.warnings, errHtml)}</div>` : '';
   const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (≤ ${fmtH(p.node_hours)} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(p.pick.target)}</span>` : '<span class="meta">see the preview</span>';
@@ -7125,14 +7104,14 @@ function summaryHtml(f = readStudyForm()) {
   const study = `<table class="kv">
     ${row('name', 'where', n.title.trim() ? esc(n.title.trim()) + (n.name ? ` <span class="meta">(id <code>${esc(n.name)}</code>)</span>` : '') : n.name ? `<code>${esc(n.name)}</code>` : none)}
     ${n.description ? row('description', 'where', mdBlock(n.description)) : ''}
-    ${runNew ? row('in', 'where', `<code>${esc(((runMeta.locations || []).find(l => l.pattern === runLoc) || {}).dir || '')}/</code><i>the next number</i>, given when it is created`) : ''}
+    ${app.runNew ? row('in', 'where', `<code>${esc(((runMeta.locations || []).find(l => l.pattern === app.runLoc) || {}).dir || '')}/</code><i>the next number</i>, given when it is created`) : ''}
     ${row('program', 'where', n.code ? `<code>${esc(n.code)}</code>, variant${n.variants.length !== 1 ? 's' : ''} ${list(n.variants)} · ${n.commit === 'follow' ? 'follows the code' : 'commit pinned when first submitted'}` : none)}
     ${row('machines', 'where', list(n.targets))}
     ${row('scaling', 'varies', esc(scalingText(n.scaling)))}
     ${row('other values', 'varies', n.axes.length ? n.axes.map(a => `<code>${esc(axisText(a))}</code>`).join('<br>') : none)}
     ${row('used as', 'varies', n.uses.length ? n.uses.map(u => `<code>${esc(useText(u))}</code>${USE_KIND[u.as] && USE_KIND[u.as][1] === 'build' ? ' <span class="pill build">a build per value</span>' : ''}`).join('<br>') : '<span class="meta">only as placeholders</span>')}
     ${row('runs', 'varies', pointCount(f) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
-    ${row('builds', 'build', (o => !o || o.error || !o.builds ? '<span class="meta">see <a data-sftab="build">Build</a></span>' : (bs => `${bs.filter(b => b.state === 'up to date').length} of ${bs.length} built` + [['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed']].map(([s, l]) => (k => k ? `, ${k} ${l}` : '')(bs.filter(b => b.state === s).length)).join('') + (runBuilds.sent !== JSON.stringify(f) ? ' <span class="meta">(before your last changes)</span>' : ''))(o.builds))(runBuilds.out))}
+    ${row('builds', 'build', (o => !o || o.error || !o.builds ? '<span class="meta">see <a data-sftab="build">Build</a></span>' : (bs => `${bs.filter(b => b.state === 'up to date').length} of ${bs.length} built` + [['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed']].map(([s, l]) => (k => k ? `, ${k} ${l}` : '')(bs.filter(b => b.state === s).length)).join('') + (app.runBuilds.sent !== JSON.stringify(f) ? ' <span class="meta">(before your last changes)</span>' : ''))(o.builds))(app.runBuilds.out))}
     ${row(jobsOf(n).length ? `job script 1` : 'job script', 'script', `${jobsOf(n).length ? `for ${jobMachines(n, 0).map(m => `<code>${esc(m)}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ` : ''}${sb.length ? sb.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>'}<div>${res}</div>`)}
     ${n.profile.tool ? row(jobsOf(n).length ? 'profiling 1' : 'profiling', 'script', `<code>${esc(profText(n.profile))}</code>${profOf(0).out && profOf(0).out.results ? ' · ' + profOf(0).out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(r.target)}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
     ${jobsOf(n).map((j, i) => row(`job script ${i + 2}`, 'script', `for ${(j.machines || []).map(m => `<code>${esc(m)}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ${(j.script || '').split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => `<code>${esc(l.replace(/^#SBATCH\s+/, ''))}</code>`).join(' ') || '<span class="meta">no #SBATCH lines</span>'}${j.tasks ? ` · tasks <code>${esc(j.tasks)}</code>` : ''}${j.profile.tool ? ` · profiled: <code>${esc(profText(j.profile))}</code>` : ''}`)).join('')}
@@ -7143,8 +7122,8 @@ function summaryHtml(f = readStudyForm()) {
     ${n.launcher || n.array_limit || n.hooks ? row('advanced', 'where', [n.launcher && `launcher ${esc(n.launcher)}`, n.array_limit && `at most ${esc(n.array_limit)} at a time`, n.hooks && 'hooks'].filter(Boolean).join(' · ')) : ''}
   </table>`;
   const ch = formChanges(f);
-  const changes = runNew ? '<p class="meta">A new study: nothing is saved yet. <b>Create</b> writes it (its study.toml, job script and files); nothing is submitted.</p>'
-    : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
+  const changes = app.runNew ? '<p class="meta">A new study: nothing is saved yet. <b>Create</b> writes it (its study.toml, job script and files); nothing is submitted.</p>'
+    : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${app.runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
     : '<p class="meta">None: the form is as it was saved.</p>';
   const unused = unusedValues(f);
   const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>`).join(', ')}.
@@ -7168,9 +7147,9 @@ Runs whose values differ only in the other parts would be the same. Use the othe
 }
 // a branch or tag added to the values of a value (a use "branch of the code")
 function addRefValue(name, r) {
-  runForm = readStudyForm(); runFormDirty = true;
-  const ax = (runForm.axes || []).find(a => a.name.trim() === name);
-  if (!ax) runForm.axes = [...(runForm.axes || []), {name, values: r, zip: ''}];
+  app.runForm = readStudyForm(); app.runFormDirty = true;
+  const ax = (app.runForm.axes || []).find(a => a.name.trim() === name);
+  if (!ax) app.runForm.axes = [...(app.runForm.axes || []), {name, values: r, zip: ''}];
   else if (!axisValues(ax).map(x => x.trim()).includes(r)) ax.values = ax.values.trim() ? ax.values.replace(/[,\s]*$/, '') + ', ' + r : r;
   renderRunInnerKeep();
   setTimeout(() => { const i = $('#sf-ref-' + name.replace(/\W/g, '_')); if (i) i.focus(); }, 0);
@@ -7218,24 +7197,21 @@ function profIsHtml(pr) {
   return c ? `<code>{profile}</code> in the job script is, in ${(pr.runs || 'first') === 'all' ? 'every run' : 'repeat 1 (empty in the other repeats)'}:<pre class="mono profis">${esc(c)}</pre>`
     : '<code>{profile}</code>: the command above, once there is one';
 }
-let runProf = {};  // (the profiler check of each job script: 0 the first, k the k-th of [[job]])
-const profOf = k => runProf[k] || (runProf[k] = {busy: false, out: null});
-let jobPickOpen = null;  // (the job script whose machine list is open)
+const profOf = k => app.runProf[k] || (app.runProf[k] = {busy: false, out: null});
 const jobsOf = f => (f && f.jobs) || [];
 const jobMachines = (f, k) => k ? (jobsOf(f)[k - 1] || {}).machines || [] : (f.targets || []).filter(t => !jobsOf(f).some(j => (j.machines || []).includes(t)));
 const jobProfiles = f => [f.profile || {}, ...jobsOf(f).map(j => j.profile || {})];
 function jobPickHtml(f, k) {  // (the machines of job script k: ticking one takes it from the job script that has it)
   const own = jobMachines(f, k), owner = t => { const i = jobsOf(f).findIndex(j => (j.machines || []).includes(t)); return i + 1; };
-  return `<details class="jpick" data-job="${k}" ${jobPickOpen === k ? 'open' : ''}><summary>for ${own.length ? own.map(t => `<b>${esc(t)}</b>`).join(', ') : `<span class="meta">${k ? 'no machine yet: choose' : 'no machine: each has a job script of its own below'}</span>`}</summary><div class="jpick-list notform">${(f.targets || []).map(t => {
+  return `<details class="jpick" data-job="${k}" ${app.jobPickOpen === k ? 'open' : ''}><summary>for ${own.length ? own.map(t => `<b>${esc(t)}</b>`).join(', ') : `<span class="meta">${k ? 'no machine yet: choose' : 'no machine: each has a job script of its own below'}</span>`}</summary><div class="jpick-list notform">${(f.targets || []).map(t => {
     const mine = own.includes(t), o = owner(t);
     return `<label><input type="checkbox" data-jm="${esc(t)}" data-job="${k}" ${mine ? 'checked' : ''} ${!k && mine ? 'disabled title="Tick it in another job script to give it one of its own"' : ''}> ${esc(t)}${!mine ? ` <span class="meta">(now job script ${o + 1})</span>` : ''}</label>`; }).join('')}</div></details>`;
 }
-let jobOpen = {};  // (with several job scripts: k open (true); not set: closed. The only one: always open)
-const jobIsOpen = (f, k) => !jobsOf(f).length || !!jobOpen[k];
+const jobIsOpen = (f, k) => !jobsOf(f).length || !!app.jobOpen[k];
 const jobCaret = (f, k) => `<a class="jcaret" data-jtoggle="${k}" title="Open or close job script ${k + 1}">${jobIsOpen(f, k) ? '▾' : '▸'}</a>`;
 function jobToggle(k, open) {  // (without drawing the form anew: its fields stay as they are)
   const b = $(`#study-form [data-jbody="${k}"]`); if (!b) return;
-  open = open ?? b.hidden; jobOpen[k] = open; b.hidden = !open;
+  open = open ?? b.hidden; app.jobOpen[k] = open; b.hidden = !open;
   const c = $(`#study-form a.jcaret[data-jtoggle="${k}"]`); if (c) c.textContent = open ? '▾' : '▸';
 }
 function jobCardsHtml(f) {  // (the job scripts of some machines: [[job]], each its script, tasks and profiling)
@@ -7251,7 +7227,7 @@ function jobAddHtml(f) {  // (another job script, for machines chosen: at the to
 }
 let runShared = {busy: false, out: null, study: null};  // (the study's shared directories on its machines: Repeats)
 function sharedHtml() {
-  const o = runShared.study === runSel ? runShared.out : null;
+  const o = runShared.study === app.runSel ? runShared.out : null;
   if (!o) return '';
   if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
   const kb = k => fmtBytes(k * 1024);
@@ -7261,9 +7237,9 @@ function sharedHtml() {
       <button class="small" data-shdel="${esc(m.machine)}" title="Delete the directories ticked on ${esc(m.machine)} (a directory with all in it)">Delete ticked</button>`}</div>`).join('');
 }
 async function sharedLoad(del) {
-  runShared = {busy: true, out: runShared.study === runSel ? runShared.out : null, study: runSel};
+  runShared = {busy: true, out: runShared.study === app.runSel ? runShared.out : null, study: app.runSel};
   const b = $('[data-shlist]'); if (b) b.classList.add('busy');
-  try { runShared.out = await api(`/api/study/${encodeURIComponent(runSel)}/shared`, del ? {delete: del} : {}); }
+  try { runShared.out = await api(`/api/study/${encodeURIComponent(app.runSel)}/shared`, del ? {delete: del} : {}); }
   catch (e) { runShared.out = {...(runShared.out || {machines: []}), error: e.message}; }
   runShared.busy = false;
   const b2 = $('[data-shlist]'); if (b2) b2.classList.remove('busy');
@@ -7298,7 +7274,7 @@ function profileHtml(f, k = 0) {  // (of job script k: 0 the first, k the k-th o
       <li>The tool has to be on the compute nodes: load it in <i>setup</i> (e.g. <code>${esc(T[2])}</code>; ${tool.startsWith('roc') ? 'it comes with ROCm: <code>module load rocm</code>, or the machine\'s own module' : 'on some machines it comes with <code>cudatoolkit</code> or the NVIDIA HPC SDK'}). <b>Check on the machines</b> looks for it on a login node, in the environment a profiled run has (in its uenv, if it runs in one).</li></ul></div></details>` : ''}`;
   return k ? html.replace(/ data-s="/g, ' data-j="') : html;
 }
-const profWarnHtml = () => runPrev && (runPrev.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(runPrev.warnings, errHtml)}</div>` : '';
+const profWarnHtml = () => app.runPrev && (app.runPrev.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(app.runPrev.warnings, errHtml)}</div>` : '';
 function profCheckHtml(k = 0) {
   const o = profOf(k).out;
   if (!o) return '';
@@ -7307,10 +7283,10 @@ function profCheckHtml(k = 0) {
     : `<span class="bad">no ${esc(o.tool)} there</span> <span class="meta">— load it in setup (a module), or ask the machine's admins${r.text ? ': ' + esc(r.text) : ''}</span>`}${r.uenv ? ` <span class="meta" title="it looked inside the uenv the runs have (#SBATCH --uenv, --view)">(in <code>${esc(r.uenv)}</code>)</span>` : ''}</div>`).join('')}</div>`;
 }
 async function profCheck(k = 0) {  // (the profiler of job script k, on its machines)
-  runForm = readStudyForm();
-  const P = runProf[k] = {busy: true, out: null};
+  app.runForm = readStudyForm();
+  const P = app.runProf[k] = {busy: true, out: null};
   const b = $(`[data-sprof="${k}"]`); if (b) { b.disabled = true; b.classList.add('busy'); }
-  try { P.out = await api('/api/studies/profile-check', {name: runNew ? null : runSel, location: runLoc, form: runForm, job: k}); } catch (e) { P.out = {error: e.message}; }
+  try { P.out = await api('/api/studies/profile-check', {name: app.runNew ? null : app.runSel, location: app.runLoc, form: app.runForm, job: k}); } catch (e) { P.out = {error: e.message}; }
   P.busy = false;
   const b2 = $(`[data-sprof="${k}"]`); if (b2) { b2.disabled = false; b2.classList.remove('busy'); }
   const o = $(`#sf-profcheck${k || ''}`); if (o) o.innerHTML = profCheckHtml(k);
@@ -7325,17 +7301,17 @@ function tryHtml() {
     ${runTry.src && o.files ? `<div class="meta">its files: ${o.files.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}`;
 }
 async function tryExtract() {
-  runForm = readStudyForm();
+  app.runForm = readStudyForm();
   runTry.busy = true; runTry.out = null;
   const b = $('[data-stry]'); if (b) { b.disabled = true; b.classList.add('busy'); }
-  const body = {name: runNew ? null : runSel, form: runForm, ...(runTry.src ? {run: +runTry.src} : {sample: {file: runTry.file || 'stdout', text: runTry.text}})};
+  const body = {name: app.runNew ? null : app.runSel, form: app.runForm, ...(runTry.src ? {run: +runTry.src} : {sample: {file: runTry.file || 'stdout', text: runTry.text}})};
   try { runTry.out = await api('/api/studies/extract', body); } catch (e) { runTry.out = {error: e.message}; }
   runTry.busy = false;
   if (b && document.body.contains(b)) { b.disabled = false; b.classList.remove('busy'); }
   const o = $('#sf-tryout'); if (o) o.innerHTML = tryHtml();
 }
 function pointsHtml() {
-  const p = runPrev;
+  const p = app.runPrev;
   if (!p || !p.runs || !p.runs.length) return '';
   const seen = new Set(), pts = p.runs.filter(r => !seen.has(r.slug) && seen.add(r.slug));
   const keys = [...new Set(pts.flatMap(r => Object.keys(r.values || {})))];
@@ -7348,12 +7324,12 @@ function pointsHtml() {
 }
 // ({launcher} on each machine of the study: it is the machine's)
 function phEach(name) {
-  const ms = (runPrev && runPrev.machines) || [];
+  const ms = (app.runPrev && app.runPrev.machines) || [];
   if (name !== 'launcher' || ms.length < 2) return '';
   return ms.map(m => `<div class="phc part" title="{launcher} on ${esc(m.target)} (${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'})${m.launch_error ? ': ' + esc(m.launch_error) : ''}"><span class="meta mono">${m.code ? esc(m.code) + ' @ ' : ''}${esc(m.target)}</span><span class="mono">${m.launch === undefined ? '–' : esc(m.launch) || '<i class="meta">empty</i>'}</span></div>`).join('');
 }
-function placeholdersHtml(f = runForm) {
-  const p = runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
+function placeholdersHtml(f = app.runForm) {
+  const p = app.runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script and the files. Click one to write it where the cursor is; the number is the tab that defines it.
     <ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{nodes_grid[0] * node_ranks[0]}</code>, <code>{size[3] / nodes_grid[3]}</code>, <code>{max(nodes, 2)}</code>: arithmetic of values and their parts (<code>+ - * / // % **</code>, <code>( )</code>, prod, sum, min, max, round …), worked out for each run; grids part by part (<code>{nodes_grid * node_ranks}</code>: <code>1x1x2x2 * 1x2x2x2</code> = <code>1x2x4x4</code>). To name one: a computed value (What varies)</li><li><code>{sbatch:cpus_per_task}</code>: an sbatch option the configuration sets (of the machine, its environment or the code: under Machine), also in arithmetic: <code>{min(ntasks, sbatch:ntasks_per_node)}</code></li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
     ${has ? `Values: of ${esc(p.pick.slug)} on ${esc(p.pick.target)}.` : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
@@ -7368,23 +7344,23 @@ function placeholdersHtml(f = runForm) {
   }).join('');
 }
 function previewHtml() {
-  const p = runPrev;
+  const p = app.runPrev;
   if (!p) return `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : 'Shown as soon as the form gives a run.'}</p>`;
   if (p.error && !p.script) return `<div class="banner err">${errHtml(p.error)}</div>`;
   const opts = (p.runs || []).filter(r => r.target);
   const key = r => [r.target, r.slug, r.rep].map(x => encodeURIComponent(x)).join(' '), cur = key(p.pick);  // (not \0: an attribute cannot hold it)
-  const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ...(p.build ? [['build', 'the build (compile-time values)']] : []), ...((p.build && p.build.edits) || runSrc.out || runSrc.busy ? [['source', 'changes to the source']] : [])];
-  if (!tabs.some(t => t[0] === runPrevTab)) runPrevTab = 'script';
-  const text = runPrevTab === 'script' ? p.script : runPrevTab === 'build' ? buildText(p.build) : (p.files || {})[runPrevTab.slice(5)];
-  const t = runTest;
+  const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ...(p.build ? [['build', 'the build (compile-time values)']] : []), ...((p.build && p.build.edits) || app.runSrc.out || app.runSrc.busy ? [['source', 'changes to the source']] : [])];
+  if (!tabs.some(t => t[0] === app.runPrevTab)) app.runPrevTab = 'script';
+  const text = app.runPrevTab === 'script' ? p.script : app.runPrevTab === 'build' ? buildText(p.build) : (p.files || {})[app.runPrevTab.slice(5)];
+  const t = app.runTest;
   return `<div class="row"><select id="sf-pick" style="max-width:100%">${opts.map(r => `<option value="${esc(key(r))}" ${key(r) === cur ? 'selected' : ''} ${r.problem ? 'disabled' : ''}>${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · repeat ' + r.rep : ''}${r.problem ? ' (problem)' : ''}</option>`).join('')}</select>
       <button data-stest class="${runTestBusy ? 'busy' : ''}" ${runTestBusy || p.launcher !== 'slurm' ? 'disabled' : ''} title="${p.launcher === 'slurm' ? 'sbatch --test-only on the machine: whether Slurm accepts it, and when it would start (nothing runs)' : 'runs without Slurm (the shell launcher)'}">Test with Slurm</button></div>
     ${t ? `<div class="banner ${t.ok ? 'info' : 'err'}" style="margin:8px 0 0">${t.ok === null ? '' : t.ok ? '✓ ' : '✗ '}${esc(t.text)}</div>` : ''}
     <div class="meta" style="margin-top:6px">${esc(p.launcher === 'slurm' ? 'Slurm' : 'without Slurm (one after another)')} · ${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, <span title="${esc(p.res.ntasks_from ? 'from ' + p.res.ntasks_from : 'nothing gives the number of tasks: set tasks per run (Job script)')}">${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.ntasks_from ? '' : ' <span class="bad">(a guess)</span>'}</span>${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` · ≤ ${fmtH(p.node_hours)} node-hours` : ' · no --time: node-hours unknown'} · in <span class="mono">${esc(p.run_dir)}</span></div>
     ${p.dropped && p.dropped.length ? `<div class="meta" style="color:var(--warn)">left out (shipyard sets them): ${p.dropped.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}
     ${(p.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${itemsHtml(p.problems, probHtml, 5)}</div>` : ''}
-    <div class="tabs">${tabs.map(([k, l]) => `<a class="${runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
-    ${runPrevTab === 'script' && p.job ? jobHtml(p) : runPrevTab === 'script' && pvMachines(p).length > 1 ? pvMachinesHtml(p) : runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${runPrevTab.startsWith('file:') ? langOf(runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
+    <div class="tabs">${tabs.map(([k, l]) => `<a class="${app.runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
+    ${app.runPrevTab === 'script' && p.job ? jobHtml(p) : app.runPrevTab === 'script' && pvMachines(p).length > 1 ? pvMachinesHtml(p) : app.runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${app.runPrevTab.startsWith('file:') ? langOf(app.runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
 }
 // The job script as it is submitted, for the run picked on one of the study's machines, and how it comes about (like a
 // build's Commands): shipyard's own #SBATCH lines, the options of the layers (each in the colour of the one it is from;
@@ -7521,9 +7497,9 @@ function ptPlaceholders(diff, names) {  // ({used: ['{size[1]}', …], other: ['
 const ptMark = (html, names) => names.length ? html.replace(new RegExp(`\\{(${names.map(n => n.replace(/\W/g, '')).join('|')})(\\[\\d+\\])?\\}`, 'g'), m => `<mark class="ptph">${m}</mark>`) : html;
 const ptCount = d => [(d.match(/^\+(?!\+\+ )/gm) || []).length, (d.match(/^-(?!-- )/gm) || []).length];
 // (the edits opened, of this study: they stay open as the list is redrawn; one just saved opens)
-const ptShown = new Set(), ptShowKey = file => `${runSel || ''}\0${file}`;
+const ptShown = new Set(), ptShowKey = file => `${app.runSel || ''}\0${file}`;
 // (a study's input files opened: by name, they stay open as the form is redrawn; a new one is open)
-const sfFileShown = new Set(), sfFileKey = name => `${runSel || ''}\0${name}`;
+const sfFileShown = new Set(), sfFileKey = name => `${app.runSel || ''}\0${name}`;
 const sfFileSum = text => { const n = (text || '').replace(/\n$/, '').split('\n').length; return text && text.trim() ? `${n} line${n > 1 ? 's' : ''}` : 'empty'; };
 $('#run-view').addEventListener('click', ev => {
   const row = ev.target.closest('.srow.fcoll > .row');
@@ -7537,20 +7513,20 @@ $('#run-view').addEventListener('input', ev => {  // (renamed while open: stays 
   if (s) sfFileShown.add(sfFileKey(ev.target.value));
 });
 function patchEditsHtml() {
-  const ps = (runForm && runForm.patches) || [];
+  const ps = (app.runForm && app.runForm.patches) || [];
   if (!ps.length) return '<p class="meta">No edits: the code is built as it is.</p>';
-  const names = ptValueNames(runForm);
-  return ps.map((p, i) => { const [a, r] = ptCount(p.diff), ph = ptPlaceholders(p.diff, ptNamesFor(runForm, p.file));
+  const names = ptValueNames(app.runForm);
+  return ps.map((p, i) => { const [a, r] = ptCount(p.diff), ph = ptPlaceholders(p.diff, ptNamesFor(app.runForm, p.file));
     const phs = (ph.used.length ? `<div class="meta">fills in ${ph.used.map(x => `<code>${esc(x)}</code>`).join(', ')} for each point: compile time, a build per value${ph.used.length > 1 ? ' (combination)' : ''}</div>` : '')
       + (ph.other.length ? (([el, no]) => (el.length ? `<div class="meta">${el.map(x => `<code>${esc(x)}</code>`).join(', ')}: a value used as patch of other edits (<a data-sftab="varies">What varies</a>), left as ${el.length > 1 ? 'they are' : 'it is'} here</div>` : '')
         + (no.length ? `<div class="meta">${no.map(x => `<code>${esc(x)}</code>`).join(', ')}: no value of the study, left as ${no.length > 1 ? 'they are' : 'it is'}</div>` : ''))(
         [ph.other.filter(x => names.includes(x.replace(/^\{(\w+).*$/, '$1'))), ph.other.filter(x => !names.includes(x.replace(/^\{(\w+).*$/, '$1')))]) : '');
     return `<div class="srcstep pcoll${ptShown.has(ptShowKey(p.file)) ? '' : ' closed'}" data-ptfile="${esc(p.file)}"><div class="row"><a class="subtog" title="open / close: its diff">▸</a><span class="num">${i + 1}</span><code>${esc(p.file)}</code>${ph.used.length ? ` <span class="meta ptsum" title="a build per value">fills in ${ph.used.map(esc).join(', ')}</span>` : ''}<span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
-      <span style="margin-left:auto"></span>${p.code || formCodes(runForm).length > 1 ? `<span class="pill${p.code ? '' : ' bad'}" title="the code it edits">${esc(p.code || 'which code?')}</span>` : ''}<button class="small" data-ptopen="${esc(p.file)}" data-ptcode="${esc(p.code || '')}">Edit</button><button class="small" data-ptrm="${i}" title="Remove this edit: the file as it is in the code">Remove</button></div>
-      ${phs}<pre class="log sdiff" style="max-height:40vh">${ptMark(gitDiffHtml(p.diff.replace(/\n$/, '')), ptNamesFor(runForm, p.file))}</pre></div>`; }).join('');
+      <span style="margin-left:auto"></span>${p.code || formCodes(app.runForm).length > 1 ? `<span class="pill${p.code ? '' : ' bad'}" title="the code it edits">${esc(p.code || 'which code?')}</span>` : ''}<button class="small" data-ptopen="${esc(p.file)}" data-ptcode="${esc(p.code || '')}">Edit</button><button class="small" data-ptrm="${i}" title="Remove this edit: the file as it is in the code">Remove</button></div>
+      ${phs}<pre class="log sdiff" style="max-height:40vh">${ptMark(gitDiffHtml(p.diff.replace(/\n$/, '')), ptNamesFor(app.runForm, p.file))}</pre></div>`; }).join('');
 }
 function ptListHtml() {
-  const P = runPatch, q = P.find.trim().toLowerCase(), edited = new Set(((runForm && runForm.patches) || []).filter(ptMine).map(p => p.file));
+  const P = app.runPatch, q = P.find.trim().toLowerCase(), edited = new Set(((app.runForm && app.runForm.patches) || []).filter(ptMine).map(p => p.file));
   if (!P.files) return '';
   if (P.browse && !q) return '';
   const hits = q ? P.files.filter(f => f.toLowerCase().includes(q)) : P.files.length <= 40 ? P.files : [];
@@ -7559,7 +7535,7 @@ function ptListHtml() {
 }
 // The source as a tree (Browse): {dir ('' or 'a/b/'): {dirs: [names], files: [names]}}, made once per file list.
 function ptTree() {
-  const P = runPatch;
+  const P = app.runPatch;
   if (P.tree && P.tree.of === P.files) return P.tree.dirs;
   const dirs = {'': {dirs: new Set(), files: []}};
   for (const f of P.files || []) {
@@ -7578,9 +7554,9 @@ function ptTree() {
   return dirs;
 }
 function ptTreeHtml() {
-  const P = runPatch;
+  const P = app.runPatch;
   if (!P.browse || !P.files) return '';
-  const dirs = ptTree(), edited = ((runForm && runForm.patches) || []).map(p => p.file);
+  const dirs = ptTree(), edited = ((app.runForm && app.runForm.patches) || []).map(p => p.file);
   const row = (depth, html) => `<div style="padding-left:${8 + depth * 16}px">${html}</div>`;
   const walk = (at, depth) => {
     const d = dirs[at];
@@ -7592,75 +7568,75 @@ function ptTreeHtml() {
   return `<div class="ptlist pttree">${walk('', 0)}</div>`;
 }
 function ptEditorHtml() {
-  const o = runPatch.open;
+  const o = app.runPatch.open;
   if (!o) return '';
   if (o.busy) return '<p class="meta pulse">opening…</p>';
   if (o.loadErr) return `<div class="banner err">${esc(o.loadErr)}</div>`;
   return `<div class="pteditor"><div class="row" style="margin:6px 0"><b><code>${esc(o.file)}</code></b><span class="meta">at ${esc(o.sha)}</span>
       <span style="margin-left:auto"></span><button class="primary${o.saving ? ' busy' : ''}" data-ptsave ${o.saving ? 'disabled' : ''}>Save edit</button><button data-ptclose>Close</button></div>
     ${o.error ? `<div class="banner warn">${esc(o.error)}</div>` : ''}
-    ${(names => names.length ? `<div class="row meta" style="margin:4px 0;gap:6px">a value in a line you add or change is filled in for each point (a build per value): ${names.map(n => `<a class="phchip" data-ptph="{${esc(n)}}" title="Insert {${esc(n)}} at the cursor (a part of 8x4x2: {${esc(n)}[0]}, {${esc(n)}[1]}, …)"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '')(ptValueNames(runForm || {}))}
+    ${(names => names.length ? `<div class="row meta" style="margin:4px 0;gap:6px">a value in a line you add or change is filled in for each point (a build per value): ${names.map(n => `<a class="phchip" data-ptph="{${esc(n)}}" title="Insert {${esc(n)}} at the cursor (a part of 8x4x2: {${esc(n)}[0]}, {${esc(n)}[1]}, …)"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '')(ptValueNames(app.runForm || {}))}
     <textarea id="pt-text" class="mono" rows="28" spellcheck="false" wrap="off">${esc(o.text)}</textarea>
     <div class="meta" id="pt-msg">${esc(o.msg || '')}</div></div>`;
 }
 function patchHtml() {
-  const P = runPatch, f = runForm || {};
-  if (runFormTab === 'patch' && !P.busy && (!P.files && !P.err || P.key !== ptKey())) setTimeout(loadPatchFiles, 0);  // (shown: its files)
+  const P = app.runPatch, f = app.runForm || {};
+  if (app.runFormTab === 'patch' && !P.busy && (!P.files && !P.err || P.key !== ptKey())) setTimeout(loadPatchFiles, 0);  // (shown: its files)
   const finder = P.err ? `<div class="banner err">${esc(P.err)}</div>` : !P.files ? `<p class="meta${P.busy ? ' pulse' : ''}">${P.busy ? 'the files of the source…' : ''}</p>`
     : `<div class="row"><button data-ptbrowse class="${P.browse ? 'on' : ''}" title="The source as a tree of folders: choose a file in it">${P.browse ? 'Hide the tree' : 'Browse…'}</button>
         <input type="text" id="pt-find" value="${esc(P.find)}" placeholder="or find a file: part of its path (e.g. main.c)" spellcheck="false" class="mono" style="flex:1">
-        ${(fc => fc.length > 1 ? `<span class="segs" style="margin-bottom:0" title="whose source: an edit is of one code">${fc.map(x => `<a class="${x === ptCodeOf() ? 'on' : ''}" data-ptpcode="${esc(x)}">${esc(x)}</a>`).join('')}</span>` : '')(formCodes(runForm))}
+        ${(fc => fc.length > 1 ? `<span class="segs" style="margin-bottom:0" title="whose source: an edit is of one code">${fc.map(x => `<a class="${x === ptCodeOf() ? 'on' : ''}" data-ptpcode="${esc(x)}">${esc(x)}</a>`).join('')}</span>` : '')(formCodes(app.runForm))}
         <span class="meta">${esc(P.code)}:${esc(P.variant)} at ${esc(P.sha)} · ${P.files.length} files</span></div><div id="pt-tree">${ptTreeHtml()}</div><div id="pt-list">${ptListHtml()}</div>`;
   return `<div class="subhead">Edits <span class="help">applied in this order, each the change of one file (git diff); a build of the code without them, or with others, is a build of its own. A value of the study in a line added or changed (<code>{N}</code>, <code>{size[1]}</code>) is filled in for each point: a build per value, as a value used at compile time</span></div>
     <div id="pt-edits">${patchEditsHtml()}</div>
     <div class="notform"><div class="subhead">Edit a file <span class="help">of the source the study builds: its first variant${(f.variants || []).length > 1 ? ' (the others get the same edits: they must apply there too)' : ''}, at the commit its builds use (pinned, or the variant's now)</span></div>
     ${finder}<div id="pt-editor">${ptEditorHtml()}</div></div>`;
 }
-const ptCodeOf = () => { const fc = formCodes(runForm); return fc.length > 1 ? (fc.includes(runPatch.pcode) ? runPatch.pcode : fc[0]) : ''; };  // (several codes: whose source the tab edits)
+const ptCodeOf = () => { const fc = formCodes(app.runForm); return fc.length > 1 ? (fc.includes(app.runPatch.pcode) ? app.runPatch.pcode : fc[0]) : ''; };  // (several codes: whose source the tab edits)
 const ptForm = () => ({...readStudyForm(), patch_code: ptCodeOf()});
 const ptMine = x => (x.code || '') === ptCodeOf();
 const ptKey = () => { const f = readStudyForm() || {}, c = ptCodeOf(); return JSON.stringify([f.code, c, (((f.variants_of || {})[c]) || f.variants || [])[0], f.commit]); };
 async function loadPatchFiles(force) {
-  const P = runPatch;
+  const P = app.runPatch;
   if (P.busy || (!force && P.files && P.key === ptKey())) return;
   P.busy = true; P.err = null; P.key = ptKey(); const was = P.key;
   const e = $('#sf-patch'); if (e) e.innerHTML = patchHtml();
-  try { const r = await api('/api/studies/source-files', {name: runNew ? null : runSel, form: ptForm()}); Object.assign(P, {files: r.files, sha: r.sha, code: r.code, variant: r.variant}); }
+  try { const r = await api('/api/studies/source-files', {name: app.runNew ? null : app.runSel, form: ptForm()}); Object.assign(P, {files: r.files, sha: r.sha, code: r.code, variant: r.variant}); }
   catch (err) { P.err = err.message; P.files = null; }
   P.busy = false;
-  if (runPatch === P && P.key === was) { const e2 = $('#sf-patch'); if (e2) e2.innerHTML = patchHtml(); }
+  if (app.runPatch === P && P.key === was) { const e2 = $('#sf-patch'); if (e2) e2.innerHTML = patchHtml(); }
 }
-const ptDirty = () => { const o = runPatch.open, t = $('#pt-text'); return !!(o && t && !o.busy && t.value !== o.saved); };
+const ptDirty = () => { const o = app.runPatch.open, t = $('#pt-text'); return !!(o && t && !o.busy && t.value !== o.saved); };
 async function ptOpen(file) {
-  if (ptDirty() && !confirm(`Discard what you changed in ${runPatch.open.file} (not saved as an edit)?`)) return;
-  const p = ((runForm && runForm.patches) || []).find(x => x.file === file && ptMine(x));
-  const o = runPatch.open = {file, busy: true};
-  file.split('/').slice(0, -1).forEach((_, i, a) => runPatch.dirs.add(a.slice(0, i + 1).join('/') + '/'));
+  if (ptDirty() && !confirm(`Discard what you changed in ${app.runPatch.open.file} (not saved as an edit)?`)) return;
+  const p = ((app.runForm && app.runForm.patches) || []).find(x => x.file === file && ptMine(x));
+  const o = app.runPatch.open = {file, busy: true};
+  file.split('/').slice(0, -1).forEach((_, i, a) => app.runPatch.dirs.add(a.slice(0, i + 1).join('/') + '/'));
   const ed = $('#pt-editor'), list = $('#pt-list'), tree = $('#pt-tree');
   if (ed) ed.innerHTML = ptEditorHtml(); if (list) list.innerHTML = ptListHtml(); if (tree) tree.innerHTML = ptTreeHtml();
-  try { const r = await api('/api/studies/source-file', {name: runNew ? null : runSel, form: ptForm(), file, diff: p ? p.diff : null}); Object.assign(o, {sha: r.sha, text: r.text, saved: r.text, error: r.error}); }
+  try { const r = await api('/api/studies/source-file', {name: app.runNew ? null : app.runSel, form: ptForm(), file, diff: p ? p.diff : null}); Object.assign(o, {sha: r.sha, text: r.text, saved: r.text, error: r.error}); }
   catch (err) { o.loadErr = err.message; }
   o.busy = false;
-  if (runPatch.open === o) { const e = $('#pt-editor'); if (e) { e.innerHTML = ptEditorHtml(); const t = $('#pt-text'); if (t) t.focus(); } }
+  if (app.runPatch.open === o) { const e = $('#pt-editor'); if (e) { e.innerHTML = ptEditorHtml(); const t = $('#pt-text'); if (t) t.focus(); } }
 }
 function ptChanged() {  // (the edits changed: the form is changed)
-  if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !(h.nextElementSibling && h.nextElementSibling.matches('.meta'))) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
+  if (!app.runFormDirty) { app.runFormDirty = true; const h = $('#study-form h3'); if (h && !(h.nextElementSibling && h.nextElementSibling.matches('.meta'))) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
   const e = $('#pt-edits'); if (e) e.innerHTML = patchEditsHtml();
   const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml();
   const tr = $('#pt-tree'); if (tr) tr.innerHTML = ptTreeHtml();
-  updateFormTabs(); runSrc.out = null;
+  updateFormTabs(); app.runSrc.out = null;
 }
 async function ptSave() {
-  const o = runPatch.open, t = $('#pt-text');
+  const o = app.runPatch.open, t = $('#pt-text');
   if (!o || !t) return;
   o.saving = true; const text = t.value, b = $('[data-ptsave]'); if (b) { b.disabled = true; b.classList.add('busy'); }
   try {
-    const r = await api('/api/studies/patch-diff', {name: runNew ? null : runSel, form: ptForm(), file: o.file, text});
-    const ps = [...(runForm.patches || [])], i = ps.findIndex(x => x.file === o.file && ptMine(x)), pc = ptCodeOf();
+    const r = await api('/api/studies/patch-diff', {name: app.runNew ? null : app.runSel, form: ptForm(), file: o.file, text});
+    const ps = [...(app.runForm.patches || [])], i = ps.findIndex(x => x.file === o.file && ptMine(x)), pc = ptCodeOf();
     if (!r.diff.trim()) { if (i >= 0) ps.splice(i, 1); o.msg = i >= 0 ? 'the same as in the code: its edit is removed' : 'nothing changed'; }
     else { const e = {file: o.file, diff: r.diff, ...(pc ? {code: pc} : {})}; if (i >= 0) ps[i] = e; else ps.push(e); const [a, rm] = ptCount(r.diff); o.msg = `saved as an edit (+${a} −${rm}): listed above; the study's Save keeps it`; }
     ptShown.add(ptShowKey(o.file));
-    runForm.patches = ps; o.saved = text; o.error = null; ptChanged();
+    app.runForm.patches = ps; o.saved = text; o.error = null; ptChanged();
   } catch (err) { o.msg = err.message; }
   o.saving = false; if (b) { b.disabled = false; b.classList.remove('busy'); }
   const m = $('#pt-msg'); if (m) m.textContent = o.msg;
@@ -7672,7 +7648,7 @@ $('#run-view').addEventListener('click', ev => {  // (an edit: open, close)
   s.classList.toggle('closed', !open); open ? ptShown.add(k) : ptShown.delete(k);
 });
 $('#run-view').addEventListener('input', ev => {
-  if (ev.target.id === 'pt-find') { runPatch.find = ev.target.value; const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml(); }
+  if (ev.target.id === 'pt-find') { app.runPatch.find = ev.target.value; const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml(); }
 });
 $('#run-view').addEventListener('keydown', ev => {
   if (ev.target.id !== 'pt-text') return;
@@ -7688,24 +7664,24 @@ $('#run-view').addEventListener('click', ev => {
   if (!t.closest('#sf-patch')) return;
   const op = t.closest('[data-ptopen]'), rm = t.closest('[data-ptrm]'), dir = t.closest('[data-ptdir]');
   const pcs = t.closest('[data-ptpcode]');
-  if (pcs || op && op.dataset.ptcode !== undefined && formCodes(runForm).length > 1 && op.dataset.ptcode && op.dataset.ptcode !== ptCodeOf()) {  // (another code's source)
-    if (ptDirty() && !confirm(`Discard what you changed in ${runPatch.open.file} (not saved as an edit)?`)) return;
-    runPatch.pcode = pcs ? pcs.dataset.ptpcode : op.dataset.ptcode; runPatch.open = null;
+  if (pcs || op && op.dataset.ptcode !== undefined && formCodes(app.runForm).length > 1 && op.dataset.ptcode && op.dataset.ptcode !== ptCodeOf()) {  // (another code's source)
+    if (ptDirty() && !confirm(`Discard what you changed in ${app.runPatch.open.file} (not saved as an edit)?`)) return;
+    app.runPatch.pcode = pcs ? pcs.dataset.ptpcode : op.dataset.ptcode; app.runPatch.open = null;
     const file = op && op.dataset.ptopen;
     return loadPatchFiles(true).then(() => file && ptOpen(file));
   }
   if (op) return ptOpen(op.dataset.ptopen);
-  if (dir) { const p = dir.dataset.ptdir; runPatch.dirs.has(p) ? runPatch.dirs.delete(p) : runPatch.dirs.add(p); const tr = $('#pt-tree'); if (tr) tr.innerHTML = ptTreeHtml(); return; }
+  if (dir) { const p = dir.dataset.ptdir; app.runPatch.dirs.has(p) ? app.runPatch.dirs.delete(p) : app.runPatch.dirs.add(p); const tr = $('#pt-tree'); if (tr) tr.innerHTML = ptTreeHtml(); return; }
   if (t.closest('[data-ptbrowse]')) {
-    runPatch.browse = !runPatch.browse; const b = t.closest('[data-ptbrowse]');
-    b.textContent = runPatch.browse ? 'Hide the tree' : 'Browse…'; b.classList.toggle('on', runPatch.browse);
+    app.runPatch.browse = !app.runPatch.browse; const b = t.closest('[data-ptbrowse]');
+    b.textContent = app.runPatch.browse ? 'Hide the tree' : 'Browse…'; b.classList.toggle('on', app.runPatch.browse);
     const tr = $('#pt-tree'); if (tr) tr.innerHTML = ptTreeHtml(); const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml(); return;
   }
   if (rm) {
-    const ps = [...(runForm.patches || [])], [x] = ps.splice(+rm.dataset.ptrm, 1);
+    const ps = [...(app.runForm.patches || [])], [x] = ps.splice(+rm.dataset.ptrm, 1);
     if (!confirm(`Remove the edit of ${x.file}? (The study's Save makes it so; Revert brings it back.)`)) return;
-    runForm.patches = ps;
-    if (runPatch.open && runPatch.open.file === x.file) runPatch.open = null;
+    app.runForm.patches = ps;
+    if (app.runPatch.open && app.runPatch.open.file === x.file) app.runPatch.open = null;
     const e = $('#pt-editor'); if (e) e.innerHTML = ptEditorHtml();
     return ptChanged();
   }
@@ -7717,31 +7693,31 @@ $('#run-view').addEventListener('click', ev => {
     return;
   }
   if (t.closest('[data-ptclose]')) {
-    if (ptDirty() && !confirm(`Discard what you changed in ${runPatch.open.file} (not saved as an edit)?`)) return;
-    runPatch.open = null; const e = $('#pt-editor'); if (e) e.innerHTML = ''; const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml(); const tr = $('#pt-tree'); if (tr) tr.innerHTML = ptTreeHtml();
+    if (ptDirty() && !confirm(`Discard what you changed in ${app.runPatch.open.file} (not saved as an edit)?`)) return;
+    app.runPatch.open = null; const e = $('#pt-editor'); if (e) e.innerHTML = ''; const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml(); const tr = $('#pt-tree'); if (tr) tr.innerHTML = ptTreeHtml();
   }
 });
 // the study's changes to the source (markers filled in, scripts run) for the run picked, tried on a throwaway copy of the code
-const srcPrevKey = () => JSON.stringify({form: readStudyForm(), pick: runPrevPick || (runPrev && runPrev.pick), loc: runLoc});
+const srcPrevKey = () => JSON.stringify({form: readStudyForm(), pick: app.runPrevPick || (app.runPrev && app.runPrev.pick), loc: app.runLoc});
 function gitDiffHtml(d) {
   return d.split('\n').map(l => `<span class="${/^(\+\+\+|---|diff |index |new file|deleted file|similarity|rename )/.test(l) ? 'dh' : l[0] === '+' ? 'da' : l[0] === '-' ? 'dr' : l.startsWith('@@') ? 'dc' : 'dl'}">${esc(l)}</span>`).join('\n');
 }
 function showFormTab(k) {  // (only shows another part of the form: the fields stay as they are)
-  runFormTab = k;
-  document.querySelectorAll('#study-form [data-sfpanel]').forEach(x => { x.hidden = x.dataset.sfpanel !== runFormTab; });
-  document.querySelectorAll('#study-form .stabs [data-sftab]').forEach(x => x.classList.toggle('on', x.dataset.sftab === runFormTab));
-  if (runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
-  if (runFormTab === 'patch') loadPatchFiles();
-  if (runFormTab === 'outputs') loadOutMatches();
-  if (['build', 'script', 'summary'].includes(runFormTab) && !runBuilds.busy && (!runBuilds.out || runBuilds.sent !== JSON.stringify(readStudyForm()) || runFormTab === 'build')) loadBuilds();
-  else if (runFormTab === 'script') autoPrograms();
+  app.runFormTab = k;
+  document.querySelectorAll('#study-form [data-sfpanel]').forEach(x => { x.hidden = x.dataset.sfpanel !== app.runFormTab; });
+  document.querySelectorAll('#study-form .stabs [data-sftab]').forEach(x => x.classList.toggle('on', x.dataset.sftab === app.runFormTab));
+  if (app.runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
+  if (app.runFormTab === 'patch') loadPatchFiles();
+  if (app.runFormTab === 'outputs') loadOutMatches();
+  if (['build', 'script', 'summary'].includes(app.runFormTab) && !app.runBuilds.busy && (!app.runBuilds.out || app.runBuilds.sent !== JSON.stringify(readStudyForm()) || app.runFormTab === 'build')) loadBuilds();
+  else if (app.runFormTab === 'script') autoPrograms();
   $('#study-form .stabs').scrollIntoView({block: 'nearest'});
 }
 function srcPrevHtml() {
-  const o = runSrc.out, stale = o && runSrc.sent !== srcPrevKey();
-  const head = `<div class="row" style="margin-top:6px"><button data-ssrctry class="${runSrc.busy ? 'busy' : ''}" ${runSrc.busy ? 'disabled' : ''}>${o ? 'Try again' : 'Try them on a copy of the source'}</button>
+  const o = app.runSrc.out, stale = o && app.runSrc.sent !== srcPrevKey();
+  const head = `<div class="row" style="margin-top:6px"><button data-ssrctry class="${app.runSrc.busy ? 'busy' : ''}" ${app.runSrc.busy ? 'disabled' : ''}>${o ? 'Try again' : 'Try them on a copy of the source'}</button>
     <span class="meta">The markers filled in and the scripts run, one after another, for the run picked above, on a throwaway copy of the code at the commit its build uses: here, not on the machine (scripts: without the build's environment). The code's clone is not changed.</span></div>`;
-  if (!o) return head + (runSrc.busy ? '<p class="meta pulse">trying…</p>' : '');
+  if (!o) return head + (app.runSrc.busy ? '<p class="meta pulse">trying…</p>' : '');
   if (o.error) return head + `<div class="banner err">${esc(o.error)}</div>`;
   const steps = o.steps.map((x, i) => {
     const out = x.output && x.output.trim() ? textView(esc(x.output.trim()), 'style="max-height:20vh"') : '';
@@ -7760,10 +7736,10 @@ function srcPrevHtml() {
   return head + `<div class="meta" style="margin-top:6px">${esc(o.variant)} at ${esc(o.sha)} · ${esc(o.slug)}${stale ? ' · <span style="color:var(--warn)">the form or the run picked changed since: try again</span>' : ''}</div>` + steps;
 }
 async function sourcePreview() {
-  runSrc.busy = true; runSrc.sent = srcPrevKey(); updatePreviewParts();
-  try { runSrc.out = await api('/api/studies/source-preview', {name: runNew ? null : runSel, location: runLoc, form: readStudyForm(), pick: runPrevPick || (runPrev && runPrev.pick)}); }
-  catch (e) { runSrc.out = {error: e.message}; }
-  runSrc.busy = false; updatePreviewParts();
+  app.runSrc.busy = true; app.runSrc.sent = srcPrevKey(); updatePreviewParts();
+  try { app.runSrc.out = await api('/api/studies/source-preview', {name: app.runNew ? null : app.runSel, location: app.runLoc, form: readStudyForm(), pick: app.runPrevPick || (app.runPrev && app.runPrev.pick)}); }
+  catch (e) { app.runSrc.out = {error: e.message}; }
+  app.runSrc.busy = false; updatePreviewParts();
 }
 function buildText(b) {
   if (!b) return '';
@@ -7773,19 +7749,19 @@ function buildText(b) {
 }
 const outName = p => String(p || '').split('/').pop().replace(/\{[^}]*\}|[*?]/g, '').replace(/[._-]+(?=\.|$)/g, '').replace(/\.[^.]*$/, '');
 function outFileSelect(cur, attr, title) {  // stdout, stderr and the output files (a file of before: as it is)
-  const outs = ((runForm && runForm.outputs) || []).filter(o => (o.path || '').trim()).map(o => [(o.name || '').trim() || o.path.trim(), o.path.trim()]);
+  const outs = ((app.runForm && app.runForm.outputs) || []).filter(o => (o.path || '').trim()).map(o => [(o.name || '').trim() || o.path.trim(), o.path.trim()]);
   const opts = [['stdout', ''], ['stderr', ''], ...outs.map(([n, p]) => [n, n === p ? '' : p])];
   cur = cur || 'stdout';
   if (!opts.some(o => o[0] === cur)) opts.push([cur, (o => o ? `the path of ${o[0]}` : 'not an output file')(outs.find(o => o[1] === cur))]);
   return `<select ${attr} class="mono" title="${esc(title)}">${opts.map(([n, p]) => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}${p ? ' — ' + esc(p) : ''}</option>`).join('')}</select>`;
 }
 function runDirHtml() {  // (where a run's files are: its directory on the machine)
-  const d = runPrev && runPrev.run_dir;
+  const d = app.runPrev && app.runPrev.run_dir;
   return d ? `for the run of the preview: <code>${esc(d)}</code>` : '<code>&lt;root&gt;/studies/NAME/runs/MACHINE/POINT/rN</code> on the machine';
 }
 // a computed value in the run of the preview: its value, or what is wrong with it (red)
 function computedValHtml(n) {
-  const p = runPrev, x = ((p && p.placeholders) || []).find(q => q.name === n);
+  const p = app.runPrev, x = ((p && p.placeholders) || []).find(q => q.name === n);
   const errs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])].filter(e => n && e.includes(`computed value ${n} `)) : [];
   if (errs.length) return `<span class="bad" title="${esc(errs.join('\n'))}">✗ ${esc(errs[0].replace(/^.*?computed value \S+ = .*?: /, ''))}</span>`;
   return x ? `<span class="meta mono" title="its value in the run of the preview${p.pick ? ` (${esc(p.pick.slug)} on ${esc(p.pick.target)})` : ''}">= ${esc(x.value)}</span>` : '';
@@ -7813,20 +7789,20 @@ function schedulePreview(ms = 700) {
   runPrevTimer = setTimeout(loadPreview, ms);
 }
 async function loadPreview() {
-  if (!$('#study-form') || !runForm) return;
-  const f = readStudyForm(), body = {name: runNew ? null : runSel, location: runLoc, form: f, pick: runPrevPick};
+  if (!$('#study-form') || !app.runForm) return;
+  const f = readStudyForm(), body = {name: app.runNew ? null : app.runSel, location: app.runLoc, form: f, pick: app.runPrevPick};
   runPrevBusy = true;
   const sent = JSON.stringify(body);
-  try { runPrev = await api('/api/studies/preview', body); }
-  catch (e) { runPrev = {error: e.message, runs: []}; }
+  try { app.runPrev = await api('/api/studies/preview', body); }
+  catch (e) { app.runPrev = {error: e.message, runs: []}; }
   runPrevBusy = false;
-  if (JSON.stringify({name: runNew ? null : runSel, location: runLoc, form: readStudyForm(), pick: runPrevPick}) !== sent) return schedulePreview(300);
+  if (JSON.stringify({name: app.runNew ? null : app.runSel, location: app.runLoc, form: readStudyForm(), pick: app.runPrevPick}) !== sent) return schedulePreview(300);
   updatePreviewParts();
 }
 async function testScript(btn) {
-  runTestBusy = true; runTest = null; updatePreviewParts();
-  try { runTest = await api('/api/studies/test', {name: runNew ? null : runSel, location: runLoc, form: readStudyForm(), pick: runPrevPick || (runPrev && runPrev.pick)}); }
-  catch (e) { runTest = {ok: false, text: e.message}; }
+  runTestBusy = true; app.runTest = null; updatePreviewParts();
+  try { app.runTest = await api('/api/studies/test', {name: app.runNew ? null : app.runSel, location: app.runLoc, form: readStudyForm(), pick: app.runPrevPick || (app.runPrev && app.runPrev.pick)}); }
+  catch (e) { app.runTest = {ok: false, text: e.message}; }
   runTestBusy = false; updatePreviewParts();
 }
 // a build's state in words: building (its progress), failed (why), built (when, warnings, why stale), not built
@@ -7843,13 +7819,13 @@ const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && USE_KIND[
 const buildKey = b => (b.code || '') + '\u0000' + b.target + '\u0000' + b.variant;
 const BUILD_BUSY = ['queued', 'starting', 'running'];
 function buildsHtml() {
-  const o = runBuilds.out;
-  if (!o) return `<p class="meta${runBuilds.busy ? ' pulse' : ''}">${runBuilds.busy ? 'looking…' : ''}</p>`;
+  const o = app.runBuilds.out;
+  if (!o) return `<p class="meta${app.runBuilds.busy ? ' pulse' : ''}">${app.runBuilds.busy ? 'looking…' : ''}</p>`;
   if (o.error) return `<div class="banner err">${esc(o.error)}</div><button class="small" data-sbreload>Look again</button>`;
   const bs = o.builds || [], todo = bs.filter(b => !['up to date', ...BUILD_BUSY].includes(b.state) && !b.error);
   const n = s => bs.filter(b => b.state === s).length;
   const head = `<div class="row" style="margin:6px 0">
-    <button class="primary${runBuilds.busy ? ' busy' : ''}" data-sbuild ${todo.length && !runBuilds.busy ? '' : 'disabled'} title="Build what is not up to date (with the codes it needs)">${todo.length ? `Build ${todo.length === bs.length ? 'all' : 'the rest'} (${todo.length})` : bs.some(b => (b.active || []).length) ? 'Building…' : 'All built'}</button>
+    <button class="primary${app.runBuilds.busy ? ' busy' : ''}" data-sbuild ${todo.length && !app.runBuilds.busy ? '' : 'disabled'} title="Build what is not up to date (with the codes it needs)">${todo.length ? `Build ${todo.length === bs.length ? 'all' : 'the rest'} (${todo.length})` : bs.some(b => (b.active || []).length) ? 'Building…' : 'All built'}</button>
     <button class="small" data-sbreload title="Look at the state again">Refresh</button>
     <span class="meta">${bs.length} build${bs.length !== 1 ? 's' : ''}: ${[['up to date', 'up to date'], ['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed'], ['never built', 'not built']].map(([s, l]) => n(s) ? `${n(s)} ${l}` : '').filter(Boolean).join(', ') || '–'}${o.compile.length ? ` · compile-time values: ${o.compile.map(x => `<code>${esc(x)}</code>`).join(', ')}` : ''}</span></div>`;
   if (!bs.length) return head + `<p class="meta">No builds: ${o.problems && o.problems.length ? errHtml(o.problems[0]) : 'no runs yet (choose a code and machines)'}.</p>`;
@@ -7866,30 +7842,30 @@ function buildsHtml() {
     + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(o.problems, errHtml, 4)}</div>` : '');
 }
 async function loadBuilds(build = null) {  // build: [[target, instance]] to build, or [] (all that are not up to date)
-  if (!$('#study-form') || !runForm) return;
-  clearTimeout(runBuilds.timer);
-  const f = readStudyForm(), body = {name: runNew ? null : runSel, location: runLoc, form: f};
-  runBuilds.busy = true; updateBuildParts();
+  if (!$('#study-form') || !app.runForm) return;
+  clearTimeout(app.runBuilds.timer);
+  const f = readStudyForm(), body = {name: app.runNew ? null : app.runSel, location: app.runLoc, form: f};
+  app.runBuilds.busy = true; updateBuildParts();
   try {
-    runBuilds.out = await api(build ? '/api/studies/build' : '/api/studies/builds', build ? {...body, only: build.length ? build : null} : body);
-    if (build) toast(runBuilds.out.requested.length ? `${runBuilds.out.requested.length} build${runBuilds.out.requested.length > 1 ? 's' : ''} started` : 'Nothing to build');
-  } catch (e) { runBuilds.out = {error: e.message}; }
-  runBuilds.busy = false; runBuilds.sent = JSON.stringify(f);
+    app.runBuilds.out = await api(build ? '/api/studies/build' : '/api/studies/builds', build ? {...body, only: build.length ? build : null} : body);
+    if (build) toast(app.runBuilds.out.requested.length ? `${app.runBuilds.out.requested.length} build${app.runBuilds.out.requested.length > 1 ? 's' : ''} started` : 'Nothing to build');
+  } catch (e) { app.runBuilds.out = {error: e.message}; }
+  app.runBuilds.busy = false; app.runBuilds.sent = JSON.stringify(f);
   updateBuildParts();
-  const busy = (runBuilds.out.builds || []).some(b => (b.active || []).length);
-  if (busy) runBuilds.timer = setTimeout(() => { if ($('#study-form') && ['build', 'script', 'summary'].includes(runFormTab)) loadBuilds(); }, 4000);
+  const busy = (app.runBuilds.out.builds || []).some(b => (b.active || []).length);
+  if (busy) app.runBuilds.timer = setTimeout(() => { if ($('#study-form') && ['build', 'script', 'summary'].includes(app.runFormTab)) loadBuilds(); }, 4000);
 }
 function updateBuildParts() {
   const e = $('#sf-builds'); if (e) e.innerHTML = buildsHtml();
   const p = $('#sf-progs'); if (p) p.innerHTML = progsHtml();
-  const s = $('#sf-summary'); if (s && runFormTab === 'summary') s.innerHTML = summaryHtml();
+  const s = $('#sf-summary'); if (s && app.runFormTab === 'summary') s.innerHTML = summaryHtml();
   autoPrograms();
 }
 // several builds (codes, variants): whose programs are shown (the switcher; default the first of the job script shown)
-const progsBuild = () => { const f = runForm || {}, ids = buildIds(f); return ids.length < 2 ? null : ids.includes(runProgs.build) ? runProgs.build : (curUnit(f).builds || [])[0] || ids[0]; };
+const progsBuild = () => { const f = app.runForm || {}, ids = buildIds(f); return ids.length < 2 ? null : ids.includes(app.runProgs.build) ? app.runProgs.build : (curUnit(f).builds || [])[0] || ids[0]; };
 // the build of the run picked in the preview (from tab Build), and whether its programs can be looked at
 function pickedBuild() {
-  const o = runBuilds.out, p = runPrev;
+  const o = app.runBuilds.out, p = app.runPrev;
   if (!o || !o.builds || !p || !p.pick || !p.runs) return null;
   const r = p.runs.find(x => x.target === p.pick.target && x.slug === p.pick.slug && x.rep === p.pick.rep), want = progsBuild();
   if (!want) return r ? o.builds.find(b => b.target === r.target && b.variant === r.instance) || null : null;
@@ -7900,25 +7876,25 @@ function pickedBuild() {
 }
 function autoPrograms() {  // (the job script tab: once its build is done, its programs, without a click)
   const b = pickedBuild();
-  if (runFormTab !== 'script' || !b || !b.ok || runProgs.busy || (b.active || []).length) return;
+  if (app.runFormTab !== 'script' || !b || !b.ok || app.runProgs.busy || (b.active || []).length) return;
   const key = buildKey(b) + '\u0000' + b.ok.id;
-  if (runProgs.key !== key) { runProgs.key = key; lookPrograms(); }
+  if (app.runProgs.key !== key) { app.runProgs.key = key; lookPrograms(); }
 }
 // the programs the build has (on its machine): chips that write {prefix}/bin/app into the job script
 function progsHtml() {
   const pb = pickedBuild(), act = pb && (pb.active || [])[0];
   const wait = !pb ? '' : act ? `<div class="meta pulse" style="margin-top:6px">Waiting for the build of this run (${esc(act.state === 'running' ? progText(act.progress) || 'building' : act.state)}, build ${act.id}): its programs then show here.</div>`
     : !pb.ok ? `<div class="meta" style="margin-top:6px">The build of this run is not built yet: <a data-sftab="build">Build</a> it to see its programs here.</div>` : '';
-  const ids = buildIds(runForm || {}), cur = progsBuild();
+  const ids = buildIds(app.runForm || {}), cur = progsBuild();
   const sw = ids.length > 1 ? `<div class="row" style="margin-top:6px;gap:6px"><span class="meta">the build of</span><span class="segs" style="margin-bottom:0">${ids.map(x => `<a class="${x === cur ? 'on' : ''}" data-sprogb="${esc(x)}" title="the programs of ${esc(x)}">${esc(x)}</a>`).join('')}</span></div>` : '';
-  if (wait && !runProgs.out) return sw + wait;
-  const o = runProgs.out;
-  const head = sw + `<div class="row" style="margin-top:6px"><button class="small${runProgs.busy ? ' busy' : ''}" data-sprogs ${runProgs.busy ? 'disabled' : ''} title="Look on the machine what the build has installed (what a study's snapshot takes)">${o ? 'Look again' : 'Programs in the build'}</button>
+  if (wait && !app.runProgs.out) return sw + wait;
+  const o = app.runProgs.out;
+  const head = sw + `<div class="row" style="margin-top:6px"><button class="small${app.runProgs.busy ? ' busy' : ''}" data-sprogs ${app.runProgs.busy ? 'disabled' : ''} title="Look on the machine what the build has installed (what a study's snapshot takes)">${o ? 'Look again' : 'Programs in the build'}</button>
     <span class="meta">${o && !o.error ? `${esc(o.instance)} on ${esc(o.target)}` : 'what is in {prefix} of the build on the machine: a click writes it into the job script'}</span></div>`;
   if (!o) return head + wait;
   if (o.error) return head + wait + `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
   // (the placeholder in the job script shown: in a run group's, the code's, or the build's when it has several there)
-  const u = curUnit(runForm || {}), [bc] = (cur || '').split(':');
+  const u = curUnit(app.runForm || {}), [bc] = (cur || '').split(':');
   const phOf = ph => !cur || u.group === undefined || !u.builds.includes(cur) ? ph : u.builds.filter(x => x.split(':')[0] === bc).length > 1 ? `${cur}.${ph}` : `${bc}.${ph}`;
   const place = p0 => {
     const p = {...p0, ph: phOf(p0.ph)};
@@ -7931,21 +7907,21 @@ function progsHtml() {
   return head + wait + shown.map(place).join('') + (o.install_step ? '' : '<div class="meta">The code has no install step: a study runs its build directory, <code>{build}</code>.</div>');
 }
 async function lookPrograms() {
-  runForm = readStudyForm();
-  runProgs.busy = true; const box = $('#sf-progs'); if (box) box.innerHTML = progsHtml();
-  try { runProgs.out = await api('/api/studies/programs', {name: runNew ? null : runSel, location: runLoc, form: runForm, pick: runPrevPick || (runPrev && runPrev.pick), build: progsBuild()}); }
-  catch (e) { runProgs.out = {error: e.message}; }
-  runProgs.busy = false; const b2 = $('#sf-progs'); if (b2) b2.innerHTML = progsHtml();
+  app.runForm = readStudyForm();
+  app.runProgs.busy = true; const box = $('#sf-progs'); if (box) box.innerHTML = progsHtml();
+  try { app.runProgs.out = await api('/api/studies/programs', {name: app.runNew ? null : app.runSel, location: app.runLoc, form: app.runForm, pick: app.runPrevPick || (app.runPrev && app.runPrev.pick), build: progsBuild()}); }
+  catch (e) { app.runProgs.out = {error: e.message}; }
+  app.runProgs.busy = false; const b2 = $('#sf-progs'); if (b2) b2.innerHTML = progsHtml();
 }
 function insertIntoScript(text) {  // (at the cursor of the job script, else at its end)
   const el = $('[data-s=script]');
   if (!el) return;
-  const s = document.activeElement === el || runLastField === el ? (el.selectionStart ?? el.value.length) : el.value.length, e = runLastField === el ? (el.selectionEnd ?? s) : s;
+  const s = document.activeElement === el || app.runLastField === el ? (el.selectionStart ?? el.value.length) : el.value.length, e = app.runLastField === el ? (el.selectionEnd ?? s) : s;
   el.value = el.value.slice(0, s) + text + el.value.slice(e);
   el.focus(); el.selectionStart = el.selectionEnd = s + text.length;
   el.dispatchEvent(new Event('input', {bubbles: true}));
 }
-function insertPlaceholder(name, el = runLastField) {
+function insertPlaceholder(name, el = app.runLastField) {
   const text = `{${name}}`;
   if (!el || !document.body.contains(el)) {
     try { navigator.clipboard.writeText(text); toast(`${text} copied: paste it where it goes`); } catch { toast(text); }
@@ -7957,32 +7933,32 @@ function insertPlaceholder(name, el = runLastField) {
   el.dispatchEvent(new Event('input', {bubbles: true}));
 }
 async function saveStudy(btn) {
-  runForm = readStudyForm();
+  app.runForm = readStudyForm();
   btn.disabled = true; btn.classList.add('busy');
   try {
-    const r = runNew ? await api('/api/studies', {location: runLoc, form: runForm, restore: runRestore, restore_of: runRestoreOf})
-      : await api(`/api/study/${encodeURIComponent(runSel)}/form`, {form: runForm, restore: runRestore});
-    const created = runNew;
-    runFormDirty = false; runFormErr = null; runNew = false;
+    const r = app.runNew ? await api('/api/studies', {location: app.runLoc, form: app.runForm, restore: app.runRestore, restore_of: app.runRestoreOf})
+      : await api(`/api/study/${encodeURIComponent(app.runSel)}/form`, {form: app.runForm, restore: app.runRestore});
+    const created = app.runNew;
+    app.runFormDirty = false; app.runFormErr = null; app.runNew = false;
     toast(created ? `Study ${r.name} created: ${r.path.replace(/\/[^/]*$/, '')}` : 'Saved');
-    if (created) runTab = 'runs';
-    if (r.name !== runSel) { location.hash = '#/runs/' + r.name; return; }
+    if (created) app.runTab = 'runs';
+    if (r.name !== app.runSel) { location.hash = '#/runs/' + r.name; return; }
     await loadStudyForm();
     return loadRun(true);
-  } catch (e) { runFormErr = e.message; renderRunInnerKeep(); const ed = $('#study-form'); if (ed) ed.scrollIntoView({block: 'start'}); }
+  } catch (e) { app.runFormErr = e.message; renderRunInnerKeep(); const ed = $('#study-form'); if (ed) ed.scrollIntoView({block: 'start'}); }
 }
 $('#run-list').addEventListener('click', ev => {
   if (!ev.target.closest('[data-rnew]')) return;
   if (formDirty() && !confirm('Discard the changes you have not saved?')) return;
-  startNewStudy(); runSel = null; runData = null;
-  history.replaceState(null, '', '#/runs'); lastHash = location.hash;
+  startNewStudy(); app.runSel = null; app.runData = null;
+  history.replaceState(null, '', '#/runs'); app.lastHash = location.hash;
   renderRun();
 });
 
 // the runs: a row per point and repeat, a column per target
 function runsTable(d) {
   if (d.trial && !d.runs.length) return `<p class="meta" style="padding:8px">No trial runs ${(d.gone || []).length ? 'of the study as it is now' : 'yet'}: <b>Try…</b> runs the points you choose on the machines you choose (e.g. the smallest point on the cheapest machine), to check that the study runs and its values come back.</p>` + goneHtml(d);
-  const every = [...new Set(d.runs.map(r => r.target))], targets = every.filter(t => !runOn || t === runOn), axes = Object.keys(d.axes);
+  const every = [...new Set(d.runs.map(r => r.target))], targets = every.filter(t => !app.runOn || t === app.runOn), axes = Object.keys(d.axes);
   const rows = new Map();
   for (const r of d.runs) {
     const k = r.slug + '\u0000' + r.rep;
@@ -8038,14 +8014,14 @@ function runCell(r, warm) {  // (warm: a warm-up run marked)
     : x.state === 'waiting' ? null : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
   const metrics = Object.entries(x.metrics || {}).map(([k, v]) => `${k}=${typeof v === 'number' ? +v.toPrecision(5) : v}`).join(' ');
   const old = (x.outdated || []).length ? ' ' + oldBadge(x.id, x.outdated) : '';
-  return `<td class="rc${runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${warm ? warmBadge(r) : ''}${old}
+  return `<td class="rc${app.runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${warm ? warmBadge(r) : ''}${old}
     ${info === null ? `<span class="why waits">${waitsHtml(x.waits)}</span>` : `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${esc(info)}</span>`}${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
 // the tabs Runs and Builds: their machine select is the study's "on" (what the actions act on: they show that)
 function onFilter(items, what) {
   const counts = {};
   for (const x of items) counts[x.target] = (counts[x.target] || 0) + 1;
-  return targetFilter(`data-onfilter title="show the ${what} of one machine only; Build, Run and the others then act on it only (as on beside them)"`, counts, runOn, 'machine');
+  return targetFilter(`data-onfilter title="show the ${what} of one machine only; Build, Run and the others then act on it only (as on beside them)"`, counts, app.runOn, 'machine');
 }
 // a target column's header: a select of the targets (with how many runs each), showing only the runs of one
 function targetFilter(attr, counts, cur, label) {
@@ -8054,17 +8030,16 @@ function targetFilter(attr, counts, cur, label) {
   return `<select ${attr} class="tfilter" aria-label="${esc(label)}"${attr.includes('title=') ? '' : ` title="show the runs of one ${esc(label)} only"`}>
     <option value="">${esc(label)}: all (${all})</option>${ts.map(t => `<option value="${esc(t)}" ${t === cur ? 'selected' : ''}>${esc(t)} (${counts[t]})</option>`).join('')}</select>`;
 }
-let runResTarget = '';  // (the results table: the runs of this target only; '' all)
 // the results: the ended runs with their metrics (what the results table holds): completed, and those that did not
 // complete with what they have (their state beside the repeat); a value missing: -
 function resultsTable(d) {
   const ended = [...d.runs, ...(d.gone || [])].flatMap(pointsOf).filter(r => r.run && RUN_ENDED.includes(r.run.state)), warmup = hasWarm(d);
   const nOld = d.trial ? 0 : ended.filter(r => oldWhy(r).length).length;  // (real runs not as they would run now: unless ticked, not)
-  const all = d.trial || runOld ? ended : ended.filter(r => !oldWhy(r).length);
+  const all = d.trial || app.runOld ? ended : ended.filter(r => !oldWhy(r).length);
   const inRes = all.filter(r => r.in !== false && repsOk(r, warmup)), out = all.filter(r => r.in === false).length;
   const counts = {};
   for (const r of inRes) counts[r.target] = (counts[r.target] || 0) + 1;
-  const on = counts[runResTarget] ? runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
+  const on = counts[app.runResTarget] ? app.runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
   const dl = (d.downloads || []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}${d.kept ? `?trial=kept:${d.kept}` : d.trial ? '?trial=1' : ''}" download><button class="small" tabindex="-1">Download ${n}</button></a>`).join(' ');
   const head = `<div class="row" style="margin:8px 0">${dl || '<span class="meta">no results.csv yet</span>'}<span style="margin-left:auto" class="row">${oldHtml(nOld)}${warmup ? repsHtml(warmup) : ''}</span>${out ? `<span class="meta">${out} completed run${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
   if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : 'Every completed run is left out (Post-process → Runs).') : nOld ? 'No current completed runs: those there are outdated (tick them above).' : 'No completed runs yet.'}</p>`;
@@ -8089,9 +8064,9 @@ const pointsOf = r => r.run && r.run.points ? r.run.points.map(p => ({...r, slug
 // a run of the plan by its id: one of the study's now, or one no longer in it (d.gone)
 const runById = (d, id) => d ? [...(d.runs || []), ...(d.gone || [])].find(x => x.run && x.run.id === id) : undefined;
 function runLogHtml(d) {
-  const r = runById(d, runPick);
+  const r = runById(d, app.runPick);
   if (!r) return '';
-  const x = r.run, L = runLog || {};
+  const x = r.run, L = app.runLog || {};
   return `<div style="margin-top:12px"><div class="row"><b>${esc(r.target)} · ${esc(r.slug)}${manyReps(d) ? ' · rep ' + r.rep : ''}</b>${warmBadge(r)}${badge(x.state)}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone && d.kept ? '' : r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : d.kept ? `<button class="small" data-run="again1" title="Try this run again as a trial run of the trial now: with the study as it is now (the trial now is kept first, if it replaces a run of it)">Try again</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
@@ -8107,7 +8082,7 @@ function runLogHtml(d) {
     ${runSourceHtml(r, L.source)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${esc(x.error).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
     ${RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}
-    ${L.error ? `<div class="banner err">${esc(L.error)}</div>` : runLog ? runLogFilesHtml(x, L) : '<p class="meta pulse">loading…</p>'}</div>`;
+    ${L.error ? `<div class="banner err">${esc(L.error)}</div>` : app.runLog ? runLogFilesHtml(x, L) : '<p class="meta pulse">loading…</p>'}</div>`;
 }
 // what to source on the machine for a run's environment as its job had it (in a shell of one's own: a login node or
 // an allocation); a uenv it ran in: started first
@@ -8130,18 +8105,18 @@ const brOf = k => { const m = /^@b:(\w+):([\s\S]*)$/.exec(k || ''); return m ? {
 // not: as the log has it), with all it has there; none (null) while the run has no directory yet
 const isStd = t => t === 'stdout' || t === 'stderr';
 const stdKey = (L, t) => isStd(t) && L && L.more ? brKey(L.more.where === 'copied back' ? 'local' : 'machine', t) : null;
-const shownKey = () => { const r = runById(runData, runPick), t = r && runLog ? runLogTabOf(r.run, runLog) : runLogTab; return brOf(t) ? t : stdKey(runLog, t); };
+const shownKey = () => { const r = runById(app.runData, app.runPick), t = r && app.runLog ? runLogTabOf(r.run, app.runLog) : app.runLogTab; return brOf(t) ? t : stdKey(app.runLog, t); };
 function brState() {
-  if (!runBr || runBr.run !== runPick) runBr = {run: runPick, where: null, dir: '', q: '', deep: false, data: null, busy: false, err: null, files: {}, tabs: []};
-  return runBr;
+  if (!app.runBr || app.runBr.run !== app.runPick) app.runBr = {run: app.runPick, where: null, dir: '', q: '', deep: false, data: null, busy: false, err: null, files: {}, tabs: []};
+  return app.runBr;
 }
 async function brList() {
   const B = brState(), q = B.q.trim();
   B.busy = true;
   try {
     const d = await api(`/api/run/${B.run}/ls?${new URLSearchParams({dir: B.dir, ...(B.where ? {where: B.where} : {}), ...(B.deep && q ? {q, deep: '1'} : {})})}`);
-    if (runBr === B) Object.assign(B, {data: d, where: d.where, dir: d.dir, err: null});
-  } catch (e) { if (runBr === B) B.err = e.message; }
+    if (app.runBr === B) Object.assign(B, {data: d, where: d.where, dir: d.dir, err: null});
+  } catch (e) { if (app.runBr === B) B.err = e.message; }
   finally { B.busy = false; }
 }
 async function brLoadFile(k, opts = {}) {
@@ -8152,11 +8127,11 @@ async function brLoadFile(k, opts = {}) {
   finally { f.busy = false; }
 }
 async function brRefresh() {  // (a run under way: the directory shown and the file open, anew; the server keeps a listing 10 s)
-  const r = runById(runData, runPick);
+  const r = runById(app.runData, app.runPick);
   if (!r || !(UNDER_WAY.includes(r.run.state) || copyingBack(r.run))) return;
-  if (runLogTab === FILES_TAB && !(runBr.deep && runBr.q.trim())) await brList();
+  if (app.runLogTab === FILES_TAB && !(app.runBr.deep && app.runBr.q.trim())) await brList();
   const k = shownKey(), o = brOf(k);
-  if (o && o.where !== 'local' && (runBr.tabs.includes(k) || isStd(o.path)) && runBr.files[k] && !runBr.files[k].start) await brLoadFile(k);
+  if (o && o.where !== 'local' && (app.runBr.tabs.includes(k) || isStd(o.path)) && app.runBr.files[k] && !app.runBr.files[k].start) await brLoadFile(k);
 }
 function brPanelHtml(x) {  // (the tab Files)
   const B = brState();
@@ -8173,14 +8148,14 @@ function brPanelHtml(x) {  // (the tab Files)
     ${B.err ? `<div class="banner err" style="margin:4px 0">${esc(B.err)}</div>` : ''}<div class="brlist" id="br-list" data-keep="br:${B.run}:${esc(d.where)}:${esc(d.dir)}">${brListHtml()}</div></div>`;  // (where it was scrolled to: kept as it is listed anew)
 }
 function brListHtml() {
-  const B = runBr, d = B && B.data;
+  const B = app.runBr, d = B && B.data;
   if (!d) return '';
   const q = B.q.trim(), deep = B.deep && q;
   if (deep && d.q !== q) return '<p class="meta pulse" style="margin:4px">searching…</p>';
   if (!deep && d.q) return '<p class="meta pulse" style="margin:4px">listing…</p>';
   const es = deep ? d.entries : d.entries.filter(e => !q || e.name.toLowerCase().includes(q.toLowerCase()));
   if (!es.length) return `<p class="meta" style="margin:4px">${q ? `No name ${deep ? 'below it ' : ''}has “${esc(q)}” in it.` : '(empty)'}</p>`;
-  const open = brOf(runLogTab), at = p => (d.dir ? d.dir + '/' : '') + p;
+  const open = brOf(app.runLogTab), at = p => (d.dir ? d.dir + '/' : '') + p;
   // (sortable by its headers, as the other tables: by size the files by theirs, the directories together by their entries (a text: after the files, the other way before), when changed by the time)
   return `<table id="br-table"><tr><th>name</th><th class="num">size</th><th>changed</th><th></th></tr>${es.map(e => { const p = at(e.name);
     return e.dir ? `<tr data-brdir="${esc(p)}" title="${esc(p)}/"><td class="mono" data-sort="${esc(e.name)}">▸ ${esc(e.name)}/</td><td class="num meta" data-sort="${e.n == null ? '' : `${e.n} entries`}">${e.n == null ? '' : `${e.n} entr${e.n === 1 ? 'y' : 'ies'}`}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}</td></tr>`
@@ -8192,7 +8167,7 @@ const brTags = (where, e) => (where === 'shared' ? `<span class="shared" title="
   + (e && e.output ? `<span class="shared outtag" title="${esc(`the output file ${e.output} of the study (Settings → Output: ${e.output_path})`)}">output</span>` : '')
   + (e && e.here ? `<span class="shared heretag" title="${e.here === 'made' ? (e.dir ? 'nothing in it was copied back by shipyard: made here, after the run (by a script of yours …)' : 'not copied back by shipyard: made here, after the run (by a script of yours …); not on the machine') : 'copied back by shipyard, changed here since'}">${e.here === 'made' ? 'made here' : 'changed here'}</span>` : '');
 function brFileHtml(k) {
-  const B = runBr, o = brOf(k), f = B && B.files[k];
+  const B = app.runBr, o = brOf(k), f = B && B.files[k];
   if (!f || (f.busy && f.text === undefined && !f.binary)) return '<p class="meta pulse">loading…</p>';
   if (f.err) return `<div class="banner err">${esc(f.err)}</div>`;
   const dl = o.where === 'local' ? `<a href="/api/run/${B.run}/download?${new URLSearchParams({path: o.path})}" download><button class="small" tabindex="-1">Download</button></a>` : '';
@@ -8200,7 +8175,7 @@ function brFileHtml(k) {
   const head = `<div class="row meta" style="margin-bottom:4px"><code>${esc(o.path)}</code> · ${BR_WHERE[o.where]} · ${fmtSize(f.size)}${f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
     ${f.cut ? `<button class="small" data-brfrom="${f.start ? 'end' : 'start'}">${f.start ? 'the end' : 'the start'}</button>${f.bytes < 4000000 ? `<button class="small" data-brmore title="4 times as much">more</button>` : ''}` : ''}${f.busy ? ' <span class="pulse">…</span>' : ''}${dl}</div>`;
   if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.${o.where === 'local' ? '' : ' Download: only the files copied back.'}</p>`;
-  const caps = o.where === 'shared' ? [] : capsOf(runLog, o.path), at = `style="max-height:50vh" data-keep="log:${B.run}:${esc(k)}"`;
+  const caps = o.where === 'shared' ? [] : capsOf(app.runLog, o.path), at = `style="max-height:50vh" data-keep="log:${B.run}:${esc(k)}"`;
   if (caps.length) return head + (f.text ? captureView(f.text, caps, at) : captureHead(caps) + '<p class="meta">(empty)</p>');
   return head + (f.text ? logView(f.text, at) : '<p class="meta">(empty)</p>');
 }
@@ -8209,7 +8184,7 @@ function stdView(tab, L) {
   const k = stdKey(L, tab), B = brState();
   if (!k) return '';
   const f = B.files[k];
-  if (!f) { B.files[k] = {bytes: 20000, start: false}; brLoadFile(k).then(() => { if (runBr === B) renderRun(); }); }
+  if (!f) { B.files[k] = {bytes: 20000, start: false}; brLoadFile(k).then(() => { if (app.runBr === B) renderRun(); }); }
   if (f && (f.text !== undefined || f.binary || f.err)) return brFileHtml(k);
   return '';  // (loading: the log's text meanwhile)
 }
@@ -8228,12 +8203,12 @@ function runLogFilesHtml(x, L) {
     ${tab === FILES_TAB ? brPanelHtml(x) : brOf(tab) ? brFileHtml(tab) : stdView(tab, L) || (text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>')}`;
 }
 $('#run-view').addEventListener('input', ev => {
-  if ((ev.target.id === 'br-q' || ev.target.id === 'br-deep') && runBr) {  // (the names shown: at once in the directory; below too: asked, after a pause)
-    if (ev.target.id === 'br-q') runBr.q = ev.target.value; else runBr.deep = ev.target.checked;
+  if ((ev.target.id === 'br-q' || ev.target.id === 'br-deep') && app.runBr) {  // (the names shown: at once in the directory; below too: asked, after a pause)
+    if (ev.target.id === 'br-q') app.runBr.q = ev.target.value; else app.runBr.deep = ev.target.checked;
     const show = () => { const l = $('#br-list'); if (l) l.innerHTML = brListHtml(); };
     show();
-    clearTimeout(runBr.timer);
-    if (runBr.deep && runBr.q.trim() || ev.target.id === 'br-deep' || (runBr.data && runBr.data.q)) { const B = runBr; B.timer = setTimeout(async () => { await brList(); if (runBr === B) show(); }, 400); }
+    clearTimeout(app.runBr.timer);
+    if (app.runBr.deep && app.runBr.q.trim() || ev.target.id === 'br-deep' || (app.runBr.data && app.runBr.data.q)) { const B = app.runBr; B.timer = setTimeout(async () => { await brList(); if (app.runBr === B) show(); }, 400); }
     return;
   }
   if (ev.target.id === 'sf-trytext') { runTry.text = ev.target.value; return; }
@@ -8243,8 +8218,8 @@ $('#run-view').addEventListener('input', ev => {
   if (/^scaling\.(counts|size)$/.test(ev.target.dataset.s || '')) markScaling(ev.target);
   if (ev.target.closest('[data-srow="outputs"]')) scheduleOutMatches();
   if (ev.target.dataset.s === 'build_target' || ev.target.dataset.btcode) {  // (other targets: other builds, their state)
-    clearTimeout(runBuilds.timer); runBuilds.timer = setTimeout(() => { if ($('#study-form') && runFormTab === 'build') loadBuilds(); }, 700); }
-  if (!runFormDirty) { runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
+    clearTimeout(app.runBuilds.timer); app.runBuilds.timer = setTimeout(() => { if ($('#study-form') && app.runFormTab === 'build') loadBuilds(); }, 700); }
+  if (!app.runFormDirty) { app.runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
   for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
   const up = ev.target.closest('[data-upatches]');
   if (up) up.querySelector('summary').textContent = [...up.querySelectorAll('[data-upatch]:checked')].map(x => x.value).join(', ') || 'choose…';
@@ -8263,74 +8238,74 @@ $('#run-view').addEventListener('input', ev => {
 });
 $('#run-view').addEventListener('focusin', ev => {
   const t = ev.target;
-  if (t.closest('#study-form') && !t.closest('#sf-ph') && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'))) runLastField = t;
+  if (t.closest('#study-form') && !t.closest('#sf-ph') && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'))) app.runLastField = t;
 });
 $('#run-view').addEventListener('mousedown', ev => { if (ev.target.closest('[data-ph]')) ev.preventDefault(); });  // (the field keeps its cursor)
 $('#run-view').addEventListener('change', ev => {
   const t = ev.target;
-  if (t.matches('[data-resfilter]')) { runResTarget = t.value; return renderRun(); }
+  if (t.matches('[data-resfilter]')) { app.runResTarget = t.value; return renderRun(); }
   if (t.matches('[data-runold]')) {  // (the outdated runs too, or not)
-    runOld = t.checked;
-    if (runTab === 'process') return loadPostPreview();
-    return runTab === 'plot' ? rerenderPlot() : renderRun();
+    app.runOld = t.checked;
+    if (app.runTab === 'process') return loadPostPreview();
+    return app.runTab === 'plot' ? rerenderPlot() : renderRun();
   }
   if (t.matches('[data-reps]')) {  // (warm-up and/or repeat runs: at least one)
-    runReps = {...repsNow(), [t.dataset.reps]: t.checked};
-    if (!runReps.warm && !runReps.rep) runReps[t.dataset.reps === 'warm' ? 'rep' : 'warm'] = true;
-    if (!repsDirty()) runReps = null;
-    if (runTab === 'process') return loadPostPreview();
-    return runTab === 'plot' ? rerenderPlot() : renderRun();
+    app.runReps = {...repsNow(), [t.dataset.reps]: t.checked};
+    if (!app.runReps.warm && !app.runReps.rep) app.runReps[t.dataset.reps === 'warm' ? 'rep' : 'warm'] = true;
+    if (!repsDirty()) app.runReps = null;
+    if (app.runTab === 'process') return loadPostPreview();
+    return app.runTab === 'plot' ? rerenderPlot() : renderRun();
   }
   if (t.id === 'sf-pick') {
     const [target, slug, rep] = t.value.split(' ').map(decodeURIComponent);
-    runPrevPick = {target, slug, rep: +rep}; runTest = null;
+    app.runPrevPick = {target, slug, rep: +rep}; app.runTest = null;
     return loadPreview();
   }
   if (t.id === 'sf-tryfile') { runTry.file = t.value; return; }
   if (t.matches('[data-omrun], [data-shsel]')) return;  // (the Output tab's run looked at, shared directories ticked: not the form)
-  if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; runForm = readStudyForm(); return renderRunInnerKeep(); }
+  if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; app.runForm = readStudyForm(); return renderRunInnerKeep(); }
   if (t.closest('#study-form')) {
-    runFormDirty = true;
+    app.runFormDirty = true;
     if (t.matches('[data-jm]')) {  // (a machine to a job script: out of the one that had it; unticked: to job script 1)
-      runForm = readStudyForm();
+      app.runForm = readStudyForm();
       const k = +t.dataset.job, m = t.dataset.jm;
-      runForm.jobs.forEach((j, i) => { if (i + 1 !== k || !t.checked) j.machines = j.machines.filter(x => x !== m); });
-      if (k && t.checked) runForm.jobs[k - 1].machines.push(m);
-      jobPickOpen = k;
+      app.runForm.jobs.forEach((j, i) => { if (i + 1 !== k || !t.checked) j.machines = j.machines.filter(x => x !== m); });
+      if (k && t.checked) app.runForm.jobs[k - 1].machines.push(m);
+      app.jobPickOpen = k;
       renderRunInnerKeep(); schedulePreview();
       return;
     }
     if (t.matches('[data-srow=axes] [data-r=one_run], [data-srow=axes] [data-r=zip]')) {  // (paired values: in one run together)
       const i = [...document.querySelectorAll('#study-form [data-srow=axes]')].indexOf(t.closest('[data-srow=axes]'));
-      const untouched = runForm && runForm.script === runForm._tmpl;  // (the example as it was: it follows)
-      runForm = readStudyForm();
-      const a = runForm.axes[i], on = t.matches('[data-r=one_run]') ? a.one_run : runForm.axes.some(x => x !== a && x.zip && x.zip === a.zip && x.one_run) || a.one_run;
-      if (a.zip) runForm.axes.forEach(x => { if (x.zip === a.zip) x.one_run = on; });
-      if (untouched && runForm.script === runForm._tmpl) runForm.script = runForm._tmpl = scriptTemplate(runForm);
+      const untouched = app.runForm && app.runForm.script === app.runForm._tmpl;  // (the example as it was: it follows)
+      app.runForm = readStudyForm();
+      const a = app.runForm.axes[i], on = t.matches('[data-r=one_run]') ? a.one_run : app.runForm.axes.some(x => x !== a && x.zip && x.zip === a.zip && x.one_run) || a.one_run;
+      if (a.zip) app.runForm.axes.forEach(x => { if (x.zip === a.zip) x.one_run = on; });
+      if (untouched && app.runForm.script === app.runForm._tmpl) app.runForm.script = app.runForm._tmpl = scriptTemplate(app.runForm);
       renderRunInnerKeep(); schedulePreview();
       return;
     }
     if (t.matches('[data-s=code], [data-sl=codes], [data-sl^="variants:"], [data-tg], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-j="profile.tool"], [data-srow=outputs] input, [data-s="one_script"]')) {
-      const untouched = runForm && runForm.script === runForm._tmpl;
-      const oldOuts = ((runForm && runForm.outputs) || []).map(o => (o.name || '').trim() || (o.path || '').trim());
-      const oldSlots = new Map(runForm ? valueSlots(runForm) : []);
-      runForm = readStudyForm();
-      if (t.matches('[data-s="profile.tool"]')) runForm.profile.command = (PROFILERS[runForm.profile.tool] || [])[1] || '';  // (its usual command, to adjust)
-      if (t.matches('[data-j="profile.tool"]')) { const pj = runForm.jobs[+t.closest('[data-jcard]').dataset.jcard - 1].profile; pj.command = (PROFILERS[pj.tool] || [])[1] || ''; }
+      const untouched = app.runForm && app.runForm.script === app.runForm._tmpl;
+      const oldOuts = ((app.runForm && app.runForm.outputs) || []).map(o => (o.name || '').trim() || (o.path || '').trim());
+      const oldSlots = new Map(app.runForm ? valueSlots(app.runForm) : []);
+      app.runForm = readStudyForm();
+      if (t.matches('[data-s="profile.tool"]')) app.runForm.profile.command = (PROFILERS[app.runForm.profile.tool] || [])[1] || '';  // (its usual command, to adjust)
+      if (t.matches('[data-j="profile.tool"]')) { const pj = app.runForm.jobs[+t.closest('[data-jcard]').dataset.jcard - 1].profile; pj.command = (PROFILERS[pj.tool] || [])[1] || ''; }
       if (t.matches('[data-s="scaling.over"], [data-srow=axes] [data-r=name]')) {  // (a renamed value: what uses it follows)
-        const now = valueSlots(runForm), taken = new Set(now.map(([, n]) => n));
+        const now = valueSlots(app.runForm), taken = new Set(now.map(([, n]) => n));
         for (const [slot, b] of now) {
           const a = oldSlots.get(slot);
-          if (a && b && a !== b && /^[A-Za-z_]\w*$/.test(b) && now.filter(([, n]) => n === b).length === 1 && !taken.has(a)) renameValue(runForm, a, b);
+          if (a && b && a !== b && /^[A-Za-z_]\w*$/.test(b) && now.filter(([, n]) => n === b).length === 1 && !taken.has(a)) renameValue(app.runForm, a, b);
         }
       }
-      if (t.matches('[data-s="scaling.over"]') && !(runForm.tasks || '').trim() && /gpu/i.test(runForm.scaling.over || '')) runForm.tasks = `{${runForm.scaling.over.trim()}}`;  // (one task per GPU)
+      if (t.matches('[data-s="scaling.over"]') && !(app.runForm.tasks || '').trim() && /gpu/i.test(app.runForm.scaling.over || '')) app.runForm.tasks = `{${app.runForm.scaling.over.trim()}}`;  // (one task per GPU)
       if (t.closest('[data-srow=outputs]')) {  // (a renamed output file: the values taken from it follow)
-        const i = [...document.querySelectorAll('[data-srow=outputs]')].indexOf(t.closest('[data-srow=outputs]')), o = runForm.outputs[i];
+        const i = [...document.querySelectorAll('[data-srow=outputs]')].indexOf(t.closest('[data-srow=outputs]')), o = app.runForm.outputs[i];
         const was = oldOuts[i], now = o && ((o.name || '').trim() || (o.path || '').trim());
-        if (was && now && was !== now) (runForm.extract || []).forEach(e => { if (e.file === was) e.file = now; });
+        if (was && now && was !== now) (app.runForm.extract || []).forEach(e => { if (e.file === was) e.file = now; });
       }
-      if (untouched && runForm.script === runForm._tmpl) runForm.script = runForm._tmpl = scriptTemplate(runForm);
+      if (untouched && app.runForm.script === app.runForm._tmpl) app.runForm.script = app.runForm._tmpl = scriptTemplate(app.runForm);
       renderRunInnerKeep();
       return schedulePreview(100);
     }
@@ -8341,16 +8316,16 @@ $('#run-view').addEventListener('change', ev => {
   if (t.dataset.pt !== undefined) { t.checked ? runPoints.add(t.dataset.pt) : runPoints.delete(t.dataset.pt); renderRun(); }
   else if (t.dataset.bsel !== undefined) { t.checked ? runBuildSel.add(t.dataset.bsel) : runBuildSel.delete(t.dataset.bsel); renderRun(); }
   else if (t.hasAttribute('data-bsel-all')) {
-    for (const b of (runData && runData.builds || []).filter(b => bOn(b) && (needsBuild(b) || !t.checked))) t.checked ? runBuildSel.add(bselKey(b)) : runBuildSel.delete(bselKey(b));
+    for (const b of (app.runData && app.runData.builds || []).filter(b => bOn(b) && (needsBuild(b) || !t.checked))) t.checked ? runBuildSel.add(bselKey(b)) : runBuildSel.delete(bselKey(b));
     renderRun();
   }
-  else if (t.id === 'run-on' || t.matches('[data-onfilter]')) { runOn = t.value; renderRun(); }
+  else if (t.id === 'run-on' || t.matches('[data-onfilter]')) { app.runOn = t.value; renderRun(); }
   else if (t.id === 'run-kept') {  // (the trial now, or a kept trial: the tabs show it)
-    if (t.value) runKept[runSel] = +t.value; else delete runKept[runSel];
-    runPick = null; runLog = null; runLogTab = null; runPoints.clear();
-    if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; runPost.rel = null; }
-    if (runPlot) { runPlot.out = null; runPlot.cache = []; runPlot.pick = null; }
-    loadRun(true).then(() => { if (runTab === 'process' && runPost && runPost.form) schedulePostPreview(0); if (runTab === 'plot') loadPlotData(); });
+    if (t.value) runKept[app.runSel] = +t.value; else delete runKept[app.runSel];
+    app.runPick = null; app.runLog = null; app.runLogTab = null; runPoints.clear();
+    if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; app.runPost.rel = null; }
+    if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; app.runPlot.pick = null; }
+    loadRun(true).then(() => { if (app.runTab === 'process' && app.runPost && app.runPost.form) schedulePostPreview(0); if (app.runTab === 'plot') loadPlotData(); });
   }
 });
 document.addEventListener('click', ev => {  // (a dropdown of several values closes on a click outside it)
@@ -8360,21 +8335,21 @@ $('#run-view').addEventListener('click', async ev => {
   const t = ev.target;
   const tb = t.closest('[data-rtab]');
   if (tb) {
-    if (runTab === 'settings' && tb.dataset.rtab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return;
-    if (runTab === 'settings' && tb.dataset.rtab !== 'settings') { runFormFor = undefined; runFormDirty = false; }
-    if (runTab === 'process' && tb.dataset.rtab !== 'process' && tb.dataset.rtab !== 'plot' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
-    if (runTab === 'plot' && tb.dataset.rtab !== 'plot' && tb.dataset.rtab !== 'process' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; runPlot.plots = JSON.parse(runPlot.orig); runPlot.pick = null; }
-    runTab = tb.dataset.rtab;
-    if (runTab === 'settings' && runFormFor !== runSel) { renderRun(); await loadStudyForm(); }
-    if (runTab === 'process' && (!runPost || runPost.name !== runSel)) { renderRun(); return loadPost(); }
-    if (runTab === 'plot') { if (!runPost || runPost.name !== runSel || !runPlot) { runPost = null; renderRun(); return loadPost(); } renderRun(); return loadPlotData(); }
-    if (runTab === 'runs' && runPick) { renderRun(); await loadRunLog(); }  // (the run opened there: as it is now)
-    if (runTab === 'verify') { renderRun(); return loadVerify(); }
+    if (app.runTab === 'settings' && tb.dataset.rtab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return;
+    if (app.runTab === 'settings' && tb.dataset.rtab !== 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
+    if (app.runTab === 'process' && tb.dataset.rtab !== 'process' && tb.dataset.rtab !== 'plot' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
+    if (app.runTab === 'plot' && tb.dataset.rtab !== 'plot' && tb.dataset.rtab !== 'process' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
+    app.runTab = tb.dataset.rtab;
+    if (app.runTab === 'settings' && app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
+    if (app.runTab === 'process' && (!app.runPost || app.runPost.name !== app.runSel)) { renderRun(); return loadPost(); }
+    if (app.runTab === 'plot') { if (!app.runPost || app.runPost.name !== app.runSel || !app.runPlot) { app.runPost = null; renderRun(); return loadPost(); } renderRun(); return loadPlotData(); }
+    if (app.runTab === 'runs' && app.runPick) { renderRun(); await loadRunLog(); }  // (the run opened there: as it is now)
+    if (app.runTab === 'verify') { renderRun(); return loadVerify(); }
     return renderRun();
   }
   if (t.closest('[data-rnew-cancel]')) {
     if (formDirty() && !confirm('Discard the new study?')) return;
-    runNew = false; runFormDirty = false; return renderRun();
+    app.runNew = false; app.runFormDirty = false; return renderRun();
   }
   if (t.closest('[data-rglob]')) {
     try { const r = await api('/api/studies/glob', {glob: $('#rglob').value}); runMeta.locations = r.locations; toast('Added to the configuration'); }
@@ -8392,33 +8367,33 @@ $('#run-view').addEventListener('click', async ev => {
     return;
   }
   if (t.closest('[data-ssrcprev]') && $('#study-form')) {
-    runPrevTab = 'source'; showFormTab('preview');
+    app.runPrevTab = 'source'; showFormTab('preview');
     return sourcePreview();
   }
   if (t.closest('[data-ssrctry]')) return sourcePreview();
   const smode = t.closest('[data-sfmode]');
   if (smode && $('#study-form')) {  // (one job script for all, or one per code's builds alone and per run group)
-    runForm = readStudyForm();
+    app.runForm = readStudyForm();
     const one = smode.dataset.sfmode === 'one';
-    if (one && !runForm.one_script) {  // (the one shown stays: the others are dropped, asked first when they differ)
-      const others = Object.entries(runForm.scripts || {}).filter(([, x]) => x.replace(/\s+$/, '') !== (runForm.script || '').replace(/\s+$/, ''));
-      if (others.length && !confirm(`One job script for all: the one shown (${curUnit(runForm).label}) is kept, the job script${others.length > 1 ? 's' : ''} of ${others.map(([k]) => (formUnits(runForm).find(u => u.key === k) || {label: k}).label).join(', ')} dropped. Go on?`)) return;
-      delete runForm.scripts; runForm.one_script = true;
-    } else if (!one && runForm.one_script) {  // (each starts as the one)
-      runForm.one_script = false; runForm.scripts = Object.fromEntries(formUnits(runForm).map(u => [u.key, runForm.script]));
+    if (one && !app.runForm.one_script) {  // (the one shown stays: the others are dropped, asked first when they differ)
+      const others = Object.entries(app.runForm.scripts || {}).filter(([, x]) => x.replace(/\s+$/, '') !== (app.runForm.script || '').replace(/\s+$/, ''));
+      if (others.length && !confirm(`One job script for all: the one shown (${curUnit(app.runForm).label}) is kept, the job script${others.length > 1 ? 's' : ''} of ${others.map(([k]) => (formUnits(app.runForm).find(u => u.key === k) || {label: k}).label).join(', ')} dropped. Go on?`)) return;
+      delete app.runForm.scripts; app.runForm.one_script = true;
+    } else if (!one && app.runForm.one_script) {  // (each starts as the one)
+      app.runForm.one_script = false; app.runForm.scripts = Object.fromEntries(formUnits(app.runForm).map(u => [u.key, app.runForm.script]));
     }
     renderRunInnerKeep(); return schedulePreview(100);
   }
   const scd = t.closest('[data-sfscode], [data-sfscopy]');
   if (scd && $('#study-form')) {  // (several codes: another code's job script, or a copy of it in the one shown)
-    runForm = readStudyForm();
-    if (scd.dataset.sfscode !== undefined) { sfScriptCode = scd.dataset.sfscode; runProgs.build = null; runProgs.out = null; runProgs.key = null; runForm.script = (runForm.scripts || {})[sfScriptCode] ?? runForm.script; }
-    else { runForm.script = (runForm.scripts || {})[scd.dataset.sfscopy] ?? runForm.script; if (runForm.scripts) runForm.scripts[curUnit(runForm).key] = runForm.script; }
+    app.runForm = readStudyForm();
+    if (scd.dataset.sfscode !== undefined) { app.sfScriptCode = scd.dataset.sfscode; app.runProgs.build = null; app.runProgs.out = null; app.runProgs.key = null; app.runForm.script = (app.runForm.scripts || {})[app.sfScriptCode] ?? app.runForm.script; }
+    else { app.runForm.script = (app.runForm.scripts || {})[scd.dataset.sfscopy] ?? app.runForm.script; if (app.runForm.scripts) app.runForm.scripts[curUnit(app.runForm).key] = app.runForm.script; }
     renderRunInnerKeep(); autoPrograms(); return schedulePreview(100);
   }
   if (t.closest('[data-sprogs]')) return lookPrograms();
   const spb = t.closest('[data-sprogb]');
-  if (spb) { runProgs.build = spb.dataset.sprogb; runProgs.out = null; runProgs.key = null; return lookPrograms(); }
+  if (spb) { app.runProgs.build = spb.dataset.sprogb; app.runProgs.out = null; app.runProgs.key = null; return lookPrograms(); }
   if (t.closest('[data-sbuild]')) return loadBuilds([]);
   const b1 = t.closest('[data-sbuild1]');
   if (b1) return loadBuilds([b1.dataset.sbuild1.split(' ').map(decodeURIComponent)]);
@@ -8428,9 +8403,9 @@ $('#run-view').addEventListener('click', async ev => {
   const ph = t.closest('[data-ph]');
   if (ph) return insertPlaceholder(ph.dataset.ph);
   const ptab = t.closest('[data-sptab]');
-  if (ptab) { runPrevTab = ptab.dataset.sptab; return updatePreviewParts(); }
+  if (ptab) { app.runPrevTab = ptab.dataset.sptab; return updatePreviewParts(); }
   const pm = t.closest('[data-spickm]');
-  if (pm) { const [target, slug, rep] = pm.dataset.spickm.split(' ').map(decodeURIComponent); runPrevPick = {target, slug, rep: +rep}; runTest = null; return loadPreview(); }
+  if (pm) { const [target, slug, rep] = pm.dataset.spickm.split(' ').map(decodeURIComponent); app.runPrevPick = {target, slug, rep: +rep}; app.runTest = null; return loadPreview(); }
   if (t.closest('[data-stest]')) return testScript();
   if (t.closest('[data-stry]')) return tryExtract();
   const jtg = t.closest('[data-jtoggle]');
@@ -8438,20 +8413,20 @@ $('#run-view').addEventListener('click', async ev => {
   const spf = t.closest('[data-sprof]');
   if (spf) return profCheck(+spf.dataset.sprof || 0);
   if (t.closest('[data-jadd]')) {  // (another job script: job script 1's to start from, its machines to choose)
-    runForm = readStudyForm(); runFormDirty = true;
-    runForm.jobs.push({machines: [], script: runForm.script || '', tasks: runForm.tasks || '', profile: {...(runForm.profile || {tool: ''})}});
-    jobPickOpen = runForm.jobs.length; jobOpen[runForm.jobs.length] = true;
+    app.runForm = readStudyForm(); app.runFormDirty = true;
+    app.runForm.jobs.push({machines: [], script: app.runForm.script || '', tasks: app.runForm.tasks || '', profile: {...(app.runForm.profile || {tool: ''})}});
+    app.jobPickOpen = app.runForm.jobs.length; app.jobOpen[app.runForm.jobs.length] = true;
     renderRunInnerKeep();
     return schedulePreview(100);
   }
   const jdel = t.closest('[data-jdel]');
   if (jdel) {
-    runForm = readStudyForm();
-    const k = +jdel.dataset.jdel, j = runForm.jobs[k - 1];
-    if (j && (j.script || '').trim() !== (runForm.script || '').trim() && !confirm(`Remove job script ${k + 1}? Its machines${j.machines.length ? ` (${j.machines.join(', ')})` : ''} then run job script 1.`)) return;
-    runForm.jobs.splice(k - 1, 1); runFormDirty = true;
-    runProf = {}; jobPickOpen = null;
-    jobOpen = Object.fromEntries(Object.entries(jobOpen).filter(([i]) => +i !== k).map(([i, o]) => [+i > k ? +i - 1 : +i, o]));
+    app.runForm = readStudyForm();
+    const k = +jdel.dataset.jdel, j = app.runForm.jobs[k - 1];
+    if (j && (j.script || '').trim() !== (app.runForm.script || '').trim() && !confirm(`Remove job script ${k + 1}? Its machines${j.machines.length ? ` (${j.machines.join(', ')})` : ''} then run job script 1.`)) return;
+    app.runForm.jobs.splice(k - 1, 1); app.runFormDirty = true;
+    app.runProf = {}; app.jobPickOpen = null;
+    app.jobOpen = Object.fromEntries(Object.entries(app.jobOpen).filter(([i]) => +i !== k).map(([i, o]) => [+i > k ? +i - 1 : +i, o]));
     renderRunInnerKeep();
     return schedulePreview(100);
   }
@@ -8465,8 +8440,8 @@ $('#run-view').addEventListener('click', async ev => {
   }
   const spp = t.closest('[data-sprofput]');
   if (spp) {
-    runForm = readStudyForm(); runFormDirty = true;
-    const k = +spp.dataset.sprofput || 0, jb = k ? runForm.jobs[k - 1] : runForm;
+    app.runForm = readStudyForm(); app.runFormDirty = true;
+    const k = +spp.dataset.sprofput || 0, jb = k ? app.runForm.jobs[k - 1] : app.runForm;
     const sc = jb.script || '';
     const ln = ['{launcher} '].find(x => sc.includes(x));
     jb.script = ln ? sc.replace(ln, ln + '{profile} ') : sc.includes('{prefix}/bin/') ? sc.replace('{prefix}/bin/', '{profile} {prefix}/bin/') : sc.replace(/\n?$/, '\n{profile} # (before the program)\n');
@@ -8475,26 +8450,26 @@ $('#run-view').addEventListener('click', async ev => {
   }
   const exm = t.closest('[data-sexample]');
   if (exm) {
-    runForm = readStudyForm(); runFormDirty = true;
+    app.runForm = readStudyForm(); app.runFormDirty = true;
     if (exm.dataset.sexample === 'script') {
-      const tmpl = scriptTemplate(runForm, runForm.one_script && formUnits(runForm).length > 1 ? null : curUnit(runForm));
-      if (runForm.script.trim() && runForm.script !== runForm._tmpl && runForm.script !== tmpl && !confirm('Replace the job script by the example?')) return;
-      runForm.script = runForm._tmpl = tmpl;
+      const tmpl = scriptTemplate(app.runForm, app.runForm.one_script && formUnits(app.runForm).length > 1 ? null : curUnit(app.runForm));
+      if (app.runForm.script.trim() && app.runForm.script !== app.runForm._tmpl && app.runForm.script !== tmpl && !confirm('Replace the job script by the example?')) return;
+      app.runForm.script = app.runForm._tmpl = tmpl;
     } else {
-      const x = exampleFile(runForm);
-      while ((runForm.files || []).some(f => f.name === x.name)) x.name = x.name.replace(/(\d*)\.txt$/, (m, n) => `${(+n || 1) + 1}.txt`);
-      runForm.files = [...(runForm.files || []), x];
+      const x = exampleFile(app.runForm);
+      while ((app.runForm.files || []).some(f => f.name === x.name)) x.name = x.name.replace(/(\d*)\.txt$/, (m, n) => `${(+n || 1) + 1}.txt`);
+      app.runForm.files = [...(app.runForm.files || []), x];
     }
     renderRunInnerKeep();
     return schedulePreview(100);
   }
   if (t.closest('[data-sbranches]')) {
-    runForm = readStudyForm(); runFormDirty = true;
-    const names = new Set((runForm.axes || []).map(a => a.name.trim())), refs = ((runMeta.codes || {})[runForm.code] || {}).refs || [];
+    app.runForm = readStudyForm(); app.runFormDirty = true;
+    const names = new Set((app.runForm.axes || []).map(a => a.name.trim())), refs = ((runMeta.codes || {})[app.runForm.code] || {}).refs || [];
     let n = 'BRANCH'; for (let i = 2; names.has(n); i++) n = 'BRANCH' + i;
-    runForm.uses = (runForm.uses || []).filter(u => u.as !== 'branch');
-    runForm.axes = [...(runForm.axes || []), {name: n, values: refs.slice(0, 2).join(', '), zip: ''}];
-    runForm.uses.push({value: n, as: 'branch', text: '', file: '', lang: 'shell'});
+    app.runForm.uses = (app.runForm.uses || []).filter(u => u.as !== 'branch');
+    app.runForm.axes = [...(app.runForm.axes || []), {name: n, values: refs.slice(0, 2).join(', '), zip: ''}];
+    app.runForm.uses.push({value: n, as: 'branch', text: '', file: '', lang: 'shell'});
     renderRunInnerKeep();
     const rows = document.querySelectorAll('[data-srow="axes"]'); if (rows.length) rows[rows.length - 1].querySelector('[data-r=values]').focus();
     return schedulePreview(100);
@@ -8503,46 +8478,46 @@ $('#run-view').addEventListener('click', async ev => {
   if (sref) return addRefValue(sref.dataset.sval, sref.dataset.sref);
   const add = t.closest('[data-sadd]');
   if (add) {
-    runForm = readStudyForm(); runFormDirty = true;
+    app.runForm = readStudyForm(); app.runFormDirty = true;
     const k = add.dataset.sadd;
-    const firstFree = () => { const ns = [...(runForm.axes || []).map(a => a.name.trim()).filter(Boolean)]; return ns.find(n => !(runForm.uses || []).some(u => u.value === n)) || ns[0] || ''; };
-    runForm[k] = [...(runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: '', about: ''} : k === 'computed' ? {name: '', expr: '', about: ''} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: '', keep: true}
+    const firstFree = () => { const ns = [...(app.runForm.axes || []).map(a => a.name.trim()).filter(Boolean)]; return ns.find(n => !(app.runForm.uses || []).some(u => u.value === n)) || ns[0] || ''; };
+    app.runForm[k] = [...(app.runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: '', about: ''} : k === 'computed' ? {name: '', expr: '', about: ''} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: '', keep: true}
       : k === 'uses' ? {value: firstFree(), as: 'flag', text: '', file: '', lang: 'shell'} : {name: '', file: '', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'}];
     renderRunInnerKeep();
     const rows = document.querySelectorAll(`[data-srow="${k}"]`); if (rows.length) rows[rows.length - 1].querySelector(k === 'axes' || k === 'computed' ? '[data-r=name]' : 'input').focus();
     return;
   }
   const rm = t.closest('[data-srm]');
-  if (rm) { runForm = readStudyForm(); runFormDirty = true; runForm[rm.dataset.srm].splice(+rm.dataset.i, 1); renderRunInnerKeep(); return schedulePreview(100); }
+  if (rm) { app.runForm = readStudyForm(); app.runFormDirty = true; app.runForm[rm.dataset.srm].splice(+rm.dataset.i, 1); renderRunInnerKeep(); return schedulePreview(100); }
   const sv = t.closest('[data-ssave]');
   if (sv) return saveStudy(sv);
   if (t.closest('[data-srevert]')) {
-    if (runNew) startNewStudy(); else await loadStudyForm();
+    if (app.runNew) startNewStudy(); else await loadStudyForm();
     renderRunInnerKeep();
     return schedulePreview(50);
   }
   if (t.closest('[data-sdelete]')) {
-    if (!confirm(`Delete the study ${studyTitle()}? Its directory goes, with the results and the outputs copied back (${runFormInfo.path || ''}). The runs' directories on the machines stay.`)) return;
-    try { await api(`/api/study/${encodeURIComponent(runSel)}/delete`, {}); runFormDirty = false; toast(`${studyTitle()} deleted`); location.hash = '#/runs'; }
+    if (!confirm(`Delete the study ${studyTitle()}? Its directory goes, with the results and the outputs copied back (${app.runFormInfo.path || ''}). The runs' directories on the machines stay.`)) return;
+    try { await api(`/api/study/${encodeURIComponent(app.runSel)}/delete`, {}); app.runFormDirty = false; toast(`${studyTitle()} deleted`); location.hash = '#/runs'; }
     catch (e) { toast(e.message, 8000); }
     return;
   }
   const rmode = t.closest('[data-rmode]');
   if (rmode) {  // (trials or the real runs: the tabs show and act on them)
     const on = rmode.dataset.rmode === 'trial';
-    if (on === !!(runData && runData.trial)) return;
+    if (on === !!(app.runData && app.runData.trial)) return;
     setTrial(on);
-    runPick = null; runLog = null; runLogTab = null; runData = null;
-    if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; runPost.rel = null; }
-    if (runPlot) { runPlot.out = null; runPlot.cache = []; runPlot.pick = null; }
+    app.runPick = null; app.runLog = null; app.runLogTab = null; app.runData = null;
+    if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; app.runPost.rel = null; }
+    if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; app.runPlot.pick = null; }
     renderRun();
     await loadRun(true);
-    if (runTab === 'process' && runPost && runPost.form) schedulePostPreview(0);
-    if (runTab === 'plot') loadPlotData();
+    if (app.runTab === 'process' && app.runPost && app.runPost.form) schedulePostPreview(0);
+    if (app.runTab === 'plot') loadPlotData();
     return;
   }
   const rc = t.closest('[data-rid]');
-  if (rc) { runPick = +rc.dataset.rid; runLog = null; runLogTab = null; renderRun(); await loadRunLog(); return renderRun(); }
+  if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; renderRun(); await loadRunLog(); return renderRun(); }
   const bw = t.closest('[data-brwhere]');
   if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }
   const bd = t.closest('[data-brdir]');
@@ -8551,32 +8526,32 @@ $('#run-view').addEventListener('click', async ev => {
   const bo = t.closest('[data-bropen]');
   if (bo) {
     const B = brState(), k = brKey(B.where, bo.dataset.bropen);
-    if (isStd(bo.dataset.bropen) && stdKey(runLog, bo.dataset.bropen) === k) { runLogTab = bo.dataset.bropen; renderRun(); await brLoadFile(k); return renderRun(); }  // (its own tab)
-    if (!B.tabs.includes(k)) B.tabs.push(k); runLogTab = k; renderRun(); await brLoadFile(k); return renderRun();
+    if (isStd(bo.dataset.bropen) && stdKey(app.runLog, bo.dataset.bropen) === k) { app.runLogTab = bo.dataset.bropen; renderRun(); await brLoadFile(k); return renderRun(); }  // (its own tab)
+    if (!B.tabs.includes(k)) B.tabs.push(k); app.runLogTab = k; renderRun(); await brLoadFile(k); return renderRun();
   }
   const bc = t.closest('[data-brclose]');
-  if (bc) { const B = brState(), k = bc.dataset.brclose; B.tabs = B.tabs.filter(x => x !== k); delete B.files[k]; if (runLogTab === k) runLogTab = null; renderRun(); if (!runLogTab) { await loadRunLog(); renderRun(); } return; }
+  if (bc) { const B = brState(), k = bc.dataset.brclose; B.tabs = B.tabs.filter(x => x !== k); delete B.files[k]; if (app.runLogTab === k) app.runLogTab = null; renderRun(); if (!app.runLogTab) { await loadRunLog(); renderRun(); } return; }
   const bf = t.closest('[data-brfrom]'), bm = t.closest('[data-brmore]');
   const fk = (bf || bm) && shownKey();
-  if (fk && runBr && runBr.files[fk]) { const f = runBr.files[fk]; await brLoadFile(fk, bf ? {start: bf.dataset.brfrom === 'start', bytes: 20000} : {bytes: Math.min(f.bytes * 4, 4000000)}); return renderRun(); }
+  if (fk && app.runBr && app.runBr.files[fk]) { const f = app.runBr.files[fk]; await brLoadFile(fk, bf ? {start: bf.dataset.brfrom === 'start', bytes: 20000} : {bytes: Math.min(f.bytes * 4, 4000000)}); return renderRun(); }
   const lt = t.closest('[data-logtab]');
   if (lt) {
-    ev.preventDefault(); runLogTab = lt.dataset.logtab; renderRun();
-    if (runLogTab === FILES_TAB && !brState().data) { await brList(); renderRun(); }
-    else if (logFileQ(runLogTab) && runLog && runLog.file !== runLogTab) { await loadRunLog(); renderRun(); }
+    ev.preventDefault(); app.runLogTab = lt.dataset.logtab; renderRun();
+    if (app.runLogTab === FILES_TAB && !brState().data) { await brList(); renderRun(); }
+    else if (logFileQ(app.runLogTab) && app.runLog && app.runLog.file !== app.runLogTab) { await loadRunLog(); renderRun(); }
     return;
   }
   const b = t.closest('[data-run]');
   if (!b) return;
-  const act = b.dataset.run, points = [...runPoints], on = runOn ? [runOn] : null, onText = runOn ? ` on ${runOn}` : '';
-  if (act === 'closelog') { runPick = null; runLog = null; runLogTab = null; return renderRun(); }
+  const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${app.runOn}` : '';
+  if (act === 'closelog') { app.runPick = null; app.runLog = null; app.runLogTab = null; return renderRun(); }
   if (act === 'clearpts') { runPoints.clear(); return renderRun(); }
   if (act === 'clearbuilds') { runBuildSel.clear(); return renderRun(); }
-  const trial = !!(runData && runData.trial), tw = trial ? 'trial ' : '';
+  const trial = !!(app.runData && app.runData.trial), tw = trial ? 'trial ' : '';
   if (act === 'cancel' && !confirm(`Cancel the ${tw}runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
-  const one = ['again1', 'reset1', 'cancel1', 'move1'].includes(act) && (runById(runData, runPick) || null);
-  if (runData && runData.kept && ['again', 'again1'].includes(act)) {  // (a kept trial's runs: tried again in the trial now)
-    const d = runData, k = d.kept, ki = d.kept_info || {};
+  const one = ['again1', 'reset1', 'cancel1', 'move1'].includes(act) && (runById(app.runData, app.runPick) || null);
+  if (app.runData && app.runData.kept && ['again', 'again1'].includes(act)) {  // (a kept trial's runs: tried again in the trial now)
+    const d = app.runData, k = d.kept, ki = d.kept_info || {};
     const runs = act === 'again1' ? (one && one.run ? [one] : []) : d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r));
     if (!runs.length) return;
     const reps = Math.max(ki.repeats || d.trial_repeats || 1, ...runs.map(r => r.rep)), warm = Math.min(ki.warmup ?? d.trial_warmup ?? 0, reps - 1);
@@ -8585,57 +8560,57 @@ $('#run-view').addEventListener('click', async ev => {
     if (!confirm(`Try again ${what} of kept trial ${k} as trial runs of the trial now? They run with the study as it is now (${reps} repeat${reps > 1 ? 's' : ''}${warm ? `, ${warm} warm-up` : ''}${ki.values ? `, only ${valuesText(ki.values)}` : ''}, as kept trial ${k}). Kept trial ${k} stays as it is; ${anew ? `the trial now (of other values) is kept first and begun anew` : 'the trial now is kept first if they replace runs of it'}.`)) return;
     runBusy.add(act); renderRun();
     try {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: reps, warmup: warm, values: ki.values || null}, runs: runs.map(x => ({target: x.target, slug: x.slug, rep: x.rep})), on: [...new Set(runs.map(x => x.target))]});
+      const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'try', trial: {repeats: reps, warmup: warm, values: ki.values || null}, runs: runs.map(x => ({target: x.target, slug: x.slug, rep: x.rep})), on: [...new Set(runs.map(x => x.target))]});
       toast(`${r.runs} trial run(s) queued in the trial now${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
-      delete runKept[runSel]; runPick = null; runLog = null; runLogTab = null;
-      if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; } if (runPlot) { runPlot.out = null; runPlot.cache = []; }
+      delete runKept[app.runSel]; app.runPick = null; app.runLog = null; app.runLogTab = null;
+      if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; } if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
     } catch (e) { toast(e.message, 6000); }
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }
   if (act === 'again' && trial && !confirm(`Try again the ${b.textContent.replace(/\D/g, '')} finished trial runs${points.length ? ' of the chosen points' : ''}${onText}? Each new one replaces the old one.`)) return;
   if (act === 'run') {  // (the real runs: Run…: what goes in, the trials, the shared data)
-    const d = runData, news = d.runs.filter(r => !r.run && !r.problem);
+    const d = app.runData, news = d.runs.filter(r => !r.run && !r.problem);
     const needed = new Set(d.runs.filter(r => r.instance && !r.problem).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
     const c = await askRun(d, news.length ? 'fill' : 'more', d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length);
     if (!c || !(await verifyGate(c.on))) return;
     runBusy.add(act); renderRun();
     try {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: c.mode, repin: c.repin, points: c.points, on: c.on, batch: c.batch});
+      const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: c.mode, repin: c.repin, points: c.points, on: c.on, batch: c.batch});
       toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
     } catch (e) { toast(e.message, 6000); }
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }
-  if (act === 'again1' && (!one || !confirm(trial ? `Try ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`
-    : `Run ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''} once more? A new run of it (of its points the study has), the next repeat of its point; this one stays as it ran.`))) return;
+  if (act === 'again1' && (!one || !confirm(trial ? `Try ${one.target} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`
+    : `Run ${one.target} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} once more? A new run of it (of its points the study has), the next repeat of its point; this one stays as it ran.`))) return;
   if (act === 'cancel1') {
-    if (!one || !confirm(`Cancel the ${tw}run ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''}?`)) return;
+    if (!one || !confirm(`Cancel the ${tw}run ${one.target} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''}?`)) return;
     runBusy.add(act); renderRun();
-    try { toast(`${(await api(`/api/study/${encodeURIComponent(runSel)}/cancel`, {ids: [one.run.id], trial})).cancelled} ${tw}run cancelled`); }
+    try { toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, {ids: [one.run.id], trial})).cancelled} ${tw}run cancelled`); }
     catch (e) { toast(e.message, 6000); }
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }
   if (act === 'reset1' && !trial) {  // (a real run; a trial run's: Delete trial data, below)
-    if (!one || !confirm(`Delete the run ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''}? It cannot be undone. Deleted: its directory on ${one.target.split('%')[0]} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.`)) return;
+    if (!one || !confirm(`Delete the run ${one.target} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''}? It cannot be undone. Deleted: its directory on ${one.target.split('%')[0]} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.`)) return;
     runBusy.add(act); renderRun();
     try {
       const r = await api(`/api/run/${one.run.id}/reset`, {});
       toast(r.error ? `Deleted, but ${r.error}` : `${one.target} · ${one.slug}: deleted`, r.error ? 10000 : 3000);
-      runPick = null; runLog = null; runLogTab = null;
-      if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
-      if (runPlot) { runPlot.out = null; runPlot.cache = []; }
+      app.runPick = null; app.runLog = null; app.runLogTab = null;
+      if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
+      if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
     } catch (e) { toast(e.message, 8000); }
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }
   if (act === 'try') {
-    const x = await askTry(runData);
+    const x = await askTry(app.runData);
     if (!x || !(await verifyGate(x.on))) return;
     runBusy.add(act); renderRun();
     try {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: x.repeats, warmup: x.warmup, values: x.values}, points: x.points, on: x.on, ...(x.runs ? {runs: x.runs} : {})});
+      const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'try', trial: {repeats: x.repeats, warmup: x.warmup, values: x.values}, points: x.points, on: x.on, ...(x.runs ? {runs: x.runs} : {})});
       toast(`${r.runs} trial run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
     } catch (e) { toast(e.message, 6000); }
     finally { runBusy.delete(act); await loadRun(true); }
@@ -8646,89 +8621,89 @@ $('#run-view').addEventListener('click', async ev => {
     let ids;
     if (act === 'move1') {
       if (!one || !one.run) return;
-      if (!confirm(`Make ${one.target} · ${one.slug}${manyReps(runData) ? ' · rep ' + one.rep : ''} ${toReal ? `a real run? The next repeat of its point in the real runs, in the results; ${runData.kept ? 'its files copied back move along (its directory on the machine is the trial\'s now)' : 'its directory on the machine and its files copied back move along'}.` : 'a trial run of the trial now? Out of the results, the first repeat of its point free in the trial; its directory on the machine and its files copied back move along.'}`)) return;
+      if (!confirm(`Make ${one.target} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} ${toReal ? `a real run? The next repeat of its point in the real runs, in the results; ${app.runData.kept ? 'its files copied back move along (its directory on the machine is the trial\'s now)' : 'its directory on the machine and its files copied back move along'}.` : 'a trial run of the trial now? Out of the results, the first repeat of its point free in the trial; its directory on the machine and its files copied back move along.'}`)) return;
       ids = [one.run.id];
     } else {
-      ids = await askMoveRuns(runData);
+      ids = await askMoveRuns(app.runData);
       if (!ids || !ids.length) return;
     }
     runBusy.add(act); renderRun();
     try {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/move`, {ids, to: what});
+      const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/move`, {ids, to: what});
       const n = r.moved.length;
       toast(`${n ? `${n === 1 && act === 'move1' ? `${one.target} · ${one.slug}: now ${what} run, rep ${r.moved[0].rep}` : `${n} run${n > 1 ? 's' : ''} made ${what} runs`}` : 'Nothing moved'}${r.errors.length ? `; ${r.errors.join('; ')}` : ''}`, r.errors.length ? 12000 : 4000);
-      if (r.moved.some(x => x.id === runPick)) { runPick = null; runLog = null; runLogTab = null; }
-      if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
-      if (runPlot) { runPlot.out = null; runPlot.cache = []; }
+      if (r.moved.some(x => x.id === app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; }
+      if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
+      if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
     } catch (e) { toast(e.message, 8000); }
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }
   if (act === 'delruns') {
-    const ids = await askDeleteRuns(runData);
+    const ids = await askDeleteRuns(app.runData);
     if (!ids || !ids.length || !confirm(`Delete ${ids.length} run${ids.length > 1 ? 's' : ''} of ${studyTitle()}? It cannot be undone.`)) return;
     runBusy.add(act); renderRun();
     try {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/runs`, {delete: ids}), bad = (r.machines || []).filter(m => m.error);
+      const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/runs`, {delete: ids}), bad = (r.machines || []).filter(m => m.error);
       toast(`${r.deleted} run${r.deleted !== 1 ? 's' : ''} deleted${bad.length ? `; ${bad.map(m => `${m.machine}: ${m.error}`).join('; ')}` : ''}`, bad.length ? 10000 : 3000);
-      if (ids.includes(runPick)) { runPick = null; runLog = null; runLogTab = null; }
-      if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
-      if (runPlot) { runPlot.out = null; runPlot.cache = []; }
+      if (ids.includes(app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; }
+      if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
+      if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
     } catch (e) { toast(e.message, 8000); }
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }
   if (act === 'deltrials' || act === 'reset1' && trial) {  // (a run's Delete trial data: the same, that run first)
     if (act === 'reset1' && !one) return;
-    const which = await askDeleteTrials(runData, act === 'reset1' ? one : null);
+    const which = await askDeleteTrials(app.runData, act === 'reset1' ? one : null);
     if (!which || !which.length) return;
     runBusy.add(act); renderRun();
     try {
       const whole = which.filter(w => w !== 'run'), msgs = [];
       if (which.includes('run')) {
         const r = await api(`/api/run/${one.run.id}/reset`, {});
-        msgs.push(`${one.target} · ${one.slug}${runData.kept ? ` (from kept trial ${runData.kept})` : ''}${r.error ? ` (but ${r.error})` : ''}`);
+        msgs.push(`${one.target} · ${one.slug}${app.runData.kept ? ` (from kept trial ${app.runData.kept})` : ''}${r.error ? ` (but ${r.error})` : ''}`);
       }
-      const r = whole.length ? await api(`/api/study/${encodeURIComponent(runSel)}/trials`, {delete: whole}) : null;
+      const r = whole.length ? await api(`/api/study/${encodeURIComponent(app.runSel)}/trials`, {delete: whole}) : null;
       const bad = r && whole.includes('trial') ? r.machines.filter(m => m.error) : [];
-      if (runKept[runSel] && whole.includes(`kept:${runKept[runSel]}`)) delete runKept[runSel];
+      if (runKept[app.runSel] && whole.includes(`kept:${runKept[app.runSel]}`)) delete runKept[app.runSel];
       msgs.push(...whole.map(w => w === 'trial' ? 'the trial now' : w.replace(':', ' ')));
       toast(bad.length ? `Trial data deleted, but not on ${bad.map(m => `${m.machine} (${m.error})`).join(', ')}: Delete trial data again later` : `Deleted: ${msgs.join(', ')}`, bad.length ? 10000 : 3000);
-      runPick = null; runLog = null; runLogTab = null;
-      if (runPost) { runPost.out = null; runPost.run = null; runPost.realRuns = null; }
-      if (runPlot) { runPlot.out = null; runPlot.cache = []; }
+      app.runPick = null; app.runLog = null; app.runLogTab = null;
+      if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
+      if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
     } catch (e) { toast(e.message, 8000); }
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }
   if ((act === 'again' || act === 'again1') && !(await verifyGate(act === 'again1' ? [one.target] : on))) return;
-  const repin = act === 'build' && runData && movedPins(runData).length ? await askBuildCommits(runData) : [];
+  const repin = act === 'build' && app.runData && movedPins(app.runData).length ? await askBuildCommits(app.runData) : [];
   if (!repin) return;
   runBusy.add(act); renderRun();
   try {
     if (act === 'build') {
-      const chosen = runData ? runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant, b.code]) : [];
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/build`, chosen.length ? {repin, builds: chosen} : {repin, points, on});
+      const chosen = app.runData ? app.runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant, b.code]) : [];
+      const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/build`, chosen.length ? {repin, builds: chosen} : {repin, points, on});
       toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
-      runTab = 'builds';
+      app.runTab = 'builds';
     } else if (act === 'again' || act === 'again1') {
-      const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {...(act === 'again1' ? {mode: 'again', runs: [{target: one.target, slug: one.slug, rep: one.rep}]} : {mode: act, points, on}), ...(trial ? {trial: true} : {})});
+      const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {...(act === 'again1' ? {mode: 'again', runs: [{target: one.target, slug: one.slug, rep: one.rep}]} : {mode: act, points, on}), ...(trial ? {trial: true} : {})});
       toast(`${r.runs} ${tw}run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
     } else if (act === 'cancel') {
-      toast(`${(await api(`/api/study/${encodeURIComponent(runSel)}/cancel`, {points, on, trial})).cancelled} ${tw}run(s) cancelled`);
-    } else if (act === 'poll') await api(`/api/study/${encodeURIComponent(runSel)}/poll`, {});
+      toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, {points, on, trial})).cancelled} ${tw}run(s) cancelled`);
+    } else if (act === 'poll') await api(`/api/study/${encodeURIComponent(app.runSel)}/poll`, {});
   } catch (e) { toast(e.message, 6000); }
   finally { runBusy.delete(act); await loadRun(true); }
 });
 
 fromHash();
-let lastHash = location.hash;
+app.lastHash = location.hash;
 window.addEventListener('hashchange', () => {
-  if (view === 'config' && cfgChanged() && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
-  if (view === 'run' && (formDirty() || postDirty()) && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', lastHash); return; }
-  lastHash = location.hash;
+  if (view === 'config' && cfgChanged() && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', app.lastHash); return; }
+  if (view === 'run' && (formDirty() || postDirty()) && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', app.lastHash); return; }
+  app.lastHash = location.hash;
   fromHash();
-  if (view === 'config') { cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
+  if (view === 'config') { app.cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
 });
 if (view === 'config') loadConfig();
 if (view === 'run') loadRun(true);
@@ -8748,9 +8723,9 @@ async function refresh() {
   if (view === 'run') return loadRun();
   if (view !== 'builds') return;
   renderMatrix(); renderRecent();
-  if (settled && sel && cellData) renderDetail();
-  if (sel && (state.version !== lastVersion || !cellData)) await loadCell();
-  else if (sel && tab === 'log') pollLog();
+  if (settled && app.sel && app.cellData) renderDetail();
+  if (app.sel && (state.version !== lastVersion || !app.cellData)) await loadCell();
+  else if (app.sel && app.tab === 'log') pollLog();
   lastVersion = state.version;
 }
 // Updates: the server says when something changed (server-sent events, /api/events), and the page then fetches

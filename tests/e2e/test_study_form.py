@@ -136,7 +136,7 @@ class StudyFormTest(PageTest):
   def wait_saved(self, pg, predicate_js):
     """Until the form is loaded anew from the saved study (predicate_js on runFormOrig, the form as saved)."""
     page_modules(pg)
-    pg.wait_for_function(f"() => {{ const f = shipyard.runFormOrig; return !!(f && ({predicate_js})); }}")
+    pg.wait_for_function(f"() => {{ const f = shipyard.app.runFormOrig; return !!(f && ({predicate_js})); }}")
 
   def banner_err(self, pg):
     return pg.locator("#study-form > .banner.err")
