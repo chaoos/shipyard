@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 from .hub import MASTER_HINT, NotFound
+from .cleanup import Cleanup
 from .clones import pinned_snapshot, snapshot
 from .common import COLUMNS, SCHEMA, SNAPSHOT_TTL
 from .config import Config
@@ -24,7 +25,7 @@ from .status import Status
 from .tunnel import Tunnels
 
 
-class Yard(Editing, Render, Remotes, Status, Jobs, Runs, History, Tunnels):
+class Yard(Editing, Cleanup, Render, Remotes, Status, Jobs, Runs, History, Tunnels):
   def __init__(self, state_dir: Path, config_path: Path):
     self.dir, self.config_path = state_dir, config_path
     self.logs = state_dir / "logs"
