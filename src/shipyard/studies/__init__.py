@@ -25,10 +25,10 @@ import tomllib
 from collections import Counter
 from pathlib import Path
 
-from .config import SCHEDULERS, TARGET_NAME, Config, as_lines, run_table
-from .names import variant_dir
-from .capture import MANIFEST as CAPTURES, capture_problem
-from .params import instance_name, split_instance, value_text
+from ..config import SCHEDULERS, TARGET_NAME, Config, as_lines, run_table
+from ..names import variant_dir
+from ..capture import MANIFEST as CAPTURES, capture_problem
+from ..params import instance_name, split_instance, value_text
 
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
@@ -4321,7 +4321,7 @@ def study_sources(data: dict) -> set[str]:
 
 
 def study_toml(data: dict) -> str:
-  from .forms import toml_key, toml_value
+  from ..forms import toml_key, toml_value
   lines = [f"{toml_key(k)} = {toml_value(data[k], multiline=True)}" for k in STUDY_ORDER if k in data]
   for t in ("scaling", "axes", "zip", "computed", "about", "profile", "shared"):
     if data.get(t):

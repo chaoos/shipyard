@@ -15,7 +15,7 @@ MAX = 1000
 KINDS = {".py", ".js", ".mjs", ".css", ".html"}
 # the files still over MAX (paths under src/shipyard), each with a cap that may only go down; the commit that
 # splits one removes its entry (or renames it, for a file moved into a package first)
-OVER = {"studies.py": 4415, "runs.py": 4259,
+OVER = {"studies/__init__.py": 4415, "runs.py": 4259,
         "shipyard.html": 9495}
 # names a module has without binding them
 MODULE_NAMES = {"__file__", "__name__", "__doc__", "__path__", "__spec__", "__package__", "__loader__",
