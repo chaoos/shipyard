@@ -1,0 +1,604 @@
+"""study.toml to the page's form and back."""
+
+from __future__ import annotations
+import re
+from pathlib import Path
+
+from ..config import as_lines
+from .keys import STD_FILES, EXTRACT_FILES, COMBINE, profile_command, SCALING_KINDS, SHARED_SCOPES
+from .values import zip_groups, list_text, has_range, axis_values, values_text, parse_list
+from .exprs import computed_order
+from .patches import source_path, patch_file
+from .plots import SHOW_REPEATS, plot_form, plots_from_form
+from .envs import build_id
+from .extract import glob_re, path_matches, where_text
+
+
+def derive_from_form(rows: list) -> list[dict]:
+  """The [[derive]] tables of the form's derived columns (empty rows left out)."""
+  out = []
+  for x in rows or []:
+    if not isinstance(x, dict):
+      continue
+    n, e = str(x.get("name") or "").strip(), str(x.get("expr") or "").strip()
+    if not n and not e:
+      continue
+    if not n or not e:
+      raise ValueError(f"derived column {n or e!r}: " + ("an expression (e.g. flops / elapsed / 1e9)" if n else "a name"))
+    unit, show, code = (str(x.get(k) or "").strip() for k in ("unit", "show", "code"))
+    out.append({"name": n, "expr": e, **({"unit": unit} if unit else {}), **({"show": show} if show and show != unit else {}),
+                **({"code": code} if code else {})})
+  return out
+
+
+# --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
+
+STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "tasks", "script", "run_groups", "collect",
+               "hooks", "results", "keep", "combine", "only", "leave_out", "show_repeats", "one_run", "array_limit"]
+SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
+
+
+def study_to_form(data: dict, d: Path) -> dict:
+  """The form of a study (its study.toml's data, its directory: the texts of its job script, files and hooks).
+  A study written before the job script gets one made of its resources, run settings and command."""
+  def read(rel):
+    try:
+      return (d / rel).read_text()
+    except OSError:
+      return ""
+  codes = [str(c) for c in data["code"]] if isinstance(data.get("code"), list) else [str(data.get("code", ""))]
+  variants = data.get("variant", "default")
+  vo = {c: variants.get(c, "default") for c in codes} if isinstance(variants, dict) else {codes[0]: variants}
+  variants_of = {c: [str(x) for x in v] if isinstance(v, list) else [str(v)] for c, v in vo.items()}
+  for c in codes:
+    variants_of.setdefault(c, ["default"])
+  sd = data.get("script")
+  # the run groups (run_groups; one_run = ["code"] of before: all): [{builds: [CODE:VARIANT]}], and the job
+  # scripts: one per code (its builds that run alone) and per group (group:N), or one for all
+  ids = [build_id(c, v) for c in codes for v in variants_of[c]]
+  tg = data.get("run_groups") or ([ids] if "code" in (data.get("one_run") or []) else [])
+  together, tg_files = [], []
+  for g in tg if isinstance(tg, list) else []:
+    xs = g.get("builds", []) if isinstance(g, dict) else g
+    xs = [x if ":" in str(x) else build_id(str(x), variants_of.get(str(x), ["default"])[0]) for x in xs if isinstance(x, str)]
+    together.append({"builds": xs})
+    tg_files.append(g.get("script") if isinstance(g, dict) else None)
+  grouped = {x for g in together for x in g["builds"]}
+  solo = [c for c in codes if any(build_id(c, v) not in grouped for v in variants_of[c])]
+  tabs = solo + [f"group:{k + 1}" for k in range(len(together))]
+  shared = read(sd) if isinstance(sd, str) and sd else ""
+  scripts = None
+  one = len(tabs) > 1 and not isinstance(sd, dict) and not any(tg_files)  # (one job script for all runs: each code's lines in its block)
+  if len(tabs) > 1 and not one:
+    scripts = {c: (read(sd[c]) if sd.get(c) else "") if isinstance(sd, dict) else shared for c in solo}
+    scripts.update({f"group:{k + 1}": read(tg_files[k]) if tg_files[k] else shared for k in range(len(together))})
+  of = lambda x: {"code": str(x["code"])} if x.get("code") else {}  # noqa: E731  (a row of one code: a study of several)
+  sc = data.get("scaling") or {}
+  files = [{"name": f.get("name", ""), "source": f.get("source", ""), "text": read(f.get("source", "")),
+             "fill": f.get("fill", True) is not False, **of(f)} for f in data.get("files", [])]
+  outputs = [{"name": str(o.get("name") or o.get("path", "")), "path": str(o.get("path", "")), "about": str(o.get("about", ""))}
+             for o in data.get("output", [])]
+  known = set(STD_FILES) | {o["name"] for o in outputs}
+  pats = [(glob_re(re.sub(r"\{[^{}]*\}", "*", o["path"])), o["path"]) for o in outputs]
+  captured = lambda p: any(path_matches(rx, p, pat) for rx, pat in pats)  # noqa: E731  (a file an output's path captures)
+  # (written before output files: collect, and a whole file taken: outputs. A file a value reads is copied back
+  # anyway: not made an output (it came back each time it was removed); the Output tab names it: read_files)
+  for p in list(data.get("collect", [])) + [e.get("file", "") for e in data.get("extract", []) if e.get("how") == "file"]:
+    if p and p not in known and p not in {o["path"] for o in outputs} and not captured(p):
+      outputs.append({"name": p, "path": p, "about": ""})
+      known.add(p)
+  read_files = {}
+  for e in data.get("extract", []):
+    p = str(e.get("file") or "stdout")
+    if p not in known and p not in {o["path"] for o in outputs} and not captured(p):
+      read_files.setdefault(p, []).append(str(e.get("name", "")))
+  whole = [e for e in data.get("extract", []) if e.get("how") == "file"]  # (before: the whole file taken: now kept)
+  keep = set(data.get("keep", list(STD_FILES) + [o["name"] for o in outputs]))
+  by_path = {o["path"]: o["name"] for o in outputs}
+  out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731  (a value's file stays as written, a path: not this)
+  return {
+    "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")).strip(), "code": codes[0],
+    "codes": codes, "variants_of": variants_of, "run_groups": together, "variants": variants_of[codes[0]], "targets": list(data.get("targets", [])),
+    "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
+    "warmup": str(data.get("warmup", "") or ""),
+    "shared": {"scope": str((data.get("shared") or {}).get("scope", "point")), "per_build": (data.get("shared") or {}).get("per_build", True) is not False},
+    "build_target": (lambda x: " ".join(x) if isinstance(x, list) else str(x or ""))(
+      data["build_target"].get(codes[0], "") if isinstance(data.get("build_target"), dict) else data.get("build_target", "")),
+    **({"build_targets": {c: " ".join(x) if isinstance(x, list) else str(x) for c, x in data["build_target"].items()}}
+       if isinstance(data.get("build_target"), dict) else {}),
+    "tasks": str(data.get("tasks", "")),
+    "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")),
+    "outputs": [dict(o, keep=o["name"] in keep or any(out_name(e.get("file") or "stdout") == o["name"] for e in whole)) for o in outputs],
+    "read_files": [{"path": p, "by": by} for p, by in read_files.items()],
+    "keep_std": {k: k in keep or any((e.get("file") or "stdout") == k for e in whole) for k in STD_FILES},
+    "results": str(data.get("results", "")).strip().removesuffix(".csv"),
+    "array_limit": str(data.get("array_limit", "") or ""),
+    "scaling": {"kind": sc.get("kind", ""), "over": sc.get("over", "nodes"), "counts": list_text(sc.get("counts", [])),
+                "size": list_text(sc.get("size", []))},
+    "axes": [{"name": k, "values": values_text(v), "zip": "", "about": str(data.get("about", {}).get(k, "")),
+              "one_run": k in (data.get("one_run") or [])} for k, v in data.get("axes", {}).items()]
+            + [{"name": k, "values": values_text(v), "zip": g or next(c for c in "ABCDEFGHIJ" if c not in zip_groups(data.get("zip", {}))),
+                "about": str(data.get("about", {}).get(k, "")), "one_run": bool(set(vs) & set(data.get("one_run") or []))}
+               for g, vs in zip_groups(data.get("zip", {})).items() for k, v in vs.items()],
+    "computed": [{"name": str(k), "expr": str(v), "about": str(data.get("about", {}).get(k, ""))} for k, v in (data.get("computed") or {}).items()],
+    "script": scripts[tabs[0]] if scripts else (read(tg_files[0]) if together and tg_files[0] else read(sd[tabs[0]]) if isinstance(sd, dict) and sd.get(tabs[0]) else shared),
+    **({"scripts": scripts} if scripts else {}), **({"one_script": one} if len(tabs) > 1 else {}),
+    "files": files,
+    "profile": profile_form(data.get("profile")),
+    "jobs": [{"machines": [str(m) for m in j.get("machines") or []], "script": read(j.get("script") or "") if j.get("script") else "",
+              "tasks": str(j.get("tasks", "")), "profile": profile_form(j.get("profile"))} for j in data.get("job") or [] if isinstance(j, dict)],
+    "uses": [{"value": str(u["value"][0] if isinstance(u.get("value"), list) and u["value"] else u.get("value", "")),
+              "values": [str(x) for x in u["value"]] if isinstance(u.get("value"), list) else [str(u.get("value", ""))],
+              "as": u.get("as", "flag"), "text": str(u.get("text", "")),
+              "file": str(u.get("file", "")), "lang": u.get("lang", "python" if str(u.get("file", "")).endswith(".py") else "shell"),
+              "src": "repo" if u.get("as") == "script" and u.get("file") else "here",
+              "patches": [str(x) for x in u.get("patches") or []], **of(u)} for u in data.get("use", [])],
+    "extract": [{"name": e.get("name", ""), "file": str(e.get("file", "")), "files": str(e.get("files", "all")), "how": e.get("how", "regex"),
+                 "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
+                 "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
+                 "unit": str(e.get("unit", "")), "show": str(e.get("show", "")), "where": where_text(e.get("where")), **of(e)}
+                for e in data.get("extract", []) if e.get("how") != "file"],
+    "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", "")), "show": str(x.get("show", "")),
+                "code": str(x.get("code", "") or "")} for x in data.get("derive", [])],
+    "combine": str(data.get("combine", "") or ""),
+    "plots": [plot_form(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
+    "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],
+    "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else "", **of(x)} for x in data.get("patch", [])],
+    "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
+  }
+
+
+def outputs_from_form(rows: list) -> list[dict]:
+  """The [[output]] tables of the form's output files (a name only if it is not the path)."""
+  out = []
+  for o in rows:
+    if not isinstance(o, dict):
+      continue
+    name, path, about = (str(o.get(k) or "").strip() for k in ("name", "path", "about"))
+    if not path:
+      if name or about:
+        raise ValueError(f"output file {name or about!r}: its path in the run's directory (e.g. out/timings.json)")
+      continue
+    item = {"name": name} if name and name != path else {}
+    item["path"] = path
+    if about:
+      item["about"] = about
+    out.append(item)
+  return out
+
+
+def extract_from_form(rows: list) -> list[dict]:
+  """The [[extract]] tables of the form's values taken."""
+  t = lambda k, src: str(src.get(k) or "").strip()  # noqa: E731
+  ex = []
+  for e in rows:
+    if not isinstance(e, dict):
+      continue
+    how = t("how", e) or "regex"
+    what = {"regex": "regex", "csv": "column", "json": "key", "file": None}.get(how, "regex")
+    if not t("name", e) and what and not t(what, e):
+      continue
+    if not t("name", e) or (what and not t(what, e)):
+      raise ValueError("each value taken needs a name" + (" and " + {"regex": "a pattern", "column": "a column", "key": "a key"}[what] if what else ""))
+    item = {"name": t("name", e)}
+    if t("file", e) and t("file", e) != "stdout":
+      item["file"] = t("file", e)
+    if how != "regex":
+      item["how"] = how
+    if what:
+      item[what] = str(e.get("regex")) if what == "regex" else t(what, e)
+    if what and t("type", e) and t("type", e) != "float":
+      item["type"] = t("type", e)
+    if what and t("match", e) and t("match", e) != "last":
+      m = t("match", e).strip()
+      if not (m in ("first", "all") or m.isdigit()):
+        raise ValueError(f"{item['name']}: which one: first, last, all, or a number (from 0), not {m!r}")
+      item["match"] = int(m) if m.isdigit() else m
+    fs = str(e.get("files") if e.get("files") is not None else "").strip()  # (0: the first file; not empty)
+    if fs and fs != "all":
+      if fs not in EXTRACT_FILES and not fs.isdigit():
+        raise ValueError(f"{item['name']}: which file: {', '.join(EXTRACT_FILES)} or a number (from 0), not {fs!r}")
+      item["files"] = int(fs) if fs.isdigit() else fs
+    if what and t("unit", e):
+      item["unit"] = t("unit", e)
+    if what and t("show", e) and t("show", e) != t("unit", e):  # (the unit in the results: default its unit)
+      item["show"] = t("show", e)
+    if what == "regex" and t("group", e):
+      item["group"] = int(t("group", e)) if t("group", e).isdigit() else t("group", e)
+    if how == "csv" and where_text(e.get("where")):
+      item["where"] = where_text(e.get("where"))
+    if t("code", e):
+      item["code"] = t("code", e)
+    ex.append(item)
+  for k, x in enumerate(ex):  # (the same name of each code: one column)
+    if any(y["name"] == x["name"] and (not x.get("code") or y.get("code") in (None, x["code"])) for y in ex[:k]):
+      raise ValueError(f"two values taken are called {x['name']}: each needs its own name (its column)")
+  return ex
+
+
+def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
+  """(the data of study.toml, {file in the study's directory: text}) of the page's form; old: the data so far (its
+  file names stay)."""
+  old = old or {}
+  t = lambda k, src=f: str(src.get(k) or "").strip()  # noqa: E731
+  data = {}
+  if old.get("name"):  # (its id, if study.toml gives one: else its directory's name; it never changes)
+    data["name"] = old["name"]
+  if t("title"):
+    data["title"] = t("title")
+  if t("description"):
+    data["description"] = t("description")
+  codes = list(dict.fromkeys(str(c).strip() for c in f.get("codes") or [] if str(c).strip())) or [t("code")]
+  multi = len(codes) > 1
+  data["code"] = codes if multi else codes[0]
+  vo = f.get("variants_of") if isinstance(f.get("variants_of"), dict) else {}
+  vs_of = {c: [v for v in (vo.get(c) if c in vo else f.get("variants") if c == codes[0] else None) or [] if v] or ["default"] for c in codes}
+  if multi:  # (a code's variants: { CODE = "variant" | [variants] }, the default ones left out)
+    vd = {c: vs[0] if len(vs) == 1 else vs for c, vs in vs_of.items() if vs != ["default"]}
+    if vd:
+      data["variant"] = vd
+  elif vs_of[codes[0]] != ["default"]:
+    vs = vs_of[codes[0]]
+    data["variant"] = vs[0] if len(vs) == 1 else vs
+  data["targets"] = [x for x in f.get("targets") or [] if x]
+  if t("commit") and t("commit") != "pin":
+    data["commit"] = t("commit")
+  if t("repeats"):
+    if not t("repeats").isdigit() or int(t("repeats")) < 1:
+      raise ValueError("repeats: a number (1 or more)")
+    if int(t("repeats")) != 1:
+      data["repeats"] = int(t("repeats"))
+  if t("warmup") and t("warmup") != "0":
+    reps = int(t("repeats")) if t("repeats").isdigit() else 1
+    if not t("warmup").isdigit() or int(t("warmup")) >= reps:
+      raise ValueError(f"warm-up repeats: a number below the repeats ({reps}): those run first, the others after them")
+    data["warmup"] = int(t("warmup"))
+  sh = f.get("shared") if isinstance(f.get("shared"), dict) else {}
+  shared = {}
+  if str(sh.get("scope") or "point") != "point":
+    if sh["scope"] not in SHARED_SCOPES:
+      raise ValueError(f"shared directory: who shares it: {', '.join(SHARED_SCOPES)}")
+    shared["scope"] = sh["scope"]
+  if sh.get("per_build", True) is False:
+    shared["per_build"] = False
+  if shared:
+    data["shared"] = shared
+  if t("tasks"):
+    data["tasks"] = int(t("tasks")) if t("tasks").isdigit() else t("tasks")
+  if multi:  # (each code its own targets: { CODE = [targets] }, the codes that build everything left out)
+    bts = f.get("build_targets") if isinstance(f.get("build_targets"), dict) else {}
+    bd = {c: list(dict.fromkeys(x for x in re.split(r"[,\s]+", str(bts.get(c) or "")) if x)) for c in codes}
+    if any(bd.values()):
+      data["build_target"] = {c: x for c, x in bd.items() if x}
+  else:
+    bt = [x for x in re.split(r"[,\s]+", t("build_target")) if x]
+    if bt:
+      data["build_target"] = list(dict.fromkeys(bt))
+  if t("launcher"):  # (the page's launcher: slurm, shell; written as scheduler = slurm, none)
+    data["scheduler"] = "none" if t("launcher") == "shell" else t("launcher")
+  files = {}
+  # the run groups (each two builds or more), and the job scripts: one per code with builds that run
+  # alone and one per group (job.CODE.sbatch, job.groupN.sbatch), or one for all
+  ids = [build_id(c, v) for c in codes for v in vs_of[c]]
+  together, form_key = [], []  # (form_key: the form's tab of each group, group:N by its place in the form's list)
+  for n, g in enumerate(f.get("run_groups") or [], 1):
+    xs = [str(x) for x in (g.get("builds") if isinstance(g, dict) else g) or [] if str(x) in ids]
+    if len(xs) == 1:
+      continue  # (a group of one: it runs alone)
+    if any(x in y for y in together for x in xs):
+      raise ValueError(f"run groups: {', '.join(x for x in xs if any(x in y for y in together))} in two groups")
+    if xs:
+      together.append(xs)
+      form_key.append(f"group:{n}")
+  if f.get("codes_one_run") and multi and not together:  # (the page of before: each run runs every code)
+    together, form_key = [ids], ["group:1"]
+  grouped = {x for g in together for x in g}
+  solo = [c for c in codes if any(build_id(c, v) not in grouped for v in vs_of[c])]
+  tabs = solo + form_key
+  scripts = f.get("scripts") if isinstance(f.get("scripts"), dict) and len(tabs) > 1 and not f.get("one_script") else None
+  if together and not scripts:
+    data["run_groups"] = together
+  if scripts:  # (a job script per code and per group: job.CODE.sbatch, job.groupN.sbatch)
+    old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
+    old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("run_groups") or []]
+    data["script"] = {}
+    tg_rows = []
+    for tab in tabs:
+      text = str(scripts.get(tab) or "").replace("\r\n", "\n")
+      k = form_key.index(tab) if tab in form_key else None
+      what = f"run group {k + 1} ({' + '.join(together[k])})" if k is not None else tab
+      if not text.strip():
+        raise ValueError(f"the job script of {what}: what each of its runs runs (e.g. {{launcher}} {{prefix}}/bin/program)")
+      if k is None:
+        file = data["script"][tab] = old_sc.get(tab) or f"job.{tab}.sbatch"
+      else:
+        file = (old_tg[k] if k < len(old_tg) and old_tg[k] else None) or f"job.group{k + 1}.sbatch"
+        tg_rows.append({"builds": together[k], "script": file})
+      files[file] = text if text.endswith("\n") else text + "\n"
+    if not data["script"]:
+      del data["script"]
+    if tg_rows:
+      data["run_groups"] = tg_rows
+  else:
+    script = str((f.get("scripts") or {}).get(tabs[0]) if isinstance(f.get("scripts"), dict) and not f.get("one_script") and (f.get("scripts") or {}).get(tabs[0])
+                 else f.get("script") or "").replace("\r\n", "\n")
+    if not script.strip():
+      raise ValueError("the job script: what each run runs (e.g. {launcher} {prefix}/bin/program)")
+    old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("run_groups") or []]
+    old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
+    was = old_sc.get(tabs[0]) if not together else old_tg[0] if len(together) == 1 and old_tg and old_tg[0] else None
+    data["script"] = old.get("script") if isinstance(old.get("script"), str) and old.get("script") else was or SCRIPT_FILE  # (one now: its file of before)
+    files[data["script"]] = script if script.endswith("\n") else script + "\n"
+  jobs = jobs_from_form(f.get("jobs") or [], old, files)  # (the job scripts of some machines)
+  if jobs:
+    data["job"] = jobs
+  outputs = outputs_from_form(f.get("outputs") or [])
+  if outputs:
+    data["output"] = outputs
+  std = f.get("keep_std") or {}
+  keep = [k for k in STD_FILES if std.get(k, True) is not False]
+  keep += [(str(o.get("name") or "").strip() or str(o.get("path") or "").strip()) for o in f.get("outputs") or []
+           if isinstance(o, dict) and str(o.get("path") or "").strip() and o.get("keep", True) is not False]
+  if set(keep) != set(STD_FILES) | {o.get("name", o["path"]) for o in outputs}:
+    data["keep"] = keep
+  if t("collect"):  # (a form of before output files)
+    for p in (x.strip() for x in re.split(r"[,\n]+", t("collect"))):
+      if p and p not in [o["path"] for o in outputs]:
+        outputs.append({"name": p, "path": p})
+    data["output"] = outputs
+  if t("results"):
+    data["results"] = t("results")
+  if t("array_limit"):
+    if not t("array_limit").isdigit():
+      raise ValueError("array limit: a number (empty: none)")
+    data["array_limit"] = int(t("array_limit"))
+  sc = f.get("scaling") or {}
+  if t("kind", sc) in SCALING_KINDS:
+    over = t("over", sc) or "nodes"
+    if not re.fullmatch(r"[A-Za-z_]\w*", over):
+      raise ValueError(f"scaling: {over!r}: a name (letters, digits, _), e.g. nodes")
+    counts, size = parse_list(sc.get("counts")), parse_list(sc.get("size"))
+    if not counts:
+      raise ValueError(f"scaling: how many {over} the runs have (e.g. 1, 2, 4, 8)")
+    if not size:
+      raise ValueError("scaling: the problem size" + (" (of the whole problem)" if t("kind", sc) == "strong" else f" per one of {over}"))
+    data["scaling"] = {"kind": t("kind", sc), "over": over, "counts": counts, "size": size}
+  axes, zipped, about, one_run = {}, {}, {}, []
+  for a in f.get("axes") or []:
+    n = t("name", a)
+    if not n:
+      if t("values", a) or t("about", a):
+        raise ValueError("values without a name")
+      continue
+    if a.get("one_run"):  # (its values all in one run: one_run; a group of paired values: by any of its names)
+      one_run.append(n)
+    if t("about", a):
+      about[n] = t("about", a)
+    if not re.fullmatch(r"[A-Za-z_]\w*", n):
+      raise ValueError(f"{n!r}: a name (letters, digits, _; not first a digit)")
+    if n in axes or n in zipped:
+      raise ValueError(f"{n} twice")
+    try:
+      vals = parse_list(a.get("values"))
+    except ValueError as e:
+      raise ValueError(f"{n}: {e}") from None
+    if not vals:
+      raise ValueError(f"{n}: its values")
+    if has_range(a.get("values")):  # (in study.toml as typed, 4:16:4; its values each time it is read)
+      v = str(a["values"]).strip()
+      vals = re.sub(r"\s*[,\n]+\s*", ", ", v).strip(", ") if re.search(r"[,\n]", v) else " ".join(v.split())
+    g = a.get("zip")
+    g = "A" if g is True else str(g or "").strip()  # (paired: the name of its group; true: the one group of old)
+    if g and not re.fullmatch(r"[\w-]+", g):
+      raise ValueError(f"{n}: paired in group {g!r}: a group's name is letters, digits, _ and -")
+    if g:
+      zipped.setdefault(g, {})[n] = vals
+    else:
+      axes[n] = vals
+  for g, vs in zipped.items():
+    if len({len(axis_values(v, k)) for k, v in vs.items()}) > 1:
+      raise ValueError(f"the paired values{f' {g}' if len(zipped) > 1 else ''} go together: they need as many values each "
+                       f"({', '.join(f'{k}: {len(axis_values(v, k))}' for k, v in vs.items())})")
+  computed = {}
+  for c in f.get("computed") or []:  # (computed values: NAME = expression, in the form's order)
+    n, e = t("name", c), t("expr", c)
+    if not n and not e:
+      continue
+    if not n:
+      raise ValueError(f"computed value {e!r}: its name")
+    if n in computed or n in axes or any(n in g for g in zipped.values()):
+      raise ValueError(f"{n} twice (a value and a computed value)")
+    if not e:
+      raise ValueError(f"computed value {n}: its expression (e.g. nodes_grid * node_ranks)")
+    computed[n] = e
+    if t("about", c):
+      about[n] = t("about", c)
+  if computed:
+    computed_order(computed, set(), "What varies")  # (names, expressions, no cycle)
+    data["computed"] = computed
+  if about:
+    data["about"] = about
+  if axes:
+    data["axes"] = axes
+  if one_run:
+    groups = {n: g for g, vs in zipped.items() for n in vs}
+    data["one_run"] = [n for k, n in enumerate(one_run) if n not in groups or groups[n] not in {groups.get(m) for m in one_run[:k]}]
+  if zipped:  # (one group: [zip] as before; several: [zip.A], [zip.B])
+    data["zip"] = next(iter(zipped.values())) if len(zipped) == 1 else zipped
+  rows, old_src = [], {x.get("name"): x.get("source") for x in old.get("files", [])} | dict(old.get("inputs", {}))
+  for row in f.get("files") or []:
+    n = t("name", row)
+    if not n:
+      if t("text", row):
+        raise ValueError("a file without a name")
+      continue
+    if n.startswith(("/", "~")) or ".." in Path(n).parts:
+      raise ValueError(f"file {n!r}: a name in the run's directory (e.g. input.txt)")
+    if any(r["name"] == n and r.get("code") in (None, t("code", row) or None) for r in rows):
+      raise ValueError(f"file {n} twice")
+    src = t("source", row) or old_src.get(n) or f"files/{n}"
+    if src in files:
+      src = f"files/{t('code', row)}/{n}" if t("code", row) else f"files/{n}"
+    item = {"name": n, "source": src}
+    if t("code", row):
+      item["code"] = t("code", row)
+    if row.get("fill") is False:
+      item["fill"] = False
+    rows.append(item)
+    files[src] = str(row.get("text") or "")
+  if rows:
+    data["files"] = rows
+  pr = profile_from_form(f.get("profile") or {})
+  if pr:
+    data["profile"] = pr
+  uses = []
+  for u in f.get("uses") or []:
+    if not t("value", u):
+      if t("text", u):
+        raise ValueError("a use without the value it uses")
+      continue
+    item = {"value": t("value", u), "as": t("as", u) or "flag"} | ({"code": t("code", u)} if t("code", u) else {})
+    several = [str(x).strip() for x in (u.get("values") or []) if str(x).strip()]
+    if item["as"] == "script" and len(set(several)) > 1:  # (a script that sets several values)
+      item["value"] = list(dict.fromkeys(several))
+    text = str(u.get("text") or "").replace("\r\n", "\n")
+    if text.strip():
+      item["text"] = text if item["as"] == "script" else text.strip()
+    repo = item["as"] == "script" and t("src", u) == "repo"
+    if item["as"] in ("file", "template") or repo:
+      item["file"] = t("file", u)
+      if repo and not item["file"]:
+        raise ValueError(f"{item['value']} used as a script of the code: its path in the repository (e.g. tools/set_size.py)")
+    if repo and "text" in item:
+      item["text"] = item["text"].strip()
+    if item["as"] == "patch":
+      item.pop("text", None)
+      item["patches"] = [str(x).strip() for x in u.get("patches") or [] if str(x).strip()]
+      if not item["patches"]:
+        raise ValueError(f"{item['value']} used as patch of the code: choose the patch(es) it is filled into (tab Patch has them)")
+    if item["as"] == "script":
+      lang = t("lang", u) or ("python" if repo and item["file"].endswith(".py") else "shell")
+      if lang != ("python" if repo and item["file"].endswith(".py") else "shell"):
+        item["lang"] = lang
+    uses.append(item)
+  if uses:
+    data["use"] = uses
+  dv = derive_from_form(f.get("derive") or [])
+  if dv:
+    data["derive"] = dv
+  if t("combine"):
+    if t("combine") not in COMBINE:
+      raise ValueError(f"repeats combined: {', '.join(COMBINE)}")
+    data["combine"] = t("combine")
+  only = str(f.get("only") or "").split()
+  if only:
+    data["only"] = only
+  leave = list(dict.fromkeys(str(x).strip() for x in f.get("leave_out") or [] if str(x).strip()))
+  if leave:
+    data["leave_out"] = leave
+  ex = extract_from_form(f.get("extract") or [])
+  if ex:
+    data["extract"] = ex
+  plots = plots_from_form(f.get("plots") or [])
+  if plots:
+    data["plot"] = plots
+  shown = str(f.get("show_repeats") or "repeats")
+  if shown not in SHOW_REPEATS:
+    raise ValueError(f"the runs shown: {', '.join(SHOW_REPEATS)}")
+  if shown != "repeats":
+    data["show_repeats"] = shown
+  patches = []
+  for x in f.get("patches") or []:
+    if not isinstance(x, dict) or not str(x.get("diff") or "").strip():
+      continue
+    src = source_path(x.get("file"), "patch")
+    pc = str(x.get("code") or "").strip()
+    if any(p["file"] == src and p.get("code", "") == pc for p in patches):
+      raise ValueError(f"patch: {src} twice")
+    pf = patch_file(src, pc)
+    patches.append({"file": src, "diff": pf} | ({"code": pc} if pc else {}))
+    files[pf] = str(x["diff"]) if str(x["diff"]).endswith("\n") else str(x["diff"]) + "\n"
+  if patches:
+    data["patch"] = patches
+  if str(f.get("hooks") or "").strip():
+    src = t("hooks_file") or old.get("hooks") or "hooks.py"
+    data["hooks"] = src
+    files[src] = str(f["hooks"]).rstrip() + "\n"
+  return data, files
+
+
+def profile_form(d) -> dict:
+  """[profile] (of the study, or of a job script's [job.profile]) as the form has it."""
+  d = d if isinstance(d, dict) else {}
+  return {"tool": d.get("tool", ""), "command": profile_command(d.get("tool", ""), d), "setup": "\n".join(as_lines(d.get("setup"))),
+          "runs": d.get("runs", "first")}
+
+
+def profile_from_form(pr: dict) -> dict | None:
+  """The form's profiler as [profile] (none: None)."""
+  t = lambda k: str(pr.get(k) or "")  # noqa: E731
+  if not t("tool"):
+    return None
+  item = {"tool": t("tool")}
+  if t("command"):
+    item["command"] = t("command").strip()
+  setup = [x for x in t("setup").replace("\r\n", "\n").split("\n") if x.strip()]
+  if setup:
+    item["setup"] = setup
+  if t("runs") and t("runs") != "first":
+    item["runs"] = t("runs")
+  return item
+
+
+def jobs_from_form(rows: list, old: dict, files: dict) -> list[dict]:
+  """The form's job scripts of some machines as [[job]] (machines, script: a file of the study, tasks, profile), their
+  texts into files: each the file it had (by its place), else job.MACHINE.sh."""
+  was = [j.get("script") for j in old.get("job") or [] if isinstance(j, dict)]
+  out = []
+  for n, j in enumerate(rows):
+    ms = [str(m).strip() for m in j.get("machines") or [] if str(m).strip()]
+    text = str(j.get("script") or "").replace("\r\n", "\n")
+    if not ms:
+      raise ValueError(f"job script {n + 2}: tick the machines it is of (or remove it)")
+    if not text.strip():
+      raise ValueError(f"the job script for {', '.join(ms)}: what each run runs (e.g. {{launcher}} {{prefix}}/bin/program)")
+    file = was[n] if n < len(was) and isinstance(was[n], str) and was[n] else None
+    if not file or file in files:
+      base = "job." + re.sub(r"[^\w.-]+", "_", ms[0]) + ".sh"
+      file, i = base, 2
+      while file in files:
+        file, i = base.replace(".sh", f".{i}.sh"), i + 1
+    files[file] = text if text.endswith("\n") else text + "\n"
+    item = {"machines": ms, "script": file}
+    if str(j.get("tasks") or "").strip():
+      item["tasks"] = str(j["tasks"]).strip()
+    pr = profile_from_form(j.get("profile") or {})
+    if pr:
+      item["profile"] = pr
+    out.append(item)
+  return out
+
+
+def study_toml(data: dict) -> str:
+  from ..forms import toml_key, toml_value
+  lines = [f"{toml_key(k)} = {toml_value(data[k], multiline=True)}" for k in STUDY_ORDER if k in data]
+  for t in ("scaling", "axes", "zip", "computed", "about", "profile", "shared"):
+    if data.get(t):
+      plain = {k: v for k, v in data[t].items() if not (t == "zip" and isinstance(v, dict))}
+      if plain:
+        lines += ["", f"[{t}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in plain.items()]
+      for g, vs in data[t].items() if t == "zip" else ():  # ([zip.A]: a group of paired values)
+        if isinstance(vs, dict):
+          lines += ["", f"[zip.{toml_key(g)}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in vs.items()]
+  for j in data.get("job") or []:  # (the job scripts of some machines: [[job]], its profiler [job.profile])
+    lines += ["", "[[job]]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in j.items() if k != "profile"]
+    if j.get("profile"):
+      lines += ["", "[job.profile]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in j["profile"].items()]
+  for t in ("use", "patch", "files", "output", "extract", "derive", "plot"):
+    for e in data.get(t, []):
+      subs = {k: v for k, v in e.items() if t == "plot" and k == "functions" and isinstance(v, list) and all(isinstance(x, dict) for x in v)}
+      lines += ["", f"[[{t}]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in e.items() if k not in subs]
+      for k, v in subs.items():  # (a plot's functions: [[plot.functions]], each a table)
+        for x in v:
+          lines += ["", f"[[{t}.{k}]]"] + [f"{toml_key(a)} = {toml_value(b)}" for a, b in x.items()]
+  return "\n".join(lines) + "\n"
