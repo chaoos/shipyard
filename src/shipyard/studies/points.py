@@ -134,7 +134,7 @@ class StudyPoints:
       if m[3] is not None:
         return "{" + m[3] + "}"
       name, idx = m[4], m[5]
-      if not_a_code(name, values):  # ({0.real}: as written)
+      if not_a_code(name, values) and re.split(r"[.:]", name)[0] != str(values.get("code")):  # ({0.real}: as written; code 7 alone in the run: its {7.prefix} … are {prefix} …, {7.prefx} unknown)
         return m[0]
       if name not in values:
         if lenient:

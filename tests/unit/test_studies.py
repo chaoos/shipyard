@@ -159,6 +159,10 @@ class HelperTest(unittest.TestCase):
     self.assertEqual(Study.fill("{7.prefix}/bin/x '{0.real}'", {**vals, "7.prefix": "/p7"}, "w"), "/p7/bin/x '{0.real}'")
     with self.assertRaisesRegex(ValueError, r"unknown placeholder \{7\.prefx\}"):
       Study.fill("{7.prefx}", {**vals, "7.prefix": "/p7"}, "w")
+    # (a build of code 7 alone: its {7.prefix} … are {prefix} … (unit_script), so {7.prefx} is unknown there too)
+    self.assertEqual(Study.fill("'{0.real}'", {**vals, "code": "7"}, "w"), "'{0.real}'")
+    with self.assertRaisesRegex(ValueError, r"unknown placeholder \{7\.prefx\}"):
+      Study.fill("{7.prefx}/bin/x", {**vals, "code": "7"}, "w")
     m = ONE_BUILD_PH.search("{launcher} {7:default.prefix}/bin/x")
     self.assertEqual((m[1], m[2], m[3]), ("7", "default", "prefix"))
 
