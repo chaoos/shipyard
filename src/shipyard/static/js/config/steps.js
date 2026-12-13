@@ -1,0 +1,239 @@
+// The configuration editor in steps, its Summary, the placeholders panel
+import {app} from '../app.js';
+import {$, api, esc, mdBlock} from '../lib/util.js';
+import {insertPlaceholder, phChip, step} from '../page.js';
+import {BS} from './buildsys.js';
+import {subToggle} from './commands.js';
+import {gatherForm} from './editor.js';
+import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
+// The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
+// page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
+const CFG_STEPS = isNew => ({
+  machines: [['machine', 'Machine', 'The machine', 'Where it is: its ssh host (empty: this computer) and the directory there that shipyard keeps everything in.'],
+    ['builds', 'Builds', 'What every build there shares', 'A command prefix every build runs inside (a uenv, or srun … to build on a compute node), parallel compile jobs, builds at once, vars the codes use as <code>{name}</code>, and compiler flags for every code.'],
+    ['envs', 'Build environments', 'Build environments', 'Compilers, modules …: every code is built in each (code@machine%gnu), against what it needs built in the same one; the settings of Builds are common to all. A machine needs at least one: without, nothing is built there. How runs start in each: Run environments.',
+      '<button class="small" data-cfg-add="envs">+ Add</button>'],
+    ['run', 'Runs', 'Runs', 'How studies start the programs built here, in every environment: scheduler, launcher (srun, mpirun …), sbatch options, run env lines, run vars. Optional: a run environment, a code and a study add to it.'],
+    ['runenvs', 'Run environments', 'Run environments', 'How runs start in each build environment, over Runs: its own launcher, sbatch options, run env lines, run vars. Optional. The environments are those of Build environments (added, renamed and removed there).'],
+    ['summary', 'Summary', 'Summary', isNew ? 'The machine as it will be added, what is still missing, and its TOML.' : 'The machine as it will be saved, what is wrong, and its TOML.']],
+  codes: [['code', 'Code', 'The code', 'Its name and where it comes from: the local clone, and which commit of it is built.'],
+    ['where', 'Where', 'Where it is built', 'The machines (and their environments) it is built on.'],
+    ['env', 'Environment', 'Its environment', 'Shell lines that set up the environment, a command prefix, vars, the codes it is built against, and the variables the environment must set: for every build of it (the steps By property, On a machine and Variants add to them).'],
+    ['build', 'Build', 'Build and test', 'How it is built, installed and tested: a build system the commands are generated from (CMake, make, autotools, meson), or the commands as you write them (custom). <b>Commands</b> (above) shows each command as it comes out.'],
+    ['tunnel', 'Tunnel', 'Downloads through shipyard', 'What of the build\'s downloads goes out through shipyard (this computer) instead of from the machine. Optional.'],
+    ['by', 'By property', 'By machine property', 'Settings for the machines whose var has a value, e.g. <code>gpu = nvidia</code> (set the vars on the machines; <code>unset</code>: the machines that do not set the var at all; <code>default</code>: the other machines). They add to those of the code, or change them. Optional.',
+      '<button class="small" data-cfg-add="by">+ Add</button>'],
+    ['on', 'On a machine', 'On a machine', 'Settings for one machine only (a machine, or M%E: one of its environments), after those by property. They add to those of the code, or change them. Optional.',
+      () => `<select id="cfg-add-on">${onChoices().map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button>`],
+    ['variants', 'Variants', 'Variants', 'Other builds of the same code (e.g. debug), as rows of their own: each changes some settings. Optional.',
+      '<button class="small" data-cfg-add="variants">+ Add</button>'],
+    ['run', 'Runs', 'Runs', 'How studies start its programs: scheduler, launcher, sbatch options, environment, over those of the machine and environment. Optional.'],
+    ['summary', 'Summary', 'Summary', isNew ? 'The code as it will be added, what is still missing, and its TOML.' : 'The code as it will be saved, what is wrong, and its TOML.']]});
+export function cfgStepsHtml(kind, isNew, parts) {
+  const S = CFG_STEPS(isNew)[kind];
+  if (!S.some(x => x[0] === app.cfgStep)) app.cfgStep = S[0][0];
+  const nav = (i, label) => `<button data-cstep="${S[i][0]}">${label}</button>`;
+  const save = `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`;
+  return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === app.cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
+    + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === app.cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, (kind === 'codes' ? `<div data-cflow="${k}"></div>` : '') + (k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || ''), (typeof extra === 'function' ? extra() : extra) || '')}
+      <div class="row" style="margin-top:14px">${i ? nav(i - 1, '← ' + S[i - 1][1]) : ''}<span style="margin-left:auto"></span>${i + 1 < S.length ? nav(i + 1, S[i + 1][1] + ' →') : save}</div></div>`).join('');
+}
+export function cfgGoStep(k, quiet) {
+  const ed = $('#cfg-editor .editor');
+  if (!ed || !ed.querySelector(`[data-cpanel="${k}"]`)) return;
+  app.cfgStep = k;
+  ed.querySelectorAll('[data-cpanel]').forEach(x => { x.hidden = x.dataset.cpanel !== k; });
+  ed.querySelectorAll('.csteps [data-cstep]').forEach(x => x.classList.toggle('on', x.dataset.cstep === k));
+  if (k === 'summary') cfgSummary();
+  if (!quiet) ed.querySelector('.csteps').scrollIntoView({block: 'nearest'});
+}
+export function cfgStepMarks() {  // (a step with something wrong in it: ! on its tab; an environment or variant: open)
+  const ed = $('#cfg-editor .editor');
+  if (!ed) return;
+  for (const s of ed.querySelectorAll('.sub.coll.closed')) if (s.querySelector('.invalid, details.bsys.bad')) subToggle(s, true);
+  for (const a of ed.querySelectorAll('.csteps [data-cstep]')) {
+    const p = ed.querySelector(`[data-cpanel="${a.dataset.cstep}"]`);
+    a.classList.toggle('haserr', !!(p && p.querySelector('.invalid, details.bsys.bad')));
+  }
+}
+// The Summary: what the form says (step by step), what is missing, and the TOML it is saved as (the server's: and
+// whether the configuration would still be valid with it).
+let cfgSumSeq = 0;
+const sumVal = (v, lines = 6) => { const t = String(v ?? '').trim(); if (!t) return ''; const ls = t.split('\n');
+  return `<code>${esc(ls.slice(0, lines).join('\n'))}</code>${ls.length > lines ? ` <span class="meta">… ${ls.length - lines} more lines</span>` : ''}`; };
+export const isSet = v => Array.isArray(v) ? v.length > 0 : typeof v === 'boolean' ? v : !!(v && String(v).trim());
+function bsSummary(sys, json) {  // (a build system's settings in a line: options A=1 B; preset x; directory main: …)
+  let c; try { c = JSON.parse(json); } catch { return ''; }
+  const F = Object.fromEntries(BS[sys].fields.map(x => [x[0], x[2]]));
+  const one = (k, v) => k === 'reset' ? `reset ${esc(v.join(', '))}` : k === 'skip' ? 'skipped here'
+    : Array.isArray(v) ? `${F[k] || k} <code>${esc(v.join(' '))}</code>`
+    : typeof v === 'object' ? `${F[k] || k} <code>${esc(Object.entries(v).map(([n, x]) => `${n}=${typeof x === 'string' ? x : JSON.stringify(x)}`).join(' '))}</code>`
+    : typeof v === 'boolean' ? `${F[k] || k}: ${v ? 'yes' : 'no'}` : `${F[k] || k} <code>${esc(v)}</code>`;
+  return [Object.entries(c).filter(([k]) => k !== 'dirs').map(([k, v]) => one(k, v)).join('; '),
+    ...Object.entries(c.dirs || {}).map(([d, dc]) => `<div>directory <code>${esc(d)}</code>: ${Object.entries(dc).map(([k, v]) => one(k, v)).join('; ') || 'as above'}</div>`)].filter(Boolean).join('');
+}
+export const RUN_NAMES = {run_launcher: 'scheduler', run_srun: 'launcher', run_env: 'run env', run_rank_wrapper: 'rank wrapper', run_sbatch: 'sbatch options', run_requires_run_env: 'requires', run_parallel: 'runs at once', run_vars: 'run vars'};
+function layerSummary(l) {  // (what a layer (by, on, variant, environment) sets)
+  const names = {...Object.fromEntries(LAYER_FIELDS), ...RUN_NAMES, branch: 'branch', current: 'current state', machines: 'machines', envs: 'environments', jobs: 'jobs'};
+  const out = [];
+  for (const [k, v] of Object.entries(l)) {
+    if (!isSet(v) || k === 'description') continue;
+    if (BS[k]) out.push(`<div><b>${BS[k].label}</b>: ${bsSummary(k, v)}</div>`);
+    else out.push(`<div>${esc(names[k] || k)} ${typeof v === 'boolean' ? '' : sumVal(Array.isArray(v) ? v.join(', ') : v, 3)}</div>`);
+  }
+  return out.join('') || '<span class="meta">nothing yet</span>';
+}
+export async function cfgSummary() {
+  const box = $('#cfg-summary');
+  if (!box || !app.cfgSel) return;
+  const {kind, name} = app.cfgSel, isNew = !name, seq = ++cfgSumSeq;
+  let f;
+  try { f = gatherForm(); } catch (e) { box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
+  const row = (label, st, v) => `<tr><th><a data-cstep="${st}" title="Go to it">${label}</a></th><td>${v || '<span class="meta">—</span>'}</td></tr>`;
+  const missing = [], warn = [];
+  if (!(f.name || '').trim()) missing.push(['a name', kind === 'machines' ? 'machine' : 'code']);
+  let rows = '';
+  const run = Object.keys(RUN_NAMES).filter(k => isSet(f[k])).map(k => `<div>${RUN_NAMES[k]} ${sumVal(f[k], 3)}</div>`).join('');
+  if (kind === 'machines') {
+    const envs = Object.entries(f.envs || {});
+    if (!envs.length) warn.push(['no environment: nothing is built there', 'envs']);
+    rows = row('name', 'machine', sumVal(f.name)) + (isSet(f.description) ? row('description', 'machine', mdBlock(f.description)) : '')
+      + row('host', 'machine', isSet(f.host) ? sumVal(f.host) : 'this computer') + row('root', 'machine', isSet(f.root) ? sumVal(f.root) : '<span class="meta">~/shipyard</span>')
+      + row('builds', 'builds', ['wrapper', 'jobs', 'max_builds', 'vars', 'flags'].filter(k => isSet(f[k])).map(k => `<div>${k.replace('_', ' ')} ${sumVal(f[k], 4)}</div>`).join(''))
+      + row('build environments', 'envs', envs.map(([n, l]) => `<div><b>${esc(n)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary(Object.fromEntries(Object.entries(l).filter(([k]) => k !== 'description' && !RUN_NAMES[k]))).replace(/^<span class="meta">nothing yet<\/span>$/, '')}</div>`).join(''))
+      + row('runs', 'run', run || '<span class="meta">as by default (Slurm, srun)</span>')
+      + row('run environments', 'runenvs', envs.filter(([, l]) => Object.keys(RUN_NAMES).some(k => isSet(l[k]))).map(([n, l]) => `<div><b>${esc(n)}</b>${layerSummary(Object.fromEntries(Object.entries(l).filter(([k]) => RUN_NAMES[k])))}</div>`).join('') || '<span class="meta">as in Runs</span>');
+  } else {
+    if (!isSet(f.path)) missing.push(['the path of its local clone', 'code']);
+    const sys = f.build_system || 'custom', gen = sys !== 'custom';
+    const hand = BH_KEYS.filter(k => isSet(f[k]));
+    if (!gen && !isSet(f.build)) warn.push(['no build command (custom): a build does nothing', 'build']);
+    rows = row('name', 'code', sumVal(f.name)) + (isSet(f.description) ? row('description', 'code', mdBlock(f.description)) : '')
+      + row('path', 'code', sumVal(f.path))
+      + row('commit', 'code', f.current ? 'the current state of the clone (uncommitted changes too)' : isSet(f.branch) ? `the commit of ${sumVal(f.branch)}` : 'what is checked out')
+      + row('where', 'where', (isSet(f.machines) ? f.machines.map(esc).join(', ') : 'every machine') + (isSet(f.envs) ? ` <span class="meta">in</span> ${f.envs.map(esc).join(', ')}` : ''))
+      + row('environment', 'env', CODE_ENV_KEYS.filter(k => isSet(f[k])).map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])} ${sumVal(f[k], 4)}</div>`).join(''))
+      + row('build system', 'build', `<b>${esc(gen ? BS[sys].label : 'custom')}</b>${gen && isSet(f[sys]) ? ': ' + bsSummary(sys, f[sys]) : gen ? ' <span class="meta">(as the project has it)</span>' : ''}${isSet(f.build_type) ? `<div>build type ${sumVal(f.build_type)}</div>` : ''}`)
+      + row(gen ? 'by hand' : 'commands', 'build', hand.map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])}${gen ? ' <span class="meta">(replaces the generated one)</span>' : ''} ${sumVal(f[k], 4)}</div>`).join('') || (gen ? '<span class="meta">none: all generated</span>' : ''))
+      + (['pre_configure', 'pre_build', 'pre_install', 'pre_test'].some(k => isSet(f[k])) ? row('before the steps', 'build', ['pre_configure', 'pre_build', 'pre_install', 'pre_test'].filter(k => isSet(f[k])).map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])} ${sumVal(f[k], 4)}</div>`).join('')) : '')
+      + (isSet(f.targets) ? row('builds only', 'build', sumVal(f.targets, 6)) : '')
+      + row('tunnel', 'tunnel', !isSet(f.tunnel) || f.tunnel.trim() === 'none' ? '<span class="meta">none: downloads go out from the machine</span>'
+        : f.tunnel.trim() === 'all' ? 'every download through shipyard <span class="meta">(http_proxy, https_proxy)</span>' : `git to ${sumVal(f.tunnel)} through shipyard`)
+      + (isSet(f.test_targets) ? row('tests offered', 'build', sumVal(f.test_targets, 3)) : '')
+      + (isSet(f.test_wrapper) || f.test_on_build ? row('tests', 'build', `${isSet(f.test_wrapper) ? 'in ' + sumVal(f.test_wrapper) : ''}${f.test_on_build ? ' after every build' : ''}`) : '')
+      + row('by machine property', 'by', Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => `<div><b>${esc(v)} = ${esc(val)}</b>${layerSummary(l)}</div>`)).join(''))
+      + row('on a machine', 'on', Object.entries(f.on || {}).map(([m, l]) => `<div><b>${esc(m)}</b>${layerSummary(l)}</div>`).join(''))
+      + row('variants', 'variants', Object.entries(f.variants || {}).map(([v, l]) => `<div><b>${esc(v)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary({...l, description: ''})}</div>`).join(''))
+      + row('running studies', 'run', run || '<span class="meta">as for the machine</span>');
+  }
+  const head = () => missing.length ? `<div class="banner err">Still missing: ${missing.map(([w, st]) => `<a data-cstep="${st}">${esc(w)}</a>`).join(', ')}</div>` : '';
+  const warns = warn.map(([w, st]) => `<div class="banner warn"><a data-cstep="${st}">${esc(w)}</a></div>`).join('');
+  const render = d => {
+    if (seq !== cfgSumSeq || !$('#cfg-summary')) return;
+    const ok = !missing.length && d && !d.error && !d.fail;
+    $('#cfg-summary').innerHTML = head() + (d && (d.error || d.fail) ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
+      + warns + (ok ? `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>` : '')
+      + `<table class="kv">${rows}</table>`
+      + (d && d.toml ? `<div class="subhead">As TOML <span class="help">what ${isNew ? 'Add' : 'Save'} writes${d.file ? ` into <code>${esc(d.file)}</code>` : ''}${isNew ? '' : ' (without the comments the file has)'}</span></div><pre data-lang="toml">${esc(d.toml)}</pre>`
+        : !d ? '<p class="meta pulse">checking…</p>' : '');
+  };
+  render(null);
+  try { render(await api(`/api/config-draft/${kind}`, {form: f, name: (f.name || '').trim() || 'NAME', orig: name || ''})); }
+  catch (e) { render({fail: e.message}); }
+}
+export const FLAGS_HINT = 'KIND = flags, one line per kind (c, cxx, fortran, cuda, hip, ld), for every code built here before its own (a layer of a code drops them with reset): generated build systems put them into <code>-DCMAKE_CXX_FLAGS</code>, make\'s and configure\'s <code>CXXFLAGS=…</code>, meson\'s <code>-Dcpp_args</code>; commands written by hand use <code>{cflags}</code> <code>{cxxflags}</code> <code>{fflags}</code> <code>{cudaflags}</code> <code>{hipflags}</code> <code>{ldflags}</code>. Better than exporting CXXFLAGS in env (which a build system ignores once it is given flags)';
+// The codes form's placeholders, beside it (as a study's): every one a build of it has, with its value in the build
+// Commands shows (/api/config/explain of the form as it is, not saved) and the step that defines it (⚙ the machine,
+// · shipyard); click: written where the cursor was. On top of each step: what it defines, and what it can use.
+let cfgLastField = null;
+const CPH_SPECIAL = ['study_cmake_args', 'study_make_args', 'build_target', 'test_target'];
+const CPH_STATIC = ['machine', 'env', 'code', 'variant', 'src', 'build', 'prefix', 'root', 'jobs', 'build_type', 'cmake_build_type',
+  'cflags', 'cxxflags', 'fflags', 'cudaflags', 'hipflags', 'ldflags', ...CPH_SPECIAL];
+const CPH_GROUPS = [['build', 'The build'], ['type', 'Build type'], ['var', 'Build vars'], ['flags', 'Compiler flags (of the machine)'], ['needs', 'Codes it needs'],
+  ['special', 'Filled in for a study, or a Build of some targets']];
+const CPH_HELP = {machine: 'the machine', env: 'its environment (if the machine has them)', code: 'the code', variant: 'the variant (Variants: the other builds)',
+  src: "shipyard's checkout of the code for this build", build: 'the build directory', prefix: 'the install directory', root: "the machine's root directory",
+  jobs: 'parallel compile jobs (the machine or environment; default $(nproc))', build_type: 'the build type (Build)', cmake_build_type: '-DCMAKE_BUILD_TYPE=… of the build type, or nothing',
+  study_cmake_args: "a study's CMake flags (its build)", study_make_args: "a study's make variables (its build)", build_target: 'the targets of a Build of some targets', test_target: 'the test of a test run of some tests'};
+function cphFromOf(n, x) {
+  if (x.group === 'var') return x.layer === 0 ? 'machine' : /\.by\./.test(x.table) ? 'by' : /\.on\./.test(x.table) ? 'on' : /\.variants\./.test(x.table) ? 'variants' : 'env';
+  if (x.group === 'needs') return 'env';
+  if (x.group === 'flags') return 'machine';
+  return {code: 'code', variant: 'variants', machine: 'where', env: 'where', root: 'machine', jobs: 'machine', build_type: 'build', cmake_build_type: 'build'}[n] || 'shipyard';
+}
+function cphItems() {
+  const av = app.cmdData && app.cmdData.explain && app.cmdData.explain.available;
+  if (av) return Object.entries(av).map(([n, x]) => ({name: n, ...x, from: cphFromOf(n, x)}));
+  return CPH_STATIC.map(n => { const g = /flags$/.test(n) ? 'flags' : 'build'; return {name: n, group: g, from: cphFromOf(n, {group: g}), source: CPH_HELP[n] || ''}; });
+}
+const cphGroupOf = x => CPH_SPECIAL.includes(x.name) ? 'special' : ['build_type', 'cmake_build_type'].includes(x.name) ? 'type' : x.group;
+function cphFrom(k) {
+  if (k === 'machine') return '<span class="phfrom" title="from the machine (and its environment): Configuration → Machines">⚙</span>';
+  if (k === 'shipyard') return '<span class="phfrom" title="made by shipyard">·</span>';
+  const S = CFG_STEPS(!(app.cfgSel && app.cfgSel.name)).codes, i = S.findIndex(x => x[0] === k);
+  return `<a class="phfrom" data-cstep="${k}" title="defined in the step ${esc(i >= 0 ? S[i][1] : k)}">${i + 1}</a>`;
+}
+export function cfgPhHtml() {
+  const d = app.cmdData, items = cphItems(), tg = (d && d.targets) || [], has = !!(d && d.explain);
+  const pick = tg.length ? `Values: of <select id="cph-target" style="max-width:100%">${tg.map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(m)}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>` : '';
+  const state = d && d.error && !(app.cfgSel && app.cfgSel.name) && !tg.length ? 'Values: once it has a name, a path and somewhere to be built.'
+    : d && d.error ? `<div class="cellerr">No values: ${esc(d.error)}</div>` : !d ? '<span class="pulse">working out the values…</span>' : !has && !tg.length ? 'Values: once it is built somewhere (Where).' : '';
+  const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by its value in env, the commands, the wrapper and vars. Click one to write it where the cursor is; the number is the step that defines it (⚙ the machine, · shipyard).
+    <ul><li><code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set)</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>${pick}${state}</div>`;
+  return head + CPH_GROUPS.map(([g, title]) => {
+    const xs = items.filter(x => cphGroupOf(x) === g);
+    const where = x => x.group === 'var' ? cphVarWhere(x) : x.group === 'needs' ? (x.source || '').replace(/ this one is built against \(needs\)$/, '') : '';
+    return xs.length ? `<div class="phg"><b>${title}</b>${xs.map(x => `<div class="phc${where(x) ? ' withsrc' : ''}" data-ph="${esc(x.name)}" title="${esc((x.source || CPH_HELP[x.name] || '') + (x.value !== undefined ? '\n' + (x.value || '(empty)') : ''))}">${cphFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : x.value === '' ? '<i class="meta">empty</i>' : esc(x.value)}</span>${where(x) ? `<span class="phwhere">${esc(where(x))}</span>` : ''}</div>`).join('')}</div>` : '';
+  }).join('');
+}
+// where a build var is set: "machine daint, environment gnu", "by gpu=nvidia", "variant debug" (of the explain's source)
+function cphVarWhere(x) {
+  const m = /^var \S+ of (.*?)(?: \(([^()]*)\))?$/.exec(x.source || '');
+  return m ? 'from ' + m[1] : '';
+}
+export function cfgPhRender() { const e = $('#cfg-ph'); if (e) e.innerHTML = cfgPhHtml(); cfgFlowsRender(); }
+// what a step defines and what it can use (its vars and needs as typed)
+const varNamesOf = text => (text || '').split('\n').map(l => (l.match(/^\s*([A-Za-z_][\w-]*)\s*=/) || [])[1]).filter(Boolean);
+function cfgFlowHtml(k) {
+  const P = s => `#cfg-editor [data-cpanel="${k}"] ${s}`;
+  const vars = [...new Set([...document.querySelectorAll(P('[data-f="vars"]'))].flatMap(e => varNamesOf(e.value)))];
+  const needs = [...new Set([...document.querySelectorAll(P('[data-f="needs"]'))].flatMap(e => e.value.split(/[,\s]+/).map(x => x.split(':')[0]).filter(Boolean)))];
+  const chips = ns => ns.map(n => phChip(n)).join(' '), m = t => `<span class="meta">${t}</span>`;
+  const row = (label, html) => `<b>${label}</b><span>${html}</span>`, all = m('every placeholder on the right');
+  const own = (more = '') => [chips(vars), chips(needs.flatMap(n => [n + '.prefix', n + '.src', n + '.build'])), more].filter(Boolean).join(' ');
+  const flows = {
+    code: [row('defines', chips(['code', 'src']) + ' ' + m('(shipyard checks the code out there for each build)')), row('can use', m('no placeholders'))],
+    where: [row('defines', chips(['machine', 'env']) + ' ' + m('and, from the machines checked: {root} {jobs}, their vars and compiler flags')), row('can use', m('no placeholders: it decides which builds there are'))],
+    env: [row('defines', own() || m('a var per line <code>name = value</code> of vars; <code>{other.prefix}</code> <code>{other.src}</code> <code>{other.build}</code> of each code it needs')), row('can use', all + ' ' + m('(a var also the other vars)'))],
+    build: [row('defines', chips(['build_type', 'cmake_build_type'])), row('can use', all + ' ' + m('(a command for some targets or tests also <code>{build_target}</code>, <code>{test_target}</code>)'))],
+    by: [row('defines', own() ? own() + ' ' + m('(for those machines: over those of the code)') : m('the vars of its blocks, for those machines')), row('can use', all)],
+    on: [row('defines', own() ? own() + ' ' + m('(on that machine: over those of the code)') : m('the vars of its blocks, on that machine')), row('can use', all)],
+    variants: [row('defines', chips(['variant']) + ' ' + (own() ? own() + ' ' + m('(in that variant)') : m('and the vars of each variant'))), row('can use', all)],
+    run: [row('defines', m('no placeholders')), row('can use', m("a study run's: its values and those of its build (<code>{prefix}</code> …); the launcher also <code>{nodes}</code> <code>{ntasks}</code> of the job script's #SBATCH lines"))]};
+  const r = flows[k] || [];
+  return r.length ? `<div class="phflow">${r.join('')}</div>` : '';
+}
+export function cfgFlowsRender() { document.querySelectorAll('#cfg-editor [data-cflow]').forEach(e => { e.innerHTML = cfgFlowHtml(e.dataset.cflow); }); }
+export function wireSteps() {
+  document.addEventListener('click', ev => {
+    const a = ev.target.closest('[data-cstep]');
+    if (a && a.closest('#cfg-editor')) { ev.preventDefault(); cfgGoStep(a.dataset.cstep); }
+  });
+  for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
+    const p = ev.target.closest && ev.target.closest('#cfg-editor [data-cpanel]');
+    if (!p) return;
+    const ed = p.closest('.editor');
+    if (app.cfgSel && app.cfgSel.name) { const d = ed.querySelector(`.csteps [data-cstep="${p.dataset.cpanel}"] .dot`); if (d) d.hidden = false; }
+    cfgStepMarks();
+  });
+
+  document.addEventListener('focusin', ev => {
+    const t = ev.target;
+    if (t.closest('#cfg-editor') && !t.closest('#cfg-ph, #cmdpanel') && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'))) cfgLastField = t;
+  });
+  document.addEventListener('mousedown', ev => { if (ev.target.closest('#cfg-editor [data-ph]') && !ev.target.closest('[data-cstep]')) ev.preventDefault(); });  // (the field keeps its cursor)
+  document.addEventListener('click', ev => {
+    const p = ev.target.closest('#cfg-editor [data-ph]');
+    if (p && !ev.target.closest('[data-cstep]')) insertPlaceholder(p.dataset.ph, cfgLastField);
+  });
+}

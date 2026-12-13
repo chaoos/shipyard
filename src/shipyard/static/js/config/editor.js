@@ -1,0 +1,285 @@
+// The machine and code editor: rendering, checking, gathering the form, saving and the other actions; leaving it
+import {app} from '../app.js';
+import {$, api, esc, ico, pulse, sortedJson, toast} from '../lib/util.js';
+import {profIsHtml, readStudyForm, vhistHtml, vhistLoad, view} from '../page.js';
+import {BS, bsMode, bsOffer} from './buildsys.js';
+import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
+import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
+import {KINDS, cfgData, cfgHash, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks} from './list.js';
+import {FLAGS_HINT, cfgFlowsRender, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
+export function renderCfgEditor() {
+  const ed = $('#cfg-editor');
+  if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; return; }
+  const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
+  if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; return; }
+  const key = `${kind}/${name}/${app.cfgTab}`;
+  if (app.cfgShown === key) return;  // (keeps what is being typed)
+  if (app.cfgRestore && (app.cfgRestore.key !== `${kind}/${name || ''}` || app.cfgTab !== 'toml')) app.cfgRestore = null;
+  app.cfgShown = key; app.cfgDirty = false; app.cfgOut = '';
+  if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
+  if (app.cfgStepOf !== kind + '/' + name) { app.cfgStep = ''; app.cfgStepOf = kind + '/' + name; }
+  const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
+    : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
+  const file = e ? (e.alone ? `<div class="meta">file <code>${esc(e.file)}</code></div>`
+    : `<div class="meta">defined in <code>${esc(e.file)}</code> with others: saving moves it into <code>${esc(cfgData.dir)}/${kind}/${esc(name)}.toml</code> (the rest of that file stays as it is)</div>`)
+    : `<div class="meta">goes into <code>${esc(cfgData.dir)}/${kind}/NAME.toml</code></div>`;
+  let body;
+  if (app.cfgTab === 'history') {
+    body = `<p class="help">Each save of the ${kind.slice(0, -1)} is a version (from the form, the TOML, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the TOML tab, not saved: <b>Save</b> there makes it the current one (checked as a whole first).</p>
+      <div class="vhist">${vhistHtml(kind, name)}</div>`;
+  } else if (app.cfgTab === 'toml') {
+    const raw = app.cfgRestore ? app.cfgRestore.raw : e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.NAME.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n'
+      : '[codes.NAME]\npath = "~/projects/NAME"\nbuild = \'\'\'\n\n\'\'\'\n');
+    body = `${app.cfgRestore ? `<div class="banner info" style="margin:8px 0">${app.cfgRestore.of ? `Version ${app.cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(app.cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a data-hback>Start empty instead</a>`
+      : `Version ${app.cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a>`}</div>` : ''}
+      <p class="help">The ${kind.slice(0, -1)} as TOML: comments stay. The tables must all be <code>[${kind}.NAME…]</code> of one ${kind.slice(0, -1)} (renaming it here renames it).</p>
+      <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>`;
+  } else if (kind === 'machines') {
+    body = cfgStepsHtml(kind, isNew, {machine: `<div class="fields">
+      ${fld('name', 'name', name || '', {mono: true, ph: 'daint', hint: 'letters, digits, _ and -; used in code@machine'})}
+      ${fld('description', 'description', f.description, {md: true, hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
+      ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this machine', hint: 'ssh host, as in ~/.ssh/config', combo: ((cfgData || {}).ssh_hosts || []).map(h => [h, '~/.ssh/config'])})}
+      ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there'})}
+    </div>`, builds: `<div class="fields">
+      ${fld('build vars', 'vars', f.vars, {area: true, ph: 'gpu_arch = sm_90', hint: BUILD_VARS_HINT + ' An environment adds its own (they win); a code can override them, and choose its settings by them (By property)'})}
+      ${fld('wrapper', 'wrapper', f.wrapper, {mono: true, ph: 'uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix every build runs inside (e.g. a uenv, or srun … to build on a compute node)'})}
+      ${fld('jobs', 'jobs', f.jobs, {mono: true, ph: '$(nproc)', hint: '{jobs}: parallel compile jobs'})}
+      ${fld('max_builds', 'max_builds', f.max_builds, {mono: true, ph: '1', hint: 'builds at the same time on this machine'})}
+      ${fld('flags', 'flags', f.flags || '', {area: true, lang: 'text', ph: 'cxx = -O3 -march=native\nld = -L/opt/lib', hint: FLAGS_HINT + '; an environment adds its own'})}
+    </div>`,
+      ...(envs => ({
+        envs: `<div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${envs.map(([n, l, id]) => envBlock(n, l, false, id)).join('') || '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>'}</div>`,
+        run: `<div class="fields">${runFields(f, '')}</div>`,
+        runenvs: `<div id="cfg-runenvs">${envs.map(([n, l, id]) => runEnvBlock(n, l, id)).join('')}<p class="meta renvnone"${envs.length ? ' hidden' : ''}>No environment yet: add one in Build environments.</p></div>`}))(
+        (Object.keys(f.envs || {}).length ? Object.entries(f.envs) : isNew ? [['default', {}]] : []).map(([n, l]) => [n, l, ++app.envSeq]))});
+  } else {
+    const lf = layerFields(f, false);
+    body = cfgStepsHtml(kind, isNew, {code: `<div class="fields">
+      ${fld('name', 'name', name || '', {mono: true, ph: 'quda'})}
+      ${fld('description', 'description', f.description, {md: true, hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
+      ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone the code comes from'})}
+      ${sourceFields(f, false)}</div>`,
+      where: `<div class="fields">
+      ${fld('machines', 'machines', '', {html: machineChecks('machines', f.machines), hint: 'where it is built (a machine: in each of its environments; M%E: in that one only); none checked: everywhere'})}
+      ${envChecks(f.envs, false)}</div>`,
+      env: `<div class="fields">${lf.env}</div>`,
+      build: `<div class="fields">${lf.build}</div>`,
+      tunnel: TUNNEL_HELP + `<div class="fields">${lf.tunnel}</div>`,
+      by: `<div id="cfg-by">${Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => byBlock(v, val, l))).join('')}</div>`,
+      on: `<div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>`,
+      variants: `<div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>`,
+      run: `<div class="fields">${runFields(f, 'of the machine and environment')}</div>`});
+  }
+  const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
+  const withCmd = cmdOpen && kind === 'codes';
+  ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
+    <div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(name)}</h3>
+      <span style="margin-left:auto" class="row">
+        ${kind === 'machines' && !isNew ? '<button data-cfg="test" title="ssh, the root, git and the environment there">Test</button>' : ''}
+        ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
+        ${kind === 'codes' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
+        ${!isNew ? '<button data-cfg="delete">Delete</button>' : ''}
+        ${app.cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
+    ${file}
+    <div class="tabs"><a class="${app.cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${app.cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a>${isNew ? '' : `<a class="${app.cfgTab === 'history' ? 'on' : ''}" data-ctab="history" title="Its versions: each save one, what it changed, restoring one">History</a>`}</div>
+    ${app.cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
+    ${kind === 'codes' && app.cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
+    <div id="cfg-clean"></div><div id="cfg-out"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
+  ed.querySelectorAll('.fields').forEach(syncSource);
+  if (app.cfgTab === 'history') vhistLoad(kind, name);
+  if (app.cfgRestore) app.cfgDirty = true;
+  bsMode();
+  app.cfgOrig = cfgSnap();
+  if (kind === 'codes' && name) bsOffer(name);
+  validateCfg(); cfgStepMarks(); subSumAll(ed);
+  if (app.cfgStep === 'summary') cfgSummary();
+  if (kind === 'codes' && app.cfgTab === 'form') cfgFlowsRender();
+  if (withCmd || (kind === 'codes' && app.cfgTab === 'form')) { app.cmdData = null; cfgPhRender(); cmdRefresh(); }
+}
+
+// A build type that no command uses: the configure fields get a red border and say so (as you type).
+// Used: {build_type} or {cmake_build_type} in configure, build or a var (of any layer of the code).
+function validateCfg() {
+  const ed = $('#cfg-editor .editor');
+  if (!ed || !app.cfgSel || app.cfgSel.kind !== 'codes' || app.cfgTab !== 'form') return;
+  const fields = [...ed.querySelectorAll('[data-f]')];
+  const bsys = ed.querySelector('select[data-f=build_system]');
+  if (bsys && bsys.value !== 'custom' && !fields.some(e => e.dataset.f === 'configure' && e.value.trim())) {  // (the generated configure has {cmake_build_type})
+    for (const c of fields.filter(e => e.dataset.f === 'configure')) { c.classList.remove('invalid'); const m = c.parentElement.querySelector('.verr'); if (m) m.remove(); }
+    return;
+  }
+  const val = f => fields.filter(e => e.dataset.f === f).map(e => e.value || '').join('\n');
+  const set = fields.filter(e => e.dataset.f === 'build_type').map(e => e.value.trim()).filter(Boolean);
+  const used = /\{(cmake_)?build_type\}/.test(val('configure') + val('build') + val('install') + val('test') + val('vars'));
+  const literal = set.length && set.every(t => (val('configure') + val('build')).includes(`CMAKE_BUILD_TYPE=${t}`));
+  const bad = set.length && !used && !literal;
+  for (const c of fields.filter(e => e.dataset.f === 'configure')) {
+    const top = !c.closest('.sub');
+    const on = bad && (top || c.value.trim());  // (the code's configure, and those a machine or variant sets)
+    c.classList.toggle('invalid', !!on);
+    let msg = c.parentElement.querySelector('.verr');
+    if (on && !msg) { msg = document.createElement('div'); msg.className = 'verr'; c.after(msg); }
+    if (msg) {
+      if (on) msg.innerHTML = `build_type ${esc(set.join(', '))} is set, but no command uses it: add <code>{cmake_build_type}</code> (or <code>-DCMAKE_BUILD_TYPE={build_type}</code>)`;
+      else msg.remove();
+    }
+  }
+}
+
+export function gatherLayer(root) {
+  const out = {};
+  for (const el of root.querySelectorAll('[data-f]')) {
+    const sub = el.closest('.sub');
+    if ((root.classList.contains('sub') ? sub !== root : !!sub)) continue;  // (fields of this level only)
+    const k = el.dataset.f;
+    if (el.hasAttribute('data-multi')) out[k] = [...el.querySelectorAll('input:checked')].map(x => x.value);
+    else if (el.type === 'checkbox') out[k] = el.checked;
+    else out[k] = el.value;
+  }
+  return out;
+}
+
+export function gatherForm() {
+  const ed = $('#cfg-editor .editor');
+  const bad = ed.querySelector('details.bsys.bad .bs-err');
+  if (bad) throw new Error(BS[bad.closest('details.bsys').dataset.sys].label + ': ' + bad.textContent);
+  const f = gatherLayer(ed);
+  if (app.cfgSel.kind === 'machines') {
+    f.envs = {};
+    for (const b of ed.querySelectorAll('.sub[data-layer=envs]')) {
+      const k = b.querySelector('[data-key]').value.trim(), orig = b.querySelector('[data-key]').dataset.orig;
+      if (!k) throw new Error('Every environment needs a name');
+      if (f.envs[k]) throw new Error(`environment ${k} twice`);
+      const rb = ed.querySelector(`.sub[data-layer=runenvs][data-envid="${b.dataset.envid}"]`);
+      f.envs[k] = {...gatherLayer(b), ...(rb ? gatherLayer(rb) : {})};
+      if (orig && orig !== k) (f.renames = f.renames || {})[orig] = k;  // (renamed: its builds go along)
+      const ad = b.querySelector('[data-adopt]');
+      if (ad && ad.checked) (f.renames = f.renames || {})[''] = k;  // (the builds so far: into this one)
+    }
+  }
+  if (app.cfgSel.kind === 'codes') {
+    f.on = {}; f.variants = {}; f.by = {};
+    for (const b of ed.querySelectorAll('.sub[data-layer=by]')) {
+      const v = b.querySelector('[data-key]').value.trim(), val = b.querySelector('[data-key2]').value.trim();
+      if (!v || !val) throw new Error('Each "by" table needs a var and a value (or default)');
+      f.by[v] = f.by[v] || {};
+      if (f.by[v][val]) throw new Error(`by ${v} = ${val} twice`);
+      f.by[v][val] = gatherLayer(b);
+    }
+    for (const b of ed.querySelectorAll('.sub[data-layer=on], .sub[data-layer=variants]')) {
+      const k = b.querySelector('[data-key]').value.trim(), l = gatherLayer(b);
+      if (!k) throw new Error(b.dataset.layer === 'on' ? 'Choose the machine of each "on" block' : 'Every variant needs a name');
+      if (f[b.dataset.layer][k]) throw new Error(`${k} twice in ${b.dataset.layer === 'on' ? '"on a machine"' : 'variants'}`);
+      f[b.dataset.layer][k] = l;
+      const orig = b.querySelector('[data-key]').dataset.orig;  // (a renamed variant: its builds go along)
+      if (b.dataset.layer === 'variants' && orig && orig !== k) (f.renames = f.renames || {})[orig] = k;
+    }
+  }
+  return f;
+}
+function cfgShowOut(html) { app.cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
+
+async function cfgAction(what) {
+  const {kind, name} = app.cfgSel;
+  try {
+    if (what === 'save') {
+      let body;
+      if (app.cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: app.cfgRestore ? app.cfgRestore.n : null, restore_of: app.cfgRestore ? app.cfgRestore.of : null};
+      else { const f = gatherForm(); body = {form: f, name: f.name}; }
+      const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
+      app.cfgDirty = false; app.cfgShown = null; app.cfgRestore = null;
+      const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
+      toast(`Saved ${r.file}.` + moved, moved ? 8000 : 3000);
+      await loadConfig();
+      if (r.name !== name) cfgHash(kind, r.name);
+    } else if (what === 'delete') {
+      if (!confirm(`Delete ${kind.slice(0, -1)} ${name}? (Its builds stay on the machines and in the history.)`)) return;
+      const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
+      toast(`Removed from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; cfgHash(); await loadConfig();
+    } else if (what === 'test') {
+      cfgShowOut('<p class="meta">Testing…</p>');
+      const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
+      cfgShowOut(`<p class="help">ssh, the root, git and the environment (with the machine's env and wrapper; each of its environments):</p><pre>${esc(r.output)}</pre>`);
+    }
+  } catch (e) { cfgShowOut(`<div class="err-inline">${esc(e.message)}</div>`); }
+}
+
+// The form or TOML differs from the machine or code as shown (cfgDirty: something was typed or clicked there; a field
+// left as it was, a block opened and closed: no change); a version restored, not saved: changed
+function cfgSnap() {
+  if (app.cfgTab === 'toml') { const r = $('#cfg-raw'); return r ? r.value : ''; }
+  if (app.cfgTab !== 'form' || !$('#cfg-editor .editor')) return '';
+  const bs = x => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k in BS && typeof v === 'string' && v ? JSON.parse(v)  // (a build system's
+    : v && typeof v === 'object' && !Array.isArray(v) ? bs(v) : v]));                                                    // settings: JSON, their order as touched)
+  try { return sortedJson(bs(gatherForm())); } catch (e) { return 'error: ' + e.message; }
+}
+export const cfgChanged = () => app.cfgDirty && (!!app.cfgRestore || cfgSnap() !== app.cfgOrig);
+export function leaveCfg() {  // (discarded: not asked again, as the hash changes)
+  if (!cfgChanged()) return true;
+  if (!confirm('Discard the changes you have not saved?')) return false;
+  app.cfgDirty = false; return true;
+}
+export function wireConfigEditor() {
+  document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor')) validateCfg(); });
+  document.addEventListener('toggle', ev => { if (ev.target.matches && ev.target.matches('details.jpick')) app.jobPickOpen = ev.target.open ? +ev.target.dataset.job : app.jobPickOpen === +ev.target.dataset.job ? null : app.jobPickOpen; }, true);
+  document.addEventListener('input', ev => {  // (the profiler's command: what {profile} is)
+    const o = $('#sf-profis');
+    if (o && ev.target.matches('[data-s="profile.command"], [data-s="profile.runs"]')) o.innerHTML = profIsHtml(readStudyForm().profile);
+    const c = ev.target.closest('[data-jcard]'), k = c && +c.dataset.jcard, oj = c && $(`#sf-profis${k}`);
+    if (oj && ev.target.matches('[data-j="profile.command"], [data-j="profile.runs"]')) oj.innerHTML = profIsHtml((readStudyForm().jobs[k - 1] || {}).profile || {});
+  });
+
+  document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) app.cfgDirty = true; });
+  document.addEventListener('change', ev => {
+    if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) app.cfgDirty = true;  // (what to clean up: no setting)
+  });
+  document.addEventListener('click', ev => {
+    const t = ev.target;
+    const li = t.closest('#cfg-list a.item[href]');  // (a removed one: its history opened, nothing left; asked as one is restored)
+    if (li && li.getAttribute('href') === location.hash) {  // (the one shown: discarded, as it is again)
+      if (cfgChanged() && leaveCfg()) { app.cfgShown = null; renderCfgEditor(); }
+      return;
+    }
+    if (li && !leaveCfg()) { ev.preventDefault(); return; }
+    const n = t.closest('[data-cfg-new]');
+    if (n) { if (leaveCfg()) { app.cfgTab = 'form'; app.cfgShown = null; cfgHash(n.dataset.cfgNew); } return; }
+    const ct = t.closest('[data-ctab]');
+    if (ct) { if (ct.dataset.ctab !== app.cfgTab && leaveCfg()) { app.cfgTab = ct.dataset.ctab; renderCfgEditor(); } return; }
+    if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { app.cfgRestore = null; app.cfgShown = null; renderCfgEditor(); } return; }
+    const c = t.closest('[data-cfg]');
+    if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(app.cfgSel.name); return; }  // (in the background: cleanLoad follows it)
+    if (c) { if (c.classList.contains('busy')) return; pulse(c, true); cfgAction(c.dataset.cfg).finally(() => pulse(c, false)); return; }
+    const cl = t.closest('[data-clean]');
+    if (cl && !cl.disabled) { cleanAct(cl.dataset.clean, app.cfgSel && app.cfgSel.name); return; }
+    const add = t.closest('[data-cfg-add]');
+    if (add) {
+      app.cfgDirty = true;
+      if (add.dataset.cfgAdd === 'by') {
+        const last = [...document.querySelectorAll('#cfg-by .sub [data-key]')].pop();
+        $('#cfg-by').insertAdjacentHTML('beforeend', byBlock(last ? last.value : '', '', EMPTY_LAYER));
+      } else if (add.dataset.cfgAdd === 'on') $('#cfg-on').insertAdjacentHTML('beforeend', onBlock($('#cfg-add-on').value, EMPTY_LAYER, true));
+      else if (add.dataset.cfgAdd === 'envs') {
+        const box = $('#cfg-envs'), adopt = box.dataset.had === '0' && !box.querySelector('[data-adopt]');
+        const none = box.querySelector('p.cellerr'); if (none) none.remove();
+        const id = ++app.envSeq;
+        box.insertAdjacentHTML('beforeend', envBlock('', {}, adopt, id));
+        const rb = $('#cfg-runenvs'); if (rb) { rb.querySelector('.renvnone').before(document.createRange().createContextualFragment(runEnvBlock('', {}, id))); rb.querySelector('.renvnone').hidden = true; }
+      } else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
+      const nw = document.querySelector('#cfg-editor .sub.coll:last-child:has([data-key][data-orig=""])'); if (nw) nw.querySelector('[data-key]').focus();
+      bsMode(); if (app.cfgSel && app.cfgSel.kind === 'codes') bsOffer(app.cfgSel.name);
+      validateCfg();
+      return;
+    }
+    const rm = t.closest('[data-cfg-rm]');
+    if (rm) {
+      app.cfgDirty = true;
+      const s = rm.closest('.sub');
+      if (s.dataset.layer === 'envs') {  // (and its run environment)
+        const r = document.querySelector(`#cfg-runenvs .sub[data-envid="${s.dataset.envid}"]`); if (r) r.remove();
+        const none = document.querySelector('#cfg-runenvs .renvnone'); if (none) none.hidden = !!document.querySelector('#cfg-runenvs .sub');
+      }
+      s.remove(); validateCfg();
+    }
+  });
+  window.addEventListener('beforeunload', ev => { if ((view === 'config' && cfgChanged()) || (view === 'run' && app.runFormDirty)) { ev.preventDefault(); ev.returnValue = ''; } });
+}
