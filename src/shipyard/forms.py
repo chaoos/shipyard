@@ -34,7 +34,7 @@ def toml_value(v, multiline=False) -> str:
   raise ValueError(f"Cannot write {v!r} as TOML")
 
 
-ORDER = ["description", "host", "path", "branch", "current", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "tunnel", "build_type",
+ORDER = ["title", "description", "host", "path", "branch", "current", "root", "wrapper", "jobs", "max_builds", "untracked", "machines", "needs", "tunnel", "build_type",
          "requires_env", "env", "pre_configure", "configure", "pre_build", "build", "pre_install", "install", "targets", "build_target", "install_target", "pre_test", "test", "test_target", "test_targets", "list_targets", "list_tests", "test_wrapper",
          "test_on_build"]
 

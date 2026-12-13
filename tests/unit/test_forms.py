@@ -667,13 +667,14 @@ class SaveEntityTest(unittest.TestCase):
 
   def test_what_the_form_does_not_show_stays(self):
     self.y.save_entity("machines", None, create=True, raw=(
-      '[machines.keeper]\nroot = "/k"\nflags = { cxx = ["-O2"] }\nrun = { scheduler = "none" }\n\n'
+      '[machines.keeper]\ntitle = "Keeper"\nroot = "/k"\nflags = { cxx = ["-O2"] }\nrun = { scheduler = "none" }\n\n'
       '[machines.keeper.envs.e]\nflags = { c = ["-g"] }\nrun = { parallel = 2 }\n'))
-    form = {"root": "/k2", "envs": {"e": {"jobs": "2"}}}  # (no run_*, no flags: kept as they were)
+    form = {"root": "/k2", "envs": {"e": {"jobs": "2"}}}  # (no title, no run_*, no flags: kept as they were)
     self.y.save_entity("machines", "keeper", form=form)
     self.assertEqual(self.file_data("machines", "keeper"),
-                     {"root": "/k2", "flags": {"cxx": ["-O2"]}, "run": {"scheduler": "none"},
+                     {"title": "Keeper", "root": "/k2", "flags": {"cxx": ["-O2"]}, "run": {"scheduler": "none"},
                       "envs": {"e": {"jobs": 2, "flags": {"c": ["-g"]}, "run": {"parallel": 2}}}})
+    self.assertTrue((self.sb.cfg_dir / "machines" / "keeper.toml").read_text().startswith('[machines.keeper]\ntitle = "Keeper"\n'))
     form = dict(to_form("machines", self.file_data("machines", "keeper")), run_launcher="", flags="")
     self.y.save_entity("machines", "keeper", form=form)  # (shown and emptied: gone)
     data = self.file_data("machines", "keeper")

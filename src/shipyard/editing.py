@@ -114,6 +114,8 @@ class Editing:
             old = getattr(cfg, kind)[name]
             if "run" in old and "run_env" not in form:
               data["run"] = old["run"]
+            if "title" in old and "title" not in form:
+              data["title"] = old["title"]
             if kind == "machines":
               if "flags" in old and "flags" not in form:
                 data["flags"] = old["flags"]
