@@ -559,6 +559,19 @@ class StudyDefinitionTest(unittest.TestCase):
     sc = s.script_of({"m": 5, "launcher": "srun", "prefix": "/p"}, subs=[x["values"] for x in runs[0]["subs"]])
     self.assertIn("# n=1\nsrun /p/bin/demo --n 1 --m 5\n# n=2\nsrun /p/bin/demo --n 2 --m 5\n", sc["text"])
 
+  def test_job_script_line_numbers_after_blocks(self):
+    def error_of(body):  # (the error of a run's script: its body after line 3)
+      s = self.load(HEAD + 'one_run = ["n", "m"]\n[axes]\nn = [1, 2]\nm = [3, 4]\n', "#!/bin/bash\n#SBATCH --nodes=1\n{env}\n" + body)
+      runs = s.run_groups()[0]
+      with self.assertRaises(ValueError) as e:
+        s.script_of({"launcher": "srun", "prefix": "/p"}, subs=[x["values"] for x in runs[0]["subs"]])
+      return str(e.exception)
+    nested = "# shipyard: for n\n# shipyard: for m\necho {n} {m}\n# shipyard: end\necho {n}\n# shipyard: end\n"
+    self.assertRegex(error_of(nested + "echo {nodse}\n"), r"line 10\b")
+    two = "# shipyard: for n\necho {n}\n# shipyard: end\n# shipyard: for m\necho {m}\n# shipyard: end\n"
+    self.assertRegex(error_of(two + "echo {nodse}\n"), r"line 10\b")
+    self.assertRegex(error_of(nested.replace("echo {n} {m}", "echo {n} {nodse}")), r"line 6\b")
+
   def test_values_in_one_run_the_job_script_must_go_through(self):
     s = self.load(HEAD + 'one_run = ["n"]\n[axes]\nn = [1, 2]\n', JOB.replace("--n {n}", ""))
     self.assertIn("goes through none", s.script_problem)

@@ -350,7 +350,7 @@ class StudyPoints:
           for val, part in combos.items():
             out.append(f"{ind}# {code}:{val}\n")
             out += render(x["body"], part, x["n"])
-          n = x["n"] + sum(1 for _ in x["body"])
+          n = x["end"]
           continue
         names = list(dict.fromkeys(m for nm in x["names"] for m in groups.get(nm, [nm])))
         combos = {}
@@ -359,7 +359,7 @@ class StudyPoints:
         for key, part in combos.items():
           out.append(f"{ind}# {', '.join(f'{k}={val}' for k, val in zip(names, key))}\n")
           out += render(x["body"], part, x["n"])
-        n = x["n"] + sum(1 for _ in x["body"])
+        n = x["end"]
       return out
 
     def as_written(nodes):

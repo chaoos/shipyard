@@ -38,8 +38,9 @@ def outside_blocks_of(text: str, code: str) -> bool:
 
 
 def script_blocks(lines: list[str], at: int = 0) -> list:
-  """The body of a job script as blocks: [line | {names, body, line, n}] (n: its line number, from at)."""
-  root, stack = [], []
+  """The body of a job script as blocks: [line | {names, body, line, n, end}] (n: its line number, from at; end: that
+  of its # shipyard: end)."""
+  root, stack, open_ = [], [], []
   cur = root
   for k, line in enumerate(lines):
     bare = line.rstrip("\r\n")
@@ -51,16 +52,17 @@ def script_blocks(lines: list[str], at: int = 0) -> list:
       node = {"names": names, "body": [], "line": line, "n": at + k + 1}
       cur.append(node)
       stack.append(cur)
+      open_.append(node)
       cur = node["body"]
     elif BLOCK_END.match(bare):
       if not stack:
         raise ValueError(f"the job script, line {at + k + 1}: # shipyard: end without a # shipyard: for before it")
+      open_.pop()["end"] = at + k + 1
       cur = stack.pop()
     else:
       cur.append(line)
-  if stack:
-    open_ = next(x for x in reversed(stack[-1]) if isinstance(x, dict))
-    raise ValueError(f"the job script, line {open_['n']}: # shipyard: for {' '.join(open_['names'])} without its # shipyard: end")
+  if open_:
+    raise ValueError(f"the job script, line {open_[-1]['n']}: # shipyard: for {' '.join(open_[-1]['names'])} without its # shipyard: end")
   return root
 
 
