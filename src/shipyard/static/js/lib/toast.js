@@ -27,6 +27,7 @@ export function toast(msg, opts = 3500) {
   if (was) {
     was.n++; was.el.querySelector('.tmsg').textContent = `${msg} ×${was.n}`;
     was.left = ms; run(was);  // (its timer anew)
+    const b = was.el.querySelector('.tact'); if (b && o.action) b.onclick = () => { close(was); o.action.fn(); };  // (Undo: the last one's)
     return;
   }
   const box = document.getElementById('toasts');

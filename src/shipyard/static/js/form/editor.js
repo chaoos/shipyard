@@ -10,7 +10,7 @@ import {PROFILERS, buildTargetHtml, buildsHtml, jobAddHtml, jobCardsHtml, jobCar
 import {PH_HELP, USE_KIND, USE_KINDS, callPreviewHtml, srcCheckHtml, useDefault, useNames} from './model.js';
 import {patchHtml, ptAdded, ptNamesFor, sfFileKey, sfFileShown, sfFileSum} from './patch.js';
 import {computedValHtml, outFileSelect, outName, placeholdersHtml, pointsHtml, previewHtml, runDirHtml} from './preview.js';
-import {formChangedTabs, matchHtml, readStudyForm} from './read.js';
+import {FORM_TAB, formChanges, formDirty, matchHtml, readStudyForm} from './read.js';
 import {addRefValue, summaryHtml, usePatchLinesHtml, useWarnHtml} from './summary.js';
 export const step = (n, title, help, body, extra = '') => `<section class="step"><h4><span class="num">${n}</span>${title}${extra}</h4>${help ? `<div class="help">${help}</div>` : ''}${body}</section>`;
 export function studyEditorHtml(isNew) {
@@ -124,7 +124,7 @@ export function studyEditorHtml(isNew) {
     <label class="meta" title="also in the results folder"><input type="checkbox" data-r="keep" ${o.keep !== false ? 'checked' : ''}> in results/</label>
     <button class="small" data-srm="outputs" data-i="${i}">Remove</button><div class="omatch meta" data-omatch="${i}">${outMatchHtml(o)}</div></div>`;
   const doneRuns = !isNew && app.runData && app.runData.runs ? app.runData.runs.filter(r => r.run && r.run.state === 'completed') : [];
-  const save = `<button class="primary" data-ssave>${isNew ? 'Create' : 'Save'}</button>`;
+  const ch = isNew ? [] : formChanges(app.runForm), dirty = isNew ? app.runFormDirty : formDirty(app.runForm), save = saveHtml(isNew, dirty);
   const radio = (v, label, help) => `<label class="choice${(sc.kind || '') === v ? ' on' : ''}"><input type="radio" name="sf-kind" data-s="scaling.kind" value="${v}" ${(sc.kind || '') === v ? 'checked' : ''}><b>${label}</b><span>${help}</span></label>`;
   const vhead = `<div class="vrow vhead meta"><span>description</span><span>name</span><span>values</span><span></span></div>`;
   const chead = `<div class="vrow vhead meta"><span>description</span><span>name</span><span>worked out as</span><span>this run</span></div>`;
@@ -234,19 +234,26 @@ export function studyEditorHtml(isNew) {
   if (!sections.some(x => x[0] === app.runFormTab)) app.runFormTab = 'where';
   for (const k in TAB_NUM) delete TAB_NUM[k];
   sections.forEach(([k], i) => { TAB_NUM[k] = i + 1; });
-  const at = sections.findIndex(x => x[0] === app.runFormTab), changed = formChangedTabs();
+  const at = sections.findIndex(x => x[0] === app.runFormTab), changed = new Set(ch.map(([k]) => FORM_TAB[k]));
   const nav = (i, label) => i >= 0 && i < sections.length ? `<button data-sftab="${sections[i][0]}">${label}</button>` : '';
   return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
-    <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg('form') : ''}${app.runFormDirty ? '<span class="meta">changed</span>' : ''}
-      <span style="margin-left:auto" class="row">${!isNew ? `<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>` : ''}
-        ${app.runFormDirty ? '<button data-srevert>Revert</button>' : ''}${save}${close}</span></div>
+    <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg('form') : ''}<span class="unsaved" data-sfdirty>${dirty && !isNew ? NOT_SAVED : ''}</span>
+      <span class="row" data-sfacts="${actsKey(dirty, ch.length)}" style="margin-left:auto">${formActsHtml(isNew, dirty, ch.length)}</span></div>
     ${restoreBanner()}
     ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}
-    <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === app.runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div>
+    <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === app.runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="chg" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div>
     <div class="sgrid"><div class="smain">
     ${sections.map(([k, , title, help, body, extra], i) => `<div data-sfpanel="${k}" ${k === app.runFormTab ? '' : 'hidden'}>${step(i + 1, title, help, `<div id="sf-flow-${k}">${phFlowHtml(k, f)}</div>` + body, extra)}
       <div class="row" style="margin-top:14px">${nav(i - 1, '← ' + (sections[i - 1] || [])[1])}<span style="margin-left:auto"></span>${nav(i + 1, (sections[i + 1] || [])[1] + ' →')}${k === 'summary' ? save : ''}</div></div>`).join('')}
     </div><aside class="sph" id="sf-ph">${placeholdersHtml()}</aside></div></div>`;
+}
+// The head's buttons: Revert only with changes; Save green only with them (Create: always), else it writes the study again
+export const NOT_SAVED = '• not saved', actsKey = (dirty, n) => dirty ? 'n' + n : '';
+const saveHtml = (isNew, dirty) => `<button class="${isNew || dirty ? 'primary' : ''}" data-ssave${isNew || dirty ? '' : ' title="Nothing changed: Save writes the study again (normalized, without the TOML\'s comments)"'}>${isNew ? 'Create' : 'Save'}</button>`;
+export function formActsHtml(isNew, dirty, n) {
+  return (isNew ? '' : '<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button><span class="sep"></span>')
+    + (dirty ? `<button data-srevert title="${isNew ? 'Start the new study again' : `Back to the study as saved (${n} change${n !== 1 ? 's' : ''})`}">Revert</button>` : '')
+    + saveHtml(isNew, dirty) + (isNew ? '<button data-rnew-cancel title="Close without creating">✕</button>' : '');
 }
 // The placeholders a study's form has, and the tab that defines each (from): the panel beside the form and the
 // "defines / can use" of each tab come from this (with the values of the previewed run, once there is one).

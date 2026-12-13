@@ -170,7 +170,8 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .stabs a { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .stabs .num { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--line); font-size: 11px; font-weight: 600; }
 .stabs a.on .num { background: var(--accent); color: var(--accent-fg); }
-.stabs .dot { color: var(--warn); font-weight: 700; }
+.stabs .chg { color: var(--warn); font-weight: 700; }
+[data-sfacts] .sep { width: 14px; }  /* (Delete not next to Save) */
 [data-sfpanel] > .step { border-top: none; margin-top: 4px; padding-top: 4px; }
 .kv { width: auto; margin: 4px 0 8px; }
 .kv th { text-align: left; vertical-align: top; padding-right: 14px; white-space: nowrap; }

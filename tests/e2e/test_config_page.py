@@ -51,6 +51,15 @@ class ConfigPageTest(PageTest):
       [codes.formcode.cmake]
       options = {{ DEMO_FLAG = "ON" }}
       """)
+    sb.write("codes/markcode.toml", f"""\
+      [codes.markcode]
+      path = "{sb.code}"
+      machines = ["local"]
+      build_system = "cmake"
+      [codes.markcode.cmake]
+      generator = "Ninja"  # (before options: not in the order of the form's fields)
+      options = {{ DEMO_FLAG = "ON" }}
+      """)
     sb.write("codes/boxcode.toml", f"""\
       [codes.boxcode]
       path = "{sb.code}"
@@ -413,6 +422,76 @@ class ConfigPageTest(PageTest):
     out = pg.locator("#cfg-out pre")
     expect(out).to_contain_text(f"root: {self.sb.root}", timeout=60000)
     expect(out).to_contain_text("git version")
+
+  # the marks of changes not saved
+  def visible_marks(self, pg):
+    """The steps whose tab is marked changed."""
+    return pg.evaluate("[...document.querySelectorAll('#cfg-editor .csteps .chg')].filter(c => !c.hidden).map(c => c.parentNode.dataset.cstep)")
+
+  def test_unsaved_marks_follow_the_edit(self):
+    """A field changed: its step's tab marked, and '• not saved' beside the title; typed back as it was, both go
+    (Save not needed); another step and back: no mark; the TOML tab: '• not saved' as its text differs. The tab's mark
+    is a •, not the grey disc of a connection (.dot)."""
+    pg = self.edit("#/config/machines/spare")
+    mark, unsaved = pg.locator(f'{EDITOR} .csteps [data-cstep="machine"] .chg'), pg.locator("#cfg-unsaved")
+    expect(unsaved).to_be_hidden()
+    self.field(pg, "machine", "root").focus()
+    pg.keyboard.press("End")
+    pg.keyboard.type("X")
+    expect(mark).to_be_visible()
+    expect(unsaved).to_be_visible()
+    expect(unsaved).to_have_text("• not saved")
+    self.assertEqual(self.visible_marks(pg), ["machine"])
+    self.assertEqual(pg.locator(f"{EDITOR} .csteps .dot").count(), 0)
+    self.assertEqual(mark.evaluate("e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).borderRadius]"), ["rgba(0, 0, 0, 0)", "0px"])
+    pg.keyboard.press("Backspace")
+    pg.wait_for_timeout(300)
+    self.assertFalse(mark.is_visible())
+    self.assertFalse(unsaved.is_visible())
+    self.step(pg, "builds")
+    self.step(pg, "machine")
+    pg.wait_for_timeout(300)
+    self.assertEqual(self.visible_marks(pg), [])
+    self.tab(pg, "toml")  # (nothing to ask: nothing changed)
+    expect(unsaved).to_be_hidden()
+    pg.locator("#cfg-raw").click()
+    pg.keyboard.press("Control+End")
+    pg.keyboard.type(" ")
+    expect(unsaved).to_be_visible()
+    pg.keyboard.press("Backspace")
+    expect(unsaved).to_be_hidden()
+
+  def test_unsaved_marks_of_a_block_added_and_removed(self):
+    """An environment added: its steps marked; removed again: no mark, nothing not saved."""
+    pg = self.edit("#/config/machines/spare2")
+    self.step(pg, "envs")
+    pg.locator(f'{EDITOR} [data-cfg-add="envs"]').click()
+    expect(pg.locator(f'{EDITOR} .csteps [data-cstep="envs"] .chg')).to_be_visible()
+    expect(pg.locator("#cfg-unsaved")).to_be_visible()
+    pg.locator(f'{EDITOR} [data-cpanel="envs"] .sub').last.locator("[data-cfg-rm]").click()
+    pg.wait_for_timeout(300)
+    self.assertEqual(self.visible_marks(pg), [])
+    self.assertFalse(pg.locator("#cfg-unsaved").is_visible())
+
+  def test_unsaved_marks_of_build_system_settings(self):
+    """A code with CMake settings, each step opened: no mark; an option added: Build marked; the options as they were:
+    no mark (the settings' JSON, written anew in the order of the fields, is no change)."""
+    pg = self.edit("#/config/codes/markcode")
+    for k in pg.locator(f"{EDITOR} .csteps [data-cstep]").evaluate_all("es => es.map(e => e.dataset.cstep)"):
+      self.step(pg, k)
+    pg.wait_for_timeout(500)
+    self.assertEqual(self.visible_marks(pg), [])
+    self.assertFalse(pg.locator("#cfg-unsaved").is_visible())
+    self.step(pg, "build")
+    opts = pg.locator(f'{EDITOR} [data-cpanel="build"] details.bsys[data-sys="cmake"] textarea[data-c="options"]').first
+    was = opts.input_value()
+    self.assertIn("DEMO_FLAG", was)
+    opts.fill("OTHER = 1\n" + was)
+    expect(pg.locator(f'{EDITOR} .csteps [data-cstep="build"] .chg')).to_be_visible()
+    opts.fill(was)
+    pg.wait_for_timeout(300)
+    self.assertEqual(self.visible_marks(pg), [])
+    self.assertFalse(pg.locator("#cfg-unsaved").is_visible())
 
   # the TOML tab
   def test_toml_tab_saves_as_typed_with_comments(self):

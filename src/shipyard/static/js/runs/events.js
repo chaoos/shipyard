@@ -4,12 +4,13 @@ import {curUnit, errGo, formUnits, markScaling, pointCount} from '../form/fields
 import {PROFILERS, autoPrograms, buildKey, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, lookPrograms, profCheck, saveStudy, sharedLoad} from '../form/jobs.js';
 import {callPreviewHtml, exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
 import {loadPreview, schedulePreview, showFormTab, sourcePreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
-import {formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
+import {formChanges, formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
 import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
 import {mT, tT} from '../lib/names.js';
 import {isTextEntry} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api} from '../lib/util.js';
+import {view} from '../nav.js';
 import {plotDirty} from '../plot/data.js';
 import {loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {askBuildCommits, askDeleteRuns, askDeleteTrials, askMoveRuns, askRun, askTry, movedPins, valuesText} from './dialogs.js';
@@ -49,7 +50,7 @@ export function wireRunView() {
     if (ev.target.closest('[data-srow="outputs"]')) scheduleOutMatches();
     if (ev.target.dataset.s === 'build_target' || ev.target.dataset.btcode) {  // (other targets: other builds, their state)
       clearTimeout(app.runBuilds.timer); app.runBuilds.timer = setTimeout(() => { if ($('#study-form') && app.runFormTab === 'build') loadBuilds(); }, 700); }
-    if (!app.runFormDirty) { app.runFormDirty = true; const h = $('#study-form h3'); if (h && !h.nextElementSibling.matches('.meta')) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
+    app.runFormDirty = true;  // (the head follows: updateFormTabs)
     for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
     const up = ev.target.closest('[data-upatches]');
     if (up) up.querySelector('summary').textContent = [...up.querySelectorAll('[data-upatch]:checked')].map(x => x.value).join(', ') || 'choose…';
@@ -334,10 +335,16 @@ export function wireRunView() {
     if (rm) { app.runForm = readStudyForm(); app.runFormDirty = true; app.runForm[rm.dataset.srm].splice(+rm.dataset.i, 1); renderRunInnerKeep(); return schedulePreview(100); }
     const sv = t.closest('[data-ssave]');
     if (sv) return saveStudy(sv);
-    if (t.closest('[data-srevert]')) {
+    if (t.closest('[data-srevert]')) {  // (no question: Undo, in the toast, brings the changes back)
+      const snap = {sel: app.runSel, isNew: app.runNew, form: readStudyForm(), tab: app.runFormTab, restore: app.runRestore, restoreOf: app.runRestoreOf, n: formChanges().length};
       if (app.runNew) startNewStudy(); else await loadStudyForm();
       renderRunInnerKeep();
-      return schedulePreview(50);
+      schedulePreview(50);
+      return toast(`Reverted ${snap.n || 'the'} change${snap.n === 1 ? '' : 's'}`, {kind: 'info', ms: 8000, action: {label: 'Undo', fn: () => {
+        if (view !== 'run' || app.runSel !== snap.sel || app.runNew !== snap.isNew || !$('#study-form')) return;
+        Object.assign(app, {runForm: snap.form, runFormDirty: true, runRestore: snap.restore, runRestoreOf: snap.restoreOf, runFormTab: snap.tab});
+        renderRunInnerKeep(); schedulePreview(50);
+      }}});
     }
     if (t.closest('[data-sdelete]')) {
       if (!confirm(`Delete the study ${studyTitle()}? Its directory goes, with the results and the outputs copied back (${app.runFormInfo.path || ''}). The runs' directories on the machines stay.`)) return;

@@ -203,7 +203,7 @@ async function ptOpen(file) {
   if (app.runPatch.open === o) { const e = $('#pt-editor'); if (e) { e.innerHTML = ptEditorHtml(); const t = $('#pt-text'); if (t) t.focus(); } }
 }
 function ptChanged() {  // (the edits changed: the form is changed)
-  if (!app.runFormDirty) { app.runFormDirty = true; const h = $('#study-form h3'); if (h && !(h.nextElementSibling && h.nextElementSibling.matches('.meta'))) h.insertAdjacentHTML('afterend', '<span class="meta">changed</span>'); }
+  app.runFormDirty = true;
   const e = $('#pt-edits'); if (e) e.innerHTML = patchEditsHtml();
   const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml();
   const tr = $('#pt-tree'); if (tr) tr.innerHTML = ptTreeHtml();

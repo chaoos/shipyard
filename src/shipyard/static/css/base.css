@@ -138,6 +138,7 @@ td.code .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; 
 td.code .name { font-weight: 600; }
 td.code .variant { color: var(--muted); font-weight: 400; }
 .meta { color: var(--muted); font-size: 12px; }
+.unsaved { color: var(--warn); font-size: 12px; font-weight: 600; }  /* (• not saved: in both editors) */
 .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 td.cell { cursor: pointer; }
 td.cell:hover { background: var(--code); }

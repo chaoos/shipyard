@@ -3,10 +3,10 @@ import {app} from '../app.js';
 import {phChip, step} from '../form/editor.js';
 import {insertPlaceholder} from '../form/jobs.js';
 import {tT} from '../lib/names.js';
-import {$, api, esc, mdBlock} from '../lib/util.js';
+import {$, api, esc, mdBlock, sortedJson} from '../lib/util.js';
 import {BS} from './buildsys.js';
 import {subToggle} from './commands.js';
-import {gatherForm} from './editor.js';
+import {cfgChanged, gatherForm} from './editor.js';
 import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
 import {cfgData} from './list.js';
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
@@ -37,7 +37,7 @@ export function cfgStepsHtml(kind, isNew, parts) {
   if (!S.some(x => x[0] === app.cfgStep)) app.cfgStep = S[0][0];
   const nav = (i, label) => `<button data-cstep="${S[i][0]}">${label}</button>`;
   const save = `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`;
-  return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === app.cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="dot" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
+  return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === app.cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="chg" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
     + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === app.cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, (kind === 'codes' ? `<div data-cflow="${k}"></div>` : '') + (k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || ''), (typeof extra === 'function' ? extra() : extra) || '')}
       <div class="row" style="margin-top:14px">${i ? nav(i - 1, '← ' + S[i - 1][1]) : ''}<span style="margin-left:auto"></span>${i + 1 < S.length ? nav(i + 1, S[i + 1][1] + ' →') : save}</div></div>`).join('');
 }
@@ -50,6 +50,28 @@ export function cfgGoStep(k, quiet) {
   if (k === 'summary') cfgSummary();
   if (!quiet) ed.querySelector('.csteps').scrollIntoView({block: 'nearest'});
 }
+// A step's values as shown, in order (its fields, the names of its blocks, their checks): its tab's mark is on while
+// they differ from those it was drawn with (a build system's settings: their JSON's order is as touched, not compared)
+function panelSnap(p) {
+  return sortedJson([...p.querySelectorAll('[data-f], [data-key], [data-key2], [data-adopt]')].filter(e => !e.closest('#cfg-ph, #cmdpanel')).map(e =>
+    e.hasAttribute('data-multi') ? [...e.querySelectorAll('input:checked')].map(x => x.value)
+      : e.type === 'checkbox' ? e.checked
+      : e.dataset.f in BS && e.value ? (() => { try { return JSON.parse(e.value); } catch { return e.value; } })() : e.value));
+}
+export function cfgMarksOrig() {  // (as drawn: no step changed)
+  app.cfgPanelOrig = new Map([...document.querySelectorAll('#cfg-editor [data-cpanel]')].map(p => [p.dataset.cpanel, panelSnap(p)]));
+}
+export function cfgMarks() {  // (the • of each step that differs from it as shown (a saved one's), and • not saved beside the title)
+  const ed = $('#cfg-editor .editor');
+  if (!ed) return;
+  for (const c of ed.querySelectorAll('.csteps [data-cstep] .chg')) {
+    const k = c.parentNode.dataset.cstep, p = ed.querySelector(`[data-cpanel="${k}"]`);
+    c.hidden = !(app.cfgSel && app.cfgSel.name) || !p || panelSnap(p) === app.cfgPanelOrig.get(k);
+  }
+  const u = $('#cfg-unsaved'); if (u) u.hidden = !cfgChanged();
+}
+let marksTimer = 0;
+const cfgMarksLater = () => { clearTimeout(marksTimer); marksTimer = setTimeout(cfgMarks, 150); };
 export function cfgStepMarks() {  // (a step with something wrong in it: ! on its tab; an environment or variant: open)
   const ed = $('#cfg-editor .editor');
   if (!ed) return;
@@ -224,12 +246,11 @@ export function wireSteps() {
     const a = ev.target.closest('[data-cstep]');
     if (a && a.closest('#cfg-editor')) { ev.preventDefault(); cfgGoStep(a.dataset.cstep); }
   });
-  for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
-    const p = ev.target.closest && ev.target.closest('#cfg-editor [data-cpanel]');
-    if (!p) return;
-    const ed = p.closest('.editor');
-    if (app.cfgSel && app.cfgSel.name) { const d = ed.querySelector(`.csteps [data-cstep="${p.dataset.cpanel}"] .dot`); if (d) d.hidden = false; }
-    cfgStepMarks();
+  for (const evn of ['input', 'change', 'click']) document.addEventListener(evn, ev => {  // (a click: a block added or removed, a build system's setting)
+    const t = ev.target;
+    if (!t.closest || !t.closest('#cfg-editor') || t.closest('#cfg-clean, #cfg-ph, #cmdpanel')) return;
+    if (evn !== 'click') cfgStepMarks();
+    cfgMarksLater();
   });
 
   document.addEventListener('focusin', ev => {

@@ -4,7 +4,7 @@ import {buildT, cT, tT} from '../lib/names.js';
 import {$, esc, same} from '../lib/util.js';
 import {flushRender} from '../runs/events.js';
 import {runToml} from '../runs/study.js';
-import {phFlowHtml} from './editor.js';
+import {NOT_SAVED, actsKey, formActsHtml, phFlowHtml} from './editor.js';
 import {formCodes, formUnits, splitVals, tgGroups, zipOf} from './fields.js';
 import {jobsOf} from './jobs.js';
 import {scriptTemplate, useNames, useText} from './model.js';
@@ -121,21 +121,31 @@ export function formChanges(cur) {  // [[key, before, after]] of what differs fr
 // Whether the study's settings have changes not saved (asked before leaving them): what is typed now against the study
 // as saved (a click, a tab, a control of the view, a field opened and left as it was: none); the TOML as typed against
 // the file; a version restored or a new study: until saved
-export function formDirty() {
+export function formDirty(cur) {  // (cur: the form to compare, e.g. app.runForm as it is drawn; else the one shown)
   if (!app.runFormDirty) return false;
   if (app.runNew || app.runRestore || !app.runFormOrig) return true;
   if (runToml && runToml.on) return runToml.text !== runToml.orig;
-  return formChanges($('#study-form') ? undefined : app.runForm).length > 0;
+  return formChanges(cur || ($('#study-form') ? undefined : app.runForm)).length > 0;
 }
-export function formChangedTabs() { return new Set(formChanges(app.runForm).map(([k]) => FORM_TAB[k])); }
-export function updateFormTabs() {  // (the marks of the changed tabs, and the summary, as the form is edited)
+export function updateFormHead(ch) {  // (• not saved, Revert and a green Save while the form differs from the study as saved)
+  const sf = $('#study-form');
+  if (!sf || !app.runForm) return;  // (a form going: nothing to compare)
+  ch = ch || formChanges();
+  const dirty = app.runNew ? app.runFormDirty : formDirty(), k = actsKey(dirty, ch.length);
+  const d = sf.querySelector('[data-sfdirty]'); if (d) d.textContent = dirty && !app.runNew ? NOT_SAVED : '';
+  const a = sf.querySelector('[data-sfacts]');  // (written again only when they change: Save keeps the focus)
+  if (a && a.dataset.sfacts !== k) { a.innerHTML = formActsHtml(app.runNew, dirty, ch.length); a.dataset.sfacts = k; }
+  sf.querySelectorAll('[data-sfpanel] [data-ssave]').forEach(b => b.classList.toggle('primary', app.runNew || dirty));
+}
+export function updateFormTabs() {  // (the marks of the changed tabs, the head and the summary, as the form is edited)
   if (!$('#study-form')) return;
-  const ch = new Set(formChanges().map(([k]) => FORM_TAB[k]));
-  document.querySelectorAll('#study-form [data-sftab] .dot').forEach(d => { d.hidden = !ch.has(d.parentNode.dataset.sftab); });
+  const chs = formChanges(), ch = new Set(chs.map(([k]) => FORM_TAB[k]));
+  document.querySelectorAll('#study-form [data-sftab] .chg').forEach(d => { d.hidden = !ch.has(d.parentNode.dataset.sftab); });
   const f = readStudyForm();
   if (app.runFormTab === 'summary') { const e = $('#sf-summary'); if (e) e.innerHTML = summaryHtml(f); }
   const ph = $('#sf-ph'); if (ph) ph.innerHTML = placeholdersHtml(f);
   for (const k of ['varies']) { const e = $('#sf-flow-' + k); if (e) e.innerHTML = phFlowHtml(k, f); }
+  updateFormHead(chs);
 }
 // a line diff (the longest common subsequence: the texts are short)
 function lineDiff(a, b) {

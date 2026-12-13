@@ -12,7 +12,7 @@ import {BS, bsMode, bsOffer} from './buildsys.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cfgHash, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks} from './list.js';
-import {FLAGS_HINT, cfgFlowsRender, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
+import {FLAGS_HINT, cfgFlowsRender, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; return; }
@@ -84,6 +84,7 @@ export function renderCfgEditor() {
   ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
     <div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(e.title || name)}</h3>
       <span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(id)}${isNew ? ' when added' : ''}</span>${isNew ? '' : `<button class="small" data-copy="${esc(name)}" title="Copy the id">Copy</button>`}
+      <span class="chg unsaved" id="cfg-unsaved" hidden title="the form or TOML differs from the saved one">• not saved</span>
       <span style="margin-left:auto" class="row">
         ${kind === 'machines' && !isNew ? '<button data-cfg="test" title="ssh, the root, git and the environment there">Test</button>' : ''}
         ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
@@ -99,9 +100,9 @@ export function renderCfgEditor() {
   if (app.cfgTab === 'history') vhistLoad(kind, name);
   if (app.cfgRestore) app.cfgDirty = true;
   bsMode();
-  app.cfgOrig = cfgSnap();
+  app.cfgOrig = cfgSnap(); cfgMarksOrig();
   if (kind === 'codes' && name) bsOffer(name);
-  validateCfg(); cfgStepMarks(); subSumAll(ed);
+  validateCfg(); cfgStepMarks(); cfgMarks(); subSumAll(ed);
   if (app.cfgStep === 'summary') cfgSummary();
   if (kind === 'codes' && app.cfgTab === 'form') cfgFlowsRender();
   if (withCmd || (kind === 'codes' && app.cfgTab === 'form')) { app.cmdData = null; cfgPhRender(); cmdRefresh(); }

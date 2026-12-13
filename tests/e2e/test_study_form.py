@@ -10,6 +10,7 @@ from tests.e2e.base import PageTest, expect, page_modules
 ON = re.compile(r"\bon\b")
 HASERR = re.compile(r"\bhaserr\b")
 FERR = re.compile(r"\bferr\b")
+PRIMARY = re.compile(r"\bprimary\b")
 
 TWO_TARGETS = """\
   name = "{name}"
@@ -75,7 +76,7 @@ class StudyFormTest(PageTest):
       [axes]
       cpus_per_task = [1]
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
-    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch"):
+    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo"):
       sb.add_study(name)
     for name in ("toml", "tomlbad"):
       sb.add_study(name, f"""\
@@ -194,18 +195,19 @@ class StudyFormTest(PageTest):
     """A value changed: its tab marked changed, formChanges names it; Save writes study.toml, after which nothing is
     changed; a page loaded anew shows it."""
     pg = self.settings("edit", "varies")
-    dot = pg.locator('.stabs [data-sftab="varies"] .dot')
+    dot = pg.locator('.stabs [data-sftab="varies"] .chg')
     expect(dot).to_be_hidden()
     self.axis_values(pg).fill("1, 2, 4")
     expect(dot).to_be_visible()
-    expect(pg.locator('.stabs [data-sftab="where"] .dot')).to_be_hidden()
+    self.assertEqual(pg.locator("#study-form .stabs .dot").count(), 0)  # (the mark is no connection's disc)
+    expect(pg.locator('.stabs [data-sftab="where"] .chg')).to_be_hidden()
     self.assertEqual(self.changes(pg), ["axes"])
     self.assertEqual(self.toml("edit")["axes"]["n"], [1, 2])  # (not saved yet)
     self.save(pg)
     self.sb.wait_for(lambda: self.toml("edit")["axes"]["n"] == [1, 2, 4], 20, msg="study.toml with n = [1, 2, 4]")
     self.wait_saved(pg, "f.axes && f.axes[0] && f.axes[0].values.includes('4')")
     self.assertEqual(self.changes(pg), [])
-    expect(pg.locator('.stabs [data-sftab="varies"] .dot')).to_be_hidden()
+    expect(pg.locator('.stabs [data-sftab="varies"] .chg')).to_be_hidden()
     expect(pg.locator("#study-form [data-srevert]")).to_have_count(0)
     self.assertEqual(self.sb.get("/api/study/edit/form")["form"]["axes"][0]["name"], "n")
     pg2 = self.settings("edit", "varies")
@@ -229,6 +231,51 @@ class StudyFormTest(PageTest):
     self.assertEqual(re.split(r"[,\s]+", self.axis_values(pg).input_value().strip()), ["1", "2"])
     self.assertEqual(self.changes(pg), [])
     self.assertEqual((self.sb.studies / "revert" / "study.toml").read_text(), before)
+
+  def test_head_follows_the_changes(self):
+    """A value changed: '• not saved' (after the Form/TOML switch, one of it), Revert, and a green Save in the head;
+    typed back as saved: no mark, no Revert, Save not green (it still writes the study again)."""
+    pg = self.settings("head", "repeats")
+    dirty, revert = pg.locator("#study-form [data-sfdirty]"), pg.locator("#study-form [data-srevert]")
+    save = pg.locator("#study-form [data-sfacts] [data-ssave]")
+    expect(dirty).to_have_text("")
+    expect(save).not_to_have_class(PRIMARY)
+    reps = pg.locator('[data-sfpanel="repeats"] [data-s="repeats"]')
+    was = reps.input_value()
+    reps.fill("5")
+    expect(dirty).to_have_text("• not saved")
+    expect(revert).to_be_visible()
+    expect(revert).to_have_attribute("title", "Back to the study as saved (1 change)")
+    expect(save).to_have_class(PRIMARY)
+    self.assertEqual(dirty.count(), 1)
+    self.assertTrue(pg.evaluate("""() => !!(document.querySelector('#study-form [data-stoml="form"]')
+      .compareDocumentPosition(document.querySelector('#study-form [data-sfdirty]')) & Node.DOCUMENT_POSITION_FOLLOWING)"""))
+    reps.fill(was)
+    expect(dirty).to_have_text("")
+    expect(revert).to_have_count(0)
+    expect(save).not_to_have_class(PRIMARY)
+    self.assertEqual(pg.locator("#study-form .row > .meta", has_text="changed").count(), 0)
+
+  def test_revert_offers_undo(self):
+    """Revert asks nothing: its toast's Undo brings the changes back (not saved); the file stays as it was."""
+    pg = self.settings("undo", "varies")
+    before = (self.sb.studies / "undo" / "study.toml").read_text()
+    rows = pg.locator('[data-srow="axes"]')
+    pg.locator('[data-sadd="axes"]').click()
+    expect(rows).to_have_count(2)
+    self.fill_axis(pg, rows.last, "k", "7, 8")
+    pg.locator("#study-form [data-srevert]").click()
+    expect(rows).to_have_count(1)
+    undo = pg.locator("#toasts .toast .tact")
+    expect(undo).to_have_text("Undo")
+    expect(pg.locator("#toasts .toast .tmsg")).to_have_text("Reverted 1 change")
+    undo.click()
+    expect(rows).to_have_count(2)
+    expect(rows.last.locator('[data-r="name"]')).to_have_value("k")
+    self.assertEqual(self.changes(pg), ["axes"])
+    expect(pg.locator("#study-form [data-srevert]")).to_be_visible()
+    expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("• not saved")
+    self.assertEqual((self.sb.studies / "undo" / "study.toml").read_text(), before)
 
   def test_range_values_note_and_save(self):
     """Values typed as a range: the note under them lists what they give; study.toml keeps the range as typed and
@@ -333,7 +380,7 @@ class StudyFormTest(PageTest):
     text = raw.input_value().replace("n = [1, 2]", "n = [3, 5]  # changed in the TOML tab")
     raw.fill(text)
     expect(save).to_be_enabled()
-    expect(pg.locator("#study-toml [data-stomlstate]")).to_have_text("changed")
+    expect(pg.locator("#study-toml [data-stomlstate]")).to_have_text("• not saved")
     save.click()
     self.sb.wait_for(lambda: f.read_text() == text, 20, msg="study.toml as typed")
     self.assertIn("# a comment the TOML tab keeps", f.read_text())
@@ -592,7 +639,7 @@ class StudyFormTest(PageTest):
     expect(rows).to_have_count(1)
     expect(rows.first.locator('[data-r="name"]')).to_have_value("n")
     self.assertEqual(self.changes(pg), ["axes"])
-    expect(pg.locator('.stabs [data-sftab="varies"] .dot')).to_be_visible()
+    expect(pg.locator('.stabs [data-sftab="varies"] .chg')).to_be_visible()
     self.save(pg)
     self.sb.wait_for(lambda: "k" not in self.toml("rmaxis")["axes"], 20, msg="study.toml without the axis k")
     self.assertEqual(self.toml("rmaxis")["axes"], {"n": [1, 2]})

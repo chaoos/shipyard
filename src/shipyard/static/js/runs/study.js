@@ -1,5 +1,6 @@
 // A study: its repeats and warm-up runs, trials, loading it and its form, its study.toml as text
 import {app} from '../app.js';
+import {NOT_SAVED} from '../form/editor.js';
 import {errHtml} from '../form/fields.js';
 import {formDirty} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
@@ -177,7 +178,7 @@ export function studyHistHtml() {
 export function studyTomlHtml() {
   const T = runToml, dirty = T.text !== T.orig, err = app.runFormInfo.toml_error;
   return `<div class="editor" id="study-toml" style="margin-top:8px">
-    <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('toml')}<span class="meta" data-stomlstate>${dirty ? 'changed' : ''}</span>
+    <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('toml')}<span class="unsaved" data-stomlstate>${dirty ? NOT_SAVED : ''}</span>
       <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
         <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div>
     ${restoreBanner()}
@@ -189,7 +190,7 @@ export function studyTomlHtml() {
 function studyTomlMark() {  // (typed: changed or not, without drawing it anew)
   const dirty = runToml.text !== runToml.orig;
   app.runFormDirty = dirty;
-  const st = $('[data-stomlstate]'); if (st) st.textContent = dirty ? 'changed' : '';
+  const st = $('[data-stomlstate]'); if (st) st.textContent = dirty ? NOT_SAVED : '';
   for (const b of document.querySelectorAll('[data-stomlsave], [data-stomlrevert]')) b.disabled = !dirty;
 }
 export function wireStudy() {

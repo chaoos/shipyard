@@ -6,6 +6,7 @@ import {errHtml, markFields} from '../form/fields.js';
 import {buildInfo, buildKey} from '../form/jobs.js';
 import {startNewStudy} from '../form/model.js';
 import {runPrevBusy, schedulePreview} from '../form/preview.js';
+import {updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, oldHtml, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
 import {buildT, cT, mT, shownVal, tT} from '../lib/names.js';
@@ -75,7 +76,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk})) return false;
   logFollow(v);
   if ($('#study-form') && !app.runPrev && !runPrevBusy) schedulePreview(50);
-  markFields();
+  markFields(); updateFormHead();
   return true;
 }
 function runInnerHtml() {
