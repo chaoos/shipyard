@@ -1,0 +1,54 @@
+// Live updates: the state from the server, fetched again when it says something changed
+import {app} from './app.js';
+import {settle} from './builds/actions.js';
+import {loadCell, pollLog, renderDetail} from './builds/detail.js';
+import {renderConns, renderMatrix, renderRecent} from './builds/matrix.js';
+import {$, api, esc, q} from './lib/util.js';
+import {fromHash, hashOpen, renderNav, rseen, setHash, view} from './nav.js';
+import {loadRun} from './runs/study.js';
+export let state = null;
+
+let lastVersion = null;
+export async function refresh() {
+  try {
+    state = await api('/api/state?' + q({seen: JSON.stringify(rseen || {})}));
+  } catch (e) {
+    $('#banner').innerHTML = `<div class="banner err">${esc(e.message)} — is shipyard serve running?</div>`;
+    return;
+  }
+  renderConns();
+  if (hashOpen) { fromHash(); setHash(); }
+  renderNav();
+  const settled = settle();
+  if (view === 'run') return loadRun();
+  if (view !== 'builds') return;
+  renderMatrix(); renderRecent();
+  if (settled && app.sel && app.cellData) renderDetail();
+  if (app.sel && (state.version !== lastVersion || !app.cellData)) await loadCell();
+  else if (app.sel && app.tab === 'log') pollLog();
+  lastVersion = state.version;
+}
+// Updates: the server says when something changed (server-sent events, /api/events), and the page then fetches
+// it; a refresh asked for while one is under way runs once after it. Polled as well, slowly (clocks, a clone's
+// files) or, while the events do not come through, every 2.5 s. A hidden page neither listens nor polls.
+let refreshing = null, refreshAgain = false, events = null, eventsOk = false, lastRefresh = 0;
+export function refreshSoon() {
+  if (refreshing) { refreshAgain = true; return; }
+  lastRefresh = Date.now();
+  refreshing = refresh().finally(() => { refreshing = null; if (refreshAgain) { refreshAgain = false; refreshSoon(); } });
+}
+function listen() {
+  if (events || document.hidden || typeof EventSource === 'undefined') return;
+  events = new EventSource('/api/events');
+  events.onmessage = () => { eventsOk = true; refreshSoon(); };
+  events.onerror = () => { eventsOk = false; };  // (it connects again by itself; polled meanwhile)
+}
+function unlisten() { if (events) { events.close(); events = null; eventsOk = false; } }
+export function wireLive() {
+  document.addEventListener('visibilitychange', () => { if (document.hidden) unlisten(); else { listen(); refreshSoon(); } });
+}
+export function startLive() {
+  refreshSoon();
+  listen();
+  setInterval(() => { if (!document.hidden && Date.now() - lastRefresh >= (eventsOk ? 10000 : 2400)) refreshSoon(); }, 2500);
+}

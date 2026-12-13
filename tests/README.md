@@ -8,7 +8,8 @@ python -m unittest tests.e2e.test_smoke -v           # one module
 
 Only the standard library is needed, and for the end-to-end tests Playwright
 (`pip install -e ".[test]"`, `python -m playwright install chromium`; without it they are skipped),
-CMake, a C++ compiler and git. `.github/workflows/tests.yml` runs them all on every push. All of them
+CMake, a C++ compiler and git; node for the syntax of the page's modules (without it that test is skipped,
+unless `SHIPYARD_REQUIRE_NODE=1`, as in CI). `.github/workflows/tests.yml` runs them all on every push. All of them
 take about 4–5 minutes (without Playwright, about 3: the page tests are skipped); the unit tests about a minute.
 
 - `unit/`: the parts of shipyard in the test's process.
@@ -20,3 +21,12 @@ take about 4–5 minutes (without Playwright, about 3: the page tests are skippe
 - `fakeslurm/`: `sbatch`, `squeue`, `sacct`, `scancel`, `srun` for the sandbox. `sbatch` runs the
   tasks of an array at once in the background; a file `pend` or `hold` in `$FAKESLURM_STATE`
   keeps them pending or running.
+- The page: `src/shipyard/static/` (`index.html`, the shell; `css/`; `js/`, ES modules, no build step;
+  `js/main.js` wires them up in order and starts the page). `unit/test_page_script.py`: each module parses
+  (`node --input-type=module --check`). `unit/test_page_modules.py` (with `jsscan.py`, a small JavaScript
+  scanner): imports resolve, every export is used, no name at the top level of two modules, every name
+  declared, no import assigned, side effects only in `main.js` and the modules' wire functions, `index.html`
+  links what is there, the package data takes every file. `unit/test_layout.py`: no source file in `src/`
+  over 1000 lines. `e2e/test_static.py`: how the files are served. In the browser tests (`e2e/base.py`)
+  `page_modules(pg)` gives a test the modules' exports as `window.shipyard` (`shipyard.readStudyForm()`,
+  `shipyard.app.runFormOrig`).

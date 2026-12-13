@@ -4,7 +4,7 @@ import {profIsHtml} from '../form/jobs.js';
 import {readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {$, api, esc, ico, pulse, sortedJson, toast} from '../lib/util.js';
-import {view} from '../page.js';
+import {view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';

@@ -13,7 +13,7 @@ from tests.support import REPO, SRC
 
 STATIC = SRC / "shipyard" / "static"
 JS = STATIC / "js"
-MAIN = "page.js"  # (the module index.html loads: it wires the page up; main.js once the split is done)
+MAIN = "main.js"  # (the module index.html loads: it wires the page up)
 # the language's and the browser's globals the page uses
 GLOBALS = frozenset({
   "Array", "Blob", "Boolean", "CSS", "Date", "Error", "Event", "EventSource", "Image", "Infinity", "Int32Array", "Intl",

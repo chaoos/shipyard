@@ -1,7 +1,8 @@
 // What the Builds page asks the server to do: build, stages, tests, clean, check remotes, update stale
 import {app} from '../app.js';
 import {$, ACTIVE, KIND, api, esc, pulse, q, toast} from '../lib/util.js';
-import {refresh, setHash, state, view} from '../page.js';
+import {refresh, state} from '../live.js';
+import {setHash, view} from '../nav.js';
 import {loadCell, logPhase, renderDetail, resetLog, targetText, testText} from './detail.js';
 import {ST_CHIPS, markUnread, mv, parseTerm, queryOk, renderMatrix, renderPop, saveMv} from './matrix.js';
 // --- actions ------------------------------------------------------------------------------------------

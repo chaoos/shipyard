@@ -2,7 +2,8 @@
 import {app} from '../app.js';
 import {buildBadge} from '../history.js';
 import {$, ago, badge, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText} from '../lib/util.js';
-import {renderNav, state, view} from '../page.js';
+import {state} from '../live.js';
+import {renderNav, view} from '../nav.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
 import {btChip, memText, progBar, progText, testChip, warnChip} from './detail.js';
 // --- matrix -----------------------------------------------------------------------------------------

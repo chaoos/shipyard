@@ -27,9 +27,10 @@ class StaticTest(ServerTest):
   def version(self):
     _, _, body = fetch(self.url + "/")
     page = body.decode()
-    m = re.search(r'<script type="module" src="/static/([0-9a-f]{12})/js/page\.js"></script>', page)
+    m = re.search(r'<script type="module" src="/static/([0-9a-f]{12})/js/main\.js"></script>', page)
     self.assertTrue(m, page[-500:])
     self.assertIn(f'<link rel="stylesheet" href="/static/{m.group(1)}/css/base.css">', page)
+    self.assertIn(f'<link rel="modulepreload" href="/static/{m.group(1)}/js/lib/util.js">', page)
     self.assertNotIn("{{", page)
     return m.group(1)
 
@@ -42,7 +43,7 @@ class StaticTest(ServerTest):
 
   def test_js_and_css(self):
     v = self.version()
-    for js, text in (("page.js", b" from './lib/util.js';"), ("lib/util.js", b"export const $ = s => document.querySelector(s);")):
+    for js, text in (("main.js", b" from './lib/util.js';"), ("lib/util.js", b"export const $ = s => document.querySelector(s);")):
       with self.subTest(js=js):
         status, headers, body = fetch(f"{self.url}/static/{v}/js/{js}")
         self.assertEqual(status, 200)
@@ -56,7 +57,7 @@ class StaticTest(ServerTest):
         self.assertIn("immutable", headers["Cache-Control"])
 
   def test_old_version_not_kept(self):
-    status, headers, _ = fetch(self.url + "/static/old/js/page.js")
+    status, headers, _ = fetch(self.url + "/static/old/js/main.js")
     self.assertEqual(status, 200)
     self.assertEqual(headers["Cache-Control"], "no-cache")
 
@@ -85,7 +86,7 @@ class StaticPublicTest(unittest.TestCase):
     cls.server.server_close()
 
   def test_static_without_token(self):
-    status, headers, _ = fetch(self.url + "/static/v/js/page.js")
+    status, headers, _ = fetch(self.url + "/static/v/js/main.js")
     self.assertEqual((status, headers["Content-Type"]), (200, "text/javascript; charset=utf-8"))
     self.assertEqual(fetch(self.url + "/static/v/css/base.css")[0], 200)
 

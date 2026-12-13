@@ -37,8 +37,12 @@ class Handler(BaseHandler):
   ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
 
   def page(self, arg):
-    """The shell, with the page files' version in their URLs."""
-    page = INDEX_FILE.read_text(encoding="utf-8").replace("{{v}}", static_version())
+    """The shell, with the page files' version in their URLs and a modulepreload for each module (all asked for at
+    once, not one import after the other: each request is a round trip, over an ssh tunnel too)."""
+    v, js = static_version(), STATIC_DIR / "js"
+    preload = "\n".join(f'<link rel="modulepreload" href="/static/{v}/js/{p.relative_to(js).as_posix()}">'
+                        for p in sorted(js.rglob("*.js")))
+    page = INDEX_FILE.read_text(encoding="utf-8").replace("{{v}}", v).replace("{{preload}}", preload)
     self.send_data(page.encode(), "text/html; charset=utf-8")
 
   def get_static(self, arg, version, rel):
