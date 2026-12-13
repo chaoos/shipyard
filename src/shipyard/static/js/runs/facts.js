@@ -10,6 +10,9 @@ export const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...outdatedO
 const COUNT_ORDER = ['running', 'pending', 'submitting', 'waiting', 'completed', 'outdated', ...RUN_FAILED, 'problem', 'new'];
 const countRank = k => COUNT_ORDER.includes(k) ? COUNT_ORDER.indexOf(k) : COUNT_ORDER.length;  // (a state it does not know: last)
 export const countEntries = counts => Object.entries(counts || {}).sort((a, b) => countRank(a[0]) - countRank(b[0]));
+// a run state as the page says it: 'new' (no run yet) is 'to run' (Builds' new: built, not looked at yet); stored as is
+const RUN_LABEL = {new: 'to run'};
+export const runStateLabel = s => RUN_LABEL[s] || s;
 // A study the list's filter keeps: each word typed in its name, title, codes or machines (ids, and titles: cT, tT)
 export function studyMatch(st, q, {cT = c => c, tT = t => t} = {}) {
   const words = (q || '').toLowerCase().split(/\s+/).filter(Boolean);

@@ -3,10 +3,10 @@ import {app} from '../app.js';
 import {oldBadge} from '../history.js';
 import {buildT, mT, shownVal, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
-import {api, badge, esc, fmtBytes, fmtH, fmtWhen, valText} from '../lib/util.js';
+import {api, esc, fmtBytes, fmtH, fmtWhen, valText} from '../lib/util.js';
 import {RUN_FAILED, isOutdated, oldWhy, outdatedOf} from './facts.js';
-import {TRIAL_OK, UNDER_WAY, manyReps, runIn, runPoints, warmBadge} from './study.js';
-import {copyingBack} from './view.js';
+import {UNDER_WAY, manyReps, runIn, runPoints, trialBadge, warmBadge} from './study.js';
+import {copyingBack, runBadge} from './view.js';
 // --- trial runs (Try) and the real runs: the dialogs ---------------------------------------------------------------
 // Try: the points, the machines and the repeats, asked each time (nothing chosen beforehand): null, or {points, on,
 // repeats, warmup}
@@ -119,7 +119,7 @@ export function askMoveRuns(d) {
       <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => `<a href="#" data-mkind="${k}">${l} (${runs.filter(f).length})</a>`).join(' · ')} · <a href="#" data-mkind="none">none</a></div>
       <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>rep</th><th>state</th></tr>
       ${runs.map(r => `<tr><td><input type="checkbox" data-mid="${r.run.id}" ${toReal && runIn(r) && r.run.state === 'completed' && !oldWhy(r).length ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} points)</span>` : ''}${r.gone ? ` <span class="meta" title="${esc(r.gone)}">(no longer in the study)</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
-        <td>${badge(r.run.state)}${oldWhy(r).length ? ' ' + oldBadge(r.run.id, oldWhy(r)) : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table></div>
+        <td>${runBadge(r.run.state)}${oldWhy(r).length ? ' ' + oldBadge(r.run.id, oldWhy(r)) : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table></div>
       <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-msum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary" data-mgo disabled></button></div></form>`;
     const chosen = () => [...dl.querySelectorAll('[data-mid]:checked')].map(x => +x.dataset.mid);
     const upd = () => {
@@ -179,7 +179,7 @@ export function askDeleteRuns(d) {
         <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => (n => `<a href="#" data-dkind="${k}">${l} (${n})</a>`)(runs.filter(f).length)).join(' · ')} · <a href="#" data-dkind="none">none</a></div>
         <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>rep</th><th>state</th><th class="num">here</th><th class="num">there</th></tr>
         ${runs.map(r => `<tr><td><input type="checkbox" data-did="${r.id}" ${isOutdated(r) ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} point${r.npoints > 1 ? 's' : ''})</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
-          <td>${badge(r.state)}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
+          <td>${runBadge(r.state)}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
       upd();
     }).catch(e => { const box = dl.querySelector('[data-dlist]'); if (box) box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
   });
@@ -292,7 +292,7 @@ export function askRun(d, how, toBuild) {
       <p><b data-rsum></b> <span class="meta" data-rhours></span><span class="meta" data-rbuild></span></p>
       ${commitsHtml(d)}
       <b>Trials</b> <span class="meta">(as the study is now)</span>
-      <div class="tgrid">${trials.map(([t, x]) => `<span>${esc(tT(t))} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span><span class="meta">${esc(x.text)}</span>`).join('')}</div>
+      <div class="tgrid">${trials.map(([t, x]) => `<span>${esc(tT(t))} ${trialBadge(x.state)}</span><span class="meta">${esc(x.text)}</span>`).join('')}</div>
       ${notOk.length ? `<div class="banner warn" style="margin:0 0 10px">${notOk.length === trials.length ? 'No machine has' : `${notOk.map(([t]) => esc(tT(t))).join(', ')} ${notOk.length > 1 ? 'have' : 'has'} no`} trial run that completed with the study as it is now${d.trial_runs ? '' : ' (Trials → Try…)'}.</div>` : ''}
       <b>Shared data</b> <span class="meta">(<code>{shared_dir}</code>: what runs leave there for later runs, e.g. a tune cache; trial runs use it too)</span>
       <div data-shbox><p class="meta pulse">looking on ${machines.map(m => esc(mT(m))).join(', ')}…</p></div>

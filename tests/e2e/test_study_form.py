@@ -1060,8 +1060,8 @@ class StudyRunCountsTest(PageTest):
   def test_list_and_header_agree(self):
     pg = self.open("#/runs/demo")
     head = pg.locator("#run-view .detail .row:has(h3) .chips.counts .badge")
-    expect(head).to_have_text(["2 completed", "1 outdated", "1 new"])
-    expect(pg.locator('#run-list a[href="#/runs/demo"] .chips.counts .badge')).to_have_text(["2 completed", "1 outdated", "1 new"])
+    expect(head).to_have_text(["2 completed", "1 outdated", "1 to run"])
+    expect(pg.locator('#run-list a[href="#/runs/demo"] .chips.counts .badge')).to_have_text(["2 completed", "1 outdated", "1 to run"])
     expect(head.nth(1)).to_have_class(re.compile(r"\bs-stale\b"))
 
   def test_move_dialog_counts_as_it_marks(self):

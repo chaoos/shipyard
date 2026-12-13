@@ -15,13 +15,13 @@ import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint} from '../lib/paint.js';
 import {listReveal, reveal} from '../lib/reveal.js';
 import {formatRoute} from '../lib/route.js';
-import {$, agoT, api, badge, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
+import {$, agoT, api, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
 import {movable, valuesText} from './dialogs.js';
-import {RUN_FAILED, oldWhy, outdatedOf, studyMatch} from './facts.js';
+import {RUN_FAILED, oldWhy, outdatedOf, runStateLabel, studyMatch} from './facts.js';
 import {postHtml} from './post.js';
 import {DONE_CHIP, RUN_ENDED, UNDER_WAY, WARM_TIP, bOn, bselKey, countChips, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, trialOn, trialStatesHtml, warmBadge} from './study.js';
 import {verifyHtml, verifyTabLabel} from './verify.js';
@@ -253,6 +253,8 @@ function waitsHtml(ws, long = false) {
     : `waiting for ${left.length ? left.map(one).join(' · ') : ws.map(one).join(' · ')}`;
 }
 // (a run that ended, its files being copied back: not here yet, its values not taken yet)
+// a run's state: 'new' (not run yet) a hollow 'to run' (a cancelled one keeps its filled grey)
+export const runBadge = s => `<span class="badge ${cls(s)}${s === 'new' ? ' hollow' : ''}">${esc(runStateLabel(s))}</span>`;
 export const copyingBack = x => !!(x && x.copying && !UNDER_WAY.includes(x.state));
 // (a run being submitted: what the submission does now (the snapshot of its build, …), for how long so far)
 const submitStep = x => `${x.submitted ? fmtSecs(Date.now() / 1000 - x.submitted) + ' · ' : ''}${x.reason || 'submitting'}…`;
@@ -260,7 +262,7 @@ const submitTick = x => x.state === 'submitting' && x.submitted ? ` data-since="
 function runCell(r, warm) {  // (warm: a warm-up run marked)
   if (!r) return '<td></td>';
   const x = r.run;
-  if (!x) return `<td>${r.problem ? `${badge('problem')}<span class="bad" title="${esc(r.problem)}">${errHtml(r.problem)}</span>` : `${badge('new')}${r.node_hours ? ` <span class="meta">${fmtH(r.node_hours)} nh</span>` : ''}`}</td>`;
+  if (!x) return `<td>${r.problem ? `${runBadge('problem')}<span class="bad" title="${esc(r.problem)}">${errHtml(r.problem)}</span>` : `${runBadge('new')}${r.node_hours ? ` <span class="meta">${fmtH(r.node_hours)} nh</span>` : ''}`}</td>`;
   const info = copyingBack(x) ? `copying its files back… (${fmtSecs(Date.now() / 1000 - x.copying)})`
     : x.state === 'running' ? (x.started ? fmtSecs(Date.now() / 1000 - x.started) : '') + (x.nodelist ? ' · ' + x.nodelist : '')
     : x.state === 'submitting' ? submitStep(x)
@@ -269,7 +271,7 @@ function runCell(r, warm) {  // (warm: a warm-up run marked)
     : x.state === 'waiting' ? null : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
   const metrics = Object.entries(x.metrics || {}).map(([k, v]) => `${k}=${typeof v === 'number' ? +v.toPrecision(5) : v}`).join(' ');
   const old = outdatedOf(r).length ? ' ' + oldBadge(x.id, outdatedOf(r)) : '';
-  return `<td class="rc${app.runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${warm ? warmBadge(r) : ''}${old}
+  return `<td class="rc${app.runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${runBadge(x.state)}${warm ? warmBadge(r) : ''}${old}
     ${info === null ? `<span class="why waits">${waitsHtml(x.waits)}</span>` : `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${esc(info)}</span>`}${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
 // the tabs Runs and Builds: their machine select is the study's "on" (what the actions act on: they show that)
@@ -301,7 +303,7 @@ function resultsTable(d) {
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
-    ${done.map(r => `<tr><td>${esc(tT(r.target))}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n])))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${oldWhy(r).length ? ' ' + oldBadge(r.run.id, oldWhy(r)) : ''}${r.run.state !== 'completed' ? ' ' + badge(r.run.state) : ''}</td>
+    ${done.map(r => `<tr><td>${esc(tT(r.target))}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n])))}</td>`).join('')}<td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${oldWhy(r).length ? ' ' + oldBadge(r.run.id, oldWhy(r)) : ''}${r.run.state !== 'completed' ? ' ' + runBadge(r.run.state) : ''}</td>
       <td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The ${d.trial ? 'trial runs\' ' : ''}results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }
@@ -322,7 +324,7 @@ function runLogHtml(d) {
   const r = runById(d, app.runPick);
   if (!r) return '';
   const x = r.run, L = app.runLog || {};
-  return `<div id="run-detail" style="margin-top:12px"><div class="row"><b id="run-head" tabindex="-1">${esc(tT(r.target))} · ${esc(r.slug)}${manyReps(d) ? ' · rep ' + r.rep : ''}</b>${warmBadge(r)}${badge(x.state)}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}
+  return `<div id="run-detail" style="margin-top:12px"><div class="row"><b id="run-head" tabindex="-1">${esc(tT(r.target))} · ${esc(r.slug)}${manyReps(d) ? ' · rep ' + r.rep : ''}</b>${warmBadge(r)}${runBadge(x.state)}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone && d.kept ? '' : r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : d.kept ? `<button class="small" data-run="again1" title="Try this run again as a trial run of the trial now: with the study as it is now (the trial now is kept first, if it replaces a run of it)">Try again</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : d.trial ? 'Submit this trial run again: the new run replaces its data (the files copied back, its values in the results)' : 'Run it once more: a new run of its point (of its points the study has), the next repeat; this one stays as it ran'}">${d.trial ? 'Try again' : 'Run again'}</button>`}

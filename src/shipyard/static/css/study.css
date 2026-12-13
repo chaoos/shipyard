@@ -29,6 +29,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .s-pending { background: var(--info-bg); color: var(--info); }
 .s-waiting, .s-submitting, .s-new { background: var(--none-bg); color: var(--none); }
 .s-verified { background: var(--ok-bg); color: var(--ok); } .s-outdated, .s-not-verified { background: var(--warn-bg); color: var(--warn); } .s-checking { background: var(--info-bg); color: var(--info); } .s-disconnected { background: var(--err-bg); color: var(--err); }  /* (tab Verify) */
+.badge.hollow { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .s-timeout, .s-oom, .s-node_fail, .s-preempted, .s-problem { background: var(--err-bg); color: var(--err); }
 .runs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .runs th, .runs td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }

@@ -421,6 +421,25 @@ class MoveDialogTest(PageTest):
     expect(dl).to_have_count(0)
 
 
+class ToRunPageTest(PageTest):
+  """The study demo, no run yet: its runs read 'to run' (hollow badges), not 'new' (Builds' word); stored as 'new'."""
+
+  def test_not_run_reads_to_run(self):
+    pg = self.open("#/runs/demo")
+    chips = pg.locator("#run-view .detail .row:has(h3) .chips.counts .badge")
+    expect(chips).to_have_text(["2 to run"])
+    expect(chips.first).to_have_class(re.compile(r"\bhollow\b"))
+    tds = pg.locator("#run-view table.runs td .badge.s-new")
+    expect(tds).to_have_count(2)
+    expect(tds).to_have_text(["to run", "to run"])
+    for i in range(2):
+      expect(tds.nth(i)).to_have_class(re.compile(r"\bhollow\b"))
+    self.assertEqual(self.sb.get("/api/study/demo")["counts"], {"new": 2})
+    page_modules(pg)  # (a machine with no trial run yet, among others tried: 'to run' too)
+    self.assertEqual(pg.evaluate("shipyard.trialBadge('none')"), '<span class="badge s-new hollow">to run</span>')
+    self.assertIn(">failed<", pg.evaluate("shipyard.trialBadge('failed')"))
+
+
 class TryPageTest(TryMixin, PageTest):
   """The run view's Trials: Try… (its dialog), the run's cell, its Files tab; Cancel of a pending trial run."""
   name = "tpage"

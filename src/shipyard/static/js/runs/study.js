@@ -12,8 +12,8 @@ import {toast} from '../lib/toast.js';
 import {$, MEANWHILE, agoT, api, badge, cls, conflictHtml, esc, fmtWhen, ico} from '../lib/util.js';
 import {connLost, outage, refreshSoon} from '../live.js';
 import {go, view} from '../nav.js';
-import {RUN_FAILED, countEntries} from './facts.js';
-import {brRefresh, loadRunLog, renderRunInnerKeep, renderRunList} from './view.js';
+import {RUN_FAILED, countEntries, runStateLabel} from './facts.js';
+import {brRefresh, loadRunLog, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
 import {loadVerify} from './verify.js';
 // a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
 // left out of summary.csv and the plots (in results.csv)
@@ -80,7 +80,9 @@ export const runGroupsText = d => {  // (the study's run groups, and whether oth
   const all = Object.entries(d.targets_of || {}).flatMap(([c, o]) => Object.keys(o).map(v => `${c}:${v}`)), n = d.run_groups.flat().length;
   return (d.run_groups.length > 1 ? 'run groups: ' : 'run group: ') + d.run_groups.map(g => g.map(b => esc(buildT(b))).join(' + ')).join('; ') + (n < all.length ? ', the others a run of each' : '');
 };
-export const TRIAL_OK = {ok: 'done', outdated: 'stale', failed: 'failed', 'no values': 'failed', 'under way': 'running', none: 'new'};  // (badge colours)
+const TRIAL_OK = {ok: 'done', outdated: 'stale', failed: 'failed', 'no values': 'failed', 'under way': 'running', none: 'new'};  // (badge colours)
+// how a machine's trial runs went (none tried yet: a run state 'new', 'to run')
+export const trialBadge = s => s === 'none' ? runBadge('new') : `<span class="badge s-${TRIAL_OK[s] || 'cancelled'}">${esc(s === 'ok' ? '✓ ok' : s)}</span>`;
 export const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for)
 export const bOn = b => !app.runOn || b.target === app.runOn;  // (a build shown in the tab Builds, and that Build may act on)
 export const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
@@ -98,7 +100,7 @@ export function trialStatesHtml(d) {  // (each machine: how its trial runs went,
   const ts = Object.entries(d.trials || {});
   if (!ts.length) return '';
   if (!d.trial_runs) return `<span class="meta">${d.trial ? 'No trial runs yet: <b>Try…</b> chooses the points, machines and repeats.' : 'no trial runs (Trials → Try…)'}</span>`;
-  return `<span class="tstates"><span class="meta">trials:</span>${ts.map(([t, x]) => `<span title="${esc(tT(t))}: ${esc(x.text)}">${esc(tT(t))} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span>`).join('')}</span>`;
+  return `<span class="tstates"><span class="meta">trials:</span>${ts.map(([t, x]) => `<span title="${esc(tT(t))}: ${esc(x.text)}">${esc(tT(t))} ${trialBadge(x.state)}</span>`).join('')}</span>`;
 }
 // a study with all the data it asks for (the server's study_done): marked so in the list and its header
 export const DONE_CHIP = '<span class="badge donechip" title="All the data the study asks for: each point of each machine has its repeats (but the warm-up ones) of completed runs that are not outdated">✓ done</span>';
@@ -106,7 +108,7 @@ export const DONE_CHIP = '<span class="badge donechip" title="All the data the s
 export function countChips(counts, title, outdated = 0) {
   return `<span class="chips counts"${title ? ` title="${esc(title)}"` : ''}>${countEntries({...counts, ...(outdated > 0 ? {outdated} : {})})
     .map(([k, n]) => k === 'outdated' ? `<span class="badge s-stale" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has)">${n} outdated</span>`
-      : `<span class="badge ${cls(k)}">${n} ${esc(k)}</span>`).join('')}</span>`;
+      : `<span class="badge ${cls(k)}${k === 'new' ? ' hollow' : ''}">${n} ${esc(runStateLabel(k))}</span>`).join('')}</span>`;
 }
 let runLater = null;
 export async function loadRun(now) {

@@ -464,6 +464,11 @@ class FinishedBuildsTest(PageTest):
     expect(cell(pg)).to_have_count(1)
     expect(cell(pg, "broken")).to_have_count(0)
 
+  def test_new_chip_keeps_new(self):
+    """Builds' new (built, not looked at yet) is not the run state 'new' (labelled 'to run' on Runs): it reads new."""
+    pg = self.open("")
+    expect(pg.locator('#mchips [data-mst="new"]')).to_have_text(re.compile(r"^new\s+\d+$"))
+
   def test_recent_follows_the_filter(self):
     """Recent: the builds the filter shows, at once (not at the next poll), counted in its heading; none: said so."""
     pg = self.open("")
