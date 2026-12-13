@@ -252,9 +252,9 @@ function waitsHtml(ws, long = false) {
   return long ? `Waiting for ${ws.length > 1 ? `its builds (${left.length} of ${ws.length} not done)` : 'its build'}: ${ws.map(one).join(' · ')}.`
     : `waiting for ${left.length ? left.map(one).join(' · ') : ws.map(one).join(' · ')}`;
 }
-// (a run that ended, its files being copied back: not here yet, its values not taken yet)
 // a run's state: 'new' (not run yet) a hollow 'to run' (a cancelled one keeps its filled grey)
 export const runBadge = s => `<span class="badge ${cls(s)}${s === 'new' ? ' hollow' : ''}">${esc(runStateLabel(s))}</span>`;
+// (a run that ended, its files being copied back: not here yet, its values not taken yet)
 export const copyingBack = x => !!(x && x.copying && !UNDER_WAY.includes(x.state));
 // (a run being submitted: what the submission does now (the snapshot of its build, …), for how long so far)
 const submitStep = x => `${x.submitted ? fmtSecs(Date.now() / 1000 - x.submitted) + ' · ' : ''}${x.reason || 'submitting'}…`;
