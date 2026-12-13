@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {loadCell, renderDetail} from '../builds/detail.js';
 import {cT, tT} from '../lib/names.js';
 import {toastError} from '../lib/toast.js';
-import {ago, api, esc, pulse} from '../lib/util.js';
+import {agoT, api, esc, pulse} from '../lib/util.js';
 import {BS} from './buildsys.js';
 import {cmdPanelRender} from './commands.js';
 // How a build's commands come about (render(explain=True), /api/cell's preview.explain, /api/config/explain): each
@@ -157,7 +157,7 @@ function xcacheHtml(x, o) {
     <td>${XSTATE_HELP[r.state] ? `<button class="xcbad xst" style="--c:var(${XSTATE[r.state][1]})" data-xcpop="${esc(xcPopHtml(r))}" title="What it means">${XSTATE[r.state][0]}</button>` : `<span class="xst" style="--c:var(${XSTATE[r.state][1]})">${XSTATE[r.state][0]}</span>`}${r.why ? `<div class="meta">${esc(r.why)}</div>` : ''}</td></tr>`).join('');
   const f = xCacheFilter.toLowerCase();
   const ents = c.entries.filter(e => (xCacheAll || !e.advanced) && (!f || (e.name + ' ' + e.help + ' ' + e.value).toLowerCase().includes(f)));
-  return `<div class="subhead">CMake's cache <span class="help">what CMake made of the options of the configure command (its -D and its preset), as its CMakeCache.txt says (after ${c.build ? `build ${c.build}'s configure` : 'the last configure'}, read ${ago(c.at)}; the commands above may be newer)</span>${read}</div>
+  return `<div class="subhead">CMake's cache <span class="help">what CMake made of the options of the configure command (its -D and its preset), as its CMakeCache.txt says (after ${c.build ? `build ${c.build}'s configure` : 'the last configure'}, read ${agoT(c.at)}; the commands above may be newer)</span>${read}</div>
     ${bad.length ? `<p class="cellerr">${bad.length} not as asked: ${bad.map(r => `<button class="xcbad mono" data-xcpop="${esc(xcPopHtml(r))}" title="What it means">${esc(r.name)}</button>`).join(', ')}</p>` : ''}
     <table class="xtab"><tr><th>option</th><th>asked</th><th>in the cache</th><th></th></tr>${rows}</table>
     <details class="xcacheall" ${keepOpen('cache')}><summary class="meta">all ${c.entries.length} entries of the cache</summary>

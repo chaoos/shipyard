@@ -7,7 +7,7 @@ import {vhistHtml, vhistLoad} from '../history.js';
 import {buildT, setTitles, tT} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
 import {toast} from '../lib/toast.js';
-import {$, ago, api, badge, cls, esc, fmtWhen, ico} from '../lib/util.js';
+import {$, agoT, api, badge, cls, esc, fmtWhen, ico} from '../lib/util.js';
 import {refreshSoon} from '../live.js';
 import {go, view} from '../nav.js';
 import {RUN_FAILED, countEntries} from './facts.js';
@@ -89,8 +89,8 @@ export function instancesHtml(list) {
   if (!list || !list.length) return '';
   return `<details class="meta"><summary>${list.length} build${list.length > 1 ? 's' : ''} of studies</summary><div class="instlist">${list.map(i =>
     `<div>${badge(i.state)}<span class="mono">${i.recipe ? '+' + esc(i.recipe) : ''}${i.commit ? ' @ ' + esc(i.commit) : ''}</span>
-      <span>build ${i.build}${i.finished ? ' · ' + ago(i.finished) : ''}</span>${i.studies.length ? `<span>studies: ${i.studies.map(n => `<a href="#/runs/${esc(n)}">${esc(n)}</a>`).join(', ')}</span>` : ''}
-      <span>last used ${ago(i.last_used)}</span></div>`).join('')}</div></details>`;
+      <span>build ${i.build}${i.finished ? ' · ' + agoT(i.finished) : ''}</span>${i.studies.length ? `<span>studies: ${i.studies.map(n => `<a href="#/runs/${esc(n)}">${esc(n)}</a>`).join(', ')}</span>` : ''}
+      <span>last used ${agoT(i.last_used)}</span></div>`).join('')}</div></details>`;
 }
 export function trialStatesHtml(d) {  // (each machine: how its trial runs went, as the study is now)
   const ts = Object.entries(d.trials || {});

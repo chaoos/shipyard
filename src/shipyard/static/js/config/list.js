@@ -7,7 +7,7 @@ import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {listReveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, ago, api, closeBtn, esc, fmtMem, ico, mdLine, nfmt, setHome, shortPath} from '../lib/util.js';
+import {$, agoT, api, closeBtn, esc, fmtMem, ico, mdLine, nfmt, setHome, shortPath} from '../lib/util.js';
 import {go, view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
@@ -147,12 +147,12 @@ function cleanHtml(name, st) {
     : st.state === 'error' ? `<div class="err-inline" style="margin:6px 0">Removing failed: ${esc(st.error || 'failed')}. Some of it may be gone: <a data-clean="again">look again</a>.</div>`
     : st.state === 'cancelled' ? `<div class="banner warn" style="margin:6px 0">Cancelled after ${nfmt((st.progress || {}).done)} of ${nfmt((st.progress || {}).files)} files and directories: what was removed by then is gone, the rest is still there. The sizes below are from before: <a data-clean="again">look again</a>.</div>` : '';
   if (!items.length) return head('') + note + `<p class="help">Nothing ${st.state === 'found' ? '' : 'more '}to clean up on ${nameHtml('machines', name)}: every directory there belongs to a code and variant built there.</p>`;
-  return head(st.looked ? `looked ${ago(st.looked)}` : '', `<button class="small" data-clean="again" title="Look again (the sizes now)">Look again</button>`) + note
+  return head(st.looked ? `looked ${agoT(st.looked)}` : '', `<button class="small" data-clean="again" title="Look again (the sizes now)">Look again</button>`) + note
     + `<p class="help">On ${nameHtml('machines', name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
     <table class="orphans"><tr><th></th><th>code, variant</th><th class="num">size</th><th class="num">files</th><th>last build</th></tr>${items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
       <td><b>${i.code ? nameHtml('codes', i.code) : 'snapshot'}</b>${i.kind === 'snapshot' ? ` <span class="meta">of build ${esc(String(i.build))}${i.partial ? ' (incomplete: one cut short or replaced)' : ''}</span>` : i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant || i.dir) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
         <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
-      <td class="num">${fmtMem(i.kb)}</td><td class="num">${i.files ? nfmt(i.files) : ''}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${ago(i.last.finished)}` : ''}</td></tr>`).join('')}
+      <td class="num">${fmtMem(i.kb)}</td><td class="num">${i.files ? nfmt(i.files) : ''}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${agoT(i.last.finished)}` : ''}</td></tr>`).join('')}
       <tfoot><tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td class="num">${nfmt(items.reduce((a, i) => a + (i.files || 0), 0))}</td><td></td></tr></tfoot></table>
     <div class="row"><button class="primary" data-clean="remove">Remove selected</button>${cleanErr[name] ? `<span class="clean-err">${esc(cleanErr[name])}</span>` : ''}</div>`;
 }

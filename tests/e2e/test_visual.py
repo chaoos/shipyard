@@ -1,12 +1,13 @@
 """How the page looks where it is easy to get wrong: paths shortened where they would be cut off (~ for the home
 directory, '…/' and the last two parts of a long one; the full path in a title); a narrow window's list of studies (a
 short box above the study, the study chosen in its sight); class names two rules share (the Builds subtitle no box,
-the heading's buttons not bold, the study flush with the list)."""
+the heading's buttons not bold, the study flush with the list); a time ago with the time itself in its title."""
 
 import shutil
 import unittest
 
 from tests.e2e.base import PageTest, expect
+from shipyard.common import ACTIVE
 
 
 class PathsTest(PageTest):
@@ -107,6 +108,43 @@ class NarrowListTest(PageTest):
   def test_wide_two_columns(self):
     pg = self.at(1280, 900, "#/runs/demo")
     self.assertGreaterEqual(self.rect(pg, "#run-view")["left"], self.rect(pg, "#run-list")["right"])
+
+
+# every text node 'N[smhd] ago' (an <option>'s aside: it cannot hold a span): [its text, in a span.when with a year in
+# its title, the HTML around it]
+AGOS = """() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), out = []; let n;
+  while ((n = w.nextNode())) { const p = n.parentElement;
+    if (!p || p.closest('option, script') || !/\\b\\d+[smhd] ago\\b/.test(n.nodeValue)) continue;
+    out.push([n.nodeValue, p.matches('span.when[title]') && /\\d{4}/.test(p.title), p.parentElement.outerHTML.slice(0, 300)]); }
+  return out; }"""
+
+
+class AgoTitledTest(PageTest):
+  """A time ago, wherever it is shown: the time itself in its title."""
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    ids = cls.sb.post("/api/build", {"builds": [{"code": "demo", "machine": "local%default", "variant": "default"}]})["ids"]
+    for i in ids:
+      cls.sb.wait_for(lambda i=i: cls.sb.get(f"/api/build/{i}")["state"] not in ACTIVE, 300, msg=f"build {i}")
+
+  def agos(self, pg):
+    got = pg.evaluate(AGOS)
+    for text, titled, around in got:
+      self.assertTrue(titled, f"{text!r} without the time: {around}")
+    return got
+
+  def test_builds(self):
+    pg = self.open("#", wait="#recent .when")
+    self.assertTrue(self.agos(pg))  # (the Recent 'when' cell, the cell's 'build N · …')
+    pg = self.open("#demo@local%25default", wait=".hist .when")
+    self.assertTrue(self.agos(pg))
+    expect(pg.locator(".detail > div.meta", has_text="took").locator(".when")).to_have_count(1)  # (the build's line)
+
+  def test_study_builds(self):
+    pg = self.open("#/runs/demo/builds", wait="#run-view .when")
+    self.assertTrue(self.agos(pg))
 
 
 if __name__ == "__main__":

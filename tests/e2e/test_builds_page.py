@@ -499,7 +499,7 @@ class FinishedBuildsTest(PageTest):
     self.assertEqual(pg.eval_on_selector("#recent tr[data-id] td:nth-child(5)", "e => getComputedStyle(e).whiteSpace"), "nowrap")
     row = pg.locator(f'#recent tr[data-id="{self.d1["id"]}"]')
     expect(row.locator("td:nth-child(3)")).to_have_text(re.compile(r"^demo@local%default"))
-    self.assertTrue(row.locator("td:nth-child(5)").get_attribute("title"))
+    self.assertRegex(row.locator("td:nth-child(5) .when").get_attribute("title"), r"\d{4}")  # (the time, its year too)
 
   def test_recent_study_build(self):
     """A study's build: its variant and a chip, not the key; filtered as its variant's cell."""

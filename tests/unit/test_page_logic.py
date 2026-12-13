@@ -1,8 +1,9 @@
 """The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
 Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the studies' filter), where a code is built and what its by tables are for (config/where.js), a path shortened
-(lib/util.js)."""
+and a time ago with the time itself (lib/util.js)."""
 
+import re
 import unittest
 
 from tests.jsrun import need_node, run_js
@@ -278,6 +279,26 @@ class PathTest(unittest.TestCase):
 
   def test_no_home_yet(self):
     self.assertEqual(run_js("lib/util.js", "m.shortPath('/home/u/projects/kronos')"), "/home/u/projects/kronos")
+
+
+class AgoTest(unittest.TestCase):
+  def setUp(self):
+    need_node(self)
+
+  def test_days_after_a_day(self):
+    """Hours up to 24, then days."""
+    self.assertEqual(run_js("lib/util.js", "[25, 23].map(h => m.ago(Date.now() / 1000 - h * 3600))"), ["1d ago", "23h ago"])
+
+  def test_the_time_itself(self):
+    """In HTML: a span with the time (its year, to the second) in its title; in a title: the time after it."""
+    t, at = run_js("lib/util.js", "(t => [m.agoT(t), [m.agoT(0), m.agoTip(0)]])(Date.now() / 1000 - 60)")
+    self.assertRegex(t, r'^<span class="when" title="[^"]*\d{4}[^"]*">60s ago</span>$')
+    self.assertEqual(at, ["", ""])
+    tip, a, t = run_js("lib/util.js", "(t => [m.agoTip(t), m.ago(t), m.agoT(t)])(Date.now() / 1000 - 3 * 86400)")
+    st = re.search(r'title="([^"]*)"', t)[1]
+    self.assertEqual(tip, f"{a} ({st})")
+    self.assertEqual(a, "3d ago")
+    self.assertRegex(st, r"\d\d:\d\d:\d\d")  # (the seconds: a build matched to a Slurm job)
 
 
 if __name__ == "__main__":

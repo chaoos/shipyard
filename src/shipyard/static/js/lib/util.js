@@ -92,8 +92,12 @@ export function fmtMem(kb) { return kb >= 1048576 * 0.95 ? `${(kb / 1048576).toF
 export function ago(t) {
   if (!t) return '';
   const s = Date.now() / 1000 - t;
-  return s < 90 ? `${Math.round(s)}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago` : s < 129600 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
+  return s < 90 ? `${Math.round(s)}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`;
 }
+// the time itself, to the second (a build matched to a Slurm job, a module change)
+const fmtStamp = t => t ? new Date(t * 1000).toLocaleString(undefined, {year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'}) : '';
+export const agoT = t => t ? `<span class="when" title="${esc(fmtStamp(t))}">${ago(t)}</span>` : '';  // (HTML: the time in its title)
+export const agoTip = t => t ? `${ago(t)} (${fmtStamp(t)})` : '';  // (plain: for a title)
 export function dur(b) {
   if (!b || !b.started) return '';
   const s = (b.finished || Date.now() / 1000) - b.started;

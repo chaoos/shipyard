@@ -4,7 +4,7 @@ import {progText, warnChip} from '../builds/detail.js';
 import {buildBadge} from '../history.js';
 import {buildT, cT, reasonText, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
-import {$, ago, api, esc, fmtBytes, itemsHtml} from '../lib/util.js';
+import {$, agoT, api, esc, fmtBytes, itemsHtml} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {go} from '../nav.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
@@ -154,7 +154,7 @@ export function buildInfo(b) {
   const act = (b.active || [])[0], ok = b.ok, last = b.last, failed = last && ['failed', 'cancelled', 'skipped'].includes(last.state) && (!ok || last.id > ok.id);
   return act ? `${act.state === 'running' ? esc(progText(act.progress) || 'building') : esc(act.state)} <span class="meta">build ${act.id}</span>`
     : failed ? `<span class="bad">${esc(last.error || last.state)}</span> <span class="meta">build ${last.id}</span>`
-    : ok ? `<span class="meta">build ${ok.id} · ${ago(ok.finished)}</span> ${warnChip(ok)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.map(reasonText).join(', '))}</span>` : ''}`
+    : ok ? `<span class="meta">build ${ok.id} · ${agoT(ok.finished)}</span> ${warnChip(ok)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.map(reasonText).join(', '))}</span>` : ''}`
     : b.error ? `<span class="bad">${esc(b.error)}</span>` : '<span class="meta">not built yet</span>';
 }
 // the builds the form's runs need (tab Build): their state, Build (all, or one), a log each

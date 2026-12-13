@@ -5,7 +5,7 @@ import {filterFrom, instKey, parseQuery, queryOk} from '../lib/filter.js';
 import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {fitHeight} from '../lib/reveal.js';
-import {$, ago, badge, closeBtn, cls, dur, esc, fmtMem, fmtWhen, ico, kindOf, mdPlain, pulse, shaText, shortPath} from '../lib/util.js';
+import {$, agoT, agoTip, badge, closeBtn, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, pulse, shaText, shortPath} from '../lib/util.js';
 import {refreshSoon, state} from '../live.js';
 import {renderNav, syncRoute, view} from '../nav.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
@@ -84,7 +84,7 @@ function remoteBadges(r, full, code) {
   if (!r || r.kind === 'none') return '';
   const o = esc(r.remote || 'origin'), at = r.remote_sha ? r.remote_sha.slice(0, 10) : '', out = [];
   if (code && remChecking.has(code) && ['branch', 'tag'].includes(r.kind))
-    out.push(`<span class="rb none pulse" title="asking ${o} for ${esc(r.ref || r.branch || '')}${r.checked ? ` (last checked ${ago(r.checked)})` : ''}">checking…</span>`);
+    out.push(`<span class="rb none pulse" title="asking ${o} for ${esc(r.ref || r.branch || '')}${r.checked ? ` (last checked ${esc(agoTip(r.checked))})` : ''}">checking…</span>`);
   else if (r.error) out.push(`<span class="rb err" title="${esc(r.error)}">${r.missing ? 'needs ' + esc(r.need) : r.login ? esc(r.need) + ': log in' : 'remote: error'}</span>`);
   else if (r.kind === 'pinned') out.push(`<span class="rb none" title="built from the commit ${esc(r.branch)}: nothing on a remote to follow">pinned</span>`);
   else if (r.kind === 'detached') out.push(`<span class="rb none" title="the clone has no branch checked out: nothing on a remote to compare with">detached</span>`);
@@ -106,10 +106,10 @@ function remoteBadges(r, full, code) {
 export function remoteDetail(r) {
   if (!r || !app.sel) return '';
   const src = r.ref ? `${esc(r.remote)}/${esc(r.ref)}` : '', rk = 'remote:' + app.sel.code + ':' + app.sel.variant;
-  const busy = pend.has(rk), list = (cs, sign) => cs && cs.length ? `<div class="rlist">${cs.map(x => `<div>${sign} <span class="mono">${esc(x.sha)}</span>${esc(x.subject)} <span class="meta">— ${esc(x.author || '')}${x.time ? ', ' + ago(x.time) : ''}</span></div>`).join('')}</div>` : '';
+  const busy = pend.has(rk), list = (cs, sign) => cs && cs.length ? `<div class="rlist">${cs.map(x => `<div>${sign} <span class="mono">${esc(x.sha)}</span>${esc(x.subject)} <span class="meta">— ${esc(x.author || '')}${x.time ? ', ' + agoT(x.time) : ''}</span></div>`).join('')}</div>` : '';
   let h = `<div class="meta remote">${r.kind === 'none' ? esc(r.why || 'no remote') : r.kind === 'pinned' ? 'a fixed commit' : r.kind === 'detached' ? 'no branch checked out'
       : `${r.kind === 'tag' ? 'tag' : 'remote'} <span class="mono">${src}</span>${r.remote_sha ? ` at <span class="mono">${r.remote_sha.slice(0, 10)}</span>` : ''}`}
-    ${remoteBadges(r, true, app.sel.code)}${r.checked ? ` <span>(checked ${ago(r.checked)}${r.via ? ', logged in with ' + esc(r.via) : ''})</span>` : ''}
+    ${remoteBadges(r, true, app.sel.code)}${r.checked ? ` <span>(checked ${agoT(r.checked)}${r.via ? ', logged in with ' + esc(r.via) : ''})</span>` : ''}
     ${['branch', 'tag'].includes(r.kind) ? `<button class="small${busy ? ' busy' : ''}" data-rcheck ${busy ? 'disabled' : ''} title="Ask ${esc(r.remote)} for ${esc(r.ref)} (git ls-remote: nothing changes here)">⟳ Check</button>` : ''}
     ${r.kind === 'branch' ? `<button class="small${busy ? ' busy' : ''}" data-rfetch ${busy ? 'disabled' : ''} title="git fetch ${src}: brings its commits into the clone (${src} moves; no pull, no merge: your branch and files stay)">Fetch</button>` : ''}</div>`;
   if (r.error) h += `<div class="banner err">${esc(r.error)}${r.missing ? `<div class="meta">Install ${esc(r.need)}, then log in once in a terminal:</div><pre>${esc(r.need)} auth login${r.host && !['github.com', 'gitlab.com'].includes(r.host) ? ' --hostname ' + esc(r.host) : ''}</pre>`
@@ -163,15 +163,15 @@ function cellHtml(c, dim) {
   const issel = app.sel && key === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
   const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
   if (mv.compact) {
-    const tip = `${cT(c.code)}@${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${ago(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.map(reasonText).join(', ') : ''}${c.error ? ' · ' + c.error : ''}`;
+    const tip = `${cT(c.code)}@${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${agoTip(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.map(reasonText).join(', ') : ''}${c.error ? ' · ' + c.error : ''}`;
     return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}" title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
   }
   return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}"${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
     <div class="row">${buildBadge(c.state, c.code, c.machine, c.variant, c.reasons)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
       <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : noUpdate(c) ? esc(noUpdate(c)) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || noUpdate(c) || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
     ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
-    ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
-    ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${ago(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
+    ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}build ${ok.id} · ${agoT(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
+    ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${agoT(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
     ${c.instances ? `<div class="meta" title="builds of this variant for studies (their changes to the build, a pinned commit): in its detail">+${c.instances} study build${c.instances > 1 ? 's' : ''}</div>` : ''}
     ${c.reasons.length ? `<div class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</div>` : ''}
     ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">${c.last.target ? kindOf(c.last) : 'build'} ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
@@ -304,8 +304,8 @@ export function renderMatrix({poll = false} = {}) {
   fitMatrix();
   app.staleShown = all.filter(c => c.state === 'stale' && !noUpdate(c) && (!filtering || pass(c))).map(c => ({code: c.code, machine: c.machine, variant: c.variant}));
   const n = app.staleShown.length;
-  $('#rchecked').textContent = remChecking.size ? `checking remotes: ${remCheckTotal - remChecking.size} of ${remCheckTotal}…`
-    : s.remotes_checked ? `remotes checked ${ago(s.remotes_checked)}` : '';
+  paint($('#rchecked'), remChecking.size ? `checking remotes: ${remCheckTotal - remChecking.size} of ${remCheckTotal}…`
+    : s.remotes_checked ? `remotes checked ${agoT(s.remotes_checked)}` : '');  // (anew only when it changed: its tooltip stays)
   $('#build-stale').disabled = !n;
   $('#build-stale').textContent = (filtering ? 'Update stale shown' : 'Update all stale') + (n ? ` (${n})` : '');
   renderRecent({poll});  // (the filter's changes too)
@@ -364,7 +364,7 @@ function renderRecent({poll = false} = {}) {
   paint($('#recent'), '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th>error</th></tr>' +
     (shown.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
       <td>${b.id}</td><td>${badge(b.state)}</td><td>${what(b)}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
-      <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td title="${esc(fmtWhen(b.finished || b.started || b.queued))}">${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
+      <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td>${agoT(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
       <td class="meta">${esc(b.error || '')}</td></tr>`).join('')
     || `<tr><td class="meta" colspan="7">${n ? `None of the last ${n} builds is shown by the filter.` : 'No builds yet.'}</td></tr>`)
     + (n >= app.recentLimit ? '<tr class="rmore"><td colspan="7"><button class="small" data-rmore>older builds</button></td></tr>' : ''), {poll, again: () => renderRecent()});
@@ -384,7 +384,7 @@ export function renderPop() {
   $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${nameHtml('machines', app.popFor)}</b><span class="meta">${esc(c.host)}</span>${badge(c.state)}
     <span style="margin-left:auto">${closeBtn('data-close')}</span></div>
     ${c.error ? `<pre class="meta">${esc(c.error)}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(c.poll_error)}</pre>` : ''}
-    <p class="meta">${c.ok_at ? `last call worked ${ago(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
+    <p class="meta">${c.ok_at ? `last call worked ${agoT(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
     <div class="row" style="align-items:center;gap:6px"><pre style="margin:0;flex:1">${esc(cmd)}</pre><button class="small" data-copy="${esc(cmd)}" title="Copy the command, to paste it into a terminal">Copy</button></div>
     <div class="row"><button data-act="connect">Connect</button><button data-act="reconnect">Reconnect</button><button data-act="disconnect">Disconnect</button></div></div>`;
 }
