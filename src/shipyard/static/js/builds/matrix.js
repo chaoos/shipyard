@@ -4,6 +4,7 @@ import {buildBadge} from '../history.js';
 import {parseQuery, queryOk} from '../lib/filter.js';
 import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
+import {fitHeight} from '../lib/reveal.js';
 import {$, ago, badge, closeBtn, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText, shortPath} from '../lib/util.js';
 import {state} from '../live.js';
 import {renderNav, syncRoute, view} from '../nav.js';
@@ -229,6 +230,10 @@ export function renderMatrix({poll = false} = {}) {
   const flatCols = cols.flatMap(colsOf);
   const twoRows = cols.some(g => sub(g) && !folded(g));
   const cellsIn = (rl, cl) => rl.flatMap(r => cl.map(c => get(r, c))).filter(c => c && (!filtering || pass(c)));
+  // the selected cell's row and column marked: its variant or code, its environment or machine (a group: when it is one
+  // row or column, or folded; a study build's variant: none)
+  const sl = app.sel, selLeaf = l => !!sl && (l.row ? l.row.code === sl.code && l.variant === sl.variant : l.m.name === sl.machine);
+  const selIn = g => (!sub(g) || folded(g)) && g.vis.some(selLeaf);
   // the header: groups, then (if any has them) environments or variants
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
   const gHead = g => g.kind === 'machine'
@@ -242,9 +247,9 @@ export function renderMatrix({poll = false} = {}) {
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
   let h = colgroup + `<thead><tr><th ${twoRows ? 'rowspan="2"' : ''} class="corner${twoCols ? ' c2' : ''}" ${twoCols ? 'colspan="2"' : ''}>${ico(corner)}${corner}</th>${cols.map(g => {
     const n = colsOf(g).length, two = sub(g) && !folded(g);
-    return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}" ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''}>${tw(g)}${gHead(g)}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
+    return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}${selIn(g) ? ' selcol' : ''}" ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''}>${tw(g)}${gHead(g)}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
   }).join('')}</tr>`;
-  if (twoRows) h += `<tr>${cols.filter(g => sub(g) && !folded(g)).flatMap(g => g.vis.map(l => `<th class="envh">${lHead(g, l)}</th>`)).join('')}</tr>`;
+  if (twoRows) h += `<tr>${cols.filter(g => sub(g) && !folded(g)).flatMap(g => g.vis.map(l => `<th class="envh${selLeaf(l) ? ' selcol' : ''}">${lHead(g, l)}</th>`)).join('')}</tr>`;
   h += '</thead><tbody>';  // (the header rows stay on top, the code and variant columns on the left, as the matrix scrolls)
   // the rows: the group (machine or code) in the first column, spanning the rows of its environments or
   // variants, each of them alike in the second; a group without them, or folded: one row over both columns
@@ -259,7 +264,7 @@ export function renderMatrix({poll = false} = {}) {
       body = `<a class="name focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a>
         <div class="meta">${esc(g.m.host || 'this machine')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     }
-    return `<td class="code grp" data-sort="${esc(titleOf(g.kind + 's', g.key))}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
+    return `<td class="code grp${selIn(g) ? ' selrow' : ''}" data-sort="${esc(titleOf(g.kind + 's', g.key))}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
   };
   // what a variant or environment shows: the clone (commit, remote) or the environment's facts
   function leafInfo(g, l) {
@@ -270,7 +275,7 @@ export function renderMatrix({poll = false} = {}) {
     }
     return `<div>${facts(l.key, l.m)}</div>`;
   }
-  const lCell = (g, l) => `<td class="code leaf" data-sort="${esc(g.kind === 'code' ? l.variant : l.env)}">${g.kind === 'code'
+  const lCell = (g, l) => `<td class="code leaf${selLeaf(l) ? ' selrow' : ''}" data-sort="${esc(g.kind === 'code' ? l.variant : l.env)}">${g.kind === 'code'
     ? `<a class="variant focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
     : `<a class="variant focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${ico('env')}%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
   for (const g of rows) {
@@ -292,6 +297,7 @@ export function renderMatrix({poll = false} = {}) {
   paint(t, h + '</tbody>', {poll, again});
   t.classList.toggle('compact', mv.compact);
   t.style.minWidth = mv.compact ? `${(twoCols ? 250 : 200) + 30 * flatCols.length}px` : `${(twoCols ? 340 : 260) + 190 * flatCols.length}px`;
+  fitMatrix();
   app.staleShown = all.filter(c => c.state === 'stale' && !noUpdate(c) && (!filtering || pass(c))).map(c => ({code: c.code, machine: c.machine, variant: c.variant}));
   const n = app.staleShown.length;
   $('#rchecked').textContent = remChecking.size ? `checking remotes: ${remCheckTotal - remChecking.size} of ${remCheckTotal}…`
@@ -300,8 +306,12 @@ export function renderMatrix({poll = false} = {}) {
   $('#build-stale').textContent = (filtering ? 'Update stale shown' : 'Update all stale') + (n ? ` (${n})` : '');
   renderRecent({poll});  // (the filter's changes too)
 }
+// the matrix's box down to the first screen's bottom, its sideways scrollbar in sight (shown: Builds)
+const fitMatrix = () => { if (!$('#v-builds').hidden) fitHeight($('.mwrap'), {floor: 300, gap: 16}); };
 // the view's controls
 export function wireMatrix() {
+  let fitting = false;  // (a resize: fitted again, once a frame)
+  window.addEventListener('resize', () => { if (!fitting) { fitting = true; requestAnimationFrame(() => { fitting = false; fitMatrix(); }); } });
   document.addEventListener('click', ev => {
     const t = ev.target;
     const set = (k, v) => { mv[k] = v; saveMv(); renderMatrix(); syncRoute(); };

@@ -146,6 +146,9 @@ td.code .variant { color: var(--muted); font-weight: 400; }
 td.cell { cursor: pointer; }
 td.cell:hover { background: var(--code); }
 td.cell.sel { background: var(--code); box-shadow: inset 0 0 0 2px var(--accent); }
+/* the selected cell's row and column, at their sticky heads (opaque mixes: they are sticky, the cells pass under them) */
+#matrix td.code.selrow { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); box-shadow: inset 3px 0 var(--accent), inset -1px 0 var(--line); }
+#matrix thead th.selcol { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); box-shadow: inset 0 -3px var(--accent); }
 /* a build finished there since it was last looked at (clicked): until it is */
 td.cell.new { box-shadow: inset 0 0 0 3px var(--new); }
 td.na { color: var(--muted); text-align: center; vertical-align: middle; }

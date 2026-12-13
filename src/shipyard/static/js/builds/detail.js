@@ -164,6 +164,7 @@ export async function loadCell({poll = false} = {}) {
     if (!app.sel || q(app.sel) !== asked) return;
     app.cellData = {failed: e, builds: [], cell: null};  // (404: no such cell, nothing built in it either)
     renderDetail({poll});
+    applyReveal();
     return;
   }
   if (next.cell && next.cell.instances) {
@@ -182,13 +183,16 @@ export async function loadCell({poll = false} = {}) {
   renderDetail({poll});
   applyReveal();
 }
-// a cell the URL opened (app.revealPending), once the matrix and its detail are drawn: the cell in the matrix's sight,
-// the detail's top below the header; once
+// the cell opened (app.reveal), once the matrix and its detail are drawn, loaded: the cell in the matrix's sight, the
+// detail below the header; once. Another cell chosen meanwhile: dropped
 export function applyReveal() {
-  if (!app.revealPending || view !== 'builds' || !state || !app.sel || !app.cellData || !$('#detail .detail')) return;
-  app.revealPending = false;
-  revealSel();
-  reveal($('#detail'), {block: 'start'});
+  const r = app.reveal;
+  if (!r || view !== 'builds' || !state) return;
+  if (!app.sel || cellKey(app.sel) !== r.key) { app.reveal = null; return; }
+  if (!app.cellData || !$('#detail .detail')) return;  // (loading: its detail grows yet)
+  app.reveal = null;
+  if (r.cell) revealSel();
+  reveal($('#detail'), {block: r.block});
 }
 
 export function renderDetail({poll = false} = {}) {

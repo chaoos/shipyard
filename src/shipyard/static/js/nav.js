@@ -1,5 +1,6 @@
 // The header and the hash: the views' tabs and what they say is going on, which view and what in it the URL names
 import {app} from './app.js';
+import {cellKey} from './builds/actions.js';
 import {defaultBuild, loadCell, renderDetail, resetLog} from './builds/detail.js';
 import {BAD_STATES, isNew, lastDone, mv, renderMatrix, setFilter, stCount, syncSeen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
@@ -110,7 +111,8 @@ function applyBuilds(r) {
     if (d) renderDetail();
   };
   const open = (next, id, tab) => {  // (another cell: loaded, brought into sight once drawn)
-    app.sel = next; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab; app.revealPending = true;
+    app.sel = next; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab;
+    app.reveal = {key: cellKey(next), block: 'start', cell: true};
     $('#detail').innerHTML = '';
   };
   if (r.build !== null) {  // (one build, e.g. from a study: its cell, that build shown)
@@ -170,7 +172,7 @@ function applyRoute(r, {load = true} = {}) {
   if (r.view === 'runid') return applyRunId(r);
   app.runIdWait = null;
   let switched = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
-  app.revealPending = false;  // (a cell's route sets it: brought into sight once drawn)
+  if (!hashOpen) app.reveal = null;  // (a cell's route sets it: brought into sight once drawn; an older link read again keeps it)
   hashOpen = false;
   if (r.view === 'builds') { view = 'builds'; applyBuilds(r); }
   else if (r.view === 'runs') {

@@ -1,7 +1,6 @@
 // What the Builds page asks the server to do: build, stages, tests, clean, check remotes, update stale
 import {app} from '../app.js';
 import {cT, tT} from '../lib/names.js';
-import {reveal, revealSel} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, api, esc, pulse, q} from '../lib/util.js';
 import {refresh, state} from '../live.js';
@@ -113,9 +112,9 @@ export function wireActions() {
       app.sel = next;
       const id = cell.dataset.id ? +cell.dataset.id : null;
       if (!same || id) { app.shownBuild = id; resetLog(); app.cellData = null; app.tab = 'log'; $('#detail').innerHTML = ''; }
-      app.revealPending = false;  // (chosen here: brought into sight here)
+      // (its detail into sight once drawn; a matrix cell was in sight to be clicked, a Recent row's maybe off to the side)
+      app.reveal = !same || id ? {key: cellKey(next), block: 'nearest', cell: !!id} : null;
       syncRoute({push: !same || !!id}); renderMatrix(); await loadCell();  // (opened: a new entry)
-      if (!same) { if (id) revealSel(); reveal($('#detail'), {block: 'start'}); }  // (a Recent row's cell: maybe off to the side)
       return;
     }
     const hb = t.closest('.hist [data-b]');
