@@ -6,6 +6,7 @@ import {ANSI, autoScroll, fmtLog, lnWidth, logAppend, logChunks, logOptsHtml, lo
 import {toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText} from '../lib/util.js';
 import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
+import {paint} from '../lib/paint.js';
 import {combo, comboHtml, comboRender} from '../lib/widgets.js';
 import {instancesHtml} from '../runs/study.js';
 import {cellKey, pend, runTests, settle, stage} from './actions.js';
@@ -150,7 +151,7 @@ export function progBar(p) {
   return `<div class="pbar${busy ? ' busy' : ''}"><div style="width:${busy ? 30 : p.pct}%"></div></div>`;
 }
 // --- detail of a cell ---------------------------------------------------------------------------------
-export async function loadCell() {
+export async function loadCell({poll = false} = {}) {
   if (!app.sel) return;
   let next;
   const asked = q(app.sel);  // (another cell chosen meanwhile, e.g. #/build/ID: this answer is not its)
@@ -162,17 +163,17 @@ export async function loadCell() {
   const same = app.cellData && $('#detail .detail') && JSON.stringify(next) === JSON.stringify({...app.cellData, full: undefined});
   if (app.cellData && app.cellData.full) next.full = app.cellData.full;
   app.cellData = next;
-  if (settle()) renderMatrix();
+  if (settle()) renderMatrix({poll});
   else if (same && app.shownBuild !== null) { if (app.tab === 'log') pollLog(); return; }  // (nothing of this cell changed: no redraw)
   if (app.shownBuild === null || !app.cellData.builds.some(b => b.id === app.shownBuild)) {
     const b = app.cellData.builds.find(x => x.state === 'running' || x.state === 'starting') || app.cellData.builds[0];  // (rather what runs than what waits)
     if (b && b.id !== app.shownBuild) { app.shownBuild = b.id; resetLog(); }
   }
-  renderDetail();
+  renderDetail({poll});
 }
 
-export function renderDetail() {
-  if (!app.sel) { $('#detail').innerHTML = ''; return; }
+export function renderDetail({poll = false} = {}) {
+  if (!app.sel) { paint($('#detail'), ''); return; }
   const d = app.cellData || {builds: []}, c = d.cell;
   const b = d.builds.find(x => x.id === app.shownBuild);
   // the build whose warnings and errors count: for a test run (nothing compiled) the build it tested
@@ -259,10 +260,7 @@ export function renderDetail() {
     ? `<div class="meta">built against ${Object.entries(d.full.deps).map(([k, v]) => `${nameHtml('codes', k)} (build ${v})`).join(', ')}</div>` : '')
     + (d.full && b && d.full.id === b.id && (d.full.settings || []).length
     ? `<div class="meta" title="The settings (configuration) it was made from: each a version in its history">made from ${d.full.settings.map(s => versionRef(s, `${{code: 'code', machine: 'machine', needs: 'needs'}[s.role]} ${s.title || s.shown}`)).join(', ')}</div>` : '');
-  const fo = document.activeElement && ['bt-target', 'ts-target', 'xc-filter'].includes(document.activeElement.id) ? document.activeElement : null;  // (typing a target: kept)
-  const foId = fo && fo.id;
-  const foSel = fo ? [fo.selectionStart, fo.selectionEnd] : null;
-  $('#detail').innerHTML = `<div class="detail">
+  const wrote = paint($('#detail'), `<div class="detail">
     <div class="row"><h3>${ico('code', 'code')}${nameHtml('codes', app.sel.code)}<span class="dsep">@</span>${ico(app.sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${targetHtml(app.sel.machine)}${app.sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(app.sel.variant)}` : ''}</h3>${c ? buildBadge(c.state, app.sel.code, app.sel.machine, app.sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
@@ -293,13 +291,14 @@ export function renderDetail() {
       ${body}</div>
       <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
         <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
-    </div></div>`;
-  if (foSel && $('#' + foId)) { $('#' + foId).focus(); $('#' + foId).setSelectionRange(...foSel); }
-  if (combo) comboRender();  // (an open list stays open)
-  const pre = $('#logpre');
-  lnWidth(pre);
-  if (pre) pre.scrollTop = keepScroll !== null ? keepScroll : autoScroll ? pre.scrollHeight : 0;
-  shownPane = app.tab === 'log' ? pane : null;
+    </div></div>`, {poll, again: () => renderDetail()});  // (a target being typed: kept, its caret too)
+  if (wrote) {
+    if (combo) comboRender();  // (an open list stays open)
+    const pre = $('#logpre');
+    lnWidth(pre);
+    if (pre) pre.scrollTop = keepScroll !== null ? keepScroll : autoScroll ? pre.scrollHeight : 0;
+    shownPane = app.tab === 'log' ? pane : null;
+  }
   if (app.tab === 'log' && b) pollLog();
 }
 
@@ -510,7 +509,7 @@ export async function pollLog() {
       for (const p in added) logHtml[p] += added[p];
       if (logLoading) { /* (shown when caught up) */ }
       else if (paneNow() !== paneBefore || logPhase !== phaseBefore || logNote !== noteBefore || partSource(paneNow()) !== srcBefore
-               || srcBefore !== id) renderDetail();  // (other part, labels, or a part that showed another job's version)
+               || srcBefore !== id) renderDetail({poll: true});  // (other part, labels, or a part that showed another job's version)
       else {
         const pre = $('#logpre');
         if (pre && added[paneNow()]) {  // (only new text moves it: a finished log stays where it is scrolled to)
@@ -524,7 +523,7 @@ export async function pollLog() {
       const behind = r.size != null && logOffset < r.size && r.text;
       const was = logLoading;
       logLoading = behind ? {size: r.size} : null;
-      if (was || logLoading) renderDetail();
+      if (was || logLoading) renderDetail({poll: true});
       if (behind) setTimeout(pollLog, 0);
     }
   } catch (e) { /* the machine may be unreachable: try again later */ }

@@ -143,7 +143,7 @@ async function vhistRestore(n) {
   }
 }
 // the removed machines, codes (the configuration's list) and studies (the studies' list): their histories, to restore one
-export const deletedHtml = xs => !(xs || []).length ? '' : `<div class="sep"></div><details class="cfgdel"><summary class="meta" style="padding:0 8px;cursor:pointer">Deleted (${xs.length})</summary>${xs.map(x => {
+export const deletedHtml = xs => !(xs || []).length ? '' : `<div class="sep"></div><details class="cfgdel" data-k="deleted"><summary class="meta" style="padding:0 8px;cursor:pointer">Deleted (${xs.length})</summary>${xs.map(x => {
   const what = {machines: 'machine', codes: 'code', studies: 'study'}[x.kind];
   const named = x.title && x.title !== x.name;  // (by its title; the id in the tooltip, a study's beside it)
   return `<a class="item" data-hdel="${x.kind}" data-hkey="${esc(x.key)}" data-hlabel="${esc(`Removed ${what} ${x.title || x.name}`)}" title="${named ? `id ${esc(x.name)}: ` : ''}Its versions until it was removed; restore one">${ico(what)}${esc(x.title || x.name)}${named && x.kind === 'studies' ? ` <span class="meta mono">${esc(x.name)}</span>` : ''}

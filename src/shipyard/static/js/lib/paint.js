@@ -1,0 +1,101 @@
+// A part of the page drawn anew (paint): only when its HTML changed, and what the user has there kept: the field in
+// focus (its caret and selection), the <details> opened or closed (those with an id or data-k), where it is scrolled.
+// A render that refresh(), loadRun() or loadConfig() starts from a poll or an event passes {poll: true}: while the
+// user types, selects or holds a button down in the part it waits, until the focus leaves, the button is let go or
+// the selection is gone. A render after the user's own action passes nothing. Counters outside the painted parts
+// (#rchecked, #build-stale's label, the nav's activity) are set directly on every refresh.
+const last = new WeakMap();  // el → {html, first: its first node then (another node now: written by someone else)}
+const pending = new Map();  // el → what draws it once the user is done there: a function (drawn anew) or its HTML
+let down = null;  // (where a pointer button is held down)
+
+// (a field that takes text: typing in it, its caret)
+export const isTextEntry = e => !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT'
+  || (e.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|image|file|range|color)$/.test(e.type)));
+function busy(el) {
+  const ae = document.activeElement, s = document.getSelection();
+  return (isTextEntry(ae) && el.contains(ae)) || (!!s && !s.isCollapsed && (el.contains(s.anchorNode) || el.contains(s.focusNode)))
+    || (!!down && el.contains(down));
+}
+
+// A field found again in the part drawn anew: by its row of the study form (data-srow, the how-manieth of them), its
+// job script (data-jcard), its id, data-k or the attribute that names it (else its tag, name, href and data-*), the
+// how-manieth match; with its caret, selection and (a textarea) where it is scrolled to. null: not in root.
+const NAMED = ['id', 'data-k', 'data-s', 'data-r', 'data-j', 'data-sl', 'data-tg'];
+const attrSel = (n, v) => `[${n}="${CSS.escape(v)}"]`;
+function selOf(e) {
+  const n = NAMED.find(a => e.hasAttribute(a));
+  if (n) return attrSel(n, e.getAttribute(n)) + (n === 'data-sl' && e.hasAttribute('value') ? attrSel('value', e.getAttribute('value')) : '');
+  return e.tagName.toLowerCase() + [...e.attributes].filter(a => a.name === 'name' || a.name === 'href' || a.name.startsWith('data-'))
+    .map(a => attrSel(a.name, a.value)).sort().join('');
+}
+const cardOf = e => { const c = e.closest('[data-jcard]'); return c ? c.dataset.jcard : null; };
+function matches(root, k) {
+  const rows = k.row === null ? null : root.querySelectorAll(attrSel('data-srow', k.row)), row = rows && rows[k.ri];
+  if (rows && !row) return [];
+  return [...(row || root).querySelectorAll(k.sel)].filter(e => (!row || e.closest('[data-srow]') === row) && cardOf(e) === k.card);
+}
+const hasCaret = e => typeof e.selectionStart === 'number';  // (text inputs and textareas)
+export function focusKey(e, root) {
+  if (!e || !root || e === root || !root.contains(e)) return null;
+  const r = e.closest('[data-srow]'), row = r && root.contains(r) ? r.dataset.srow : null;
+  const k = {row, ri: row === null ? -1 : [...root.querySelectorAll(attrSel('data-srow', row))].indexOf(r), card: cardOf(e), sel: selOf(e)};
+  k.n = matches(root, k).indexOf(e);
+  if (hasCaret(e)) { k.a = e.selectionStart; k.b = e.selectionEnd; k.dir = e.selectionDirection; }
+  if (e.tagName === 'TEXTAREA') k.top = e.scrollTop;
+  return k;
+}
+export function findByKey(root, k) {
+  if (!k || !root) return null;
+  const m = matches(root, k);
+  return m[k.n] || m[m.length - 1] || null;
+}
+// the field focused again, its selection (or, k.end: the caret at its end) and its scroll as they were
+function refocus(root, k) {
+  const e = findByKey(root, k);
+  if (!e) return null;
+  if (document.activeElement !== e) e.focus({preventScroll: true});
+  if (k.a != null && hasCaret(e)) {
+    try { if (k.end) e.setSelectionRange(e.value.length, e.value.length); else e.setSelectionRange(k.a, k.b, k.dir || 'none'); } catch { }
+  }
+  if (k.top != null) e.scrollTop = k.top;
+  return e;
+}
+
+// el.innerHTML = html, kept as the user has it; whether it wrote. poll: wait while the user is busy there (again: what
+// draws it then, else this HTML); force: even the same HTML; after(el): right after the write (before the focus);
+// focus: the key of the field to focus (default: the one in focus now)
+export function paint(el, html, {poll = false, force = false, again = null, after = null, focus} = {}) {
+  if (!el) return false;
+  const was = last.get(el);
+  if (!force && was && was.html === html && el.firstChild === was.first) { pending.delete(el); return false; }
+  if (poll && busy(el)) { pending.set(el, again || html); return false; }
+  pending.delete(el);
+  const fk = focus !== undefined ? focus : focusKey(document.activeElement, el);
+  const top = el.scrollTop, left = el.scrollLeft, scrolls = new Map(), opened = new Map();
+  const scrollKeys = () => { let w = 0; return [...el.querySelectorAll('[data-keep], .wrap')].map(e => [e.dataset.keep !== undefined ? 'k:' + e.dataset.keep : 'w:' + w++, e]); };
+  const detailKey = d => d.id ? '#' + d.id : 'k:' + d.dataset.k;
+  for (const [k, e] of scrollKeys()) scrolls.set(k, {top: e.scrollTop, left: e.scrollLeft, end: e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 4});
+  el.querySelectorAll('details[id], details[data-k]').forEach(d => opened.set(detailKey(d), d.open));
+  el.innerHTML = html;
+  last.set(el, {html, first: el.firstChild});
+  if (after) after(el);
+  el.querySelectorAll('details[id], details[data-k]').forEach(d => { const o = opened.get(detailKey(d)); if (o !== undefined && d.open !== o) d.open = o; });  // (as the user left it)
+  el.scrollTop = top; el.scrollLeft = left;
+  for (const [k, e] of scrollKeys()) { const s = scrolls.get(k); if (s) { e.scrollTop = s.end ? e.scrollHeight : s.top; e.scrollLeft = s.left; } }  // (at its end: follows it)
+  if (fk) refocus(el, fk);
+  return true;
+}
+function flush() {  // (the renders that waited: drawn, where the user is done)
+  for (const [el, p] of [...pending]) {
+    if (!el.isConnected) { pending.delete(el); continue; }
+    if (busy(el)) continue;
+    pending.delete(el);
+    if (typeof p === 'function') p(); else paint(el, p);
+  }
+}
+export function wirePaint() {
+  document.addEventListener('pointerdown', ev => { down = ev.target; }, true);
+  for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => { down = null; setTimeout(flush, 0); }, true);  // (after its click)
+  document.addEventListener('focusout', () => setTimeout(flush, 0));  // (once the focus has moved)
+  document.addEventListener('selectionchange', () => { if (pending.size && document.getSelection().isCollapsed) flush(); });
+}

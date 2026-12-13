@@ -37,6 +37,7 @@ export const app = {
   runRestore: null, runRestoreOf: null,  // (a version loaded into the form or the TOML, not saved: its number; of a removed study: its history's key)
   runPrev: null, runPrevPick: null, runPrevTab: 'script', runTest: null,
   runLastField: null,  // (where a click on a placeholder writes it)
+  sfPending: null,  // (a change's drawing of the form, waiting for where the focus goes: runs/events.js)
   runSrc: {busy: false, out: null, sent: null},
   runProgs: {busy: false, out: null},  // (the programs of the build, on its machine: for the job script)
   runPatch: {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null},  // (tab Patch: the source's files, the file being edited)

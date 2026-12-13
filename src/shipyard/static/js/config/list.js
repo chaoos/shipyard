@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {progBar} from '../builds/detail.js';
 import {deletedHtml} from '../history.js';
 import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
+import {paint} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ago, api, esc, fmtMem, ico, mdLine, nfmt} from '../lib/util.js';
 import {view} from '../nav.js';
@@ -12,21 +13,21 @@ import {fld} from './layers.js';
 export let cfgData = null;
 export const KINDS = {machines: 'Machine', codes: 'Code'};
 
-export async function loadConfig() {
+export async function loadConfig(poll = false) {  // (poll: from a poll or an event, not the user's own action)
   try { cfgData = await api('/api/config'); } catch (e) { $('#cfg-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
   setTitles(cfgData.titles);
-  renderCfgList(); renderCfgEditor();
+  renderCfgList(poll); renderCfgEditor();
 }
 
 export function cfgHash(kind, name) { location.hash = kind ? `#/config/${kind}/${name || '_new'}` : '#/config'; }
 
-function renderCfgList() {
+function renderCfgList(poll) {
   const d = cfgData;
   $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
     + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '');
   const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}" title="id ${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
       <span class="meta">${esc(kind === 'machines' ? (e.form.host || 'this machine') : (mdLine(e.form.description) || e.form.path))}</span></a>`;
-  $('#cfg-list').innerHTML = `
+  paint($('#cfg-list'), `
     <h4>${ico('machine')}Machines <button class="small" data-cfg-new="machines">+ Add</button></h4>
     ${inOrder(d.machines, d.order.machines).map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     <div class="sep"></div>
@@ -34,7 +35,7 @@ function renderCfgList() {
     ${inOrder(d.codes, d.order.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     ${deletedHtml(d.deleted)}
     <div class="sep"></div>
-    <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History.</div>`;
+    <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History.</div>`, {poll, again: () => renderCfgList()});
 }
 
 // The environments of a machine (its form's), and what is built on: a machine, or each of its environments (M%E).

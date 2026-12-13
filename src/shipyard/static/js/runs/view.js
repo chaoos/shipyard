@@ -10,7 +10,9 @@ import {formDirty} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, oldHtml, oldWhy, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
 import {buildT, cT, mT, shownVal, tT} from '../lib/names.js';
+import {findByKey, focusKey, paint} from '../lib/paint.js';
 import {$, ago, api, badge, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
+import {codeEnhance} from '../lib/widgets.js';
 import {runsNew} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
@@ -47,32 +49,38 @@ export async function loadRunLog() {
   } catch (e) { app.runLog = {error: e.message}; }
 }
 export function renderRun() { renderRunList(); renderRunInnerKeep(); }
-export function renderRunList() {
-  $('#run-list').innerHTML = `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
+export function renderRunList({poll = false} = {}) {
+  paint($('#run-list'), `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc((st.codes || [st.code]).map(cT).join(', '))} · ${esc(st.targets.map(tT).join(', '))}`}</span>
     ${st.counts && Object.keys(st.counts).length || st.done ? `<span class="meta">${st.done ? `${DONE_CHIP} ` : ''}${Object.entries(st.counts || {}).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}
     ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')
-    || '<p class="meta" style="padding:0 8px">No studies yet: <b>+ New</b>.</p>'}${deletedHtml(runMeta.deleted)}`;
+    || '<p class="meta" style="padding:0 8px">No studies yet: <b>+ New</b>.</p>'}${deletedHtml(runMeta.deleted)}`, {poll, again: () => renderRunList()});
 }
-export function renderRunInnerKeep() {
+// The study drawn anew (paint: the tables and logs stay where they were scrolled to, one at its end follows it; the
+// field in focus keeps it, its caret and selection; caretEnd: the caret at its end, a click's being on the copy gone).
+// A poll's waits while the user types or selects there; the user's own action always draws it.
+export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   const v = $('#run-view');
-  const wrap = v.querySelector('.wrap'), wrapTop = wrap ? wrap.scrollTop : 0, wrapLeft = wrap ? wrap.scrollLeft : 0;  // (the table: where it was scrolled to, both ways)
-  // (the logs shown stay where they were scrolled to; one scrolled to its end follows it as it grows)
-  const logs = new Map([...v.querySelectorAll('[data-keep]')].map(e => [e.dataset.keep, {top: e.scrollTop, left: e.scrollLeft, end: e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 4}]));
-  renderRunInner(v);
-  v.querySelectorAll('[data-keep]').forEach(e => { const s = logs.get(e.dataset.keep); if (s) { e.scrollTop = s.end ? e.scrollHeight : s.top; e.scrollLeft = s.left; } });
+  const fk = focusKey(document.activeElement, v), lk = focusKey(app.runLastField, v);
+  if (fk && caretEnd) fk.end = true;
+  const after = () => {
+    codeEnhance(v);  // (the code editors made now: made by their observer later, they would take the focus away again)
+    if (!lk) return;  // (where a placeholder clicked goes: that field as drawn now, its caret as it was; before the focus, which may set it)
+    const f = app.runLastField = findByKey(v, lk);
+    if (f && lk.a != null && f !== document.activeElement) try { f.setSelectionRange(lk.a, lk.b, lk.dir || 'none'); } catch { }
+  };
+  if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk})) return false;
   logFollow(v);
-  const wrap2 = v.querySelector('.wrap');
-  if (wrap2) { wrap2.scrollTop = wrapTop; wrap2.scrollLeft = wrapLeft; }
   if ($('#study-form') && !app.runPrev && !runPrevBusy) schedulePreview(50);
   markFields();
+  return true;
 }
-function renderRunInner(v) {
-  if (app.runNew) return v.innerHTML = studyEditorHtml(true);
-  if (!app.runSel) { v.innerHTML = `<div class="detail"><p class="meta">Choose a study, or make one with <b>+ New</b>: a program, where it runs, what varies from run to run (e.g. a strong or weak scaling), the job script and files of a run, and what to take from its output.</p></div>`; return; }
+function runInnerHtml() {
+  if (app.runNew) return studyEditorHtml(true);
+  if (!app.runSel) return `<div class="detail"><p class="meta">Choose a study, or make one with <b>+ New</b>: a program, where it runs, what varies from run to run (e.g. a strong or weak scaling), the job script and files of a run, and what to take from its output.</p></div>`;
   const d = app.runData;
-  if (!d) { v.innerHTML = '<div class="detail"><p class="meta pulse">loading…</p></div>'; return; }
-  if (d.error) { v.innerHTML = `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${errHtml(d.error)}</div>${studyEditorHtml(false)}</div>`; return; }
+  if (!d) return '<div class="detail"><p class="meta pulse">loading…</p></div>';
+  if (d.error) return `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${errHtml(d.error)}</div>${studyEditorHtml(false)}</div>`;
   const trial = !!d.trial, targetsOf = trial ? d.all_targets || [] : [...new Set(d.runs.map(r => r.target))];
   if (app.runOn && !targetsOf.includes(app.runOn)) app.runOn = '';
   const sel = runPoints.size || app.runOn ? ` (${[runPoints.size ? `${runPoints.size} point${runPoints.size > 1 ? 's' : ''}` : '', app.runOn ? 'on ' + tT(app.runOn) : ''].filter(Boolean).join(', ')})` : '';
@@ -98,7 +106,7 @@ function renderRunInner(v) {
   else if (app.runTab === 'process') body = postHtml();
   else if (app.runTab === 'plot') body = plotTabHtml();
   else body = null;
-  v.innerHTML = `<div class="detail">
+  return `<div class="detail">
     <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${(runList || []).some(x => x.name === d.name && x.done) ? DONE_CHIP : ''}${countChips(d.counts, d.trial && d.kept == null ? "all its trial runs: the trial now's, those of the kept trials" : '')}
       <span style="margin-left:auto" class="row">
         ${targetsOf.length > 1 ? `<label class="meta" title="What Build and Cancel act on: every machine, or one (Run… and Try… ask which)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, tT(t)])].map(([v, l]) => `<option value="${esc(v)}" ${v === app.runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}

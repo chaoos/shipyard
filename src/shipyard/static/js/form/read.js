@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {buildT, cT, tT} from '../lib/names.js';
 import {$, esc, same} from '../lib/util.js';
+import {flushRender} from '../runs/events.js';
 import {runToml} from '../runs/study.js';
 import {phFlowHtml} from './editor.js';
 import {formCodes, formUnits, splitVals, tgGroups, zipOf} from './fields.js';
@@ -10,6 +11,7 @@ import {scriptTemplate, useNames, useText} from './model.js';
 import {placeholdersHtml} from './preview.js';
 import {summaryHtml} from './summary.js';
 export function readStudyForm() {
+  if (app.sfPending) flushRender();  // (app.runForm has a change the page does not show yet: drawn first)
   const root = $('#study-form');
   if (!root || !app.runForm) return app.runForm;
   const f = {...app.runForm, scaling: {...(app.runForm.scaling || {})}, profile: {...(app.runForm.profile || {})}};

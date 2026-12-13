@@ -83,3 +83,44 @@ class ToastTest(PageTest):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class PaintTest(PageTest):
+  """paint(): the same HTML again is not written; when it is, the field in focus keeps it and its caret, a <details>
+  keyed (data-k) stays as the user left it; a poll's waits while the user types there."""
+  study = False
+
+  def page(self):
+    pg = self.open("")
+    page_modules(pg)
+    pg.evaluate("() => { const el = document.createElement('div'); el.id = 'ptest'; document.body.append(el); }")
+    return pg
+
+  def test_same_html_once_focus_and_caret_kept(self):
+    pg = self.page()
+    r = pg.evaluate("""html => { const el = document.querySelector('#ptest');
+      const first = shipyard.paint(el, html), again = shipyard.paint(el, html);
+      const i = el.querySelector('input'); i.focus(); i.setSelectionRange(3, 3);
+      const wrote = shipyard.paint(el, html + ' '), j = el.querySelector('input');
+      return [first, again, wrote, i === j, document.activeElement === j, j.selectionStart, j.selectionEnd]; }""",
+                    '<p>a</p><input data-k="f" value="abcdef">')
+    self.assertEqual(r, [True, False, True, False, True, 3, 3])
+
+  def test_details_kept_open(self):
+    pg = self.page()
+    pg.evaluate("""() => { const el = document.querySelector('#ptest');
+      shipyard.paint(el, '<details data-k="d"><summary>s</summary>1</details>'); el.querySelector('details').open = true;
+      shipyard.paint(el, '<details data-k="d"><summary>s</summary>2</details>'); }""")
+    expect(pg.locator("#ptest details")).to_have_attribute("open", "")
+    expect(pg.locator("#ptest details")).to_contain_text("2")
+
+  def test_poll_waits_while_typing(self):
+    pg = self.page()
+    pg.evaluate("shipyard.paint(document.querySelector('#ptest'), '<input id=\"pin\">')")
+    pg.locator("#pin").click()
+    pg.keyboard.type("abc")
+    self.assertFalse(pg.evaluate("shipyard.paint(document.querySelector('#ptest'), '<b>new</b>', {poll: true})"))
+    pg.wait_for_timeout(300)
+    expect(pg.locator("#pin")).to_have_value("abc")
+    pg.evaluate("document.activeElement.blur()")  # (done there: drawn)
+    expect(pg.locator("#ptest b")).to_have_text("new")

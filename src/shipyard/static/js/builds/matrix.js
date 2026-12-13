@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {buildBadge} from '../history.js';
 import {parseTerm, queryOk} from '../lib/filter.js';
 import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
+import {paint} from '../lib/paint.js';
 import {$, ago, badge, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText} from '../lib/util.js';
 import {state} from '../live.js';
 import {renderNav, view} from '../nav.js';
@@ -51,7 +52,7 @@ const specT = t => { const i = t.indexOf('%'); return i < 0 ? specWord('machines
 // a name's tooltip: its id (if not its title), its description (only ever shown there), and what a click on it does
 const idLine = (kind, id) => titleOf(kind, id) === id ? '' : `id ${id}\n`;
 const tipOf = (desc, only, idl = '') => esc(idl + (desc ? mdPlain(desc) + '\n' : '') + `(click: only ${only})`);
-const tw = g => g.leaves.length > 1 ? `<span class="tw" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
+const tw = g => g.leaves.length > 1 ? `<span class="tw" data-k="tw:${esc(g.kind + ':' + g.key)}" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
 
 // the remote of a code's variant (as last checked) and what is only in the clone; full: with words for the detail;
 // code: while its remote is being asked (Check remotes), checking… instead of what the last check said
@@ -171,8 +172,8 @@ function groupCellHtml(cs, expand) {
     <div class="meta">${Object.entries(counts).filter(([k]) => k !== worst.state).map(([k, v]) => `${v} ${esc(k)}`).join(' · ')}</div></td>`;
 }
 
-export function renderMatrix() {
-  const s = state;
+export function renderMatrix({poll = false} = {}) {
+  const s = state, again = () => renderMatrix();  // (a poll's: once the user is done there)
   renderNav();  // (a cell clicked: looked at)
   $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
   $('#banner').innerHTML = (s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '')
@@ -194,14 +195,14 @@ export function renderMatrix() {
     const k = kind === 'ms' ? 'machines' : 'codes';
     return `<a class="chip${on ? ' on' : ''}${n ? '' : ' zero'}" data-mpick="${kind}" data-name="${esc(name)}" title="${esc(idLine(k, name))}${on ? 'shown: click to leave out' : 'click: show it (with the others picked)'}">${ico(k.slice(0, -1))}${esc(titleOf(k, name))} ${n}</a>`;
   };
-  $('#mfilt').innerHTML = `<span class="chips"><span class="mflabel">${ico('machine')}machines</span><a class="chip${mv.ms.length ? '' : ' on'}" data-mpick="ms" data-name="">all</a>${
+  paint($('#mfilt'), `<span class="chips"><span class="mflabel">${ico('machine')}machines</span><a class="chip${mv.ms.length ? '' : ' on'}" data-mpick="ms" data-name="">all</a>${
       machs.map(g => pick('ms', g.key, all.filter(c => base(c) && cOk(c) && mOf(c) === g.key).length, mv.ms.includes(g.key))).join('')}</span>
     <span class="chips"><span class="mflabel">${ico('code')}codes</span><a class="chip${mv.cs.length ? '' : ' on'}" data-mpick="cs" data-name="">all</a>${
-      codes.map(g => pick('cs', g.key, all.filter(c => base(c) && mOk(c) && c.code === g.key).length, mv.cs.includes(g.key))).join('')}</span>`;
+      codes.map(g => pick('cs', g.key, all.filter(c => base(c) && mOk(c) && c.code === g.key).length, mv.cs.includes(g.key))).join('')}</span>`, {poll, again});
   // the bar: the state chips (counted within the query), the layout, compact
-  $('#mchips').innerHTML = `<a class="chip${!chip ? ' on' : ''}" data-mst="all">all ${inQuery.length}</a>`
+  paint($('#mchips'), `<a class="chip${!chip ? ' on' : ''}" data-mst="all">all ${inQuery.length}</a>`
     + ST_CHIPS.map(([k, l, f]) => { const n = inQuery.filter(f).length; return `<a class="chip${mv.st === k ? ' on' : ''}${n ? '' : ' zero'}" data-mst="${k}">${l} ${n}</a>`; }).join('')
-    + (filtering ? '<a class="chip" data-mclear title="show everything">✕ clear</a>' : '');
+    + (filtering ? '<a class="chip" data-mclear title="show everything">✕ clear</a>' : ''), {poll, again});
   $('#mopts').innerHTML = `<span class="seg"><a class="${mv.rows === 'code' ? 'on' : ''}" data-mrows="code" title="rows: codes and their variants; columns: machines and their environments">codes × machines</a><a class="${mv.rows === 'machine' ? 'on' : ''}" data-mrows="machine" title="rows: machines and their environments; columns: codes and their variants">machines × codes</a></span>
     <span class="seg"><a class="${mv.compact ? '' : 'on'}" data-mcompact="0">detailed</a><a class="${mv.compact ? 'on' : ''}" data-mcompact="1" title="a square per build, the details in its tooltip">compact</a></span>`;
   const [R, C] = mv.rows === 'machine' ? [machs, codes] : [codes, machs];
@@ -276,7 +277,7 @@ export function renderMatrix() {
   if (!s.rows.length || !s.machines.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">No ${s.machines.length ? 'codes' : 'machines'} configured yet: add them under <a href="#/config">Configuration</a>.</td></tr>`;
   else if (!rows.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">Nothing matches the filter.</td></tr>`;
   const t = $('#matrix');
-  t.innerHTML = h + '</tbody>';
+  paint(t, h + '</tbody>', {poll, again});
   t.classList.toggle('compact', mv.compact);
   t.style.minWidth = mv.compact ? `${(twoCols ? 250 : 200) + 30 * flatCols.length}px` : `${(twoCols ? 340 : 260) + 190 * flatCols.length}px`;
   const stale = all.filter(c => c.state === 'stale' && (!filtering || pass(c)));
@@ -310,12 +311,12 @@ export function wireFilter() {
   $('#mq').value = mv.q;
 }
 
-export function renderRecent() {
-  $('#recent').innerHTML = '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
+export function renderRecent({poll = false} = {}) {
+  paint($('#recent'), '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
     (state.builds.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
       <td>${b.id}</td><td>${badge(b.state)}</td><td>${esc(cT(b.code))}@${esc(tT(b.machine))}${b.variant !== 'default' ? ':' + esc(b.variant) : ''}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
       <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
-      <td class="meta">${esc(b.error || '')}</td></tr>`).join('') || '<tr><td class="meta" colspan="7">No builds yet.</td></tr>');
+      <td class="meta">${esc(b.error || '')}</td></tr>`).join('') || '<tr><td class="meta" colspan="7">No builds yet.</td></tr>'), {poll, again: () => renderRecent()});
 }
 
 export function renderConns() {

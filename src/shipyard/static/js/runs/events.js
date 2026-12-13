@@ -7,6 +7,7 @@ import {loadPreview, schedulePreview, showFormTab, sourcePreview, testScript, tr
 import {formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
 import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
 import {mT, tT} from '../lib/names.js';
+import {isTextEntry} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api} from '../lib/util.js';
 import {plotDirty} from '../plot/data.js';
@@ -16,6 +17,19 @@ import {loadPost, loadPostPreview, postDirty, scheduleOutMatches, schedulePostPr
 import {RUN_FAILED, bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runIn, runKept, runMeta, runPoints, setTrial, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brState, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
+// A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
+// focus kept there, so what is typed next goes in; or after 0 ms, the focus going nowhere. Read from app.runForm
+// meanwhile, which has the change (readStudyForm draws it first).
+function deferRender() { clearTimeout(app.sfPending); app.sfPending = setTimeout(flushRender, 0); }
+export function flushRender(opts = {}) {
+  clearTimeout(app.sfPending); app.sfPending = null;
+  renderRunInnerKeep(opts); schedulePreview(100);
+}
+export function wireFormFocus() {
+  let downAt = 0;  // (a click in a field: its caret was put in the copy that goes: at the end of the new one instead)
+  document.addEventListener('pointerdown', ev => { downAt = isTextEntry(ev.target) ? Date.now() : 0; }, true);
+  document.addEventListener('focusin', () => { if (app.sfPending) flushRender({caretEnd: Date.now() - downAt < 300}); }, true);
+}
 export function wireRunView() {
   $('#run-view').addEventListener('input', ev => {
     if ((ev.target.id === 'br-q' || ev.target.id === 'br-deep') && app.runBr) {  // (the names shown: at once in the directory; below too: asked, after a pause)
@@ -53,6 +67,7 @@ export function wireRunView() {
   });
   $('#run-view').addEventListener('focusin', ev => {
     const t = ev.target;
+    if (!t.isConnected) return;  // (the form drawn anew as the focus came: the field focused is the new one's)
     if (t.closest('#study-form') && !t.closest('#sf-ph') && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'))) app.runLastField = t;
   });
   $('#run-view').addEventListener('mousedown', ev => { if (ev.target.closest('[data-ph]')) ev.preventDefault(); });  // (the field keeps its cursor)
@@ -97,8 +112,7 @@ export function wireRunView() {
         const a = app.runForm.axes[i], on = t.matches('[data-r=one_run]') ? a.one_run : app.runForm.axes.some(x => x !== a && x.zip && x.zip === a.zip && x.one_run) || a.one_run;
         if (a.zip) app.runForm.axes.forEach(x => { if (x.zip === a.zip) x.one_run = on; });
         if (untouched && app.runForm.script === app.runForm._tmpl) app.runForm.script = app.runForm._tmpl = scriptTemplate(app.runForm);
-        renderRunInnerKeep(); schedulePreview();
-        return;
+        return deferRender();
       }
       if (t.matches('[data-s=code], [data-sl=codes], [data-sl^="variants:"], [data-tg], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-j="profile.tool"], [data-srow=outputs] input, [data-s="one_script"]')) {
         const untouched = app.runForm && app.runForm.script === app.runForm._tmpl;
@@ -121,8 +135,7 @@ export function wireRunView() {
           if (was && now && was !== now) (app.runForm.extract || []).forEach(e => { if (e.file === was) e.file = now; });
         }
         if (untouched && app.runForm.script === app.runForm._tmpl) app.runForm.script = app.runForm._tmpl = scriptTemplate(app.runForm);
-        renderRunInnerKeep();
-        return schedulePreview(100);
+        return deferRender();
       }
       for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
       updateFormTabs();

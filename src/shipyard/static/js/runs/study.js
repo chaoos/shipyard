@@ -121,11 +121,11 @@ export async function loadRun(now) {
   const ae = document.activeElement, key = JSON.stringify([runList, app.runData, app.runLog, app.runVerify]);
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = app.runData && app.runData.runs && [...app.runData.runs, ...(app.runData.gone || [])].some(r => r.run && r.run.state === 'running');
-  renderRunList();
+  renderRunList({poll: !now});  // (now: asked for, not a poll's)
   const form = app.runNew || (app.runSel && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error)));  // (the form, Post-process, Plot: only when asked)
   if (!now && (form || typing || (key === runShown && !running))) return;
   runShown = key;
-  renderRunInnerKeep();
+  renderRunInnerKeep({poll: !now});
 }
 export async function loadStudyForm() {
   app.runFormFor = app.runSel; app.runForm = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runRestore = null; app.runRestoreOf = null;

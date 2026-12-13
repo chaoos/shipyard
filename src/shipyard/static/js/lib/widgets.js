@@ -177,7 +177,7 @@ const cedObserver = new ResizeObserver(es => {
     if (ta && w.classList.contains('sized') && w.style.height && w.isConnected) cedSizes.set(cedKey(ta), w.style.height);
   }
 });
-function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data-lang]: a view
+export function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data-lang]: a view
   for (const ta of root.querySelectorAll('textarea[data-lang]:not(.ced-ta)')) {
     const w = document.createElement('div'), inner = document.createElement('div'), hl = document.createElement('pre');
     w.className = 'ced'; inner.className = 'ced-in'; hl.className = 'ced-hl'; hl.setAttribute('aria-hidden', 'true');

@@ -21,7 +21,7 @@ GLOBALS = frozenset({
   "URL", "URLSearchParams", "clearTimeout", "confirm", "decodeURIComponent", "document", "encodeURIComponent", "fetch",
   "getComputedStyle", "history", "innerHeight", "innerWidth", "isFinite", "isNaN", "localStorage", "location",
   "navigator", "parseFloat", "parseInt", "queueMicrotask", "requestAnimationFrame", "setInterval", "setTimeout",
-  "undefined", "window"})
+  "undefined", "WeakMap", "window"})
 # what only a wire function (or MAIN) may do when a module is loaded: listen, observe, poll, touch the DOM
 SIDE_EFFECTS = {"addEventListener", "observe", "setInterval", "onclick", "document", "$"}  # ($: called)
 

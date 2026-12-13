@@ -1,4 +1,6 @@
-// Live updates: the state from the server, fetched again when it says something changed
+// Live updates: the state from the server, fetched again when it says something changed. A render a poll or an event
+// starts passes {poll: true} (lib/paint.js: it waits while the user types or selects there); one after the user's own
+// action passes nothing. The counters outside the painted parts (#rchecked, #build-stale, the nav) are set each time.
 import {app} from './app.js';
 import {settle} from './builds/actions.js';
 import {loadCell, pollLog, renderDetail} from './builds/detail.js';
@@ -10,7 +12,7 @@ import {loadRun} from './runs/study.js';
 export let state = null;
 
 let lastVersion = null;
-export async function refresh() {
+export async function refresh(poll = false) {
   try {
     state = await api('/api/state?' + q({seen: JSON.stringify(rseen || {})}));
   } catch (e) {
@@ -24,9 +26,9 @@ export async function refresh() {
   const settled = settle();
   if (view === 'run') return loadRun();
   if (view !== 'builds') return;
-  renderMatrix(); renderRecent();
-  if (settled && app.sel && app.cellData) renderDetail();
-  if (app.sel && (state.version !== lastVersion || !app.cellData)) await loadCell();
+  renderMatrix({poll}); renderRecent({poll});
+  if (settled && app.sel && app.cellData) renderDetail({poll});
+  if (app.sel && (state.version !== lastVersion || !app.cellData)) await loadCell({poll});
   else if (app.sel && app.tab === 'log') pollLog();
   lastVersion = state.version;
 }
@@ -37,7 +39,7 @@ let refreshing = null, refreshAgain = false, events = null, eventsOk = false, la
 export function refreshSoon() {
   if (refreshing) { refreshAgain = true; return; }
   lastRefresh = Date.now();
-  refreshing = refresh().finally(() => { refreshing = null; if (refreshAgain) { refreshAgain = false; refreshSoon(); } });
+  refreshing = refresh(true).finally(() => { refreshing = null; if (refreshAgain) { refreshAgain = false; refreshSoon(); } });
 }
 function listen() {
   if (events || document.hidden || typeof EventSource === 'undefined') return;

@@ -9,7 +9,7 @@ import shutil
 import unittest
 from pathlib import Path
 
-from tests.e2e.base import PageTest, ServerTest, expect
+from tests.e2e.base import PageTest, ServerTest, expect, page_modules
 
 TARGET = "local%default"
 ORDER = ["waiting", "submitting", "pending", "running", "completed"]  # (the way a run goes, as it is followed)
@@ -360,6 +360,28 @@ class TryRunningCancelTest(TryMixin, ServerTest):
     self.assertIsNotNone(y["finished"])
     self.assertEqual(self.plan()["counts"], {"cancelled": 1})
     self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"trial": True})["cancelled"], 0, "nothing under way")
+
+
+class DeletedListTest(PageTest):
+  """A study removed: under Deleted (N) in the list of studies, which stays open as the list is drawn anew."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study("gone1")
+
+  def test_deleted_stays_open(self):
+    self.sb.post("/api/study/gone1/delete", {})
+    pg = self.open("#/runs")
+    d = pg.locator('#run-list details[data-k="deleted"]')
+    expect(d.locator("summary")).to_have_text("Deleted (1)")
+    d.locator("summary").click()
+    expect(d).to_have_attribute("open", "")
+    page_modules(pg)
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(3000)  # (its 'removed … ago' another text)
+    pg.evaluate("shipyard.loadRun(true)")
+    expect(d).to_have_attribute("open", "")
+    expect(d.locator("a.item")).to_contain_text("gone1")
 
 
 class TryPageTest(TryMixin, PageTest):

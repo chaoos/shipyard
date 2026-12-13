@@ -8,7 +8,7 @@ import unittest
 import urllib.parse
 from pathlib import Path
 
-from tests.e2e.base import PageTest, expect
+from tests.e2e.base import PageTest, expect, page_modules
 from tests.support import git
 from shipyard.common import ACTIVE
 
@@ -143,6 +143,40 @@ class NeverBuiltCellTest(PageTest):
     expect(d.locator('.tabs [data-tab="configure"]')).to_have_class(ON)
     self.assertScript(pre, preview["configure_sh"])
     expect(pre).to_contain_text("-DCMAKE_BUILD_TYPE=Release")  # (build_type of the code)
+
+
+class KeptOverRefreshTest(PageTest):
+  """A refresh with nothing new leaves the matrix alone (the focus on its button kept); a poll's while text is selected
+  in Recent waits until the selection is gone."""
+  study = False
+
+  def test_refresh_with_nothing_new_writes_nothing(self):
+    pg = self.open("")
+    expect(cell(pg).locator(".badge")).to_have_text("never built")
+    page_modules(pg)
+    pg.wait_for_timeout(500)  # (the first refreshes done)
+    n = pg.evaluate("""async () => { const recs = [], o = new MutationObserver(m => recs.push(...m));
+      o.observe(document.querySelector('#matrix'), {childList: true, subtree: true, characterData: true, attributes: true});
+      await shipyard.refresh(); await shipyard.refresh(); await new Promise(r => setTimeout(r, 50));
+      o.disconnect(); return recs.length; }""")
+    self.assertEqual(n, 0)
+    cell(pg).locator("button[data-build]").focus()
+    self.assertTrue(pg.evaluate("""async () => { const b = document.activeElement; await shipyard.refresh();
+      return b.matches('button[data-build]') && document.activeElement === b && b.isConnected; }"""))
+
+  def test_selection_in_recent_waits(self):
+    pg = self.open("")
+    expect(pg.locator("#recent")).to_contain_text("No builds yet.")
+    page_modules(pg)
+    pg.evaluate("""() => { const r = document.createRange(), s = document.getSelection();
+      r.selectNodeContents(document.querySelector('#recent td')); s.removeAllRanges(); s.addRange(r); }""")
+    bid = queue(self.sb, "demo")
+    pg.evaluate("shipyard.refresh(true)")  # (as a poll: the HTML differs, the user is selecting there)
+    expect(pg.locator(f'#recent tr[data-id="{bid}"]')).to_have_count(0)
+    self.assertIn("No builds yet.", pg.evaluate("document.getSelection().toString()"))
+    pg.evaluate("document.getSelection().removeAllRanges()")
+    expect(pg.locator(f'#recent tr[data-id="{bid}"]')).to_have_count(1)
+    wait_build(self.sb, bid)
 
 
 class UpdateFromMatrixTest(PageTest):

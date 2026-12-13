@@ -75,7 +75,7 @@ class StudyFormTest(PageTest):
       [axes]
       cpus_per_task = [1]
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
-    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "gone"):
+    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "gone", "focus1", "focus2", "focus3", "focus4"):
       sb.add_study(name)
     for name in ("toml", "tomlbad"):
       sb.add_study(name, f"""\
@@ -654,6 +654,65 @@ class StudyFormTest(PageTest):
     self.assertEqual(asked, [])
     self.assertEqual(self.changes(pg), [])
     self.assertNotIn("job", self.toml("addrm"))
+
+  # a change that draws the form anew (a value renamed …): what is typed next goes where the focus went
+  def test_rename_then_tab_keeps_typing(self):
+    pg = self.settings("focus1", "varies")
+    row = pg.locator('[data-srow="axes"]').first
+    row.locator('[data-r="name"]').click()
+    pg.keyboard.press("End")
+    pg.keyboard.type("x")
+    pg.keyboard.press("Tab")
+    self.assertEqual(pg.evaluate("document.activeElement.dataset.r"), "values")
+    pg.keyboard.press("End")  # (Tab selected it all: End keeps it)
+    pg.keyboard.type(", 9")
+    expect(row.locator('[data-r="name"]')).to_have_value("nx")
+    expect(row.locator('[data-r="values"]')).to_have_value("1, 2, 9")
+    self.assertIn("{nx}", pg.locator('textarea[data-s="script"]').input_value())  # (the rename followed)
+
+  def test_rename_then_click_keeps_typing(self):
+    pg = self.settings("focus2", "varies")
+    row = pg.locator('[data-srow="axes"]').first
+    row.locator('[data-r="name"]').click()
+    pg.keyboard.press("End")
+    pg.keyboard.type("x")
+    row.locator('[data-r="values"]').click()
+    pg.keyboard.type(", 7")
+    vals = row.locator('[data-r="values"]')
+    expect(vals).to_have_value(re.compile(r", 7$"))
+    self.assertTrue(vals.input_value().startswith("1"), vals.input_value())
+    expect(row.locator('[data-r="name"]')).to_have_value("nx")
+
+  def test_output_rename_then_tab(self):
+    pg = self.settings("focus3", "outputs")
+    pg.locator('[data-sadd="outputs"]').click()
+    row = pg.locator('[data-srow="outputs"]').last
+    expect(row.locator('[data-r="name"]')).to_be_focused()
+    pg.keyboard.type("times")
+    pg.keyboard.press("Tab")
+    pg.keyboard.type("out/t.txt")
+    path = pg.locator('[data-srow="outputs"]').last.locator('[data-r="path"]')
+    expect(path).to_have_value("out/t.txt")
+    expect(path).to_be_focused()
+    expect(row.locator('[data-r="name"]')).to_have_value("times")
+
+  def test_chip_after_redraw_inserts(self):
+    """The job script clicked, the form drawn anew (a value in one run, a value renamed): a placeholder chip still
+    writes into the job script (not: copied, the field it knew gone)."""
+    pg = self.settings("focus4", "script")
+    script = pg.locator('textarea[data-s="script"]')
+    script.click()
+    pg.keyboard.press("Control+End")
+    self.tab(pg, "varies")
+    one = pg.locator('[data-srow="axes"] [data-r="one_run"]').first
+    one.check()
+    expect(pg.locator('[data-srow="axes"] label.onerun.on')).to_have_count(1)  # (drawn anew)
+    self.tab(pg, "script")
+    before = pg.locator('textarea[data-s="script"]').input_value()
+    chip = pg.locator('#sf-ph [data-ph="n"]').first
+    chip.click()
+    expect(pg.locator('textarea[data-s="script"]')).to_have_value(before + "{n}")
+    expect(pg.locator("#toasts")).not_to_contain_text("copied")
 
   def test_delete_study(self):
     """Delete in the form asks first (no: nothing removed); yes: the study's directory gone, the page at the studies,
