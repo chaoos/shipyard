@@ -6,8 +6,9 @@
 //   {view: 'config', kind | null, name | null, isNew, tab, step}
 //   {view: 'unknown', raw}
 // The hash: a path, then ?query. Builds: '' (no cell), CELL = code[:variant]@machine[%25env], /build/ID; ?tab= q= st=
-// m= c= (the detail's tab, the filter typed, the state chip, the machines and codes picked). Runs: /runs, /runs/+new,
-// /runs/STUDY[/TAB[/STEP]], /runs/STUDY/run/ID; ?trial or ?kept=K. /run/ID: a run; /run/NAME: an old link, a study.
+// m= c= (the detail's tab, with a cell or build only; the filter typed, the state chip, the machines and codes picked).
+// Runs: /runs, /runs/+new, /runs/STUDY[/TAB[/STEP]], /runs/STUDY/run/ID; ?trial or ?kept=K. /run/ID: a run; /run/NAME:
+// an old link, a study.
 // Config: /config[/KIND[/NAME|_new[/toml|history|STEP]]]. What is as it is anyway (tab log, runs, form; the first
 // step) is not written; a segment more than a route has is dropped (its base shown). Pure: no imports, no DOM.
 const BUILD_TABS = ['log', 'env', 'configure', 'build', 'install', 'test', 'conflog', 'why', 'warn', 'fp', 'next'];
@@ -41,7 +42,7 @@ function readQuery(s) {
   }
   return o;
 }
-const builds = (cell, alts, build, o) => ({view: 'builds', cell, alts, build, tab: BUILD_TABS.includes(o.tab) ? o.tab : 'log',
+const builds = (cell, alts, build, o) => ({view: 'builds', cell, alts, build, tab: (cell || build !== null) && BUILD_TABS.includes(o.tab) ? o.tab : 'log',
   q: o.q || '', st: ST_KEYS.includes(o.st) ? o.st : '', m: o.m || '', c: o.c || ''});
 const runs = (study, o, more = {}) => ({view: 'runs', study, isNew: false, tab: 'runs', step: null, run: null,
   trial: 'trial' in o || /^\d+$/.test(o.kept || ''), kept: /^\d+$/.test(o.kept || '') ? +o.kept : null, ...more});
@@ -90,7 +91,7 @@ export function formatRoute(r) {
   if (r.view === 'builds') {
     const c = r.cell, path = r.build != null ? `/build/${r.build}`
       : c ? `${c.code}${c.variant && c.variant !== 'default' ? ':' + c.variant : ''}@${c.machine.replace(/%/g, '%25')}` : '';
-    return '#' + path + qs([['tab', r.tab === 'log' ? '' : r.tab], ['q', r.q], ['st', r.st === 'all' ? '' : r.st], ['m', r.m], ['c', r.c]]);
+    return '#' + path + qs([['tab', r.tab === 'log' || !path ? '' : r.tab], ['q', r.q], ['st', r.st === 'all' ? '' : r.st], ['m', r.m], ['c', r.c]]);
   }
   if (r.view === 'runs') {
     const sub = r.run != null ? `/run/${r.run}` : r.tab && r.tab !== 'runs'

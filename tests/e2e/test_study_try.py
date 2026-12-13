@@ -527,6 +527,22 @@ class TryPageTest(TryMixin, PageTest):
     self.assertFalse((self.sb.slurm / f"run_{x['job']}").exists(), "scancel: gone from the queue")
     expect(cancel).to_be_disabled()
 
+  def test_d_kept_trial_in_the_url(self):
+    """A kept trial chosen: in the URL (the run open closed, not in it), and a reload shows that kept trial."""
+    self.completed_run()
+    self.submit_try("n=1")  # (tried again: the trial as it was kept)
+    self.sb.wait_for(lambda: self.plan()["kept_trials"], 30, msg="a kept trial")
+    x = self.wait_state("n=1", ("completed", "failed", "cancelled", "lost"))
+    pg = self.open(f"#/runs/{self.name}?trial", wait=f'td.rc[data-rid="{x["id"]}"]')
+    self.cell(pg, x["id"]).click()
+    pg.wait_for_function(f"() => location.hash === '#/runs/{self.name}/run/{x['id']}?trial'")
+    pg.locator("#run-kept").select_option("1")
+    pg.wait_for_function(f"() => location.hash === '#/runs/{self.name}?kept=1'")
+    expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(0)
+    pg.reload()
+    expect(pg.locator("#run-kept")).to_have_value("1")
+    expect(pg.locator('[data-rmode="trial"]')).to_have_class(re.compile(r"\bon\b"))
+
 
 if __name__ == "__main__":
   unittest.main()

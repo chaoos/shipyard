@@ -159,8 +159,8 @@ export function wireRunView() {
     else if (t.id === 'run-on' || t.matches('[data-onfilter]')) { app.runOn = t.value; renderRun(); }
     else if (t.id === 'run-kept') {  // (the trial now, or a kept trial: the tabs show it)
       if (t.value) runKept[app.runSel] = +t.value; else delete runKept[app.runSel];
-      syncRoute();
       app.runPick = null; app.runLog = null; app.runLogTab = null; runPoints.clear();
+      syncRoute();
       if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; app.runPost.rel = null; }
       if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; app.runPlot.pick = null; }
       loadRun(true).then(() => { if (app.runTab === 'process' && app.runPost && app.runPost.form) schedulePostPreview(0); if (app.runTab === 'plot') loadPlotData(); });

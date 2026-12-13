@@ -167,7 +167,7 @@ class RouteTest(unittest.TestCase):
   def test_canonical(self):
     """What is so anyway is not written; a value not of the route's left out; a segment more: its base."""
     for h, want in (("#/runs/demo/settings/where", "#/runs/demo/settings"), ("#/config/codes/demo/code", "#/config/codes/demo"),
-                    ("#/build/3?tab=log", "#/build/3"), ("#?st=bogus&tab=nope", "#"), ("#/runs/demo/runs", "#/runs/demo"),
+                    ("#/build/3?tab=log", "#/build/3"), ("#?st=bogus&tab=nope", "#"), ("#?tab=env&q=x", "#?q=x"), ("#/runs/demo/runs", "#/runs/demo"),
                     ("#/runs/demo/plot/x", "#/runs/demo/plot"), ("#/config/machines/local/where", "#/config/machines/local"),
                     ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default")):
       with self.subTest(h=h):
