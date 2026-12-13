@@ -64,7 +64,7 @@ def main() -> int:
                       help="Database, logs and access token (default: ~/.shipyard).")
   sub = parser.add_subparsers(dest="cmd", required=True)
   p = sub.add_parser("status", help="What is built where, and what is stale (only some: code@machine%%env:variant, "
-                     "parts left out, * and ?, e.g. quda @daint @*%%gnu quda:debug).")
+                     "parts left out, * and ?, a code or machine by its id or title, e.g. quda @daint @*%%gnu quda:debug).")
   p.add_argument("specs", nargs="*")
   for k, h in (("stale", "stale"), ("failed", "failed (or lost, skipped)"), ("running", "with a job queued or running"),
                ("never", "never built")):
@@ -73,12 +73,12 @@ def main() -> int:
   p.set_defaults(fn=cmd_status)
   p = sub.add_parser("remote", help="Look whether the remotes of the codes have commits the clones do not (git ls-remote; "
                      "uses gh or glab for github and gitlab if git cannot log in), and what is only local.")
-  p.add_argument("specs", nargs="*", help="Codes (* and ?; default: all).")
+  p.add_argument("specs", nargs="*", help="Codes, by id or title (* and ?; default: all).")
   p.add_argument("--fetch", action="store_true", help="git fetch the branches the variants build from (no pull, no merge).")
   p.add_argument("-v", "--verbose", action="store_true", help="The commits and changed files too.")
   p.set_defaults(fn=cmd_remote)
-  p = sub.add_parser("update", help="Make code@machine:variant (parts left out: all) up to date: the codes it needs first "
-                     "if stale, configure if needed, build, install.")
+  p = sub.add_parser("update", help="Make code@machine:variant (parts left out: all; code@machine: each its id or its title) "
+                     "up to date: the codes it needs first if stale, configure if needed, build, install.")
   p.add_argument("spec", nargs="+")
   p.add_argument("--no-deps", action="store_true", help="Against what is built of the codes it needs, even if stale.")
   p.add_argument("-t", "--test", action="store_true", help="Run the test step after building (of the builds named).")
@@ -101,11 +101,13 @@ def main() -> int:
       p.add_argument("--install", action="store_true", help="Remove the install prefix too: what an earlier install left "
                                                              "there (which a configure may find again, e.g. find_package).")
     p.set_defaults(fn=cmd_stage, cmd=name)
-  p = sub.add_parser("show", help="The env.sh and build.sh of code@machine:variant, as they would run.")
+  p = sub.add_parser("show", help="The env.sh and build.sh of code@machine:variant (code@machine: each its id or its title), "
+                     "as they would run.")
   p.add_argument("spec", nargs="+")
   p.add_argument("--resolve", action="store_true", help="Ask the machine for its root directory if not known yet.")
   p.set_defaults(fn=cmd_show)
-  p = sub.add_parser("explain", help="How the commands of code@machine:variant come about: the layers that apply and why, "
+  p = sub.add_parser("explain", help="How the commands of code@machine:variant (code@machine: each its id or its title) "
+                     "come about: the layers that apply and why, "
                      "every option and flag with where it was set or changed, each command's parts.")
   p.add_argument("spec", nargs="+")
   p.add_argument("-c", "--command", choices=("configure", "build", "install", "test", "build_target", "test_target",
@@ -148,7 +150,7 @@ def main() -> int:
   g.add_argument("--only-here", dest="scope", action="store_const", const="machine", help="Only on this machine.")
   g.add_argument("--variant", dest="scope", action="store_const", const="variant", help="For the variant.")
   p.set_defaults(fn=cmd_build_type)
-  p = sub.add_parser("prune", help="Remove the directories on a machine of codes and variants no longer built there "
+  p = sub.add_parser("prune", help="Remove the directories on a machine (its id or title) of codes and variants no longer built there "
                      "(renamed, removed, or not on it any more), after showing them.")
   p.add_argument("machine")
   p.add_argument("-y", "--yes", action="store_true", help="Without asking.")
@@ -163,7 +165,7 @@ def main() -> int:
   p.add_argument("old")
   p.add_argument("new")
   p.set_defaults(fn=cmd_renamed)
-  p = sub.add_parser("connect", help="Open the shared ssh connection to a machine here (password, MFA).")
+  p = sub.add_parser("connect", help="Open the shared ssh connection to a machine (its id or title) here (password, MFA).")
   p.add_argument("machine")
   p.set_defaults(fn=cmd_connect)
   p = sub.add_parser("drive")  # (internal: --detach)

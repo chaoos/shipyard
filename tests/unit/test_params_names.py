@@ -174,6 +174,79 @@ class ParseSpecTest(unittest.TestCase):
     self.assertEqual(parse_spec("demo@nowhere:debug", self.cfg), ("demo", "nowhere:debug", None))
 
 
+class TitledSpecTest(unittest.TestCase):
+  """A code or machine by its id or its title in a spec (parse_spec gives ids); specs printed by title paste back."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.tmp = Path(tempfile.mkdtemp(prefix="shipyard-names-"))
+    cls.cfg = config(cls.tmp, f"""\
+      [machines.3]
+      title = "Daint GPU"
+      host = "daint.invalid"
+      [machines.3.envs.gnu]
+      [machines.3.envs."gnu:12"]
+      [machines.local]
+      title = "Box"
+      [machines.local.envs.default]
+
+      [codes.7]
+      title = "QUDA"
+      path = "{cls.tmp}/quda"
+      [codes.7.variants.debug]
+      [codes.demo]
+      title = "Demo app"
+      path = "{cls.tmp}/demo"
+      """)
+
+  @classmethod
+  def tearDownClass(cls):
+    shutil.rmtree(cls.tmp, ignore_errors=True)
+
+  def test_titles_give_ids(self):
+    self.assertEqual(parse_spec("QUDA@Daint GPU%gnu:debug", self.cfg), ("7", "3%gnu", "debug"))
+    self.assertEqual(parse_spec("7@3%gnu:debug", self.cfg), ("7", "3%gnu", "debug"))
+    self.assertEqual(parse_spec("Demo app@local", self.cfg), ("demo", "local", None))
+    self.assertEqual(parse_spec("quda:debug@daint gpu", self.cfg), ("7", "3", "debug"))  # (without case: the one)
+    self.assertEqual(parse_spec("@Box%default", self.cfg), (None, "local%default", None))
+
+  def test_the_reading_whose_machine_resolves(self):
+    # Daint GPU%gnu:debug is no target (and no name): only Daint GPU%gnu with variant debug is left
+    self.assertEqual(parse_spec("Demo app@Daint GPU%gnu:debug", self.cfg), ("demo", "3%gnu", "debug"))
+    self.assertEqual(parse_spec("QUDA@Daint GPU%gnu:12", self.cfg), ("7", "3%gnu:12", None))
+
+  def test_what_names_nothing_is_no_spec(self):
+    for bad in ("a b@!!", "no such@local", "demo@no such", "Demo app@Box:va riant"):
+      with self.subTest(bad=bad), self.assertRaises(ValueError) as e:
+        parse_spec(bad, self.cfg)
+      self.assertIn("Not code@machine:variant", str(e.exception))
+    self.assertEqual(parse_spec("nosuch@local", self.cfg), ("nosuch", "local", None))  # (expand says what there is)
+
+  def test_spec_text_by_title_when_a_spec_can_have_it(self):
+    from shipyard.cli.text import label, spec_text
+    titles = {"machines": {"local": "Box"}, "codes": {"demo": "demo"}}
+    self.assertEqual(spec_text(titles, "demo", "local%default", "default"), "demo@Box%default:default")
+    self.assertEqual(spec_text({"machines": {"local": "My box"}, "codes": {}}, "demo", "local%default", "default"),
+                     "demo@local%default:default")
+    self.assertEqual(spec_text(titles, "gone", "old%x"), "gone@old%x")  # (removed: the ids)
+    self.assertEqual(label(titles, "machines", "local"), "Box [local]")
+    self.assertEqual(label(titles, "targets", "local%default"), "Box%default [local%default]")
+    self.assertEqual(label(titles, "codes", "demo", ":debug"), "demo:debug")
+    self.assertEqual(label(self.cfg.titles(), "codes", "demo", ":debug"), "Demo app:debug [demo:debug]")
+    for code, target, variant in (("7", "3%gnu", "debug"), ("demo", "local%default", "default"), ("7", "3%gnu:12", "debug")):
+      text = spec_text(self.cfg.titles(), code, target, variant)
+      self.assertEqual(parse_spec(text, self.cfg), (code, target, variant), text)
+    self.assertEqual(spec_text(self.cfg.titles(), "7", "3%gnu", "debug"), "QUDA@3%gnu:debug")
+
+  def test_status_globs_match_ids_or_titles(self):
+    from shipyard.cli.text import t_ok
+    cell, titles = {"code": "7", "machine": "3%gnu", "variant": "default"}, self.cfg.titles()
+    for t in ((None, "Daint*", None), ("QUDA", None, None), ("7", "3", None), (None, "Daint GPU%gnu", None), ("Q*", "*%gnu", None)):
+      self.assertTrue(t_ok(t, cell, titles), t)
+    for t in ((None, "Box", None), ("demo", None, None), (None, "Daint GPU%cray", None)):
+      self.assertFalse(t_ok(t, cell, titles), t)
+
+
 # --- params.py --------------------------------------------------------------------------------------------
 
 class InstanceTest(unittest.TestCase):

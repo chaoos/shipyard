@@ -80,10 +80,46 @@ STATUS_FILTERS = {"stale": lambda c: c["state"] == "stale", "failed": lambda c: 
                   "running": lambda c: bool(c["active"]), "never": lambda c: c["state"] == "never built"}
 
 
-def t_ok(t, c) -> bool:
+# names: a machine or code by its title (Config.titles(); none: the id, also of one removed); specs printed paste back
+def title_of(titles, kind, id) -> str:
+  return (titles or {}).get(kind, {}).get(id) or id
+
+
+def target_title(titles, t) -> str:
+  m, _, e = t.partition("%")
+  return title_of(titles, "machines", m) + ("%" + e if e else "")
+
+
+def label(titles, kind, id, suffix="") -> str:
+  """The title, with [the id] when they differ (kind targets: M%E): Box [local], Demo app:debug [demo:debug]."""
+  t = target_title(titles, id) if kind == "targets" else title_of(titles, kind, id)
+  return t + suffix + ("" if t == id else f" [{id}{suffix}]")
+
+
+def spec_word(titles, kind, id) -> str:
+  """The title where a spec can have it (letters, digits, . _ -), else the id."""
+  t = title_of(titles, kind, id)
+  return t if re.fullmatch(r"[\w.-]+", t) else id
+
+
+def target_word(titles, t) -> str:
+  m, _, e = t.partition("%")
+  return spec_word(titles, "machines", m) + (f"%{e}" if e else "")
+
+
+def spec_text(titles, code, target, variant=None) -> str:
+  """code@machine%env:variant by title, as the command line takes it back."""
+  return f"{spec_word(titles, 'codes', code)}@{target_word(titles, target)}" + ("" if variant is None else f":{variant}")
+
+
+def t_ok(t, c, titles=None) -> bool:
+  """A cell (of status) matches a spec of globs: each part its id or its title."""
   code, machine, variant = t
-  return ((not code or fnmatch.fnmatchcase(c["code"], code)) and (not variant or fnmatch.fnmatchcase(c["variant"], variant))
-          and (not machine or fnmatch.fnmatchcase(c["machine"], machine) or fnmatch.fnmatchcase(base_of(c["machine"]), machine)))
+  m = c["machine"]
+  like = lambda pat, *names: any(fnmatch.fnmatchcase(n, pat) for n in names)  # noqa: E731
+  return ((not code or like(code, c["code"], title_of(titles, "codes", c["code"])))
+          and (not variant or fnmatch.fnmatchcase(c["variant"], variant))
+          and (not machine or like(machine, m, base_of(m), target_title(titles, m), title_of(titles, "machines", base_of(m)))))
 
 
 def status_text(c) -> str:
@@ -249,12 +285,12 @@ def plan_factors(p) -> list[str]:
   return out
 
 
-def print_runs(runs, args, metrics=()):
+def print_runs(runs, args, metrics=(), titles=None):
   by_target = defaultdict(lambda: defaultdict(list))
   for r in runs:
     by_target[r["target"]][r["slug"]].append(r)
   for t, points in by_target.items():
-    print(t)
+    print(label(titles, "targets", t))
     for slug, rs in points.items():
       cells = []
       for r in rs:

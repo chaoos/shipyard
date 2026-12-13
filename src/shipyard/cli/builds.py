@@ -16,7 +16,8 @@ from ..hub import SSH_BASE
 from ..common import ACTIVE, HUB_DIR, JOB_KINDS, KIND_LABEL, POLL_SECONDS
 from ..logs import LOG_PARTS, PhaseFilter, tests_text
 from ..names import env_of, on_branch, parse_spec, spec_splits
-from .text import first_line, paint, gb, ago, remote_text, STATUS_FILTERS, t_ok, status_text, explain_text
+from .text import (first_line, paint, gb, ago, remote_text, STATUS_FILTERS, t_ok, status_text, explain_text, label, spec_text,
+                   target_word)
 
 if TYPE_CHECKING:
   from ..yard import Yard
@@ -29,15 +30,16 @@ def cmd_status(y: Yard, args):
           f"or start from {HUB_DIR / 'shipyard.example.toml'}")
   terms = [a for x in args.specs for t in re.split(r"[\s,]+", x) if t for a in spec_splits(t)]  # (any reading)
   states = [k for k in STATUS_FILTERS if getattr(args, k)]
+  titles = mx.get("titles")
 
   def shown(c):
-    return (not terms or any(t_ok(t, c) for t in terms)) and (not states or any(STATUS_FILTERS[k](c) for k in states))
+    return (not terms or any(t_ok(t, c, titles) for t in terms)) and (not states or any(STATUS_FILTERS[k](c) for k in states))
   rows = [dict(r, cells={m: c for m, c in r["cells"].items() if shown(c)}) for r in mx["rows"]]
   rows = [r for r in rows if r["cells"]]
   if (terms or states) and not rows:
     print("Nothing matches.")
   for m in mx.get("no_envs", []):
-    print(f"{m}: no environment, nothing is built there (add [machines.{m}.envs.NAME] with its env lines)")
+    print(f"{label(titles, 'machines', m)}: no environment, nothing is built there (add [machines.{m}.envs.NAME] with its env lines)")
   tdesc = {m["name"]: " · ".join(x for x in (first_line(m["description"]), m["env_description"]) if x) for m in mx["machines"]}
   cdesc = lambda r: " · ".join(x for x in (first_line(r["description"]), r.get("variant_description")) if x)  # noqa: E731
   grey = lambda d: "  " + paint(f"— {d}", "cancelled") if d else ""  # noqa: E731
@@ -45,25 +47,26 @@ def cmd_status(y: Yard, args):
     for t in [m["name"] for m in mx["machines"]]:
       cells = [(r, r["cells"][t]) for r in rows if t in r["cells"]]
       if cells:
-        print(t + grey(tdesc.get(t)))
+        print(label(titles, "targets", t) + grey(tdesc.get(t)))
         for r, c in cells:
-          name = r["code"] + ("" if r["variant"] == "default" else f":{r['variant']}")
+          name = label(titles, "codes", r["code"], "" if r["variant"] == "default" else f":{r['variant']}")
           print(f"  {name:<20} {paint(c['state'], c['state']):<22} {status_text(c)}" + grey(cdesc(r)))
     return
   for row in rows:
-    name = row["code"] + ("" if row["variant"] == "default" else f":{row['variant']}")
+    name = label(titles, "codes", row["code"], "" if row["variant"] == "default" else f":{row['variant']}")
     local = next(iter(row["cells"].values()), {}).get("local", {}) if row["cells"] else {}
     head = (f"{local['sha'][:10]}{on_branch(local)}" + (" +changes" if local.get("dirty") else "")) if local.get("sha") \
       else local.get("error", "")
     rt = remote_text(row.get("remote") or {})
     print(f"{name}" + grey(cdesc(row)) + f"  ({row['path']}: {head})" + (f"  {rt}" if rt else ""))
     for m, c in row["cells"].items():
-      print(f"  {m:<12} {paint(c['state'], c['state']):<22} {status_text(c)}" + grey(tdesc.get(m)))
+      print(f"  {label(titles, 'targets', m):<12} {paint(c['state'], c['state']):<22} {status_text(c)}" + grey(tdesc.get(m)))
 
 
 def cmd_remote(y: Yard, args):
   cfg = y.config()
-  codes = sorted({c for spec in args.specs for c in fnmatch.filter(cfg.codes, spec_splits(spec)[0][0] or "*")}) \
+  titles, pats = cfg.titles(), [spec_splits(spec)[0][0] or "*" for spec in args.specs]
+  codes = [c for c in cfg.codes if any(fnmatch.fnmatchcase(c, p) or fnmatch.fnmatchcase(cfg.title("codes", c), p) for p in pats)] \
     if args.specs else list(cfg.codes)
   if args.specs and not codes:
     raise ValueError("No code matches")
@@ -72,15 +75,15 @@ def cmd_remote(y: Yard, args):
       for v in cfg.variants(code):
         try:
           y.fetch_remote(code, v)
-          print(f"fetched {code}" + ("" if v == "default" else f":{v}"))
+          print(f"fetched {label(titles, 'codes', code, '' if v == 'default' else f':{v}')}")
         except ValueError as e:
-          print(f"{code}" + ("" if v == "default" else f":{v}") + f": {e}")
+          print(f"{label(titles, 'codes', code, '' if v == 'default' else f':{v}')}: {e}")
   else:
     y.check_remotes(codes)  # (errors: in the lines below)
   for code in codes:
     for v in cfg.variants(code):
       r = y.remote_info(code, v, detail=args.verbose)
-      name = code + ("" if v == "default" else f":{v}")
+      name = label(titles, "codes", code, "" if v == "default" else f":{v}")
       src = f"{r.get('remote')}/{r.get('ref')}" if r.get("ref") else r.get("why", r.get("kind", ""))
       print(f"{name:<20} {src:<24} {remote_text(r, plain=True)}")
       for c in r.get("on_remote", []):
@@ -97,7 +100,7 @@ def cmd_show(y: Yard, args):
       m = y.machine(machine)
       root = y.root(m, resolve=args.resolve) if not m.disconnected else None
       r = y.render(code, machine, variant, root)
-      print(f"### {code}@{machine}:{variant}" + ("" if root else "  (root not resolved yet: --resolve asks the machine)"))
+      print(f"### {spec_text(y.config().titles(), code, machine, variant)}" + ("" if root else "  (root not resolved yet: --resolve asks the machine)"))
       if r["needs"]:
         print("# needs: " + ", ".join(f"{d}:{v}" for d, v in r["needs"].items()))
       print(f"# env.sh\n{r['env_sh']}" + (f"# configure.sh\n{r['configure_sh']}" if r["configure_sh"] else "")
@@ -110,21 +113,21 @@ def cmd_explain(y: Yard, args):
       m = y.machine(machine)
       root = y.root(m, resolve=False) if not m.disconnected else None
       r = y.render(code, machine, variant, root, explain=True)
-      print(f"### {code}@{machine}:{variant}")
+      print(f"### {spec_text(y.config().titles(), code, machine, variant)}")
       print(explain_text(r["explain"], args.command))
 
 
 def follow(y: Yard, ids: list[int], phase=None):
   """Print the logs of the builds as they run, in order (only phase: prep, configure or build);
   returns whether all succeeded."""
-  pending, ok = list(dict.fromkeys(ids)), True
+  pending, ok, titles = list(dict.fromkeys(ids)), True, y.config().titles()
   for bid in pending:
     offset, announced, only = 0, False, PhaseFilter(phase)
     while True:
       b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
       if b["state"] in ("queued", "starting"):
         if not announced:
-          print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid}: {b['code']}@{b['machine']}:{b['variant']} "
+          print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid}: {spec_text(titles, b['code'], b['machine'], b['variant'])} "
                       f"{b['state']}", "queued"), flush=True)
           announced = True
         time.sleep(1)
@@ -141,7 +144,7 @@ def follow(y: Yard, ids: list[int], phase=None):
       if state not in ACTIVE:
         b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
         t = json.loads(b["tests"] or "null")
-        print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid}: {b['code']}@{b['machine']}:{b['variant']} {b['state']}"
+        print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid}: {spec_text(titles, b['code'], b['machine'], b['variant'])} {b['state']}"
                     + (f" ({b['error']})" if b["error"] else "") + (f" ({tests_text(t)})" if t and b["kind"] != "test" else ""),
                     b["state"]), flush=True)
         ok = ok and b["state"] == "done"
@@ -168,7 +171,7 @@ def cmd_stage(y: Yard, args):
   specs = [s for spec in args.spec for s in y.expand(spec)]
   wipe = stage == "clean" and getattr(args, "install", False)
   if stage == "clean" and not args.yes and sys.stdin.isatty():
-    names = ", ".join(f"{c}@{m}:{v}" for c, m, v in specs)
+    names = ", ".join(spec_text(y.config().titles(), *s) for s in specs)
     what = ("the build directory and the install prefix" if wipe else "the build directory")
     if input(f"Remove {what} of {names} (and untracked files in shipyard's checkout"
              f"{'' if wipe else '; the install prefix stays'})? [y/N] ").strip().lower() not in ("y", "yes"):
@@ -178,10 +181,10 @@ def cmd_stage(y: Yard, args):
 
 
 def run_jobs(y: Yard, args, ids):
-  every = sorted({i for i in ids if i} | {a for i in ids if i for a in waits_for(y, i)})
+  every, titles = sorted({i for i in ids if i} | {a for i in ids if i for a in waits_for(y, i)}), y.config().titles()
   for bid in every:
     b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
-    print(f"{KIND_LABEL[b['kind'] or 'build']} {bid}: {b['code']}@{b['machine']}:{b['variant']} ({b['state']})")
+    print(f"{KIND_LABEL[b['kind'] or 'build']} {bid}: {spec_text(titles, b['code'], b['machine'], b['variant'])} ({b['state']})")
   if args.detach:
     drive_in_background(y, args, every)
     return 0
@@ -239,7 +242,9 @@ def resolve_build(y: Yard, what) -> int:
   if code and machine in cfg.machines and machine not in cfg.targets:  # (a machine, not its environment: the one built in)
     built = [t for t in cfg.target_names(machine) if last(t)]
     if len(built) > 1:
-      raise ValueError(f"{what}: built in {' and '.join(built)}: name the environment ({machine}%ENV)")
+      titles = cfg.titles()
+      raise ValueError(f"{what}: built in {' and '.join(target_word(titles, t) for t in built)}: name the environment "
+                       f"({target_word(titles, machine)}%ENV)")
     machine = built[0] if built else machine
   b = last(machine) if code and machine else None
   if not b:
@@ -276,13 +281,15 @@ def cmd_log(y: Yard, args):
       break
   sys.stdout.write(PhaseFilter(args.phase)(text, final=True))
   b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
-  print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid}: {b['code']}@{b['machine']}:{b['variant']} {state}", state))
+  print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid}: {spec_text(y.config().titles(), b['code'], b['machine'], b['variant'])} "
+              f"{state}", state))
 
 
 def cmd_builds(y: Yard, args):
+  titles = y.config().titles()
   for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (args.n,)):
     sha = f"{b['sha'][:10]}{on_branch(b)}{' +changes' if b['dirty'] else ''}" if b["sha"] else ""
-    name = f"{b['code']}@{b['machine']}:{b['variant']}" + (f" (of {b['tests_of']})" if b["kind"] == "test" and b["tests_of"] else "")
+    name = spec_text(titles, b["code"], b["machine"], b["variant"]) + (f" (of {b['tests_of']})" if b["kind"] == "test" and b["tests_of"] else "")
     t = json.loads(b["tests"] or "null")
     if t and b["kind"] != "test":
       b = dict(b, error=(b["error"] + "; " if b["error"] else "") + tests_text(t))
@@ -302,7 +309,7 @@ def cmd_check(y: Yard, args):
   for spec in args.spec:
     for code, machine, variant in y.expand(spec):
       r = y.check(code, machine, variant)
-      name = f"{code}@{machine}:{variant}"
+      name = spec_text(y.config().titles(), code, machine, variant)
       if r["missing"]:
         bad = True
         print(paint(f"{name}: required environment variables not set: {', '.join(r['missing'])} "
@@ -323,7 +330,7 @@ def cmd_test(y: Yard, args):
   ids = y.request_tests([s for spec in args.spec for s in y.expand(spec)], args.test)
   for bid in ids:
     b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
-    print(f"test run {bid}: {b['code']}@{b['machine']}:{b['variant']} ({b['state']})")
+    print(f"test run {bid}: {spec_text(y.config().titles(), b['code'], b['machine'], b['variant'])} ({b['state']})")
   if args.detach:
     drive_in_background(y, args, ids)
     return 0
@@ -347,7 +354,7 @@ def cmd_warnings(y: Yard, args):
   bid = part_source(y, args, args.part)
   b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
   d = y.diagnostics(bid)
-  name = f"{KIND_LABEL[b['kind'] or 'build']} {bid}: {b['code']}@{b['machine']}:{b['variant']}"
+  name = f"{KIND_LABEL[b['kind'] or 'build']} {bid}: {spec_text(y.config().titles(), b['code'], b['machine'], b['variant'])}"
   if d is None:
     print(f"{name} is {b['state']}: its warnings are counted when it ended")
     return 0
@@ -385,7 +392,7 @@ def cmd_warnings(y: Yard, args):
 def cmd_build_type(y: Yard, args):
   """Show or set the build type (CMAKE_BUILD_TYPE) of code@machine:variant."""
   for code, machine, variant in y.expand(args.spec):
-    name = f"{code}@{machine}:{variant}"
+    name = spec_text(y.config().titles(), code, machine, variant)
     if args.value is None and not args.unset:
       bt = y.build_types(code, machine, variant)
       cell = y.cell(code, machine, variant).get("build_type") or {}
@@ -404,19 +411,23 @@ def cmd_build_type(y: Yard, args):
 
 
 def cmd_prune(y: Yard, args):
-  items = y.orphans(args.machine, args.days)
+  cfg = y.config()
+  machine, titles = cfg.resolve("machines", args.machine), cfg.titles()
+  on = label(titles, "machines", machine)
+  items = y.orphans(machine, args.days)
   if not items:
-    print(f"Nothing to clean up on {args.machine}: every directory there belongs to a code and variant built there "
+    print(f"Nothing to clean up on {on}: every directory there belongs to a code and variant built there "
           f"(and study builds and snapshots were used in the last {args.days} days).")
     return
-  print(f"On {args.machine}, of codes and variants it no longer builds (renamed, removed, or not on it any more), and "
+  print(f"On {on}, of codes and variants it no longer builds (renamed, removed, or not on it any more), and "
         f"study builds and snapshots no study used for {args.days} days:")
   for i in items:
     kind = i.get("kind")
     what = (f"snapshot of build {i['build']}" if kind == "snapshot"
-            else f"{i['code']}:{i['variant'] or i['dir'] + ' (unknown study build)'}" + (f" in {i['env']}" if i["env"] else "")
-            if kind == "params" else f"{i['code']} (the whole code)" if i["whole"]
-            else f"{i['code']}:{i['variant']}" + (f" in {i['env']}" if i["env"] else ""))
+            else label(titles, "codes", i["code"], f":{i['variant'] or i['dir']}") + ("" if i["variant"] else " (unknown study build)")
+            + (f" in {i['env']}" if i["env"] else "")
+            if kind == "params" else label(titles, "codes", i["code"]) + " (the whole code)" if i["whole"]
+            else label(titles, "codes", i["code"], f":{i['variant']}") + (f" in {i['env']}" if i["env"] else ""))
     last = f", last build {i['last']['id']}, {ago(i['last']['finished'])}" if i["last"] else ""
     print(f"  {what:32} {gb(i['kb']):>9}{last}")
     for p in i["paths"]:
@@ -426,7 +437,7 @@ def cmd_prune(y: Yard, args):
     if not sys.stdin.isatty() or input("Remove these? [y/N] ").strip().lower() not in ("y", "yes"):
       print("Nothing removed.")
       return
-  removed = y.prune(args.machine, [{"code": i["code"], "dir": i["dir"], "env": i["env"]} for i in items], args.days)
+  removed = y.prune(machine, [{"code": i["code"], "dir": i["dir"], "env": i["env"]} for i in items], args.days)
   print(f"Removed {len(removed)}.")
 
 
@@ -457,16 +468,18 @@ def cmd_renamed(y: Yard, args):
 
 def cmd_connect(y: Yard, args):
   """In this terminal: password and MFA prompts work (no BatchMode)."""
-  m = y.machine(args.machine)
+  cfg = y.config()
+  m = y.machine(cfg.resolve("machines", args.machine))
+  name = label(cfg.titles(), "machines", m.name)
   if m.local:
     raise ValueError("This machine needs no connection")
   if m.connected() is not None:
-    print(f"{m.name}: already connected")
+    print(f"{name}: already connected")
   else:
     rc = subprocess.call([*["BatchMode=no" if a == "BatchMode=yes" else a for a in SSH_BASE], "-o", "ControlMaster=yes",
                           "-o", "ControlPersist=yes", "-fN", m.host])
     if rc:
       return rc
-    print(f"{m.name}: connected")
+    print(f"{name}: connected")
   y.set_setting(f"disconnected:{m.name}", "0")
   return 0

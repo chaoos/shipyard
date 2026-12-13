@@ -190,14 +190,19 @@ class Requesting:
     return out
 
   def expand(self, spec: str) -> list[tuple]:
-    """code@machine:variant with parts left out: all of them (variant: default)."""
+    """code@machine:variant with parts left out: all of them (variant: default); a code or machine by its id or
+    its title."""
     cfg = self.config()
     code, machine, variant = parse_spec(spec, cfg)
-    for part, known, what in ((code, cfg.codes, "code"), (machine, [*cfg.machines, *cfg.targets], "machine")):
+    for part, kind, known, resolve in ((code, "codes", cfg.codes, lambda x: cfg.resolve("codes", x)),
+                                       (machine, "machines", [*cfg.machines, *cfg.targets], cfg.resolve_target)):
       if part and part not in known:
-        raise ValueError(f"No {what} {part!r} (known: {', '.join(dict.fromkeys(known))}){cfg.unknown(what + 's', part)}")
+        try:
+          resolve(part)  # (it raises: what there is, by title and id)
+        except ValueError as e:
+          raise ValueError(f"{e}{cfg.unknown(kind, part)}") from None
     if code and variant and variant not in cfg.variants(code):
-      raise ValueError(f"{code} has no variant {variant!r} (variants: {', '.join(cfg.variants(code))})")
+      raise ValueError(f"{cfg.title('codes', code)} has no variant {variant!r} (variants: {', '.join(cfg.variants(code))})")
     out = [(c, m, variant or "default") for c in ([code] if code else cfg.codes) if (variant or "default") in cfg.variants(c)
            for m in cfg.machines_of(c, variant or "default") if not machine or machine in (m, base_of(m))]
     if not out and machine in cfg.no_envs:

@@ -1,6 +1,7 @@
 """The command line end to end (shipyard … in a sandbox): status before and after a build, update and its log,
 builds, show, explain, an update again (nothing changed; a change not committed), a failing build (broken code, broken CMakeLists), cancel, the study commands (list, plan,
-try, status --trial, results, log, cancel, reset), and the errors (exit 2) of unknown codes, machines, studies, specs."""
+try, status --trial, results, log, cancel, reset), the errors (exit 2) of unknown codes, machines, studies, specs, and
+machines and codes by their titles."""
 
 from __future__ import annotations
 import csv
@@ -318,6 +319,69 @@ class CliMachineOfSeveralEnvsTest(unittest.TestCase):
     r = self.sb.cli("log", "demo@local", check=False)
     self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
     self.assertIn("demo@local: built in local%default and local%other", r.stderr)
+
+
+class CliTitlesTest(unittest.TestCase):
+  """Machine local titled 'Box', code demo titled 'Demo app': specs and options take the id or the title, output
+  names them by title (a spec part by its id where a spec cannot have the title)."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = sb = Sandbox()
+    sb.set_title("machines", "local", "Box")
+    sb.set_title("codes", "demo", "Demo app")
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.sb.close()
+
+  def test_show_by_id_or_title(self):
+    for spec in ("demo@Box", "Demo app@local", "demo app@box%default", "demo@local"):
+      with self.subTest(spec=spec):
+        self.assertTrue(self.sb.cli("show", spec).stdout.startswith("### demo@Box%default:default\n"), spec)
+
+  def test_explain_by_title(self):
+    out = self.sb.cli("explain", "demo@Box").stdout
+    self.assertTrue(out.startswith("### demo@Box%default:default\n"), out[:200])
+    self.assertIn("machine Box, environment default", out)
+
+  def test_status_by_title(self):
+    out = self.sb.cli("status", "@Box").stdout
+    self.assertRegex(out, r"(?m)^Demo app \[demo\]")
+    self.assertRegex(out, r"(?m)^  Box%default \[local%default\] ")
+    self.assertEqual(out, self.sb.cli("status", "Demo*@local").stdout)
+    self.assertEqual(self.sb.cli("status", "@nosuch").stdout.strip(), "Nothing matches.")
+
+  def test_unknown_names_list_titles(self):
+    r = self.sb.cli("update", "nosuch@Box", check=False)
+    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+    self.assertIn("No code 'nosuch' (known: Demo app (demo))", r.stderr)
+    r = self.sb.cli("show", "demo@nosuch", check=False)
+    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+    self.assertIn("known: Box (local), Box%default (local%default)", r.stderr)
+
+  def test_a_build_by_title(self):
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      try:
+        t = time.time()
+        bid = y.x("INSERT INTO builds (code, machine, variant, state, kind, queued, finished) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                  ("demo", "local%default", "default", "failed", "build", t - 5, t))[0]
+      finally:
+        y.db.close()
+    self.assertEqual(builds_of(self.sb)[bid], ("failed", "update", "demo@Box%default:default"))
+    out = self.sb.cli("log", "Demo app@Box").stdout
+    self.assertRegex(out, rf"(?m)^--- update {bid}: demo@Box%default:default failed$")
+    name = builds_of(self.sb)[bid][2]  # (a spec printed pastes back)
+    self.assertIn(f"update {bid}: {name}", self.sb.cli("warnings", name).stdout)
+
+  def test_options_take_a_title(self):
+    self.assertIn("0 runs cancelled", self.sb.cli("study", "cancel", "demo", "--on", "Box").stdout)
+    r = self.sb.cli("study", "cancel", "demo", "--on", "nosuch", check=False)
+    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+    self.assertIn("No machine 'nosuch' (known: Box (local)", r.stderr)
+    self.assertIn("on Box [local]", self.sb.cli("prune", "Box", "-y").stdout)
+    self.assertRegex(self.sb.cli("study", "list").stdout, r"(?m)^demo\s+Demo app \[demo\] on Box%default \[local%default\]")
 
 
 class CliFailureTest(unittest.TestCase):

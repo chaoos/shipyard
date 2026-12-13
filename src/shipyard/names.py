@@ -55,9 +55,15 @@ def spec_splits(spec: str) -> list[tuple]:
 
 def parse_spec(spec: str, cfg=None) -> tuple:
   """code@machine:variant (or code:variant@machine), each part may be left out (any); machine: also
-  machine%env. Of several readings (colons in names), the one whose machine (and variant) cfg knows."""
-  alts = [a for a in spec_splits(spec) if re.fullmatch(r"[\w.-]*", a[0] or "")
-          and re.fullmatch(r"[\w.%/:-]*", a[1] or "") and re.fullmatch(r"[\w./:-]*", a[2] or "")]
+  machine%env. With cfg, a code or machine by its id or its title (as ids; a part that names none stays as
+  written). Of several readings (colons in names), the one whose machine (and variant) cfg knows."""
+  alts = []
+  for c, m, v in spec_splits(spec):
+    ic = cfg.find("codes", c) if cfg is not None and c else None
+    im = cfg.find_target(m) if cfg is not None and m else None
+    if ((ic or re.fullmatch(r"[\w.-]*", c or "")) and (im or re.fullmatch(r"[\w.%/:-]*", m or ""))
+        and re.fullmatch(r"[\w./:-]*", v or "")):  # (each part a name, or one cfg knows: a title)
+      alts.append((ic or c, im or m, v))
   if not alts:
     raise ValueError(f"Not code@machine:variant: {spec!r}")
   if len(alts) > 1 and cfg is not None:
