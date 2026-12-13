@@ -1,6 +1,6 @@
 """The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
 Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
-counts), where a code is built and what its by tables are for (config/where.js)."""
+counts), where a code is built and what its by tables are for (config/where.js), a path shortened (lib/util.js)."""
 
 import unittest
 
@@ -234,6 +234,20 @@ class WhereTest(unittest.TestCase):
       m.byMatches(ms, {every}, 'gpu', 'nvidia', new Set()), m.byMatches(ms, m.codeTargets(ms, {BYCODE}), 'gpu', 'unset', new Set())]""")
     self.assertEqual(got, [["gpun%default", "gpun%cuda", "plain%default"], ["gpun%default", "gpun%cuda"], ["gpun%default", "gpun%cuda"],
                            ["plain%default"], ["gpun%default", "gpun%cuda"], []])
+
+
+class PathTest(unittest.TestCase):
+  def setUp(self):
+    need_node(self)
+
+  def test_short_path(self):
+    """~ for the home directory (not another's that starts the same); a long one '…/' and its last two parts."""
+    got = run_js("lib/util.js", """(m.setHome('/home/u'), ['/home/u/projects/kronos', '/home/u', '/home/user2/x',
+      '/tmp/claude-1000/-home-x-proj/sandbox/codes/at', '/home/u/.config/shipyard/shipyard.toml', '/a/b', ''].map(m.shortPath))""")
+    self.assertEqual(got, ["~/projects/kronos", "~", "/home/user2/x", "…/codes/at", "~/…/shipyard/shipyard.toml", "/a/b", ""])
+
+  def test_no_home_yet(self):
+    self.assertEqual(run_js("lib/util.js", "m.shortPath('/home/u/projects/kronos')"), "/home/u/projects/kronos")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import {settle} from './builds/actions.js';
 import {applyReveal, loadCell, pollLog, renderDetail} from './builds/detail.js';
 import {renderConns, renderMatrix} from './builds/matrix.js';
 import {setTitles} from './lib/names.js';
-import {$, api, esc, q} from './lib/util.js';
+import {$, api, esc, q, setHome} from './lib/util.js';
 import {fromHash, hashOpen, renderNav, rseen, syncRoute, view} from './nav.js';
 import {loadRun} from './runs/study.js';
 export let state = null;
@@ -19,7 +19,7 @@ export async function refresh(poll = false) {
     $('#banner').innerHTML = `<div class="banner err">${esc(e.message)}${e.status ? ' — is shipyard serve running?' : ''}</div>`;  // (status 0: 'No answer from shipyard serve')
     return;
   }
-  setTitles(state.titles);
+  setHome(state.home); setTitles(state.titles);
   renderConns();
   if (hashOpen) { fromHash(); syncRoute(); }
   renderNav();

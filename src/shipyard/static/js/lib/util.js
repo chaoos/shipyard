@@ -134,6 +134,16 @@ export const fmtH = h => h == null ? '' : h < 10 ? h.toFixed(2) : h.toFixed(1);
 export const fmtSecs = s => s == null ? '' : s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.floor(s / 3600)}h ${Math.round(s / 60 % 60)}m`;
 export const valText = v => Array.isArray(v) ? v.join('x') : String(v);
 export const sortedJson = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
+// A path where it would be cut off: ~ for the home directory (the server's: setHome, from /api/state or /api/config);
+// a long one (over 28 characters, more than 3 parts) '…/' and its last two parts. Its full text in a title.
+let HOME = '';
+export function setHome(h) { HOME = h || ''; }
+const tildePath = (p, home = HOME) => home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p;
+function tailPath(p, n = 2) {
+  const parts = p.split('/');
+  return p.length > 28 && parts.length > n + 1 ? (p.startsWith('~/') ? '~/…/' : '…/') + parts.slice(-n).join('/') : p;
+}
+export const shortPath = p => p ? tailPath(tildePath(p)) : '';
 // a path with a button that copies it (also where the clipboard API is not allowed: plain http)
 export const pathCopy = (p, what = 'the path') => p ? `<span class="mono">${esc(p)}</span> <button class="small" data-copy="${esc(p)}" title="Copy ${esc(what)} to the clipboard">Copy</button>` : '';
 function copyText(text) {

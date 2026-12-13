@@ -6,7 +6,7 @@ import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, ago, api, closeBtn, esc, fmtMem, ico, mdLine, nfmt} from '../lib/util.js';
+import {$, ago, api, closeBtn, esc, fmtMem, ico, mdLine, nfmt, setHome, shortPath} from '../lib/util.js';
 import {go, view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
@@ -15,7 +15,7 @@ export let cfgData = null;
 export const KINDS = {machines: 'Machine', codes: 'Code'};
 
 export async function loadConfig(poll = false) {  // (poll: from a poll or an event, not the user's own action)
-  try { cfgData = await api('/api/config'); setTitles(cfgData.titles); } catch (e) { cfgData = {failed: e}; }  // (the list and the editor say so, with Retry)
+  try { cfgData = await api('/api/config'); setHome(cfgData.home); setTitles(cfgData.titles); } catch (e) { cfgData = {failed: e}; }  // (the list and the editor say so, with Retry)
   const s = app.cfgSel;
   if (view === 'config' && s && s.name && !isFailed(cfgData) && !cfgData[s.kind][s.name]) {  // (a link to one not there: the lists)
     toast(`No ${s.kind.slice(0, -1)} ${s.name}`, {kind: 'error'});
@@ -31,7 +31,8 @@ function renderCfgList(poll) {
     + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '')
     + (d.renamed_outside || []).map(renamedHtml).join('');
   const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}" title="id ${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
-      <span class="meta">${esc(kind === 'machines' ? (e.form.host || 'this machine') : (mdLine(e.form.description) || e.form.path))}</span></a>`;
+      ${kind === 'machines' ? `<span class="meta"${e.form.host ? ` title="${esc(e.form.host)}"` : ''}>${esc(e.form.host || 'this machine')}</span>`
+        : `<span class="meta" title="${esc(e.form.path)}">${esc(mdLine(e.form.description) || shortPath(e.form.path))}</span>`}</a>`;
   paint($('#cfg-list'), `
     <h4>${ico('machine')}Machines <button class="small" data-cfg-new="machines">+ Add</button></h4>
     ${inOrder(d.machines, d.order.machines).map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}

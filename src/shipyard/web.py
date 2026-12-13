@@ -5,6 +5,7 @@ import json
 import mimetypes
 import re
 import time
+from pathlib import Path
 
 from .buildsys import configured_targets
 from .clones import clone_refs
@@ -55,7 +56,7 @@ class Handler(BaseHandler):
 
   def get_state(self, arg):
     y = self.hub
-    out = {"version": y.version, "config_path": str(y.config_path), "connections": y.connections()}
+    out = {"version": y.version, "config_path": str(y.config_path), "home": str(Path.home()), "connections": y.connections()}
     try:
       out.update(y.matrix())
       out["config_error"] = None
@@ -184,7 +185,7 @@ class Handler(BaseHandler):
     self.send_json({"remote": self.hub.fetch_remote(arg["code"], arg.get("variant", "default"))})
 
   def get_config(self, arg):
-    self.send_json(self.hub.config_view())
+    self.send_json({**self.hub.config_view(), "home": str(Path.home())})  # (a view opened directly: before /api/state)
 
   def post_config_create(self, arg, kind):
     self.send_json(self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), create=True,
