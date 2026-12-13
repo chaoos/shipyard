@@ -155,7 +155,7 @@ class UpdateFromMatrixTest(PageTest):
     expect(c.locator(".badge")).to_have_text("never built")
     c.locator("button[data-build]").click()
     expect(c.locator("button[data-build]")).to_be_disabled()  # (no second click while it is queued or runs)
-    expect(pg.locator("#toast")).to_contain_text("Queued: update")
+    expect(pg.locator("#toasts")).to_contain_text("Queued: update")
     bid = self.sb.wait_for(lambda: [b["id"] for b in self.sb.get("/api/state")["builds"] if b["code"] == "demo"],
                            msg="the build of the page")[0]
     b = wait_build(self.sb, bid)
@@ -333,7 +333,7 @@ class FinishedBuildsTest(PageTest):
 
   def test_unknown_build_route_says_so(self):
     pg = self.open("#/build/9999")
-    expect(pg.locator("#toast")).to_contain_text("build 9999:")
+    expect(pg.locator("#toasts")).to_contain_text("build 9999:")
     expect(pg.locator("#detail .detail")).to_have_count(0)
     # (the 404 of /api/build/9999, logged by the browser, is the expected one: nothing else)
     other = [e for e in pg.errors if not re.fullmatch(r"console: Failed to load resource: .*\b404\b.*", e)]

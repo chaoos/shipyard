@@ -2,7 +2,8 @@
 import {app} from '../app.js';
 import {parseTerm, queryOk} from '../lib/filter.js';
 import {cT, tT} from '../lib/names.js';
-import {$, ACTIVE, KIND, api, esc, pulse, q, toast} from '../lib/util.js';
+import {toast, toastError} from '../lib/toast.js';
+import {$, ACTIVE, KIND, api, esc, pulse, q} from '../lib/util.js';
 import {refresh, state} from '../live.js';
 import {setHash, view} from '../nav.js';
 import {loadCell, logPhase, renderDetail, resetLog, targetText, testText} from './detail.js';
@@ -39,7 +40,7 @@ export async function runTests(specs, target) {
     const r = await api('/api/test', {builds: specs, ...(target ? {target} : {})});
     keys.forEach((k, i) => r.ids[i] ? pend.set(k, {kind: 'build', btn, ids: [r.ids[i]]}) : pend.delete(k));
     toast(`Queued: test run ${r.ids.join(', ')}${target ? ' of ' + target : ''}`);
-  } catch (e) { keys.forEach(k => pend.delete(k)); toast(e.message, 6000); }
+  } catch (e) { keys.forEach(k => pend.delete(k)); toastError(e); }
   await refresh(); if (app.sel) { app.shownBuild = null; await loadCell(); }
   settle(); rerender();
 }
@@ -77,7 +78,7 @@ async function queueJobs(specs, btn, url, extra, label) {
     const r = await api(url, {builds: specs, ...extra});
     keys.forEach((k, i) => r.ids[i] ? pend.set(k, {kind: 'build', btn, ids: [r.ids[i]]}) : pend.delete(k));  // (ids: one per spec)
     toast(`Queued: ${label} ${r.ids.filter(x => x).join(', ') || '(nothing to do)'}`);
-  } catch (e) { keys.forEach(k => pend.delete(k)); toast(e.message, 6000); }
+  } catch (e) { keys.forEach(k => pend.delete(k)); toastError(e); }
   await refresh(); if (app.sel) { app.shownBuild = null; await loadCell(); }
   settle(); rerender();
 }
@@ -132,7 +133,7 @@ export function wireActions() {
           try { const r = await api('/api/remotes/check', {codes: [s0.code]}); const bad = r.results.filter(x => x.error); if (bad.length) toast(bad[0].error, 8000); }
           finally { remChecking.delete(s0.code); }
         }
-      } catch (e) { toast(e.message, 8000); }
+      } catch (e) { toastError(e); }
       pend.delete(key); await refresh(); await loadCell();
       return;
     }
@@ -149,7 +150,7 @@ export function wireActions() {
         const key = 'list:' + cellKey(app.sel), s = app.sel;
         pend.set(key, {}); renderDetail();
         try { const r = await api('/api/list', s); toast(`Listed: ${(r.targets || []).length} targets, ${(r.tests || []).length} tests${r.error ? ' — ' + r.error : ''}`, r.error ? 8000 : 3000); }
-        catch (e) { toast(e.message, 8000); }
+        catch (e) { toastError(e); }
         pend.delete(key); return loadCell();
       }
       if (what === 'test-target') return runTests([app.sel], (testText[cellKey(app.sel)] || '').trim());
@@ -157,7 +158,7 @@ export function wireActions() {
         const ids = app.cellData.builds.filter(x => ACTIVE.includes(x.state)).map(x => x.id), key = 'cancel:' + cellKey(app.sel);
         pend.set(key, {kind: 'cancel', ids}); renderDetail();
         for (const id of ids) {
-          try { await api(`/api/build/${id}/cancel`, {}); } catch (e) { toast(e.message); }
+          try { await api(`/api/build/${id}/cancel`, {}); } catch (e) { toastError(e); }
         }
         await refresh(); await loadCell();
         return;
@@ -170,7 +171,7 @@ export function wireActions() {
           toast((r.missing.length ? `Not set there: ${r.missing.join(', ')}. ` : r.requires_env.length ? 'The required variables are set. ' : '')
             + (r.build === null ? 'Never built: nothing to compare with' : r.diff.length ? `The environment changed since build ${r.build}` : `The environment is as for build ${r.build}`), 6000);
           pend.delete(key); app.tab = 'fp'; await loadCell(); renderDetail();
-        } catch (e) { pend.delete(key); toast(e.message, 6000); renderDetail(); }
+        } catch (e) { pend.delete(key); toastError(e); renderDetail(); }
         return;
       }
     }
@@ -182,7 +183,7 @@ export function wireActions() {
       if (ca.classList.contains('busy')) return;
       pulse(ca, true);
       try { const r = await api(`/api/machine/${encodeURIComponent(app.popFor)}/${ca.dataset.act}`, {}); toast(r.output, 6000); }
-      catch (e) { toast(e.message, 8000); }
+      catch (e) { toastError(e); }
       pulse(ca, false);
       return refresh();
     }

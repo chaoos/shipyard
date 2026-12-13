@@ -1,4 +1,6 @@
-// Small helpers of every view: escaping, Markdown, badges, icons, times and sizes, the toast, the API (imports nothing)
+// Small helpers of every view: escaping, Markdown, badges, icons, times and sizes, the API (imports only the toast)
+import {toast} from './toast.js';
+
 export const $ = s => document.querySelector(s);
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 // The items of a banner (problems, warnings): one as it is, several a bulleted list; max: the first so many, then how many more
@@ -99,10 +101,8 @@ export function dur(b) {
 }
 const onBranch = b => b.branch && !b.sha.startsWith(b.branch) ? ` on ${esc(b.branch)}` : '';  // (none for a commit hash)
 export const shaText = b => b && b.sha ? `${b.sha.slice(0, 10)}${onBranch(b)}${b.dirty ? ' +changes' : ''}` : '';
-export function toast(msg, ms = 3500) {
-  const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms);
-}
+// a button that closes something: ✕, named (attrs: its data-… for the handler)
+export const closeBtn = (attrs, label = 'Close', cls = 'small') => `<button class="${cls} icon" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">✕</button>`;
 // An error of the API: status (0: no answer), data (its JSON: error, and a FieldError's path, step; a 409's conflict, …)
 export class ApiError extends Error {
   constructor(msg, status, data) { super(msg); this.name = 'ApiError'; this.status = status; this.data = data || {}; }

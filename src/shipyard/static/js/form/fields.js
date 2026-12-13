@@ -1,7 +1,8 @@
 // The form's fields: their problems marked, values and ranges, scaling, the codes, units and groups of runs
 import {app} from '../app.js';
 import {buildT, cT} from '../lib/names.js';
-import {$, esc, mdHtml, toast} from '../lib/util.js';
+import {toast} from '../lib/toast.js';
+import {$, esc, mdHtml} from '../lib/util.js';
 import {plotDirty} from '../plot/data.js';
 import {loadPost, postDirty} from '../runs/post.js';
 import {loadStudyForm, runToml} from '../runs/study.js';

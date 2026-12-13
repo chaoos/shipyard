@@ -314,6 +314,15 @@ class ConfigPageTest(PageTest):
     self.assertEqual(len(self.history("machines", "local")), n)
     self.assertIn("local", self.sb.get("/api/config")["machines"])
 
+  def test_refused_save_leaves_an_error_toast(self):
+    """A code titled as another code's id: refused; the reason also in an error toast, which stays."""
+    pg = self.edit("#/config/codes/boxcode")
+    self.field(pg, "code", "title").fill("tomlcode")
+    self.save_refused(pg, "tomlcode")
+    t = pg.locator('#toasts .toast[role="alert"]')
+    expect(t).to_have_count(1)
+    expect(t).to_contain_text("tomlcode")
+
   def test_leaving_changes_not_saved_asks_first(self):
     """Another one chosen with changes not saved: asked first; dismissed, the changes stay; accepted, they are gone
     (nothing written)."""

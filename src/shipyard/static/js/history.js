@@ -7,7 +7,8 @@ import {schedulePreview} from './form/preview.js';
 import {formDirty} from './form/read.js';
 import {lnOptsHtml, logOpt} from './lib/log.js';
 import {cT, reasonText, tT} from './lib/names.js';
-import {$, ago, api, badge, cls, esc, fmtWhen, ico, pulse, q, toast} from './lib/util.js';
+import {toast, toastError} from './lib/toast.js';
+import {$, ago, api, badge, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
 import {loadRun, runToml} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
 // The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
@@ -290,6 +291,6 @@ export function wireHistory() {
     const ag = t.closest('[data-hagainst]');
     if (ag) { vhist.against = ag.dataset.hagainst; return vhistDiff(); }
     const rs = t.closest('[data-hrestore]');
-    if (rs && !rs.disabled) { pulse(rs, true); vhistRestore(+rs.dataset.hrestore).catch(e => toast(e.message, 6000)).finally(() => pulse(rs, false)); }
+    if (rs && !rs.disabled) { pulse(rs, true); vhistRestore(+rs.dataset.hrestore).catch(e => toastError(e)).finally(() => pulse(rs, false)); }
   });
 }

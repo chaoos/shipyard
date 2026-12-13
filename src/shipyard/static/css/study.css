@@ -246,4 +246,12 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .ptable { margin-top: 6px; width: auto; }
 @media (max-width: 700px) { .srow.axes, .srow.extract, .srow.outfile { grid-template-columns: minmax(0, 1fr); } }
 .instlist div { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 2px 0; }
-#toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; max-width: calc(100vw - 32px); white-space: pre-wrap; z-index: 20; }
+/* the toasts: a stack, newest last; an error's stays until closed */
+.toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 20; max-width: calc(100vw - 32px); pointer-events: none; }
+.toast { display: flex; align-items: flex-start; gap: 8px; background: var(--fg); color: var(--bg); padding: 8px 8px 8px 14px; border-radius: 8px; font-size: 13px; max-width: 100%; white-space: pre-wrap; pointer-events: auto; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
+.toast .tmsg { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-top: 1px; }
+.toast button { background: transparent; color: inherit; border-color: currentColor; }
+.toast .tx { border: 0; padding: 0 4px; opacity: .7; } .toast .tx:hover { opacity: 1; }
+.toast.err { background: var(--err-bg); color: var(--err); border: 1px solid var(--err); }
+@media (prefers-reduced-motion: no-preference) { .toast { animation: toastin .15s ease-out; } }
+@keyframes toastin { from { opacity: 0; transform: translateY(6px); } }

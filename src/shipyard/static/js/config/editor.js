@@ -4,7 +4,8 @@ import {profIsHtml} from '../form/jobs.js';
 import {readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {titleOf} from '../lib/names.js';
-import {$, api, esc, ico, pulse, sortedJson, toast} from '../lib/util.js';
+import {toast, toastError} from '../lib/toast.js';
+import {$, api, esc, ico, pulse, sortedJson} from '../lib/util.js';
 import {view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
@@ -216,7 +217,7 @@ async function cfgAction(what) {
       const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
       cfgShowOut(`<p class="help">ssh, the root, git and the environment (with the machine's env and wrapper; each of its environments):</p><pre>${esc(r.output)}</pre>`);
     }
-  } catch (e) { cfgShowOut(`<div class="err-inline">${esc(e.message)}</div>`); }
+  } catch (e) { cfgShowOut(`<div class="err-inline">${esc(e.message)}</div>`); if (what !== 'test') toastError(e); }
 }
 
 // The form or TOML differs from the machine or code as shown (cfgDirty: something was typed or clicked there; a field

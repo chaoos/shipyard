@@ -3,7 +3,8 @@ import {app} from '../app.js';
 import {progBar} from '../builds/detail.js';
 import {deletedHtml} from '../history.js';
 import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
-import {$, ago, api, esc, fmtMem, ico, mdLine, nfmt, toast} from '../lib/util.js';
+import {toast, toastError} from '../lib/toast.js';
+import {$, ago, api, esc, fmtMem, ico, mdLine, nfmt} from '../lib/util.js';
 import {view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
@@ -76,7 +77,7 @@ function cleanRender(name) {
   el.querySelectorAll('[data-orphan]').forEach(c => { const k = key(el._items[+c.dataset.orphan]); if (k in was) c.checked = was[k]; });
 }
 export async function cleanStart(name) {
-  try { cleanSt[name] = await api(`/api/machine/${encodeURIComponent(name)}/orphans`, {}); } catch (e) { return toast(e.message, 8000); }
+  try { cleanSt[name] = await api(`/api/machine/${encodeURIComponent(name)}/orphans`, {}); } catch (e) { return toastError(e); }
   cleanLoad(name);
 }
 export async function cleanAct(what, name) {
@@ -99,7 +100,7 @@ export async function cleanAct(what, name) {
     delete cleanErr[name];
     if (what === 'close') cleanSt[name] = await api(`${url}/cleanup/close`, {});
     else if (what === 'again') return cleanStart(name);
-  } catch (e) { toast(e.message, 8000); }
+  } catch (e) { toastError(e); }
   cleanLoad(name);
 }
 const cleanName = i => i.kind === 'snapshot' ? `${i.partial ? 'incomplete ' : ''}snapshot of build ${i.build}` : i.whole ? `${cT(i.code)} (the whole code)` : `${cT(i.code)}:${i.variant || i.dir}${i.env ? ' in ' + i.env : ''}`;  // (a code by title while configured)

@@ -3,7 +3,8 @@ import {app} from '../app.js';
 import {explainHtml} from '../config/explain.js';
 import {buildBadge, versionRef} from '../history.js';
 import {ANSI, autoScroll, fmtLog, lnWidth, logAppend, logChunks, logOptsHtml, logPreCls, scriptView, textView} from '../lib/log.js';
-import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText, toast} from '../lib/util.js';
+import {toastError} from '../lib/toast.js';
+import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText} from '../lib/util.js';
 import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {combo, comboHtml, comboRender} from '../lib/widgets.js';
 import {instancesHtml} from '../runs/study.js';
@@ -334,7 +335,7 @@ let diagCache = {}, diagFlag = null, diagFlagPart = null;
 function diagOf(id) {  // the diagnostics of a finished job (loaded once)
   if (!(id in diagCache)) {
     diagCache[id] = null;
-    api(`/api/build/${id}/diagnostics`).then(d => { diagCache[id] = d; renderDetail(); }).catch(e => { delete diagCache[id]; toast(e.message); });
+    api(`/api/build/${id}/diagnostics`).then(d => { diagCache[id] = d; renderDetail(); }).catch(e => { delete diagCache[id]; toastError(e); });
   }
   return diagCache[id];
 }
@@ -481,7 +482,7 @@ function btRow(c) {
 async function loadFull(id) {
   if (loadFull.busy === id) return;
   loadFull.busy = id;
-  try { const r = await api(`/api/build/${id}`); if (app.cellData) { app.cellData.full = r; renderDetail(); } } catch (e) { toast(e.message); }
+  try { const r = await api(`/api/build/${id}`); if (app.cellData) { app.cellData.full = r; renderDetail(); } } catch (e) { toastError(e); }
   loadFull.busy = null;
 }
 

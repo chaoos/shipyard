@@ -5,7 +5,8 @@ import {matchHtml, matchOf, readStudyForm} from '../form/read.js';
 import {oldBadge, oldHtml} from '../history.js';
 import {textView} from '../lib/log.js';
 import {cT, tT} from '../lib/names.js';
-import {$, api, esc, fmtBytes, itemsHtml, sortedJson, toast} from '../lib/util.js';
+import {toast, toastError} from '../lib/toast.js';
+import {$, api, esc, fmtBytes, itemsHtml, sortedJson} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {unitOpts} from '../plot/svg.js';
 import {loadPlotData} from '../plot/tab.js';
@@ -273,7 +274,7 @@ export function wirePost() {
       try {
         await api(`/api/study/${encodeURIComponent(app.runSel)}/post`, {post: app.runPost.form});
         app.runPost.orig = ppKey(app.runPost.form); toast('Saved: results.csv written anew'); app.runFormFor = undefined;
-      } catch (e) { toast(e.message, 8000); }
+      } catch (e) { toastError(e); }
       app.runPost.saving = false; rerenderPost(); loadPostPreview(); loadRun(true);
     }
   });

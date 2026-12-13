@@ -6,7 +6,8 @@ import {cfgChanged} from './config/editor.js';
 import {cleanLoad, loadConfig} from './config/list.js';
 import {formDirty} from './form/read.js';
 import {specSplits} from './lib/filter.js';
-import {$, api, ico, toast} from './lib/util.js';
+import {toastError} from './lib/toast.js';
+import {$, api, ico} from './lib/util.js';
 import {refresh, state} from './live.js';
 import {postDirty} from './runs/post.js';
 import {loadRun, runBuildSel, runPoints} from './runs/study.js';
@@ -79,7 +80,7 @@ export function fromHash() {
     api(`/api/build/${id}`).then(b => {
       app.sel = {code: b.code, machine: b.machine, variant: b.variant}; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = 'log';
       $('#detail').innerHTML = ''; if (state) renderMatrix(); loadCell();
-    }).catch(e => toast(`build ${id}: ${e.message}`, 6000));
+    }).catch(e => toastError(e, `build ${id}: `));
   } else if (rm) {
     view = 'run';
     if ((rm[1] || null) !== app.runSel) { app.runSel = rm[1] || null; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runPick = null; runPoints.clear(); runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; if (app.runSel) app.runNew = false; }

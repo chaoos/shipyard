@@ -1,6 +1,7 @@
 // The build-system blocks of the code form (CMake, make, autotools, meson): their fields, what the project offers
 import {app} from '../app.js';
-import {$, api, esc, toast} from '../lib/util.js';
+import {toast} from '../lib/toast.js';
+import {$, api, esc} from '../lib/util.js';
 import {BH_KEYS, fld} from './layers.js';
 // The settings of a build system in a layer ([… .cmake], [… .make], [… .autotools], [… .meson]): fields of their own
 // (BS: per system, [key, kind, label, options]; kind map: NAME = value lines, names: words, list: words (appended;

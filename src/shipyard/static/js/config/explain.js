@@ -2,7 +2,8 @@
 import {app} from '../app.js';
 import {loadCell, renderDetail} from '../builds/detail.js';
 import {cT, tT} from '../lib/names.js';
-import {ago, api, esc, pulse, toast} from '../lib/util.js';
+import {toastError} from '../lib/toast.js';
+import {ago, api, esc, pulse} from '../lib/util.js';
 import {BS} from './buildsys.js';
 import {cmdPanelRender} from './commands.js';
 // How a build's commands come about (render(explain=True), /api/cell's preview.explain, /api/config/explain): each
@@ -197,7 +198,7 @@ export function wireExplain() {
     if (!b) return;
     pulse(b, true);
     try { await api('/api/cmake-cache', {code: app.sel.code, machine: app.sel.machine, variant: app.sel.variant}); await loadCell(); }
-    catch (e) { toast(e.message, 6000); } finally { pulse(b, false); }
+    catch (e) { toastError(e); } finally { pulse(b, false); }
   });
   document.addEventListener('change', ev => {
     if (ev.target.matches('[data-xcadv]')) { xCacheAll = ev.target.checked; if (ev.target.closest('#detail')) renderDetail(); else cmdPanelRender(); }

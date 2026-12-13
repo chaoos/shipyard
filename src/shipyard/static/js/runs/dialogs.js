@@ -2,7 +2,8 @@
 import {app} from '../app.js';
 import {oldBadge} from '../history.js';
 import {buildT, mT, shownVal, tT} from '../lib/names.js';
-import {api, badge, esc, fmtBytes, fmtH, fmtWhen, toast, valText} from '../lib/util.js';
+import {toast} from '../lib/toast.js';
+import {api, badge, esc, fmtBytes, fmtH, fmtWhen, valText} from '../lib/util.js';
 import {RUN_FAILED, TRIAL_OK, UNDER_WAY, manyReps, runIn, runPoints, warmBadge} from './study.js';
 import {copyingBack} from './view.js';
 // --- trial runs (Try) and the real runs: the dialogs ---------------------------------------------------------------

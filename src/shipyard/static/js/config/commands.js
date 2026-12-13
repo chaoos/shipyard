@@ -1,7 +1,8 @@
 // The code form's Commands drawer, its blocks (open, closed, scrolled to) and Customise
 import {app} from '../app.js';
 import {tT} from '../lib/names.js';
-import {$, api, esc, toast} from '../lib/util.js';
+import {toast} from '../lib/toast.js';
+import {$, api, esc} from '../lib/util.js';
 import {bsMode} from './buildsys.js';
 import {gatherForm, gatherLayer} from './editor.js';
 import {explainHtml} from './explain.js';

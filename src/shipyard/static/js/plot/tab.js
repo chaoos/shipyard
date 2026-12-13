@@ -1,7 +1,8 @@
 // The Plot tab: its plots' cards and figures, the data loaded for them, editing them
 import {app} from '../app.js';
 import {oldHtml} from '../history.js';
-import {$, api, badge, esc, itemsHtml, toast} from '../lib/util.js';
+import {toast, toastError} from '../lib/toast.js';
+import {$, api, badge, esc, itemsHtml} from '../lib/util.js';
 import {loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText, trialArg} from '../runs/study.js';
 import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotRuns, plotShown} from './data.js';
@@ -252,7 +253,7 @@ export function wirePlot() {
         await api(`/api/study/${encodeURIComponent(app.runSel)}/plots`, {plots: app.runPlot.plots, show_repeats: shown});
         app.runPlot.orig = JSON.stringify(app.runPlot.plots); if (app.runData) app.runData.show_repeats = shown; app.runReps = null; toast('Plots saved'); app.runFormFor = undefined;
       }
-      catch (e) { toast(e.message, 8000); }
+      catch (e) { toastError(e); }
       app.runPlot.saving = false; return updatePlotHead();
     }
     const c = t.closest('.plotcard'); if (!c) return;

@@ -1,6 +1,6 @@
 // A plot's downloads: SVG, PNG, its data (CSV), a matplotlib script
 import {app} from '../app.js';
-import {toast} from '../lib/util.js';
+import {toast} from '../lib/toast.js';
 import {studyTitle} from '../runs/study.js';
 import {PLOT_ERR, PLOT_MARKS, PLOT_PYLS, PLOT_PYMK, plotFns, plotLook, plotNum, plotTitle, plotXText, plotYText} from './data.js';
 import {plotAll, plotColor, plotDims, plotFigSvg, plotScale} from './svg.js';
