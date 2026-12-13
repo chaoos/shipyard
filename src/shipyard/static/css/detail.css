@@ -74,7 +74,7 @@ textarea.mdta { font-family: inherit; font-size: 14px; line-height: 1.45; resize
 .xcpop th { text-align: left; font-weight: normal; color: var(--muted); padding: 1px 10px 1px 0; vertical-align: top; }
 .xcpop td { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
 .xtable { font-size: 12px; word-break: break-all; }
-#cmdpanel { position: fixed; top: 56px; right: 0; bottom: 0; width: min(46vw, 720px); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -6px 0 18px rgba(0,0,0,.08); padding: 12px 14px; display: flex; flex-direction: column; z-index: 4; }
+#cmdpanel { position: fixed; top: var(--hdr, 56px); right: 0; bottom: 0; width: min(46vw, 720px); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -6px 0 18px rgba(0,0,0,.08); padding: 12px 14px; display: flex; flex-direction: column; z-index: 4; }
 #cmdpanel #cmd-body { overflow: auto; flex: 1; }
 #cmdpanel select { max-width: 60%; }
 body:has(#cmdpanel) main { max-width: none; margin-right: min(46vw, 720px); }

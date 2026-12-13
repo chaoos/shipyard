@@ -327,12 +327,63 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(self.field(pg, "machine", "root")).to_have_value("/elsewhere")
 
   def test_machine_test_runs_there(self):
-    """Test (a machine without host: here): its root, git, each environment."""
+    """Test (a machine without host: here): its root, git, each environment; below the form, not in the editor's
+    sticky head."""
     pg = self.edit("#/config/machines/local")
     pg.locator(f'{EDITOR} button[data-cfg="test"]').click()
-    out = pg.locator("#cfg-out pre")
+    out = pg.locator("#cfg-test pre")
     expect(out).to_contain_text(f"root: {self.sb.root}", timeout=60000)
     expect(out).to_contain_text("git version")
+    self.assertLess(pg.locator(f"{EDITOR} .ehead").bounding_box()["height"], 200)
+
+  # Save and what it said in reach: the editor's head sticks below the page's header
+  def head_bottom(self, pg):
+    return pg.evaluate("document.querySelector('header').getBoundingClientRect().bottom")
+
+  def test_save_error_in_sight(self):
+    """A step scrolled to its bottom, Save refused: the reason in sight (in the head, under the file line), and an
+    error toast that stays."""
+    pg = self.edit("#/config/machines/spare")
+    pg.set_viewport_size({"width": 1280, "height": 600})
+    self.step(pg, "builds")
+    self.field(pg, "builds", "max_builds").fill("0")
+    pg.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    save = pg.locator(f'{EDITOR} .ehead button[data-cfg="save"]')
+    expect(save).to_be_visible()
+    self.assertGreaterEqual(save.bounding_box()["y"], self.head_bottom(pg) - 1)
+    with pg.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/config/machines/spare")) as resp:
+      save.click()
+    self.assertEqual(resp.value.status, 400)
+    err = pg.locator(f"{EDITOR} .ehead #cfg-out .err-inline")
+    expect(err).to_contain_text("max_builds")
+    b = err.bounding_box()
+    self.assertGreaterEqual(b["y"], self.head_bottom(pg) - 1)
+    self.assertLessEqual(b["y"] + b["height"], 600)
+    t = pg.locator('#toasts .toast[role="alert"]', has_text="Not saved")
+    expect(t).to_contain_text("max_builds")
+    pg.wait_for_timeout(5000)
+    expect(t).to_be_visible()
+    self.drop_failed_requests(pg)
+
+  def test_save_button_stays_in_sight(self):
+    """A code's long step scrolled down: Save still in sight below the header, the Placeholders aside below the
+    editor's head; clicked, it saves."""
+    pg = self.edit("#/config/codes/formcode")
+    pg.set_viewport_size({"width": 1500, "height": 700})
+    self.step(pg, "build")
+    pg.evaluate("window.scrollBy(0, 1500)")
+    self.until(pg, lambda: pg.evaluate("window.scrollY") > 300, msg="the page scrolled")
+    head = pg.locator(f"{EDITOR} .ehead")
+    save = head.locator('button[data-cfg="save"]')
+    expect(save).to_be_visible()
+    b = save.bounding_box()
+    self.assertGreaterEqual(b["y"], self.head_bottom(pg) - 1)
+    self.assertLessEqual(b["y"] + b["height"], 700)
+    hb = head.bounding_box()
+    self.until(pg, lambda: pg.locator("#cfg-ph").bounding_box()["y"] >= hb["y"] + hb["height"] - 1, msg="the aside below the head")
+    with pg.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/config/codes/formcode"), timeout=30000) as resp:
+      save.click()
+    self.assertTrue(resp.value.ok, resp.value.text())
 
   # the marks of changes not saved
   def visible_marks(self, pg):

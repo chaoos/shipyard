@@ -252,7 +252,7 @@ class ShortcutsTest(PageTest):
     downloads = []
     pg.on("download", lambda d: downloads.append(d))
     pg.evaluate("window.addEventListener('keydown', e => { window.kept = e.defaultPrevented; })")  # (after the page's)
-    expect(pg.locator(f'{EDITOR} > .row [data-cfg="save"]')).to_have_attribute("title", "Save (Ctrl+S)")
+    expect(pg.locator(f'{EDITOR} .ehead [data-cfg="save"]')).to_have_attribute("title", "Save (Ctrl+S)")
     n = len(self.sb.get("/api/history/machines/local")["versions"])
     f = pg.locator(f'{EDITOR} [data-cpanel="machine"] [data-f="description"]').first
     f.fill("Saved by its key")

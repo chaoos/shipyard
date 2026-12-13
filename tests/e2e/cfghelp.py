@@ -61,14 +61,14 @@ class ConfigHelpers:
   def save(self, pg):
     """Save (Add) clicked; the server's reply (JSON) once it has written the file and kept the version."""
     with pg.expect_response(lambda r: r.request.method == "POST" and SAVE.search(r.url), timeout=30000) as resp:
-      pg.locator(f'{EDITOR} > .row button[data-cfg="save"]').click()
+      pg.locator(f'{EDITOR} .ehead button[data-cfg="save"]').click()
     self.assertTrue(resp.value.ok, f"save: {resp.value.status} {resp.value.text()}")
     return resp.value.json()
 
   def save_refused(self, pg, text):
     """Save (Add) clicked, the server refuses it: the reason (with text in it) shown below the editor."""
     with pg.expect_response(lambda r: r.request.method == "POST" and SAVE.search(r.url)) as resp:
-      pg.locator(f'{EDITOR} > .row button[data-cfg="save"]').click()
+      pg.locator(f'{EDITOR} .ehead button[data-cfg="save"]').click()
     self.assertEqual(resp.value.status, 400)
     self.out_error(pg, text)
 

@@ -6,6 +6,7 @@ import {vhistHtml, vhistLoad} from '../history.js';
 import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, titleOf} from '../lib/names.js';
 import {parseRoute} from '../lib/route.js';
+import {reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, go, syncRoute, view} from '../nav.js';
@@ -83,7 +84,7 @@ export function renderCfgEditor() {
   const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
   const withCmd = cmdOpen && kind === 'codes' && app.cfgTab !== 'history';  // (kept open: back on the form, there again)
   ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
-    <div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(e.title || name)}</h3>
+    <div class="ehead"><div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(e.title || name)}</h3>
       <span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(id)}${isNew ? ' when added' : ''}</span>${isNew ? '' : `<button class="small" data-copy="${esc(name)}" title="Copy the id">Copy</button>`}
       <span class="chg unsaved" id="cfg-unsaved" hidden title="the form or TOML differs from the saved one">• not saved</span>
       <span style="margin-left:auto" class="row">
@@ -92,11 +93,12 @@ export function renderCfgEditor() {
         ${kind === 'codes' && app.cfgTab !== 'history' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
         ${isNew ? '' : e.named_in && e.named_in.length ? `<button data-cfg="delete" aria-disabled="true" title="named in ${esc(namedIn(e))}: change those first">Delete</button>` : '<button data-cfg="delete">Delete</button>'}
         ${app.cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save" title="${isNew ? 'Add' : 'Save'} (Ctrl+S)">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
-    ${file}
+    ${file}<div id="cfg-out" role="alert"></div></div>
     <div class="tabs"><a class="${app.cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${app.cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a>${isNew ? '' : `<a class="${app.cfgTab === 'history' ? 'on' : ''}" data-ctab="history" title="Its versions: each save one, what it changed, restoring one">History</a>`}</div>
     ${app.cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
     ${kind === 'codes' && app.cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
-    <div id="cfg-clean"></div><div id="cfg-out"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
+    <div id="cfg-clean"></div><div id="cfg-test"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
+  eheadWatch(ed);
   ed.querySelectorAll('.fields').forEach(syncSource);
   if (app.cfgTab === 'history') vhistLoad(kind, name);
   if (app.cfgRestore) app.cfgDirty = true;
@@ -195,7 +197,18 @@ export function gatherForm() {
 }
 // where codes name it (Delete is refused): each code by its title and the key there; html: the TOML path its tooltip
 const namedIn = (e, html) => e.named_in.map(r => html ? `<span title="codes.${esc(r.code)}${esc(r.where)}">${esc(cT(r.code))} (${esc(r.where)})</span>` : `${cT(r.code)} (${r.where})`).join(', ');
-function cfgShowOut(html) { app.cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
+// the head (title, buttons, file line, what Save or Delete said) sticks below the page's header: its height, --ehead,
+// keeps the Placeholders aside clear of it
+let eheadObs = null;
+function eheadWatch(ed) {
+  if (eheadObs) { eheadObs.disconnect(); eheadObs = null; }
+  const h = ed.querySelector('.ehead');
+  if (!h) { ed.style.removeProperty('--ehead'); return; }
+  eheadObs = new ResizeObserver(() => ed.style.setProperty('--ehead', h.offsetHeight + 'px'));
+  eheadObs.observe(h);
+}
+// what Save and Delete say: in the head (#cfg-out), in sight; Test's output below the form (#cfg-test)
+function cfgShowOut(html, sel = '#cfg-out') { if (sel === '#cfg-out') app.cfgOut = html; const o = $(sel); if (o) o.innerHTML = html; }
 
 async function cfgAction(what) {
   const {kind, name} = app.cfgSel;
@@ -215,7 +228,7 @@ async function cfgAction(what) {
     } else if (what === 'delete') {
       const t = titleOf(kind, name), e = cfgData[kind][name];
       if (e.named_in && e.named_in.length) {  // (refused: not asked first)
-        cfgShowOut(`<div class="err-inline">${esc(t)} is named in ${namedIn(e, true)}: change those first</div>`);
+        cfgShowOut(`<div class="err-inline">${esc(t)} is named in ${namedIn(e, true)}: change those first</div>`); reveal('#cfg-out');
         toast(`${t} is named in ${namedIn(e)}: change those first`, {kind: 'error'});
         return;
       }
@@ -224,11 +237,15 @@ async function cfgAction(what) {
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
       toast(`Removed ${t} from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; go({view: 'config'}, {push: false});
     } else if (what === 'test') {
-      cfgShowOut('<p class="meta">Testing…</p>');
+      cfgShowOut('<p class="meta">Testing…</p>', '#cfg-test');
       const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
-      cfgShowOut(`<p class="help">ssh, the root, git and the environment (with the machine's env and wrapper; each of its environments):</p><pre>${esc(r.output)}</pre>`);
+      cfgShowOut(`<p class="help">ssh, the root, git and the environment (with the machine's env and wrapper; each of its environments):</p><pre>${esc(r.output)}</pre>`, '#cfg-test');
     }
-  } catch (e) { cfgShowOut(`<div class="err-inline">${esc(e.message)}</div>`); if (what !== 'test') toastError(e); }
+  } catch (e) {
+    const err = `<div class="err-inline">${esc(e.message)}</div>`;
+    if (what === 'test') return cfgShowOut(err, '#cfg-test');
+    cfgShowOut(err); toastError(e, what === 'save' ? 'Not saved: ' : 'Not deleted: '); reveal('#cfg-out');  // (an error toast: until closed)
+  }
 }
 
 // The form or TOML differs from the machine or code as shown (cfgDirty: something was typed or clicked there; a field
