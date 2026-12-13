@@ -1,8 +1,10 @@
 """The Runs view: switching study (the list's highlight and the new study loading at once; a late answer of the study
 left dropped); the list of studies in view (sticky, its own scroll, the study chosen in its sight; narrow: a short box
-above the study); the points chosen (a box ticks all repeats of its point, tick-all, shift-click ranges, clear)."""
+above the study; the filter, two lines a study, the deleted ones readable); the points chosen (a box ticks all
+repeats of its point, tick-all, shift-click ranges, clear)."""
 
 import json
+import re
 import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules
@@ -94,12 +96,18 @@ class StudySwitchTest(PageTest):
 
 
 class RunsListTest(PageTest):
-  """25 studies more: the list longer than the window, so it scrolls on its own."""
+  """25 studies more: the list longer than the window, so it scrolls on its own; gone1 removed (under Deleted)."""
 
   @classmethod
   def prepare(cls, sb):
     for i in range(1, 26):
       sb.add_study(f"list-{i:02}")
+    sb.add_study("gone1")
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    cls.sb.post("/api/study/gone1/delete", {})
 
   def at(self, w, h, hash_):
     self.viewport = {"width": w, "height": h}
@@ -168,6 +176,77 @@ class RunsListTest(PageTest):
     self.assertEqual(pg.eval_on_selector("#run-list", "e => getComputedStyle(e).position"), "static")
     self.assertLessEqual(self.rect(pg, "#run-list")["height"], 0.35 * 900 + 2)
     self.assertLess(self.rect(pg, "#run-view")["top"], 900)
+
+  def names(self, pg):  # (the studies listed, not the deleted ones)
+    return [x.strip() for x in pg.locator("#run-items > a.item .ttl").all_inner_texts()]
+
+  def test_filter(self):
+    """Each word in a study's name, title, codes or machines; the open one stays listed; drawn anew (a poll) the box keeps
+    its focus and caret; Escape empties it."""
+    pg = self.at(1400, 800, "#/runs/list-01")
+    page_modules(pg)
+    pg.locator("#run-q").fill("list-2")
+    expect(pg.locator("#run-items > a.item")).to_have_count(7)
+    self.assertEqual(self.names(pg), ["list-01", *(f"list-{i}" for i in range(20, 26))])  # (list-01: open)
+    expect(pg.locator("#run-items")).not_to_contain_text("gone1")
+    pg.eval_on_selector("#run-q", "e => e.setSelectionRange(2, 2)")
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(500)
+    self.assertTrue(pg.evaluate("document.activeElement === document.querySelector('#run-q')"), "the box lost its focus")
+    self.assertEqual(pg.eval_on_selector("#run-q", "e => e.selectionStart"), 2)
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#run-q")).to_have_value("")
+    expect(pg.locator("#run-items > a.item")).to_have_count(26)  # (list-01 … list-25 and demo; gone1 deleted)
+    pg.locator("#run-q").fill("zzz")
+    expect(pg.locator("#run-items")).to_contain_text("No study matches “zzz”")
+    pg.reload()  # (kept for the tab's session)
+    expect(pg.locator("#run-q")).to_have_value("zzz")
+    expect(pg.locator("#run-items > a.item")).to_have_count(1)
+    pg.evaluate("sessionStorage.clear()")
+
+  def test_slash_focuses_filter(self):
+    pg = self.open("#/runs", wait="#run-items a.item")
+    pg.evaluate("document.activeElement.blur()")
+    pg.keyboard.press("/")
+    self.assertTrue(pg.evaluate("document.activeElement === document.querySelector('#run-q')"), "/ did not focus the filter")
+    expect(pg.locator("#run-q")).to_have_value("")
+
+  def test_item_two_lines(self):
+    """A study in two lines (its title, its codes and machines); its codes and machines in full in its title."""
+    pg = self.at(1400, 800, "#/runs/list-01")
+    hs = pg.eval_on_selector_all("#run-items > a.item", """xs => xs.map(x => [x.getBoundingClientRect().height,
+      x.querySelector('.ttl').getBoundingClientRect().height])""")  # (a line: the title's)
+    self.assertEqual(len(hs), 26)
+    for h, line in hs:
+      self.assertLess(h, 3 * line)
+    title = pg.locator('#run-items a.item[href="#/runs/list-01"]').get_attribute("title")
+    self.assertIn("machines: local%default", title)
+    self.assertIn("codes: demo", title)
+    expect(pg.locator('#run-items a.item[href="#/runs/list-01"] > .meta')).to_have_text("demo · 1 machine")
+
+  def test_deleted_stays_open_and_reads(self):
+    pg = self.at(1400, 800, "#/runs/list-01")
+    page_modules(pg)
+    d = pg.locator('#run-items details.cfgdel')
+    expect(d.locator("summary")).to_have_text("Deleted (1)")
+    d.locator("summary").click()
+    expect(d).to_have_attribute("open", "")
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(300)
+    expect(d).to_have_attribute("open", "")
+    item = d.locator("a.item")
+    expect(item).to_contain_text(re.compile(r"removed .* ago"))
+    self.assertNotIn("study,", item.inner_text())
+
+  def test_filter_box_stays_when_list_scrolls(self):
+    pg = self.at(1400, 600, "#/runs/list-01")
+    pg.eval_on_selector("#run-list", "e => { e.scrollTop = e.scrollHeight; }")
+    pg.wait_for_timeout(200)
+    q, b = self.rect(pg, "#run-q"), self.rect(pg, "#run-list")
+    self.assertGreaterEqual(q["top"], b["top"])
+    self.assertLessEqual(q["bottom"], b["bottom"])
+    self.assertGreater(pg.eval_on_selector("#run-list", "e => e.scrollTop"), 0)
 
 
 class RunsPageTest(Runs, PageTest):

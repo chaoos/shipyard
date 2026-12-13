@@ -20,7 +20,7 @@ import {canLeave, go, runsNew, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
 import {movable, valuesText} from './dialogs.js';
-import {RUN_FAILED, oldWhy, outdatedOf} from './facts.js';
+import {RUN_FAILED, oldWhy, outdatedOf, studyMatch} from './facts.js';
 import {postHtml} from './post.js';
 import {DONE_CHIP, RUN_ENDED, UNDER_WAY, WARM_TIP, bOn, bselKey, countChips, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, trialOn, trialStatesHtml, warmBadge} from './study.js';
 import {verifyHtml, verifyTabLabel} from './verify.js';
@@ -55,10 +55,10 @@ export async function loadRunLog() {
 export function renderRun() { renderRunList(); renderRunInnerKeep(); }
 export function renderRunList({poll = false} = {}) {
   const ph = placeholder(runList, {isEmpty: l => !l.length, empty: 'No studies yet: <b>+ New</b>.', retry: 'studies'});  // (loading, failed, none)
-  paint($('#run-list'), `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${ph ?? runList.map(st => `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="${esc(formatRoute({view: 'runs', study: st.name, trial: trialOn(st.name)}))}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
-    <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc((st.codes || [st.code]).map(cT).join(', '))} · ${esc(st.targets.map(tT).join(', '))}`}</span>
-    ${st.counts && Object.keys(st.counts).length || st.done ? `<span class="meta">${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, '', st.outdated)}</span>` : ''}
-    ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')}${deletedHtml(runMeta.deleted)}`, {poll, again: () => renderRunList()});
+  const q = app.runQ, shown = ph ? [] : runList.filter(st => st.name === app.runSel || studyMatch(st, q, {cT, tT}));  // (the open one stays listed)
+  const none = q.trim() && !shown.some(st => st.name !== app.runSel) ? `<p class="meta" style="padding:0 8px">No study matches “${esc(q)}”</p>` : '';
+  paint($('#run-items'), `${ph ?? shown.map(runItemHtml).join('') + none}${deletedHtml((runMeta.deleted || []).filter(x => studyMatch(x, q)), {kind: false})}`,
+    {poll, again: () => renderRunList()});
   // (the study chosen, in the list's sight: once it is listed and shown; one not in the list asked for before, e.g.
   // made or restored since: when a later one lists it)
   const list = $('#run-list');
@@ -66,6 +66,19 @@ export function renderRunList({poll = false} = {}) {
     app.runListReveal = false;
     listReveal(list, {top: (list.querySelector('.lhead') || {}).offsetHeight || 0});
   }
+}
+// A study in the list: its title (its name too, when another), then its counts (its codes and machines while it has
+// only runs to run); the rest in its title: its codes and machines in full, what is new since it was looked at, its directory
+function runItemHtml(st) {
+  const codes = (st.codes || [st.code]).filter(Boolean).map(cT), targets = (st.targets || []).map(tT), nw = runsNew(st.name);
+  const machines = new Set((st.targets || []).map(t => t.split('%')[0])).size;
+  const ran = Object.keys(st.counts || {}).some(k => k !== 'new') || st.outdated > 0;  // (not only runs to run)
+  const newText = sumOf(nw) ? `new: ${Object.entries(nw).map(([k, n]) => `${n} ${k}`).join(', ')} since you last looked` : '';
+  const tip = [st.title || st.name, st.title && st.title !== st.name ? st.name : '', ...st.error ? [] : [`codes: ${codes.join(', ')}`, `machines: ${targets.join(', ')}`],
+    newText, st.dir || st.path || ''].filter(Boolean).join('\n');
+  return `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${newText ? ' new' : ''}" href="${esc(formatRoute({view: 'runs', study: st.name, trial: trialOn(st.name)}))}" title="${esc(tip)}"><span class="ttl">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}</span>
+    <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : ran || st.done ? `${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, '', st.outdated)}`
+      : `${esc(codes.join(', '))} · ${machines} machine${machines > 1 ? 's' : ''}`}</span></a>`;
 }
 // The study drawn anew (paint: the tables and logs stay where they were scrolled to, one at its end follows it; the
 // field in focus keeps it, its caret and selection; caretEnd: the caret at its end, a click's being on the copy gone).
@@ -166,6 +179,21 @@ function runInnerHtml() {
     ${app.runPick && app.runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
 }
 export function wireRunList() {
+  $('#run-h4').innerHTML = `${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button>`;
+  // the filter: kept for the tab's session; Escape empties it (not more: a run open stays)
+  const rq = $('#run-q');
+  try { app.runQ = sessionStorage.getItem('shipyard.runq') || ''; } catch { }
+  rq.value = app.runQ;
+  rq.addEventListener('input', () => {
+    app.runQ = rq.value;
+    try { sessionStorage.setItem('shipyard.runq', app.runQ); } catch { }
+    renderRunList();
+  });
+  rq.addEventListener('keydown', ev => {
+    if (ev.key !== 'Escape' || !rq.value) return;
+    ev.stopPropagation();
+    rq.value = ''; rq.dispatchEvent(new Event('input'));
+  });
   $('#run-list').addEventListener('click', ev => {
     if (!ev.target.closest('[data-rnew]')) return;
     if (!app.runNew || view !== 'run') return go({view: 'runs', isNew: true}, {load: false});  // (drawn now, not again once the list is in: what is typed stays)

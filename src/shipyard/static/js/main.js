@@ -40,6 +40,7 @@ wireDiagFlags();
 wireCombo();
 wireShortcuts();  // (after the combo box: an open list keeps its keys)
 shortcut('/', () => view === 'builds' && !typing(), () => { $('#mq').focus(); $('#mq').select(); });
+shortcut('/', () => view === 'run' && !typing(), () => $('#run-q').focus());
 shortcut('Mod+s', () => view === 'config' && app.cfgTab !== 'history' && !!$('#cfg-editor .editor [data-cfg=save]'),
   () => $('#cfg-editor .editor [data-cfg=save]').click());  // (as a click: busy, its errors in sight)
 // Escape: the topmost panel closed (not in a code editor: Escape then Tab leaves it), the focus back where it came from

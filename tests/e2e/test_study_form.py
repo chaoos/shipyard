@@ -931,7 +931,9 @@ class StudyFormTitlesTest(PageTest):
 
   def test_list_header_and_runs_by_title(self):
     pg = self.open("#/runs/demo")
-    expect(pg.locator('#run-list a[href="#/runs/demo"] .meta').first).to_have_text("Demo app · Box%default")
+    item = pg.locator('#run-list a[href="#/runs/demo"]')
+    expect(item.locator("> .meta")).to_have_text("Demo app · 1 machine")
+    expect(item).to_have_attribute("title", re.compile(r"codes: Demo app\nmachines: Box%default\n"))
     view = pg.locator("#run-view .detail")
     expect(view).to_contain_text("Demo app · targets Box%default")
     expect(view.locator("table.runs th").last).to_have_text("Box%default")

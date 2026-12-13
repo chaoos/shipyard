@@ -140,12 +140,14 @@ async function vhistRestore(n) {
     app.cfgTab = 'toml'; app.cfgShown = null; renderCfgEditor(); syncRoute();
   }
 }
-// the removed machines, codes (the configuration's list) and studies (the studies' list): their histories, to restore one
-export const deletedHtml = xs => !(xs || []).length ? '' : `<div class="sep"></div><details class="cfgdel" data-k="deleted"><summary class="meta" style="padding:0 8px;cursor:pointer">Deleted (${xs.length})</summary>${xs.map(x => {
+// the removed machines, codes (the configuration's list) and studies (the studies' list): their histories, to restore one.
+// kind: what it was said too ('code, removed …': the configuration's list has two kinds; the studies' list one)
+export const deletedHtml = (xs, {kind = true} = {}) => !(xs || []).length ? '' : `<div class="sep"></div><details class="cfgdel" data-k="deleted"><summary class="meta" style="padding:0 8px;cursor:pointer">Deleted (${xs.length})</summary>${xs.map(x => {
   const what = {machines: 'machine', codes: 'code', studies: 'study'}[x.kind];
   const named = x.title && x.title !== x.name;  // (by its title; the id in the tooltip, a study's beside it)
+  const when = kind ? `${what}, removed ${ago(x.at)}${x.note ? ' ' + x.note : ''}` : `removed ${ago(x.at)}${x.note ? ` (${x.note})` : ''}`;
   return `<a class="item" data-hdel="${x.kind}" data-hkey="${esc(x.key)}" data-hlabel="${esc(`Removed ${what} ${x.title || x.name}`)}" title="${named ? `id ${esc(x.name)}: ` : ''}Its versions until it was removed; restore one">${ico(what)}${esc(x.title || x.name)}${named && x.kind === 'studies' ? ` <span class="meta mono">${esc(x.name)}</span>` : ''}
-    <span class="meta">${what}, removed ${ago(x.at)}${x.note ? ' ' + esc(x.note) : ''}</span></a>`;
+    <span class="meta" title="${esc(when)}">${esc(when)}</span></a>`;
 }).join('')}</details>`;
 // A unified diff (its lines, without the file lines), each line with the file's line number: of the new file, a
 // removed line of the old one's (shown with Line numbers)

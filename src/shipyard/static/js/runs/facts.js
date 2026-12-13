@@ -1,4 +1,4 @@
-// What a run is, read one way everywhere: whether it is outdated, its state's place among the counts (pure: no imports)
+// What a run is, read one way everywhere: whether it is outdated, its state's place among the counts; the studies' filter (pure: no imports)
 export const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
 // why a run is not as it would run now: of a run of the plan (r.run.outdated) or of /runs and /process (r.outdated)
 export const outdatedOf = x => (x && x.run && x.run.outdated) || (x && x.outdated) || [];
@@ -10,3 +10,11 @@ export const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...outdatedO
 const COUNT_ORDER = ['running', 'pending', 'submitting', 'waiting', 'completed', 'outdated', ...RUN_FAILED, 'problem', 'new'];
 const countRank = k => COUNT_ORDER.includes(k) ? COUNT_ORDER.indexOf(k) : COUNT_ORDER.length;  // (a state it does not know: last)
 export const countEntries = counts => Object.entries(counts || {}).sort((a, b) => countRank(a[0]) - countRank(b[0]));
+// A study the list's filter keeps: each word typed in its name, title, codes or machines (ids, and titles: cT, tT)
+export function studyMatch(st, q, {cT = c => c, tT = t => t} = {}) {
+  const words = (q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const codes = (st.codes || [st.code]).filter(Boolean), targets = st.targets || [];
+  const hay = [st.name, st.title, ...codes, ...codes.map(cT), ...targets, ...targets.map(tT)].filter(Boolean).join(' ').toLowerCase();
+  return words.every(w => hay.includes(w));
+}

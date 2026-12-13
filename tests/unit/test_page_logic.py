@@ -1,6 +1,7 @@
 """The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
 Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
-counts), where a code is built and what its by tables are for (config/where.js), a path shortened (lib/util.js)."""
+counts, the studies' filter), where a code is built and what its by tables are for (config/where.js), a path shortened
+(lib/util.js)."""
 
 import unittest
 
@@ -202,6 +203,16 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(run_js("runs/facts.js", "m.countEntries({new: 1, completed: 2, failed: 1}).map(([k]) => k)"), ["completed", "failed", "new"])
     self.assertEqual(run_js("runs/facts.js", "m.countEntries({odd: 1, new: 1, outdated: 1, running: 1}).map(([k]) => k)"),
                      ["running", "outdated", "new", "odd"])
+
+  def test_study_match(self):
+    """The studies' filter: each word in the name, title, codes or machines (any case); none typed: all."""
+    st = "{name: 'sweep', title: 'CG sweep', codes: ['quda'], targets: ['daint%gnu']}"
+    got = run_js("runs/facts.js", f"['cg', 'QUDA daint', 'swe', '', '  ', 'qudax', 'sweep x'].map(q => m.studyMatch({st}, q))")
+    self.assertEqual(got, [True, True, True, True, True, False, False])
+    # by the titles of its codes and machines too (the list's cT, tT); one code (code), no targets: an error's
+    got = run_js("runs/facts.js", f"""[m.studyMatch({st}, 'kokkos alps', {{cT: c => 'Kokkos', tT: t => 'Alps%gnu'}}),
+      m.studyMatch({st}, 'kokkos'), m.studyMatch({{name: 'x', code: 'demo'}}, 'dem'), m.studyMatch({{name: 'x', title: 'x'}}, 'y')]""")
+    self.assertEqual(got, [True, False, True, False])
 
 
 # machines as /api/config gives them (their forms): gpua and gpun with a var gpu, plain without, bare without environments
