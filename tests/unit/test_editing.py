@@ -1,4 +1,4 @@
-"""editing.py: saving machines and codes (each into a file of its own, checked as a whole first; a new one numbered, its
+"""editing.py: saving machines and codes (each into a file of its own, checked as a whole first, a draft of it shown; a new one numbered, its
 title checked; renames of variants and environments taking their builds along, and of a machine or code by hand
 theirs and its history), deleting them, build types, and the hosts of ~/.ssh/config (a fake one under the sandbox's
 HOME); cleanup.py: the clean-up of a machine (orphans, prune, in the background)."""
@@ -13,11 +13,13 @@ import tomllib
 import unittest
 import warnings
 from pathlib import Path
+from unittest import mock
 
 from tests.support import GIT_ENV, Sandbox
 
 from shipyard.common import FieldError
 from shipyard.editing import ssh_hosts
+from shipyard.forms import to_form
 from shipyard.hub import NotFound
 from shipyard.params import instance_dir
 
@@ -223,14 +225,14 @@ class SaveEntityTest(YardCase):
     with self.assertRaisesRegex(ValueError, "nope"):
       self.y.save_entity("codes", "demo", raw=bad)
     self.assertEqual((self.sb.cfg_dir / "codes" / "demo.toml").read_text(), before)
-    # dry: nothing written, the error said
-    r = self.y.save_entity("codes", "demo", raw=bad, dry=True)
+    # a draft: nothing written, the error said
+    r = self.y.config_draft("codes", "demo", raw=bad)
     self.assertIn("nope", r["error"])
     self.assertEqual(r["file"], str(self.sb.cfg_dir / "codes" / "demo.toml"))
     self.assertEqual((self.sb.cfg_dir / "codes" / "demo.toml").read_text(), before)
 
-  def test_dry_run_returns_the_toml_and_where_without_writing(self):
-    r = self.y.save_entity("machines", "shared", form={"root": "/nowhere/dry", "envs": {"a": {}}}, dry=True)
+  def test_draft_returns_the_toml_and_where_without_writing(self):
+    r = self.y.config_draft("machines", "shared", form={"root": "/nowhere/dry", "envs": {"a": {}}})
     self.assertIsNone(r["error"])
     self.assertEqual(r["file"], str(self.sb.cfg_dir / "machines" / "shared.toml"))
     self.assertEqual(tomllib.loads(r["toml"]), {"machines": {"shared": {"root": "/nowhere/dry", "envs": {"a": {}}}}})
@@ -387,6 +389,149 @@ class RenameTest(YardCase):
     self.assertEqual({b["machine"] for b in self.builds()}, {"spare"})
     self.assertIsNone(self.builds(id=a)[0]["renamed_from"])
     self.assertEqual(self.builds(id=other)[0]["renamed_from"], "demo:default@spare%e1")
+
+
+class ConfigDraftTest(YardCase):
+  """config_draft: the Summary's reply (each build with the draft and as saved, the stale ones, every file's diff, the
+  form of a TOML, the base); it never raises for a problem of the draft, and renders the saved configuration once."""
+
+  def prepare(self, sb):
+    sb.write("machines/local.toml", f"""\
+      [machines.local]
+      root = "{sb.root}"
+      jobs = 2
+      run = {{ scheduler = "slurm", launch = "srun" }}
+      [machines.local.envs.default]
+      [machines.local.envs.gnu]
+      """)
+
+  def demo(self, **changes):
+    return to_form("codes", {**self.y.config().codes["demo"], **changes})
+
+  def target(self, r, machine, variant="default", code="demo"):
+    return next(t for t in r["targets"] if (t["code"], t["machine"], t["variant"]) == (code, machine, variant))
+
+  def test_a_variant_that_does_not_render_is_named(self):
+    r = self.y.config_draft("codes", "demo", form=self.demo(variants={"mine": {"cmake": {"preset": "nosuch"}}}))
+    self.assertEqual(r["errors"], [])
+    bad = self.target(r, "local%default", "mine")
+    self.assertIn("nosuch", bad["error"])
+    self.assertEqual((bad["was"], bad["new"]), (None, True))
+    self.assertIn("nosuch", r["error"])
+    ok = self.target(r, "local%gnu")
+    self.assertEqual((ok["error"], ok["was"], ok["new"], ok["stale"]), (None, None, False, False))
+    self.assertEqual(len(r["targets"]), 4)  # (its builds: 2 variants on 2 targets)
+
+  def test_another_build_that_fails_anew_is_named(self):
+    self.sb.write("codes/user.toml", '[codes.user]\npath = "/nowhere/user"\nmachines = ["local"]\nbuild = "make"\nneeds = ["demo"]\n')
+    self.sb.write("codes/other.toml", '[codes.other]\npath = "/nowhere/other"\nmachines = ["local"]\n')  # (no build command)
+    self.reload()
+    self.assertIn(("other", "local%default", "default"), self.y.render_errors(self.y.config()))
+    r = self.y.config_draft("codes", "demo", form=self.demo(needs=["user"]))
+    t = self.target(r, "local%default", code="user")
+    self.assertIn("circular needs", t["error"])
+    self.assertEqual((t["was"], t["new"]), (None, False))
+    self.assertEqual(r["error"], self.target(r, "local%default")["error"] + " (and 3 more)")
+    self.assertNotIn("other", {t["code"] for t in r["targets"]})  # (it fails as it did)
+
+  def test_unchanged_form_changes_nothing(self):
+    self.y.save_entity("codes", "demo", form=self.demo())  # (its file in the form's layout)
+    v = self.y.config_view()["codes"]["demo"]
+    r = self.y.config_draft("codes", "demo", form=v["form"], base=v["base"])
+    self.assertEqual((r["changed"], r["error"], r["stale"], r["dropped"]), (False, None, [], []))
+    self.assertEqual(r["files"], [{"file": str(self.sb.cfg_dir / "codes" / "demo.toml"), "action": "write", "diff": [], "same": True}])
+    self.assertEqual((r["base"], r["stale_base"]), (v["base"], False))
+    self.assertEqual(r["name"], "demo")
+
+  def test_a_configure_flag_makes_the_built_ones_stale(self):
+    self.build_row("demo", "local%gnu", "default")
+    r = self.y.config_draft("codes", "demo", form=self.demo(cmake={"options": {"FAST": "ON"}}))
+    self.assertEqual(r["stale"], [{"code": "demo", "machine": "local%gnu", "variant": "default"}])  # (not local%default: never built)
+    self.assertEqual((self.target(r, "local%gnu")["stale"], self.target(r, "local%default")["stale"]), (True, False))
+    self.assertTrue(r["changed"])
+    f = r["files"][0]
+    self.assertEqual((f["action"], f["same"]), ("write", False))
+    self.assertEqual([x for x in f["diff"] if x.startswith("+cmake")], ['+cmake = { options = { FAST = "ON" } }'])
+    self.assertEqual(f["diff"][0][:3], "@@ ")  # (the lines from the first hunk on: as history_diff's)
+
+  def test_bad_toml_is_said_not_raised(self):
+    r = self.y.config_draft("codes", "demo", raw="[codes.demo")
+    self.assertTrue(r["errors"][0]["msg"].startswith("TOML:"), r["errors"])
+    self.assertEqual((r["toml"], r["error"], r["files"]), (None, r["errors"][0]["msg"], []))
+    r = self.y.config_draft("codes", "demo", raw=f'[codes.demo2]\npath = "{self.sb.code}"\n')
+    self.assertEqual(r["errors"][0]["path"], ["id"])
+    with self.assertRaises(NotFound):
+      self.y.config_draft("codes", "nosuch", form={})
+    with self.assertRaises(NotFound):
+      self.y.config_draft("studies", "demo", form={})
+
+  def test_a_new_one_is_created_under_the_next_id(self):
+    n = self.y.config_view()["next_id"]["codes"]
+    r = self.y.config_draft("codes", None, form={"title": "Fresh", "path": str(self.sb.code), "build_system": "cmake"})
+    f = self.sb.cfg_dir / "codes" / f"{n}.toml"
+    self.assertEqual((r["name"], r["id"], r["file"], r["base"]), (n, n, str(f), None))
+    self.assertEqual([(x["file"], x["action"], x["same"]) for x in r["files"]], [(str(f), "create", False)])
+    self.assertEqual({t["new"] for t in r["targets"]}, {True})
+    self.assertEqual({(t["code"], t["machine"]) for t in r["targets"]}, {(n, "local%default"), (n, "local%gnu")})
+    self.assertFalse(f.exists())
+
+  def test_raw_gives_its_form(self):
+    raw = f'[codes.demo]\npath = "{self.sb.code}"  # the clone\nmachines = ["local"]\nbuild = "make"\n'
+    r = self.y.config_draft("codes", "demo", raw=raw)
+    self.assertEqual(r["form"], to_form("codes", tomllib.loads(raw)["codes"]["demo"]))
+    self.assertEqual(r["toml"], raw)
+    self.assertNotIn("form", self.y.config_draft("codes", "demo", form=self.demo()))
+
+  def test_moving_out_of_a_shared_file_lists_both(self):
+    self.sb.write("shipyard.toml", 'studies = ["studies/*/study.toml"]\n\n[machines.shared]\nroot = "/nowhere/shared"\n')
+    self.reload()
+    r = self.y.config_draft("machines", "shared", form={"root": "/nowhere/shared"})
+    own, main = r["files"]
+    self.assertEqual((own["file"], own["action"], own["same"]), (str(self.sb.cfg_dir / "machines" / "shared.toml"), "create", True))
+    self.assertEqual((main["file"], main["action"]), (str(self.sb.config), "write"))
+    self.assertIn("-[machines.shared]", main["diff"])
+    self.assertTrue(r["changed"])
+
+  def test_renamed_environment_is_the_same_build(self):
+    self.build_row("demo", "local%gnu", "default")
+    form = to_form("machines", self.y.config().machines["local"])
+    form["envs"] = {"default": form["envs"]["default"], "gcc": form["envs"]["gnu"]}
+    r = self.y.config_draft("machines", "local", form=form, renames={"gnu": "gcc"})
+    t = self.target(r, "local%gcc")
+    self.assertEqual((t["new"], t["stale"]), (False, True))  # (its builds go along, built in other directories)
+    self.assertIn({"code": "demo", "machine": "local%gcc", "variant": "default"}, r["stale"])
+    self.assertEqual(r["dropped"], [])
+    r = self.y.config_draft("machines", "local", form=form)  # (not renamed: gnu's builds no longer built, gcc's new)
+    self.assertEqual(r["dropped"], [{"code": "demo", "machine": "local%gnu", "variant": "default"}])
+    self.assertTrue(self.target(r, "local%gcc")["new"])
+
+  def test_base_tells_a_stale_page(self):
+    v = self.y.config_view()["machines"]["local"]
+    self.assertEqual(len(v["base"]), 16)
+    p = self.sb.cfg_dir / "machines" / "local.toml"
+    p.write_text(p.read_text() + "# changed by hand\n")
+    self.reload()
+    r = self.y.config_draft("machines", "local", form=v["form"], base=v["base"])
+    self.assertNotEqual(r["base"], v["base"])
+    self.assertTrue(r["stale_base"])
+    self.assertEqual(r["files"][0]["same"], True)  # (the comment goes: the same table)
+
+  def test_the_saved_configuration_is_rendered_once(self):
+    saved, calls, render = self.y.config(), [], self.y.render
+
+    def counted(*a, **kw):
+      calls.append(self.y._config is saved)
+      return render(*a, **kw)
+    with mock.patch.object(self.y, "render", counted):
+      self.y.config_draft("codes", "demo", form=self.demo(build_type="Debug"))
+      first = calls.count(True)
+      self.y.config_draft("codes", "demo", form=self.demo(build_type="RelWithDebInfo"))
+    self.assertEqual((first, calls.count(True)), (2, 2))  # (demo on local%default and local%gnu)
+    self.assertEqual(calls.count(False), 4)  # (each draft rendered)
+    self.y.set_setting(f"root:local:{self.sb.root}", str(self.sb.root))  # (a root resolved: rendered anew)
+    with mock.patch.object(self.y, "render", counted):
+      self.y.config_draft("codes", "demo", form=self.demo())
+    self.assertEqual(calls.count(True), 4)
 
 
 class DeleteAndViewTest(YardCase):

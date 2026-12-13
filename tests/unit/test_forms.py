@@ -664,15 +664,15 @@ class SaveEntityTest(unittest.TestCase):
       self.y.save_entity("machines", None, form={"title": "local", "root": "/r"}, create=True)
     self.assertEqual(sorted(p.name for p in (self.sb.cfg_dir / "machines").iterdir()), files)
 
-  def test_dry_shows_toml_and_problem_without_writing(self):
+  def test_draft_shows_toml_and_problem_without_writing(self):
     form = to_form("codes", {"title": "Drafted", "path": str(self.sb.code), "machines": ["local"], "build_system": "cmake"})
     n = self.y.config_view()["next_id"]["codes"]
-    r = self.y.save_entity("codes", None, form=form, create=True, dry=True)
+    r = self.y.config_draft("codes", None, form=form)
     self.assertIsNone(r["error"])
     self.assertEqual(tomllib.loads(r["toml"]), {"codes": {n: {"title": "Drafted", "path": str(self.sb.code), "machines": ["local"],
                                                               "build_system": "cmake"}}})
     form["machines"] = ["nosuch"]
-    r = self.y.save_entity("codes", None, form=form, create=True, dry=True)
+    r = self.y.config_draft("codes", None, form=form)
     self.assertIn("nosuch", r["error"] or "")
     self.assertFalse((self.sb.cfg_dir / "codes" / f"{n}.toml").exists())
     self.assertEqual(self.y.config_view()["next_id"]["codes"], n)  # (nothing taken)

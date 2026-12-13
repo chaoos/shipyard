@@ -47,6 +47,7 @@ class Yard(Editing, Cleanup, Render, Remotes, Status, Jobs, Runs, History, Tunne
     self.version_cv = threading.Condition()  # (waited on by the page's event streams)
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
     self._config, self.config_error = None, None
+    self._render_all = None  # (the saved configuration, its roots, render_all of it)
     self.db = sqlite3.connect(state_dir / "shipyard.sqlite", check_same_thread=False, timeout=30)
     self.db.row_factory = sqlite3.Row
     self.db.execute("PRAGMA journal_mode=WAL")

@@ -1,6 +1,8 @@
 """Editing the configuration (the page)."""
 
 from __future__ import annotations
+import difflib
+import hashlib
 import json
 import re
 import tomllib
@@ -35,9 +37,9 @@ class Editing:
     for kind in ("machines", "codes"):
       for name, d in getattr(cfg, kind).items():
         f, alone = cfg.origin[(kind, name)], cfg.alone(kind, name)
-        text = cfg.read(f)
+        raw = self.entity_now(cfg, kind, name)
         out[kind][name] = {"id": name, "title": cfg.title(kind, name), "form": to_form(kind, d), "file": str(f), "alone": alone,
-                           "raw": text if alone else entity_text(text, kind, name)[0]}
+                           "raw": raw, "base": text_base(raw)}
         if kind == "codes":
           out[kind][name]["refs"] = clone_refs(d.get("path", ""), kinds=True)  # (for its branch field)
           try:
@@ -83,90 +85,90 @@ class Editing:
                        "inline table?): move it into a file of its own by hand")
     return f, rest
 
+  def entity_plan(self, kind, name, form=None, raw=None, create=False, data=None, renames=None, draft=False) -> dict:
+    """What saving a machine or code would write, after every check that comes before writing (its TOML, its id, its
+    title, the file it goes into): {cfg (the configuration now), new (its id), data (its table), text (its TOML),
+    overrides {file: text}, target (its file)}. draft: a title missing or taken is not refused (its Summary says so).
+    Under self.lock."""
+    if kind not in ("machines", "codes"):
+      raise NotFound(f"No such kind: {kind} (machines, codes)")
+    what = kind[:-1]
+    cfg = self.config()
+    if not create and (kind, name) not in cfg.origin:
+      raise NotFound(f"No {what} {name}")
+    if raw is not None:
+      try:
+        parsed = tomllib.loads(raw)
+      except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"TOML: {e}") from None
+      names = list(parsed.get(kind, {}))
+      if set(parsed) != {kind} or len(names) != 1:
+        raise ValueError(f"Expected the tables of one {what}: [{kind}.ID], [{kind}.ID.…]")
+      new, text = names[0], raw.strip("\n") + "\n"
+      data = parsed[kind][new]
+      if not create and new != name:
+        raise FieldError(f"[{kind}.{new}]: the id of {what} {cfg.title(kind, name)} is {name} and does not change (its builds, "
+                         "runs and directories go by it): change its title", ["id"])
+      if not re.fullmatch(r"[\w-]+", new):
+        raise ValueError(f"[{kind}.{new}]: an id is letters, digits, _ and -")
+      if create and (kind, new) in cfg.origin:
+        raise ValueError(f"There is a {what} {new} already")
+      j = create and next((j for j in getattr(cfg, kind) if (cfg.explicit_title(kind, j) or "").casefold() == new.casefold()), None)
+      if j:
+        raise ValueError(f"{new} is the title of {what} {j}: choose another id")
+    else:
+      new = self.new_entity_id(kind, cfg) if create else name
+      if data is None:
+        form = form or {}
+        data = from_form(kind, form, new)
+        if kind == "codes":
+          needs_by_id(cfg, data)
+        if not create:  # (what the form does not show stays: edit it as TOML)
+          old = getattr(cfg, kind)[name]
+          if "run" in old and "run_env" not in form:
+            data["run"] = old["run"]
+          if "title" in old and "title" not in form:
+            data["title"] = old["title"]
+          if kind == "machines":
+            if "flags" in old and "flags" not in form:
+              data["flags"] = old["flags"]
+            back = {n: o for o, n in (renames or {}).items()}
+            for e, el in data.get("envs", {}).items():
+              was = (old.get("envs") or {}).get(back.get(e, e), {})
+              if "run" in was and "run_env" not in (form.get("envs") or {}).get(e, {}):
+                el["run"] = was["run"]
+              if "flags" in was and "flags" not in (form.get("envs") or {}).get(e, {}):
+                el["flags"] = was["flags"]
+        if not draft:
+          bad = self.title_problem(cfg, kind, new, data.get("title"), create)
+          if bad:
+            raise FieldError(bad, ["title"], what)
+      text = entity_toml(kind, new, data)
+    overrides, target = {}, cfg.dir / kind / f"{new}.toml"
+    if not create:
+      old, rest = self.without(cfg, kind, name)
+      if rest is None:
+        target = old  # (a file of its own already: it stays where it is)
+      else:
+        overrides[old] = rest
+    if target.exists() and target not in overrides and not (not create and target == cfg.origin[(kind, name)]):
+      raise ValueError(f"{target} exists already (and is not this {what}'s)")
+    overrides[target] = text
+    return {"cfg": cfg, "new": new, "data": data, "text": text, "overrides": overrides, "target": target}
+
   def save_entity(self, kind, name, form=None, raw=None, create=False, data=None, renames=None,
-                  explain=None, dry=False, origin=None, restore=None, restore_of=None) -> dict:
+                  origin=None, restore=None, restore_of=None) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<id>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written. Its id never changes (a new one
     from the form: the next number; as TOML: the table's key), its title can. Renaming variants of a code or
     environments of a machine (renames {old: new}; "": the machine without environments) moves their builds
-    (rename_history). dry: nothing written, the TOML it would write, where, and
-    what would be wrong with the configuration then (error: None if nothing). Each save is a version of it (history):
+    (rename_history). What it would write, without writing: config_draft. Each save is a version of it (history):
     origin (default: TOML or form), restore: the version it restores (restore_of: of a removed one, its history's key:
     the new one's history goes on from it)."""
-    if kind not in ("machines", "codes"):
-      raise NotFound(f"No such kind: {kind} (machines, codes)")
-    what = kind[:-1]
     with self.lock:
-      cfg = self.config()
-      if not create and (kind, name) not in cfg.origin:
-        raise NotFound(f"No {what} {name}")
-      if raw is not None:
-        try:
-          data = tomllib.loads(raw)
-        except tomllib.TOMLDecodeError as e:
-          raise ValueError(f"TOML: {e}") from None
-        names = list(data.get(kind, {}))
-        if set(data) != {kind} or len(names) != 1:
-          raise ValueError(f"Expected the tables of one {what}: [{kind}.ID], [{kind}.ID.…]")
-        new, text = names[0], raw.strip("\n") + "\n"
-        if not create and new != name:
-          raise FieldError(f"[{kind}.{new}]: the id of {what} {cfg.title(kind, name)} is {name} and does not change (its builds, "
-                           "runs and directories go by it): change its title", ["id"])
-        if not re.fullmatch(r"[\w-]+", new):
-          raise ValueError(f"[{kind}.{new}]: an id is letters, digits, _ and -")
-        if create and (kind, new) in cfg.origin:
-          raise ValueError(f"There is a {what} {new} already")
-        j = create and next((j for j in getattr(cfg, kind) if (cfg.explicit_title(kind, j) or "").casefold() == new.casefold()), None)
-        if j:
-          raise ValueError(f"{new} is the title of {what} {j}: choose another id")
-      else:
-        new = self.new_entity_id(kind, cfg) if create else name
-        if data is None:
-          form = form or {}
-          data = from_form(kind, form, new)
-          if kind == "codes":
-            needs_by_id(cfg, data)
-          if not create:  # (what the form does not show stays: edit it as TOML)
-            old = getattr(cfg, kind)[name]
-            if "run" in old and "run_env" not in form:
-              data["run"] = old["run"]
-            if "title" in old and "title" not in form:
-              data["title"] = old["title"]
-            if kind == "machines":
-              if "flags" in old and "flags" not in form:
-                data["flags"] = old["flags"]
-              back = {n: o for o, n in (renames or {}).items()}
-              for e, el in data.get("envs", {}).items():
-                was = (old.get("envs") or {}).get(back.get(e, e), {})
-                if "run" in was and "run_env" not in (form.get("envs") or {}).get(e, {}):
-                  el["run"] = was["run"]
-                if "flags" in was and "flags" not in (form.get("envs") or {}).get(e, {}):
-                  el["flags"] = was["flags"]
-          if not dry and explain is None:  # (a draft without a title yet: its Summary says so)
-            bad = self.title_problem(cfg, kind, new, data.get("title"), create)
-            if bad:
-              raise FieldError(bad, ["title"], what)
-        text = entity_toml(kind, new, data)
-      overrides, target = {}, cfg.dir / kind / f"{new}.toml"
-      if not create:
-        old, rest = self.without(cfg, kind, name)
-        if rest is None:
-          target = old  # (a file of its own already: it stays where it is)
-        else:
-          overrides[old] = rest
-      if target.exists() and target not in overrides and not (not create and target == cfg.origin[(kind, name)]):
-        raise ValueError(f"{target} exists already (and is not this {what}'s)")
-      overrides[target] = text
-      if dry:
-        try:
-          self.check_renders(cfg, Config(cfg.path, overrides))
-          err = None
-        except Exception as e:  # (any problem of the configuration with it: shown, not raised)
-          err = str(e)
-        return {"toml": text, "file": str(target), "id": new, "error": err}
-      if explain is not None:  # (nothing written: how the commands of a build would come about with these settings)
-        return self.explain_draft(cfg, overrides, new, explain)
+      p = self.entity_plan(kind, name, form=form, raw=raw, create=create, data=data, renames=renames)
+      cfg, new, text, overrides, target, what = p["cfg"], p["new"], p["text"], p["overrides"], p["target"], kind[:-1]
       after = Config(cfg.path, overrides)
       self.check_renders(cfg, after)  # (raises if the configuration would not be valid)
       if create and restore_of:
@@ -181,21 +183,118 @@ class Editing:
         self.history_saved(kind, new, "restore" if restore else "created" if create else origin or ("TOML" if raw is not None else "form"),
                            "; ".join(notes) or None, {"TOML": text})
       moved = []
-      if kind == "codes" and not create:
-        was, now = cfg.variants(name), after.variants(name)
-        for old_v, new_v in (renames or {}).items():
-          if old_v in was and old_v not in now and new_v in now and new_v not in was:
-            moved.append(f"variant {old_v} → {new_v}: {self.rename_history('variants', old_v, new_v, code=name)} builds")
-      if kind == "machines" and not create:
-        was = {env_of(t) or "" for t in cfg.target_names(name)} | ({""} if name in cfg.no_envs else set())  # ("": its builds without one)
-        now = {env_of(t) or "" for t in after.target_names(name)}
-        for old_e, new_e in (renames or {}).items():
-          if old_e in was and old_e not in now and new_e in now and new_e not in was:
-            a, b = name + (f"%{old_e}" if old_e else ""), name + (f"%{new_e}" if new_e else "")
-            n = self.rename_history("machines", a, b)
-            if n:
-              moved.append(f"{'environment ' + old_e if old_e else 'builds without environment'} → {new_e or '(none)'}: {n} builds")
+      for o, n in (self.renamed_parts(cfg, after, kind, name, renames) if not create else {}).items():
+        if kind == "codes":
+          moved.append(f"variant {o} → {n}: {self.rename_history('variants', o, n, code=name)} builds")
+          continue
+        k = self.rename_history("machines", target_of(name, o), target_of(name, n))
+        if k:
+          moved.append(f"{'environment ' + o if o else 'builds without environment'} → {n or '(none)'}: {k} builds")
       return {"name": new, "id": new, "title": after.title(kind, new), "file": str(target), "moved": moved}
+
+  def renamed_parts(self, cfg: Config, after: Config, kind, name, renames) -> dict:
+    """Of renames ({old: new}: variants of code name, environments of machine name, "": its builds without one) those
+    that happen with after: the old one gone, the new one new."""
+    if not renames or (kind, name) not in after.origin:
+      return {}
+    if kind == "codes":
+      was, now = set(cfg.variants(name)), set(after.variants(name))
+    else:
+      was = {env_of(t) or "" for t in cfg.target_names(name)} | ({""} if name in cfg.no_envs else set())  # ("": its builds without one)
+      now = {env_of(t) or "" for t in after.target_names(name)}
+    return {o: n for o, n in renames.items() if o in was and o not in now and n in now and n not in was}
+
+  def config_draft(self, kind, name, form=None, raw=None, renames=None, base=None) -> dict:
+    """A machine or code as the page's form (or TOML) has it, checked as Save checks it, nothing written (its
+    Summary). It never raises for a problem of the draft (only NotFound). {toml, file, name and id (a new one's: the
+    next number), errors [{msg, path, step}] (what Save refuses before the builds), error (the first, or the first
+    build Save refuses), targets [{code, machine, variant, error, was, stale, new}] (the builds of the code, or on the
+    machine, and any other that fails anew: error with it, was as saved; stale: its recipe changes and it was built;
+    new: no such build as saved), dropped and stale [{code, machine, variant}] (no longer built; to build again),
+    files [{file, action (write, create, remove), diff [lines], same (its own file: what it holds stays)}], changed
+    (a file's text changes), base (entity_base now), stale_base (base given, and it changed since), form (of raw)}.
+    Renamed variants and environments (renames) count as the same builds."""
+    if kind not in ("machines", "codes"):
+      raise NotFound(f"No such kind: {kind} (machines, codes)")
+    out = {"toml": None, "file": None, "name": None, "id": None, "errors": [], "error": None, "targets": [], "dropped": [],
+           "stale": [], "files": [], "changed": False, "base": None, "stale_base": False}
+
+    def refused(e):
+      out["errors"].append({"msg": str(e), "path": getattr(e, "path", None), "step": getattr(e, "step", None)})
+      out["error"] = out["errors"][0]["msg"]
+      return out
+    with self.lock:
+      try:
+        cfg = self.config()
+      except ValueError as e:
+        return refused(e)
+      if name and (kind, name) not in cfg.origin:
+        raise NotFound(f"No {kind[:-1]} {name}")
+      out["base"] = self.entity_base(cfg, kind, name) if name else None
+      out["stale_base"] = bool(base) and base != out["base"]
+      try:
+        p = self.entity_plan(kind, name, form=form, raw=raw, create=not name, renames=renames, draft=True)
+      except ValueError as e:
+        return refused(e)
+      new, target = p["new"], p["target"]
+      out.update(toml=p["text"], file=str(target), name=new, id=new)
+      for f, text in sorted(p["overrides"].items(), key=lambda x: x[0] != target):  # (its own file first)
+        was = f.read_text() if f.exists() else ""
+        x = {"file": str(f), "action": "remove" if text is None else "write" if f.exists() else "create",
+             "diff": list(difflib.unified_diff(was.splitlines(), (text or "").splitlines(), lineterm="", n=3))[2:]}
+        if f == target:
+          x["same"] = bool(name) and same_toml(self.entity_now(cfg, kind, name), text)
+        out["files"].append(x)
+      out["changed"] = any(x["diff"] for x in out["files"])
+      try:
+        after = Config(cfg.path, p["overrides"])  # (checked: its form can be made)
+        if raw is not None:
+          out["form"] = to_form(kind, p["data"])
+        before, now = self.render_all(cfg), self.render_all(after)
+      except Exception as e:  # (any problem of the configuration with it: shown, not raised)
+        return refused(e)
+      out["error"] = render_problem({k: r["error"] for k, r in before.items() if "error" in r},
+                                    {k: r["error"] for k, r in now.items() if "error" in r})
+      back = {n: o for o, n in (self.renamed_parts(cfg, after, kind, name, renames) if name else {}).items()}
+
+      def was_key(k):  # (the same build as saved: of a renamed variant or environment, the old one)
+        c, m, v = k
+        if kind == "codes" and c == name and v in back:
+          return c, m, back[v]
+        if kind == "machines" and base_of(m) == name and (env_of(m) or "") in back:
+          return c, target_of(name, back[env_of(m) or ""]), v
+        return k
+      mine = (lambda k: k[0] == new) if kind == "codes" else (lambda k: base_of(k[1]) == new)
+      as_dict = lambda k: {"code": k[0], "machine": k[1], "variant": k[2]}  # noqa: E731
+      seen = set()
+      for k, r in now.items():
+        o = was_key(k)
+        seen.add(o)
+        w = before.get(o)
+        stale = bool(w and "recipe" in w and "recipe" in r and w["recipe"] != r["recipe"] and self.last(*o) is not None)
+        if stale:
+          out["stale"].append(as_dict(k))
+        if mine(k) or (r.get("error") and r.get("error") != (w or {}).get("error")):
+          out["targets"].append(dict(as_dict(k), error=r.get("error"), was=(w or {}).get("error"), stale=stale, new=w is None))
+      out["dropped"] = [as_dict(k) for k in before if k not in seen and (k[0] == name if kind == "codes" else base_of(k[1]) == name)]
+      return out
+
+  def config_explain(self, name, form=None, raw=None, want=None) -> dict:
+    """How the commands of a build of a code would come about with the form (or TOML) as it is, not saved
+    (explain_draft; name None: a new one)."""
+    with self.lock:
+      p = self.entity_plan("codes", name, form=form, raw=raw, create=not name, draft=True)
+      return self.explain_draft(p["cfg"], p["overrides"], p["new"], want or {})
+
+  @staticmethod
+  def entity_now(cfg: Config, kind, name) -> str:
+    """The text of a machine or code as it is now (config_view's raw: the whole file when it is alone in it)."""
+    text = cfg.read(cfg.origin[(kind, name)])
+    return text if cfg.alone(kind, name) else entity_text(text, kind, name)[0]
+
+  def entity_base(self, cfg: Config, kind, name) -> str:
+    """What a page had when it opened a machine or code: of its text now (entity_now), text_base."""
+    return text_base(self.entity_now(cfg, kind, name))
 
   def title_problem(self, cfg: Config, kind, id, title, create=False) -> str | None:
     """What is wrong with the title of machine or code id (None: nothing): one line, no other's id, nor another's title
@@ -364,28 +463,38 @@ class Editing:
             "maps": {k: sorted(v, key=lambda o: o["name"].lower()) for k, v in maps.items()},
             **({"dirs": make_dirs(c.get("path", ""))} if system == "make" else {})}
 
-  def render_errors(self, cfg: Config) -> dict:
-    """{(code, machine, variant): error} of the builds of a configuration that do not resolve."""
+  def render_all(self, cfg: Config) -> dict:
+    """{(code, machine, variant): {recipe} or {error}} of every build of a configuration (render: placeholders, layers,
+    the CMake preset). The saved configuration's is kept until it or a machine's root changes. Under self.lock."""
+    roots = tuple((r["key"], r["value"]) for r in self.q("SELECT key, value FROM settings WHERE key LIKE 'root:%' ORDER BY key"))
+    saved, kept = cfg is self._config, self._render_all
+    if saved and kept and kept[0] is cfg and kept[1] == (cfg.mtime, roots):
+      return kept[2]
     keep, out = self._config, {}
-    self._config = cfg  # (render reads the configuration from here; under self.lock)
+    self._config = cfg  # (render reads the configuration from here)
     try:
       for code in cfg.codes:
         for v in cfg.variants(code):
           for m in cfg.machines_of(code, v):
             try:
-              self.render(code, m, v)
+              out[(code, m, v)] = {"recipe": self.render(code, m, v)["recipe"]}
             except ValueError as e:
-              out[(code, m, v)] = str(e)
+              out[(code, m, v)] = {"error": str(e)}
     finally:
       self._config = keep
+    if saved:
+      self._render_all = (cfg, (cfg.mtime, roots), out)
     return out
+
+  def render_errors(self, cfg: Config) -> dict:
+    """{(code, machine, variant): error} of the builds of a configuration that do not resolve."""
+    return {k: r["error"] for k, r in self.render_all(cfg).items() if "error" in r}
 
   def check_renders(self, old: Config, new: Config):
     """Refuses a change that makes a build fail to resolve (placeholders, layers) that did before."""
-    before, after = self.render_errors(old), self.render_errors(new)
-    worse = [e for k, e in after.items() if before.get(k) != e]
-    if worse:
-      raise ValueError(worse[0] + (f" (and {len(worse) - 1} more)" if len(worse) > 1 else ""))
+    bad = render_problem(self.render_errors(old), self.render_errors(new))
+    if bad:
+      raise ValueError(bad)
 
   def build_type_layer(self, cfg: Config, code, machine, variant) -> str:
     """Where the build type of code@machine:variant comes from: variant, machine or code (the most
@@ -546,6 +655,30 @@ rm -rf "$d"
     if not targets:
       out += f"\n\n{m.name} has no environment yet: nothing is built there until it has one (with the env lines that load it)"
     return out + ("\n\nrequires_env of the codes built here:\n" + "\n".join(lines) if lines else "")
+
+
+def render_problem(before: dict, after: dict) -> str | None:
+  """What check_renders refuses (render_errors before and after): the first error that is new, and how many more."""
+  worse = [e for k, e in after.items() if before.get(k) != e]
+  return worse[0] + (f" (and {len(worse) - 1} more)" if len(worse) > 1 else "") if worse else None
+
+
+def same_toml(a: str, b: str | None) -> bool:
+  """Whether two TOML texts hold the same (their layout and comments aside)."""
+  try:
+    return b is not None and tomllib.loads(a) == tomllib.loads(b)
+  except tomllib.TOMLDecodeError:
+    return False
+
+
+def text_base(text: str) -> str:
+  """The first 16 hex digits of the sha256 of a text."""
+  return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def target_of(machine, env) -> str:
+  """M%E, or M for the builds without an environment ("")."""
+  return machine + (f"%{env}" if env else "")
 
 
 def needs_by_id(cfg: Config, data: dict):

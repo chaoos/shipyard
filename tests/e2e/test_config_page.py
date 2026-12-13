@@ -524,6 +524,19 @@ class ConfigPageTest(PageTest):
     self.assertEqual(f.read_text(), text)
     self.assertFalse(self.cfg("machines/spare3.toml").exists())
 
+  def test_draft_of_toml_and_base(self):
+    """/api/config-draft: a TOML draft gives its form (or its error, not a 400), the base said stale once the file changed."""
+    v = self.sb.get("/api/config")["machines"]["spare"]
+    raw = re.sub(r"(?m)^jobs = \d+$", "jobs = 37", v["raw"])
+    r = self.sb.post("/api/config-draft/machines", {"raw": raw, "orig": "spare", "base": v["base"]})
+    self.assertEqual((r["form"]["jobs"], r["error"], r["base"], r["stale_base"]), ("37", None, v["base"], False))
+    self.assertEqual([(x["action"], x["same"]) for x in r["files"]], [("write", False)])
+    self.assertIn("+jobs = 37", r["files"][0]["diff"])
+    r = self.sb.post("/api/config-draft/machines", {"raw": "[machines.spare", "orig": "spare", "base": "0" * 16})
+    self.assertTrue(r["error"].startswith("TOML:"), r["error"])
+    self.assertEqual((r["toml"], r["stale_base"]), (None, True))
+    self.assertEqual(self.sb.post("/api/config-draft/machines", {"form": {}, "orig": "nosuch"}, ok=False)[0], 404)
+
   def test_id_shown_read_only(self):
     pg = self.edit("#/config/machines/spare")
     chip = pg.locator(f"{EDITOR} .idchip")

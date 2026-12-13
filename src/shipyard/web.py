@@ -192,15 +192,13 @@ class Handler(BaseHandler):
 
   def post_config_explain(self, arg):
     """How the commands of a build of a code would come about with the form (or TOML) as it is, not saved."""
-    name = arg.get("name") or None
-    self.send_json(self.hub.save_entity("codes", name, form=arg.get("form"), raw=arg.get("raw"), create=not name,
-                                        explain={"machine": arg.get("machine"), "variant": arg.get("variant")}))
+    self.send_json(self.hub.config_explain(arg.get("name") or None, form=arg.get("form"), raw=arg.get("raw"),
+                                           want={"machine": arg.get("machine"), "variant": arg.get("variant")}))
 
   def post_config_draft(self, arg, kind):
-    """The TOML the form would be saved as, and what would be wrong then (nothing written): the form's Summary."""
-    name = arg.get("orig") or None
-    self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), create=not name,
-                                        renames=(arg.get("form") or {}).get("renames"), dry=True))
+    """The form (or TOML) as Save would check and write it, nothing written: the Summary (config_draft)."""
+    self.send_json(self.hub.config_draft(kind, arg.get("orig") or None, form=arg.get("form"), raw=arg.get("raw"),
+                                         renames=(arg.get("form") or {}).get("renames"), base=arg.get("base")))
 
   def post_config_delete(self, arg, kind, name):
     self.send_json(self.hub.delete_entity(kind, name))
