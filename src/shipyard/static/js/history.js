@@ -122,7 +122,7 @@ async function vhistRestore(n) {
     } else {
       if (!leaveCfg()) return;
       if (dl) dl.close();
-      app.cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.shown}; app.cfgTab = 'toml'; app.cfgShown = null; app.cfgDirty = false;
+      app.cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.title || h.data.shown}; app.cfgTab = 'toml'; app.cfgShown = null; app.cfgDirty = false;
       if (location.hash === `#/config/${h.kind}/_new`) renderCfgEditor(); else cfgHash(h.kind);
     }
     return;
@@ -143,7 +143,8 @@ async function vhistRestore(n) {
 // the removed machines, codes (the configuration's list) and studies (the studies' list): their histories, to restore one
 export const deletedHtml = xs => !(xs || []).length ? '' : `<div class="sep"></div><details class="cfgdel"><summary class="meta" style="padding:0 8px;cursor:pointer">Deleted (${xs.length})</summary>${xs.map(x => {
   const what = {machines: 'machine', codes: 'code', studies: 'study'}[x.kind];
-  return `<a class="item" data-hdel="${x.kind}" data-hkey="${esc(x.key)}" data-hlabel="${esc(`Removed ${what} ${x.title || x.name}`)}" title="Its versions until it was removed; restore one">${ico(what)}${esc(x.title || x.name)}${x.title && x.title !== x.name ? ` <span class="meta mono">${esc(x.name)}</span>` : ''}
+  const named = x.title && x.title !== x.name;  // (by its title; the id in the tooltip, a study's beside it)
+  return `<a class="item" data-hdel="${x.kind}" data-hkey="${esc(x.key)}" data-hlabel="${esc(`Removed ${what} ${x.title || x.name}`)}" title="${named ? `id ${esc(x.name)}: ` : ''}Its versions until it was removed; restore one">${ico(what)}${esc(x.title || x.name)}${named && x.kind === 'studies' ? ` <span class="meta mono">${esc(x.name)}</span>` : ''}
     <span class="meta">${what}, removed ${ago(x.at)}${x.note ? ' ' + esc(x.note) : ''}</span></a>`;
 }).join('')}</details>`;
 // A unified diff (its lines, without the file lines), each line with the file's line number: of the new file, a
@@ -272,7 +273,7 @@ function openDeletedHist(kind, key, label, sel, against) {  // (a removed one's 
   vhistLoad(kind, key, '#vhist-dlg .vhist');
 }
 // a version a build or run was made from: vN (now vM), a link to it in its history
-export const versionRef = (v, what) => !v ? '' : `<a data-hopen="${v.kind}" data-hkey="${esc(v.key)}" data-hn="${v.n}" data-hlabel="${esc(`${{machines: 'Machine', codes: 'Code', studies: 'Study'}[v.kind]} ${v.shown}: version ${v.n}`)}" title="${v.deleted ? 'Removed since' : v.n === v.now ? 'As it is now' : `Changed since: now version ${v.now}`}: its history, this version against now">${esc(what || v.shown)} v${v.n}</a>${v.deleted ? ' <span class="meta">(removed)</span>' : v.n !== v.now ? ` <span class="meta">(now v${v.now})</span>` : ''}`;
+export const versionRef = (v, what) => !v ? '' : `<a data-hopen="${v.kind}" data-hkey="${esc(v.key)}" data-hn="${v.n}" data-hlabel="${esc(`${{machines: 'Machine', codes: 'Code', studies: 'Study'}[v.kind]} ${v.title || v.shown}: version ${v.n}`)}" title="${(v.title || v.shown) !== v.shown ? `id ${esc(v.shown)}; ` : ''}${v.deleted ? 'Removed since' : v.n === v.now ? 'As it is now' : `Changed since: now version ${v.now}`}: its history, this version against now">${esc(what || v.title || v.shown)} v${v.n}</a>${v.deleted ? ' <span class="meta">(removed)</span>' : v.n !== v.now ? ` <span class="meta">(now v${v.now})</span>` : ''}`;
 export function wireHistory() {
   document.addEventListener('click', ev => {
     const t = ev.target, hd = t.closest('[data-hdel]');

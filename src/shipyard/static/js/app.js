@@ -12,6 +12,7 @@ export const app = {
   cfgStep: '', cfgStepOf: '',
   cmdData: null,
   envSeq: 0,  // (an environment's build block and its run block share an id: data-envid)
+  titles: {machines: {}, codes: {}},  // (the names shown of machines and codes, by id: lib/names.js)
 
   // --- run: studies
   runSel: null, runData: null, runTab: 'runs', runPick: null, runLog: null, runLogTab: null,

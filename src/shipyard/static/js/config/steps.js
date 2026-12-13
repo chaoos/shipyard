@@ -7,6 +7,7 @@ import {BS} from './buildsys.js';
 import {subToggle} from './commands.js';
 import {gatherForm} from './editor.js';
 import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
+import {cfgData} from './list.js';
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
 // page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
 const CFG_STEPS = isNew => ({
@@ -92,13 +93,14 @@ export async function cfgSummary() {
   try { f = gatherForm(); } catch (e) { box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
   const row = (label, st, v) => `<tr><th><a data-cstep="${st}" title="Go to it">${label}</a></th><td>${v || '<span class="meta">—</span>'}</td></tr>`;
   const missing = [], warn = [];
-  if (!(f.name || '').trim()) missing.push(['a name', kind === 'machines' ? 'machine' : 'code']);
+  if (isNew && !isSet(f.title)) missing.push(['a title', kind === 'machines' ? 'machine' : 'code']);
+  const id = name || (cfgData.next_id || {})[kind] || 'ID', titleRow = st => row('title', st, isSet(f.title) ? sumVal(f.title) : `<span class="meta">none: its id, ${esc(id)}</span>`);
   let rows = '';
   const run = Object.keys(RUN_NAMES).filter(k => isSet(f[k])).map(k => `<div>${RUN_NAMES[k]} ${sumVal(f[k], 3)}</div>`).join('');
   if (kind === 'machines') {
     const envs = Object.entries(f.envs || {});
     if (!envs.length) warn.push(['no environment: nothing is built there', 'envs']);
-    rows = row('name', 'machine', sumVal(f.name)) + (isSet(f.description) ? row('description', 'machine', mdBlock(f.description)) : '')
+    rows = titleRow('machine') + (isSet(f.description) ? row('description', 'machine', mdBlock(f.description)) : '')
       + row('host', 'machine', isSet(f.host) ? sumVal(f.host) : 'this computer') + row('root', 'machine', isSet(f.root) ? sumVal(f.root) : '<span class="meta">~/shipyard</span>')
       + row('builds', 'builds', ['wrapper', 'jobs', 'max_builds', 'vars', 'flags'].filter(k => isSet(f[k])).map(k => `<div>${k.replace('_', ' ')} ${sumVal(f[k], 4)}</div>`).join(''))
       + row('build environments', 'envs', envs.map(([n, l]) => `<div><b>${esc(n)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary(Object.fromEntries(Object.entries(l).filter(([k]) => k !== 'description' && !RUN_NAMES[k]))).replace(/^<span class="meta">nothing yet<\/span>$/, '')}</div>`).join(''))
@@ -109,7 +111,7 @@ export async function cfgSummary() {
     const sys = f.build_system || 'custom', gen = sys !== 'custom';
     const hand = BH_KEYS.filter(k => isSet(f[k]));
     if (!gen && !isSet(f.build)) warn.push(['no build command (custom): a build does nothing', 'build']);
-    rows = row('name', 'code', sumVal(f.name)) + (isSet(f.description) ? row('description', 'code', mdBlock(f.description)) : '')
+    rows = titleRow('code') + (isSet(f.description) ? row('description', 'code', mdBlock(f.description)) : '')
       + row('path', 'code', sumVal(f.path))
       + row('commit', 'code', f.current ? 'the current state of the clone (uncommitted changes too)' : isSet(f.branch) ? `the commit of ${sumVal(f.branch)}` : 'what is checked out')
       + row('where', 'where', (isSet(f.machines) ? f.machines.map(esc).join(', ') : 'every machine') + (isSet(f.envs) ? ` <span class="meta">in</span> ${f.envs.map(esc).join(', ')}` : ''))
@@ -139,7 +141,7 @@ export async function cfgSummary() {
         : !d ? '<p class="meta pulse">checking…</p>' : '');
   };
   render(null);
-  try { render(await api(`/api/config-draft/${kind}`, {form: f, name: (f.name || '').trim() || 'NAME', orig: name || ''})); }
+  try { render(await api(`/api/config-draft/${kind}`, {form: f, orig: name || ''})); }
   catch (e) { render({fail: e.message}); }
 }
 export const FLAGS_HINT = 'KIND = flags, one line per kind (c, cxx, fortran, cuda, hip, ld), for every code built here before its own (a layer of a code drops them with reset): generated build systems put them into <code>-DCMAKE_CXX_FLAGS</code>, make\'s and configure\'s <code>CXXFLAGS=…</code>, meson\'s <code>-Dcpp_args</code>; commands written by hand use <code>{cflags}</code> <code>{cxxflags}</code> <code>{fflags}</code> <code>{cudaflags}</code> <code>{hipflags}</code> <code>{ldflags}</code>. Better than exporting CXXFLAGS in env (which a build system ignores once it is given flags)';
@@ -177,7 +179,7 @@ function cphFrom(k) {
 export function cfgPhHtml() {
   const d = app.cmdData, items = cphItems(), tg = (d && d.targets) || [], has = !!(d && d.explain);
   const pick = tg.length ? `Values: of <select id="cph-target" style="max-width:100%">${tg.map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(m)}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>` : '';
-  const state = d && d.error && !(app.cfgSel && app.cfgSel.name) && !tg.length ? 'Values: once it has a name, a path and somewhere to be built.'
+  const state = d && d.error && !(app.cfgSel && app.cfgSel.name) && !tg.length ? 'Values: once it has a path and somewhere to be built.'
     : d && d.error ? `<div class="cellerr">No values: ${esc(d.error)}</div>` : !d ? '<span class="pulse">working out the values…</span>' : !has && !tg.length ? 'Values: once it is built somewhere (Where).' : '';
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by its value in env, the commands, the wrapper and vars. Click one to write it where the cursor is; the number is the step that defines it (⚙ the machine, · shipyard).
     <ul><li><code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set)</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>${pick}${state}</div>`;

@@ -282,4 +282,4 @@ class Status:
                 for n, m in cfg.targets.items()]
     checked = self.q("SELECT max(at) AS at FROM remote_checks")
     return {"machines": machines, "rows": rows, "remotes_checked": checked[0]["at"] if checked else None,
-            "no_envs": cfg.no_envs}
+            "no_envs": cfg.no_envs, "titles": cfg.titles()}

@@ -164,7 +164,9 @@ class ConfigPageTest(PageTest):
   def test_code_editor_shows_its_settings(self):
     pg = self.edit("#/config/codes/demo")
     expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Code demo")
-    expect(self.field(pg, "code", "name")).to_have_value("demo")
+    expect(self.field(pg, "code", "title")).to_have_value("")  # (none: its id shown)
+    expect(self.field(pg, "code", "title")).to_have_attribute("placeholder", "demo")
+    expect(pg.locator(f"{EDITOR} .idchip")).to_have_text("id demo")
     expect(self.field(pg, "code", "path")).to_have_value(str(self.sb.code))
     self.step(pg, "where")
     boxes = self.field(pg, "where", "machines").locator("input[type=checkbox]")
@@ -224,28 +226,35 @@ class ConfigPageTest(PageTest):
     expect(boxes.and_(pg.locator('[value="spare2"]'))).to_be_checked()  # (the editor shown again, as saved)
     expect(boxes.and_(pg.locator('[value="local"]'))).not_to_be_checked()
 
-  def test_rename_in_the_form_moves_file_and_history(self):
-    old = self.cfg("machines/oldname.toml")
+  def test_title_in_the_form_changes_only_the_title(self):
+    """A title typed: the same file, id and address; the list, the heading and the state show it."""
+    f = self.cfg("machines/oldname.toml")
     pg = self.edit("#/config/machines/oldname")
-    self.field(pg, "machine", "name").fill("newname")
-    new = self.cfg("machines/newname.toml")
+    self.field(pg, "machine", "title").fill("New name")
     r = self.save(pg)
-    self.assertEqual((r["name"], r["file"]), ("newname", str(new)))
-    self.assertFalse(old.exists())
-    m = tomllib.loads(new.read_text())["machines"]
-    self.assertEqual(list(m), ["newname"])
-    self.assertEqual(m["newname"]["root"], str(self.sb.tmp / "oldname-root"))
-    self.assertIn("default", m["newname"]["envs"])
-    expect(pg).to_have_url(re.compile(r"#/config/machines/newname$"))
-    expect(pg.locator('#cfg-list a.item[href="#/config/machines/oldname"]')).to_have_count(0)
-    vs = self.history("machines", "newname")  # (its history came along)
+    self.assertEqual((r["id"], r["title"], r["file"]), ("oldname", "New name", str(f)))
+    m = tomllib.loads(f.read_text())["machines"]
+    self.assertEqual(list(m), ["oldname"])
+    self.assertEqual(m["oldname"]["title"], "New name")
+    self.assertTrue(f.read_text().startswith('[machines.oldname]\ntitle = "New name"\n'))
+    self.assertEqual(m["oldname"]["root"], str(self.sb.tmp / "oldname-root"))
+    expect(pg).to_have_url(re.compile(r"#/config/machines/oldname$"))
+    item = pg.locator('#cfg-list a.item[href="#/config/machines/oldname"]')
+    expect(item).to_contain_text("New name")
+    expect(item).to_have_attribute("title", "id oldname")
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Machine New name")
+    expect(pg.locator(f"{EDITOR} .idchip")).to_have_text("id oldname")
+    vs = self.history("machines", "oldname")
     self.assertEqual([v["origin"] for v in vs], ["form", "found"])
-    self.assertEqual(vs[0]["note"], "renamed from oldname")
-    self.assertIn("renamed oldname → newname", vs[0]["changes"])
-    self.assertNotIn("oldname", self.sb.get("/api/config")["machines"])
+    self.assertIn('title = "New name"', vs[0]["changes"])
+    self.assertEqual(self.sb.get("/api/state")["titles"]["machines"]["oldname"], "New name")
+    # a title that is no word of a spec: the CLI names it by its id
+    expect(pg.locator(f"{EDITOR} [data-clinote]")).to_contain_text("the CLI names it by its id, oldname")
+    self.field(pg, "machine", "title").fill("Newname")
+    expect(pg.locator(f"{EDITOR} [data-clinote]")).to_have_text("")
 
   def test_form_refuses_what_is_not_valid(self):
-    """max_builds 0, and renaming a machine a code names: refused with the reason; the file as it was."""
+    """max_builds 0, and a title that is another's id: refused with the reason; the file as it was."""
     f = self.cfg("machines/local.toml")
     text = f.read_text()
     n = len(self.history("machines", "local"))
@@ -255,10 +264,9 @@ class ConfigPageTest(PageTest):
     self.save_refused(pg, "max_builds")
     self.field(pg, "builds", "max_builds").fill("")
     self.step(pg, "machine")
-    self.field(pg, "machine", "name").fill("local2")
-    self.save_refused(pg, "codes.demo.machines")
+    self.field(pg, "machine", "title").fill("spare")
+    self.save_refused(pg, "is the id of machine spare")
     self.assertEqual(f.read_text(), text)
-    self.assertFalse(self.cfg("machines/local2.toml").exists())
     self.assertEqual(len(self.history("machines", "local")), n)
     self.assertIn("local", self.sb.get("/api/config")["machines"])
 
@@ -393,44 +401,54 @@ class ConfigPageTest(PageTest):
     pg.locator('#cfg-list [data-cfg-new="machines"]').click()
     expect(pg.locator(f"{EDITOR} h3")).to_contain_text("New machine")
     self.assertTrue(pg.evaluate("location.hash").endswith("/config/machines/_new"))
+    n = self.sb.get("/api/config")["next_id"]["machines"]
+    expect(pg.locator(f"{EDITOR} .idchip")).to_have_text(f"id {n} when added")
+    expect(pg.locator(f'{EDITOR} input[data-f="name"]')).to_have_count(0)  # (no id to type)
+    f = self.cfg(f"machines/{n}.toml")
+    expect(pg.locator(EDITOR)).to_contain_text(f"goes into {f}")
     # the Summary: what is missing, then what Add writes
     self.step(pg, "summary")
-    expect(pg.locator("#cfg-summary .banner.err")).to_contain_text("a name")
+    expect(pg.locator("#cfg-summary .banner.err")).to_contain_text("a title")
     self.step(pg, "machine")
     root = self.sb.tmp / "newbox-root"
-    self.field(pg, "machine", "name").fill("newbox")
+    self.field(pg, "machine", "title").fill("newbox")
     self.field(pg, "machine", "root").fill(str(root))
     self.step(pg, "summary")
-    expect(pg.locator("#cfg-summary pre")).to_contain_text("[machines.newbox]")
+    expect(pg.locator("#cfg-summary pre")).to_contain_text(re.compile(rf'\[machines\.{n}\]\s*title = "newbox"'))
     expect(pg.locator("#cfg-summary")).to_contain_text("Ready")
-    self.assertFalse(self.cfg("machines/newbox.toml").exists())  # (the Summary writes nothing)
-    f = self.cfg("machines/newbox.toml")
-    self.assertEqual(self.save(pg)["file"], str(f))
-    m = tomllib.loads(f.read_text())["machines"]["newbox"]
-    self.assertEqual(m["root"], str(root))
+    self.assertFalse(f.exists())  # (the Summary writes nothing)
+    r = self.save(pg)
+    self.assertEqual((r["id"], r["file"]), (n, str(f)))
+    m = tomllib.loads(f.read_text())["machines"][n]
+    self.assertEqual((m["title"], m["root"]), ("newbox", str(root)))
     self.assertIn("default", m["envs"])  # (a new machine's form has an environment default)
-    expect(pg).to_have_url(re.compile(r"#/config/machines/newbox$"))
-    expect(pg.locator('#cfg-list a.item[href="#/config/machines/newbox"]')).to_have_class(ON)
-    self.assertEqual([v["origin"] for v in self.history("machines", "newbox")], ["created"])
-    # one of a name there is already: refused, nothing written
+    expect(pg).to_have_url(re.compile(rf"#/config/machines/{n}$"))
+    item = pg.locator(f'#cfg-list a.item[href="#/config/machines/{n}"]')
+    expect(item).to_have_class(ON)
+    expect(item).to_contain_text("newbox")
+    self.assertEqual([v["origin"] for v in self.history("machines", n)], ["created"])
+    # one titled as another's id, or as another's title (case aside): refused, nothing written
     files = {p.name: p.read_text() for p in self.cfg("machines").iterdir()}
     versions = self.history("machines", "local")
     pg.locator('#cfg-list [data-cfg-new="machines"]').click()
     expect(pg.locator(f"{EDITOR} h3")).to_contain_text("New machine")
-    self.field(pg, "machine", "name").fill("local")
+    self.field(pg, "machine", "title").fill("local")
     self.field(pg, "machine", "root").fill(str(self.sb.tmp / "other-root"))
-    self.save_refused(pg, "There is a machine local already")
+    self.save_refused(pg, "is the id of machine local")
+    self.field(pg, "machine", "title").fill("NEWBOX")
+    self.save_refused(pg, f"also the title of machine {n}")
     self.assertEqual({p.name: p.read_text() for p in self.cfg("machines").iterdir()}, files)
     self.assertEqual(self.history("machines", "local"), versions)
 
   def test_new_code_as_toml(self):
     pg = self.edit("#/config")
-    pg.locator('#cfg-list [data-cfg-new="codes"]').click()
+    with pg.expect_response(lambda r: r.url.endswith("/api/config/explain")) as resp:
+      pg.locator('#cfg-list [data-cfg-new="codes"]').click()
     expect(pg.locator(f"{EDITOR} h3")).to_contain_text("New code")
-    self.until(pg, lambda: pg.failed, msg="the explain of the empty form")
-    self.drop_failed_requests(pg, r"/api/config/explain\b")  # (no name yet: no values; the only one refused)
+    self.assertEqual(resp.value.status, 200)  # (its id given: no values yet, nothing refused)
+    expect(pg.locator("#cfg-ph")).to_contain_text("once it has a path")
     self.tab(pg, "toml")
-    expect(pg.locator("#cfg-raw")).to_have_value(re.compile(r"^\[codes\.NAME\]"))  # (a start)
+    expect(pg.locator("#cfg-raw")).to_have_value(re.compile(r"^\[codes\.\d+\]\ntitle = \"\""))  # (a start: the next number, a title to fill in)
     text = f'[codes.newcode]\npath = "{self.sb.code}"  # the clone\nmachines = ["local"]\nbuild_system = "cmake"\n'
     self.raw(pg, text)
     f = self.cfg("codes/newcode.toml")
@@ -441,6 +459,26 @@ class ConfigPageTest(PageTest):
     self.assertEqual(c["form"]["path"], str(self.sb.code))
     # the builds matrix has its row now
     self.assertIn("newcode", {r["code"] for r in self.sb.get("/api/state")["rows"]})
+
+  def test_toml_id_change_refused(self):
+    """The table's key is the id: changed in the TOML, refused (its title changes instead); the file as it was."""
+    f = self.cfg("machines/spare2.toml")
+    pg = self.edit("#/config/machines/spare2")
+    self.tab(pg, "toml")
+    text = pg.locator("#cfg-raw").input_value()
+    self.raw(pg, text.replace("[machines.spare2", "[machines.spare3"))
+    self.save_refused(pg, "does not change")
+    self.assertEqual(f.read_text(), text)
+    self.assertFalse(self.cfg("machines/spare3.toml").exists())
+
+  def test_id_shown_read_only(self):
+    pg = self.edit("#/config/machines/spare")
+    chip = pg.locator(f"{EDITOR} .idchip")
+    expect(chip).to_have_text("id spare")
+    expect(chip).to_have_attribute("title", re.compile("never changes"))
+    expect(pg.locator(f'{EDITOR} button[data-copy="spare"]')).to_have_count(1)
+    expect(pg.locator(f'{EDITOR} input[value="spare"]')).to_have_count(0)  # (no field holds it)
+    expect(self.field(pg, "machine", "title")).to_have_attribute("placeholder", "spare")
 
   # deleting
   def test_delete_machine_and_restore_it_from_the_deleted(self):

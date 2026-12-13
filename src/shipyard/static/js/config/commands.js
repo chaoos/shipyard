@@ -34,7 +34,7 @@ export async function cmdRefresh() {
   const seq = ++cmdSeq, st = $('#cmd-state');
   let body;
   try {
-    body = app.cfgTab === 'toml' ? {raw: $('#cfg-raw').value} : (f => ({form: f, new_name: f.name}))(gatherForm());
+    body = app.cfgTab === 'toml' ? {raw: $('#cfg-raw').value} : {form: gatherForm()};
   } catch (e) { app.cmdData = {...(app.cmdData || {}), explain: null, error: e.message}; cfgPhRender(); return cmdPanelRender(); }
   if (st) st.textContent = 'updating…';
   try {

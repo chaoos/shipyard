@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {profIsHtml} from '../form/jobs.js';
 import {readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
+import {titleOf} from '../lib/names.js';
 import {$, api, esc, ico, pulse, sortedJson, toast} from '../lib/util.js';
 import {view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
@@ -14,6 +15,7 @@ export function renderCfgEditor() {
   const ed = $('#cfg-editor');
   if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; return; }
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
+  const id = name || (cfgData.next_id || {})[kind] || 'ID', what = kind.slice(0, -1);  // (a new one's: the next number, given when added)
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; return; }
   const key = `${kind}/${name}/${app.cfgTab}`;
   if (app.cfgShown === key) return;  // (keeps what is being typed)
@@ -25,21 +27,21 @@ export function renderCfgEditor() {
     : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
   const file = e ? (e.alone ? `<div class="meta">file <code>${esc(e.file)}</code></div>`
     : `<div class="meta">defined in <code>${esc(e.file)}</code> with others: saving moves it into <code>${esc(cfgData.dir)}/${kind}/${esc(name)}.toml</code> (the rest of that file stays as it is)</div>`)
-    : `<div class="meta">goes into <code>${esc(cfgData.dir)}/${kind}/NAME.toml</code></div>`;
+    : `<div class="meta">goes into <code>${esc(cfgData.dir)}/${kind}/${esc(id)}.toml</code></div>`;
   let body;
   if (app.cfgTab === 'history') {
     body = `<p class="help">Each save of the ${kind.slice(0, -1)} is a version (from the form, the TOML, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the TOML tab, not saved: <b>Save</b> there makes it the current one (checked as a whole first).</p>
       <div class="vhist">${vhistHtml(kind, name)}</div>`;
   } else if (app.cfgTab === 'toml') {
-    const raw = app.cfgRestore ? app.cfgRestore.raw : e ? e.raw : (kind === 'machines' ? '[machines.NAME]\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.NAME.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n'
-      : '[codes.NAME]\npath = "~/projects/NAME"\nbuild = \'\'\'\n\n\'\'\'\n');
+    const raw = app.cfgRestore ? app.cfgRestore.raw : e ? e.raw : (kind === 'machines' ? `[machines.${id}]\ntitle = ""         # the name shown\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.${id}.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n`
+      : `[codes.${id}]\ntitle = ""  # the name shown\npath = ""   # the local clone, e.g. ~/projects/quda\nbuild = \'\'\'\n\n\'\'\'\n`);
     body = `${app.cfgRestore ? `<div class="banner info" style="margin:8px 0">${app.cfgRestore.of ? `Version ${app.cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(app.cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a data-hback>Start empty instead</a>`
       : `Version ${app.cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a>`}</div>` : ''}
-      <p class="help">The ${kind.slice(0, -1)} as TOML: comments stay. The tables must all be <code>[${kind}.NAME…]</code> of one ${kind.slice(0, -1)} (renaming it here renames it).</p>
+      <p class="help">The ${what} as TOML: comments stay. The tables must all be <code>[${kind}.ID…]</code> of this one ${what}. The id (the table's key) is chosen once and never changes; its title can.</p>
       <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>`;
   } else if (kind === 'machines') {
     body = cfgStepsHtml(kind, isNew, {machine: `<div class="fields">
-      ${fld('name', 'name', name || '', {mono: true, ph: 'daint', hint: 'letters, digits, _ and -; used in code@machine'})}
+      ${titleFld(kind, id, f.title, isNew)}
       ${fld('description', 'description', f.description, {md: true, hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
       ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this machine', hint: 'ssh host, as in ~/.ssh/config', combo: ((cfgData || {}).ssh_hosts || []).map(h => [h, '~/.ssh/config'])})}
       ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there'})}
@@ -58,7 +60,7 @@ export function renderCfgEditor() {
   } else {
     const lf = layerFields(f, false);
     body = cfgStepsHtml(kind, isNew, {code: `<div class="fields">
-      ${fld('name', 'name', name || '', {mono: true, ph: 'quda'})}
+      ${titleFld(kind, id, f.title, isNew)}
       ${fld('description', 'description', f.description, {md: true, hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
       ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone the code comes from'})}
       ${sourceFields(f, false)}</div>`,
@@ -76,7 +78,8 @@ export function renderCfgEditor() {
   const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
   const withCmd = cmdOpen && kind === 'codes';
   ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
-    <div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(name)}</h3>
+    <div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(e.title || name)}</h3>
+      <span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(id)}${isNew ? ' when added' : ''}</span>${isNew ? '' : `<button class="small" data-copy="${esc(name)}" title="Copy the id">Copy</button>`}
       <span style="margin-left:auto" class="row">
         ${kind === 'machines' && !isNew ? '<button data-cfg="test" title="ssh, the root, git and the environment there">Test</button>' : ''}
         ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
@@ -128,6 +131,13 @@ function validateCfg() {
     }
   }
 }
+
+// The title: the name shown (any text; empty: the id); the id is given (a new one's: the next number) and never changes
+const ID_TIP = {machines: 'its id: in files (machines = […], targets), in code@machine, in the directories on the machines; it never changes',
+  codes: 'its id: in files (needs, a study\'s code), in code@machine, in the directories on the machines; it never changes'};
+const cliNote = (t, id) => t && !/^[\w.-]+$/.test(t) ? ` · the CLI names it by its id, <code>${esc(id)}</code> (spaces and @ % : , separate a spec)` : '';
+const titleFld = (kind, id, title, isNew) => fld('title', 'title', title || '', {ph: isNew ? 'e.g. ' + (kind === 'machines' ? 'Daint GPU' : 'QUDA') : id,
+  hint: `the name shown; any text, unique among ${kind}; empty: its id<span data-clinote="${esc(id)}">${cliNote(title, id)}</span>`});
 
 export function gatherLayer(root) {
   const out = {};
@@ -188,17 +198,18 @@ async function cfgAction(what) {
     if (what === 'save') {
       let body;
       if (app.cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: app.cfgRestore ? app.cfgRestore.n : null, restore_of: app.cfgRestore ? app.cfgRestore.of : null};
-      else { const f = gatherForm(); body = {form: f, name: f.name}; }
+      else body = {form: gatherForm()};
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
       app.cfgDirty = false; app.cfgShown = null; app.cfgRestore = null;
       const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
-      toast(`Saved ${r.file}.` + moved, moved ? 8000 : 3000);
+      toast(`Saved ${r.title}: ${r.file}.` + moved, moved ? 8000 : 3000);
       await loadConfig();
-      if (r.name !== name) cfgHash(kind, r.name);
+      if (r.id !== name) cfgHash(kind, r.id);  // (added: its id given)
     } else if (what === 'delete') {
-      if (!confirm(`Delete ${kind.slice(0, -1)} ${name}? (Its builds stay on the machines and in the history.)`)) return;
+      const t = titleOf(kind, name);
+      if (!confirm(`Delete ${kind.slice(0, -1)} ${t}? (Its builds stay on the machines and in the history.)`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
-      toast(`Removed from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; cfgHash(); await loadConfig();
+      toast(`Removed ${t} from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; cfgHash(); await loadConfig();
     } else if (what === 'test') {
       cfgShowOut('<p class="meta">Testing…</p>');
       const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
@@ -223,7 +234,12 @@ export function leaveCfg() {  // (discarded: not asked again, as the hash change
   app.cfgDirty = false; return true;
 }
 export function wireConfigEditor() {
-  document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor')) validateCfg(); });
+  document.addEventListener('input', ev => {
+    if (!ev.target.closest('#cfg-editor')) return;
+    validateCfg();
+    const n = ev.target.matches('[data-f=title]') && ev.target.parentElement.querySelector('[data-clinote]');
+    if (n) n.innerHTML = cliNote(ev.target.value.trim(), n.dataset.clinote);
+  });
   document.addEventListener('toggle', ev => { if (ev.target.matches && ev.target.matches('details.jpick')) app.jobPickOpen = ev.target.open ? +ev.target.dataset.job : app.jobPickOpen === +ev.target.dataset.job ? null : app.jobPickOpen; }, true);
   document.addEventListener('input', ev => {  // (the profiler's command: what {profile} is)
     const o = $('#sf-profis');

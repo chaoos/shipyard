@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {progBar} from '../builds/detail.js';
 import {deletedHtml} from '../history.js';
+import {inOrder, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {$, ago, api, esc, fmtMem, ico, mdLine, nfmt, toast} from '../lib/util.js';
 import {view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
@@ -12,6 +13,7 @@ export const KINDS = {machines: 'Machine', codes: 'Code'};
 
 export async function loadConfig() {
   try { cfgData = await api('/api/config'); } catch (e) { $('#cfg-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
+  setTitles(cfgData.titles);
   renderCfgList(); renderCfgEditor();
 }
 
@@ -21,25 +23,26 @@ function renderCfgList() {
   const d = cfgData;
   $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
     + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '');
-  const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(n)}
+  const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}" title="id ${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
       <span class="meta">${esc(kind === 'machines' ? (e.form.host || 'this machine') : (mdLine(e.form.description) || e.form.path))}</span></a>`;
   $('#cfg-list').innerHTML = `
     <h4>${ico('machine')}Machines <button class="small" data-cfg-new="machines">+ Add</button></h4>
-    ${Object.entries(d.machines).map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
+    ${inOrder(d.machines, d.order.machines).map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     <div class="sep"></div>
     <h4>${ico('code')}Codes <button class="small" data-cfg-new="codes" ${Object.keys(d.machines).length ? '' : 'disabled title="Add a machine first"'}>+ Add</button></h4>
-    ${Object.entries(d.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
+    ${inOrder(d.codes, d.order.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     ${deletedHtml(d.deleted)}
     <div class="sep"></div>
-    <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/NAME.toml</code>, <code>codes/NAME.toml</code>). Each save is a version of it: its History.</div>`;
+    <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History.</div>`;
 }
 
 // The environments of a machine (its form's), and what is built on: a machine, or each of its environments (M%E).
 export const envsOf = m => Object.keys(((cfgData.machines[m] || {}).form || {}).envs || {});
 export const targetsOf = m => envsOf(m).length ? envsOf(m).map(e => `${m}%${e}`) : [m];
-const allEnvs = () => [...new Set(Object.keys(cfgData.machines).flatMap(envsOf))];
+const machineIds = () => inOrder(cfgData.machines, cfgData.order.machines).map(([m]) => m);  // (in the configuration's order)
+const allEnvs = () => [...new Set(machineIds().flatMap(envsOf))];
 // machines (all its environments) and single environments of them (M%E)
-export const machineChecks = (key, chosen) => `<div class="checks" data-f="${key}" data-multi>${Object.keys(cfgData.machines).map(m =>
+export const machineChecks = (key, chosen) => `<div class="checks" data-f="${key}" data-multi>${machineIds().map(m =>
   `<label><input type="checkbox" value="${esc(m)}" ${(chosen || []).includes(m) ? 'checked' : ''}>${esc(m)}</label>`
   + (envsOf(m).length ? `<span class="envs" title="only this environment of ${esc(m)}">${envsOf(m).map(e => `<label><input type="checkbox" value="${esc(m + '%' + e)}" ${(chosen || []).includes(m + '%' + e) ? 'checked' : ''}>%${esc(e)}</label>`).join('')}</span>` : '')).join('')}</div>`;
 // the environments a code (variant) is built in, on the machines that have them; none checked: all
@@ -84,13 +87,13 @@ export async function cleanAct(what, name) {
       const items = [...document.querySelectorAll('#cfg-clean [data-orphan]')].filter(c => c.checked).map(c => st.items[+c.dataset.orphan]);
       if (!items.length) return toast('Nothing ticked');
       const kb = items.reduce((a, i) => a + (i.kb || 0), 0);
-      if (!confirm(`Remove on ${name} (${fmtMem(kb)}): ${items.map(cleanName).join(', ')}?`)) return;
+      if (!confirm(`Remove on ${titleOf('machines', name)} (${fmtMem(kb)}): ${items.map(cleanName).join(', ')}?`)) return;
       delete cleanErr[name];
       try { cleanSt[name] = await api(`${url}/prune`, {items: items.map(i => ({code: i.code, dir: i.dir, env: i.env}))}); }
       catch (e) { cleanErr[name] = e.message; return cleanRender(name); }
       return cleanLoad(name);
     } else if (what === 'cancel') {
-      if (!confirm(`Stop removing on ${name}? What is removed by then stays removed; the rest stays.`)) return;
+      if (!confirm(`Stop removing on ${titleOf('machines', name)}? What is removed by then stays removed; the rest stays.`)) return;
       cleanSt[name] = await api(`${url}/cleanup/cancel`, {});
     }
     delete cleanErr[name];
@@ -103,7 +106,7 @@ const cleanName = i => i.kind === 'snapshot' ? `${i.partial ? 'incomplete ' : ''
 function cleanHtml(name, st) {
   if (!st || st.state === 'none') return '';
   const close = cleanBusy(st) ? '' : '<button class="small" data-clean="close" title="Close: forget what was found (Clean up… looks again)">✕ Close</button>';
-  const head = (text, extra = '') => `<div class="row" style="margin-top:10px"><b>Clean up ${esc(name)}</b><span class="meta">${text}</span><span style="margin-left:auto" class="row">${extra}${close}</span></div>`;
+  const head = (text, extra = '') => `<div class="row" style="margin-top:10px"><b>Clean up ${nameHtml('machines', name)}</b><span class="meta">${text}</span><span style="margin-left:auto" class="row">${extra}${close}</span></div>`;
   const since = t => t ? `${Math.max(0, Math.round(Date.now() / 1000 - t))} s` : '';
   if (st.state === 'looking') return head(`looking… (${since(st.started)}: the sizes of its directories; you may go elsewhere meanwhile, it goes on)`) + '<div class="pbar busy"><div></div></div>';
   if (st.state === 'error' && !(st.items || []).length) return head('') + `<div class="err-inline">${esc(st.error || 'failed')}</div>`;
@@ -119,9 +122,9 @@ function cleanHtml(name, st) {
   const note = st.state === 'removed' ? `<div class="banner info" style="margin:6px 0">Removed ${(st.removed || []).map(i => esc(cleanName(i))).join(', ')} (${fmtMem((st.removed || []).reduce((a, i) => a + (i.kb || 0), 0))}).</div>`
     : st.state === 'error' ? `<div class="err-inline" style="margin:6px 0">Removing failed: ${esc(st.error || 'failed')}. Some of it may be gone: <a data-clean="again">look again</a>.</div>`
     : st.state === 'cancelled' ? `<div class="banner warn" style="margin:6px 0">Cancelled after ${nfmt((st.progress || {}).done)} of ${nfmt((st.progress || {}).files)} files and directories: what was removed by then is gone, the rest is still there. The sizes below are from before: <a data-clean="again">look again</a>.</div>` : '';
-  if (!items.length) return head('') + note + `<p class="help">Nothing ${st.state === 'found' ? '' : 'more '}to clean up on ${esc(name)}: every directory there belongs to a code and variant built there.</p>`;
+  if (!items.length) return head('') + note + `<p class="help">Nothing ${st.state === 'found' ? '' : 'more '}to clean up on ${nameHtml('machines', name)}: every directory there belongs to a code and variant built there.</p>`;
   return head(st.looked ? `looked ${ago(st.looked)}` : '', `<button class="small" data-clean="again" title="Look again (the sizes now)">Look again</button>`) + note
-    + `<p class="help">On ${esc(name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
+    + `<p class="help">On ${nameHtml('machines', name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
     <table class="orphans"><tr><th></th><th>code, variant</th><th class="num">size</th><th class="num">files</th><th>last build</th></tr>${items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
       <td><b>${esc(i.code || 'snapshot')}</b>${i.kind === 'snapshot' ? ` <span class="meta">of build ${esc(String(i.build))}${i.partial ? ' (incomplete: one cut short or replaced)' : ''}</span>` : i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant || i.dir) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
         <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>

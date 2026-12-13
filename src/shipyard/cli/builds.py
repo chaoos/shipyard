@@ -431,7 +431,8 @@ def cmd_prune(y: Yard, args):
 
 
 def cmd_renamed(y: Yard, args):
-  """After renaming in the configuration by hand: the builds of the old name go to the new one."""
+  """After renaming in the configuration by hand: the builds of the old name go to the new one (and the history of a
+  machine or code along)."""
   cfg = y.config()
   if args.old.startswith("@") and args.new.startswith("@"):
     kind, old, new, code = "machines", args.old[1:], args.new[1:], None
@@ -449,7 +450,7 @@ def cmd_renamed(y: Yard, args):
     raise SystemExit(f"shipyard: {args.new} is not in the configuration (rename it there first)")
   if old in known:
     raise SystemExit(f"shipyard: {args.old} is still in the configuration")
-  print(f"{args.old} → {args.new}: {y.rename_history(kind, old, new, code=code)} builds moved"
+  print(f"{args.old} → {args.new}: {y.renamed_by_hand(kind, old, new, code=code)} builds moved"
         + ("" if kind == "machines" and env_of(old) == env_of(new)
            else " (stale until built again; shipyard prune MACHINE removes the old directories)"))
 

@@ -156,7 +156,9 @@ def main() -> int:
                  "(default 30) go too.")
   p.set_defaults(fn=cmd_prune)
   p = sub.add_parser("renamed", help="After renaming a code, variant or machine in the configuration by hand: its builds "
-                     "go to the new name (the page does this itself). quda:old quda:new, oldcode newcode, @oldmachine @newmachine, "
+                     "go to the new name, a code's or machine's history too (the page renames variants and environments "
+                     "itself; of a code or machine only the title, never the id). quda:old quda:new, oldcode newcode, "
+                     "@oldmachine @newmachine, "
                      "@daint @daint%%gnu (a machine's builds into one of its environments).")
   p.add_argument("old")
   p.add_argument("new")

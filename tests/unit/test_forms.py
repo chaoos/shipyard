@@ -11,6 +11,7 @@ from pathlib import Path
 from tests.support import Sandbox  # (also puts src/ on sys.path)
 
 from shipyard import forms
+from shipyard.common import FieldError
 from shipyard.config import Config
 from shipyard.forms import (entity_text, entity_toml, flags_text, from_form, make_as_dirs, needs_text, parse_flags,
                             parse_needs, parse_tunnel, parse_vars, run_form, run_from_form, set_toml_key, split_key,
@@ -417,7 +418,7 @@ class MakeAsDirsTest(unittest.TestCase):
 # --- whole forms ----------------------------------------------------------------------------------------
 
 MACHINE = {
-  "description": "A cluster", "host": "login.example.org", "root": "/scratch/me", "wrapper": "srun -n1",
+  "title": "Cluster A", "description": "A cluster", "host": "login.example.org", "root": "/scratch/me", "wrapper": "srun -n1",
   "jobs": 16, "max_builds": 2, "vars": {"arch": "zen3", "np": 128}, "flags": {"cxx": ["-O3", "-march=native"]},
   "run": {"launch": "srun", "scheduler": "slurm", "sbatch": ["--account=x"]},
   "envs": {"gnu:12": {"description": "GNU", "env": "module load gcc/12\nmodule load openmpi", "jobs": 8,
@@ -426,7 +427,7 @@ MACHINE = {
 }
 
 CODE = {
-  "description": "Solver", "path": "/src/solver", "branch": "develop", "build_system": "cmake", "machines": ["m"],
+  "title": "Solver", "description": "Solver", "path": "/src/solver", "branch": "develop", "build_system": "cmake", "machines": ["m"],
   "envs": ["default"], "build_type": "Release", "env": "module load cmake", "configure": "cmake -S {src}",
   "build": "make -j {jobs}", "install": "make install", "build_target": "make {build_target}",
   "test_target": "ctest -R {test_target}", "test": "ctest", "pre_configure": "echo pre", "list_targets": "make help",
@@ -475,6 +476,9 @@ class MachineFormTest(TempConfig, unittest.TestCase):
     f = to_form("machines", {})
     self.assertEqual(from_form("machines", f, "m"), {})
     self.assertEqual(f["envs"], {})
+    self.assertEqual(f["title"], "")  # (none: the page shows the id)
+    self.assertEqual(to_form("codes", {})["title"], "")
+    self.assertNotIn("title", from_form("codes", {"title": "  ", "path": "/x"}, "c"))
 
   def test_without_run_fields_no_run(self):
     f = to_form("machines", MACHINE)
@@ -634,36 +638,44 @@ class SaveEntityTest(unittest.TestCase):
         self.assertEqual(self.y.config_view()[kind][name]["form"], view[kind][name]["form"])
 
   def test_create_machine_from_form(self):
-    form = {"host": "", "root": str(self.sb.tmp / "root2"), "jobs": "3", "vars": "np = 8",
+    form = {"title": "formed", "host": "", "root": str(self.sb.tmp / "root2"), "jobs": "3", "vars": "np = 8",
             "envs": {"gnu": {"env": "export A=1", "jobs": ""}}}
-    r = self.y.save_entity("machines", None, form=form, new_name="formed", create=True)
-    self.assertEqual(Path(r["file"]), self.sb.cfg_dir / "machines" / "formed.toml")
-    self.assertEqual(self.file_data("machines", "formed"),
-                     {"root": str(self.sb.tmp / "root2"), "jobs": 3, "vars": {"np": 8}, "envs": {"gnu": {"env": "export A=1"}}})
-    shown = self.y.config_view()["machines"]["formed"]["form"]
-    self.assertEqual((shown["jobs"], shown["vars"], shown["envs"]["gnu"]["env"]), ("3", "np = 8", "export A=1"))
-    with self.assertRaises(ValueError):  # (there is one by that name now)
-      self.y.save_entity("machines", None, form=form, new_name="formed", create=True)
+    n = self.y.config_view()["next_id"]["machines"]
+    r = self.y.save_entity("machines", None, form=form, create=True)
+    self.addCleanup(self.y.delete_entity, "machines", n)
+    self.assertEqual((r["id"], r["title"]), (n, "formed"))
+    self.assertEqual(Path(r["file"]), self.sb.cfg_dir / "machines" / f"{n}.toml")
+    self.assertEqual(self.file_data("machines", n),
+                     {"title": "formed", "root": str(self.sb.tmp / "root2"), "jobs": 3, "vars": {"np": 8},
+                      "envs": {"gnu": {"env": "export A=1"}}})
+    shown = self.y.config_view()["machines"][n]["form"]
+    self.assertEqual((shown["title"], shown["jobs"], shown["vars"], shown["envs"]["gnu"]["env"]), ("formed", "3", "np = 8", "export A=1"))
+    with self.assertRaises(FieldError) as e:  # (there is one of that title now)
+      self.y.save_entity("machines", None, form=form, create=True)
+    self.assertEqual(e.exception.path, ["title"])
+    self.assertIn("also the title of machine " + n, str(e.exception))
 
   def test_invalid_form_writes_nothing(self):
+    files = sorted(p.name for p in (self.sb.cfg_dir / "machines").iterdir())
     with self.assertRaises(ValueError) as e:
-      self.y.save_entity("machines", None, form={"root": "/r", "max_builds": "0"}, new_name="never", create=True)
+      self.y.save_entity("machines", None, form={"title": "never", "root": "/r", "max_builds": "0"}, create=True)
     self.assertIn("max_builds", str(e.exception))
-    with self.assertRaises(ValueError):
-      self.y.save_entity("machines", None, form={"root": "/r"}, new_name="bad name", create=True)
-    self.assertFalse((self.sb.cfg_dir / "machines" / "never.toml").exists())
-    self.assertFalse(list((self.sb.cfg_dir / "machines").glob("bad*")))
+    with self.assertRaisesRegex(FieldError, "is the id of machine local"):  # (another's id)
+      self.y.save_entity("machines", None, form={"title": "local", "root": "/r"}, create=True)
+    self.assertEqual(sorted(p.name for p in (self.sb.cfg_dir / "machines").iterdir()), files)
 
   def test_dry_shows_toml_and_problem_without_writing(self):
-    form = to_form("codes", {"path": str(self.sb.code), "machines": ["local"], "build_system": "cmake"})
-    r = self.y.save_entity("codes", None, form=form, new_name="drafted", create=True, dry=True)
+    form = to_form("codes", {"title": "Drafted", "path": str(self.sb.code), "machines": ["local"], "build_system": "cmake"})
+    n = self.y.config_view()["next_id"]["codes"]
+    r = self.y.save_entity("codes", None, form=form, create=True, dry=True)
     self.assertIsNone(r["error"])
-    self.assertEqual(tomllib.loads(r["toml"]), {"codes": {"drafted": {"path": str(self.sb.code), "machines": ["local"],
-                                                                      "build_system": "cmake"}}})
+    self.assertEqual(tomllib.loads(r["toml"]), {"codes": {n: {"title": "Drafted", "path": str(self.sb.code), "machines": ["local"],
+                                                              "build_system": "cmake"}}})
     form["machines"] = ["nosuch"]
-    r = self.y.save_entity("codes", None, form=form, new_name="drafted", create=True, dry=True)
+    r = self.y.save_entity("codes", None, form=form, create=True, dry=True)
     self.assertIn("nosuch", r["error"] or "")
-    self.assertFalse((self.sb.cfg_dir / "codes" / "drafted.toml").exists())
+    self.assertFalse((self.sb.cfg_dir / "codes" / f"{n}.toml").exists())
+    self.assertEqual(self.y.config_view()["next_id"]["codes"], n)  # (nothing taken)
 
   def test_what_the_form_does_not_show_stays(self):
     self.y.save_entity("machines", None, create=True, raw=(
@@ -806,14 +818,17 @@ class SaveEntityTest(unittest.TestCase):
     self.assertEqual(data["build_type"], "Debug")
     self.assertEqual(data["configure"].strip("\n"), configure)  # (the line in the command as it was)
 
-  def test_rename_of_a_machine_in_use_refused(self):
+  def test_title_of_a_machine_in_use_changes(self):
+    """A code names local: its title changes all the same (the code names it by its id), in its own file."""
     form = self.y.config_view()["machines"]["local"]["form"]
-    before = self.file_data("machines", "local")
-    with self.assertRaises(ValueError) as e:
-      self.y.save_entity("machines", "local", form=form, new_name="elsewhere")
-    self.assertIn("codes.demo", str(e.exception))  # (where it is named)
-    self.assertFalse((self.sb.cfg_dir / "machines" / "elsewhere.toml").exists())
-    self.assertEqual(self.file_data("machines", "local"), before)
+    before, code = self.file_data("machines", "local"), (self.sb.cfg_dir / "codes" / "demo.toml").read_text()
+    self.addCleanup(self.y.save_entity, "machines", "local", form=form)
+    r = self.y.save_entity("machines", "local", form=dict(form, title="Elsewhere"))
+    self.assertEqual((r["id"], r["title"], r["moved"]), ("local", "Elsewhere", []))
+    self.assertEqual(Path(r["file"]), self.sb.cfg_dir / "machines" / "local.toml")
+    self.assertEqual(self.file_data("machines", "local"), {"title": "Elsewhere", **before})
+    self.assertEqual((self.sb.cfg_dir / "codes" / "demo.toml").read_text(), code)
+    self.assertEqual(self.y.config().title("machines", "local"), "Elsewhere")
 
   def test_raw_toml_of_one_entity_only(self):
     for raw in ('[machines.a]\nroot = "/a"\n[machines.b]\nroot = "/b"\n', '[codes.c]\npath = "/c"\n', "[machines.a\n"):

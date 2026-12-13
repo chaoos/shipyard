@@ -362,8 +362,8 @@ def to_form(kind: str, d: dict) -> dict:
             "tunnel": tunnel_text(l["tunnel"]) if "tunnel" in l else "",
             "requires_env": ", ".join(l.get("requires_env", [])), "build_type": str(l.get("build_type", "")),
             **{k: json.dumps(l[k]) if l.get(k) else "" for k in ("cmake", "make", "autotools", "meson")}}  # (the page's fields of a build system)
-  if kind == "machines":
-    return {"host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", "").strip(),
+  if kind == "machines":  # (title: the name shown; empty: its id)
+    return {"title": d.get("title", ""), "host": d.get("host", ""), "root": d.get("root", ""), "description": d.get("description", "").strip(),
             "wrapper": d.get("wrapper", ""),
             "jobs": str(d.get("jobs", "")), "max_builds": str(d.get("max_builds", "")), "vars": vars_text(d.get("vars", {})),
             "flags": flags_text(d.get("flags")), **run_form(d.get("run")),
@@ -375,7 +375,7 @@ def to_form(kind: str, d: dict) -> dict:
     d = make_as_dirs(d)
   out = layer(d)
   out.update(run_form(d.get("run")), test_targets="\n".join(d.get("test_targets", [])))
-  out.update(build_system=d.get("build_system", ""), path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", "").strip(),
+  out.update(title=d.get("title", ""), build_system=d.get("build_system", ""), path=d.get("path", ""), branch=d.get("branch", ""), description=d.get("description", "").strip(),
              current=bool(d.get("current") or d.get("untracked")), machines=list(d.get("machines", [])),
              envs=list(d["envs"]) if "envs" in d else None,
              on={m: layer(l) for m, l in d.get("on", {}).items()},
@@ -449,7 +449,7 @@ def from_form(kind: str, f: dict, name: str) -> dict:
   where = f"{kind}.{name}"
   if kind == "machines":
     out = {}
-    for k in ("description", "host", "root", "wrapper"):
+    for k in ("title", "description", "host", "root", "wrapper"):
       if text(k).strip():
         out[k] = text(k).strip()
     if text("jobs").strip():
@@ -498,7 +498,7 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["envs"] = envs
     return out
   out = {}
-  for k in ("description", "path"):
+  for k in ("title", "description", "path"):
     if text(k).strip():
       out[k] = text(k).strip()
   if text("build_system").strip() and text("build_system").strip() != "custom":

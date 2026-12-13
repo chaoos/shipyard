@@ -60,7 +60,7 @@ class Handler(BaseHandler):
       out.update(y.matrix())
       out["config_error"] = None
     except ValueError as e:
-      out.update(machines=[], rows=[], config_error=str(e))
+      out.update(machines=[], rows=[], titles={"machines": {}, "codes": {}}, config_error=str(e))
     try:
       seen = json.loads(arg.get("seen") or "{}")
     except ValueError:
@@ -175,11 +175,11 @@ class Handler(BaseHandler):
     self.send_json(self.hub.config_view())
 
   def post_config_create(self, arg, kind):
-    self.send_json(self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"), create=True,
+    self.send_json(self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), create=True,
                                         restore=arg.get("restore") or None, restore_of=arg.get("restore_of") or None))
 
   def post_config_save(self, arg, kind, name):
-    self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("name"),
+    self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"),
                                         renames=(arg.get("form") or {}).get("renames"), restore=arg.get("restore") or None))
 
   def post_cmake_cache(self, arg):
@@ -193,13 +193,13 @@ class Handler(BaseHandler):
   def post_config_explain(self, arg):
     """How the commands of a build of a code would come about with the form (or TOML) as it is, not saved."""
     name = arg.get("name") or None
-    self.send_json(self.hub.save_entity("codes", name, form=arg.get("form"), raw=arg.get("raw"), new_name=arg.get("new_name"),
-                                        create=not name, explain={"machine": arg.get("machine"), "variant": arg.get("variant")}))
+    self.send_json(self.hub.save_entity("codes", name, form=arg.get("form"), raw=arg.get("raw"), create=not name,
+                                        explain={"machine": arg.get("machine"), "variant": arg.get("variant")}))
 
   def post_config_draft(self, arg, kind):
     """The TOML the form would be saved as, and what would be wrong then (nothing written): the form's Summary."""
     name = arg.get("orig") or None
-    self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), new_name=arg.get("name"), create=not name,
+    self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), create=not name,
                                         renames=(arg.get("form") or {}).get("renames"), dry=True))
 
   def post_config_delete(self, arg, kind, name):
@@ -264,6 +264,7 @@ class Handler(BaseHandler):
                           **self.refs_of(cfg.codes[c]["path"]),
                           "targets_found": self.targets_found(c, cfg.codes[c])} for c in cfg.codes}
       out["machines"] = {m: cfg.target_names(m) for m in cfg.machines}
+      out["titles"], out["order"] = cfg.titles(), {"machines": list(cfg.machines), "codes": list(cfg.codes)}  # (JSON puts number keys first)
       out["config_path"] = str(y.config_path)
     except ValueError as e:
       out["config_error"] = str(e)

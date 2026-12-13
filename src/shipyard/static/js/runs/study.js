@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {errHtml} from '../form/fields.js';
 import {formDirty} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
+import {setTitles} from '../lib/names.js';
 import {$, ago, api, badge, cls, esc, fmtWhen, ico, toast} from '../lib/util.js';
 import {refreshSoon} from '../live.js';
 import {view} from '../nav.js';
@@ -98,7 +99,7 @@ export async function loadRun(now) {
   runAt = Date.now();
   try {
     const st = await api('/api/studies');
-    runList = st.studies; runMeta = st;
+    runList = st.studies; runMeta = st; setTitles(st.titles);
     if (app.runSel) {
       try { app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ()); }
       catch (e) { if (!keptSel()) throw e; delete runKept[app.runSel]; app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ()); }  // (a kept trial deleted meanwhile: the trial now)

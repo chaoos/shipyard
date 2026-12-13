@@ -183,6 +183,14 @@ class HistoryTest(unittest.TestCase):
   def create_extra(self, name="extra"):
     return self.y.save_entity("codes", None, raw=EXTRA.format(path=self.sb.code).replace("extra", name), create=True)
 
+  def rename_by_hand(self, old, new):
+    """codes/OLD.toml moved to NEW.toml, its key renamed (as shipyard renamed expects it)."""
+    p = self.sb.cfg_dir / "codes" / f"{old}.toml"
+    text = p.read_text()
+    p.unlink()
+    bump(self.sb.write(f"codes/{new}.toml", text.replace(f"[codes.{old}]", f"[codes.{new}]")))
+    self.y._config = None
+
   # recording
   def test_first_read_keeps_each_as_found(self):
     self.y.config()
@@ -366,14 +374,15 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual([(x["n"], x["origin"], x["note"]) for x in v][-1], (3, "found", "again"))
 
   def test_rename_takes_history_along(self):
+    """Renamed by hand, then shipyard renamed (renamed_by_hand): its history goes along."""
     self.create_extra()
     raw = self.y.history_now("codes", "extra")["TOML"]
     self.y.save_entity("codes", "extra", raw=raw.replace('"cmake"', '"make"'))
-    self.y.save_entity("codes", "extra", form=None, data={**self.y.config().codes["extra"]}, new_name="moved")
+    self.rename_by_hand("extra", "moved")
+    self.y.renamed_by_hand("codes", "extra", "moved")
     self.assertEqual(self.versions("codes", "extra"), [])
     v = self.versions("codes", "moved")
-    self.assertEqual([x["as_name"] for x in v], ["extra", "extra", "moved"])
-    self.assertEqual(v[-1]["note"], "renamed from extra")
+    self.assertEqual([(x["origin"], x["as_name"]) for x in v], [("created", "extra"), ("TOML", "extra"), ("outside", "moved")])
     h = self.y.history("codes", "moved")
     self.assertEqual(h["versions"][0]["changes"][0], "renamed extra → moved")
     self.assertEqual(h["versions"][1]["changes"], ['build_system: "cmake" → "make"'])
@@ -388,7 +397,8 @@ class HistoryTest(unittest.TestCase):
     self.y.delete_entity("codes", "gone")
     gone_id = self.versions("codes", "gone")[-1]["id"]
     self.create_extra()
-    self.y.save_entity("codes", "extra", data={**self.y.config().codes["extra"]}, new_name="gone")
+    self.rename_by_hand("extra", "gone")
+    self.y.renamed_by_hand("codes", "extra", "gone")
     self.assertEqual([x["as_name"] for x in self.versions("codes", "gone")], ["extra", "gone"])
     key = f"gone~{gone_id}"
     self.assertEqual(self.origins("codes", key), ["created", "deleted"])
@@ -575,7 +585,7 @@ class HistoryTest(unittest.TestCase):
     code_v, machine_v = self.versions("codes", "demo")[0], self.versions("machines", "local")[0]
     self.assertEqual(s, {"code": code_v["id"], "machine": machine_v["id"], "needs": {}})
     ref = self.y.history_ref(s["code"])
-    self.assertEqual(ref, {"kind": "codes", "key": "demo", "shown": "demo", "n": 1, "now": 1, "deleted": False})
+    self.assertEqual(ref, {"kind": "codes", "key": "demo", "shown": "demo", "title": "demo", "n": 1, "now": 1, "deleted": False})
     self.assertIsNone(self.y.history_ref(None))
     self.assertIsNone(self.y.history_ref(999999))
     raw = self.y.history_now("codes", "demo")["TOML"]
@@ -590,6 +600,27 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual([(x["role"], x["key"], x["n"]) for x in view], [("code", "demo", 2), ("machine", "local", 1)])
     self.assertEqual(self.y.build_settings_view({"settings": "not json"}), [])
     self.assertEqual(self.y.history_ids("codes", "nothing"), {"ids": {}, "now": None})
+
+  def test_titles(self):
+    """A title change: one version of the form; the history, a build's settings and the removed ones by title."""
+    self.y.config()
+    form = self.y.config_view()["machines"]["local"]["form"]
+    self.y.save_entity("machines", "local", form=dict(form, title="a"))
+    s = json.loads(self.y.build_settings("demo", "local%default", {}))
+    self.y.save_entity("machines", "local", form=dict(form, title="b"))
+    vs = self.y.history("machines", "local")
+    self.assertEqual([(v["origin"], v["changes"]) for v in vs["versions"][:2]], [("form", ['title: "a" → "b"']), ("form", ['title = "a"'])])
+    self.assertEqual((vs["shown"], vs["title"]), ("local", "b"))
+    self.assertEqual({v["as_name"] for v in vs["versions"]}, {"local"})  # (no rename)
+    ref = self.y.history_ref(s["machine"])
+    self.assertEqual((ref["shown"], ref["title"], ref["now"]), ("local", "a", ref["n"] + 1))  # (as that version had it)
+    self.create_extra()
+    raw = self.y.history_now("codes", "extra")["TOML"]
+    self.y.save_entity("codes", "extra", raw=raw.replace("[codes.extra]\n", '[codes.extra]\ntitle = "Extra code"\n'))
+    self.y.delete_entity("codes", "extra")
+    d, = self.y.history_deleted(("codes",))
+    self.assertEqual((d["name"], d["title"]), ("extra", "Extra code"))
+    self.assertEqual(self.y.history("codes", "extra")["title"], "Extra code")
 
   def test_current_id_of_a_removed_one_is_none(self):
     self.create_extra()

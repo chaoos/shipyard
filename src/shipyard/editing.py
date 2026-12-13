@@ -9,7 +9,7 @@ from pathlib import Path
 from .clones import clone_refs
 from .hub import EOF, NotFound
 from .common import HUB_DIR, MARK, FieldError, log
-from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, as_lines, elements_of, expand_patterns, text_of
+from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, TYPES, as_lines, elements_of, expand_patterns, text_of
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
 from .buildsys import RESERVED, SPEC, configured_targets, make_dirs, scan_cmake, scan_project, visible_presets
@@ -22,7 +22,8 @@ class Editing:
   # editing the configuration (the page)
   def config_view(self) -> dict:
     out = {"path": str(self.config_path), "dir": str(self.config_path.parent), "error": None, "machines": {},
-           "codes": {}, "deleted": [], "example": str(HUB_DIR / "shipyard.example.toml")}
+           "codes": {}, "deleted": [], "example": str(HUB_DIR / "shipyard.example.toml"),
+           "titles": {"machines": {}, "codes": {}}, "order": {"machines": [], "codes": []}, "next_id": {}}
     try:
       cfg = self.config()
     except ValueError as e:
@@ -35,7 +36,7 @@ class Editing:
       for name, d in getattr(cfg, kind).items():
         f, alone = cfg.origin[(kind, name)], cfg.alone(kind, name)
         text = cfg.read(f)
-        out[kind][name] = {"form": to_form(kind, d), "file": str(f), "alone": alone,
+        out[kind][name] = {"id": name, "title": cfg.title(kind, name), "form": to_form(kind, d), "file": str(f), "alone": alone,
                            "raw": text if alone else entity_text(text, kind, name)[0]}
         if kind == "codes":
           out[kind][name]["refs"] = clone_refs(d.get("path", ""), kinds=True)  # (for its branch field)
@@ -47,6 +48,8 @@ class Editing:
           for row in self.q("SELECT targets FROM listings WHERE code=? AND targets IS NOT NULL ORDER BY at DESC", (name,)):
             listed += [t for t in json.loads(row["targets"]) if t not in listed]
           out[kind][name]["targets_known"] = {"configured": configured_targets(d), "listed": listed[:3000]}
+    out["titles"], out["order"] = cfg.titles(), {kind: list(getattr(cfg, kind)) for kind in ("machines", "codes")}
+    out["next_id"] = {kind: self.new_entity_id(kind, cfg) for kind in ("machines", "codes")}  # (shown only: given when added)
     out["standard_build_types"], out["ssh_hosts"] = STANDARD_BUILD_TYPES, ssh_hosts()
     return out
 
@@ -80,20 +83,24 @@ class Editing:
                        "inline table?): move it into a file of its own by hand")
     return f, rest
 
-  def save_entity(self, kind, name, form=None, raw=None, new_name=None, create=False, data=None, renames=None,
+  def save_entity(self, kind, name, form=None, raw=None, create=False, data=None, renames=None,
                   explain=None, dry=False, origin=None, restore=None, restore_of=None) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
-    It goes into a file of its own, <config dir>/<kind>/<name>.toml (taken out of a file it shares
-    with others); the whole configuration is checked before anything is written. Renaming it (or
-    variants of a code, environments of a machine: renames {old: new}; "": the machine without environments)
-    moves its builds to the new name (rename_history). dry: nothing written, the TOML it would write, where, and
+    It goes into a file of its own, <config dir>/<kind>/<id>.toml (taken out of a file it shares
+    with others); the whole configuration is checked before anything is written. Its id never changes (a new one
+    from the form: the next number; as TOML: the table's key), its title can. Renaming variants of a code or
+    environments of a machine (renames {old: new}; "": the machine without environments) moves their builds
+    (rename_history). dry: nothing written, the TOML it would write, where, and
     what would be wrong with the configuration then (error: None if nothing). Each save is a version of it (history):
     origin (default: TOML or form), restore: the version it restores (restore_of: of a removed one, its history's key:
     the new one's history goes on from it)."""
     if kind not in ("machines", "codes"):
       raise NotFound(f"No such kind: {kind} (machines, codes)")
+    what = kind[:-1]
     with self.lock:
       cfg = self.config()
+      if not create and (kind, name) not in cfg.origin:
+        raise NotFound(f"No {what} {name}")
       if raw is not None:
         try:
           data = tomllib.loads(raw)
@@ -101,16 +108,24 @@ class Editing:
           raise ValueError(f"TOML: {e}") from None
         names = list(data.get(kind, {}))
         if set(data) != {kind} or len(names) != 1:
-          raise ValueError(f"Expected the tables of one {kind[:-1]}: [{kind}.NAME], [{kind}.NAME.…]")
+          raise ValueError(f"Expected the tables of one {what}: [{kind}.ID], [{kind}.ID.…]")
         new, text = names[0], raw.strip("\n") + "\n"
-      else:
-        new = (new_name or name or "").strip()
+        if not create and new != name:
+          raise FieldError(f"[{kind}.{new}]: the id of {what} {cfg.title(kind, name)} is {name} and does not change (its builds, "
+                           "runs and directories go by it): change its title", ["id"])
         if not re.fullmatch(r"[\w-]+", new):
-          raise FieldError(f"Name {new!r}: use letters, digits, _ and -", ["name"], kind[:-1])
+          raise ValueError(f"[{kind}.{new}]: an id is letters, digits, _ and -")
+        if create and (kind, new) in cfg.origin:
+          raise ValueError(f"There is a {what} {new} already")
+        j = create and next((j for j in getattr(cfg, kind) if (cfg.explicit_title(kind, j) or "").casefold() == new.casefold()), None)
+        if j:
+          raise ValueError(f"{new} is the title of {what} {j}: choose another id")
+      else:
+        new = self.new_entity_id(kind, cfg) if create else name
         if data is None:
           form = form or {}
           data = from_form(kind, form, new)
-          if not create and (kind, name) in cfg.origin:  # (what the form does not show stays: edit it as TOML)
+          if not create:  # (what the form does not show stays: edit it as TOML)
             old = getattr(cfg, kind)[name]
             if "run" in old and "run_env" not in form:
               data["run"] = old["run"]
@@ -126,28 +141,20 @@ class Editing:
                   el["run"] = was["run"]
                 if "flags" in was and "flags" not in (form.get("envs") or {}).get(e, {}):
                   el["flags"] = was["flags"]
+          if not dry and explain is None:  # (a draft without a title yet: its Summary says so)
+            bad = self.title_problem(cfg, kind, new, data.get("title"), create)
+            if bad:
+              raise FieldError(bad, ["title"], what)
         text = entity_toml(kind, new, data)
-      if not re.fullmatch(r"[\w-]+", new):
-        raise ValueError(f"Name {new!r}: use letters, digits, _ and -")
-      if create and (kind, new) in cfg.origin:
-        raise ValueError(f"There is a {kind[:-1]} {new} already")
-      if not create and (kind, name) not in cfg.origin:
-        raise NotFound(f"No {kind[:-1]} {name}")
-      if not create and new != name:
-        if (kind, new) in cfg.origin:
-          raise ValueError(f"There is a {kind[:-1]} {new} already")
-        refs = self.references(cfg, kind, name)
-        if refs:
-          raise ValueError(f"{name} is named in {', '.join(refs)}: rename it there too (or change those first)")
       overrides, target = {}, cfg.dir / kind / f"{new}.toml"
       if not create:
         old, rest = self.without(cfg, kind, name)
-        if rest is None and new == name:
+        if rest is None:
           target = old  # (a file of its own already: it stays where it is)
         else:
           overrides[old] = rest
       if target.exists() and target not in overrides and not (not create and target == cfg.origin[(kind, name)]):
-        raise ValueError(f"{target} exists already (and is not this {kind[:-1]}'s)")
+        raise ValueError(f"{target} exists already (and is not this {what}'s)")
       overrides[target] = text
       if dry:
         try:
@@ -155,7 +162,7 @@ class Editing:
           err = None
         except Exception as e:  # (any problem of the configuration with it: shown, not raised)
           err = str(e)
-        return {"toml": text, "file": str(target), "error": err}
+        return {"toml": text, "file": str(target), "id": new, "error": err}
       if explain is not None:  # (nothing written: how the commands of a build would come about with these settings)
         return self.explain_draft(cfg, overrides, new, explain)
       after = Config(cfg.path, overrides)
@@ -164,35 +171,87 @@ class Editing:
         self.history_check_restore_of(kind, restore_of)
       if not create:
         self.history_sync(kind, name)  # (as it was: if the history does not have it yet)
-      with self.history_hold(kind, new), self.history_hold(kind, name):
+      with self.history_hold(kind, new):
         self.write_config(overrides)
-        if create:  # (a new one: the history of its name goes on; restored from a removed one: that one's)
-          if restore_of:
-            self.history_rename(kind, restore_of, new)
-        else:
-          self.history_rename(kind, name, new)
-        notes = [f"restored version {int(restore)}" + (f" of removed {kind[:-1]} {restore_of.split('~')[0]}" if restore_of else "")] if restore else []
-        notes += [f"renamed from {name}"] if not create and new != name else []
+        if create and restore_of:  # (restored from a removed one: that one's history goes on)
+          self.history_rename(kind, restore_of, new)
+        notes = [f"restored version {int(restore)}" + (f" of removed {what} {restore_of.split('~')[0]}" if restore_of else "")] if restore else []
         self.history_saved(kind, new, "restore" if restore else "created" if create else origin or ("TOML" if raw is not None else "form"),
                            "; ".join(notes) or None, {"TOML": text})
       moved = []
-      if not create and new != name:
-        moved.append(f"{name} → {new}: {self.rename_history(kind, name, new)} builds")
       if kind == "codes" and not create:
-        was, now = cfg.variants(name), after.variants(new)
+        was, now = cfg.variants(name), after.variants(name)
         for old_v, new_v in (renames or {}).items():
           if old_v in was and old_v not in now and new_v in now and new_v not in was:
-            moved.append(f"variant {old_v} → {new_v}: {self.rename_history('variants', old_v, new_v, code=new)} builds")
+            moved.append(f"variant {old_v} → {new_v}: {self.rename_history('variants', old_v, new_v, code=name)} builds")
       if kind == "machines" and not create:
         was = {env_of(t) or "" for t in cfg.target_names(name)} | ({""} if name in cfg.no_envs else set())  # ("": its builds without one)
-        now = {env_of(t) or "" for t in after.target_names(new)}
+        now = {env_of(t) or "" for t in after.target_names(name)}
         for old_e, new_e in (renames or {}).items():
           if old_e in was and old_e not in now and new_e in now and new_e not in was:
-            a, b = new + (f"%{old_e}" if old_e else ""), new + (f"%{new_e}" if new_e else "")
+            a, b = name + (f"%{old_e}" if old_e else ""), name + (f"%{new_e}" if new_e else "")
             n = self.rename_history("machines", a, b)
             if n:
               moved.append(f"{'environment ' + old_e if old_e else 'builds without environment'} → {new_e or '(none)'}: {n} builds")
-      return {"name": new, "file": str(target), "moved": moved}
+      return {"name": new, "id": new, "title": after.title(kind, new), "file": str(target), "moved": moved}
+
+  def title_problem(self, cfg: Config, kind, id, title, create=False) -> str | None:
+    """What is wrong with the title of machine or code id (None: nothing): one line, no other's id, nor another's title
+    (without case); a new one needs one."""
+    if not title:
+      return f"a title: the name shown (the id is given: {id})" if create else None
+    ok, what = TYPES["title"]
+    if not ok(title):
+      return f"{kind}.{id}.title: expected {what}, not {title!r}"
+    j = next((j for j in getattr(cfg, kind) if j != id and j.casefold() == title.casefold()), None)
+    if j is not None:
+      return f'{kind}.{id}.title: "{title}" is the id of {kind[:-1]} {j} (titles are unique, and no other\'s id)'
+    j = next((j for j in getattr(cfg, kind) if j != id and (cfg.explicit_title(kind, j) or "").casefold() == title.casefold()), None)
+    if j is not None:
+      return f'{kind}.{id}.title: "{title}" is also the title of {kind[:-1]} {j} (titles are unique)'
+    return None
+
+  def new_entity_id(self, kind, cfg: Config) -> str:
+    """The id of a new machine or code: the next number not taken, never one used before. Taken: the ids, the files
+    of kind, every title; what the database names (builds, runs, settings, pins, history: of one removed too)."""
+    taken = {*getattr(cfg, kind), *(p.stem for p in (cfg.dir / kind).glob("*.toml")),
+             *(t.casefold() for i in getattr(cfg, kind) if (t := cfg.explicit_title(kind, i)))}
+    col = "machine" if kind == "machines" else "code"
+    for table in ("builds", "checks", "listings", "cmake_cache"):
+      taken |= {base_of(r[col]) for r in self.q(f"SELECT DISTINCT {col} FROM {table}")}
+    if kind == "machines":
+      for table in ("runs", "arrays"):
+        taken |= {base_of(r["target"] or "") for r in self.q(f"SELECT DISTINCT target FROM {table}")}
+      taken |= {r["key"].split(":")[1] for r in self.q("SELECT key FROM settings WHERE key LIKE 'disconnected:%' OR key LIKE 'root:%'")}
+    else:
+      for r in self.q("SELECT DISTINCT deps FROM builds WHERE deps IS NOT NULL"):
+        taken |= set(json.loads(r["deps"] or "{}"))
+      for r in self.q("SELECT pins FROM studies WHERE pins IS NOT NULL"):
+        taken |= {k.split(":")[0] for k in json.loads(r["pins"] or "{}")}
+    taken |= {r["name"].split("~")[0] for r in self.q("SELECT DISTINCT name FROM versions WHERE kind=?", (kind,))}
+    n = 1 + max((int(x) for x in taken if x.isdigit()), default=0)
+    while str(n) in taken:
+      n += 1
+    return str(n)
+
+  def renamed_by_hand(self, kind, old, new, code=None) -> int:
+    """After renaming a machine or code (or a variant of code) in the files by hand (shipyard renamed): its builds go to
+    the new id (rename_history), and its history along: the file as it is now a version changed outside shipyard,
+    renamed. Returns the number of builds moved."""
+    self.config()  # (read: what is there now is in the history)
+    n = self.rename_history(kind, old, new, code=code)
+    if kind in ("machines", "codes") and "%" not in old + new:
+      with self.lock:
+        last = self.history_last(kind, old)
+        if last and last["origin"] == "deleted" and last["note"] == "outside shipyard":  # (the scan's: it was renamed)
+          self.x("DELETE FROM versions WHERE id=?", (last["id"],))
+        last = self.history_last(kind, new)
+        if last and last["origin"] == "found":  # (the scan's: the file is old's)
+          self.x("DELETE FROM versions WHERE id=?", (last["id"],))
+        self.history_aside(kind, new)  # (a removed one's of that name: kept apart)
+        self.x("UPDATE versions SET name=? WHERE kind=? AND name=?", (new, kind, old))
+      self.history_sync(kind, new)
+    return n
 
   def rename_history(self, kind, old, new, code=None) -> int:
     """The builds (and environment checks) of a renamed machine, code or variant (of code) go to the

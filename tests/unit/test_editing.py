@@ -1,5 +1,6 @@
-"""editing.py: saving machines and codes (each into a file of its own, checked as a whole first, renames taking
-their builds along), deleting them, build types, and the hosts of ~/.ssh/config (a fake one under the sandbox's
+"""editing.py: saving machines and codes (each into a file of its own, checked as a whole first; a new one numbered, its
+title checked; renames of variants and environments taking their builds along, and of a machine or code by hand
+theirs and its history), deleting them, build types, and the hosts of ~/.ssh/config (a fake one under the sandbox's
 HOME); cleanup.py: the clean-up of a machine (orphans, prune, in the background)."""
 
 import contextlib
@@ -82,30 +83,75 @@ class SaveEntityTest(YardCase):
       """)
 
   def test_create_machine_goes_into_a_file_of_its_own(self):
-    r = self.y.save_entity("machines", None, form={"root": "/nowhere/spare", "jobs": "4", "envs": {"e1": {"env": ""}}},
-                           new_name="spare", create=True)
-    f = self.sb.cfg_dir / "machines" / "spare.toml"
-    self.assertEqual(r["file"], str(f))
-    self.assertEqual(self.toml("machines/spare.toml"),
-                     {"machines": {"spare": {"root": "/nowhere/spare", "jobs": 4, "envs": {"e1": {}}}}})
+    n = self.y.config_view()["next_id"]["machines"]
+    self.assertEqual(n, "1")
+    r = self.y.save_entity("machines", None, form={"title": "spare", "root": "/nowhere/spare", "jobs": "4", "envs": {"e1": {"env": ""}}},
+                           create=True)
+    f = self.sb.cfg_dir / "machines" / f"{n}.toml"
+    self.assertEqual((r["id"], r["title"], r["file"]), (n, "spare", str(f)))
+    self.assertEqual(self.toml(f"machines/{n}.toml"),
+                     {"machines": {n: {"title": "spare", "root": "/nowhere/spare", "jobs": 4, "envs": {"e1": {}}}}})
     cfg = self.y.config()
-    self.assertIn("spare%e1", cfg.targets)
-    self.assertEqual(cfg.origin[("machines", "spare")], f)
-    self.assertEqual([v["origin"] for v in self.versions("machines", "spare")], ["created"])
+    self.assertIn(f"{n}%e1", cfg.targets)
+    self.assertEqual(cfg.origin[("machines", n)], f)
+    self.assertEqual(cfg.find("machines", "spare"), n)
+    self.assertEqual([v["origin"] for v in self.versions("machines", n)], ["created"])
+    r = self.y.save_entity("machines", None, form={"title": "spare two", "root": "/nowhere/s2"}, create=True)
+    self.assertEqual(r["id"], str(int(n) + 1))
 
-  def test_create_refuses_an_existing_name_and_bad_names(self):
-    with self.assertRaisesRegex(ValueError, "already"):
-      self.y.save_entity("machines", None, form={"root": "/x"}, new_name="local", create=True)
-    for bad in ("a b", "x/y", "", "a.b"):
-      with self.subTest(name=bad), self.assertRaisesRegex(ValueError, "letters, digits"):
-        self.y.save_entity("machines", None, form={"root": "/x"}, new_name=bad, create=True)
-    self.assertEqual(sorted(p.name for p in (self.sb.cfg_dir / "machines").iterdir()), ["local.toml"])
+  def test_new_ids_skip_what_is_taken(self):
+    self.sb.write("machines/3.toml", '[machines.other]\nroot = "/x"\n')  # (a file of that name, holding another)
+    self.reload()
+    self.y.config()
+    self.y.history_record("machines", "4", {}, "deleted")  # (a removed one)
+    self.build_row("demo", "5%x", "default")
+    self.y.x("INSERT INTO runs (study, target, pkey, rep) VALUES ('s', '6%y', 'k', 1)")
+    self.y.set_setting("disconnected:7", "0")
+    self.y.save_entity("machines", "local", form={**self.y.config_view()["machines"]["local"]["form"], "title": "8"})
+    self.assertEqual(self.y.new_entity_id("machines", self.y.config()), "9")
+    # codes: a build's, a listing's, a study's pin
+    self.build_row("2", "local%default", "default")
+    self.y.x("INSERT INTO listings (code, machine, variant) VALUES ('3', 'local%default', 'default')")
+    self.y.x("INSERT INTO studies (name, pins) VALUES ('s', ?)", (json.dumps({"4:default": "abc"}),))
+    self.assertEqual(self.y.new_entity_id("codes", self.y.config()), "5")
+
+  def test_create_refuses_bad_titles(self):
+    self.y.save_entity("machines", "shared", form={"title": "Shared box", "root": "/nowhere/shared", "envs": {"a": {}}})
+    for title, msg in [("shared box", "also the title of machine shared"), ("LOCAL", "is the id of machine local"),
+                       ("", "a title: the name shown"), ("a\nb", "one line of text"), ("a\tb", "one line of text")]:
+      with self.subTest(title=title), self.assertRaisesRegex(FieldError, msg) as e:
+        self.y.save_entity("machines", None, form={"title": title, "root": "/x"}, create=True)
+      self.assertEqual((e.exception.path, e.exception.step), (["title"], "machine"))
+    self.assertEqual(sorted(p.name for p in (self.sb.cfg_dir / "machines").iterdir()), ["local.toml", "shared.toml"])
 
   def test_create_refuses_a_file_of_that_name_holding_another_machine(self):
     self.sb.write("machines/new.toml", "[machines.other]\nroot = \"/x\"\n")
     with self.assertRaisesRegex(ValueError, "exists already"):
-      self.y.save_entity("machines", None, form={"root": "/y"}, new_name="new", create=True)
+      self.y.save_entity("machines", None, raw='[machines.new]\nroot = "/y"\n', create=True)
     self.assertIn("machines.other", (self.sb.cfg_dir / "machines" / "new.toml").read_text())
+
+  def test_raw_create_takes_its_own_id(self):
+    r = self.y.save_entity("machines", None, raw='[machines.mybox]\nroot = "/y"\n', create=True)
+    self.assertEqual((r["id"], r["title"]), ("mybox", "mybox"))
+    self.assertTrue((self.sb.cfg_dir / "machines" / "mybox.toml").exists())
+    with self.assertRaisesRegex(ValueError, "already"):
+      self.y.save_entity("machines", None, raw='[machines.local]\nroot = "/y"\n', create=True)
+    self.y.save_entity("machines", "local", form={**self.y.config_view()["machines"]["local"]["form"], "title": "Box"})
+    with self.assertRaisesRegex(ValueError, "is the title of machine local"):
+      self.y.save_entity("machines", None, raw='[machines.box]\nroot = "/y"\n', create=True)
+    for bad in ("a b", "x/y", "a.b"):
+      with self.subTest(id=bad), self.assertRaisesRegex(ValueError, "letters, digits"):
+        self.y.save_entity("machines", None, raw=f'[machines."{bad}"]\nroot = "/y"\n', create=True)
+    self.assertFalse((self.sb.cfg_dir / "machines" / "box.toml").exists())
+
+  def test_id_does_not_change(self):
+    self.sb.write("machines/spare.toml", '[machines.spare]\nroot = "/nowhere/spare"\n')
+    self.reload()
+    files = {p.name: p.read_text() for p in (self.sb.cfg_dir / "machines").iterdir()}
+    with self.assertRaisesRegex(FieldError, "does not change") as e:
+      self.y.save_entity("machines", "spare", raw='[machines.spare9]\nroot = "/nowhere/spare"\n')
+    self.assertEqual(e.exception.path, ["id"])
+    self.assertEqual({p.name: p.read_text() for p in (self.sb.cfg_dir / "machines").iterdir()}, files)
 
   def test_change_moves_it_out_of_the_main_file(self):
     self.y.save_entity("machines", "shared", form={"root": "/nowhere/changed", "envs": {"a": {}}})
@@ -199,13 +245,13 @@ class SaveEntityTest(YardCase):
       self.y.save_entity("machines", "nosuch", form={"root": "/x"})
     self.assertEqual(str(e.exception), "No machine nosuch")  # (the whole message: the page shows it as it is)
 
-  def test_bad_name_is_a_field_error(self):
+  def test_bad_title_is_a_field_error(self):
     """A FieldError: still a ValueError (every except ValueError catches it), with the field's path and step."""
     with self.assertRaises(ValueError) as e:
-      self.y.save_entity("machines", None, form={"root": "/x"}, new_name="a b", create=True)
+      self.y.save_entity("codes", None, form={"title": "demo", "path": "/x"}, create=True)
     self.assertIsInstance(e.exception, FieldError)
-    self.assertEqual((e.exception.path, e.exception.step), (["name"], "machine"))
-    self.assertIn("use letters, digits, _ and -", str(e.exception))
+    self.assertEqual((e.exception.path, e.exception.step), (["title"], "code"))
+    self.assertIn("is the id of code demo", str(e.exception))
 
   def test_dotted_keys_in_a_shared_file_are_refused(self):
     self.sb.write("shipyard.toml", 'studies = ["studies/*/study.toml"]\nmachines.dotted = { root = "/x" }\n')
@@ -221,49 +267,52 @@ class RenameTest(YardCase):
     sb.write("machines/spare.toml", '[machines.spare]\nroot = "/nowhere/spare"\n[machines.spare.envs.e1]\n')
     sb.write("codes/other.toml", f'[codes.other]\npath = "{sb.code}"\nmachines = ["local"]\nneeds = ["demo"]\nbuild_system = "cmake"\n')
 
-  def test_rename_machine_moves_file_builds_and_history(self):
+  def test_title_change_is_an_edit(self):
+    """A machine's title changed (local is named by demo: no matter): the same file, its builds where they were, one
+    version of the form."""
     a = self.build_row("demo", "spare%e1", "default")
-    b = self.build_row("demo", "local%default", "default")
-    r = self.y.save_entity("machines", "spare", form={"root": "/nowhere/spare", "envs": {"e1": {}}}, new_name="spare2")
-    self.assertEqual(r["name"], "spare2")
-    self.assertEqual(len(r["moved"]), 1)
-    self.assertFalse((self.sb.cfg_dir / "machines" / "spare.toml").exists())
-    self.assertIn("spare2", self.toml("machines/spare2.toml")["machines"])
-    self.assertEqual([x["machine"] for x in self.builds(id=a)], ["spare2%e1"])
-    self.assertIsNone(self.builds(id=a)[0]["renamed_from"])  # (a machine's builds stay where they are)
-    self.assertEqual([x["machine"] for x in self.builds(id=b)], ["local%default"])
-    self.assertEqual(self.versions("machines", "spare"), [])
-    hist = self.versions("machines", "spare2")  # (its history went along: as found under the old name, then saved)
-    self.assertEqual([v["origin"] for v in hist], ["found", "form"])
-    self.assertIn("spare", hist[-1]["note"] or "")
+    r = self.y.save_entity("machines", "spare", form={"title": "Spare two", "root": "/nowhere/spare", "envs": {"e1": {}}})
+    self.assertEqual((r["id"], r["title"], r["moved"]), ("spare", "Spare two", []))
+    self.assertEqual(self.toml("machines/spare.toml")["machines"]["spare"]["title"], "Spare two")
+    self.assertEqual(sorted(p.name for p in (self.sb.cfg_dir / "machines").iterdir()), ["local.toml", "spare.toml"])
+    self.assertEqual([(x["machine"], x["renamed_from"]) for x in self.builds(id=a)], [("spare%e1", None)])
+    self.assertEqual([v["origin"] for v in self.versions("machines", "spare")], ["found", "form"])
+    self.assertEqual(self.y.history("machines", "spare")["versions"][0]["changes"], ['title = "Spare two"'])
+    r = self.y.save_entity("machines", "local", form={**self.y.config_view()["machines"]["local"]["form"], "title": "Box"})
+    self.assertEqual(r["title"], "Box")
+    self.assertEqual(self.y.config_view()["titles"]["machines"], {"local": "Box", "spare": "Spare two"})
 
-  def test_rename_refused_while_named_elsewhere(self):
-    with self.assertRaisesRegex(ValueError, r"codes\.demo\.machines"):
-      self.y.save_entity("machines", "local", form={"root": str(self.sb.root), "envs": {"default": {}}}, new_name="loc")
-    with self.assertRaisesRegex(ValueError, r"codes\.other\.needs"):
-      self.y.save_entity("codes", "demo", form={"path": str(self.sb.code), "machines": ["local"]}, new_name="demo2")
-    self.assertTrue((self.sb.cfg_dir / "machines" / "local.toml").exists())
-    self.assertFalse((self.sb.cfg_dir / "codes" / "demo2.toml").exists())
+  def test_title_of_another_refused(self):
+    for title, msg in [("local", "is the id of machine local"), ("LOCAL", "is the id of machine local")]:
+      with self.subTest(title=title), self.assertRaisesRegex(FieldError, msg):
+        self.y.save_entity("machines", "spare", form={"title": title, "root": "/x", "envs": {"e1": {}}})
+    self.y.save_entity("machines", "local", form={**self.y.config_view()["machines"]["local"]["form"], "title": "Here"})
+    with self.assertRaisesRegex(FieldError, "also the title of machine local"):
+      self.y.save_entity("machines", "spare", form={"title": "here", "root": "/x", "envs": {"e1": {}}})
+    self.assertNotIn("title", self.toml("machines/spare.toml")["machines"]["spare"])
+    self.y.save_entity("machines", "spare", form={"title": "spare", "root": "/x", "envs": {"e1": {}}})  # (its own id: fine)
 
-  def test_rename_onto_an_existing_name_refused(self):
-    with self.assertRaisesRegex(ValueError, "already"):
-      self.y.save_entity("machines", "spare", form={"root": "/x", "envs": {"e1": {}}}, new_name="local")
-    self.assertTrue((self.sb.cfg_dir / "machines" / "spare.toml").exists())
-
-  def test_rename_code_marks_its_builds_and_what_was_built_against_it(self):
+  def test_renamed_by_hand_code(self):
+    """codes/other.toml renamed by hand (file and key), then shipyard renamed: its builds and history go along."""
     self.sb.write("codes/other.toml", f'[codes.other]\npath = "{self.sb.code}"\nmachines = ["local"]\nbuild_system = "cmake"\n')
     self.reload()
+    self.y.config()  # (as found)
     d = self.build_row("other", "local%default", "default")
     a = self.build_row("other", "local%default", "default")
     c = self.build_row("demo", "local%default", "default", deps={"other": d})
-    r = self.y.save_entity("codes", "other", raw=f'[codes.renamed]\npath = "{self.sb.code}"\nmachines = ["local"]\nbuild_system = "cmake"\n')
-    self.assertEqual(r["name"], "renamed")
-    self.assertFalse((self.sb.cfg_dir / "codes" / "other.toml").exists())
-    self.assertTrue((self.sb.cfg_dir / "codes" / "renamed.toml").exists())
+    (self.sb.cfg_dir / "codes" / "other.toml").unlink()
+    self.sb.write("codes/renamed.toml", f'[codes.renamed]\npath = "{self.sb.code}"\nmachines = ["local"]\nbuild_system = "cmake"\n')
+    self.reload()
+    self.assertEqual(self.y.renamed_by_hand("codes", "other", "renamed"), 2)
     moved = self.builds(code="renamed")
     self.assertEqual([x["id"] for x in moved], [d, a])
     self.assertTrue(all(x["renamed_from"] == "other:default" for x in moved))  # (stale: in the old directories)
     self.assertEqual(json.loads(self.builds(id=c)[0]["deps"]), {"renamed": d})
+    vs = self.y.q("SELECT origin, as_name FROM versions WHERE kind='codes' AND name='renamed' ORDER BY n")
+    self.assertEqual([(v["origin"], v["as_name"]) for v in vs], [("found", "other"), ("outside", "renamed")])
+    self.assertEqual(self.y.history("codes", "renamed")["versions"][0]["changes"][0], "renamed other → renamed")
+    self.assertEqual(self.versions("codes", "other"), [])  # (no removal left)
+    self.assertEqual(self.y.history_deleted(("codes",)), [])
     # renamed back: no longer stale
     self.y.rename_history("codes", "renamed", "other")
     self.assertTrue(all(x["renamed_from"] is None for x in self.builds(code="other")))
@@ -376,6 +425,16 @@ class DeleteAndViewTest(YardCase):
     self.assertEqual(list(shared["form"]["envs"]), ["a"])
     self.assertEqual(v["codes"]["demo"]["form"]["path"], str(self.sb.code))
     self.assertEqual(v["ssh_hosts"], [])
+    # ids and titles: none set, the id; the order of the configuration; the ids a new one gets
+    self.assertEqual((local["id"], local["title"], local["form"]["title"]), ("local", "local", ""))
+    self.assertEqual(v["titles"], {"machines": {"local": "local", "shared": "shared", "spare": "spare"}, "codes": {"demo": "demo"}})
+    self.assertEqual(v["order"], {"machines": ["shared", "local", "spare"], "codes": ["demo"]})
+    self.assertEqual(v["next_id"], {"machines": "1", "codes": "1"})
+    self.y.save_entity("machines", "spare", raw='[machines.spare]\ntitle = "Spare box"\nroot = "/nowhere/spare"\n')
+    v = self.y.config_view()
+    self.assertEqual((v["machines"]["spare"]["title"], v["machines"]["spare"]["form"]["title"]), ("Spare box", "Spare box"))
+    self.assertEqual(v["titles"]["machines"]["spare"], "Spare box")
+    self.assertEqual(self.y.matrix()["titles"], v["titles"])  # (/api/state)
 
   def test_config_view_lists_a_file_removed_on_disk_as_deleted_at_once(self):
     self.assertIn("spare", self.y.config_view()["machines"])

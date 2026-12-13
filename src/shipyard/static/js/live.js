@@ -3,6 +3,7 @@ import {app} from './app.js';
 import {settle} from './builds/actions.js';
 import {loadCell, pollLog, renderDetail} from './builds/detail.js';
 import {renderConns, renderMatrix, renderRecent} from './builds/matrix.js';
+import {setTitles} from './lib/names.js';
 import {$, api, esc, q} from './lib/util.js';
 import {fromHash, hashOpen, renderNav, rseen, setHash, view} from './nav.js';
 import {loadRun} from './runs/study.js';
@@ -16,6 +17,7 @@ export async function refresh() {
     $('#banner').innerHTML = `<div class="banner err">${esc(e.message)}${e.status ? ' — is shipyard serve running?' : ''}</div>`;  // (status 0: 'No answer from shipyard serve')
     return;
   }
+  setTitles(state.titles);
   renderConns();
   if (hashOpen) { fromHash(); setHash(); }
   renderNav();

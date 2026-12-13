@@ -54,10 +54,10 @@ class ApiErrorsTest(ServerTest):
     self.assertEqual(fetch(self.url + "/api/history/machines/nosuch"), (404, {"error": "No machine nosuch"}))
 
   def test_field_error_says_where(self):
-    status, body = fetch(self.url + "/api/config/machines", {"form": {"root": "/x"}, "name": "a b"})
+    status, body = fetch(self.url + "/api/config/machines", {"form": {"root": "/x"}})  # (a new one: no title)
     self.assertEqual(status, 400)
-    self.assertEqual((body["path"], body["step"]), (["name"], "machine"))
-    self.assertIn("use letters, digits, _ and -", body["error"])
+    self.assertEqual((body["path"], body["step"]), (["title"], "machine"))
+    self.assertIn("a title: the name shown", body["error"])
     status, body = fetch(self.url + "/api/config/machines", {"raw": "x = ["})  # (a plain ValueError: no path)
     self.assertEqual(status, 400)
     self.assertEqual(set(body), {"error"})
@@ -107,14 +107,14 @@ class ApiErrorPageTest(PageTest):
     r = pg.evaluate("""async () => {
       const out = {}, api = shipyard.api, ApiError = shipyard.ApiError;
       try { await api('/api/build/999999'); } catch (e) { out.miss = [e instanceof ApiError, e instanceof Error, e.status, e.message, e.data]; }
-      try { await api('/api/config/machines', {form: {root: '/x'}, name: 'a b'}); } catch (e) { out.field = [e.status, e.data.path, e.data.step]; }
+      try { await api('/api/config/machines', {form: {root: '/x', title: 'local'}}); } catch (e) { out.field = [e.status, e.data.path, e.data.step]; }
       try { await api('http://127.0.0.1:9/api/state'); } catch (e) { out.none = [e instanceof ApiError, e.status, e.message]; }
       const ac = new AbortController(); ac.abort();
       try { await api('/api/state', undefined, {signal: ac.signal}); } catch (e) { out.abort = [e.name, e instanceof ApiError]; }
       out.ok = 'config_path' in await api('/api/state');
       return out; }""")
     self.assertEqual(r["miss"], [True, True, 404, "No build 999999", {"error": "No build 999999"}])
-    self.assertEqual(r["field"], [400, ["name"], "machine"])
+    self.assertEqual(r["field"], [400, ["title"], "machine"])
     self.assertEqual(r["none"], [True, 0, "No answer from shipyard serve"])
     self.assertEqual(r["abort"], ["AbortError", False])
     self.assertTrue(r["ok"])

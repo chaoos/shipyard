@@ -356,14 +356,16 @@ is kept while the page refreshes, and in the browser.
   lines, `**bold**`, `` `code` ``, lists, tables, links), written in the form with a preview below
   it, shown so in the Summary and on the study's page (as plain text in tooltips, its first line in
   lists and the CLI).
-- **Configuration:** add, change, rename and delete machines and codes, as a form or as TOML (which
+- **Configuration:** add, change and delete machines and codes, as a form or as TOML (which
   keeps comments). The form goes in steps, as a study's: a machine's *Machine* (host, root),
   *Builds* (wrapper, jobs, build vars, flags), *Build environments*, *Runs*, *Run environments* (the
   build environments again, each with how runs start in it); a code's *Code* (path, commit), *Where*,
   *Environment*, *Build* (the build system and its settings, the commands, tests), *Tunnel*, *By property*
   (machines whose var has a value), *On a machine*, *Variants*, *Runs*; each ends with a *Summary*: what it will be, what is
-  still missing, and the TOML it is saved as (checked against the whole configuration). Each is kept in its own `machines/NAME.toml` or `codes/NAME.toml`; every change is
-  checked against the whole configuration first. A machine's *Test*
+  still missing, and the TOML it is saved as (checked against the whole configuration). Each is kept in its own `machines/ID.toml` or `codes/ID.toml`; every change is
+  checked against the whole configuration first. A new one's id is the next number (one made as TOML:
+  the table's key); the form asks for its *title*, the name shown, any text, unique among machines
+  (codes), changed any time: nothing moves. The id is shown read-only beside the heading (*Copy*). A machine's *Test*
   checks ssh, the root, `git`, and that each environment loads.
 - **History:** each save of a machine, code or study is a version of it, kept in shipyard's
   database (`versions`, the texts in `blobs`, each once): a machine's or code's TOML; a study's
@@ -378,8 +380,8 @@ is kept while the page refreshes, and in the browser.
   before it) or itself against now, as diffs (long lines wrapped; *line numbers*: the file's, the same
   choice as the logs'). *Restore…* loads a version into the TOML tab (a
   study: into its form; into its TOML if only study.toml differs, its comments stay), not saved:
-  *Save* makes it the current one, checked as a whole as any change. A renamed machine or code
-  takes its history along (a version from before is restored under its name now). A removed one's
+  *Save* makes it the current one, checked as a whole as any change. A machine or code renamed by
+  hand takes its history along with `shipyard renamed` (a version from before is restored under its id now). A removed one's
   history ends with *deleted*; *Deleted* at the end of the configuration's list (machines, codes)
   and of the studies' list shows it, and *Restore…* there loads a version into a new one, not
   saved: creating it makes it again, its history going on. A machine or code made again under its
@@ -389,8 +391,9 @@ is kept while the page refreshes, and in the browser.
   v9), machine qbig18 v3*); a run (as it is submitted) its study's (the run's details: *study v5
   (now v7)*); a kept trial the study's then (instead of a copy of its study.toml and job scripts;
   older ones keep theirs). A click shows that version against now, *Open in History* goes there.
-- **Renaming** a code, variant, machine or environment takes its builds along; the next build of a
-  renamed code or variant starts in the new directories. After renaming by hand in the TOML:
+- **Renaming** a variant or environment takes its builds along; the next build of a renamed variant
+  starts in the new directories. A code or machine is renamed by its title (its id stays). After
+  renaming by hand in the TOML (a code's or machine's id too, and every file that names it):
   `shipyard renamed quda:old quda:new`, `renamed old new`, `renamed @old @new`,
   `renamed @daint @daint%gnu`.
 - **Cleaning up:** directories a machine no longer builds stay until *Clean up…* or
