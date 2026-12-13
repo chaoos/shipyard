@@ -335,6 +335,35 @@ class RenameTest(YardCase):
     self.y.rename_history("codes", "renamed", "other")
     self.assertTrue(all(x["renamed_from"] is None for x in self.builds(code="other")))
 
+  def test_renamed_outside_hint(self):
+    """machines/spare.toml renamed by hand (file and key), its builds still under spare: config_view says so (the
+    banner), until shipyard renamed takes them along; not with other settings, nor once dismissed."""
+    machine = '[machines.{}]\nroot = "/nowhere/spare"\n[machines.{}.envs.e1]\n'
+    self.y.config()  # (as found)
+    self.assertEqual(self.y.config_view()["renamed_outside"], [])
+    self.build_row("demo", "spare%e1", "default")
+    (self.sb.cfg_dir / "machines" / "spare.toml").unlink()
+    self.sb.write("machines/spare9.toml", machine.format("spare9", "spare9"))
+    self.reload()
+    hint = {"kind": "machines", "old": "spare", "new": "spare9", "old_title": "spare", "new_title": "spare9"}
+    self.assertEqual(self.y.config_view()["renamed_outside"], [hint])
+    self.y.set_setting("renamed_hint:machines:spare", "1")  # (dismissed)
+    self.assertEqual(self.y.config_view()["renamed_outside"], [])
+    self.y.x("DELETE FROM settings WHERE key='renamed_hint:machines:spare'")
+    self.assertEqual(self.y.config_view()["renamed_outside"], [hint])
+    self.assertEqual(self.y.renamed_by_hand("machines", "spare", "spare9"), 1)
+    self.assertEqual(self.y.config_view()["renamed_outside"], [])
+    # with other settings (or no builds left under the old id): not taken for a rename
+    self.build_row("other", "local%default", "default")
+    (self.sb.cfg_dir / "codes" / "other.toml").unlink()
+    self.sb.write("codes/other2.toml", f'[codes.other2]\npath = "{self.sb.code}"\nmachines = ["local"]\nbuild_system = "cmake"\n')
+    self.reload()
+    self.assertEqual(self.y.config_view()["renamed_outside"], [])
+    (self.sb.cfg_dir / "codes" / "other2.toml").unlink()
+    self.sb.write("codes/other3.toml", f'[codes.other3]\npath = "{self.sb.code}"\nmachines = ["local"]\nneeds = ["demo"]\nbuild_system = "cmake"\n')
+    self.reload()
+    self.assertEqual([(h["kind"], h["old"], h["new"]) for h in self.y.config_view()["renamed_outside"]], [("codes", "other", "other3")])
+
   def test_rename_variant_takes_its_study_builds_along(self):
     code = f'[codes.other]\npath = "{self.sb.code}"\nmachines = ["local"]\nneeds = ["demo"]\nbuild_system = "cmake"\n'
     self.sb.write("codes/other.toml", code + "[codes.other.variants.a]\n")

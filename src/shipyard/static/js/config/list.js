@@ -25,7 +25,8 @@ function renderCfgList(poll) {
   const d = cfgData;
   if (isFailed(d)) { $('#cfg-banner').innerHTML = ''; return paint($('#cfg-list'), failedHtml(d.failed, 'config'), {poll, again: () => renderCfgList()}); }
   $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
-    + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '');
+    + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '')
+    + (d.renamed_outside || []).map(renamedHtml).join('');
   const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}" title="id ${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
       <span class="meta">${esc(kind === 'machines' ? (e.form.host || 'this machine') : (mdLine(e.form.description) || e.form.path))}</span></a>`;
   paint($('#cfg-list'), `
@@ -37,6 +38,18 @@ function renderCfgList(poll) {
     ${deletedHtml(d.deleted)}
     <div class="sep"></div>
     <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History.</div>`, {poll, again: () => renderCfgList()});
+}
+
+// A machine or code renamed by hand, as it seems (removed and another added with the same settings): its builds and
+// history are still under the old id until shipyard renamed takes them along
+const renamedHtml = r => {
+  const what = r.kind.slice(0, -1), at = r.kind === 'machines' ? '@' : '';
+  const who = (id, title) => `${what} <b>${esc(title || id)}</b>${title && title !== id ? ` (id ${esc(id)})` : ''}`;
+  return `<div class="banner warn" data-renamed="${esc(r.kind)}/${esc(r.old)}"><button class="small" style="float:right" data-renamed-hide="${esc(r.kind)}/${esc(r.old)}" title="Hide this (shipyard renamed still takes them along)">✕</button>${who(r.old, r.old_title)} was removed and ${who(r.new, r.new_title)} added outside shipyard, with the same settings: renamed by hand? Its builds and history are still under ${esc(r.old)}: <code style="white-space:nowrap">shipyard renamed ${at}${esc(r.old)} ${at}${esc(r.new)}</code> takes them along.</div>`;
+};
+export async function renamedHide(key) {
+  try { await api(`/api/config/${key}/renamed-hint`, {}); } catch (e) { return toastError(e); }
+  loadConfig();
 }
 
 // The environments of a machine (its form's), and what is built on: a machine, or each of its environments (M%E).

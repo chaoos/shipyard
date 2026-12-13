@@ -16,6 +16,7 @@ from .common import ACTIVE, HUB_DIR, MARK, FieldError, log
 from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, TYPES, as_lines, elements_of, expand_patterns, text_of
 from .impact import Impact, study_data, study_targets, studies_on
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
+from .history import TOML_KEY, toml_changes
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
 from .buildsys import RESERVED, SCAN_AGE, SCANNED, SPEC, configured_targets, make_dirs, scan_cmake, scan_project, visible_presets
 from .names import base_of, env_of
@@ -62,7 +63,34 @@ class Editing(Impact):
           out[kind][name]["targets_known"] = {"configured": configured_targets(d), "listed": listed[:3000]}
     out["titles"], out["order"] = cfg.titles(), {kind: list(getattr(cfg, kind)) for kind in ("machines", "codes")}
     out["next_id"] = {kind: self.new_entity_id(kind, cfg) for kind in ("machines", "codes")}  # (shown only: given when added)
+    out["renamed_outside"] = self.renamed_outside(cfg, out["deleted"])  # (a banner: shipyard renamed takes them along)
     out["standard_build_types"], out["ssh_hosts"] = STANDARD_BUILD_TYPES, ssh_hosts()
+    return out
+
+  def renamed_outside(self, cfg: Config, deleted: list[dict]) -> list[dict]:
+    """Machines and codes renamed by hand, as it seems, their builds and history not taken along (shipyard renamed):
+    [{kind, old, new, old_title, new_title}]: one removed outside shipyard that still has builds, and one (only one)
+    found within a minute of that with the same settings (its one table, whatever its key). Not once dismissed
+    (setting renamed_hint:KIND:OLD). deleted: history_deleted's."""
+    out = []
+    for d in deleted:
+      kind, old = d["kind"], d["key"]
+      if kind not in ("machines", "codes") or "~" in old or d["note"] != "outside shipyard" or self.setting(f"renamed_hint:{kind}:{old}"):
+        continue
+      if not (self.q("SELECT 1 FROM builds WHERE machine=? OR substr(machine, 1, ?)=? LIMIT 1", (old, len(old) + 1, old + "%"))
+              if kind == "machines" else self.q("SELECT 1 FROM builds WHERE code=? LIMIT 1", (old,))):
+        continue
+      before = self.q("SELECT * FROM versions WHERE kind=? AND name=? AND n<? ORDER BY n DESC LIMIT 1", (kind, old, d["n"]))
+      was = self.history_files(before[0]).get(TOML_KEY) if before else None
+      if was is None:
+        continue
+      found = [v["name"] for v in self.q(  # (as found: the first version of one, or its first since it was removed)
+        """SELECT * FROM versions v WHERE kind=? AND origin='found' AND at BETWEEN ? AND ? AND NOT EXISTS
+           (SELECT 1 FROM versions w WHERE w.kind=v.kind AND w.name=v.name AND w.n > v.n AND w.origin='deleted')""",
+        (kind, d["at"] - 60, d["at"] + 60))
+        if v["name"] in getattr(cfg, kind) and toml_changes(was, self.history_files(v).get(TOML_KEY, ""), kind) == []]
+      if len(found) == 1:
+        out.append({"kind": kind, "old": old, "new": found[0], "old_title": d["title"] or old, "new_title": cfg.title(kind, found[0])})
     return out
 
   def named_in(self, cfg: Config, kind, name) -> list[dict]:

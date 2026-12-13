@@ -215,6 +215,10 @@ class Handler(BaseHandler):
   def post_config_delete(self, arg, kind, name):
     self.send_json(self.hub.delete_entity(kind, name))
 
+  def post_renamed_hint(self, arg, kind, name):  # (the banner of one renamed by hand, as it seems: dismissed)
+    self.hub.set_setting(f"renamed_hint:{kind}:{name}", "1")
+    self.send_json({"ok": True})
+
   def get_history(self, arg, kind, name):  # (the versions of a machine, code or study)
     self.send_json(self.hub.history(kind, name))
 
@@ -512,4 +516,5 @@ Handler.ROUTES = [
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)/delete", Handler.post_config_delete),
+  ("POST", r"/api/config/(machines|codes)/([\w-]+)/renamed-hint", Handler.post_renamed_hint),
 ]

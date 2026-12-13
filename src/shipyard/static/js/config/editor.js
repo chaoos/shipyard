@@ -11,7 +11,7 @@ import {canLeave, view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
-import {KINDS, cfgData, cfgHash, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks} from './list.js';
+import {KINDS, cfgData, cfgHash, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
@@ -271,6 +271,8 @@ export function wireConfigEditor() {
       return;
     }
     if (li && !leaveCfg()) { ev.preventDefault(); return; }
+    const rh = t.closest('[data-renamed-hide]');
+    if (rh) { renamedHide(rh.dataset.renamedHide); return; }
     const n = t.closest('[data-cfg-new]');
     if (n) { if (leaveCfg()) { app.cfgTab = 'form'; app.cfgShown = null; cfgHash(n.dataset.cfgNew); } return; }
     const ct = t.closest('[data-ctab]');

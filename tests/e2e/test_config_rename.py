@@ -1,7 +1,8 @@
 """An environment renamed in a machine's form (#/config/machines/ID): its name field says which codes and studies Save
 rewrites too, the Summary lists every file, and Save rewrites them in the same write (their comments stay), each a
-version of its own."""
+version of its own. A machine renamed by hand: the list says so, with the command that takes its builds along."""
 
+import time
 import tomllib
 import unittest
 
@@ -76,6 +77,42 @@ class EnvRenameTest(ConfigHelpers, PageTest):
     self.step(pg, "envs")
     expect(block.locator("[data-key]")).to_have_attribute("data-orig", "gnu")
     expect(help_).to_be_hidden()
+    self.assertNoPageErrors(pg)
+
+
+class HandRenameTest(ConfigHelpers, PageTest):
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    root = sb.tmp / "hand-root"
+    sb.write("machines/handbox.toml", f'[machines.handbox]\ntitle = "Hand box"\nroot = "{root}"\n[machines.handbox.envs.default]\n')
+
+  def test_renamed_by_hand_banner(self):
+    """machines/handbox.toml renamed by hand (file and key) while it has a build: the list's banner names the
+    command; ✕ hides it for good."""
+    self.sb.get("/api/config")  # (as found)
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      try:
+        y.x("INSERT INTO builds (code, machine, variant, state, kind, queued, finished) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("demo", "handbox%default", "default", "done", "build", time.time() - 5, time.time()))
+      finally:
+        y.db.close()
+    text = self.cfg("machines/handbox.toml").read_text().replace("machines.handbox", "machines.handbox2")
+    self.cfg("machines/handbox.toml").unlink()
+    self.sb.write("machines/handbox2.toml", text)
+    pg = self.open("#/config", wait="#cfg-list .item")
+    banner = pg.locator("#cfg-banner [data-renamed]")
+    expect(banner).to_have_text("✕machine Hand box (id handbox) was removed and machine Hand box (id handbox2) added outside "
+                                "shipyard, with the same settings: renamed by hand? Its builds and history are still under "
+                                "handbox: shipyard renamed @handbox @handbox2 takes them along.")
+    expect(banner.locator("code")).to_have_text("shipyard renamed @handbox @handbox2")
+    banner.locator("[data-renamed-hide]").click()
+    expect(banner).to_have_count(0)
+    pg.reload()
+    pg.wait_for_selector("#cfg-list .item")
+    expect(pg.locator("#cfg-banner [data-renamed]")).to_have_count(0)
     self.assertNoPageErrors(pg)
 
 
