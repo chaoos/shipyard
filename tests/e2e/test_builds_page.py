@@ -107,6 +107,24 @@ class NeverBuiltCellTest(PageTest):
     expect(pg.locator("#recent tr[data-id]")).to_have_count(0)
     expect(pg.locator("#recent")).to_contain_text("No builds yet.")  # (no builds: said so, not just the header)
 
+  def test_toolbar_disabled_before_state(self):
+    """Before /api/state: Update all stale and Check remotes off, the matrix 'loading…'. After it: still off (nothing
+    stale; the demo builds from no remote), Check remotes saying why."""
+    held = []
+    pg = self.open("", setup=lambda p: p.route("**/api/state*", lambda r: held.append(r)))
+    self.assertTrue(held)
+    expect(pg.locator("#build-stale")).to_be_disabled()
+    expect(pg.locator("#check-remotes")).to_be_disabled()
+    expect(pg.locator("#matrix")).to_contain_text("loading…")
+    for r in held:
+      r.continue_()
+    pg.unroute("**/api/state*")  # (a request held meanwhile: let through)
+    expect(cell(pg)).to_be_visible()
+    expect(pg.locator("#build-stale")).to_be_disabled()
+    expect(pg.locator("#check-remotes")).to_be_disabled()
+    expect(pg.locator("#check-remotes")).to_have_attribute("title", re.compile(r"^No code builds from a branch or tag"))
+    expect(pg.locator("#mfirst")).to_be_hidden()
+
   def test_click_cell_opens_detail(self):
     pg = self.open("")
     cell(pg).locator(".badge").click()

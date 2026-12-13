@@ -295,8 +295,7 @@ export function renderMatrix({poll = false} = {}) {
       h += '</tr>';
     }
   }
-  if (!s.rows.length || !s.machines.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">No ${s.machines.length ? 'codes' : 'machines'} configured yet: add them under <a href="#/config">Configuration</a>.</td></tr>`;
-  else if (!rows.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">Nothing matches the filter.</td></tr>`;
+  if (s.rows.length && s.machines.length && !rows.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">Nothing matches the filter.</td></tr>`;
   const t = $('#matrix');
   paint(t, h + '</tbody>', {poll, again});
   t.classList.toggle('compact', mv.compact);
@@ -308,7 +307,29 @@ export function renderMatrix({poll = false} = {}) {
     : s.remotes_checked ? `remotes checked ${agoT(s.remotes_checked)}` : '');  // (anew only when it changed: its tooltip stays)
   $('#build-stale').disabled = !n;
   $('#build-stale').textContent = (filtering ? 'Update stale shown' : 'Update all stale') + (n ? ` (${n})` : '');
+  // (off until the state is there, with no code to check, and while checking: as pulse left it)
+  const rb = $('#check-remotes'), remotes = s.rows.some(x => x.remote && ['branch', 'tag'].includes(x.remote.kind));
+  rb.dataset.tip ||= rb.title;
+  rb.disabled = !remotes || rb.classList.contains('busy');
+  rb.title = remotes ? rb.dataset.tip : 'No code builds from a branch or tag of a remote';
+  renderFirst(s);
   renderRecent({poll});  // (the filter's changes too)
+}
+// nothing to build yet (no machine or no code; not a configuration that does not load): the two steps in its place, with
+// the filter, the chips and the table hidden, and Recent too while there are no builds (some: their history stays in reach)
+function renderFirst(s) {
+  const none = !s.config_error && (!s.machines.length || !s.rows.length), v = $('#v-builds');
+  v.classList.toggle('unconfigured', none);
+  v.classList.toggle('nobuilds', none && !s.builds.length);
+  $('#mfirst').hidden = !none;
+  if (!none) return paint($('#mfirst'), '');
+  const ms = [...new Set([...s.machines.map(m => m.machine), ...(s.no_envs || [])])], cs = [...new Set(s.rows.map(r => r.code))];
+  const links = (kind, ids) => ids.map(id => `<a href="#/config/${kind}/${esc(id)}">${nameHtml(kind, id)}</a>`).join(', ');
+  const step = (done, what, link) => `<li${done ? ' class="done"' : ''}>${done ? '✓ ' : ''}${what} — ${link}</li>`;
+  paint($('#mfirst'), `<div class="banner info"><p>Nothing to build yet:</p><ol class="firststeps">`
+    + step(ms.length, 'a machine: where builds run (this computer, or a host over ssh)', ms.length ? links('machines', ms) : '<a href="#/config/machines/_new">Add a machine</a>')
+    + step(cs.length, 'a code: a git clone and how to build it', cs.length ? links('codes', cs) : ms.length ? '<a href="#/config/codes/_new">Add a code</a>' : '(after the machine)')
+    + '</ol><p>Builds then shows each code × machine.</p></div>');
 }
 // the matrix's box down to the first screen's bottom, its sideways scrollbar in sight (shown: Builds)
 const fitMatrix = () => { if (!$('#v-builds').hidden) fitHeight($('.mwrap'), {floor: 300, gap: 16}); };

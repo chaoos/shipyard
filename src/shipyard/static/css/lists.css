@@ -136,6 +136,13 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .mbar .seg a:last-child { border-right: 0; }
 .mbar .seg a:hover { text-decoration: none; color: var(--fg); }
 .mbar .seg a.on { background: var(--code); color: var(--fg); font-weight: 600; }
+/* nothing to build yet (builds/matrix.js renderFirst): its two steps in place of the filter, the chips and the table;
+   Recent too while there are no builds */
+#v-builds.unconfigured :is(.mbar, .mwrap), #v-builds.nobuilds :is(#recent-h, #recent-wrap) { display: none; }
+#mfirst .banner { white-space: normal; }
+#mfirst p { margin: 0; }
+.firststeps { margin: 6px 0; padding-left: 1.4em; } .firststeps li + li { margin-top: 3px; }
+.firststeps li.done { color: var(--muted); }
 /* a study's real runs or its trials (Try): the switch, how the trials went per machine, the dialogs */
 .rmode { margin: 10px 0 2px; gap: 10px; flex-wrap: wrap; align-items: center; }
 .rmode .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }

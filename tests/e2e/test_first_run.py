@@ -1,0 +1,107 @@
+"""The first run: Builds with no machine or no code says what to add first (#mfirst: a machine, then a code), in place
+of a filter, chips and a table of nothing; Recent hidden while there are no builds; Check remotes off."""
+
+import unittest
+
+from tests.e2e.base import PageTest, expect
+
+
+class EmptyConfigTest(PageTest):
+  """No machine and no code."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    (sb.cfg_dir / "machines/local.toml").unlink()
+    (sb.cfg_dir / "codes/demo.toml").unlink()
+
+  def test_builds_says_what_first(self):
+    pg = self.open("")
+    first = pg.locator("#mfirst")
+    expect(first).to_be_visible()
+    expect(first).to_contain_text("Nothing to build yet")
+    for sel in (".mbar >> nth=0", "#mfilt", ".mwrap", "#recent-h", "#recent-wrap"):
+      expect(pg.locator(sel)).to_be_hidden()
+    expect(first.locator("a[href='#/config/machines/_new']")).to_be_visible()
+    expect(first.locator("a[href='#/config/codes/_new']")).to_have_count(0)  # (after the machine)
+    expect(first.locator("li.done")).to_have_count(0)
+    expect(pg.locator("#check-remotes")).to_be_disabled()
+    expect(pg.locator("#build-stale")).to_be_disabled()
+    expect(pg.locator("#matrix")).not_to_contain_text("configured yet")  # (the old row: gone)
+
+  def test_runs_and_config_open(self):
+    """The other views with nothing configured: no errors of the page (tearDown)."""
+    pg = self.open("#/runs", wait="#v-run:not([hidden])")
+    expect(pg.locator("#run-items .pulse")).to_have_count(0)
+    pg = self.open("#/config", wait="#v-config:not([hidden])")
+    expect(pg.locator("#cfg-list .pulse")).to_have_count(0)
+
+
+class StepsTest(PageTest):
+  """The steps as the configuration grows: a machine (step 1 done), a code without a machine, both (the matrix); then
+  builds and the code removed: Recent stays, the way to their history."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    cls.files = {}
+    for f in ("machines/local.toml", "codes/demo.toml"):
+      cls.files[f] = (sb.cfg_dir / f).read_text()
+      (sb.cfg_dir / f).unlink()
+
+  def test_steps(self):
+    sb = self.sb
+    pg = self.open("")
+    first = pg.locator("#mfirst")
+    expect(first.locator("a[href='#/config/machines/_new']")).to_be_visible()
+    # a machine, no code
+    (sb.cfg_dir / "machines/local.toml").write_text(self.files["machines/local.toml"])
+    pg.reload()
+    expect(first.locator("li.done")).to_have_count(1)
+    expect(first.locator("li.done")).to_contain_text("✓ a machine")
+    expect(first.locator("a[href='#/config/machines/local']")).to_be_visible()
+    expect(first.locator("a[href='#/config/codes/_new']")).to_be_visible()
+    expect(pg.locator("#recent-wrap")).to_be_hidden()  # (no builds)
+    expect(pg.locator(".mwrap")).to_be_hidden()
+    # a code (on every machine: there is none), no machine
+    (sb.cfg_dir / "machines/local.toml").unlink()
+    sb.write("codes/demo.toml", self.files["codes/demo.toml"].replace('machines = ["local"]', "machines = []"))
+    pg.reload()
+    expect(first.locator("a[href='#/config/codes/demo']")).to_be_visible()
+    expect(first.locator("a[href='#/config/machines/_new']")).to_be_visible()
+    expect(first.locator("li.done")).to_have_count(1)
+    # both: the matrix
+    for f, text in self.files.items():
+      (sb.cfg_dir / f).write_text(text)
+    pg.reload()
+    expect(pg.locator("td.cell")).to_have_count(1)
+    expect(first).to_be_hidden()
+    expect(pg.locator(".mwrap")).to_be_visible()
+    expect(pg.locator("#mfilt")).to_be_visible()
+    # a build, then the code removed: the steps again, with Recent (its build's history)
+    self.build()
+    (sb.cfg_dir / "codes/demo.toml").unlink()
+    pg.reload()
+    expect(first).to_be_visible()
+    expect(first.locator("a[href='#/config/codes/_new']")).to_be_visible()
+    expect(pg.locator("#recent-wrap")).to_be_visible()
+    expect(pg.locator("#recent tr[data-id]")).to_have_count(1)
+    expect(pg.locator(".mwrap")).to_be_hidden()
+
+
+class ConfigErrorTest(PageTest):
+  """A configuration that does not load: its error, not the steps."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.write("codes/demo.toml", "[codes.demo\n")
+
+  def test_error_not_steps(self):
+    pg = self.open("")
+    expect(pg.locator("#banner .banner.err")).to_be_visible()
+    expect(pg.locator("#mfirst")).to_be_hidden()
+
+
+if __name__ == "__main__":
+  unittest.main()
