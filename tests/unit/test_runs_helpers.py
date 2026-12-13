@@ -715,10 +715,6 @@ class RunInfoTest(unittest.TestCase):
       self.y.run_info(gone)
 
 
-if __name__ == "__main__":
-  unittest.main()
-
-
 class StudyCheckTest(unittest.TestCase):
   """study_check: the study form (or its study.toml as typed) checked as Save would, nothing written: the errors of the
   form with the field they are of (path, tab), what Save would change, and never an exception for a draft that is wrong."""
@@ -831,3 +827,7 @@ class StudyCheckTest(unittest.TestCase):
         r = self.y.study_check("demo", self.form(**change))
         self.assertEqual([(e["path"], e["tab"]) for e in r["errors"]], [(path, tab)], r["errors"])
         self.assertIsNone(r["toml"])
+
+
+if __name__ == "__main__":
+  unittest.main()

@@ -105,6 +105,7 @@ export function wireRunView() {
     if (t.id === 'sf-tryfile') { runTry.file = t.value; return; }
     if (t.matches('[data-omrun], [data-shsel]')) return;  // (the Output tab's run looked at, shared directories ticked: not the form)
     if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; app.runForm = readStudyForm(); return renderRunInnerKeep(); }
+    if (t.closest('#study-form') && !app.runForm) return;  // (a field left as the form loads anew: drawn again once loaded)
     if (t.closest('#study-form')) {
       app.runFormDirty = true;
       if (t.matches('[data-jm]')) {  // (a machine to a job script: out of the one that had it; unticked: to job script 1)

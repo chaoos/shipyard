@@ -78,7 +78,7 @@ class StudyFormTest(PageTest):
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
     for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo", "stale", "live"):
       sb.add_study(name)
-    for name in ("ckfiles", "ckfast"):
+    for name in ("ckfiles", "ckfast", "ckleave"):
       sb.add_study(name)
     sb.add_study("scal", """\
       name = "scal"
@@ -479,6 +479,21 @@ class StudyFormTest(PageTest):
     self.checked(pg)
     self.assertLessEqual(len(calls), 2, calls)
     self.assertGreaterEqual(len(calls), 1)
+
+  def test_another_study_with_a_field_being_typed(self):
+    """Another study opened (the changes discarded) while a field of the form is being typed: no error of the page (the
+    field left as it goes: a change of a form not there); its form then as saved."""
+    pg = self.settings("ckleave", "repeats")
+    self.refusals_expected(pg)  # (the preview of a form that is wrong)
+    pg.on("dialog", lambda dl: dl.accept())
+    pg.locator('#study-form [data-s="repeats"]').fill("0")  # (still focused)
+    page_modules(pg)
+    pg.evaluate("location.hash = '#/runs/ckfiles'")
+    pg.wait_for_function("() => shipyard.app.runSel === 'ckfiles'")
+    pg.locator('#run-view [data-rtab="settings"]').click()
+    pg.wait_for_function("() => { const a = shipyard.app; return !!(a.runForm && a.runFormFor === a.runSel); }")
+    expect(pg.locator('#study-form [data-s="repeats"]')).not_to_have_value("0")
+    self.assertFalse(pg.evaluate("shipyard.formDirty()"))
 
   def test_summary_lists_the_files_save_changes(self):
     """Summary: 'Save changes these files', each with its diff; nothing written."""
