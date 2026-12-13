@@ -64,6 +64,15 @@ class ToastTest(PageTest):
     pg.wait_for_timeout(1500)  # (the time left, then gone)
     expect(t).to_have_count(0)
 
+  def test_narrow_screen(self):
+    """On a narrow screen a long toast takes the width there is (16 px each side), not half of it."""
+    pg = self.page()
+    pg.set_viewport_size({"width": 360, "height": 700})
+    pg.evaluate(f"shipyard.toast('{'word ' * 40}', {LONG})")
+    box = pg.locator("#toasts .toast").bounding_box()
+    self.assertAlmostEqual(box["x"], 16, delta=1)
+    self.assertAlmostEqual(box["width"], 328, delta=1)
+
   def test_action(self):
     pg = self.page()
     pg.evaluate(f"window.undone = 0; shipyard.toast('Reverted', {{ms: {LONG}, action: {{label: 'Undo', fn: () => window.undone++}}}})")

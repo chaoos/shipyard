@@ -247,8 +247,8 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 @media (max-width: 700px) { .srow.axes, .srow.extract, .srow.outfile { grid-template-columns: minmax(0, 1fr); } }
 .instlist div { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 2px 0; }
 /* the toasts: a stack, newest last; an error's stays until closed */
-.toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 20; max-width: calc(100vw - 32px); pointer-events: none; }
-.toast { display: flex; align-items: flex-start; gap: 8px; background: var(--fg); color: var(--bg); padding: 8px 8px 8px 14px; border-radius: 8px; font-size: 13px; max-width: 100%; white-space: pre-wrap; pointer-events: auto; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
+.toasts { position: fixed; bottom: 16px; left: 16px; right: 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 20; pointer-events: none; }  /* (left and right: the whole width to wrap in, not half of it) */
+.toast { display: flex; align-items: flex-start; gap: 8px; background: var(--fg); color: var(--bg); padding: 8px 8px 8px 14px; border-radius: 8px; font-size: 13px; max-width: min(100%, 640px); white-space: pre-wrap; pointer-events: auto; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 .toast .tmsg { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-top: 1px; }
 .toast button { background: transparent; color: inherit; border-color: currentColor; }
 .toast .tx { border: 0; padding: 0 4px; opacity: .7; } .toast .tx:hover { opacity: 1; }
