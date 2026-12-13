@@ -156,7 +156,7 @@ function showView() {
 function applyRunId(r) {
   view = 'run'; app.runIdWait = r.run; showView();
   renderRunInnerKeep();
-  const here = () => { const h = parseRoute(location.hash); return h.view === 'runid' && h.run === r.run; };  // (not gone elsewhere meanwhile)
+  const here = () => app.runIdWait === r.run;  // (not gone elsewhere meanwhile; the URL alone may have moved, e.g. Escape)
   api(`/api/run/${r.run}`).then(x => {
     if (here()) go({view: 'runs', study: x.study, run: x.id, trial: x.trial, kept: x.kept}, {push: false});
   }, e => {
