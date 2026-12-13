@@ -1,10 +1,16 @@
 // The Runs view: the list of studies, a study's tabs and tables, a run's output and the browser of its files
 import {app} from '../app.js';
 import {progText} from '../builds/detail.js';
+import {studyEditorHtml} from '../form/editor.js';
+import {errHtml, markFields} from '../form/fields.js';
+import {buildInfo, buildKey} from '../form/jobs.js';
+import {startNewStudy} from '../form/model.js';
+import {runPrevBusy, schedulePreview} from '../form/preview.js';
+import {formDirty} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, oldHtml, oldWhy, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
 import {$, ago, api, badge, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
-import {buildInfo, buildKey, errHtml, formDirty, markFields, runPrevBusy, runsNew, schedulePreview, startNewStudy, studyEditorHtml} from '../page.js';
+import {runsNew} from '../page.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
 import {movable, valuesText} from './dialogs.js';

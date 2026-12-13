@@ -1,0 +1,231 @@
+// The form read back from the page, and what changed: the tabs marked, the diffs, the matches of files
+import {app} from '../app.js';
+import {$, esc, same} from '../lib/util.js';
+import {runToml} from '../runs/study.js';
+import {phFlowHtml} from './editor.js';
+import {formCodes, formUnits, splitVals, tgGroups, zipOf} from './fields.js';
+import {jobsOf} from './jobs.js';
+import {scriptTemplate, useNames, useText} from './model.js';
+import {placeholdersHtml} from './preview.js';
+import {summaryHtml} from './summary.js';
+export function readStudyForm() {
+  const root = $('#study-form');
+  if (!root || !app.runForm) return app.runForm;
+  const f = {...app.runForm, scaling: {...(app.runForm.scaling || {})}, profile: {...(app.runForm.profile || {})}};
+  for (const el of root.querySelectorAll('[data-s]')) {
+    if (el.type === 'radio' && !el.checked) continue;
+    const [a, b] = el.dataset.s.split('.'), v = el.type === 'checkbox' ? el.checked : el.value;
+    if (b) f[a][b] = v; else f[a] = v;
+  }
+  for (const k of ['variants', 'targets', 'codes']) if (k !== 'codes' || root.querySelector('[data-sl="codes"]')) f[k] = [...root.querySelectorAll(`[data-sl="${k}"]:checked`)].map(x => x.value);
+  f.jobs = jobsOf(app.runForm).map(j => ({...j, machines: (j.machines || []).filter(m => (f.targets || []).includes(m)), profile: {...(j.profile || {})}}));  // (a machine no longer run on: out of its job script)
+  root.querySelectorAll('[data-jcard]').forEach(c => {
+    const j = f.jobs[+c.dataset.jcard - 1];
+    if (j) c.querySelectorAll('[data-j]').forEach(el => { const [a, b] = el.dataset.j.split('.'); if (b) j[a][b] = el.value; else j[a] = el.value; });
+  });
+  f.codes = (f.codes || []).length ? f.codes : formCodes(app.runForm);
+  f.code = f.codes[0] || '';
+  if (f.codes.length > 1) {  // (each code's variants; a code just ticked: its default)
+    f.variants_of = Object.fromEntries(f.codes.map(x => { const els = root.querySelectorAll(`[data-sl="variants:${x}"]`);
+      return [x, els.length ? [...els].filter(e => e.checked).map(e => e.value) : ((app.runForm.variants_of || {})[x] || (x === app.runForm.code ? app.runForm.variants : null) || ['default'])]; }));
+    f.variants = f.variants_of[f.code];
+  } else {
+    if (!root.querySelector('[data-sl="variants"]')) f.variants = ((app.runForm.variants_of || {})[f.code]) || app.runForm.variants || ['default'];
+    f.variants_of = {[f.code]: f.variants};
+  }
+  delete f.codes_one_run;
+  let renum = {};
+  if (root.querySelector('[data-tg]')) {  // (the run groups: by the number chosen, numbered anew from 1)
+    const by = {};
+    root.querySelectorAll('[data-tg]').forEach(e => { if (e.value) (by[e.value] = by[e.value] || []).push(e.dataset.tg); });
+    const nums = Object.keys(by).map(Number).sort((a, b) => a - b);
+    renum = Object.fromEntries(nums.map((k, i) => [`group:${k}`, `group:${i + 1}`]));
+    f.run_groups = nums.map(k => ({builds: by[k]}));
+  }
+  {  // (each code its own targets: a field per code, data-btcode; one code: the field build_target)
+    const all = {...(app.runForm.build_targets || {})}, one = root.querySelector('[data-s="build_target"]');
+    if (one) all[formCodes(app.runForm)[0]] = one.value;
+    root.querySelectorAll('[data-btcode]').forEach(e => { all[e.dataset.btcode] = e.value; });
+    if (f.codes.length > 1) { f.build_targets = Object.fromEntries(f.codes.map(x => [x, all[x] || ''])); f.build_target = f.build_targets[f.codes[0]]; }
+    else { delete f.build_targets; f.build_target = all[f.codes[0]] ?? f.build_target ?? ''; }
+  }
+  const units1 = formUnits(f), hadOne = !Object.keys(app.runForm.scripts || {}).length;  // (one job script so far)
+  if (units1.length > 1 && f.one_script === undefined) f.one_script = hadOne;  // (one script so far: it stays one)
+  if (units1.length <= 1 && hadOne) delete f.scripts;  // (one before, one now (builds grouped otherwise, a code added): it stays, the checks say what no longer fits)
+  else if (units1.length > 1 && f.one_script) delete f.scripts;  // (one job script for all: the field's)
+  else if (units1.length > 1 && app.runForm.one_script && hadOne) f.scripts = Object.fromEntries(units1.map(u => [u.key, f.script]));  // (a script each now: each starts as the one)
+  else {  // (a job script per unit, a code's builds that run alone or a group: the field holds data-unit's)
+    const all = {}, units = formUnits(f), keys = units.map(u => u.key);
+    for (const [k, x] of Object.entries(app.runForm.scripts || {})) all[renum[k] || (k.startsWith('group:') && Object.keys(renum).length ? '' : k)] = x;
+    const ed = root.querySelector('[data-s="script"]'), shown = (ed && ed.dataset.unit) || (formUnits(app.runForm)[0] || {}).key;
+    const sk = shown && shown.startsWith('group:') && Object.keys(renum).length ? renum[shown] : shown;
+    if (sk && (ed || !Object.keys(app.runForm.scripts || {}).length)) all[sk] = f.script;  // (no field: f.script is the one script's only when there is one)
+    delete all[''];
+    const soloText = () => (units.find(u => u.group === undefined && all[u.key] !== undefined) || {}).key;
+    for (const u of units) if (all[u.key] === undefined) all[u.key] = u.group !== undefined ? scriptTemplate(f, u) : (soloText() ? all[soloText()] : scriptTemplate(f, u));
+    const cur = keys.includes(app.sfScriptCode) ? app.sfScriptCode : keys[0];
+    if (keys.length > 1) f.scripts = Object.fromEntries(keys.map(k => [k, all[k]])); else delete f.scripts;
+    f.script = all[cur] ?? f.script;
+  }
+  const rows = k => [...root.querySelectorAll(`[data-srow="${k}"]`)];
+  const val = (r, k) => { const e = r.querySelector(`[data-r="${k}"]`); return e ? (e.type === 'checkbox' ? e.checked : e.value) : ''; };
+  f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip') || '', about: val(r, 'about'), one_run: !!val(r, 'one_run')}));
+  f.computed = rows('computed').map(r => ({name: val(r, 'name'), expr: val(r, 'expr'), about: val(r, 'about')}));
+  f.outputs = rows('outputs').map(r => ({name: val(r, 'name'), path: val(r, 'path'), about: val(r, 'about'), keep: val(r, 'keep')}));
+  if (root.querySelector('[data-skeep]')) f.keep_std = Object.fromEntries([...root.querySelectorAll('[data-skeep]')].map(x => [x.dataset.skeep, x.checked]));
+  f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || '', code: val(r, 'code')}));
+  f.uses = rows('uses').map(r => ({...(r.querySelector('[data-mv]') ? (vs => ({value: vs[0] || '', values: vs}))([...r.querySelectorAll('[data-mv]:checked')].map(x => x.value)) : {value: val(r, 'value'), values: [val(r, 'value')]}), as: val(r, 'as'), text: val(r, 'text'), file: val(r, 'file'), lang: val(r, 'lang') || 'shell', src: val(r, 'src') || 'here', patches: [...r.querySelectorAll('[data-upatch]:checked')].map(x => x.value), code: val(r, 'code')}));
+  // (the values taken: the study's Post-process tab; the form keeps them as they are)
+  const loc = $('#sf-location'); if (loc) app.runLoc = loc.value;
+  return f;
+}
+const normProf = pr => { const t = v => v === undefined || v === null ? '' : String(v); pr = pr || {};
+  return pr.tool ? {tool: t(pr.tool), command: t(pr.command).trim(), setup: t(pr.setup).trim(), runs: t(pr.runs) || 'first'} : {tool: ''}; };
+// what the form is: the same text for the same study (as loaded, as read back from the page)
+export function normForm(f) {
+  const t = v => v === undefined || v === null ? '' : String(v);
+  const sc = f.scaling || {};
+  const fc = formCodes(f), vo = f.variants_of || {};
+  return {name: t(f.name), title: t(f.title), description: t(f.description), code: t(f.code), variants: [...(f.variants || [])].sort(),
+    codes: fc, run_groups: JSON.stringify(tgGroups(f).filter(g => g.length > 1).map(g => [...g].sort())), variants_of: fc.length > 1 ? Object.fromEntries(fc.map(c => [c, [...(vo[c] || ['default'])].sort()])) : {}, targets: [...(f.targets || [])].sort(), commit: t(f.commit),
+    launcher: t(f.launcher), array_limit: t(f.array_limit), hooks: t(f.hooks),
+    build_target: fc.length > 1 ? JSON.stringify(Object.fromEntries(fc.map(c => [c, t((f.build_targets || {})[c]).split(/[,\s]+/).filter(Boolean).join(' ')]))) : t(f.build_target).split(/[,\s]+/).filter(Boolean).join(' '), tasks: t(f.tasks).trim(),
+    scaling: sc.kind ? {kind: t(sc.kind), over: t(sc.over || 'nodes'), counts: t(sc.counts), size: t(sc.size)} : {kind: ''},
+    axes: (f.axes || []).filter(a => t(a.name).trim() || t(a.values).trim()).map(a => ({name: t(a.name).trim(), values: t(a.values), zip: zipOf(a), about: t(a.about).trim()})),
+    computed: (f.computed || []).filter(c => t(c.name).trim() || t(c.expr).trim()).map(c => ({name: t(c.name).trim(), expr: t(c.expr).trim(), about: t(c.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
+    uses: (f.uses || []).filter(u => t(u.value)).map(u => { const repo = u.as === 'script' && u.src === 'repo'; return {value: t(u.value), ...(u.as === 'script' && useNames(u).length > 1 ? {values: useNames(u)} : {}), as: t(u.as) || 'flag',
+      text: u.as === 'script' && !repo ? t(u.text).replace(/\s+$/, '') : t(u.text).trim(), file: ['file', 'template'].includes(u.as) || repo ? t(u.file).trim() : '',
+      lang: u.as === 'script' ? t(u.lang) || (repo && /\.py$/.test(t(u.file)) ? 'python' : 'shell') : '', src: repo ? 'repo' : '', ...(u.as === 'patch' ? {text: '', patches: (u.patches || []).map(t)} : {}), code: t(u.code)}; }),
+    script: f.scripts && formUnits(f).length > 1 ? JSON.stringify(Object.fromEntries(formUnits(f).map(u => [u.key, t(f.scripts[u.key]).replace(/\s+$/, '')]))) : t(f.script).replace(/\s+$/, ''),
+    files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false, code: t(x.code)})),
+    extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key) || e.how === 'file').map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
+      regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '',
+      type: e.how === 'file' ? 'float' : t(e.type) || 'float', match: e.how === 'file' ? 'last' : matchOf(t(e.match), t(e.nth)), unit: t(e.unit).trim(), code: t(e.code)})),
+    outputs: (f.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), about: t(o.about).trim(), keep: o.keep !== false})), results: t(f.results),
+    keep_std: {stdout: (f.keep_std || {}).stdout !== false, stderr: (f.keep_std || {}).stderr !== false},
+    patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff), code: t(p.code)})),
+    profile: normProf(f.profile),
+    jobs: jobsOf(f).map(j => ({machines: [...(j.machines || [])].sort(), script: t(j.script).replace(/\s+$/, ''), tasks: t(j.tasks).trim(), profile: normProf(j.profile)})),
+    shared: {scope: t((f.shared || {}).scope) || 'point', per_build: (f.shared || {}).per_build !== false}, one_script: !!f.one_script && formUnits(f).length > 1};
+}
+const FORM_TAB = {name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', jobs: 'script', build_target: 'build',
+  scaling: 'varies', axes: 'varies', computed: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
+export function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
+  if (!app.runFormOrig || app.runNew) return [];
+  const a = normForm(app.runFormOrig), b = normForm(cur || readStudyForm());
+  return Object.keys(FORM_TAB).filter(k => !same(a[k], b[k])).map(k => [k, a[k], b[k]]);
+}
+// Whether the study's settings have changes not saved (asked before leaving them): what is typed now against the study
+// as saved (a click, a tab, a control of the view, a field opened and left as it was: none); the TOML as typed against
+// the file; a version restored or a new study: until saved
+export function formDirty() {
+  if (!app.runFormDirty) return false;
+  if (app.runNew || app.runRestore || !app.runFormOrig) return true;
+  if (runToml && runToml.on) return runToml.text !== runToml.orig;
+  return formChanges($('#study-form') ? undefined : app.runForm).length > 0;
+}
+export function formChangedTabs() { return new Set(formChanges(app.runForm).map(([k]) => FORM_TAB[k])); }
+export function updateFormTabs() {  // (the marks of the changed tabs, and the summary, as the form is edited)
+  if (!$('#study-form')) return;
+  const ch = new Set(formChanges().map(([k]) => FORM_TAB[k]));
+  document.querySelectorAll('#study-form [data-sftab] .dot').forEach(d => { d.hidden = !ch.has(d.parentNode.dataset.sftab); });
+  const f = readStudyForm();
+  if (app.runFormTab === 'summary') { const e = $('#sf-summary'); if (e) e.innerHTML = summaryHtml(f); }
+  const ph = $('#sf-ph'); if (ph) ph.innerHTML = placeholdersHtml(f);
+  for (const k of ['varies']) { const e = $('#sf-flow-' + k); if (e) e.innerHTML = phFlowHtml(k, f); }
+}
+// a line diff (the longest common subsequence: the texts are short)
+function lineDiff(a, b) {
+  const x = a ? a.split('\n') : [], y = b ? b.split('\n') : [], n = x.length, m = y.length;
+  if (n * m > 250000) return [['-', `(${n} lines)`], ['+', `(${m} lines)`]];
+  const L = Array.from({length: n + 1}, () => new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { out.push([' ', x[i]]); i++; j++; }
+    else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) out.push(['+', y[j++]]);
+    else out.push(['-', x[i++]]);
+  }
+  return out;
+}
+function diffHtml(a, b) {  // the changed lines with two lines around them
+  const d = lineDiff(a, b), keep = d.map((r, i) => d.slice(Math.max(0, i - 2), i + 3).some(q => q[0] !== ' '));
+  let out = '', gap = false;
+  d.forEach((r, i) => {
+    if (!keep[i]) { if (!gap) out += '<span class="dl">…</span>\n'; gap = true; return; }
+    gap = false; out += `<span class="${r[0] === '+' ? 'da' : r[0] === '-' ? 'dr' : 'dl'}">${r[0]} ${esc(r[1])}</span>\n`;
+  });
+  const plus = d.filter(r => r[0] === '+').length, minus = d.filter(r => r[0] === '-').length;
+  return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
+}
+const LABELS = {name: 'name', description: 'description', code: 'code', codes: 'codes', run_groups: 'run groups', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', jobs: 'job scripts of some machines', build_target: 'targets built',
+  scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
+export const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
+export const profText = x => !x || !x.tool ? 'none' : `${x.command || x.tool} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
+const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column + (e.where ? ' where ' + e.where : ''), json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.files ?? 'all') !== 'all' ? ` (${/^\d+$/.test(String(e.files)) ? 'file number ' + e.files + ' from 0' : e.files + ' file'})` : ''}${(e.match ?? 'last') !== 'last' && e.how !== 'file' ? ` (${/^\d+$/.test(String(e.match)) ? 'number ' + e.match + ' from 0' : e.match})` : ''}`;
+// Which one of a value found several times: last, first, the n-th (from 0; match = n in study.toml), or all.
+// The form has a select (data-r=match: last, first, nth, all) and the n beside it (data-r=nth), shown for n-th.
+const MATCHES = [['last', 'last'], ['first', 'first'], ['nth', 'n-th'], ['all', 'all (a list)']];
+export function matchHtml(m, nth, title) {
+  const s = String(m ?? 'last'), num = /^\d+$/.test(s), v = num ? 'nth' : s || 'last', n = num ? s : String(nth ?? '') || '0';
+  return `<span class="matchsel"><select data-r="match" title="${esc(title)}">${MATCHES.map(([x, l]) => `<option value="${x}" ${x === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+    + `<input type="number" data-r="nth" min="0" step="1" value="${esc(n)}" title="n: 0 is the first one, 1 the second, …" ${v === 'nth' ? '' : 'hidden'}></span>`;
+}
+export function wireMatchFields() {
+  document.addEventListener('change', ev => {  // (the n-th file: its number field)
+    if (ev.target.matches && ev.target.matches('.matchsel select[data-r="files"]')) {
+      const n = ev.target.parentNode.querySelector('[data-r="filesnth"]');
+      if (n) { n.hidden = ev.target.value !== 'nth'; if (!n.hidden) n.focus(); }
+    }
+  }, true);
+
+  document.addEventListener('change', ev => { if (ev.target.matches && ev.target.matches('select.zipsel')) ev.target.classList.toggle('on', !!ev.target.value); });
+  document.addEventListener('change', ev => {  // (n-th: its number field)
+    if (ev.target.matches && ev.target.matches('.matchsel select[data-r="match"]')) {
+      const n = ev.target.parentNode.querySelector('[data-r="nth"]');
+      if (n) { n.hidden = ev.target.value !== 'nth'; if (!n.hidden) n.focus(); }
+    }
+  }, true);
+}
+export const matchOf = (sel, nth) => sel === 'nth' ? String(Math.max(0, parseInt(nth, 10) || 0)) : /^\d+$/.test(String(sel ?? '')) ? String(sel) : (sel || 'last');
+export const axisText = a => `${a.name} = ${splitVals(a.values).join(', ')}${zipOf(a) ? ` (paired ${zipOf(a)})` : ''}`;
+export function changeHtml([k, a, b]) {
+  const qq = v => v === '' ? '<span class="meta">(empty)</span>' : `<code>${esc(v)}</code>`;
+  const byName = (xs, ys, show, txt) => {
+    const A = new Map(xs.map(x => [x.name, x])), B = new Map(ys.map(x => [x.name, x])), L = [];
+    for (const [n, x] of B) if (!A.has(n)) L.push(`<div><span class="da">added</span> ${show(x)}</div>`);
+    for (const [n, x] of A) if (!B.has(n)) L.push(`<div><span class="dr">removed</span> ${show(x)}</div>`);
+    for (const [n, x] of B) if (A.has(n) && !same(A.get(n), x)) L.push(`<div><span class="dc">changed</span> ${txt ? `<code>${esc(n)}</code>${A.get(n).fill !== x.fill ? ` (fill in: ${x.fill ? 'on' : 'off'})` : ''}${A.get(n).text !== x.text ? diffHtml(A.get(n).text, x.text) : ''}` : `${show(A.get(n))} → ${show(x)}`}</div>`);
+    return L.join('');
+  };
+  let body;
+  const per = x => { try { return x.startsWith('{"') ? JSON.parse(x) : null; } catch (e) { return null; } };  // (a job script per code)
+  if (k === 'script' && (per(a) || per(b))) {
+    const A = per(a) || {}, B = per(b) || {}, all = [...new Set([...Object.keys(A), ...Object.keys(B)])];
+    body = all.filter(c => A[c] !== B[c]).map(c => `<div class="meta">${esc(c)}</div>${diffHtml(A[c] ?? (per(a) ? '' : a), B[c] ?? (per(b) ? '' : b))}`).join('');
+  }
+  else if (k === 'script' || k === 'hooks') body = diffHtml(a, b);
+  else if (k === 'build_target' && (per(a) || per(b))) {
+    const A = per(a) || {}, B = per(b) || {};
+    body = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter(c => (A[c] || '') !== (B[c] || '')).map(c => `<code>${esc(c)}</code>: ${qq(A[c] || '')} → ${qq(B[c] || '')}`).join('; ');
+  }
+  else if (k === 'codes') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
+  else if (k === 'run_groups') body = (x => x.length ? x.map(g => `[${g.map(esc).join(' + ')}]`).join(', ') : 'each build alone')(JSON.parse(b || '[]'));
+  else if (k === 'variants_of') body = Object.keys({...a, ...b}).filter(c => !same(a[c], b[c])).map(c => `<code>${esc(c)}</code>: ${esc((b[c] || []).join(', ') || '—')}`).join('; ');
+  else if (k === 'variants' || k === 'targets') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
+  else if (k === 'scaling') body = `${esc(scalingText(a))} → <b>${esc(scalingText(b))}</b>`;
+  else if (k === 'profile') body = `${esc(profText(a))} → <b>${esc(profText(b))}</b>`;
+  else if (k === 'axes') body = byName(a, b, x => `<code>${esc(axisText(x))}</code>`);
+  else if (k === 'uses') {
+    const A = a.map(u => JSON.stringify(u)), B = b.map(u => JSON.stringify(u));
+    body = [...b.filter((u, i) => !A.includes(B[i])).map(u => `<div><span class="da">added</span> <code>${esc(useText(u))}</code></div>`),
+            ...a.filter((u, i) => !B.includes(A[i])).map(u => `<div><span class="dr">removed</span> <code>${esc(useText(u))}</code></div>`)].join('')
+      || '<span class="meta">the same, in another order</span>';
+  }
+  else if (k === 'files') body = byName(a, b, x => `<code>${esc(x.name)}</code>`, true);
+  else if (k === 'outputs') body = byName(a, b, x => `<code>${esc(x.name === x.path ? x.path : x.name + ': ' + x.path)}</code>`);
+  else if (k === 'extract') body = byName(a, b, x => `<code>${esc(exText(x))}</code>`);
+  else body = `${qq(a)} → ${qq(b)}`;
+  return `<tr><th><a data-sftab="${FORM_TAB[k]}" title="Go to it">${LABELS[k]}</a></th><td>${body}</td></tr>`;
+}

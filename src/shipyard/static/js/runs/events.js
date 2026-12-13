@@ -1,7 +1,12 @@
 // The study view's handlers, kept whole: input, focus, change and click (the runs' actions and the form's)
 import {app} from '../app.js';
+import {curUnit, errGo, formUnits, markScaling, pointCount} from '../form/fields.js';
+import {PROFILERS, autoPrograms, buildKey, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, lookPrograms, profCheck, saveStudy, sharedLoad} from '../form/jobs.js';
+import {callPreviewHtml, exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
+import {loadPreview, schedulePreview, showFormTab, sourcePreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
+import {formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
+import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
 import {$, api, toast} from '../lib/util.js';
-import {PROFILERS, addRefValue, autoPrograms, buildKey, callPreviewHtml, curUnit, errGo, exampleFile, formDirty, formUnits, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, loadPreview, lookPrograms, markScaling, pointCount, profCheck, readStudyForm, renameValue, runTry, saveStudy, schedulePreview, scriptTemplate, sharedLoad, showFormTab, sourcePreview, startNewStudy, testScript, tryExtract, updateFormTabs, updatePreviewParts, usePatchLinesHtml, useWarnHtml, valueSlots} from '../page.js';
 import {plotDirty} from '../plot/data.js';
 import {loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {askBuildCommits, askDeleteRuns, askDeleteTrials, askMoveRuns, askRun, askTry, movedPins, valuesText} from './dialogs.js';

@@ -1,7 +1,8 @@
 // The configuration editor in steps, its Summary, the placeholders panel
 import {app} from '../app.js';
+import {phChip, step} from '../form/editor.js';
+import {insertPlaceholder} from '../form/jobs.js';
 import {$, api, esc, mdBlock} from '../lib/util.js';
-import {insertPlaceholder, phChip, step} from '../page.js';
 import {BS} from './buildsys.js';
 import {subToggle} from './commands.js';
 import {gatherForm} from './editor.js';

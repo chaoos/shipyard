@@ -1,8 +1,10 @@
 // A study: its repeats and warm-up runs, trials, loading it and its form, its study.toml as text
 import {app} from '../app.js';
+import {errHtml} from '../form/fields.js';
+import {formDirty} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {$, ago, api, badge, cls, esc, fmtWhen, ico, toast} from '../lib/util.js';
-import {errHtml, formDirty, refreshSoon, view} from '../page.js';
+import {refreshSoon, view} from '../page.js';
 import {brRefresh, loadRunLog, renderRunInnerKeep, renderRunList} from './view.js';
 import {loadVerify} from './verify.js';
 // a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;

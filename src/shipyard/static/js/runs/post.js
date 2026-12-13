@@ -1,10 +1,11 @@
 // A study's Post-process tab: the values taken from the runs' files, derived columns, repeats combined; units
 import {app} from '../app.js';
+import {codeSelHtml, formCodes} from '../form/fields.js';
+import {matchHtml, matchOf, readStudyForm} from '../form/read.js';
 import {oldBadge, oldHtml} from '../history.js';
 import {textView} from '../lib/log.js';
 import {$, api, esc, fmtBytes, itemsHtml, sortedJson, toast} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
-import {codeSelHtml, formCodes, matchHtml, matchOf, readStudyForm} from '../page.js';
 import {unitOpts} from '../plot/svg.js';
 import {loadPlotData} from '../plot/tab.js';
 import {loadRun, repsArg, repsHtml, repsText, trialArg, warmBadge} from './study.js';

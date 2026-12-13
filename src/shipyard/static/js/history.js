@@ -2,9 +2,11 @@
 import {app} from './app.js';
 import {leaveCfg, renderCfgEditor} from './config/editor.js';
 import {cfgHash} from './config/list.js';
+import {STUDY_DEFAULTS, startNewStudy} from './form/model.js';
+import {schedulePreview} from './form/preview.js';
+import {formDirty} from './form/read.js';
 import {lnOptsHtml, logOpt} from './lib/log.js';
 import {$, ago, api, badge, cls, esc, fmtWhen, ico, pulse, q, toast} from './lib/util.js';
-import {STUDY_DEFAULTS, formDirty, schedulePreview, startNewStudy} from './page.js';
 import {loadRun, runToml} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
 // The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
