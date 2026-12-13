@@ -141,7 +141,7 @@ async function vhistRestore(n) {
   }
 }
 // the removed machines, codes (the configuration's list) and studies (the studies' list): their histories, to restore one.
-// kind: what it was said too ('code, removed …': the configuration's list has two kinds; the studies' list one)
+// kind: what it was, said too ('code, removed …': the configuration's list has two kinds; the studies' list one)
 export const deletedHtml = (xs, {kind = true} = {}) => !(xs || []).length ? '' : `<div class="sep"></div><details class="cfgdel" data-k="deleted"><summary class="meta" style="padding:0 8px;cursor:pointer">Deleted (${xs.length})</summary>${xs.map(x => {
   const what = {machines: 'machine', codes: 'code', studies: 'study'}[x.kind];
   const named = x.title && x.title !== x.name;  // (by its title; the id in the tooltip, a study's beside it)
