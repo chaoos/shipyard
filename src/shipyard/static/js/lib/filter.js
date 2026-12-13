@@ -14,6 +14,12 @@ export function queryOk(c, terms, titles = {machines: {}, codes: {}}) {
   return !terms.length || terms.some(t => (!t.code || t.code.test(c.code) || t.code.test(ct)) && (!t.variant || t.variant.test(c.variant))
     && (!t.machine || [c.machine, m, mt + env, mt].some(x => t.machine.test(x))));
 }
+// a study's build of a variant (params.py: VARIANT[+RECIPE]#COMMIT, either part may be left out): {base, recipe, commit};
+// a variant: null. Filtered as its variant (base) is
+export function instKey(v) {
+  const m = /^([^[\]#]+)\[(?:\+([0-9a-f]+))?\](?:#([0-9a-f]+))?$/.exec(v || '');
+  return m ? {base: m[1], recipe: m[2] || null, commit: m[3] || null} : null;
+}
 // The filter in the URL (lib/route.js's q, st, m, c): what is on of it, the rest left out
 export function filterQuery(f) {
   const o = {q: f.q, st: f.st === 'all' ? '' : f.st, m: f.ms.join(','), c: f.cs.join(',')};

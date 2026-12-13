@@ -464,6 +464,69 @@ class FinishedBuildsTest(PageTest):
     expect(cell(pg)).to_have_count(1)
     expect(cell(pg, "broken")).to_have_count(0)
 
+  def test_recent_follows_the_filter(self):
+    """Recent: the builds the filter shows, at once (not at the next poll), counted in its heading; none: said so."""
+    pg = self.open("")
+    rows = pg.locator("#recent tr[data-id]")
+    expect(rows).to_have_count(3)
+    pg.locator("#mq").fill("broken")
+    self.assertEqual(pg.eval_on_selector_all("#recent tr[data-id]", "rs => rs.map(r => r.dataset.code)"), ["broken"])
+    expect(pg.locator("#recent-n")).to_have_text("1 of 3")
+    pg.locator("#mq").fill("zzz")
+    expect(rows).to_have_count(0)
+    expect(pg.locator("#recent")).to_contain_text("None of the last 3 builds is shown by the filter.")
+    pg.locator("#mq").fill("")
+    expect(rows).to_have_count(3)
+    expect(pg.locator("#recent-n")).to_have_text("")
+
+  def test_recent_more(self):
+    """As many builds as asked for: 'older builds' asks for more."""
+    pg = self.open("")
+    expect(pg.locator("#recent tr[data-id]")).to_have_count(3)
+    expect(pg.locator("#recent [data-rmore]")).to_have_count(0)
+    page_modules(pg)
+    pg.evaluate("shipyard.app.recentLimit = 2, shipyard.refreshSoon()")
+    expect(pg.locator("#recent tr[data-id]")).to_have_count(2)
+    pg.locator("#recent [data-rmore]").click()
+    expect(pg.locator("#recent tr[data-id]")).to_have_count(3)
+    expect(pg.locator("#recent [data-rmore]")).to_have_count(0)
+    self.assertEqual(pg.evaluate("shipyard.app.recentLimit"), 102)
+
+  def test_recent_columns(self):
+    """The last column says it is the error; the short ones on one line; what: as the hash has it; when: the time too."""
+    pg = self.open("")
+    expect(pg.locator("#recent th:nth-child(7)")).to_have_text("error")
+    self.assertEqual(pg.eval_on_selector("#recent tr[data-id] td:nth-child(5)", "e => getComputedStyle(e).whiteSpace"), "nowrap")
+    row = pg.locator(f'#recent tr[data-id="{self.d1["id"]}"]')
+    expect(row.locator("td:nth-child(3)")).to_have_text(re.compile(r"^demo@local%default"))
+    self.assertTrue(row.locator("td:nth-child(5)").get_attribute("title"))
+
+  def test_recent_study_build(self):
+    """A study's build: its variant and a chip, not the key; filtered as its variant's cell."""
+    key = "default[+c9b1013cf909]#ddd10e08e395"
+
+    def state(route):
+      r = route.fetch()
+      body = r.json()
+      for b in body["builds"]:
+        if b["id"] == self.d1["id"]:
+          b["variant"] = key
+      route.fulfill(response=r, json=body)
+    pg = self.open("", setup=lambda p: p.route("**/api/state?**", state))
+    row = pg.locator(f'#recent tr[data-id="{self.d1["id"]}"]')
+    expect(row.locator("td:nth-child(3)")).to_have_text(re.compile(r"^demo@local%default\s*study build"))
+    self.assertIn("+c9b1013cf909, commit ddd10e08e395", row.locator(".partchip").get_attribute("title"))
+    self.assertEqual(row.get_attribute("data-variant"), key)
+    pg.locator("#mq").fill("demo:default")
+    expect(row).to_have_count(1)
+    expect(pg.locator("#recent-n")).to_have_text("2 of 3")
+
+  def test_state_limit(self):
+    """The last builds, as many as asked for (at least one)."""
+    self.assertEqual(len(self.sb.get("/api/state?limit=2")["builds"]), 2)
+    self.assertEqual(len(self.sb.get("/api/state?limit=0")["builds"]), 1)
+    self.assertEqual(len(self.sb.get("/api/state")["builds"]), 3)
+
 
 class StaleShownTest(PageTest):
   """demo on two machines, its variant other on one, built and then made stale by a commit: what the filter, the state
@@ -531,17 +594,18 @@ class StaleShownTest(PageTest):
     pg.locator("#mq").fill("demo:other")
     expect(rows).to_have_count(1)
     self.assertEqual(rows.first.get_attribute("data-variant"), "other")
-    expect(pg.locator("#recent [data-mclear]")).to_have_text("2 more not shown by the filter")
+    expect(pg.locator("#recent-n")).to_have_text("1 of 3")
     pg.locator("#mq").fill("")
     pg.locator('#mfilt [data-mpick="ms"][data-name="far"]').click()
     expect(rows).to_have_count(1)
     self.assertEqual(rows.first.get_attribute("data-machine"), "far%default")
     pg.locator('#mchips [data-mst="failed"]').click()  # (a state chip: as the build's cell is)
     expect(rows).to_have_count(0)
-    pg.locator("#recent [data-mclear]").click()
+    expect(pg.locator("#recent")).to_contain_text("None of the last 3 builds is shown by the filter.")
+    pg.locator("#mchips [data-mclear]").click()
     expect(rows).to_have_count(3)
     expect(pg.locator("#mq")).to_have_value("")
-    expect(pg.locator("#recent [data-mclear]")).to_have_count(0)
+    expect(pg.locator("#recent-n")).to_have_text("")
 
 
 class TitlesTest(PageTest):

@@ -69,7 +69,15 @@ class FilterTest(unittest.TestCase):
     return run_js("lib/filter.js", f"m.queryOk({cell}, m.parseQuery({q!r}), {titles})")
 
   def test_imports_without_a_dom(self):
-    self.assertEqual(run_js("lib/filter.js", "Object.keys(m).sort()"), ["filterFrom", "filterQuery", "parseQuery", "queryOk"])  # (specSplits: lib/route.js)
+    self.assertEqual(run_js("lib/filter.js", "Object.keys(m).sort()"), ["filterFrom", "filterQuery", "instKey", "parseQuery", "queryOk"])  # (specSplits: lib/route.js)
+
+  def test_inst_key(self):
+    """A study's build of a variant: its variant, recipe and commit (either may be left out); a variant: null."""
+    self.assertEqual(run_js("lib/filter.js", "m.instKey('default[+c9b1013cf909]#ddd10e08e395')"),
+                     {"base": "default", "recipe": "c9b1013cf909", "commit": "ddd10e08e395"})
+    self.assertEqual(run_js("lib/filter.js", "[m.instKey('dbg[]#ddd10e0'), m.instKey('dbg[+c9b1013cf909]')]"),
+                     [{"base": "dbg", "recipe": None, "commit": "ddd10e0"}, {"base": "dbg", "recipe": "c9b1013cf909", "commit": None}])
+    self.assertEqual(run_js("lib/filter.js", "[m.instKey('debug'), m.instKey('gnu:12'), m.instKey('a[x]'), m.instKey(undefined)]"), [None] * 4)
 
   def test_filter_in_the_url(self):
     """The filter as the URL's query: what is on of it; and back, a state not known: all, empty parts dropped."""

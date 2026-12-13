@@ -67,8 +67,9 @@ class Handler(BaseHandler):
     except ValueError:
       seen = {}
     out["activity"] = y.activity(seen if isinstance(seen, dict) else {})
+    limit = max(1, min(int(arg.get("limit", 50)), 1000))  # (the last builds: Recent's 'older builds' asks for more)
     out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=y.progress_of(b))
-                     for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (int(arg.get("limit", 50)),))]
+                     for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (limit,))]
     self.send_json(out)
 
   def get_events(self, arg):

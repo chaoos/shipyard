@@ -1,12 +1,12 @@
 // The Builds matrix: its view and filter, the cells and their badges (remotes, new), Recent builds, the connections
 import {app} from '../app.js';
 import {buildBadge} from '../history.js';
-import {filterFrom, parseQuery, queryOk} from '../lib/filter.js';
+import {filterFrom, instKey, parseQuery, queryOk} from '../lib/filter.js';
 import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {fitHeight} from '../lib/reveal.js';
-import {$, ago, badge, closeBtn, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText, shortPath} from '../lib/util.js';
-import {state} from '../live.js';
+import {$, ago, badge, closeBtn, cls, dur, esc, fmtMem, fmtWhen, ico, kindOf, mdPlain, pulse, shaText, shortPath} from '../lib/util.js';
+import {refreshSoon, state} from '../live.js';
 import {renderNav, syncRoute, view} from '../nav.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
 import {btChip, memText, progBar, progText, testChip, warnChip} from './detail.js';
@@ -330,6 +330,8 @@ export function wireMatrix() {
     const cp = t.closest('[data-mcompact]'); if (cp) return set('compact', cp.dataset.mcompact === '1');
     const tg = t.closest('[data-toggle]');
     if (tg) { ev.stopPropagation(); mv.collapsed[tg.dataset.toggle] = !mv.collapsed[tg.dataset.toggle]; if (!mv.collapsed[tg.dataset.toggle]) delete mv.collapsed[tg.dataset.toggle]; saveMv(); return renderMatrix(); }
+    const rm = t.closest('[data-rmore]');  // (Recent: more of the last builds)
+    if (rm) { app.recentLimit += 100; pulse(rm, true); return refreshSoon(); }
     const f = t.closest('#matrix [data-focus]');
     if (f) { ev.preventDefault(); ev.stopPropagation(); $('#mq').value = f.dataset.focus; return set('q', f.dataset.focus); }
   }, true);
@@ -344,18 +346,28 @@ export function wireFilter() {
   $('#mq').value = mv.q;
 }
 
-// the last builds, those the matrix's filter shows (a build of a cell: as the cell; else by its name: never under a state chip)
+// the last builds (app.recentLimit), those the matrix's filter shows: a build of a cell (a study's: of its variant's) as
+// the cell; one without a cell by its name and the picks, never under a state chip
 function renderRecent({poll = false} = {}) {
-  const pass = shownPred(), shown = !pass.filtering ? state.builds
-    : state.builds.filter(b => pass(matrixCell(b) || {code: b.code, machine: b.machine, variant: b.variant}));
-  const hid = state.builds.length - shown.length;
-  paint($('#recent'), '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
+  const pass = shownPred(), all = state.builds, n = all.length;
+  const shown = !pass.filtering ? all : all.filter(b => {
+    const k = instKey(b.variant), at = {code: b.code, machine: b.machine, variant: k ? k.base : b.variant}, c = matrixCell(at);
+    return c ? pass(c) : !pass.chip && queryOk(at, pass.terms, app.titles) && pass.mOk(at) && pass.cOk(at);
+  });
+  $('#recent-n').textContent = pass.filtering ? `${shown.length} of ${n}` : '';
+  const what = b => {
+    const k = instKey(b.variant), v = k ? k.base : b.variant;
+    const of = k && [k.recipe && '+' + k.recipe, k.commit && 'commit ' + k.commit].filter(Boolean).join(', ');
+    const tip = k && `a study's build${of ? ': ' + of : ''} (its own build directory)`;
+    return `${esc(cT(b.code))}${v !== 'default' ? ':' + esc(v) : ''}@${esc(tT(b.machine))}${k ? `<span class="partchip" title="${esc(tip)}">study build</span>` : ''}`;
+  };
+  paint($('#recent'), '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th>error</th></tr>' +
     (shown.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
-      <td>${b.id}</td><td>${badge(b.state)}</td><td>${esc(cT(b.code))}@${esc(tT(b.machine))}${b.variant !== 'default' ? ':' + esc(b.variant) : ''}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
-      <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
+      <td>${b.id}</td><td>${badge(b.state)}</td><td>${what(b)}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
+      <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td title="${esc(fmtWhen(b.finished || b.started || b.queued))}">${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
       <td class="meta">${esc(b.error || '')}</td></tr>`).join('')
-    + (hid ? `<tr><td class="meta" colspan="7"><a data-mclear title="clear the filter">${hid} more not shown by the filter</a></td></tr>` : '')
-    || '<tr><td class="meta" colspan="7">No builds yet.</td></tr>'), {poll, again: () => renderRecent()});
+    || `<tr><td class="meta" colspan="7">${n ? `None of the last ${n} builds is shown by the filter.` : 'No builds yet.'}</td></tr>`)
+    + (n >= app.recentLimit ? '<tr class="rmore"><td colspan="7"><button class="small" data-rmore>older builds</button></td></tr>' : ''), {poll, again: () => renderRecent()});
 }
 
 export function renderConns() {

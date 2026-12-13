@@ -14,7 +14,7 @@ export let state = null;
 let lastVersion = null;
 export async function refresh(poll = false) {
   try {
-    state = await api('/api/state?' + q({seen: JSON.stringify(rseen || {})}));
+    state = await api('/api/state?' + q({seen: JSON.stringify(rseen || {}), limit: app.recentLimit}));
   } catch (e) {
     $('#banner').innerHTML = `<div class="banner err">${esc(e.message)}${e.status ? ' — is shipyard serve running?' : ''}</div>`;  // (status 0: 'No answer from shipyard serve')
     return;

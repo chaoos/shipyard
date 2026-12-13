@@ -8,6 +8,7 @@ export const app = {
   // What to bring into sight once the opened cell's detail is drawn (builds/detail.js applyReveal): {key, block, cell}, key
   // the cellKey of the cell it was asked for, block the detail's ('start', 'nearest'), cell: the matrix's box to it too
   reveal: null,
+  recentLimit: 50,  // (the last builds asked for: Recent's 'older builds' more)
 
   // --- configuration
   cfgSel: null, cfgTab: 'form', cfgDirty: false, cfgShown: null, cfgOut: '',
