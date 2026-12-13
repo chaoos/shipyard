@@ -1,0 +1,197 @@
+// A study: its repeats and warm-up runs, trials, loading it and its form, its study.toml as text
+import {app} from '../app.js';
+import {vhistHtml, vhistLoad} from '../history.js';
+import {$, ago, api, badge, cls, esc, fmtWhen, ico, toast} from '../lib/util.js';
+import {errHtml, formDirty, refreshSoon, view} from '../page.js';
+import {brRefresh, loadRunLog, renderRunInnerKeep, renderRunList} from './view.js';
+import {loadVerify} from './verify.js';
+// a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
+// left out of summary.csv and the plots (in results.csv)
+export const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
+export const isWarm = x => !!(x && x.warm);  // (each run says whether it is one)
+export const manyReps = d => !!d && (d.repeats > 1 || [...(d.runs || []), ...(d.gone || [])].some(r => r.rep > 1));  // (a rep column, a run's rep)
+export const hasWarm = d => !!d && !!(d.warmup || [...(d.runs || []), ...(d.gone || [])].some(r => r.warm));  // (a study with warm-up runs)
+// which repeats Plot, Results and Post-process use (a study with warm-up repeats): the others (default), the warm-up
+// ones, or both. The study's show_repeats (saved with the plots: Plot → Save); summary.csv and results.csv stay as they are
+const REPS_OF = {repeats: {warm: false, rep: true}, warmup: {warm: true, rep: false}, both: {warm: true, rep: true}};
+const savedReps = () => (app.runData && app.runData.name === app.runSel && app.runData.show_repeats) || 'repeats';
+export const repsNow = () => app.runReps || REPS_OF[savedReps()] || REPS_OF.repeats;
+export const repsOk = (x, warmup) => !warmup ? true : isWarm(x) ? repsNow().warm : repsNow().rep;
+export const repsArg = () => repsNow().warm ? (repsNow().rep ? 'both' : 'warmup') : 'repeats';
+export const repsDirty = () => repsArg() !== savedReps();
+export const repsText = () => repsNow().warm ? (repsNow().rep ? 'warm-up and repeat runs' : 'only the warm-up runs') : 'without the warm-up runs';
+export function repsHtml(warmup) {  // (the two boxes; none without warm-up repeats)
+  if (!warmup) return '';
+  const box = (k, l, t) => `<label title="${esc(t)}"><input type="checkbox" data-reps="${k}" ${repsNow()[k] ? 'checked' : ''}> ${l}</label>`;
+  return `<span class="row meta" style="gap:10px" title="the runs Plot, Results and Post-process use (the same for the three; summary.csv and results.csv stay as they are)">${box('warm', 'warm-up runs', 'the warm-up runs (of each batch of runs of a point: the first ones)')}${box('rep', 'repeat runs', 'the repeats after the warm-up')}${repsDirty() ? `<span class="meta" title="saved with the plots (show_repeats in study.toml)">${app.runTab === 'plot' ? 'not saved yet' : 'not saved yet: Save in Plot'}</span>` : ''}</span>`;
+}
+export const warmBadge = x => isWarm(x) ? ` <span class="badge warm" title="${esc(WARM_TIP)}">warm-up</span>` : '';
+// --- run: studies ---------------------------------------------------------------------------------------
+// A study (its study.toml): its points × targets × repeats, the builds they need, their jobs and results.
+export let runList = null;
+let runAt = 0;
+let runShown = null;
+export let runMeta = {locations: [], codes: {}, machines: {}};
+export const runPoints = new Set();  // (the points the actions are limited to; none: all)
+export const runBuildSel = new Set();  // (the builds Build is limited to, ticked in the tab Builds: target and instance; none: what the runs need)
+export const bselKey = b => (b.code || '') + ' ' + b.target + ' ' + b.variant;  // (not \0: an attribute cannot hold it)
+export const needsBuild = b => !['up to date', 'running', 'starting', 'queued', 'error'].includes(b.state);
+// Trials (trial runs: Try) or the real runs: what the study's tabs show and act on, per study (as chosen last; not
+// chosen yet: trials while a study has trial runs and no real ones)
+let runTrialMap = {}; try { runTrialMap = JSON.parse(localStorage.getItem('shipyard.trialmode') || '{}') || {}; } catch (e) { runTrialMap = {}; }
+const inTrial = () => runTrialMap[app.runSel] === true;
+export function setTrial(on) { runTrialMap[app.runSel] = !!on; try { localStorage.setItem('shipyard.trialmode', JSON.stringify(runTrialMap)); } catch (e) { /* (not kept) */ } }
+// a kept trial shown instead of the trial now (the trial runs as they were before a Try replaced some): K, per study
+export const runKept = {};
+const keptSel = () => inTrial() && runKept[app.runSel] || null;
+export const trialArg = () => inTrial() ? (keptSel() ? `kept:${keptSel()}` : true) : false;  // (what the server's trial is)
+const trialQ = () => inTrial() ? (keptSel() ? `?trial=kept:${keptSel()}` : '?trial=1') : '';
+const keptLabel = x => `kept ${x.k} · ${fmtWhen(x.at)} · ${x.runs} run${x.runs !== 1 ? 's' : ''}`;
+export function keptHtml(d) {  // (Trials: the trial now, or one of its kept trials)
+  const ks = d.kept_trials || [];
+  if (!d.trial || !ks.length) return '';
+  return `<select id="run-kept" style="width:auto" title="The trial runs now, or a kept trial: the trial runs as they were before a Try replaced some of them (kept each time, with the study.toml and job script of then; Delete trial data… removes them)"><option value="">the trial now</option>${ks.map(x => `<option value="${x.k}" ${x.k === d.kept ? 'selected' : ''}>${esc(keptLabel(x))}</option>`).join('')}</select>`;
+}
+export const runGroupsText = d => {  // (the study's run groups, and whether other builds run alone)
+  const all = Object.entries(d.targets_of || {}).flatMap(([c, o]) => Object.keys(o).map(v => `${c}:${v}`)), n = d.run_groups.flat().length;
+  return (d.run_groups.length > 1 ? 'run groups: ' : 'run group: ') + d.run_groups.map(g => g.map(esc).join(' + ')).join('; ') + (n < all.length ? ', the others a run of each' : '');
+};
+export const TRIAL_OK = {ok: 'done', outdated: 'stale', failed: 'failed', 'no values': 'failed', 'under way': 'running', none: 'new'};  // (badge colours)
+export const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for)
+export const bOn = b => !app.runOn || b.target === app.runOn;  // (a build shown in the tab Builds, and that Build may act on)
+export const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
+export const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
+export const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
+export const RUN_ENDED = ['completed', ...RUN_FAILED];  // (ended: the values it has are data, a run that failed too)
+export const JOB_WIDE = ['elapsed_s', 'node_hours'];  // (a run's own: of completed runs only)
+export function instancesHtml(list) {
+  if (!list || !list.length) return '';
+  return `<details class="meta"><summary>${list.length} build${list.length > 1 ? 's' : ''} of studies</summary><div class="instlist">${list.map(i =>
+    `<div>${badge(i.state)}<span class="mono">${i.recipe ? '+' + esc(i.recipe) : ''}${i.commit ? ' @ ' + esc(i.commit) : ''}</span>
+      <span>build ${i.build}${i.finished ? ' · ' + ago(i.finished) : ''}</span>${i.studies.length ? `<span>studies: ${i.studies.map(n => `<a href="#/runs/${esc(n)}">${esc(n)}</a>`).join(', ')}</span>` : ''}
+      <span>last used ${ago(i.last_used)}</span></div>`).join('')}</div></details>`;
+}
+export function trialStatesHtml(d) {  // (each machine: how its trial runs went, as the study is now)
+  const ts = Object.entries(d.trials || {});
+  if (!ts.length) return '';
+  if (!d.trial_runs) return `<span class="meta">${d.trial ? 'No trial runs yet: <b>Try…</b> chooses the points, machines and repeats.' : 'no trial runs (Trials → Try…)'}</span>`;
+  return `<span class="tstates"><span class="meta">trials:</span>${ts.map(([t, x]) => `<span title="${esc(t)}: ${esc(x.text)}">${esc(t)} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span>`).join('')}</span>`;
+}
+// a study with all the data it asks for (the server's study_done): marked so in the list and its header
+export const DONE_CHIP = '<span class="badge donechip" title="All the data the study asks for: each point of each machine has its repeats (but the warm-up ones) of completed runs that are not outdated">✓ done</span>';
+export function countChips(counts, title) {
+  const order = ['running', 'pending', 'submitting', 'waiting', 'completed', ...RUN_FAILED, 'problem', 'new'];
+  return `<span class="chips counts"${title ? ` title="${esc(title)}"` : ''}>${Object.entries(counts || {}).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
+    .map(([k, n]) => `<span class="badge ${cls(k)}">${n} ${esc(k)}</span>`).join('')}</span>`;
+}
+let runLater = null;
+export async function loadRun(now) {
+  if (view !== 'run') return;
+  if (!now && Date.now() - runAt < 5000) {  // (the plan is worked out each time: not every 2.5 s; a change meanwhile: then)
+    clearTimeout(runLater); runLater = setTimeout(refreshSoon, 5000 - (Date.now() - runAt));
+    return;
+  }
+  clearTimeout(runLater);
+  runAt = Date.now();
+  try {
+    const st = await api('/api/studies');
+    runList = st.studies; runMeta = st;
+    if (app.runSel) {
+      try { app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ()); }
+      catch (e) { if (!keptSel()) throw e; delete runKept[app.runSel]; app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ()); }  // (a kept trial deleted meanwhile: the trial now)
+      if (runTrialMap[app.runSel] === undefined && !app.runData.error && app.runData.trial_runs && !app.runData.runs.some(r => r.run) && !(app.runData.gone || []).length) {
+        setTrial(true); app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ());
+      }
+    }
+    if (app.runSel && (app.runTab === 'settings' || (app.runData && app.runData.error)) && app.runFormFor !== app.runSel) await loadStudyForm();
+    if (app.runSel && app.runTab === 'verify') await loadVerify(false);  // (built since, the job script changed: outdated)
+    $('#run-banner').innerHTML = '';
+  } catch (e) {
+    $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
+  }
+  if (app.runPick && app.runTab === 'runs') await loadRunLog();
+  if (app.runPick && app.runTab === 'runs' && app.runBr && app.runBr.run === app.runPick) await brRefresh();
+  // a refresh redraws the study only when something changed (or runs are running: their times), and never the
+  // form of a new study or while one is in a text field, a list or the editor
+  const ae = document.activeElement, key = JSON.stringify([runList, app.runData, app.runLog, app.runVerify]);
+  const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
+  const running = app.runData && app.runData.runs && [...app.runData.runs, ...(app.runData.gone || [])].some(r => r.run && r.run.state === 'running');
+  renderRunList();
+  const form = app.runNew || (app.runSel && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error)));  // (the form, Post-process, Plot: only when asked)
+  if (!now && (form || typing || (key === runShown && !running))) return;
+  runShown = key;
+  renderRunInnerKeep();
+}
+export async function loadStudyForm() {
+  app.runFormFor = app.runSel; app.runForm = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runRestore = null; app.runRestoreOf = null;
+  app.runPrev = null; app.runPrevPick = null; app.runTest = null;
+  app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
+  const tomlOn = !!(runToml && runToml.on && runToml.name === app.runSel);
+  runToml = null;
+  try {
+    const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/form`); app.runForm = r.form; app.runFormInfo = r; app.runFormOrig = JSON.parse(JSON.stringify(r.form));
+    runToml = {name: app.runSel, on: tomlOn || !!r.toml_error, text: r.raw || '', orig: r.raw || ''};
+    if (app.runHistOpen === app.runSel) { app.runHistOpen = null; runToml.hist = true; runToml.on = false; vhistLoad('studies', app.runSel); }
+  }
+  catch (e) { app.runFormInfo = {loadError: e.message}; }
+}
+export const studyTitle = () => (app.runData && app.runData.name === app.runSel && app.runData.title) || app.runSel;  // (the name shown; runSel: its id)
+// The study's study.toml as text (Settings → TOML, as a code's or a machine's): comments stay; saved as typed, checked
+// as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file)}
+export let runToml = null;
+export const studyTomlSeg = mode => `<span class="segs" style="margin:0 0 0 10px"><a class="${mode === 'form' ? 'on' : ''}" data-stoml="form" title="${app.runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${mode === 'toml' ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a><a class="${mode === 'history' ? 'on' : ''}" data-stoml="history" title="Its versions: each save one, what it changed, restoring one">History</a></span>`;
+export const restoreBanner = () => !app.runRestore ? '' : app.runRestoreOf ? `<div class="banner info" style="margin-top:8px">Version ${app.runRestore} of the removed study ${esc(app.runRestoreOf.split('~')[0])}, not saved: creating it makes it again, a new study (its history goes on; its id the next one).</div>`
+  : `<div class="banner info" style="margin-top:8px">Version ${app.runRestore} of the study, not saved: <b>Save</b> makes it the current one (checked as a whole first); <b>Revert</b> goes back to how it is now.</div>`;
+export function studyHistHtml() {
+  return `<div class="editor" id="study-hist" style="margin-top:8px">
+    <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('history')}
+      <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button></span></div>
+    <p class="help">Each save of the study is a version: its study.toml, job script and the files it names (from the form, the TOML, Post-process, Plot, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the form (or the TOML, if only study.toml differs: its comments stay), not saved: <b>Save</b> makes it the current one.</p>
+    <div class="vhist">${vhistHtml('studies', app.runSel)}</div></div>`;
+}
+export function studyTomlHtml() {
+  const T = runToml, dirty = T.text !== T.orig, err = app.runFormInfo.toml_error;
+  return `<div class="editor" id="study-toml" style="margin-top:8px">
+    <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('toml')}<span class="meta" data-stomlstate>${dirty ? 'changed' : ''}</span>
+      <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
+        <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div>
+    ${restoreBanner()}
+    ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}
+    ${err ? `<div class="banner err" style="margin-top:8px">${esc(err)}<br>It does not read as TOML, so the form cannot show it: put it right here.</div>` : ''}
+    <p class="help">The study's <code>${esc(app.runFormInfo.path || 'study.toml')}</code> as it is in the file: its comments stay (the form's Save writes it anew, without them). <b>Save</b> checks it as a whole first, as the form's (nothing is written if it is wrong), then takes the values anew from the runs' files. Its id <code>${esc(app.runSel)}</code> stays (the name shown: <code>title = "…"</code>); the job script and the files it names are files of their own, next to it.</p>
+    <textarea class="raw" id="study-raw" data-lang="toml" spellcheck="false">${esc(T.text)}</textarea></div>`;
+}
+function studyTomlMark() {  // (typed: changed or not, without drawing it anew)
+  const dirty = runToml.text !== runToml.orig;
+  app.runFormDirty = dirty;
+  const st = $('[data-stomlstate]'); if (st) st.textContent = dirty ? 'changed' : '';
+  for (const b of document.querySelectorAll('[data-stomlsave], [data-stomlrevert]')) b.disabled = !dirty;
+}
+export function wireStudy() {
+  $('#run-view').addEventListener('input', ev => { if (ev.target.id === 'study-raw' && runToml) { runToml.text = ev.target.value; studyTomlMark(); } });
+  $('#run-view').addEventListener('click', async ev => {
+    const t = ev.target, sw = t.closest('[data-stoml]');
+    if (sw && runToml) {
+      const mode = sw.dataset.stoml, cur = runToml.hist ? 'history' : runToml.on ? 'toml' : 'form';
+      if (mode === cur) return;
+      if (mode === 'form' && app.runFormInfo.toml_error) return toast('The file does not read as TOML: put it right first (Save), then the form shows it', 6000);
+      if (formDirty() && !confirm(cur === 'form' ? (mode === 'toml' ? 'The form has changes not saved: the TOML is the file as saved. Discard them?' : 'The form has changes not saved. Discard them?') : 'The TOML has changes not saved. Discard them?')) return;
+      runToml.on = mode === 'toml'; app.runFormDirty = false; app.runFormErr = null;
+      await loadStudyForm();  // (as in the file now: the form, its TOML)
+      runToml.hist = mode === 'history';
+      if (runToml.hist) vhistLoad('studies', app.runSel);
+      return renderRunInnerKeep();
+    }
+    if (t.closest('[data-stomlrevert]') && runToml) { runToml.text = runToml.orig; app.runFormErr = null; app.runFormDirty = false; app.runRestore = null; return renderRunInnerKeep(); }
+    const sv = t.closest('[data-stomlsave]');
+    if (sv && runToml) {
+      sv.disabled = true; sv.classList.add('busy');
+      try {
+        await api(`/api/study/${encodeURIComponent(app.runSel)}/toml`, {raw: runToml.text, restore: app.runRestore});
+        app.runFormDirty = false; app.runFormErr = null; toast('Saved');
+        await loadStudyForm();
+        return loadRun(true);
+      } catch (e) { app.runFormErr = e.message; renderRunInnerKeep(); const ed = $('#study-toml'); if (ed) ed.scrollIntoView({block: 'start'}); }
+    }
+  });
+}

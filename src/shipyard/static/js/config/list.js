@@ -1,8 +1,9 @@
 // Configuration: the lists of machines and codes, their environments and checks; a machine's clean-up
 import {app} from '../app.js';
 import {progBar} from '../builds/detail.js';
+import {deletedHtml} from '../history.js';
 import {$, ago, api, esc, fmtMem, ico, mdLine, nfmt, toast} from '../lib/util.js';
-import {deletedHtml, view} from '../page.js';
+import {view} from '../page.js';
 import {renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
 // --- configuration ---------------------------------------------------------------------------------------

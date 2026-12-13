@@ -1,0 +1,291 @@
+// What changed: outdated runs and stale builds (their badges and dialogs), the versions of a machine, code or study
+import {app} from './app.js';
+import {leaveCfg, renderCfgEditor} from './config/editor.js';
+import {cfgHash} from './config/list.js';
+import {lnOptsHtml, logOpt} from './lib/log.js';
+import {$, ago, api, badge, cls, esc, fmtWhen, ico, pulse, q, toast} from './lib/util.js';
+import {STUDY_DEFAULTS, formDirty, schedulePreview, startNewStudy} from './page.js';
+import {loadRun, runToml} from './runs/study.js';
+import {renderRun, renderRunInnerKeep} from './runs/view.js';
+// The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
+// study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
+export const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...(r.run.outdated || []), ...(r.run.points && (r.run.subs_gone || []).includes(r.slug) ? ['no longer one of the study\'s points'] : [])];
+// the outdated badge of a run: click, what changed (openOutdated; before the run's own click: its output)
+export function wireOutdatedBadges() {
+  document.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-outdated]');
+    if (b) { ev.stopPropagation(); ev.preventDefault(); openOutdated(b.dataset.outdated); return; }
+    const sb = ev.target.closest('[data-stale]');
+    if (sb) { ev.stopPropagation(); ev.preventDefault(); openStale(...JSON.parse(sb.dataset.stale)); return; }
+    if (ev.target.closest('#old-dlg [data-oldclose]')) $('#old-dlg').close();
+  }, true);
+}
+// the outdated badge of a run: click, what changed (openOutdated)
+// a build's state; stale: click, why (what changed: openStale)
+export const buildBadge = (state, code, machine, variant, reasons) => state === 'stale' && code && machine
+  ? `<span class="badge ${cls('stale')} staleb" data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
+export const oldBadge = (id, why) => `<span class="badge s-stale oldb" data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
+export const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has): left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${app.runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
+// --- History: the versions of a machine, code or study (a save each), what each changed, restoring one ----------------
+// vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now), diff, err}
+let vhist = null;
+// from the dialog to its History tab (the version shown there too)
+function vhistGoto() {
+  const h = vhist, dl = $('#vhist-dlg');
+  if (dl) dl.close();
+  if (h.kind === 'studies') {
+    app.runTab = 'settings';
+    if (app.runSel === h.name && runToml && runToml.name === h.name) { runToml.hist = true; runToml.on = false; vhistLoad('studies', h.name); renderRun(); }
+    else {
+      app.runHistOpen = h.name;
+      if (app.runSel === h.name) { app.runFormFor = undefined; renderRun(); loadRun(true); }  // (its form not loaded yet: then, at its History)
+      else location.hash = '#/runs/' + h.name;
+    }
+  } else {
+    if (!leaveCfg()) return;
+    app.cfgTab = 'history'; app.cfgShown = null;
+    if (location.hash === `#/config/${h.kind}/${h.name}`) renderCfgEditor(); else cfgHash(h.kind, h.name);
+  }
+}
+export async function vhistLoad(kind, name, box) {
+  const was = vhist && vhist.kind === kind && vhist.name === name ? vhist : null;
+  const h = vhist = {kind, name, box: box || (kind === 'studies' ? '#run-view .vhist' : '#cfg-editor .vhist'), data: was ? was.data : null,
+    sel: was ? was.sel : null, against: was ? was.against : 'prev', diff: was ? was.diff : null, err: null};
+  vhistRender();
+  try { h.data = await api(`/api/history/${kind}/${encodeURIComponent(name)}`); }
+  catch (e) { h.err = e.message; }
+  if (vhist !== h) return;
+  const vs = h.data ? h.data.versions : [];
+  if (!vs.some(v => v.n === h.sel)) h.sel = vs.length ? vs[h.data.deleted && vs.length > 1 ? 1 : 0].n : null;  // (a removed one: the version before)
+  vhistRender();
+  if (h.sel) vhistDiff();
+}
+async function vhistDiff() {
+  const h = vhist, want = `${h.sel}/${h.against}`;
+  h.want = want;
+  if (!h.diff || h.diff.key !== want) { h.diff = null; vhistRender(); }
+  let d;
+  try { d = await api(`/api/history/${h.kind}/${encodeURIComponent(h.name)}/${h.sel}/diff?against=${h.against}`); } catch (e) { d = {error: e.message}; }
+  if (vhist !== h || h.want !== want) return;
+  h.diff = {...d, key: want};
+  vhistRender();
+}
+function vhistRender() {  // (in the view it is of: the configuration's editor stays in the page, hidden, as the study's)
+  const h = vhist, box = h && $(h.box);
+  if (box) box.innerHTML = vhistHtml(h.kind, h.name);
+  const help = h && h.data && $('#vhist-dlg [data-hhelp]'), what = h && (h.kind === 'studies' ? 'study' : h.kind.slice(0, -1));
+  if (help) help.innerHTML = h.data.deleted ? `Its versions until it was removed. <b>Restore…</b> loads one into a new ${what}, not saved: creating it makes it again (its history goes on).`
+    : `Its versions, each save one. <b>Open in History</b> goes to the ${what}'s History, where one can be restored.`;
+}
+export function vhistHtml(kind, name) {
+  const h = vhist;
+  if (!h || h.kind !== kind || h.name !== name) return '<p class="meta pulse">loading…</p>';
+  if (h.err) return `<div class="err-inline">${esc(h.err)}</div>`;
+  if (!h.data) return '<p class="meta pulse">loading…</p>';
+  const vs = h.data.versions, newest = vs.length ? vs[0].n : 0, gone = h.data.deleted;
+  const sum = v => v.origin === 'deleted' ? 'removed' : !v.changes.length ? '' : esc(v.changes.slice(0, 3).join(' · ')) + (v.changes.length > 3 ? ` <span class="meta">+${v.changes.length - 3} more</span>` : '');
+  const list = `<div class="vhbox"><table class="vhlist">${vs.map(v => `<tr data-hv="${v.n}" class="${v.n === h.sel ? 'on' : ''}" title="${esc(v.changes.join('\n'))}">
+    <td class="mono">v${v.n}</td><td class="meta" style="white-space:nowrap">${esc(fmtWhen(v.at))}</td>
+    <td style="white-space:nowrap">${esc(v.how)}${v.n === newest && !gone ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta">· ${esc(v.note)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
+  const v = vs.find(x => x.n === h.sel);
+  if (!v) return list;
+  const label = f => f === 'TOML' ? `${v.as_name || h.data.shown}.toml` : f;
+  const d = h.diff;
+  let body = '<p class="meta pulse">loading…</p>';
+  if (d && d.error) body = `<div class="err-inline">${esc(d.error)}</div>`;
+  else if (d) {
+    const ch = d.files.filter(f => f.status !== 'same'), same = d.files.filter(f => f.status === 'same');
+    body = (ch.length ? ch.map(f => `<div class="vhfile"><code>${esc(label(f.name))}</code> <span class="meta">${f.status}${f.status === 'added' && d.a === 'nothing' ? '' : ''}</span>
+        ${udiffBox(f.diff)}</div>`).join('')
+      : `<p class="meta">${h.against === 'now' ? 'The same as now.' : 'Nothing changed in its files.'}</p>`)
+      + (same.length ? `<p class="meta">unchanged: ${same.map(f => esc(label(f.name))).join(', ')}</p>` : '');
+  }
+  const first = d && d.a === 'nothing';
+  return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b><span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${ago(v.at)})${v.note ? ' · ' + esc(v.note) : ''}</span>
+      ${gone ? '' : `<span class="segs" style="margin:0"><a class="${h.against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && h.against === 'prev' ? 'Its files' : 'What it changed'}</a><a class="${h.against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a></span>`}
+      <span style="margin-left:auto">${h.box.startsWith('#vhist-dlg') && !gone ? `<button data-hgoto title="The ${h.kind === 'studies' ? 'study' : h.kind.slice(0, -1)}'s History, this version shown">Open in History →</button>` : `<button data-hrestore="${v.n}" ${(v.n === newest && !gone) || v.origin === 'deleted' ? `disabled title="${v.origin === 'deleted' ? 'The removal: restore the one before it' : 'This is how it is now'}"` : `title="${gone ? `Load it into a new ${h.kind.slice(0, -1)}'s editor, not saved: creating it makes it again` : 'Load it into the editor, not saved: Save makes it the current one'}"`}>Restore…</button>`}</span></div>
+    ${body}</div>`;
+}
+async function vhistRestore(n) {
+  const h = vhist;
+  const r = await api(`/api/history/${h.kind}/${encodeURIComponent(h.name)}/${n}/restore`);
+  if (h.data.deleted) {  // (a removed one: made again, a new one)
+    const dl = $('#vhist-dlg');
+    if (h.kind === 'studies') {
+      if (formDirty() && !confirm('Discard the changes you have not saved?')) return;
+      if (dl) dl.close();
+      startNewStudy(); app.runForm = Object.assign(STUDY_DEFAULTS(), r.form); app.runFormDirty = true; app.runRestore = n; app.runRestoreOf = h.name;
+      app.runSel = null; app.runData = null; history.replaceState(null, '', '#/runs'); app.lastHash = location.hash;
+      renderRun();
+    } else {
+      if (!leaveCfg()) return;
+      if (dl) dl.close();
+      app.cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.shown}; app.cfgTab = 'toml'; app.cfgShown = null; app.cfgDirty = false;
+      if (location.hash === `#/config/${h.kind}/_new`) renderCfgEditor(); else cfgHash(h.kind);
+    }
+    return;
+  }
+  if (h.kind === 'studies') {
+    if (app.runSel !== h.name || !runToml) return;
+    app.runRestore = n; runToml.hist = false; app.runFormErr = null;
+    if (r.toml_only) { runToml.on = true; runToml.text = r.raw; app.runFormDirty = runToml.text !== runToml.orig; }
+    else { runToml.on = false; app.runForm = r.form; app.runFormDirty = true; }
+    renderRunInnerKeep();
+    if (!r.toml_only) schedulePreview(50);
+    toast(`Version ${n} loaded${r.toml_only ? ' into the TOML (only study.toml differs: its comments stay)' : ' into the form'}: not saved yet`, 5000);
+  } else {
+    app.cfgRestore = {key: `${h.kind}/${h.name}`, n, raw: r.raw};
+    app.cfgTab = 'toml'; app.cfgShown = null; renderCfgEditor();
+  }
+}
+// the removed machines, codes (the configuration's list) and studies (the studies' list): their histories, to restore one
+export const deletedHtml = xs => !(xs || []).length ? '' : `<div class="sep"></div><details class="cfgdel"><summary class="meta" style="padding:0 8px;cursor:pointer">Deleted (${xs.length})</summary>${xs.map(x => {
+  const what = {machines: 'machine', codes: 'code', studies: 'study'}[x.kind];
+  return `<a class="item" data-hdel="${x.kind}" data-hkey="${esc(x.key)}" data-hlabel="${esc(`Removed ${what} ${x.title || x.name}`)}" title="Its versions until it was removed; restore one">${ico(what)}${esc(x.title || x.name)}${x.title && x.title !== x.name ? ` <span class="meta mono">${esc(x.name)}</span>` : ''}
+    <span class="meta">${what}, removed ${ago(x.at)}${x.note ? ' ' + esc(x.note) : ''}</span></a>`;
+}).join('')}</details>`;
+// A unified diff (its lines, without the file lines), each line with the file's line number: of the new file, a
+// removed line of the old one's (shown with Line numbers)
+function udiffBox(ls, opts = true) {
+  let a = 0, b = 0, w = 1;
+  const out = ls.map(l => {
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
+    let n = '';
+    if (m) { a = +m[1]; b = +m[2]; }
+    else if (l[0] === '-') n = a++;
+    else if (l[0] === '+') n = b++;
+    else { n = b++; a++; }
+    w = Math.max(w, String(n).length);
+    return `<span class="${m ? 'dl dh' : l[0] === '+' ? 'da' : l[0] === '-' ? 'dr' : 'dl'}"><span class="dn">${n}</span><span>${esc(l)}</span></span>`;
+  });
+  return `<div class="logbox">${opts ? lnOptsHtml() : ''}<pre class="log sdiff vdiff${logOpt.ln ? ' lnum' : ''}" data-textv style="--lnw:${w}ch">${out.join('')}</pre></div>`;
+}
+// Why a run is outdated, and of each reason what changed (/api/run/ID/outdated): its job script and files, run
+// environment, sbatch options (as it ran, against as it would run now), its builds (built anew: their environments;
+// another commit, other changes to the build), the study's pin, a point the study no longer has
+async function openOutdated(id) {
+  const old = $('#old-dlg'); if (old) old.remove();
+  const dl = document.createElement('dialog');
+  dl.id = 'old-dlg'; dl.className = 'ask wide';
+  dl.innerHTML = `<div class="row"><h4 style="margin:0">Run ${id}: why it is outdated</h4><span style="margin-left:auto"><button data-oldclose title="Close">✕</button></span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
+  document.body.appendChild(dl);
+  dl.addEventListener('close', () => dl.remove());
+  dl.showModal();
+  let d;
+  try { d = await api(`/api/run/${id}/outdated`); } catch (e) { dl.querySelector('.oldbody').innerHTML = `<div class="err-inline">${esc(e.message)}</div>`; return; }
+  const body = dl.querySelector('.oldbody');
+  if (body) body.innerHTML = outdatedHtml(d);
+}
+const commitHtml = c => !c ? '<span class="meta">none (follows the variant)</span>' : `<code>${esc(c.sha.slice(0, 12))}</code>${c.subject ? ` ${esc(c.subject)}` : ''}${c.date ? ` <span class="meta">${esc(c.date)}</span>` : ''}`;
+const betweenHtml = b => !b || !b.commits.length ? '' : `<details class="oldbetween"><summary class="meta">${b.commits.length + b.more} commit${b.commits.length + b.more > 1 ? 's' : ''} ${b.back ? 'back (now an older one)' : 'between them'}</summary>
+  <div class="mono" style="font-size:12px">${b.commits.map(c => `<div><code>${esc(c.sha)}</code> ${esc(c.subject)} <span class="meta">${esc(c.date)}</span></div>`).join('')}${b.more ? `<div class="meta">… and ${b.more} more</div>` : ''}</div></details>`;
+const buildHtml = b => `build <b>${b.id}</b> <span class="meta">${b.finished ? `finished ${ago(b.finished)}` : ''}${b.sha ? ` · <code>${esc(b.sha.slice(0, 12))}</code>` : ''}${b.subject ? ' ' + esc(b.subject) : ''}</span>`;
+function outdatedHtml(d) {
+  const r = d.run;
+  const head = `<p class="meta">${esc(r.target)} · <code>${esc(r.slug || '')}</code> · repeat ${r.rep}${r.submitted ? ` · submitted ${ago(r.submitted)}` : ''}${r.settings ? ` · ${versionRef(r.settings, 'study')}` : ''}</p>`;
+  if (!d.items.length) return head + '<p>Not outdated (any more): it is as it would run now.</p>';
+  const AS = {recorded: '', submitted: 'As it was submitted (the paths of its build\'s snapshot as <code>snapshots/b…</code>), against as it would be now:',
+    none: 'Not known how: the run is from before shipyard kept its job script, and from before the study\'s history.'};
+  const box = (ls, none = 'Only the paths differ (its directories, the root): they do not count.') => ls && ls.length ? udiffBox(ls, false) : `<p class="meta">${none}</p>`;
+  const item = e => {
+    let h = '';
+    if (e.kind === 'script') {
+      h = e.as === 'there' ? '<p class="meta">As written into its directory on the machine when it was submitted (the paths of its build\'s snapshot as <code>snapshots/b…</code>), against as it would run now:</p>'
+        : e.as === 'version' ? `<p class="meta">The job script as the run had it was not kept (runs from before shipyard kept it): the study's files of ${versionRef(e.version, 'study')} it was made from, against now (the job script as written, not as filled in).</p>`
+        : e.as === 'none' ? `<p class="meta">${AS.none}</p>` : '<p class="meta">As it ran (filled in), against as it would run now:</p>';
+      h += (e.files || []).map(f => `<div class="vhfile"><code>${esc(f.name)}</code> <span class="meta">${f.status === 'added' ? 'new now' : f.status === 'removed' ? 'not there now' : f.status}</span>${box(f.diff, 'Only the paths differ.')}</div>`).join('')
+        || (e.as === 'none' ? '' : '<p class="meta">No difference in its files (as kept).</p>');
+    } else if (e.kind === 'env' || e.kind === 'sbatch') {
+      h = `<p class="meta">${AS[e.as] || (e.kind === 'env' ? 'The lines of its run environment as it ran, against now:' : 'Its sbatch options as it ran, against now:')}</p>${box(e.diff)}`;
+    } else if (e.kind === 'build') {
+      h = e.builds.map(b => `<div class="vhfile">${esc(b.then.code)}: ${buildHtml(b.then)} → ${b.now ? buildHtml(b.now) : '<span class="meta">none of it now</span>'}
+        ${b.diff ? `<p class="meta">The environment of each (modules, compilers, MPI, …), as the build found it: − then, + now</p>${box(b.diff)}` : b.now ? '<p class="meta">Not known how their environments differ: one of them has no fingerprint.</p>' : ''}</div>`).join('');
+    } else if (e.kind === 'pin') {
+      h = `<div class="vhfile">${esc(e.code)}: ${commitHtml(e.then)} → ${commitHtml(e.now)}${betweenHtml(e.between)}</div>`;
+    } else if (e.kind === 'instance') {
+      h = e.builds.map(b => `<div class="vhfile"><b>${esc(b.code)}</b> <code>${esc(b.then || '')}</code> → <code>${esc(b.now)}</code>
+        ${b.variant ? `<div>variant <code>${esc(b.variant[0] || '')}</code> → <code>${esc(b.variant[1])}</code></div>` : ''}
+        ${b.commit ? `<div>commit ${commitHtml(b.commit[0])} → ${commitHtml(b.commit[1])}${betweenHtml(b.between)}</div>` : ''}
+        ${b.recipe ? `<div class="meta" style="margin-top:4px">The study's changes to the build (patches, CMake and make settings, …): − then, + now</div>${box(b.recipe, 'The same.')}` : ''}</div>`).join('');
+    } else if (e.kind === 'unknown') {
+      h = '<p class="meta">Its fingerprint (of its job script, run environment and sbatch options) was not recorded when it was submitted: whether it would run the same now is not known. Run it again to have one that is.</p>';
+    } else if (e.kind === 'gone') {
+      h = '<p class="meta">Its point, machine or run group is not one of the study\'s now: it stays as it ran (Delete runs… removes it).</p>';
+    }
+    return `<div class="olditem"><div class="oldwhy">${esc(e.why)}</div>${h}</div>`;
+  };
+  return head + d.items.map(item).join('');
+}
+async function openStale(code, machine, variant) {  // (why a build is stale: each reason, what changed)
+  const old = $('#old-dlg'); if (old) old.remove();
+  const dl = document.createElement('dialog'), name = `${code}@${machine}${variant !== 'default' ? ':' + variant : ''}`;
+  dl.id = 'old-dlg'; dl.className = 'ask wide';
+  dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(name)}: why it is stale</h4><span style="margin-left:auto"><button data-oldclose title="Close">✕</button></span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
+  document.body.appendChild(dl);
+  dl.addEventListener('close', () => dl.remove());
+  dl.showModal();
+  let d;
+  try { d = await api('/api/stale?' + q({code, machine, variant})); } catch (e) { dl.querySelector('.oldbody').innerHTML = `<div class="err-inline">${esc(e.message)}</div>`; return; }
+  const body = dl.querySelector('.oldbody');
+  if (body) body.innerHTML = staleHtml(d);
+}
+function staleHtml(d) {
+  const b = d.build;
+  const head = `<p class="meta">${b ? `built: ${buildHtml(b)} · <a href="#/build/${b.id}" data-oldclose title="Its log, scripts and diagnostics in the Builds view">its log →</a>` : 'not built'}</p>`;
+  if (!d.items.length) return head + `<p>Not stale (any more): ${esc(d.state)}.</p>`;
+  const box = ls => ls && ls.length ? udiffBox(ls, false) : '<p class="meta">No difference in the lines (as kept).</p>';
+  const bref = x => x ? `build <b>${x.id}</b>${x.finished ? ` <span class="meta">finished ${ago(x.finished)}</span>` : ''}` : '<span class="meta">none</span>';
+  const item = e => {
+    let h = '';
+    if (e.kind === 'code') {
+      h = `<div class="vhfile">${commitHtml(e.then)} → ${commitHtml(e.now)}${e.dirty ? ' <span class="meta">(with the clone\'s uncommitted changes)</span>' : ''}${betweenHtml(e.between)}</div><p class="meta">The code's local clone is at another commit than the one built.</p>`;
+    } else if (e.kind === 'scripts') {
+      h = `<p class="meta">What the build runs, as build ${e.build || '…'} had it (−) against as it would be now (+): the configuration of machine, environment and code (Configuration).</p>`
+        + (e.files.map(f => `<div class="vhfile"><code>${esc(f.name)}</code> <span class="meta">${f.status === 'not kept' ? 'not kept with that build' : f.status === 'new now' ? 'new now' : f.status === 'removed' ? 'not there now' : ''}</span>${f.diff.length ? box(f.diff) : ''}</div>`).join('')
+          || '<p class="meta">Its scripts are the same (as kept): what changed is in its prepare step.</p>');
+    } else if (e.kind === 'env') {
+      h = `<p class="meta">The environment on the machine (modules, compilers, MPI, …), as the build found it (−) against the last check${e.at ? ` (${ago(e.at)})` : ''} (+):</p>${box(e.diff)}`;
+    } else if (e.kind === 'dep') {
+      h = `<div class="vhfile">${esc(e.code)}${e.variant !== 'default' ? ':' + esc(e.variant) : ''}: built against ${bref(e.then)} → now ${bref(e.now)}</div>`
+        + ((e.reasons || []).length ? `<div class="meta">${esc(e.code)} is stale itself: ${buildBadge('stale', e.code, e.machine, e.variant, e.reasons)} ${esc(e.reasons.join(', '))}</div>` : '');
+    } else if (/^renamed/.test(e.why)) {
+      h = '<p class="meta">Built under its old name: its directories on the machine have that name. Update builds it under the new one.</p>';
+    } else if (e.why === 'not installed') {
+      h = '<p class="meta">Built since it was last installed: the install step has not run for this build.</p>';
+    }
+    return `<div class="olditem"><div class="oldwhy">${esc(e.why)}</div>${h}</div>`;
+  };
+  return head + d.items.map(item).join('');
+}
+function openDeletedHist(kind, key, label, sel, against) {  // (a removed one's history; or a version a build or run was made from: sel, against now)
+  const old = $('#vhist-dlg'); if (old) old.remove();
+  const dl = document.createElement('dialog');
+  dl.id = 'vhist-dlg'; dl.className = 'ask wide';
+  dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(label)}</h4><span style="margin-left:auto"><button data-hclose title="Close">✕</button></span></div>
+    <p class="help" data-hhelp></p><div class="vhist"></div>`;
+  document.body.appendChild(dl);
+  dl.addEventListener('close', () => dl.remove());
+  dl.showModal();
+  if (sel) vhist = {kind, name: key, sel: +sel, against: against || 'prev', data: null, diff: null};  // (vhistLoad keeps them)
+  vhistLoad(kind, key, '#vhist-dlg .vhist');
+}
+// a version a build or run was made from: vN (now vM), a link to it in its history
+export const versionRef = (v, what) => !v ? '' : `<a data-hopen="${v.kind}" data-hkey="${esc(v.key)}" data-hn="${v.n}" data-hlabel="${esc(`${{machines: 'Machine', codes: 'Code', studies: 'Study'}[v.kind]} ${v.shown}: version ${v.n}`)}" title="${v.deleted ? 'Removed since' : v.n === v.now ? 'As it is now' : `Changed since: now version ${v.now}`}: its history, this version against now">${esc(what || v.shown)} v${v.n}</a>${v.deleted ? ' <span class="meta">(removed)</span>' : v.n !== v.now ? ` <span class="meta">(now v${v.now})</span>` : ''}`;
+export function wireHistory() {
+  document.addEventListener('click', ev => {
+    const t = ev.target, hd = t.closest('[data-hdel]');
+    if (hd) { ev.preventDefault(); return openDeletedHist(hd.dataset.hdel, hd.dataset.hkey, hd.dataset.hlabel); }
+    const ho = t.closest('[data-hopen]');
+    if (ho) { ev.preventDefault(); return openDeletedHist(ho.dataset.hopen, ho.dataset.hkey, ho.dataset.hlabel, ho.dataset.hn, 'now'); }
+    const hg = t.closest('#vhist-dlg [data-hgoto]');
+    if (hg && vhist) return vhistGoto();
+    if (t.closest('#vhist-dlg [data-hclose]')) return $('#vhist-dlg').close();
+    if (!vhist || !t.closest('.vhist')) return;
+    const row = t.closest('[data-hv]');
+    if (row) { vhist.sel = +row.dataset.hv; return vhistDiff(); }
+    const ag = t.closest('[data-hagainst]');
+    if (ag) { vhist.against = ag.dataset.hagainst; return vhistDiff(); }
+    const rs = t.closest('[data-hrestore]');
+    if (rs && !rs.disabled) { pulse(rs, true); vhistRestore(+rs.dataset.hrestore).catch(e => toast(e.message, 6000)).finally(() => pulse(rs, false)); }
+  });
+}

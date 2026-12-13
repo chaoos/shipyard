@@ -1,7 +1,8 @@
 // The Builds matrix: its view and filter, the cells and their badges (remotes, new), Recent builds, the connections
 import {app} from '../app.js';
+import {buildBadge} from '../history.js';
 import {$, ago, badge, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText} from '../lib/util.js';
-import {buildBadge, renderNav, state, view} from '../page.js';
+import {renderNav, state, view} from '../page.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
 import {btChip, memText, progBar, progText, testChip, warnChip} from './detail.js';
 // --- matrix -----------------------------------------------------------------------------------------

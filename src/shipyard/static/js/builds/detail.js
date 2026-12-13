@@ -1,10 +1,11 @@
 // A cell's detail: its builds, the build log in parts, stages, chips, warnings and errors, targets and tests
 import {app} from '../app.js';
 import {explainHtml} from '../config/explain.js';
+import {buildBadge, versionRef} from '../history.js';
 import {ANSI, autoScroll, fmtLog, lnWidth, logAppend, logChunks, logOptsHtml, logPreCls, scriptView, textView} from '../lib/log.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText, toast} from '../lib/util.js';
 import {combo, comboHtml, comboRender} from '../lib/widgets.js';
-import {buildBadge, instancesHtml, versionRef} from '../page.js';
+import {instancesHtml} from '../runs/study.js';
 import {cellKey, pend, runTests, settle, stage} from './actions.js';
 import {lastDone, matrixCell, remoteDetail, renderMatrix} from './matrix.js';
 let logOffset = 0, logBusy = false;
