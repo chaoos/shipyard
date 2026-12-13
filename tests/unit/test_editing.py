@@ -1066,7 +1066,7 @@ class OrphansTest(YardCase):
       try:
         if Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] == "Z":
           break
-      except FileNotFoundError:
+      except (FileNotFoundError, ProcessLookupError):  # (gone while read)
         break
       time.sleep(0.02)
     else:
