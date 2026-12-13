@@ -4,7 +4,7 @@
 import {app} from './app.js';
 import {settle} from './builds/actions.js';
 import {loadCell, pollLog, renderDetail} from './builds/detail.js';
-import {renderConns, renderMatrix, renderRecent} from './builds/matrix.js';
+import {renderConns, renderMatrix} from './builds/matrix.js';
 import {setTitles} from './lib/names.js';
 import {$, api, esc, q} from './lib/util.js';
 import {fromHash, hashOpen, renderNav, rseen, setHash, view} from './nav.js';
@@ -26,7 +26,7 @@ export async function refresh(poll = false) {
   const settled = settle();
   if (view === 'run') return loadRun();
   if (view !== 'builds') return;
-  renderMatrix({poll}); renderRecent({poll});
+  renderMatrix({poll});  // (and Recent)
   if (settled && app.sel && app.cellData) renderDetail({poll});
   if (app.sel && (state.version !== lastVersion || !app.cellData)) await loadCell({poll});
   else if (app.sel && app.tab === 'log') pollLog();

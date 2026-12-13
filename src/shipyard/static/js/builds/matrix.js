@@ -1,7 +1,7 @@
 // The Builds matrix: its view and filter, the cells and their badges (remotes, new), Recent builds, the connections
 import {app} from '../app.js';
 import {buildBadge} from '../history.js';
-import {parseTerm, queryOk} from '../lib/filter.js';
+import {parseQuery, queryOk} from '../lib/filter.js';
 import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {$, ago, badge, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText} from '../lib/util.js';
@@ -23,11 +23,23 @@ export function saveMv() { try { localStorage.setItem(MV_KEY, JSON.stringify(mv)
 const ACTIVE_STATES = ['running', 'starting', 'queued'];
 // (new: a build finished since the cell was last looked at; one looked at while the chip is on stays shown while it is
 // on: newShown)
-export const ST_CHIPS = [['new', 'new', c => isNew(c) || newShown.has(seenKey(c))], ['stale', 'stale', c => c.state === 'stale'], ['failed', 'failed', c => ['failed', 'lost', 'skipped'].includes(c.state)],
+const ST_CHIPS = [['new', 'new', c => isNew(c) || newShown.has(seenKey(c))], ['stale', 'stale', c => c.state === 'stale'], ['failed', 'failed', c => ['failed', 'lost', 'skipped'].includes(c.state)],
   ['running', 'running', c => ACTIVE_STATES.includes(c.state) || (c.active && c.active.length > 0)], ['never', 'never built', c => c.state === 'never built'],
   ['remote', 'remote ahead', c => !!c.remote_behind]];
 const RANK = {failed: 0, lost: 0, skipped: 0, stale: 1, running: 2, starting: 2, queued: 2, 'never built': 3, configured: 4, cleaned: 4, checking: 5, 'up to date': 6};
 const rank = c => RANK[c.state] ?? 5;
+const mOf = c => c.machine.split('%')[0];
+// what is shown: the filter, the state chip and the machines and codes picked (a name no longer there dropped first);
+// one predicate for the matrix's cells, the stale ones its Update takes (app.staleShown) and Recent. Its parts for the
+// chips' counts: base (the filter and the state), mOk, cOk (the picks); filtering: any of them on
+function shownPred(s = state) {
+  const ms = new Set(s.machines.map(m => m.machine || m.name)), cs = new Set(s.rows.map(r => r.code));
+  mv.ms = mv.ms.filter(m => ms.has(m)); mv.cs = mv.cs.filter(c => cs.has(c));
+  const terms = parseQuery(mv.q), chip = ST_CHIPS.find(x => x[0] === mv.st);
+  const base = c => queryOk(c, terms, app.titles) && (!chip || chip[2](c));
+  const mOk = c => !mv.ms.length || mv.ms.includes(mOf(c)), cOk = c => !mv.cs.length || mv.cs.includes(c.code);
+  return Object.assign(c => base(c) && mOk(c) && cOk(c), {terms, chip, base, mOk, cOk, filtering: !!(terms.length || chip || mv.ms.length || mv.cs.length)});
+}
 // the two axes: code groups (leaves: its variants) and machine groups (leaves: its environments, or itself)
 function matrixAxes(s) {
   const codes = [], machs = [];
@@ -180,16 +192,8 @@ export function renderMatrix({poll = false} = {}) {
     + ((s.no_envs || []).length ? `<div class="banner">${s.no_envs.map(m => `<a href="#/config/machines/${esc(m)}">${nameHtml('machines', m)}</a>`).join(', ')}: no environment, so nothing is built there. A machine's env lines (modules, compilers …) belong to an environment: add one to it.</div>` : '');
   const {codes, machs} = matrixAxes(s);
   const all = s.rows.flatMap(r => Object.values(r.cells));
-  const terms = mv.q.split(/[\s,]+/).filter(Boolean).flatMap(parseTerm);
-  const inQuery = all.filter(c => queryOk(c, terms, app.titles) && (!mv.ms.length || mv.ms.includes(c.machine.split('%')[0])) && (!mv.cs.length || mv.cs.includes(c.code)));
-  const chip = ST_CHIPS.find(x => x[0] === mv.st);
-  // the machines and codes picked (none: all of them); a name no longer there is dropped
-  const mOf = c => c.machine.split('%')[0];
-  mv.ms = mv.ms.filter(m => machs.some(g => g.key === m)); mv.cs = mv.cs.filter(c => codes.some(g => g.key === c));
-  const mOk = c => !mv.ms.length || mv.ms.includes(mOf(c)), cOk = c => !mv.cs.length || mv.cs.includes(c.code);
-  const base = c => queryOk(c, terms, app.titles) && (!chip || chip[2](c));
-  const pass = c => base(c) && mOk(c) && cOk(c);
-  const filtering = terms.length || chip || mv.ms.length || mv.cs.length;
+  const pass = shownPred(s), {terms, chip, base, mOk, cOk, filtering} = pass;
+  const inQuery = all.filter(c => queryOk(c, terms, app.titles) && mOk(c) && cOk(c));
   // the machines' and codes' chips: each counted with the other filters (not its own kind's)
   const pick = (kind, name, n, on) => {
     const k = kind === 'ms' ? 'machines' : 'codes';
@@ -280,11 +284,13 @@ export function renderMatrix({poll = false} = {}) {
   paint(t, h + '</tbody>', {poll, again});
   t.classList.toggle('compact', mv.compact);
   t.style.minWidth = mv.compact ? `${(twoCols ? 250 : 200) + 30 * flatCols.length}px` : `${(twoCols ? 340 : 260) + 190 * flatCols.length}px`;
-  const stale = all.filter(c => c.state === 'stale' && (!filtering || pass(c)));
+  app.staleShown = all.filter(c => c.state === 'stale' && (!filtering || pass(c))).map(c => ({code: c.code, machine: c.machine, variant: c.variant}));
+  const n = app.staleShown.length;
   $('#rchecked').textContent = remChecking.size ? `checking remotes: ${remCheckTotal - remChecking.size} of ${remCheckTotal}…`
     : s.remotes_checked ? `remotes checked ${ago(s.remotes_checked)}` : '';
-  $('#build-stale').disabled = !stale.length;
-  $('#build-stale').textContent = (filtering ? 'Update stale shown' : 'Update all stale') + (stale.length ? ` (${stale.length})` : '');
+  $('#build-stale').disabled = !n;
+  $('#build-stale').textContent = (filtering ? 'Update stale shown' : 'Update all stale') + (n ? ` (${n})` : '');
+  renderRecent({poll});  // (the filter's changes too)
 }
 // the view's controls
 export function wireMatrix() {
@@ -311,12 +317,18 @@ export function wireFilter() {
   $('#mq').value = mv.q;
 }
 
-export function renderRecent({poll = false} = {}) {
+// the last builds, those the matrix's filter shows (a build of a cell: as the cell; else by its name: never under a state chip)
+function renderRecent({poll = false} = {}) {
+  const pass = shownPred(), shown = !pass.filtering ? state.builds
+    : state.builds.filter(b => pass(matrixCell(b) || {code: b.code, machine: b.machine, variant: b.variant}));
+  const hid = state.builds.length - shown.length;
   paint($('#recent'), '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
-    (state.builds.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
+    (shown.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
       <td>${b.id}</td><td>${badge(b.state)}</td><td>${esc(cT(b.code))}@${esc(tT(b.machine))}${b.variant !== 'default' ? ':' + esc(b.variant) : ''}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
       <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
-      <td class="meta">${esc(b.error || '')}</td></tr>`).join('') || '<tr><td class="meta" colspan="7">No builds yet.</td></tr>'), {poll, again: () => renderRecent()});
+      <td class="meta">${esc(b.error || '')}</td></tr>`).join('')
+    + (hid ? `<tr><td class="meta" colspan="7"><a data-mclear title="clear the filter">${hid} more not shown by the filter</a></td></tr>` : '')
+    || '<tr><td class="meta" colspan="7">No builds yet.</td></tr>'), {poll, again: () => renderRecent()});
 }
 
 export function renderConns() {

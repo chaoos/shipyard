@@ -4,6 +4,7 @@ export const app = {
   sel: null, tab: 'log', shownBuild: null, cellData: null, popFor: null,
   logPane: null,  // logPane: the part chosen (null: the current one)
   ansiState: {},  // The state carries over lines and chunks of the same log (ansiState, reset with the log).
+  staleShown: [],  // (the stale cells the matrix shows: what its 'Update stale shown' takes)
 
   // --- configuration
   cfgSel: null, cfgTab: 'form', cfgDirty: false, cfgShown: null, cfgOut: '',

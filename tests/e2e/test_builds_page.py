@@ -406,6 +406,85 @@ class FinishedBuildsTest(PageTest):
     expect(cell(pg, "broken")).to_have_count(0)
 
 
+class StaleShownTest(PageTest):
+  """demo on two machines, its variant other on one, built and then made stale by a commit: what the filter, the state
+  chips and the picks show is what 'Update stale shown' counts and takes, and what Recent lists."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.write("machines/far.toml", f"""\
+      [machines.far]
+      root = "{sb.tmp / 'far-root'}"
+      [machines.far.envs.default]
+      """)
+    sb.write("codes/demo.toml", f"""\
+      [codes.demo]
+      path = "{sb.code}"
+      machines = ["local", "far"]
+      build_system = "cmake"
+      [codes.demo.variants.other]
+      machines = ["local"]
+      """)
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      sb = cls.sb
+      ids = sb.post("/api/build", {"builds": [{"code": "demo", "machine": m, "variant": v} for m, v in
+                                              (("local%default", "default"), ("far%default", "default"), ("local%default", "other"))]})["ids"]
+      cls.builds = [wait_build(sb, i) for i in ids]
+      assert all(b["state"] == "done" for b in cls.builds), cls.builds
+      (sb.code / "main.cpp").write_text((sb.code / "main.cpp").read_text() + "// changed\n")
+      git("commit", "-qam", "changed", cwd=sb.code)
+      stale = lambda: sorted((c["machine"], c["variant"]) for r in sb.get("/api/state")["rows"] for c in r["cells"].values()
+                             if c["state"] == "stale")
+      sb.wait_for(lambda: stale() == [("far%default", "default"), ("local%default", "default"), ("local%default", "other")],
+                  30, msg="three stale cells")
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def test_update_stale_shown_takes_the_cells_shown(self):
+    pg = self.open("")
+    btn = pg.locator("#build-stale")
+    expect(btn).to_have_text("Update all stale (3)")
+    sent = []
+    pg.route("**/api/build", lambda r: (sent.append(r.request.post_data_json),
+                                        r.fulfill(json={"ids": []})))
+    pg.locator('#mfilt [data-mpick="ms"][data-name="local"]').click()  # (the machine local only)
+    expect(btn).to_have_text("Update stale shown (2)")
+    btn.click()
+    expect(btn).not_to_have_class(re.compile(r"\bbusy\b"))
+    self.assertEqual(len(sent), 1)
+    self.assertEqual(sorted((b["machine"], b["variant"]) for b in sent[0]["builds"]),
+                     [("local%default", "default"), ("local%default", "other")])
+    # a state chip too: none stale under 'failed'
+    pg.locator('#mchips [data-mst="failed"]').click()
+    expect(btn).to_have_text("Update stale shown")
+    expect(btn).to_be_disabled()
+
+  def test_recent_follows_the_filter(self):
+    pg = self.open("")
+    rows = pg.locator("#recent tr[data-id]")
+    expect(rows).to_have_count(3)
+    pg.locator("#mq").fill("demo:other")
+    expect(rows).to_have_count(1)
+    self.assertEqual(rows.first.get_attribute("data-variant"), "other")
+    expect(pg.locator("#recent [data-mclear]")).to_have_text("2 more not shown by the filter")
+    pg.locator("#mq").fill("")
+    pg.locator('#mfilt [data-mpick="ms"][data-name="far"]').click()
+    expect(rows).to_have_count(1)
+    self.assertEqual(rows.first.get_attribute("data-machine"), "far%default")
+    pg.locator('#mchips [data-mst="failed"]').click()  # (a state chip: as the build's cell is)
+    expect(rows).to_have_count(0)
+    pg.locator("#recent [data-mclear]").click()
+    expect(rows).to_have_count(3)
+    expect(pg.locator("#mq")).to_have_value("")
+    expect(pg.locator("#recent [data-mclear]")).to_have_count(0)
+
+
 class TitlesTest(PageTest):
   """The machine local titled 'Workstation': the matrix, its chips, Recent and the cell's detail show the title; the
   id stays in data-* and the hash, and shows in the tooltips. The filter takes either."""

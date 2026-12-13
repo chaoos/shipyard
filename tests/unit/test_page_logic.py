@@ -65,10 +65,10 @@ class FilterTest(unittest.TestCase):
     need_node(self)
 
   def ok(self, q, cell, titles="{machines: {'3': 'Alps'}, codes: {demo: 'Demo-app'}}"):
-    return run_js("lib/filter.js", f"m.queryOk({cell}, {q!r}.split(/[\\s,]+/).filter(Boolean).flatMap(m.parseTerm), {titles})")
+    return run_js("lib/filter.js", f"m.queryOk({cell}, m.parseQuery({q!r}), {titles})")
 
   def test_imports_without_a_dom(self):
-    self.assertEqual(run_js("lib/filter.js", "Object.keys(m).sort()"), ["parseTerm", "queryOk", "specSplits"])
+    self.assertEqual(run_js("lib/filter.js", "Object.keys(m).sort()"), ["parseQuery", "queryOk", "specSplits"])
 
   def test_id_or_title(self):
     """A machine or code by its id or by its title, globs on either; the environment after either."""
@@ -81,6 +81,19 @@ class FilterTest(unittest.TestCase):
         self.assertFalse(self.ok(q, c))
     self.assertFalse(self.ok("demo@Alps", c, "undefined"))  # (no titles: ids only)
     self.assertTrue(self.ok("demo@3", c, "undefined"))
+
+  def test_parse_query(self):
+    """Terms separated by spaces or commas; a term with a colon after its machine: a reading each."""
+    self.assertEqual(run_js("lib/filter.js", "['', ' , ', 'a', 'a b,c', 'a,, b', 'q@d%gnu:12'].map(q => m.parseQuery(q).length)"),
+                     [0, 0, 1, 3, 2, 2])
+
+  def test_the_spec(self):
+    """The CLI's code@machine%env:variant."""
+    c = "{code: 'quda', machine: 'daint%gnu', variant: 'debug'}"
+    for q, ok in (("quda@daint", True), ("quda@daint%cray", False), ("*@*%gnu", True), ("quda:debug@mi300", False),
+                  ("quda:debug", True), (":release", False)):
+      with self.subTest(q=q):
+        self.assertEqual(self.ok(q, c), ok)
 
   def test_spec_readings(self):
     """Today's meaning kept: colons in an environment, either order of variant and machine, several terms or'd."""
