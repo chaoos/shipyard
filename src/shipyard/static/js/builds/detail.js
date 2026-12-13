@@ -7,10 +7,11 @@ import {toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText} from '../lib/util.js';
 import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
+import {parseRoute} from '../lib/route.js';
 import {reveal, revealSel} from '../lib/reveal.js';
 import {combo, comboHtml, comboRender} from '../lib/widgets.js';
 import {state} from '../live.js';
-import {view} from '../nav.js';
+import {syncRoute, view} from '../nav.js';
 import {instancesHtml} from '../runs/study.js';
 import {cellKey, pend, runTests, settle, stage} from './actions.js';
 import {lastDone, matrixCell, remoteDetail, renderMatrix} from './matrix.js';
@@ -155,7 +156,7 @@ export function progBar(p) {
 }
 // --- detail of a cell ---------------------------------------------------------------------------------
 // the build a cell opens on: the one running, rather than one that waits; else its newest (a route without a build)
-export const defaultBuild = d => d.builds.find(x => x.state === 'running' || x.state === 'starting') || d.builds[0];
+export const defaultBuild = d => (d && (d.builds.find(x => x.state === 'running' || x.state === 'starting') || d.builds[0])) || null;
 export async function loadCell({poll = false} = {}) {
   if (!app.sel) return;
   let next;
@@ -180,6 +181,10 @@ export async function loadCell({poll = false} = {}) {
     const b = defaultBuild(app.cellData);
     if (b && b.id !== app.shownBuild) { app.shownBuild = b.id; resetLog(); }
   }
+  // (the URL: the build shown, now that the cell's are known: the one it opens on, e.g. a Recent row's newest or after
+  // an Update, its cell's route; not when it names another meanwhile, e.g. a #/build/ID being looked up)
+  const r = parseRoute(location.hash);
+  if (view === 'builds' && r.view === 'builds' && (r.build !== null ? next.builds.some(x => x.id === r.build) : !!r.cell)) syncRoute();
   renderDetail({poll});
   applyReveal();
 }

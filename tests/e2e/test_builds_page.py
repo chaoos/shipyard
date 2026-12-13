@@ -372,6 +372,57 @@ class FinishedBuildsTest(PageTest):
     expect(pg.locator(f'#detail .hist [data-b="{self.f1["id"]}"]')).to_have_class(ON)
     expect(cell(pg, "broken")).to_have_class(re.compile(r"\bsel\b"))
     expect(cell(pg)).not_to_have_class(re.compile(r"\bsel\b"))
+    pg.wait_for_function("() => location.hash === '#broken@local%25default'")  # (the cell's newest: the cell's route)
+
+  def test_history_pick_in_url(self):
+    """An older build picked in History: #/build/ID, and the newest the cell's route again; Back and a reload show it."""
+    d1, d2 = self.d1["id"], self.d2["id"]
+    pg = self.open("#demo@local%25default", wait=f'#detail .hist [data-b="{d1}"]')
+    page_modules(pg)
+    pg.locator(f'#detail .hist [data-b="{d1}"]').click()
+    self.assertEqual(pg.evaluate("location.hash"), f"#/build/{d1}")
+    self.assertEqual(pg.evaluate("shipyard.shownHash()"), f"#/build/{d1}")  # (the URL's path, without the filter)
+    pg.locator(f'#detail .hist [data-b="{d2}"]').click()
+    self.assertEqual(pg.evaluate("location.hash"), "#demo@local%25default")
+    self.assertEqual(pg.evaluate("shipyard.shownHash()"), "#demo@local%25default")
+    pg.go_back()
+    expect(pg.locator(f'#detail .hist [data-b="{d1}"]')).to_have_class(ON)
+    self.assertEqual(pg.evaluate("location.hash"), f"#/build/{d1}")
+    pg.goto(self.url + f"/#/build/{d1}")
+    pg.reload()
+    expect(pg.locator(f'#detail .hist [data-b="{d1}"]')).to_have_class(ON)
+    expect(pg.locator(f'#detail .hist [data-b="{d2}"]')).not_to_have_class(ON)
+    self.assertEqual(pg.evaluate("location.hash"), f"#/build/{d1}")
+
+  def test_filter_in_url(self):
+    """The filter typed, its state chip and ✕ clear: in the URL; a link's filter shown (a state not known: all), and
+    not remembered; the one remembered in the URL as the page opens."""
+    pg = self.open("")
+    pg.locator("#mq").fill("broken")
+    pg.wait_for_function("() => location.hash === '#?q=broken'")
+    pg.locator('#mchips [data-mst="failed"]').click()
+    self.assertIn("st=failed", pg.evaluate("location.hash"))
+    pg.locator("#mchips [data-mclear]").click()
+    pg.wait_for_function("() => !location.hash.includes('?')")
+    pg.locator("#mq").fill("broken")  # (remembered: in the URL as the page opens without one)
+    pg.wait_for_function("() => location.hash === '#?q=broken'")
+    pg.evaluate("history.replaceState(null, '', location.pathname)")
+    pg.reload()
+    expect(pg.locator("#mq")).to_have_value("broken")
+    pg.wait_for_function("() => location.hash === '#?q=broken'")
+    expect(pg.locator("#mchips [data-mclear]")).to_have_count(1)
+    link = self.open("#?q=demo")
+    expect(link.locator("#mq")).to_have_value("demo")
+    expect(cell(link)).to_have_count(1)
+    expect(cell(link, "broken")).to_have_count(0)
+    link.locator('#mopts [data-mcompact="1"]').click()  # (the view saved: not the link's filter with it)
+    link.evaluate("history.replaceState(null, '', location.pathname)")
+    link.reload()
+    expect(link.locator("#mq")).to_have_value("")
+    expect(cell(link, "broken")).to_have_count(1)
+    self.assertEqual(link.evaluate("location.hash"), "")
+    bogus = self.open("#?st=bogus")
+    expect(bogus.locator('#mchips [data-mst="all"]')).to_have_class(ON)
 
   def test_unknown_build_route_says_so(self):
     pg = self.open("#/build/9999")

@@ -1,7 +1,7 @@
 // The Builds matrix: its view and filter, the cells and their badges (remotes, new), Recent builds, the connections
 import {app} from '../app.js';
 import {buildBadge} from '../history.js';
-import {parseQuery, queryOk} from '../lib/filter.js';
+import {filterFrom, parseQuery, queryOk} from '../lib/filter.js';
 import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {fitHeight} from '../lib/reveal.js';
@@ -20,17 +20,21 @@ export let mv = {q: '', st: 'all', rows: 'code', compact: false, collapsed: {}, 
 try { Object.assign(mv, JSON.parse(localStorage.getItem(MV_KEY) || '{}')); } catch { }
 if (!Array.isArray(mv.ms)) mv.ms = [];
 if (!Array.isArray(mv.cs)) mv.cs = [];
-export function saveMv() { try { localStorage.setItem(MV_KEY, JSON.stringify(mv)); } catch { } }
+// (a link's filter is for this page: the one remembered stays as it was, until the filter is changed here)
+let kept = null;
+export function saveMv() { try { localStorage.setItem(MV_KEY, JSON.stringify(kept ? {...mv, ...kept} : mv)); } catch { } }
+const FILTER = ['q', 'st', 'ms', 'cs'];  // (changed here: kept dropped, this one remembered)
 const ACTIVE_STATES = ['running', 'starting', 'queued'];
 // (new: a build finished since the cell was last looked at; one looked at while the chip is on stays shown while it is
 // on: newShown)
 const ST_CHIPS = [['new', 'new', c => isNew(c) || newShown.has(seenKey(c))], ['stale', 'stale', c => c.state === 'stale'], ['failed', 'failed', c => ['failed', 'lost', 'skipped'].includes(c.state)],
   ['running', 'running', c => ACTIVE_STATES.includes(c.state) || (c.active && c.active.length > 0)], ['never', 'never built', c => c.state === 'never built'],
   ['remote', 'remote ahead', c => !!c.remote_behind]];
-// the filter as a link gives it (a route with any of q, st, m, c: the whole filter, remembered as typed)
+// the filter as a link gives it (a route with any of q, st, m, c: the whole filter, as typed; not remembered)
 export function setFilter(r) {
-  Object.assign(mv, {q: r.q, st: r.st || 'all', ms: r.m.split(',').filter(Boolean), cs: r.c.split(',').filter(Boolean)});
-  $('#mq').value = mv.q; saveMv();
+  if (!kept) kept = Object.fromEntries(FILTER.map(k => [k, mv[k]]));
+  Object.assign(mv, filterFrom(r, ST_CHIPS.map(x => x[0])));
+  $('#mq').value = mv.q;
 }
 // the cells of a state chip's (the page's title counts those running and failed)
 export const stCount = k => { const f = ST_CHIPS.find(x => x[0] === k)[2]; return state ? state.rows.flatMap(r => Object.values(r.cells)).filter(f).length : 0; };
@@ -314,7 +318,7 @@ export function wireMatrix() {
   window.addEventListener('resize', () => { if (!fitting) { fitting = true; requestAnimationFrame(() => { fitting = false; fitMatrix(); }); } });
   document.addEventListener('click', ev => {
     const t = ev.target;
-    const set = (k, v) => { mv[k] = v; saveMv(); renderMatrix(); syncRoute(); };
+    const set = (k, v) => { if (FILTER.includes(k)) kept = null; mv[k] = v; saveMv(); renderMatrix(); syncRoute(); };
     const a = t.closest('[data-mst]'); if (a) { newShown.clear(); return set('st', a.dataset.mst === mv.st ? 'all' : a.dataset.mst); }
     if (t.closest('[data-mclear]')) { newShown.clear(); mv.st = 'all'; mv.ms = []; mv.cs = []; $('#mq').value = ''; return set('q', ''); }
     const pk = t.closest('[data-mpick]');
@@ -334,7 +338,7 @@ export function wireFilter() {
   let later = null;  // (the URL: once typing paused)
   document.addEventListener('input', ev => {
     if (ev.target.id !== 'mq') return;
-    mv.q = ev.target.value; saveMv(); renderMatrix();
+    mv.q = ev.target.value; kept = null; saveMv(); renderMatrix();
     clearTimeout(later); later = setTimeout(() => { if (view === 'builds') syncRoute(); }, 300);
   });
   $('#mq').value = mv.q;

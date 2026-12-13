@@ -7,6 +7,7 @@ import {cfgChanged} from './config/editor.js';
 import {cleanLoad, loadConfig} from './config/list.js';
 import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
+import {filterQuery} from './lib/filter.js';
 import {isFailed} from './lib/load.js';
 import {formatRoute, parseRoute} from './lib/route.js';
 import {toast, toastError} from './lib/toast.js';
@@ -80,11 +81,16 @@ function currentRoute() {
     const s = app.cfgSel;
     return s ? {view: 'config', kind: s.kind, name: s.name, isNew: !s.name, tab: app.cfgTab, step: app.cfgTab === 'form' ? app.cfgStep : null} : {view: 'config'};
   }
-  // (a build that is not the one the cell opens on, or of a study (default+…#…: no cell's route): #/build/ID)
-  const d = app.cellData, def = d && !d.failed && d.builds.length ? defaultBuild(d) : null;
-  const build = app.sel && app.shownBuild !== null && (!/^[\w.\/:-]+$/.test(app.sel.variant) || !def || app.shownBuild !== def.id) ? app.shownBuild : null;
-  return {view: 'builds', cell: app.sel, build, tab: app.tab, q: mv.q, st: mv.st, m: mv.ms.join(','), c: mv.cs.join(',')};
+  return {view: 'builds', cell: app.sel, build: routeBuild(), tab: app.tab, q: '', st: '', m: '', c: '', ...filterQuery(mv)};
 }
+// The build the URL names (#/build/ID): one that is not the one the cell opens on (not loaded yet: any, e.g. a Recent
+// row's), or of a study (default+…#…: no cell's route)
+function routeBuild() {
+  const def = defaultBuild(app.cellData);
+  return app.sel && app.shownBuild !== null && (!/^[\w.\/:-]+$/.test(app.sel.variant) || !def || app.shownBuild !== def.id) ? app.shownBuild : null;
+}
+// the cell or build shown, as the URL's path has it ('#' for none)
+export const shownHash = () => formatRoute({view: 'builds', cell: app.sel, build: routeBuild(), tab: 'log'});
 // The URL to a route (merge: over the route there now): pushed, a new entry (opening something; asked first when
 // changes would be lost), or replacing this one (looking at it differently). apply: shown as well (else only the URL,
 // what is shown already so); load: and its data fetched. false: refused
@@ -108,7 +114,7 @@ function applyBuilds(r) {
   // from another view, where the matrix's box lost its scroll)
   const want = () => { app.reveal = {key: cellKey(app.sel), block: 'start', cell: true}; };
   const shown = (id, tab) => {  // (the cell open: another of its builds, another tab)
-    const d = app.cellData, def = d && !d.failed && d.builds.length ? defaultBuild(d) : null, b = id ?? (def ? def.id : null);
+    const d = app.cellData, def = defaultBuild(d), b = id ?? (def ? def.id : null);
     if (b !== app.shownBuild) { app.shownBuild = b; resetLog(); }
     app.tab = tab; want();
     if (d) renderDetail();
@@ -248,6 +254,8 @@ export function startNav() {
   if (history.state?.n === undefined) history.replaceState({n: 0, ...history.state}, '');
   app.histN = history.state.n;
   fromHash();
+  // (Builds: the filter remembered from last time in the URL at once; not while the cell's reading waits for the matrix)
+  if (view === 'builds' && !hashOpen) go({q: '', st: '', m: '', c: '', ...filterQuery(mv)}, {push: false, merge: true, apply: false});
   app.lastHash = location.hash;
   window.addEventListener('popstate', onNavigate);
   window.addEventListener('hashchange', onNavigate);

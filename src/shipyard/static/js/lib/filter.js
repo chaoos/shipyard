@@ -1,5 +1,5 @@
-// The Builds filter: the CLI's code@machine%env:variant, with * and ?; a machine or code by its id or its title.
-// Pure (no DOM; the readings of a spec: lib/route.js): the titles come as an argument, as app.titles has them.
+// The Builds filter: the CLI's code@machine%env:variant, with * and ?; a machine or code by its id or its title; as the
+// URL has it. Pure (no DOM; the readings of a spec: lib/route.js): the titles come as an argument, as app.titles has them.
 import {specSplits} from './route.js';
 const globRe = p => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
 function parseTerm(t) {  // (a list: any reading matches)
@@ -14,3 +14,11 @@ export function queryOk(c, terms, titles = {machines: {}, codes: {}}) {
   return !terms.length || terms.some(t => (!t.code || t.code.test(c.code) || t.code.test(ct)) && (!t.variant || t.variant.test(c.variant))
     && (!t.machine || [c.machine, m, mt + env, mt].some(x => t.machine.test(x))));
 }
+// The filter in the URL (lib/route.js's q, st, m, c): what is on of it, the rest left out
+export function filterQuery(f) {
+  const o = {q: f.q, st: f.st === 'all' ? '' : f.st, m: f.ms.join(','), c: f.cs.join(',')};
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v));
+}
+// and back: a state not one of stKeys is all; empty parts of the lists dropped
+export const filterFrom = (o, stKeys) => ({q: o.q || '', st: stKeys.includes(o.st) ? o.st : 'all',
+  ms: (o.m || '').split(',').filter(Boolean), cs: (o.c || '').split(',').filter(Boolean)});

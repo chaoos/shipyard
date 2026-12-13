@@ -69,7 +69,18 @@ class FilterTest(unittest.TestCase):
     return run_js("lib/filter.js", f"m.queryOk({cell}, m.parseQuery({q!r}), {titles})")
 
   def test_imports_without_a_dom(self):
-    self.assertEqual(run_js("lib/filter.js", "Object.keys(m).sort()"), ["parseQuery", "queryOk"])  # (specSplits: lib/route.js)
+    self.assertEqual(run_js("lib/filter.js", "Object.keys(m).sort()"), ["filterFrom", "filterQuery", "parseQuery", "queryOk"])  # (specSplits: lib/route.js)
+
+  def test_filter_in_the_url(self):
+    """The filter as the URL's query: what is on of it; and back, a state not known: all, empty parts dropped."""
+    self.assertEqual(run_js("lib/filter.js", "m.filterQuery({q: '', st: 'all', ms: [], cs: []})"), {})
+    self.assertEqual(run_js("lib/filter.js", "m.filterQuery({q: 'a', st: 'failed', ms: ['x', 'y'], cs: []})"),
+                     {"q": "a", "st": "failed", "m": "x,y"})
+    self.assertEqual(run_js("lib/filter.js", "m.filterFrom({st: 'bogus', m: 'a,b'}, ['new', 'failed'])"),
+                     {"q": "", "st": "all", "ms": ["a", "b"], "cs": []})
+    self.assertEqual(run_js("lib/filter.js", "m.filterFrom({st: 'failed', c: ''}, ['failed']).st"), "failed")
+    self.assertEqual(run_js("lib/filter.js", "m.filterFrom({q: 'x', m: ',a,,b,', c: 'c'}, [])"),
+                     {"q": "x", "st": "all", "ms": ["a", "b"], "cs": ["c"]})
 
   def test_id_or_title(self):
     """A machine or code by its id or by its title, globs on either; the environment after either."""
