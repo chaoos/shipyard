@@ -348,7 +348,7 @@ export function askRun(d, how, toBuild) {
       if (!b) return;
       const m = b.dataset.stdel, paths = [...dl.querySelectorAll(`[data-stsel="${CSS.escape(m)}"]:checked`)].map(x => x.value);
       if (!paths.length) return toast('Tick the directories to delete first');
-      if (!confirm(`Delete on ${m}: ${paths.join(', ')} (with all in ${paths.length > 1 ? 'them' : 'it'})?`)) return;
+      if (!confirm(`Delete on ${mT(m)}: ${paths.join(', ')} (with all in ${paths.length > 1 ? 'them' : 'it'})?`)) return;
       dl.querySelector('[data-shbox]').innerHTML = '<p class="meta pulse">deleting…</p>';
       look({machine: m, paths});
     });

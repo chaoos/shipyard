@@ -175,8 +175,8 @@ export function plotData(p) {
     const vars = {y, ...out.vars, ...(ser ? {[ser]: (plotDistinct(runs, ser).find(v => String(v) === sk) ?? sk)} : {})};
     if (!('nruns' in out.vars)) vars.nruns = plotNruns(pts);  // (in a line's label: the runs of the line)
     const own = (p.labels || {})[label], set = own !== undefined && own !== '' ? own : p.label;
-    const text = plotFill(set || name(plotShown(ser, sk)), shownVars(vars)), data = plotFill(set || label, vars);  // (data: the CSV's, by id)
-    const line = {label, text, data, y, key: sk, pts, ideal: []};
+    const shown = name(plotShown(ser, sk)), text = plotFill(set || shown, shownVars(vars)), data = plotFill(set || label, vars);  // (data: the CSV's, by id)
+    const line = {label, shown, text, data, y, key: sk, pts, ideal: []};
     const numeric = !out.cat && pts.length && pts.every(q => q.x > 0);
     if (as !== 'value' || p.ideal) {
       if (!numeric) { if (as !== 'value') out.warn.push(`${PLOT_AS.find(a => a[0] === as)[1]} needs x as positive numbers`); }
