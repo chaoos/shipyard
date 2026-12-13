@@ -37,7 +37,6 @@ export const warmBadge = x => isWarm(x) ? ` <span class="badge warm" title="${es
 // A study (its study.toml): its points × targets × repeats, the builds they need, their jobs and results.
 export let runList = null;
 let runAt = 0;
-let runShown = null;
 export let runMeta = {locations: [], codes: {}, machines: {}};
 export const runPoints = new Set();  // (the points the actions are limited to; none: all)
 export const runBuildSel = new Set();  // (the builds Build is limited to, ticked in the tab Builds: target and instance; none: what the runs need)
@@ -100,27 +99,40 @@ export async function loadRun(now) {
   }
   clearTimeout(runLater);
   runAt = Date.now();
+  // (another study chosen while this one loads: its answers dropped, nothing drawn; the loadRun of the switch draws it)
+  const want = app.runSel, moved = () => app.runSel !== want;
   try {
     const st = await api('/api/studies');
     runList = st.studies; runMeta = st; setTitles(st.titles);
   } catch (e) { runList = {failed: e}; }  // (the list says so, with Retry: lib/load.js)
+  if (moved()) return;
+  renderRunList({poll: !now});  // (the list without waiting for the study; a study loading: its title)
+  if (app.runSel && !app.runData) renderRunInnerKeep({poll: !now});
   const listed = !isFailed(runList);  // (else neither the study nor its form: the list says why)
   try {
     if (app.runSel && listed) {
-      try { app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ()); }
-      catch (e) { if (!keptSel()) throw e; delete runKept[app.runSel]; app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ()); }  // (a kept trial deleted meanwhile: the trial now)
-      if (runTrialMap[app.runSel] === undefined && !app.runData.error && app.runData.trial_runs && !app.runData.runs.some(r => r.run) && !(app.runData.gone || []).length) {
-        setTrial(true); app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ());
+      const study = () => api('/api/study/' + encodeURIComponent(want) + trialQ());
+      let d;
+      try { d = await study(); }
+      catch (e) { if (moved() || !keptSel()) throw e; delete runKept[want]; d = await study(); }  // (a kept trial deleted meanwhile: the trial now)
+      if (moved()) return;
+      if (runTrialMap[want] === undefined && !d.error && d.trial_runs && !d.runs.some(r => r.run) && !(d.gone || []).length) {
+        setTrial(true); d = await study();
+        if (moved()) return;
       }
+      app.runData = d;
     }
     if (app.runSel && listed && (app.runTab === 'settings' || (app.runData && app.runData.error)) && app.runFormFor !== app.runSel) await loadStudyForm();
     if (app.runSel && listed && app.runTab === 'verify') await loadVerify(false);  // (built since, the job script changed: outdated)
+    if (moved()) return;
     $('#run-banner').innerHTML = '';
   } catch (e) {
+    if (moved()) return;
     $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
   }
   if (app.runPick && app.runTab === 'runs') await loadRunLog();
   if (app.runPick && app.runTab === 'runs' && app.runBr && app.runBr.run === app.runPick) await brRefresh();
+  if (moved()) return;
   // a refresh redraws the study only when something changed (or runs are running: their times), and never the
   // form of a new study or while one is in a text field, a list or the editor
   const ae = document.activeElement, key = JSON.stringify([runList, app.runData, app.runLog, app.runVerify]);
@@ -128,8 +140,8 @@ export async function loadRun(now) {
   const running = app.runData && app.runData.runs && [...app.runData.runs, ...(app.runData.gone || [])].some(r => r.run && r.run.state === 'running');
   renderRunList({poll: !now});  // (now: asked for, not a poll's)
   const form = app.runNew || (app.runSel && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error)));  // (the form, Post-process, Plot: only when asked)
-  if (!now && (form || typing || (key === runShown && !running))) return;
-  runShown = key;
+  if (!now && (form || typing || (key === app.runShown && !running))) return;
+  app.runShown = key;
   renderRunInnerKeep({poll: !now});
 }
 export async function loadStudyForm() {
@@ -138,12 +150,15 @@ export async function loadStudyForm() {
   app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
   const tomlOn = !!(runToml && runToml.on && runToml.name === app.runSel);
   runToml = null;
+  const want = app.runSel;
   try {
-    const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/form`); app.runForm = r.form; app.runFormInfo = r; app.runFormOrig = JSON.parse(JSON.stringify(r.form));
+    const r = await api(`/api/study/${encodeURIComponent(want)}/form`);
+    if (app.runSel !== want) return;  // (another study chosen meanwhile: its own form loaded)
+    app.runForm = r.form; app.runFormInfo = r; app.runFormOrig = JSON.parse(JSON.stringify(r.form));
     runToml = {name: app.runSel, on: tomlOn || !!r.toml_error, text: r.raw || '', orig: r.raw || ''};
     if (app.runHistOpen === app.runSel) { app.runHistOpen = null; runToml.hist = true; runToml.on = false; vhistLoad('studies', app.runSel); }
   }
-  catch (e) { app.runFormInfo = {loadError: e.message}; }
+  catch (e) { if (app.runSel === want) app.runFormInfo = {loadError: e.message}; }
 }
 export const studyTitle = () => (app.runData && app.runData.name === app.runSel && app.runData.title) || app.runSel;  // (the name shown; runSel: its id)
 // The study's study.toml as text (Settings → TOML, as a code's or a machine's): comments stay; saved as typed, checked

@@ -6,11 +6,13 @@ import {cfgChanged} from './config/editor.js';
 import {cleanLoad, loadConfig} from './config/list.js';
 import {formDirty} from './form/read.js';
 import {specSplits} from './lib/filter.js';
+import {isFailed} from './lib/load.js';
 import {toastError} from './lib/toast.js';
 import {$, api, ico} from './lib/util.js';
 import {refresh, state} from './live.js';
 import {postDirty} from './runs/post.js';
-import {loadRun, runBuildSel, runPoints} from './runs/study.js';
+import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
+import {renderRun} from './runs/view.js';
 export let hashOpen = false;
 // (the page's own headings: the views, the sections of Builds)
 export function wireNavIcons() {
@@ -74,6 +76,7 @@ export function fromHash() {
   let h = location.hash.slice(1);
   try { h = decodeURIComponent(h); } catch (e) { /* (a bare % of M%E typed in) */ }
   const c = h.match(/^\/config(?:\/(machines|codes)(?:\/([\w-]+))?)?$/), rm = h.match(/^\/runs?(?:\/([\w.-]+))?$/), bm = h.match(/^\/build\/(\d+)$/);
+  let switched = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
   if (bm) {  // (one build, e.g. from a study: its cell, that build shown)
     view = 'builds';
     const id = +bm[1];
@@ -83,7 +86,7 @@ export function fromHash() {
     }).catch(e => toastError(e, `build ${id}: `));
   } else if (rm) {
     view = 'run';
-    if ((rm[1] || null) !== app.runSel) { app.runSel = rm[1] || null; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runPick = null; runPoints.clear(); runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; if (app.runSel) app.runNew = false; }
+    if ((rm[1] || null) !== app.runSel) { app.runSel = rm[1] || null; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runPick = null; runPoints.clear(); runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null; if (app.runSel) app.runNew = false; switched = true; }
   } else if (c) {
     view = 'config';
     app.cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
@@ -101,6 +104,7 @@ export function fromHash() {
   $('#nav-run').classList.toggle('active', view === 'run');
   $('#nav-builds').classList.toggle('active', view === 'builds');
   $('#nav-config').classList.toggle('active', view === 'config');
+  if (switched && runList && !isFailed(runList)) renderRun();
   if (view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name) cleanLoad(app.cfgSel.name);  // (back: its clean-up as it is now)
   if (state) renderNav();
 }

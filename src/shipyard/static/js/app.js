@@ -19,6 +19,7 @@ export const app = {
   runSel: null, runData: null, runTab: 'runs', runPick: null, runLog: null, runLogTab: null,
   runBr: null,  // (the picked run's files, browsed: brState)
   runNew: false,
+  runShown: null,  // (what the study was last drawn from: a poll's redraws only when it changed; null: drawn anew)
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
   runReps: null,  // (as ticked, not saved yet; null: as saved)
   // The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the

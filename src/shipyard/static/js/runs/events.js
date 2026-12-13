@@ -372,6 +372,7 @@ export function wireRunView() {
     }
     const b = t.closest('[data-run]');
     if (!b) return;
+    if (!app.runData || app.runData.failed || app.runData.name !== app.runSel) return;  // (drawn for a study no longer the one chosen)
     const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '';
     if (act === 'closelog') { app.runPick = null; app.runLog = null; app.runLogTab = null; return renderRun(); }
     if (act === 'clearpts') { runPoints.clear(); return renderRun(); }

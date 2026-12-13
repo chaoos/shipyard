@@ -80,7 +80,11 @@ function runInnerHtml() {
   if (app.runNew) return studyEditorHtml(true);
   if (!app.runSel) return `<div class="detail"><p class="meta">Choose a study, or make one with <b>+ New</b>: a program, where it runs, what varies from run to run (e.g. a strong or weak scaling), the job script and files of a run, and what to take from its output.</p></div>`;
   const d = app.runData;
-  if (!d) return `<div class="detail">${isFailed(runList) ? failedHtml(runList.failed, 'studies') : loadingHtml()}</div>`;  // (the studies could not be: nor the study)
+  if (!d) {  // (loading: its title from the list, no buttons; the studies could not be: nor the study)
+    if (isFailed(runList)) return `<div class="detail">${failedHtml(runList.failed, 'studies')}</div>`;
+    const st = (runList || []).find(s => s.name === app.runSel);
+    return `<div class="detail"><h3>${ico('study')}${esc(st ? st.title || st.name : app.runSel)}</h3>${loadingHtml()}</div>`;
+  }
   if (d.error) return `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${errHtml(d.error)}</div>${studyEditorHtml(false)}</div>`;
   const trial = !!d.trial, targetsOf = trial ? d.all_targets || [] : [...new Set(d.runs.map(r => r.target))];
   if (app.runOn && !targetsOf.includes(app.runOn)) app.runOn = '';
