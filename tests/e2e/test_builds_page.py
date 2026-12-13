@@ -464,6 +464,19 @@ class FinishedBuildsTest(PageTest):
     expect(cell(pg)).to_have_count(1)
     expect(cell(pg, "broken")).to_have_count(0)
 
+  def test_a_word_is_a_prefix(self):
+    """A bare word: the start of a name in any case; a code's name clicked: exactly that code (a spec)."""
+    pg = self.open("")
+    pg.locator("#mq").fill("DEM")
+    expect(cell(pg)).to_have_count(1)
+    expect(cell(pg, "broken")).to_have_count(0)
+    expect(pg.locator("#matrix")).not_to_contain_text("Nothing matches")
+    pg.locator("#mq").fill("")
+    pg.locator("#matrix a.focus").filter(has_text=re.compile(r"^\s*demo$")).click()
+    expect(pg.locator("#mq")).to_have_value("demo@")
+    expect(cell(pg)).to_have_count(1)
+    expect(cell(pg, "broken")).to_have_count(0)
+
   def test_new_chip_keeps_new(self):
     """Builds' new (built, not looked at yet) is not the run state 'new' (labelled 'to run' on Runs): it reads new."""
     pg = self.open("")
@@ -653,7 +666,7 @@ class TitlesTest(PageTest):
 
   def test_filter_by_id_or_title(self):
     pg = self.open("")
-    for q in ("demo@Workstation", "demo@local", "@Work*", "@Workstation%default", "demo@Nope", ""):
+    for q in ("demo@Workstation", "demo@local", "@Work*", "@Workstation%default", "demo@Nope", "WORK", "loc", "Nope", ""):
       pg.locator("#mq").fill(q)
       expect(cell(pg)).to_have_count(0 if "Nope" in q else 1)
     pg.locator('#matrix th a.focus').filter(has_text="Workstation").click()  # (a spec word: by its title)

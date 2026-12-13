@@ -104,6 +104,19 @@ class FilterTest(unittest.TestCase):
     self.assertFalse(self.ok("demo@Alps", c, "undefined"))  # (no titles: ids only)
     self.assertTrue(self.ok("demo@3", c, "undefined"))
 
+  def test_a_word_is_a_prefix(self):
+    """A bare word: the start of the code, machine, environment or variant, or of a title, in any case; a spec (with
+    @ : % * ?) as exact and case-sensitive as before."""
+    c = "{code: 'quda', machine: 'daint%gnu', variant: 'meson'}"
+    for q, ok in (("qud", True), ("QUDA", True), ("Dai", True), ("gnu", True), ("mes", True), ("uda", False),
+                  ("xyz", False), ("QUDA@daint", False), ("quda@", True), ("qud@", False), ("*uda", True), ("xyz Mes", True)):
+      with self.subTest(q=q):
+        self.assertEqual(self.ok(q, c), ok)
+    t = "{code: 'demo', machine: '3%gnu', variant: 'default'}"
+    for q, ok in (("alp", True), ("ALPS", True), ("demo-a", True), ("3", True), ("lps", False), ("alp@", False)):
+      with self.subTest(q=q):
+        self.assertEqual(self.ok(q, t), ok)
+
   def test_parse_query(self):
     """Terms separated by spaces or commas; a term with a colon after its machine: a reading each."""
     self.assertEqual(run_js("lib/filter.js", "['', ' , ', 'a', 'a b,c', 'a,, b', 'q@d%gnu:12'].map(q => m.parseQuery(q).length)"),
