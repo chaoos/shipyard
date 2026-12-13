@@ -32,7 +32,7 @@ export function cmdPanelRender() {
   b.scrollTop = keep;
 }
 export async function cmdRefresh() {
-  if (!app.cfgSel || app.cfgSel.kind !== 'codes' || !($('#cmdpanel') || $('#cfg-ph'))) return;  // (Commands, or the placeholders' values)
+  if (!app.cfgSel || app.cfgSel.kind !== 'codes' || app.cfgTab === 'history' || !($('#cmdpanel') || $('#cfg-ph'))) return;  // (Commands, or the placeholders' values)
   const seq = ++cmdSeq, st = $('#cmd-state');
   let body;
   try {

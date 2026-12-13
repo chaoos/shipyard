@@ -4,7 +4,7 @@ import {phChip, step} from '../form/editor.js';
 import {insertPlaceholder} from '../form/jobs.js';
 import {tT} from '../lib/names.js';
 import {$, api, esc, mdBlock, sortedJson} from '../lib/util.js';
-import {BS} from './buildsys.js';
+import {BS, bsMode} from './buildsys.js';
 import {subToggle} from './commands.js';
 import {cfgChanged, gatherForm} from './editor.js';
 import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
@@ -75,6 +75,7 @@ const cfgMarksLater = () => { clearTimeout(marksTimer); marksTimer = setTimeout(
 export function cfgStepMarks() {  // (a step with something wrong in it: ! on its tab; an environment or variant: open)
   const ed = $('#cfg-editor .editor');
   if (!ed) return;
+  if (ed.matches('.is-generated:not(.bh-all)') && ed.querySelector('.fields > .bh.empty .invalid')) { ed.classList.add('bh-all'); bsMode(); }  // (a field written by hand, hidden: shown)
   for (const s of ed.querySelectorAll('.sub.coll.closed')) if (s.querySelector('.invalid, details.bsys.bad')) subToggle(s, true);
   for (const a of ed.querySelectorAll('.csteps [data-cstep]')) {
     const p = ed.querySelector(`[data-cpanel="${a.dataset.cstep}"]`);

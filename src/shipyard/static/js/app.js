@@ -8,6 +8,7 @@ export const app = {
 
   // --- configuration
   cfgSel: null, cfgTab: 'form', cfgDirty: false, cfgShown: null, cfgOut: '',
+  cfgTabNext: null,  // (the tab the next machine or code opens on, once; else Form: nav.js)
   cfgOrig: '',  // (the machine's or code's form or TOML as shown: cfgChanged compares with it)
   cfgPanelOrig: new Map(),  // (each step's values as shown: its tab's mark, config/steps.js)
   cfgRestore: null,  // (a version loaded into the TOML tab, not saved: {key KIND/NAME, n, raw})

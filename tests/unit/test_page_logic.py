@@ -1,5 +1,6 @@
 """The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
-Builds filter (lib/filter.js), a run's facts (runs/facts.js: outdated, the order of the counts)."""
+Builds filter (lib/filter.js), a run's facts (runs/facts.js: outdated, the order of the counts), where a code is built and
+what its by tables are for (config/where.js)."""
 
 import unittest
 
@@ -127,6 +128,57 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(run_js("runs/facts.js", "m.countEntries({new: 1, completed: 2, failed: 1}).map(([k]) => k)"), ["completed", "failed", "new"])
     self.assertEqual(run_js("runs/facts.js", "m.countEntries({odd: 1, new: 1, outdated: 1, running: 1}).map(([k]) => k)"),
                      ["running", "outdated", "new", "odd"])
+
+
+# machines as /api/config gives them (their forms): gpua and gpun with a var gpu, plain without, bare without environments
+MACHINES = """{gpua: {form: {vars: 'gpu = "amd"', envs: {default: {}}}},
+  gpun: {form: {vars: "gpu = 'nvidia'", envs: {default: {}, cuda: {vars: 'cc = 90'}}}},
+  plain: {form: {vars: '', envs: {default: {}}}}, bare: {form: {vars: 'gpu = amd', envs: {}}}}"""
+BYCODE = "{machines: ['gpua', 'gpun'], envs: [], variants: {}}"
+
+
+class WhereTest(unittest.TestCase):
+  def setUp(self):
+    need_node(self)
+
+  def js(self, expr):
+    return run_js("config/where.js", f"(ms => {expr})({MACHINES})")
+
+  def test_imports_without_a_dom(self):
+    self.assertEqual(run_js("config/where.js", "Object.keys(m).sort()"), ["byMatches", "codeTargets", "targetVars", "targetsOfMachine", "whereTargets"])
+
+  def test_targets_of_a_machine(self):
+    """Each environment; none: nothing is built there (not the machine itself)."""
+    self.assertEqual(self.js("[m.targetsOfMachine(ms, 'gpun'), m.targetsOfMachine(ms, 'bare'), m.targetsOfMachine(ms, 'gone')]"),
+                     [["gpun%default", "gpun%cuda"], [], []])
+    self.assertEqual(self.js("[m.targetVars(ms, 'gpun%cuda'), m.targetVars(ms, 'gpua%default'), m.targetVars(ms, 'plain%default')]"),
+                     [{"gpu": "nvidia", "cc": "90"}, {"gpu": "amd"}, {}])
+
+  def test_where_targets(self):
+    """As Config.machines_of: nothing checked, every M%E (none of a machine without environments); a machine, each of
+    its environments; M%E, only it; envs, only those; a variant's machines replace the code's."""
+    got = self.js("""[m.whereTargets(ms, {}), m.whereTargets(ms, {machines: [], envs: []}), m.whereTargets(ms, {machines: ['gpun']}),
+      m.whereTargets(ms, {machines: ['gpun%cuda']}), m.whereTargets(ms, {envs: ['cuda']}), m.whereTargets(ms, {machines: ['gpun', 'plain%default'], envs: ['cuda']}),
+      m.whereTargets(ms, {machines: ['gpua']}, {machines: ['plain'], envs: []}), m.whereTargets(ms, {machines: ['gpun'], envs: ['cuda']}, {envs: ['default']}),
+      m.whereTargets(ms, {machines: ['bare']})]""")
+    self.assertEqual(got, [["gpua%default", "gpun%default", "gpun%cuda", "plain%default"]] * 2 + [
+      ["gpun%default", "gpun%cuda"], ["gpun%cuda"], ["gpun%cuda"], ["gpun%cuda", "plain%default"], ["plain%default"], ["gpun%default"], []])
+
+  def test_code_targets(self):
+    """The code's and its variants', once each, in machine order."""
+    self.assertEqual(self.js(f"m.codeTargets(ms, {BYCODE})"), ["gpua%default", "gpun%default", "gpun%cuda"])
+    self.assertEqual(self.js("m.codeTargets(ms, {machines: ['gpun'], variants: {v: {machines: ['plain', 'gpua']}, w: {machines: []}}})"),
+                     ["gpua%default", "gpun%default", "gpun%cuda", "plain%default"])
+
+  def test_by_matches(self):
+    """unset: without the var; default: the others (not one another table of the var is for); a value: those with it;
+    only the targets given."""
+    every = "m.whereTargets(ms, {})"
+    got = self.js(f"""[m.byMatches(ms, {every}, 'gpu', 'default', new Set(['amd'])), m.byMatches(ms, m.codeTargets(ms, {BYCODE}), 'gpu', 'default', new Set(['amd'])),
+      m.byMatches(ms, {every}, 'gpu', 'default', new Set(['amd', 'unset'])), m.byMatches(ms, {every}, 'gpu', 'unset', new Set()),
+      m.byMatches(ms, {every}, 'gpu', 'nvidia', new Set()), m.byMatches(ms, m.codeTargets(ms, {BYCODE}), 'gpu', 'unset', new Set())]""")
+    self.assertEqual(got, [["gpun%default", "gpun%cuda", "plain%default"], ["gpun%default", "gpun%cuda"], ["gpun%default", "gpun%cuda"],
+                           ["plain%default"], ["gpun%default", "gpun%cuda"], []])
 
 
 if __name__ == "__main__":

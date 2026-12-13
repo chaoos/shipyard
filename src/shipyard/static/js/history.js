@@ -44,8 +44,8 @@ function vhistGoto() {
     }
   } else {
     if (!leaveCfg()) return;
-    app.cfgTab = 'history'; app.cfgShown = null;
-    if (location.hash === `#/config/${h.kind}/${h.name}`) renderCfgEditor(); else cfgHash(h.kind, h.name);
+    app.cfgShown = null;
+    if (location.hash === `#/config/${h.kind}/${h.name}`) { app.cfgTab = 'history'; renderCfgEditor(); } else { app.cfgTabNext = 'history'; cfgHash(h.kind, h.name); }
   }
 }
 export async function vhistLoad(kind, name, box) {
@@ -121,8 +121,8 @@ async function vhistRestore(n) {
     } else {
       if (!leaveCfg()) return;
       if (dl) dl.close();
-      app.cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.title || h.data.shown}; app.cfgTab = 'toml'; app.cfgShown = null; app.cfgDirty = false;
-      if (location.hash === `#/config/${h.kind}/_new`) renderCfgEditor(); else cfgHash(h.kind);
+      app.cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.title || h.data.shown}; app.cfgShown = null; app.cfgDirty = false;
+      if (location.hash === `#/config/${h.kind}/_new`) { app.cfgTab = 'toml'; renderCfgEditor(); } else { app.cfgTabNext = 'toml'; cfgHash(h.kind); }
     }
     return;
   }

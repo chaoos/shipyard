@@ -1,12 +1,13 @@
 // The fields and blocks of a machine's or a code's form: layers, sources, variants, environments, run settings
 import {app} from '../app.js';
 import {cT, inOrder, tT} from '../lib/names.js';
-import {esc, mdHtml} from '../lib/util.js';
+import {$, esc, mdHtml} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {BS, bsAddDir, bsAll, bsLayerLinks, bsMode, buildSystemFld} from './buildsys.js';
 import {gatherLayer} from './editor.js';
 import {cfgData, envChecks, envsOf, machineChecks, machineIds, targetsOf} from './list.js';
 import {FLAGS_HINT, RUN_NAMES, isSet} from './steps.js';
+import {byMatches, codeTargets, targetVars, targetsOfMachine, whereTargets} from './where.js';
 export function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
   const rows = Math.min(24, String(value || '').split('\n').length + 1);  // (as high as its content, a list over lines too)
@@ -208,43 +209,42 @@ export const runEnvBlock = (n, l, id) => `<div class="${subCls('runenvs', n)}" d
   <div class="fields">${runFields(l, 'of the machine (Runs)')}</div></div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
 // default: for the others). The machines' vars from their forms (name = value lines), for suggestions.
-function machineVars(t) {  // (a target M%E: the machine's vars, and the environment's)
-  const [m, e] = t.split('%'), f = (cfgData.machines[m] || {}).form || {};
-  return {...varsOf(f.vars), ...(e ? varsOf(((f.envs || {})[e] || {}).vars) : {})};
-}
-function varsOf(text) {
-  const out = {};
-  for (const line of (text || '').split('\n')) {
-    const mm = line.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.*?)\s*$/);
-    if (mm) out[mm[1]] = mm[2].replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
-  }
-  return out;
-}
-function byMatches(v, val) {  // the machines (environments) a by table is for (unset: those without the var)
-  const ms = machineIds().flatMap(targetsOf);
-  if (val === 'unset') return ms.filter(m => machineVars(m)[v] === undefined);
-  if (val === 'default') {
-    const own = new Set([...document.querySelectorAll('#cfg-by .sub')].filter(b => b.querySelector('[data-key]').value.trim() === v)
-      .map(b => b.querySelector('[data-key2]').value.trim()));
-    return ms.filter(m => machineVars(m)[v] === undefined ? !own.has('unset') : !own.has(machineVars(m)[v]));
-  }
-  return ms.filter(m => machineVars(m)[v] === val);
-}
-function byMatchText(v, val) {
+function byMatchText(v, val, {targets, siblings}) {  // (targets: those the code is built on)
   if (!v || !val) return '';
-  const ms = byMatches(v, val);
-  return ms.length ? `for ${ms.map(t => esc(tT(t))).join(', ')}` : `<span class="cellerr">${val === 'unset' ? `every machine sets ${esc(v)}` : val === 'default' ? 'no other machine' : `no machine has ${esc(v)} = ${esc(val)}`}</span>`;
+  const ms = cfgData.machines, ts = byMatches(ms, targets, v, val, siblings);
+  if (ts.length) return `for ${ts.map(t => esc(tT(t))).join(', ')}`;
+  const some = byMatches(ms, whereTargets(ms, {}), v, val, siblings).length;  // (on a machine it is not built on)
+  return `<span class="cellerr">${val === 'unset' ? (some ? `every build of it sets ${esc(v)}` : `every machine sets ${esc(v)}`) : val === 'default' ? 'no other machine'
+    : some ? `no build of it has ${esc(v)} = ${esc(val)}` : `no machine has ${esc(v)} = ${esc(val)}`}</span>`;
+}
+// The Where step and the variants' machines and environments as they are in the form
+function whereOfForm() {
+  const p = $('#cfg-editor [data-cpanel=where] .fields'), w = p ? gatherLayer(p) : {};
+  const variants = Object.fromEntries([...document.querySelectorAll('#cfg-variants .sub[data-layer=variants]')].map((b, i) =>
+    [b.querySelector('[data-key]').value.trim() || `#${i}`, (l => ({machines: l.machines, envs: l.envs}))(gatherLayer(b))]));
+  return {machines: w.machines, envs: w.envs, variants};
+}
+// Each by table's 'for …': the builds of the code (Where, variants) it applies to, beside the other tables of its var
+export function byMatchAll() {
+  const subs = [...document.querySelectorAll('#cfg-by .sub[data-layer=by]')];
+  if (!subs.length || !cfgData) return;
+  const ord = machineIds(), targets = codeTargets(cfgData.machines, whereOfForm()).sort((a, b) => ord.indexOf(a.split('%')[0]) - ord.indexOf(b.split('%')[0]));
+  const kv = b => [b.querySelector('[data-key]').value.trim(), b.querySelector('[data-key2]').value.trim()];
+  for (const b of subs) {
+    const [v, val] = kv(b), siblings = new Set(subs.filter(o => o !== b && kv(o)[0] === v).map(o => kv(o)[1]));
+    b.querySelector('.bymatch').innerHTML = byMatchText(v, val, {targets, siblings});
+  }
 }
 function machineVarMap() {  // {var: Set of its values} of all machines (and their environments)
-  const vars = {}, ms = Object.keys((cfgData || {}).machines || {}).flatMap(targetsOf);
-  for (const m of ms) for (const [k, v] of Object.entries(machineVars(m))) (vars[k] = vars[k] || new Set()).add(String(v));
+  const vars = {}, ms = (cfgData || {}).machines || {};
+  for (const t of Object.keys(ms).flatMap(m => targetsOfMachine(ms, m))) for (const [k, v] of Object.entries(targetVars(ms, t))) (vars[k] = vars[k] || new Set()).add(String(v));
   return vars;
 }
 export const byBlock = (v, val, l) => (vars => `<div class="${subCls('by', val ? `${v}=${val}` : '')}" data-layer="by"><div class="row">${subHead(l)}<b>by</b>
   ${comboHtml('cfg-byvar-' + (++comboSeq), v, Object.keys(vars).map(k => [k, 'vars of the machines']), 'gpu', false, {attrs: 'data-key', width: '140px', title: 'a var of the machines'})}
   <b>=</b>${comboHtml('cfg-byval-' + (++comboSeq), val, [...Object.entries(vars).flatMap(([k, s]) => [...s].map(x => [x, k])), ['unset', 'the machines that do not set it'], ['default', 'the others']], 'nvidia', false,
     {attrs: 'data-key2', width: '160px', title: 'its value; unset: for the machines (environments) that do not set the var at all; default: for the machines without a table of their own'})}
-  <span class="meta subsum"></span><span class="meta bymatch">${byMatchText(v, val)}</span>
+  <span class="meta subsum"></span><span class="meta bymatch"></span>
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${layerFields(l, true)}</div></div>`)(machineVarMap());
 // vars: the user's own placeholders. Build vars ([… ] vars): {name} in the build's settings and, through the build,
@@ -304,8 +304,9 @@ export function wireLayers() {
     r.querySelector('.renvname').innerHTML = n ? esc(n) : '<i class="meta">(no name yet)</i>';
   });
   document.addEventListener('input', ev => {
-    if (ev.target.closest('#cfg-by') && (ev.target.matches('[data-key]') || ev.target.matches('[data-key2]')))
-      for (const b of document.querySelectorAll('#cfg-by .sub'))
-        b.querySelector('.bymatch').innerHTML = byMatchText(b.querySelector('[data-key]').value.trim(), b.querySelector('[data-key2]').value.trim());
+    if (ev.target.closest('#cfg-by') && (ev.target.matches('[data-key]') || ev.target.matches('[data-key2]'))) byMatchAll();
+  });
+  document.addEventListener('change', ev => {  // (where it is built: the code's, a variant's)
+    if (ev.target.closest('#cfg-editor [data-cpanel=where]') || ev.target.closest('#cfg-variants [data-f=machines], #cfg-variants [data-f=envs]')) byMatchAll();
   });
 }

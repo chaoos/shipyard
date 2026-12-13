@@ -10,7 +10,7 @@ import {$, api, esc, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
-import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
+import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cfgHash, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
 export function renderCfgEditor() {
@@ -80,7 +80,7 @@ export function renderCfgEditor() {
       run: `<div class="fields">${runFields(f, 'of the machine and environment')}</div>`});
   }
   const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
-  const withCmd = cmdOpen && kind === 'codes';
+  const withCmd = cmdOpen && kind === 'codes' && app.cfgTab !== 'history';  // (kept open: back on the form, there again)
   ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
     <div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(e.title || name)}</h3>
       <span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(id)}${isNew ? ' when added' : ''}</span>${isNew ? '' : `<button class="small" data-copy="${esc(name)}" title="Copy the id">Copy</button>`}
@@ -88,7 +88,7 @@ export function renderCfgEditor() {
       <span style="margin-left:auto" class="row">
         ${kind === 'machines' && !isNew ? '<button data-cfg="test" title="ssh, the root, git and the environment there">Test</button>' : ''}
         ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
-        ${kind === 'codes' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
+        ${kind === 'codes' && app.cfgTab !== 'history' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
         ${!isNew ? '<button data-cfg="delete">Delete</button>' : ''}
         ${app.cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
     ${file}
@@ -104,7 +104,7 @@ export function renderCfgEditor() {
   if (kind === 'codes' && name) bsOffer(name);
   validateCfg(); cfgStepMarks(); cfgMarks(); subSumAll(ed);
   if (app.cfgStep === 'summary') cfgSummary();
-  if (kind === 'codes' && app.cfgTab === 'form') cfgFlowsRender();
+  if (kind === 'codes' && app.cfgTab === 'form') { cfgFlowsRender(); byMatchAll(); }
   if (withCmd || (kind === 'codes' && app.cfgTab === 'form')) { app.cmdData = null; cfgPhRender(); cmdRefresh(); }
 }
 
@@ -114,11 +114,7 @@ function validateCfg() {
   const ed = $('#cfg-editor .editor');
   if (!ed || !app.cfgSel || app.cfgSel.kind !== 'codes' || app.cfgTab !== 'form') return;
   const fields = [...ed.querySelectorAll('[data-f]')];
-  const bsys = ed.querySelector('select[data-f=build_system]');
-  if (bsys && bsys.value !== 'custom' && !fields.some(e => e.dataset.f === 'configure' && e.value.trim())) {  // (the generated configure has {cmake_build_type})
-    for (const c of fields.filter(e => e.dataset.f === 'configure')) { c.classList.remove('invalid'); const m = c.parentElement.querySelector('.verr'); if (m) m.remove(); }
-    return;
-  }
+  const bsys = fields.find(e => e.dataset.f === 'build_system' && !e.closest('.sub'));
   const val = f => fields.filter(e => e.dataset.f === f).map(e => e.value || '').join('\n');
   const set = fields.filter(e => e.dataset.f === 'build_type').map(e => e.value.trim()).filter(Boolean);
   const used = /\{(cmake_)?build_type\}/.test(val('configure') + val('build') + val('install') + val('test') + val('vars'));
@@ -126,7 +122,8 @@ function validateCfg() {
   const bad = set.length && !used && !literal;
   for (const c of fields.filter(e => e.dataset.f === 'configure')) {
     const top = !c.closest('.sub');
-    const on = bad && (top || c.value.trim());  // (the code's configure, and those a machine or variant sets)
+    // (one with text, or the code's that runs: under a generated build system an empty one is the generated, which has {cmake_build_type})
+    const on = bad && (!!c.value.trim() || (top && (!bsys || bsys.value === 'custom')));
     c.classList.toggle('invalid', !!on);
     let msg = c.parentElement.querySelector('.verr');
     if (on && !msg) { msg = document.createElement('div'); msg.className = 'verr'; c.after(msg); }
@@ -209,7 +206,7 @@ async function cfgAction(what) {
       const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
       toast(`Saved ${r.title}: ${r.file}.` + moved, moved ? 8000 : 3000);
       await loadConfig();
-      if (r.id !== name) cfgHash(kind, r.id);  // (added: its id given)
+      if (r.id !== name) { app.cfgTabNext = app.cfgTab; cfgHash(kind, r.id); }  // (added: its id given; on the tab it was saved from)
     } else if (what === 'delete') {
       const t = titleOf(kind, name);
       if (!confirm(`Delete ${kind.slice(0, -1)} ${t}? (Its builds stay on the machines and in the history.)`)) return;
@@ -290,7 +287,7 @@ export function wireConfigEditor() {
       } else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
       const nw = document.querySelector('#cfg-editor .sub.coll:last-child:has([data-key][data-orig=""])'); if (nw) nw.querySelector('[data-key]').focus();
       bsMode(); if (app.cfgSel && app.cfgSel.kind === 'codes') bsOffer(app.cfgSel.name);
-      validateCfg();
+      validateCfg(); byMatchAll();
       return;
     }
     const rm = t.closest('[data-cfg-rm]');
@@ -301,7 +298,7 @@ export function wireConfigEditor() {
         const r = document.querySelector(`#cfg-runenvs .sub[data-envid="${s.dataset.envid}"]`); if (r) r.remove();
         const none = document.querySelector('#cfg-runenvs .renvnone'); if (none) none.hidden = !!document.querySelector('#cfg-runenvs .sub');
       }
-      s.remove(); validateCfg();
+      s.remove(); validateCfg(); byMatchAll();
     }
   });
   window.addEventListener('beforeunload', ev => { if ((view === 'config' && cfgChanged()) || (view === 'run' && app.runFormDirty)) { ev.preventDefault(); ev.returnValue = ''; } });

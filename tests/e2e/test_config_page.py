@@ -498,6 +498,9 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertEqual(self.save(pg)["file"], str(f))
     self.assertEqual(f.read_text(), text)
     expect(pg).to_have_url(re.compile(r"#/config/codes/newcode$"))
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Code newcode")
+    expect(pg.locator(f'{EDITOR} .tabs [data-ctab="toml"]')).to_have_class(ON)  # (on the tab it was added from)
+    expect(pg.locator("#cfg-raw")).to_have_value(text)
     c = self.sb.get("/api/config")["codes"]["newcode"]
     self.assertEqual(c["form"]["path"], str(self.sb.code))
     # the builds matrix has its row now
@@ -513,6 +516,17 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.save_refused(pg, "does not change")
     self.assertEqual(f.read_text(), text)
     self.assertFalse(self.cfg("machines/spare3.toml").exists())
+    expect(pg.locator(f'{EDITOR} .tabs [data-ctab="toml"]')).to_have_class(ON)  # (still on the TOML, as typed)
+    expect(pg.locator("#cfg-raw")).to_have_value(text.replace("[machines.spare2", "[machines.spare3"))
+
+  def test_new_code_no_explain_without_a_title(self):
+    """A new code's draft has its id: the placeholders' values asked for without a title, nothing refused."""
+    pg = self.edit("#/config/codes/_new")
+    pg.wait_for_timeout(1000)
+    self.assertEqual([f for f in pg.failed if "/api/config/explain" in f[1]], [])
+    self.field(pg, "code", "title").fill("a b")
+    pg.wait_for_timeout(1000)
+    self.assertEqual(pg.failed, [])
 
   def test_draft_of_toml_and_base(self):
     """/api/config-draft: a TOML draft gives its form (or its error, not a 400), the base said stale once the file changed."""
@@ -616,6 +630,38 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertTrue(self.cfg("codes/demo.toml").exists())  # (only it)
 
   # the history
+  def test_commands_not_on_history(self):
+    """The Commands drawer is the form's: not on History (nor its button); back on the Form, open again."""
+    pg = self.edit("#/config/codes/formcode")
+    pg.locator(f"{EDITOR} [data-cmd-open]").click()
+    expect(pg.locator("#cmdpanel")).to_be_visible()
+    self.tab(pg, "history")
+    expect(pg.locator(f"{EDITOR} .vhist")).to_be_visible()
+    expect(pg.locator("#cmdpanel")).to_have_count(0)
+    expect(pg.locator("[data-cmd-open]")).to_have_count(0)
+    self.tab(pg, "form")
+    expect(pg.locator("#cmdpanel")).to_be_visible()
+    pg.locator("[data-cmd-close]").click()
+
+  def test_other_entry_opens_on_form(self):
+    """The tab is the entry's: another machine or code opens on its Form; Open in History → still lands on History."""
+    pg = self.edit("#/config/codes/formcode")
+    self.tab(pg, "history")
+    pg.locator('#cfg-list a.item[href="#/config/codes/tomlcode"]').click()
+    expect(pg).to_have_url(re.compile(r"#/config/codes/tomlcode$"))
+    expect(pg.locator(f'{EDITOR} .tabs [data-ctab="form"]')).to_have_class(ON)
+    expect(pg.locator(f"{EDITOR} .csteps")).to_be_visible()
+    # a version of another (as a build links it): its dialog, then its History
+    pg.evaluate("""document.querySelector('#cfg-editor').insertAdjacentHTML('beforeend',
+      '<a id="vref" data-hopen="codes" data-hkey="formcode" data-hn="1" data-hlabel="Code formcode: version 1">v1</a>')""")
+    pg.locator("#vref").click()
+    pg.locator("#vhist-dlg [data-hgoto]").click()
+    expect(pg).to_have_url(re.compile(r"#/config/codes/formcode$"))
+    expect(pg.locator(f'{EDITOR} .tabs [data-ctab="history"]')).to_have_class(ON)
+    # and back to the first: its Form
+    pg.locator('#cfg-list a.item[href="#/config/codes/tomlcode"]').click()
+    expect(pg.locator(f'{EDITOR} .tabs [data-ctab="form"]')).to_have_class(ON)
+
   def test_history_shows_versions_and_restores_one(self):
     f = self.cfg("machines/spare.toml")
     v1 = f.read_text()

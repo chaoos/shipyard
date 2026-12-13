@@ -89,7 +89,11 @@ export function fromHash() {
     if ((rm[1] || null) !== app.runSel) { app.runSel = rm[1] || null; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runPick = null; runPoints.clear(); app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null; if (app.runSel) app.runNew = false; switched = true; }
   } else if (c) {
     view = 'config';
+    const was = app.cfgSel;
     app.cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
+    if (!was || !app.cfgSel || was.kind !== app.cfgSel.kind || was.name !== app.cfgSel.name) app.cfgTab = app.cfgTabNext || 'form';  // (another one: on its Form)
+    else if (app.cfgTabNext) app.cfgTab = app.cfgTabNext;
+    app.cfgTabNext = null;
   } else {
     view = 'builds';
     let alts = /^[\w.-]+(:[\w.\/:-]+)?@[\w.%\/:-]+$/.test(h) ? specSplits(h) : [];
