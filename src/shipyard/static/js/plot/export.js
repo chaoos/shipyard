@@ -1,0 +1,149 @@
+// A plot's downloads: SVG, PNG, its data (CSV), a matplotlib script
+import {app} from '../app.js';
+import {toast} from '../lib/util.js';
+import {studyTitle} from '../runs/study.js';
+import {PLOT_ERR, PLOT_MARKS, PLOT_PYLS, PLOT_PYMK, plotFns, plotLook, plotNum, plotTitle, plotXText, plotYText} from './data.js';
+import {plotAll, plotColor, plotDims, plotFigSvg, plotScale} from './svg.js';
+// --- downloads: made here (light) ---
+function plotSave(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+const plotFile = p => `${studyTitle()}-${String(p.name || 'plot').trim()}`.replace(/[^\w.-]+/g, '_');
+const PLOT_CSV = ['series', 'y', 'value', 'low', 'high', 'repeats', 'ideal'];
+const plotPanelCol = p => PLOT_CSV.includes(p.panels) ? 'plot' : p.panels;  // (a plot series: the column of each plot's value)
+function plotCsv(p, P) {
+  const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v), f = v => plotNum(v) ? String(+v.toPrecision(10)) : '';
+  const rows = [[...(P.panels ? [plotPanelCol(p)] : []), 'series', 'y', p.x, 'value', 'low', 'high', 'repeats', 'ideal']];
+  for (const pq of P.list) for (const l of pq.d.lines) l.pts.forEach((pt, j) => rows.push([...(P.panels ? [pq.v] : []), l.text, l.y, P.d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '']));
+  return rows.map(r => r.map(q).join(',')).join('\n') + '\n';
+}
+function plotPy(p, P) {
+  const d = P.d, xsc = plotScale(p, 'x'), ysc = plotScale(p, 'y');
+  const pyScale = (ax, sc, b) => sc.kind === 'log' ? `ax.set_${ax}scale("log"${b !== 10 ? `, base=${b}` : ''})\n`
+    : sc.kind === 'symlog' ? `ax.set_${ax}scale("symlog"${b !== 10 ? `, base=${b}` : ''}${sc.lin ? `, linthresh=${sc.lin}` : ''})\n`
+    : sc.kind === 'logit' ? `ax.set_${ax}scale("logit")\n` : sc.kind === 'asinh' ? `ax.set_${ax}scale("asinh"${sc.lin ? `, linear_width=${sc.lin}` : ''})\n` : '';
+  const has = o => !!o && Object.keys(o).length > 0, ind = t => t.replace(/^(?=.)/gm, '    ');
+  const py = v => JSON.stringify(v), name = plotFile(p);
+  const loc = {'top right': 'upper right', 'top left': 'upper left', 'bottom right': 'lower right', 'bottom left': 'lower left'}[p.legend || 'top right'];
+  const ls = P.list.flatMap(q => q.d.lines), two = !d.cat && ls.flatMap(l => l.pts).every(q => Number.isInteger(Math.log2(q.x)));
+  const colors = {}, marks = {}, styles = {};
+  for (const q of P.list) q.d.lines.forEach((l, li) => {  // (a line: the same colour, line and marker in each plot)
+    const j = P.idx ? P.idx.get(l.label) ?? li : li, lk = plotLook(p, l, j);
+    if (!(l.text in colors)) {
+      colors[l.text] = plotColor(p, l, j, 'light'); styles[l.text] = PLOT_PYLS[lk.dash];
+      marks[l.text] = PLOT_PYMK[lk.mark || (!lk.own && lk.dash !== 'none' && l.pts.length === 1 ? PLOT_MARKS[j % PLOT_MARKS.length] : '')] || '';
+    }
+  });
+  const fns = d.cat ? [] : plotFns(p, P.lines.length, 'light', d.vars), pyNum = v => v === null ? 'None' : String(v);
+  const title = plotTitle(p, d), legend = loc && (P.lines.length > 1 || (p.y || []).length > 1 || fns.length > 0);
+  const axes = `${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${d.cat ? '' : pyScale('x', xsc, xsc.base || (two ? 2 : 10))}${pyScale('y', ysc, ysc.base || 10)}${ysc.kind === 'log' ? `ax.yaxis.set_major_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n` : ''}${ysc.kind === 'linear' ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && xsc.kind === 'log' && (xsc.base || 2) === 2 && !d.cat ? `ax.set_xticks(sorted({num(r[${py(p.x)}]) for r in ${P.panels && p.share_x ? 'ROWS' : 'rows'}}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n` : ''}ax.grid(True, alpha=0.3)\n`;
+  const main = !P.panels ? `fig, ax = plt.subplots(figsize=(7.6, 4.4))
+draw(ax, ROWS)
+ax.set_xlabel(XLABEL)
+ax.set_ylabel(YLABEL)
+ax.set_title(${py(title)}, loc="left")
+${legend ? `ax.legend(*ordered(*ax.get_legend_handles_labels()), loc=${py(loc)})\n` : ''}` : `PLOTS = ${py(P.list.filter(q => !q.d.none).map(q => [String(q.v), q.title]))}  # (each plot: its ${p.panels}, its title)
+${(({pw, ph}) => `COLUMNS = ${P.cols}
+fig, axes = plt.subplots(${P.rows}, COLUMNS, figsize=(${pw / 100 * P.cols}, ${ph / 100 * P.rows + (title ? .4 : 0)}), sharex=${p.share_x ? 'True' : 'False'}, sharey=${p.share_y ? 'True' : 'False'}, squeeze=False)`)(plotDims(p, P))}
+for k, (key, title) in enumerate(PLOTS):
+    ax = axes[k // COLUMNS][k % COLUMNS]
+    draw(ax, [r for r in ROWS if r[${py(plotPanelCol(p))}] == key])
+    ax.set_title(title, loc="left", fontsize=11)
+    if ${p.share_x ? 'k + COLUMNS >= len(PLOTS)' : 'True'}:  # (shared x: under the bottom row only)
+        ax.set_xlabel(XLABEL)
+        ax.xaxis.set_tick_params(labelbottom=True)
+    if ${p.share_y ? 'k % COLUMNS == 0' : 'True'}:  # (shared y: in the left column only)
+        ax.set_ylabel(YLABEL)
+for ax in axes.flat[len(PLOTS):]:
+    ax.set_visible(False)
+${legend ? `handles = {}  # (the legend: each line once, in the first plot)
+for ax in axes.flat[:len(PLOTS)]:
+    for h, label in zip(*ax.get_legend_handles_labels()):
+        handles.setdefault(label, h)
+axes[0][0].legend(*ordered(list(handles.values()), list(handles.keys())), loc=${py(loc)})
+` : ''}${title ? `fig.suptitle(${py(title)}, x=0.01, ha="left", fontweight="bold")\n` : ''}`;
+  return `#!/usr/bin/env python3
+"""${title.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}: study ${studyTitle()}, as shipyard's tab Plot drew it. python3 ${name}.py writes ${name}.pdf and ${name}.png.
+The points: ${PLOT_ERR.find(e => e[0] === (p.error || 'std'))[1]} error bars, ${p.stat || 'mean'} of the repeats (the data below: also the plot's "data" download)${P.panels ? `; a plot per ${p.panels}` : ''}."""
+import csv
+import io
+
+import matplotlib.pyplot as plt
+${fns.length ? 'from math import cos, e, exp, log, log2, log10, pi, sin, sqrt, tan  # noqa: F401 (the functions\' names)\n' : ''}${has(p.offsets) ? 'from matplotlib.transforms import ScaledTranslation\n' : ''}${ysc.kind === 'log' ? 'from matplotlib.ticker import LogFormatter\n' : ''}
+DATA = """${plotCsv(p, P).replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}"""
+COLORS = ${py(colors)}
+MARKERS = ${py(marks)}  # ("": none)
+LINESTYLES = ${py(styles)}
+${fns.length ? `FUNCTIONS = [  # (y = f(x), drawn into ${P.panels ? 'each plot' : 'the plot'} over the x of its points, or from, to)
+${fns.map(f => `    dict(f=lambda x: ${f.e.py}, label=${py(f.label)}, color=${py(f.c)}, linestyle=${py(PLOT_PYLS[f.look.dash])}, marker=${py(PLOT_PYMK[f.look.mark] || '')}, start=${pyNum(f.from)}, end=${pyNum(f.to)}),`).join('\n')}
+]
+LOG_X = ${!d.cat && xsc.kind === 'log' ? 'True' : 'False'}  # (the functions' points: evenly along a log x-axis)
+` : ''}
+CATEGORIES = ${d.cat ? 'True' : 'False'}  # (x: names, not numbers)
+XLABEL = ${py(plotXText(p, d))}
+YLABEL = ${py(plotYText(p, d))}
+${has(p.offsets) ? `OFFSETS = ${py(Object.fromEntries(ls.filter(l => (p.offsets || {})[l.label]).map(l => [l.text, p.offsets[l.label] / 100])))}  # (lines moved sideways by hand, in inches: their values as they are)\n` : ''}
+ROWS = list(csv.DictReader(io.StringIO(DATA)))
+ORDER = ${py([...new Set([...ls.map(l => l.text), ...fns.map(f => f.label)])])}  # (the legend: the lines, then the functions)
+num = lambda v: float(v) if v != "" else float("nan")  # noqa: E731
+
+
+def ordered(handles, labels):
+    """The legend's entries in the order of ORDER."""
+    pairs = sorted(zip(handles, labels), key=lambda hl: ORDER.index(hl[1]) if hl[1] in ORDER else len(ORDER))
+    return [h for h, _ in pairs], [label for _, label in pairs]
+
+
+def draw(ax, rows):
+    """The lines of a plot: rows, those of DATA in it."""
+    for label in dict.fromkeys(r["series"] for r in rows):
+        rs = [r for r in rows if r["series"] == label]
+        x = [r[${py(p.x)}] if CATEGORIES else num(r[${py(p.x)}]) for r in rs]
+        y = [num(r["value"]) for r in rs]
+        err = [[v - num(r["low"]) for v, r in zip(y, rs)], [num(r["high"]) - v for v, r in zip(y, rs)]]
+        ax.errorbar(x, y, yerr=err, color=COLORS.get(label), marker=MARKERS.get(label) or None, markersize=5,
+                    linestyle=LINESTYLES.get(label, "-"), linewidth=1.8, capsize=3, label=label${has(p.offsets) ? `,
+                    transform=ax.transData + ScaledTranslation(OFFSETS.get(label, 0), 0, fig.dpi_scale_trans)` : ''})
+        if any(r["ideal"] for r in rs):
+            ax.plot(x, [num(r["ideal"]) for r in rs], linestyle="--", linewidth=1.2, color=COLORS.get(label), alpha=0.6)
+${fns.length ? `    xs = sorted({num(r[${py(p.x)}]) for r in rows if r[${py(p.x)}] != ""})
+    for fn in FUNCTIONS:
+        lo = fn["start"] if fn["start"] is not None else (xs[0] if xs else None)
+        hi = fn["end"] if fn["end"] is not None else (xs[-1] if xs else None)
+        if lo is None or hi is None or hi < lo:
+            continue
+        if LOG_X and lo > 0:
+            grid = [lo * (hi / lo) ** (k / 240) for k in range(241)]
+        else:
+            grid = [lo + (hi - lo) * k / 240 for k in range(241)]
+        at = [x for x in xs if lo <= x <= hi]  # (its markers: at the x of the points)
+        grid = sorted(set(grid) | set(at))
+
+        def val(x, f=fn["f"]):
+            try:
+                return float(f(x))
+            except (ArithmeticError, ValueError, TypeError):
+                return float("nan")
+        ax.plot(grid, [val(x) for x in grid], color=fn["color"], linestyle=fn["linestyle"], linewidth=1.6,
+                marker=fn["marker"] or None, markevery=[grid.index(x) for x in at], markersize=5, label=fn["label"])
+` : ''}${ind(axes)}
+
+${main}fig.tight_layout()
+fig.savefig(${py(name + '.pdf')})
+fig.savefig(${py(name + '.png')}, dpi=200)
+`;
+}
+export function plotDownload(i, kind) {
+  const p = app.runPlot.plots[i], P = plotAll(p), name = plotFile(p), {W, H} = plotDims(p, P);
+  if (P.none) return toast('Nothing to download: the plot has no points');
+  if (kind === 'csv') return plotSave(name + '.csv', new Blob([plotCsv(p, P)], {type: 'text/csv'}));
+  if (kind === 'py') return plotSave(name + '.py', new Blob([plotPy(p, P)], {type: 'text/x-python'}));
+  const svg = plotFigSvg(p, P, 'light', false);
+  if (kind === 'svg') return plotSave(name + '.svg', new Blob([svg], {type: 'image/svg+xml'}));
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = W * 2; c.height = H * 2;
+    const g = c.getContext('2d'); g.scale(2, 2); g.drawImage(img, 0, 0);
+    c.toBlob(b => plotSave(name + '.png', b), 'image/png');
+  };
+  img.onerror = () => toast('The PNG could not be made: download the SVG', 6000);
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}

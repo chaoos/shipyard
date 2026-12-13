@@ -4,8 +4,11 @@ import {progText} from '../builds/detail.js';
 import {buildBadge, deletedHtml, oldBadge, oldHtml, oldWhy, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
 import {$, ago, api, badge, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
-import {buildInfo, buildKey, errHtml, formDirty, markFields, plotTabHtml, postHtml, runPrevBusy, runsNew, schedulePreview, startNewStudy, studyEditorHtml, unitOf} from '../page.js';
+import {buildInfo, buildKey, errHtml, formDirty, markFields, runPrevBusy, runsNew, schedulePreview, startNewStudy, studyEditorHtml} from '../page.js';
+import {unitOf} from '../plot/svg.js';
+import {plotTabHtml} from '../plot/tab.js';
 import {movable, valuesText} from './dialogs.js';
+import {postHtml} from './post.js';
 import {DONE_CHIP, RUN_ENDED, RUN_FAILED, UNDER_WAY, WARM_TIP, bOn, bselKey, countChips, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, trialStatesHtml, warmBadge} from './study.js';
 import {verifyHtml, verifyTabLabel} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)

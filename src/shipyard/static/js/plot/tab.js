@@ -1,0 +1,309 @@
+// The Plot tab: its plots' cards and figures, the data loaded for them, editing them
+import {app} from '../app.js';
+import {oldHtml} from '../history.js';
+import {$, api, badge, esc, itemsHtml, toast} from '../lib/util.js';
+import {loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
+import {repsArg, repsHtml, repsText, trialArg} from '../runs/study.js';
+import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotRuns} from './data.js';
+import {plotDownload} from './export.js';
+import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotScale, unitOf} from './svg.js';
+// --- the tab ---
+function plotDefaults(tpl) {  // (new plots from a template: what the study's runs suggest)
+  const runs = plotRuns(), o = app.runPlot.out || {}, axes = o.axes || [], nums = plotFields(o.runs || []).numbers;
+  const vary = axes.filter(a => plotDistinct(runs, a).length > 1), numeric = a => runs.length && runs.every(r => plotNum(plotField(r, a)));
+  let x = ['nodes', 'ntasks', 'ranks', 'gpus', 'threads'].find(a => vary.includes(a)) || vary.find(numeric) || vary[0] || (plotNum((runs[0] || {}).nnodes) ? 'nodes' : axes[0] || '');
+  const time = nums.find(n => /time|elapsed|sec|dur|wall/i.test(n) && n !== 'elapsed_s') || nums.find(n => n !== 'node_hours' && n !== 'elapsed_s') || 'elapsed_s';
+  const rate = nums.find(n => /flop|rate|throughput|per_s|bandwidth|gb|perf/i.test(n)) || time;
+  const rest = vary.filter(a => a !== x), multi = new Set(runs.map(r => r.target)).size > 1;
+  const series = multi ? 'machine' : rest[0] || '', fixed = {};
+  rest.filter(a => a !== series).forEach(a => { fixed[a] = plotDistinct(runs, a)[0]; });
+  const names = new Set(app.runPlot.plots.map(p => p.name)), uniq = n => { let m = n, i = 2; while (names.has(m)) m = `${n}${i++}`; names.add(m); return m; };
+  const base = {template: tpl, x, series, fixed, stat: 'mean', error: 'std', lines: true, markers: true, legend: 'top right'};
+  if (tpl === 'strong') return [{...base, name: uniq('strong scaling'), y: [time], as: 'value', scaling: 'strong', x_scale: 'log', y_scale: 'log', ideal: true},
+    {...base, name: uniq('efficiency'), y: [time], as: 'efficiency', scaling: 'strong', x_scale: 'log', ideal: true}];
+  if (tpl === 'weak') return [{...base, name: uniq('weak scaling'), y: [time], as: 'value', scaling: 'weak', x_scale: 'log', ideal: true},
+    {...base, name: uniq('efficiency'), y: [time], as: 'efficiency', scaling: 'weak', x_scale: 'log', ideal: true}];
+  if (tpl === 'throughput') return [{...base, name: uniq('throughput'), y: [rate], as: 'per_x', scaling: 'strong', x_scale: 'log', ideal: true}];
+  return [{...base, name: uniq('plot'), y: [time], as: 'value', scaling: 'strong', ideal: false}];
+}
+export function plotTabHtml() {
+  if (app.runSel && !app.runNew && (!app.runPost || app.runPost.name !== app.runSel)) setTimeout(loadPost, 0);  // (another study: its own)
+  if (!app.runPost || app.runPost.name !== app.runSel || !app.runPost.form || !app.runPlot || app.runPlot.name !== app.runSel) {
+    if (app.runPost && app.runPost.error && !app.runPost.form) return `<div class="banner err" style="margin-top:8px">${esc(app.runPost.error)}</div>`;
+    return '<p class="meta pulse" style="padding:8px">loading…</p>';
+  }
+  const o = app.runPlot.out, dirty = plotDirty();
+  const head = `<div class="row" style="margin:8px 0"><button class="primary${app.runPlot.saving ? ' busy' : ''}" data-plsave ${dirty && !app.runPlot.saving ? '' : 'disabled'}>Save</button>
+    <button data-plrevert ${dirty ? '' : 'disabled'}>Revert</button>
+    <span class="meta">${dirty ? 'not saved yet: saving writes the plots into study.toml' : app.runPlot.plots.length ? 'as saved' : ''}</span>
+    <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
+    ${oldHtml(o && (o.runs || []).filter(r => (r.outdated || []).length).length)}${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
+    <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: the completed runs in the results${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
+  if (!o) return head + `<p class="meta${app.runPlot.busy ? ' pulse' : ''}" style="padding:8px">${app.runPlot.busy ? 'taking the values from the runs…' : ''}</p>`;
+  if (o.error) return head + `<div class="banner err" style="margin-top:8px">${esc(o.error)}</div>`;
+  app.runPlot.cache = [];
+  const cards = app.runPlot.plots.map((p, i) => plotCardHtml(p, i)).join('');
+  return head + (cards || `<p class="meta" style="padding:8px">No plots yet: <b>+ Plot…</b> — <i>strong scaling</i> (time over ${esc((o.axes || []).includes('nodes') ? 'nodes' : 'the resources')}, log–log, with the ideal line; and the parallel efficiency), <i>weak scaling</i>, <i>throughput</i> (a value per node), or <i>free</i> (any x, any y, any series).</p>`);
+}
+// an axis's scale (a dropdown), with its base (log, symlog) and linear range (symlog, asinh)
+function plotScaleCtl(p, ax, cat = false) {
+  if (cat) return `<label title="the x are names, not numbers (categories): no scale">x scale <select disabled style="width:auto"><option>categories</option></select></label>`;
+  const sc = plotScale(p, ax), o = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`;
+  const base = ['log', 'symlog'].includes(sc.kind) ? `<label title="the base of the log (auto: 10${ax === 'x' ? '; 2 where the x are powers of 2' : ''})">base <select data-pk="${ax}_base" style="width:auto">${PLOT_BASES.map(([v, l]) => o(v, p[ax + '_base'] === undefined ? '' : String(+p[ax + '_base']), l)).join('')}${p[ax + '_base'] && !PLOT_BASES.some(([v]) => +v === +p[ax + '_base']) ? o(String(p[ax + '_base']), String(p[ax + '_base']), String(p[ax + '_base'])) : ''}</select></label>` : '';
+  const lin = ['symlog', 'asinh'].includes(sc.kind) ? `<label title="${sc.kind === 'symlog' ? 'linthresh: linear within ± this (empty: 2)' : 'linear_width: about linear within ± this (empty: 1)'}">linear ± <input type="number" data-pk="${ax}_linthresh" value="${esc(p[ax + '_linthresh'] ?? '')}" placeholder="${sc.kind === 'symlog' ? 2 : 1}" min="0" step="any" style="width:70px"></label>` : '';
+  return `<label title="${esc(PLOT_SCALE_TIP)}">${ax} scale <select data-pk="${ax}_scale" style="width:auto">${PLOT_SCALES.map(([v, l]) => o(v, sc.kind, l)).join('')}</select></label>${base}${lin}`;
+}
+// open or closed, by its place in the list (not saved): the first open at first, a new one or a copy open
+const plotOpen = i => (app.runPlot.open || [])[i] ?? i === 0;
+function plotOpenSplice(i, del, ...add) { const o = app.runPlot.plots.map((_, j) => plotOpen(j)); o.splice(i, del, ...add); app.runPlot.open = o; }
+function plotCardHtml(p, i) {
+  const open = plotOpen(i), what = `${(p.y || []).join(', ') || '–'}${p.as && p.as !== 'value' ? ` (${(PLOT_AS.find(a => a[0] === p.as) || [, p.as])[1]})` : ''} over ${p.x || '–'}${p.series ? `, a line per ${p.series}` : ''}${p.panels ? `, a plot per ${p.panels}` : ''}`;
+  const head = `<div class="row"><a class="subtog" data-pltog title="${open ? 'Close' : 'Open'}">▸</a><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
+      <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span><span class="meta plsum" data-pltog title="Open">${esc(what)}</span>
+      <span style="margin-left:auto;gap:4px" class="row"><span class="meta">download</span>
+      <button class="small" data-pldl="svg" title="The plot as SVG (light)">SVG</button><button class="small" data-pldl="png" title="The plot as PNG (light, 2×)">PNG</button>
+      <button class="small" data-pldl="csv" title="Its points: x, value, error bar, repeats, ideal (CSV)">data</button><button class="small" data-pldl="py" title="A matplotlib script with the data in it: python3 NAME.py writes NAME.pdf and NAME.png">script</button>
+      <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>`;
+  if (!open) { app.runPlot.cache[i] = null; return `<div class="plotcard closed" data-plot="${i}">${head}</div>`; }
+  const runs = plotRuns(), o = app.runPlot.out || {}, {values, numbers} = plotFields(o.runs || []);
+  const more = plotRunFields(runs), axes = (o.axes || []).concat(more);  // (machine, commit, version: to fix too)
+  const opt = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l ?? v)}</option>`;
+  const sel = (k, cur, opts, title, w) => `<select data-pk="${k}" style="width:auto${w ? ';max-width:' + w : ''}" title="${esc(title || '')}">${opts.map(o2 => Array.isArray(o2) ? opt(o2[0], cur, o2[1]) : opt(o2, cur)).join('')}${opts.some(o2 => String(Array.isArray(o2) ? o2[0] : o2) === String(cur ?? '')) ? '' : opt(cur, cur, `${cur} (not in the runs)`)}</select>`;
+  const chk = (k, l, title, def = false) => `<label title="${esc(title)}"><input type="checkbox" data-pk="${k}" ${(p[k] ?? def) ? 'checked' : ''}> ${l}</label>`;
+  const txt = (k, ph, w, title) => `<input type="text" data-pk="${k}" value="${esc(p[k] || '')}" placeholder="${esc(ph)}" style="width:${w}" spellcheck="false" title="${esc(title)}">`;
+  const xs = [...new Set([...values, ...numbers, 'machine', ...more])];
+  const as = p.as || 'value';
+  const P = plotAll(p), d = P.d;
+  app.runPlot.cache[i] = P;
+  const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && a !== p.panels && plotDistinct(runs, a).length > 1), ...Object.keys(p.fixed || {}).filter(a => a !== p.panels)])];
+  const fixedHtml = others.map(a => `<label title="only the runs with this ${esc(a)} (all: they are mixed into the points)">${esc(a)} <select data-pfix="${esc(a)}" style="width:auto">${opt('', (p.fixed || {})[a] ?? '', 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String((p.fixed || {})[a] ?? ''), String(v))).join('')}</select></label>`).join('');
+  const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (${(sp => sp ? `in ${Object.keys(sp).length} units: choose one` : 'not in the runs')((app.runPost && app.runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(app.runPost.form)) : {})[y])})`)}</select>`}${p.y.length > 1 ? `<button class="small" data-pyrm="${j}" title="Remove this y">✕</button>` : ''}</span>`).join('');
+  const has = k => p[k] && Object.keys(p[k]).length;
+  const mode = plotDark() ? 'dark' : 'light', selS = (attr, cur, opts, title, auto) => `<select ${attr} class="psel${cur ? ' on' : ''}" title="${esc(title)}">${auto ? `<option value="">${esc(auto)}</option>` : ''}${opts.map(([v, l]) => opt(v, cur || '', l)).join('')}</select>`;
+  const resets = (has('offsets') ? '<button class="small" data-poffreset title="Every line where its values are again">no shifts</button>' : '')
+    + (has('colors') ? '<button class="small" data-pcolreset title="The default colours again">default colours</button>' : '') + (has('line_styles') || has('marker_styles') ? '<button class="small" data-pstyreset title="The lines and markers of the plot again (lines, markers)">default styles</button>' : '') + (has('labels') ? '<button class="small" data-plabreset title="The labels of the line label again">default labels</button>' : '');
+  const colors = P.lines.map((l, li) => { const lk = plotLook({...p, line_styles: {}, marker_styles: {}}, l, li); return `<span class="row pline" style="gap:5px"><span class="meta">line</span><input type="color" data-pcol="${esc(l.label)}" value="${plotColor(p, l, li, mode)}" title="the colour of ${esc(l.label)}" style="width:26px;height:20px;padding:0;border:0;background:none"><span class="meta" title="move the line sideways">x-shift</span><input type="number" data-poff="${esc(l.label)}" value="${esc(String((p.offsets || {})[l.label] || 0))}" step="1" min="-200" max="200" class="poff${(p.offsets || {})[l.label] ? ' on' : ''}" title="move ${esc(l.label)} sideways by this many pixels (negative: left), e.g. when its markers lie on top of another line's; its values stay as they are">${selS(`data-plsty="${esc(l.label)}"`, (p.line_styles || {})[l.label], PLOT_LS, `the line of ${l.label} (default: the plot's, lines)`, `${(PLOT_LS.find(x => x[0] === lk.dash) || [, ''])[1]} (plot's)`)}${selS(`data-pmk="${esc(l.label)}"`, (p.marker_styles || {})[l.label], PLOT_MS, `the marker of ${l.label} (default: the plot's, markers: a shape per line)`, `${lk.mark ? (PLOT_MS.find(x => x[0] === lk.mark) || [, ''])[1] : 'no marker'} (plot's)`)}<input type="text" data-plabel="${esc(l.label)}" value="${esc((p.labels || {})[l.label] || '')}" placeholder="${esc(l.text)}" class="plab" spellcheck="false" title="its label in the legend (empty: the line label below, ${esc(p.label || plotLineLabel(p))}); {NAME} of a value is filled in"></span>`; }).join('');
+  const fnRows = (p.functions || []).map((f, j) => {
+    const e = String(f.expr || '').trim() ? plotExpr(f.expr) : null, c = f.color || PLOT_PAL[mode][(P.lines.length + j) % 8];
+    return `<span class="row pline" data-pfn="${j}" style="gap:3px"><span class="meta">y =</span><input type="text" data-fk="expr" value="${esc(f.expr || '')}" placeholder="2*x + 1" class="mono${e && e.error ? ' bad' : ''}" style="width:150px" spellcheck="false" title="${esc(e && e.error ? e.error : 'a function of x: numbers, x, + - * / ^ (2x: 2*x), ( ), pi, e, sqrt, exp, log (natural), log2, log10, abs, sin, cos, tan, min, max, pow')}">
+      <input type="color" data-fk="color" value="${c}" title="its colour" style="width:26px;height:20px;padding:0;border:0;background:none">${selS('data-fk="line_style"', f.line_style || 'solid', PLOT_LS, 'its line')}${selS('data-fk="marker"', f.marker || 'none', PLOT_MS, 'its markers: at the x of the plot\'s points')}
+      <input type="text" data-fk="label" value="${esc(f.label || '')}" placeholder="${esc(e && !e.error ? `y = ${e.text}` : 'its label')}" class="plab" spellcheck="false" title="its label in the legend; {NAME} of a value is filled in">
+      <span class="meta" title="its x range (empty: the plot's points')">x</span><input type="text" data-fk="from" value="${esc(f.from ?? '')}" placeholder="from" style="width:52px" title="from this x (empty: the smallest x of the points)"><span class="meta">–</span><input type="text" data-fk="to" value="${esc(f.to ?? '')}" placeholder="to" style="width:52px" title="to this x (empty: the largest x of the points)">
+      <button class="small" data-pfnrm="${j}" title="Remove this function">✕</button></span>`;
+  }).join('');
+  const vars = d.vars || {}, perLine = [...(p.series ? [p.series] : []), ...('y' in vars ? [] : ['y'])];
+  const chips = [...Object.keys(vars).filter(n => n !== p.series && n !== p.panels).map(n => [n, n === 'nruns' && !plotFields(plotRuns()).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`]),
+    ...(p.panels ? [[p.panels, `${p.panels}: each plot's (of the plot series: in its title, its lines' labels)`]] : [])];
+  const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor${n === 'nruns' ? '' : ` (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})`}"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
+  const pk = app.runPlot.pick && app.runPlot.pick.i === i ? app.runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
+  const pick = pd && pd.lines[pk.li] && pd.lines[pk.li].pts[pk.pi];
+  const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
+    <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${esc(r.name)}" title="Leave this run out of the results (Post-process → Runs: unticked there; saved with Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
+  return `<div class="plotcard" data-plot="${i}">
+    ${head}
+    <div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label>${plotScaleCtl(p, 'x', d.cat)}
+      <label>y ${yRows}</label><button class="small" data-pyadd title="Another number on the same axis (same unit)">+ y</button>${plotScaleCtl(p, 'y')}
+      <label>as ${sel('as', as, PLOT_AS, 'speedup t₀/t and the efficiency take the time at the smallest x of each line as t₀ (strong: t₀·x₀/(x·t); weak: t₀/t); per x: the value divided by x (e.g. GFLOP/s per node)')}</label>
+      ${as !== 'value' && as !== 'per_x' || p.ideal ? `<label>scaling ${sel('scaling', p.scaling || 'strong', [['strong', 'strong'], ['weak', 'weak']], 'strong: the same problem on more (ideal: t₀·x₀/x); weak: the problem grows with x (ideal: t₀)')}</label>` : ''}
+      ${chk('ideal', 'ideal line', 'the ideal of each line, from its first point (dashed)')}</div>
+    <div class="plotctl"><label title="a plot per value of this, side by side (columns of them in a row); in each the lines of the series">plot series ${sel('panels', p.panels || '', [['', 'none'], ...more.filter(v => v !== p.x && v !== p.series).map(v => [v, v]), ...values.filter(v => v !== p.x && v !== p.series).map(v => [v, v])], 'a plot per value of this, side by side (a plot series)')}</label>
+      ${p.panels ? `<label title="the plots in a row; then the next row (empty: ${Math.min(P.list.length || 1, 3)})">columns <input type="number" data-pk="columns" value="${esc(p.columns ?? '')}" placeholder="${Math.min(P.list.length || 1, 3)}" min="1" step="1" style="width:56px"></label>
+        ${chk('share_x', 'shared x', 'one x-axis range in all the plots (its numbers under the bottom row only)')}${chk('share_y', 'shared y', 'one y-axis range in all the plots (its numbers in the left column only)')}
+        <label>plot title ${txt('panel_title', `${p.panels} = {${p.panels}}`, '150px', 'the title of each plot: {NAME} of its value filled in; the figure\'s title (title, below) above them all')}</label>` : ''}</div>
+    <div class="plotctl"><label>series ${sel('series', p.series || '', [['', 'none'], ...more.filter(v => v !== p.x && v !== p.panels).map(v => [v, v]), ...values.filter(v => v !== p.x && v !== p.panels).map(v => [v, v])], 'a line (and colour) per value of this')}</label>
+      ${fixedHtml ? `<span class="meta">fixed:</span>${fixedHtml}` : ''}</div>
+    <div class="plotctl"><label>point ${sel('stat', p.stat || 'mean', [['mean', 'mean'], ['median', 'median'], ['min', 'minimum']], 'how the repeats of a point make the point')}</label>
+      <label>error bars ${sel('error', p.error || 'std', PLOT_ERR, 'the spread of the repeats: standard deviation; standard error of the mean (σ/√n); 95% confidence interval of the mean (t-distribution); their minimum and maximum; derived (speedup, efficiency): the relative errors of t₀ and t combined')}</label>
+      ${chk('lines', 'lines', 'lines between the points', true)}${chk('markers', 'markers', 'a marker on each point (a shape per line)', true)}
+      <label>legend ${sel('legend', p.legend || 'top right', ['top right', 'top left', 'bottom right', 'bottom left', 'none'])}</label></div>
+    <div class="plotctl"><label>title ${txt('title', p.name, '200px', 'empty: its name; {NAME} of a value with one value in the plot is filled in (e.g. N = {N}), and arithmetic of it as in a placeholder (V = {prod(lattice)})')}</label><label>x label ${txt('xlabel', p.x, '150px', 'e.g. nodes; {NAME} of a value is filled in')}</label><label>y label ${txt('ylabel', plotLabelY({...p, ylabel: ''}), '180px', 'e.g. time per step [s]; {NAME} of a value is filled in')}</label>
+      ${P.lines.length > 1 || p.label ? `<label>line label ${txt('label', plotLineLabel(p), '170px', 'the label of each line in the legend: {NAME} of its series value, {y} its number, {nruns} its runs, or a value with one value in the plot (a line\'s own label: beside its colour)')}</label>` : ''}</div>
+    ${chipsHtml}${colors ? `<div class="plotctl plines">${colors}${resets ? `<span class="row" style="gap:6px">${resets}</span>` : ''}</div>` : ''}
+    <div class="plotctl plines">${fnRows}<button class="small" data-pfnadd title="A line y = f(x) drawn into the plot, e.g. 2*x + 1 (its colour, line, markers, label as a line's)">+ function</button></div>
+    <div class="plotfig" data-fig="${i}">${plotFigHtml(p, i, P)}</div>${pickHtml}<div class="plottip"></div></div>`;
+}
+function plotFigHtml(p, i, P) {
+  P = P || plotAll(p); app.runPlot.cache[i] = P;
+  const warn = (P.warn.length ? `<div class="banner warn" style="margin:6px 0">${itemsHtml(P.warn, x => x)}</div>` : '') + (P.note ? `<p class="meta" style="margin:4px 0">${esc(P.note)}</p>` : '');
+  if (P.none) return warn + `<p class="meta" style="padding:8px">${P.none}</p>`;
+  return warn + plotFigSvg(p, P, plotDark() ? 'dark' : 'light');
+}
+export function rerenderPlot() { const el = $('#pl'); if (el) el.innerHTML = plotTabHtml(); }
+function rerenderPlotCard(i) {
+  if (rerenderPlotCard.busy) return;  // (a field left while the card is drawn anew: its change is in already)
+  rerenderPlotCard.busy = true;
+  try { plotCardAnew(i); } finally { rerenderPlotCard.busy = false; }
+}
+function plotCardAnew(i) {
+  const c = document.querySelector(`.plotcard[data-plot="${i}"]`);
+  if (!c) return rerenderPlot();
+  const ae = document.activeElement, k = ae && c.contains(ae) ? ae.dataset.pk || null : null;
+  c.outerHTML = plotCardHtml(app.runPlot.plots[i], i);
+  updatePlotHead();
+  if (k) { const e = document.querySelector(`.plotcard[data-plot="${i}"] [data-pk="${k}"]`); if (e) e.focus(); }
+}
+function updatePlotHead() {
+  const sv = $('[data-plsave]'), rv = $('[data-plrevert]'), dirty = plotDirty();
+  if (sv) sv.disabled = !dirty || app.runPlot.saving; if (rv) rv.disabled = !dirty;
+  const m = sv && sv.parentElement.querySelector('.meta'); if (m) m.textContent = dirty ? 'not saved yet: saving writes the plots into study.toml' : app.runPlot.plots.length ? 'as saved' : '';
+}
+export async function loadPlotData() {
+  if (!app.runPost || !app.runPost.form || !app.runPlot || app.runPlot.name !== app.runSel) return;
+  const seq = app.runPlot.seq = (app.runPlot.seq || 0) + 1;
+  app.runPlot.busy = true; if (!app.runPlot.out) rerenderPlot();
+  let out;
+  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, trial: trialArg(), outdated: true}); }
+  catch (e) { out = {error: e.message}; }
+  if (seq !== app.runPlot.seq || app.runTab !== 'plot') return;
+  app.runPlot.busy = false; app.runPlot.out = out; rerenderPlot();
+}
+// --- editing ---
+function plotSet(i, k, v) {
+  const p = app.runPlot.plots[i], old = p[k];
+  if (k === 'panels' && old && v !== old && String(p.panel_title || '').includes(`{${old}`)) delete p.panel_title;  // (its title: of the plot series before)
+  if (/^[xy]_(base|linthresh)$/.test(k) && v !== '' && v !== undefined) v = +v > 0 ? +v : '';
+  if (v === '' || v === undefined) delete p[k]; else p[k] = v;
+  if (/^[xy]_scale$/.test(k) && v === 'linear') delete p[k];
+  if (k === 'columns' && p.columns !== undefined) { const c = Math.round(+p.columns); if (c >= 1) p.columns = c; else delete p.columns; }
+  if ((k === 'x' || k === 'series') && p.panels === v) delete p.panels;  // (x, series: not also a plot each)
+  if (k === 'x' || k === 'series' || k === 'panels') {  // (what is x, series or a plot each is no longer fixed)
+    const f = {...(p.fixed || {})}; delete f[p.x]; delete f[p.series]; delete f[p.panels]; p.fixed = f;
+  }
+}
+export function wirePlot() {
+  $('#run-view').addEventListener('input', ev => {
+    const t = ev.target, c = t.closest('.plotcard');
+    if (app.runPlot && c && t.matches('input[data-poff]')) {  // (a line moved sideways: the figure only, the field keeps its focus)
+      const i = +c.dataset.plot, p = app.runPlot.plots[i], o = {...(p.offsets || {})}, v = Math.max(-200, Math.min(200, Math.round(+t.value || 0)));
+      if (v) o[t.dataset.poff] = v; else delete o[t.dataset.poff];
+      if (Object.keys(o).length) p.offsets = o; else delete p.offsets;
+      t.classList.toggle('on', !!v);
+      const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(p, i);
+      return updatePlotHead();
+    }
+    if (app.runPlot && c && t.matches('[data-pfn] input[type=text][data-fk]')) {  // (a function's formula, label, range: the figure only)
+      const i = +c.dataset.plot, p = app.runPlot.plots[i], j = +t.closest('[data-pfn]').dataset.pfn, f = (p.functions || [])[j];
+      if (!f) return;
+      if (t.value.trim() || t.dataset.fk === 'expr') f[t.dataset.fk] = t.value.trim(); else delete f[t.dataset.fk];
+      if (t.dataset.fk === 'expr') {
+        const e = f.expr ? plotExpr(f.expr) : null;
+        t.classList.toggle('bad', !!(e && e.error));
+        t.title = e && e.error ? e.error : 'a function of x';
+        const lab = t.closest('[data-pfn]').querySelector('[data-fk="label"]'); if (lab) lab.placeholder = e && !e.error ? `y = ${e.text}` : 'its label';
+      }
+      const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(p, i);
+      return updatePlotHead();
+    }
+    if (!app.runPlot || !c || !t.matches('input[type=text][data-pk], input[type=text][data-plabel]')) return;
+    const i = +c.dataset.plot;
+    if (t.dataset.plabel !== undefined) {  // (a line's own label: an empty one is the line label's)
+      const p = app.runPlot.plots[i], l = {...(p.labels || {})};
+      if (t.value.trim()) l[t.dataset.plabel] = t.value.trim(); else delete l[t.dataset.plabel];
+      if (Object.keys(l).length) p.labels = l; else delete p.labels;
+      const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(p, i);
+      return updatePlotHead();
+    }
+    plotSet(i, t.dataset.pk, t.dataset.pk === 'name' ? t.value : t.value.trim());
+    if (t.dataset.pk === 'name') app.runPlot.plots[i].name = t.value;
+    const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(app.runPlot.plots[i], i);
+    updatePlotHead();
+  });
+  $('#run-view').addEventListener('focusin', ev => {  // (the text a value chip goes into)
+    const t = ev.target;
+    if (app.runPlot && t.closest && t.closest('.plotcard') && t.matches('input[type=text]:not([data-pk="name"])')) app.runPlot.lastText = t;
+  });
+  $('#run-view').addEventListener('change', ev => {
+    const t = ev.target;
+    if (!app.runPlot || !t.closest('#pl')) return;
+    if (t.matches('[data-pladd]')) {
+      if (!t.value) return;
+      const add = plotDefaults(t.value); plotOpenSplice(app.runPlot.plots.length, 0, ...add.map(() => true));
+      app.runPlot.plots.push(...add); t.value = ''; rerenderPlot();
+      const cs = document.querySelectorAll('.plotcard'); if (cs.length) cs[cs.length - 1].scrollIntoView({block: 'nearest'});
+      return;
+    }
+    const c = t.closest('.plotcard'); if (!c) return;
+    const i = +c.dataset.plot, p = app.runPlot.plots[i];
+    if (t.matches('input[type=text], input[data-poff]')) return;
+    if (t.matches('[data-pk]')) plotSet(i, t.dataset.pk, t.type === 'checkbox' ? t.checked : t.value);
+    else if (t.matches('[data-py]')) p.y[+t.dataset.py] = t.value;
+    else if (t.matches('[data-pfix]')) { const f = {...(p.fixed || {})}; if (t.value === '') delete f[t.dataset.pfix]; else { const v = plotDistinct(plotRuns(), t.dataset.pfix).find(x => String(x) === t.value); f[t.dataset.pfix] = v ?? t.value; } p.fixed = f; }
+    else if (t.matches('[data-pcol]')) p.colors = {...(p.colors || {}), [t.dataset.pcol]: t.value};
+    else if (t.matches('[data-plsty], [data-pmk]')) {  // (a line's own line or marker; empty: the plot's)
+      const k = t.dataset.plsty !== undefined ? 'line_styles' : 'marker_styles', l = t.dataset.plsty ?? t.dataset.pmk, o = {...(p[k] || {})};
+      if (t.value) o[l] = t.value; else delete o[l];
+      if (Object.keys(o).length) p[k] = o; else delete p[k];
+    }
+    else if (t.matches('[data-pfn] [data-fk]')) { const f = (p.functions || [])[+t.closest('[data-pfn]').dataset.pfn]; if (f) f[t.dataset.fk] = t.value; }
+    app.runPlot.pick = null;
+    rerenderPlotCard(i);
+  });
+  $('#run-view').addEventListener('click', async ev => {
+    const t = ev.target;
+    if (!app.runPlot || !t.closest('#pl')) return;
+    if (t.closest('[data-plrefresh]')) return loadPlotData();
+    if (t.closest('[data-plrevert]')) { app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; app.runReps = null; return rerenderPlot(); }
+    if (t.closest('[data-plsave]')) {
+      const bad = app.runPlot.plots.find(p => !String(p.name || '').trim());
+      if (bad) return toast('Each plot needs a name', 6000);
+      app.runPlot.saving = true; updatePlotHead();
+      try {
+        const shown = repsArg();
+        await api(`/api/study/${encodeURIComponent(app.runSel)}/plots`, {plots: app.runPlot.plots, show_repeats: shown});
+        app.runPlot.orig = JSON.stringify(app.runPlot.plots); if (app.runData) app.runData.show_repeats = shown; app.runReps = null; toast('Plots saved'); app.runFormFor = undefined;
+      }
+      catch (e) { toast(e.message, 8000); }
+      app.runPlot.saving = false; return updatePlotHead();
+    }
+    const c = t.closest('.plotcard'); if (!c) return;
+    const i = +c.dataset.plot, p = app.runPlot.plots[i];
+    const dl = t.closest('[data-pldl]'); if (dl) return plotDownload(i, dl.dataset.pldl);
+    if (t.closest('[data-pltog]')) { plotOpenSplice(i, 1, !plotOpen(i)); if (app.runPlot.pick && app.runPlot.pick.i === i) app.runPlot.pick = null; return rerenderPlotCard(i); }
+    if (t.closest('[data-plrm]')) { plotOpenSplice(i, 1); app.runPlot.plots.splice(i, 1); app.runPlot.pick = null; return rerenderPlot(); }
+    if (t.closest('[data-plcopy]')) {
+      const q = JSON.parse(JSON.stringify(p)), names = new Set(app.runPlot.plots.map(x => x.name)); let n = 2; while (names.has(`${p.name} ${n}`)) n++;
+      q.name = `${p.name} ${n}`; plotOpenSplice(i + 1, 0, true); app.runPlot.plots.splice(i + 1, 0, q); return rerenderPlot();
+    }
+    if (t.closest('[data-pyadd]')) { const nums = plotFields((app.runPlot.out || {}).runs || []).numbers; p.y = [...(p.y || []), nums.find(n => !(p.y || []).includes(n)) || nums[0] || 'elapsed_s']; return rerenderPlotCard(i); }
+    if (t.closest('[data-pyrm]')) { p.y.splice(+t.closest('[data-pyrm]').dataset.pyrm, 1); return rerenderPlotCard(i); }
+    if (t.closest('[data-pcolreset]')) { delete p.colors; return rerenderPlotCard(i); }
+    if (t.closest('[data-poffreset]')) { delete p.offsets; return rerenderPlotCard(i); }
+    if (t.closest('[data-plabreset]')) { delete p.labels; return rerenderPlotCard(i); }
+    if (t.closest('[data-pstyreset]')) { delete p.line_styles; delete p.marker_styles; return rerenderPlotCard(i); }
+    if (t.closest('[data-pfnadd]')) { p.functions = [...(p.functions || []), {expr: ''}]; rerenderPlotCard(i); const e = document.querySelectorAll(`.plotcard[data-plot="${i}"] [data-pfn] [data-fk="expr"]`); if (e.length) e[e.length - 1].focus(); return; }
+    if (t.closest('[data-pfnrm]')) { p.functions.splice(+t.closest('[data-pfnrm]').dataset.pfnrm, 1); if (!p.functions.length) delete p.functions; return rerenderPlotCard(i); }
+    const ph = t.closest('[data-plph]');
+    if (ph) {  // (a value at the cursor of the text last typed in: the title if none)
+      const ae = app.runPlot.lastText && c.contains(app.runPlot.lastText) ? app.runPlot.lastText : c.querySelector('[data-pk="title"]');
+      const a = ae.selectionStart ?? ae.value.length, b = ae.selectionEnd ?? a;
+      ae.value = ae.value.slice(0, a) + ph.dataset.plph + ae.value.slice(b);
+      ae.focus(); ae.setSelectionRange(a + ph.dataset.plph.length, a + ph.dataset.plph.length);
+      return ae.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+    if (t.closest('[data-plpickx]')) { app.runPlot.pick = null; return rerenderPlotCard(i); }
+    const out = t.closest('[data-plout]');
+    if (out) {  // (a run left out: as unticking it in Post-process)
+      app.runPost.form.leave_out = [...new Set([...(app.runPost.form.leave_out || []), out.dataset.plout])];
+      toast('Left out: saved with Post-process (Save there)', 5000);
+      return rerenderPlot();
+    }
+    const pt = t.closest('[data-pt]');
+    if (pt) { const [k, li, pi] = pt.dataset.pt.split(':').map(Number); app.runPlot.pick = {i, k, li, pi}; return rerenderPlotCard(i); }
+  });
+  $('#run-view').addEventListener('mousemove', ev => {
+    if (!app.runPlot) return;
+    const c = ev.target.closest && ev.target.closest('.plotcard'); if (!c) return;
+    const tip = c.querySelector('.plottip'), pt = ev.target.closest('[data-pt]');
+    if (!tip) return;  // (a closed plot)
+    if (!pt) { tip.style.display = 'none'; return; }
+    const i = +c.dataset.plot, p = app.runPlot.plots[i], P = app.runPlot.cache[i], [k, li, pi] = pt.dataset.pt.split(':').map(Number);
+    const pq = P && P.list[k], l = pq && pq.d.lines[li], q = l && l.pts[pi]; if (!q) return;
+    const err = q.hi > q.lo ? (Math.abs(q.hi - q.y - (q.y - q.lo)) < 1e-9 * Math.abs(q.y || 1) ? ` ± ${plotFmt(q.hi - q.y)}` : ` (${plotFmt(q.lo)} – ${plotFmt(q.hi)})`) : '';
+    tip.innerHTML = `${P.panels ? `<span class="meta">${esc(pq.title)}</span><br>` : ''}<b>${esc(l.label)}</b><br>${esc(p.x)} = ${esc(plotFmt(q.x))}${esc(unitOf(p.x) ? ' ' + unitOf(p.x) : '')}<br>${esc((p.y || []).length > 1 ? l.y : plotLabelY(p).replace(/ \[[^\]]*\]$/, ''))} = <b>${esc(plotFmt(q.y))}</b>${esc(err)}${esc((p.as || 'value') === 'value' && unitOf(l.y) ? ' ' + unitOf(l.y) : '')}<br><span class="meta">${q.n} repeat${q.n > 1 ? 's' : ''}${q.n > 1 && (p.as || 'value') === 'value' ? `, σ ${esc(plotFmt(q.sd))}` : ''} · click: its runs</span>`;
+    const r = c.getBoundingClientRect();
+    tip.style.display = 'block';
+    const x = ev.clientX - r.left + 14, y = ev.clientY - r.top + 14;
+    tip.style.left = Math.min(x, r.width - tip.offsetWidth - 6) + 'px'; tip.style.top = y + 'px';
+  });
+  $('#run-view').addEventListener('mouseleave', () => document.querySelectorAll('.plottip').forEach(t => { t.style.display = 'none'; }), true);
+}

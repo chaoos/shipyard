@@ -1,8 +1,11 @@
 // The study view's handlers, kept whole: input, focus, change and click (the runs' actions and the form's)
 import {app} from '../app.js';
 import {$, api, toast} from '../lib/util.js';
-import {PROFILERS, addRefValue, autoPrograms, buildKey, callPreviewHtml, curUnit, errGo, exampleFile, formDirty, formUnits, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, loadPlotData, loadPost, loadPostPreview, loadPreview, lookPrograms, markScaling, plotDirty, pointCount, postDirty, profCheck, readStudyForm, renameValue, rerenderPlot, runTry, saveStudy, scheduleOutMatches, schedulePostPreview, schedulePreview, scriptTemplate, sharedLoad, showFormTab, sourcePreview, startNewStudy, testScript, tryExtract, updateFormTabs, updatePreviewParts, usePatchLinesHtml, useWarnHtml, valueSlots} from '../page.js';
+import {PROFILERS, addRefValue, autoPrograms, buildKey, callPreviewHtml, curUnit, errGo, exampleFile, formDirty, formUnits, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, loadPreview, lookPrograms, markScaling, pointCount, profCheck, readStudyForm, renameValue, runTry, saveStudy, schedulePreview, scriptTemplate, sharedLoad, showFormTab, sourcePreview, startNewStudy, testScript, tryExtract, updateFormTabs, updatePreviewParts, usePatchLinesHtml, useWarnHtml, valueSlots} from '../page.js';
+import {plotDirty} from '../plot/data.js';
+import {loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {askBuildCommits, askDeleteRuns, askDeleteTrials, askMoveRuns, askRun, askTry, movedPins, valuesText} from './dialogs.js';
+import {loadPost, loadPostPreview, postDirty, scheduleOutMatches, schedulePostPreview} from './post.js';
 import {RUN_FAILED, bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runIn, runKept, runMeta, runPoints, setTrial, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brState, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
