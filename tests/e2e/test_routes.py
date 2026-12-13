@@ -74,6 +74,34 @@ class HistoryTest(PageTest):
     self.assertEqual(where(pg), ["#/runs", 3, here[2]])
     self.assertEqual(len(asked), 3, asked)
 
+  def test_builds_link_from_no_hash_is_numbered(self):
+    """The Builds link on Builds with no hash ('#': the same location.hash, a new entry) has its number too, so a step
+    over it refused comes back to where it was."""
+    pg = self.open("")
+    page_modules(pg)
+    pg.locator("#nav-builds").click()
+    until(pg, lambda: pg.evaluate("location.href.endsWith('#')"), "the entry '#'")
+    self.assertEqual(where(pg)[1], 1)
+    pg.locator("#nav-config").click()
+    pg.locator('#cfg-list a.item[href="#/config/machines/local"]').click()
+    pg.wait_for_selector(ROOT)
+    settled(pg)
+    here = where(pg)
+    self.assertEqual(here[:2], ["#/config/machines/local", 3])
+    pg.locator(ROOT).fill("/elsewhere")
+    asked, answer = [], {"accept": False}
+    pg.on("dialog", lambda d: (asked.append(d.message), d.accept() if answer["accept"] else d.dismiss()))
+    pg.evaluate("history.go(-2)")
+    until(pg, lambda: asked, "asked")
+    settled(pg)
+    self.assertEqual(where(pg), here)
+    expect(pg.locator(ROOT)).to_have_value("/elsewhere")
+    answer["accept"] = True
+    pg.evaluate("history.go(-2)")
+    expect(pg.locator("#v-builds")).to_be_visible()
+    settled(pg)
+    self.assertEqual(where(pg), ["", 1, here[2]])
+
   def test_hash_typed_in_refused_goes_back(self):
     """A hash typed in (a new entry) with changes not saved, refused: back to the editor, the entry typed in after it."""
     pg = self.open("#/config/machines/local", wait=ROOT)

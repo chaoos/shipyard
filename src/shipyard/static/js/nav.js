@@ -118,9 +118,9 @@ function onNavigate() {
     if (location.hash === app.lastHash) { app.undoing = false; app.histN = history.state?.n ?? app.histN; }
     return;
   }
-  if (location.hash === app.lastHash) { app.histN = history.state?.n ?? app.histN; return; }  // (popstate and hashchange of one step)
   let n = history.state?.n;
   if (n === undefined) { n = app.histN + 1; history.replaceState({...history.state, n}, ''); }  // (a link, a hash typed in: a new entry)
+  if (location.hash === app.lastHash) { app.histN = n; return; }  // (popstate and hashchange of one step; '#' from no hash: a new entry too)
   if (!canLeave()) {
     if (n !== app.histN) { app.undoing = true; history.go(app.histN - n); }
     return;
