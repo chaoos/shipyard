@@ -200,6 +200,7 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
   empty, decides}], inactive, values [{key, final, layer, events}], commands {name: {source, layer, template, text,
   generated, tokens, why}}, placeholders {name: {value, source}}}."""
   m, e = cfg.targets[machine]["_machine"], cfg.targets[machine]["_env"]
+  mt = cfg.title("machines", m)  # (in what is shown; tables by id)
   evars = (cfg.machines[m].get("envs") or {}).get(e, {}).get("vars", {}) if e else {}
   vals = []
   for key, evs in cm_events.items():
@@ -285,11 +286,11 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
     if n in raw_src:
       i = raw_src[n]
       table = (f"machines.{m}.envs.{toml_name(e)}.vars" if n in evars else f"machines.{m}.vars") if i == 0 else f"{info[i]['table']}.vars"
-      name = (f"environment {e} of machine {m}" if n in evars else f"machine {m}") if i == 0 else info[i]["name"]
+      name = (f"environment {e} of machine {mt}" if n in evars else f"machine {mt}") if i == 0 else info[i]["name"]
       available[n] = {"value": str(values[n]), "source": f"var {n} of {name} ({table})", "layer": i, "group": "var", "table": table}
     elif "." in n:
       d, k = n.split(".", 1)
-      available[n] = {"value": str(values[n]), "source": f"the {k} of the build of {d} this one is built against (needs)", "layer": None, "group": "needs"}
+      available[n] = {"value": str(values[n]), "source": f"the {k} of the build of {cfg.title('codes', d)} this one is built against (needs)", "layer": None, "group": "needs"}
     else:
       available[n] = {"value": str(values[n]), "source": BUILTIN.get(n) or "shipyard", "layer": None,
                       "group": "flags" if n in flag_names else "build"}
@@ -312,20 +313,21 @@ def build_paths(root: str, target: str, code: str, variant: str) -> dict:
 
 def var_sources(cfg, code, machine, variant, raw_src: dict) -> dict:
   """{var: where it is set} of a build's vars: the machine, its environment, or a layer of the code (code, by …,
-  on …, variant …): the most specific that sets it."""
+  on …, variant …): the most specific that sets it. Machines and codes by title."""
   t = cfg.targets[machine]
   m, e = t["_machine"], t["_env"]
+  mt = cfg.title("machines", m)
   evars = ((cfg.machines[m].get("envs") or {}).get(e) or {}).get("vars", {}) if e else {}
   base = split_instance(variant)[0]
-  names = ["", *[f"by {var} unset" if key == "unset" else f"by {var}={key}" for var, _, key, _ in cfg.by_layers(code, machine)], f"on {base_of(machine)}", f"on {machine}",
+  names = ["", *[f"by {var} unset" if key == "unset" else f"by {var}={key}" for var, _, key, _ in cfg.by_layers(code, machine)], f"on {mt}", f"on {cfg.target_title(machine)}",
            f"variant {base}"]  # (as cfg.layers(): code, by …, on M, on M%E, variant)
   out = {}
   for k, i in raw_src.items():
     if i == 0:
-      out[k] = f"environment {e} of machine {m}" if k in evars else f"machine {m}"
+      out[k] = f"environment {e} of machine {mt}" if k in evars else f"machine {mt}"
     else:
       n = names[i - 1] if i - 1 < len(names) else ""
-      out[k] = f"code {code}" + (f", {n}" if n else "")
+      out[k] = f"code {cfg.title('codes', code)}" + (f", {n}" if n else "")
   return out
 
 

@@ -57,6 +57,22 @@ class ConfigPageTest(PageTest):
       machines = ["local"]
       build_system = "cmake"
       """)
+    # a machine and a code with titles (shown by them; files keep the ids)
+    sb.write("machines/titled.toml", f"""\
+      [machines.titled]
+      title = "Titled box"
+      root = "{sb.tmp / 'titled-root'}"
+      [machines.titled.envs.default]
+      """)
+    sb.write("codes/titledcode.toml", f"""\
+      [codes.titledcode]
+      title = "Titled code"
+      path = "{sb.code}"
+      machines = ["titled"]
+      build = "make"
+      [codes.titledcode.on."titled%default"]
+      wrapper = "nice --"
+      """)
 
   # helpers
   def cfg(self, rel):
@@ -225,6 +241,31 @@ class ConfigPageTest(PageTest):
     self.assertTrue(any("machines" in c for c in v["changes"]), v["changes"])
     expect(boxes.and_(pg.locator('[value="spare2"]'))).to_be_checked()  # (the editor shown again, as saved)
     expect(boxes.and_(pg.locator('[value="local"]'))).not_to_be_checked()
+
+  def test_where_and_on_show_titles(self):
+    """A code's Where checks, its on blocks and its Summary name machines by title; the values, and the file
+    saved, by id."""
+    f = self.cfg("codes/titledcode.toml")
+    pg = self.edit("#/config/codes/titledcode")
+    self.step(pg, "where")
+    box = self.field(pg, "where", "machines").locator("label", has=pg.locator('input[value="titled"]'))
+    expect(box).to_have_text("Titled box")
+    expect(box.locator("input")).to_be_checked()
+    self.step(pg, "on")
+    sel = pg.locator(f"{EDITOR} #cfg-on .sub select[data-key]")
+    expect(sel).to_have_value("titled%default")
+    expect(sel.locator("option:checked")).to_have_text("Titled box%default")
+    expect(sel.locator('option[value="titled"]')).to_have_text("Titled box")
+    expect(pg.locator(f"{EDITOR} #cfg-add-on option[value='titled%default']")).to_have_text("Titled box%default")
+    self.step(pg, "summary")
+    expect(pg.locator("#cfg-summary")).to_contain_text("Titled box%default")
+    self.step(pg, "env")
+    self.field(pg, "env", "wrapper").fill("time --")
+    self.save(pg)
+    c = tomllib.loads(f.read_text())["codes"]["titledcode"]
+    self.assertEqual((c["machines"], list(c["on"])), (["titled"], ["titled%default"]))
+    self.assertEqual(c["wrapper"], "time --")
+    self.assertIn('machines = ["titled"]', f.read_text())
 
   def test_title_in_the_form_changes_only_the_title(self):
     """A title typed: the same file, id and address; the list, the heading and the state show it."""

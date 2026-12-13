@@ -125,6 +125,8 @@ class Editing:
         if data is None:
           form = form or {}
           data = from_form(kind, form, new)
+          if kind == "codes":
+            needs_by_id(cfg, data)
           if not create:  # (what the form does not show stays: edit it as TOML)
             old = getattr(cfg, kind)[name]
             if "run" in old and "run_env" not in form:
@@ -544,6 +546,21 @@ rm -rf "$d"
     if not targets:
       out += f"\n\n{m.name} has no environment yet: nothing is built there until it has one (with the env lines that load it)"
     return out + ("\n\nrequires_env of the codes built here:\n" + "\n".join(lines) if lines else "")
+
+
+def needs_by_id(cfg: Config, data: dict):
+  """A code's needs as the form gives them, in every layer (code, on, by, variants): a code typed by its title (or
+  its id without case) saved as its id (files name codes by id)."""
+  def to_id(x):
+    return x if x in cfg.codes else cfg.find("codes", x) or x
+  layers = [data, *data.get("on", {}).values(), *(l for t in data.get("by", {}).values() for l in t.values()),
+            *data.get("variants", {}).values()]
+  for l in layers:
+    n = l.get("needs")
+    if isinstance(n, list):
+      l["needs"] = list(dict.fromkeys(to_id(x) for x in n))
+    elif isinstance(n, dict):
+      l["needs"] = {to_id(x): v for x, v in n.items()}
 
 
 def ssh_hosts() -> list[str]:

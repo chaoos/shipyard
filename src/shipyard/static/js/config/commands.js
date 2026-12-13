@@ -1,5 +1,6 @@
 // The code form's Commands drawer, its blocks (open, closed, scrolled to) and Customise
 import {app} from '../app.js';
+import {tT} from '../lib/names.js';
 import {$, api, esc, toast} from '../lib/util.js';
 import {bsMode} from './buildsys.js';
 import {gatherForm, gatherLayer} from './editor.js';
@@ -12,7 +13,7 @@ export let cmdOpen = false;
 let cmdWant = {machine: null, variant: null}, cmdTimer = null, cmdSeq = 0;
 export function cmdPanelHtml() {
   return `<div id="cmdpanel"><div class="row"><b>Commands</b><select id="cmd-target" title="the build shown">${(app.cmdData && app.cmdData.targets || []).map(([m, v]) =>
-      `<option value="${esc(JSON.stringify([m, v]))}" ${app.cmdData.machine === m && app.cmdData.variant === v ? 'selected' : ''}>${esc(m)}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>
+      `<option value="${esc(JSON.stringify([m, v]))}" ${app.cmdData.machine === m && app.cmdData.variant === v ? 'selected' : ''}>${esc(tT(m))}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>
     <span class="meta" id="cmd-state"></span><span style="margin-left:auto"><button class="small" data-cmd-close>✕</button></span></div>
     <p class="help">With the settings as they are in the form, not saved yet: how the commands of this build come about.</p>
     <div id="cmd-body"><p class="meta">Loading…</p></div></div>`;
@@ -23,7 +24,7 @@ export function cmdPanelRender() {
   const d = app.cmdData;
   if (!d) return;
   const sel = $('#cmd-target');
-  if (sel) sel.innerHTML = (d.targets || []).map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(m)}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('');
+  if (sel) sel.innerHTML = (d.targets || []).map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(tT(m))}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('');
   const keep = b.scrollTop;
   b.innerHTML = (d.error ? `<div class="err-inline">${esc(d.error)}</div>` : '')
     + (d.explain ? explainHtml(d.explain, {code: app.cfgSel && app.cfgSel.name || '', form: app.cfgTab === 'form', target: d.machine}) : '');
@@ -95,12 +96,12 @@ function xcustomise(cmd) {
   if (f) f.classList.remove('off');
   const add = b.querySelector(`[data-lfadd="${cmd}"]`); if (add) add.hidden = true;
   const ta = b.querySelector(`[data-f="${cmd}"]`);
-  if (ta.value.trim() && !confirm(`on ${d.machine} has a ${cmd} command already: replace it?`)) return;
+  if (ta.value.trim() && !confirm(`on ${tT(d.machine)} has a ${cmd} command already: replace it?`)) return;
   ta.value = c.template;
   ta.dispatchEvent(new Event('input', {bubbles: true}));
   app.cfgDirty = true;
   xgoto(['on', d.machine]);
-  toast(`The generated ${cmd} command is now in “on ${d.machine}”: change it there (Save to keep it)`, 6000);
+  toast(`The generated ${cmd} command is now in “on ${tT(d.machine)}”: change it there (Save to keep it)`, 6000);
 }
 export function wireCommands() {
   for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {

@@ -691,6 +691,50 @@ class RenderTest(unittest.TestCase):
     self.assertIn("nosuch", r.stdout + r.stderr)
 
 
+class TitlesTest(unittest.TestCase):
+  """The configuration of RenderTest with local titled Box and tool titled Toolkit: what is shown of a build (its
+  layers, where its vars come from) names them by title; tables and errors by id."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = sb = Sandbox(study=False)
+    cls.addClassCleanup(sb.close)
+    sb.write("machines/local.toml", MACHINE.format(root=sb.root))
+    sb.write("codes/demo.toml", CODES.format(code=sb.code))
+    sb.set_title("machines", "local", "Box")
+    p = sb.cfg_dir / "codes" / "demo.toml"
+    p.write_text(p.read_text().replace("[codes.tool]\n", '[codes.tool]\ntitle = "Toolkit"\n', 1))
+    with sb.patched_env():
+      cls.y = sb.yard()
+    cls.addClassCleanup(cls.y.db.close)
+
+  def render(self, code, target="local%default", variant="default", **kw):
+    with self.sb.patched_env():
+      return self.y.render(code, target, variant, **kw)
+
+  def test_layers_and_var_sources_by_title(self):
+    cfg = self.y.config()
+    info, inactive = cfg.layer_info("tool", "local%gnu", "debug")
+    self.assertEqual([l["name"] for l in info], ["machine Box, environment gnu", "code Toolkit", "by gpu=nvidia", "on Box", "on Box%gnu", "variant debug"])
+    self.assertEqual([l["table"] for l in info][:2], ["machines.local.envs.gnu", "codes.tool"])  # (tables and refs: by id)
+    self.assertEqual(info[3]["ref"], ["on", "local"])
+    self.assertIn("environment gnu has vars.gpu", info[2]["why"])
+    _, inactive = cfg.layer_info("tool", "local%default", "default")
+    self.assertEqual(next(l["why"] for l in inactive if l["name"] == "on Box%gnu"), "another machine than Box%default")
+    self.assertEqual(cfg.layer_names("tool", "local%gnu", "default"), ["code", "by gpu=nvidia", "on Box", "on Box%gnu"])
+    r = self.render("tool", "local%gnu", explain=True)
+    self.assertEqual(r["var_src"]["site"], "environment gnu of machine Box")
+    self.assertEqual(r["var_src"]["opt"], "code Toolkit, on Box%gnu")
+    self.assertEqual(self.render("tool")["var_src"]["site"], "machine Box")
+    self.assertEqual(r["layers"], ["code", "by gpu=nvidia", "on Box", "on Box%gnu"])
+    self.assertIn("var site of environment gnu of machine Box (machines.local.envs.gnu.vars)", r["explain"]["available"]["site"]["source"])
+    self.assertIn("of the build of Toolkit", self.render("app", explain=True)["explain"]["available"]["tool.prefix"]["source"])
+    # a render error: by id (check_renders compares them as text)
+    with self.assertRaises(ValueError) as e:
+      self.render("nob", "local%gnu")
+    self.assertIn("nob@local%gnu:default: no build command", str(e.exception))
+
+
 DEMO = """\
   [codes.demo]
   path = "{code}"

@@ -408,16 +408,17 @@ class Config:
     m, e = t["_machine"], t["_env"]
     mfile, cfile = str(self.origin[("machines", m)]), str(self.origin[("codes", code)])
     mvars, evars = self.machines[m].get("vars", {}), (self.machines[m].get("envs") or {}).get(e, {}).get("vars", {}) if e else {}
-    out = [{"name": f"machine {m}" + (f", environment {e}" if e else ""), "table": f"machines.{m}" + (f".envs.{toml_name(e)}" if e else ""),
+    mt, tt = self.title("machines", m), self.target_title  # (names and whys by title; tables, files and refs by id)
+    out = [{"name": f"machine {mt}" + (f", environment {e}" if e else ""), "table": f"machines.{m}" + (f".envs.{toml_name(e)}" if e else ""),
             "file": mfile, "why": "where it is built: its vars, wrapper, jobs and environment", "empty": False,
             "ref": ["machine", m, e]},
-           {"name": f"code {code}", "table": f"codes.{code}", "file": cfile, "why": "the code built", "empty": False,
+           {"name": f"code {self.title('codes', code)}", "table": f"codes.{code}", "file": cfile, "why": "the code built", "empty": False,
             "ref": ["code"]}]
     inactive = []
     chosen = {var: key for var, _, key, _ in self.by_layers(code, machine)}
     for var, val, key, _ in self.by_layers(code, machine):
       src = (f"environment {e} has vars.{var} = {text_of(evars[var])}" if var in evars
-             else f"machine {m} has vars.{var} = {text_of(mvars[var])}" if var in mvars else f"machine {m} has no var {var}")
+             else f"machine {mt} has vars.{var} = {text_of(mvars[var])}" if var in mvars else f"machine {mt} has no var {var}")
       out.append({"name": f"by {var} unset" if key == BY_UNSET else f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
                   "why": src + (f" (no table of its own: {BY_DEFAULT})" if key == BY_DEFAULT and val is not None else ""), "empty": False,
                   "ref": ["by", var, key]})
@@ -425,19 +426,19 @@ class Config:
       for key in tables:
         if key != chosen.get(var):
           inactive.append({"name": f"by {var} unset" if key == BY_UNSET else f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
-                           "why": f"not this one: {var} is {text_of(t.get('vars', {}).get(var, '(not set)'))} on {machine}",
+                           "why": f"not this one: {var} is {text_of(t.get('vars', {}).get(var, '(not set)'))} on {tt(machine)}",
                            "ref": ["by", var, key]})
     on = c.get("on", {})
-    out.append({"name": f"on {m}", "table": f"codes.{code}.on.{toml_name(m)}", "file": cfile, "why": "this build's machine",
+    out.append({"name": f"on {mt}", "table": f"codes.{code}.on.{toml_name(m)}", "file": cfile, "why": "this build's machine",
                 "empty": m not in on, "ref": ["on", m]})
     if machine != m:
-      out.append({"name": f"on {machine}", "table": f"codes.{code}.on.{toml_name(machine)}", "file": cfile,
+      out.append({"name": f"on {tt(machine)}", "table": f"codes.{code}.on.{toml_name(machine)}", "file": cfile,
                   "why": "this build's environment", "empty": machine not in on, "ref": ["on", machine]})
     else:
       out.append({"name": "(no environment)", "table": "", "file": "", "why": "", "empty": True, "ref": None})
     for k in on:
       if k not in (m, machine):
-        inactive.append({"name": f"on {k}", "table": f"codes.{code}.on.{toml_name(k)}", "file": cfile, "why": f"another machine than {machine}",
+        inactive.append({"name": f"on {tt(k)}", "table": f"codes.{code}.on.{toml_name(k)}", "file": cfile, "why": f"another machine than {tt(machine)}",
                          "ref": ["on", k]})
     vs = c.get("variants", {})
     out.append({"name": f"variant {base}", "table": f"codes.{code}.variants.{toml_name(base)}" if base != "default" else "", "file": cfile,
@@ -450,13 +451,13 @@ class Config:
     return out, inactive
 
   def layer_names(self, code, machine, variant) -> list[str]:
-    """What the layers of a build are, as the page shows them."""
+    """What the layers of a build are, as the page shows them (machines by title)."""
     c = self.codes[code]
     names = ["code"] + [f"by {var} unset" if key == BY_UNSET else f"by {var}={val if val is not None else '(none)'}" + (" (default)" if key == BY_DEFAULT else "")
                         for var, val, key, _ in self.by_layers(code, machine)]
     for m in dict.fromkeys((base_of(machine), machine)):
       if m in c.get("on", {}):
-        names.append(f"on {m}")
+        names.append(f"on {self.target_title(m)}")
     if base_variant(variant) != "default":
       names.append(f"variant {base_variant(variant)}")
     return names

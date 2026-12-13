@@ -1,6 +1,7 @@
 // How a build's commands come about: each part in its layer's colour, the layers, histories, placeholders; CMake's cache
 import {app} from '../app.js';
 import {loadCell, renderDetail} from '../builds/detail.js';
+import {cT, tT} from '../lib/names.js';
 import {ago, api, esc, pulse, toast} from '../lib/util.js';
 import {BS} from './buildsys.js';
 import {cmdPanelRender} from './commands.js';
@@ -77,7 +78,7 @@ export function explainHtml(x, o = {}) {
           + esc(t.sep ?? (k === 'configure' ? ' \\\n  ' : ' '))).join('')
       : xph(x, c.template, c.text);
     const cust = o.form && c.source === 'generated' && o.target
-      ? `<button class="small" data-xcustom="${esc(k)}" title="Copy this generated command (as written, with its placeholders) into the ${esc(k)} field of “on ${esc(o.target)}”, to change it by hand there: for this build only; the others keep the generated one">Write by hand…</button>` : '';
+      ? `<button class="small" data-xcustom="${esc(k)}" title="Copy this generated command (as written, with its placeholders) into the ${esc(k)} field of “on ${esc(tT(o.target))}”, to change it by hand there: for this build only; the others keep the generated one">Write by hand…</button>` : '';
     return `<div class="xcmd"><div class="row"><b>${esc(k)}</b><span class="meta">${src}</span>
       <span style="margin-left:auto" class="row">${cust}<button class="small" data-copy="${esc(c.text)}" title="Copy the command (placeholders filled in)">Copy</button></span></div>
       ${(w => w ? `<div class="meta">${esc(w)}</div>` : '')(c.source === 'generated' ? c.why : (c.why || '').split('; ').slice(1).join('; '))}
@@ -96,7 +97,7 @@ export function explainHtml(x, o = {}) {
     `<div class="xenvnote ${n.level}">${n.level === 'warn' ? '⚠ ' : ''}<code>${esc(n.var)}</code>: ${esc(n.note)}</div>`).join('');
   const envWarn = ((env || {}).notes || []).filter(n => n.level === 'warn');
   const envHtml = !env || (!env.lines.length && !env.notes.length) ? '' : `<div class="subhead" id="x-env">Environment <span class="help">env.sh: the env lines of the layers, sourced before every step (each in the colour of its layer); what compilers and build tools read of them, and whether it reaches them in this build</span></div>
-    <div class="xenv">${env.lines.map((l, i) => `<div class="xenvl"><div class="row" style="flex-wrap:nowrap;align-items:baseline">${l.of ? `<span class="meta" title="the environment of a code it is built against">${esc(l.of)}</span>` : xlayer(x, l.layer, true)}
+    <div class="xenv">${env.lines.map((l, i) => `<div class="xenvl"><div class="row" style="flex-wrap:nowrap;align-items:baseline">${l.of ? `<span class="meta" title="the environment of a code it is built against (id ${esc(l.of)})">${esc(cT(l.of))}</span>` : xlayer(x, l.layer, true)}
       <pre class="xtok" style="flex:1;margin:0"><span class="tk" style="--c:var(${l.of ? '--muted' : xcol(l.layer)})">${xph(x, l.template, l.text)}</span></pre></div>${enotes(i)}</div>`).join('')}${enotes(null)}
     ${env.lines.length ? '<p class="meta">A change of these lines makes the builds stale (their next build runs), but make and ninja do not notice a changed variable: what was compiled before stays as it was. <b>Clean</b> to rebuild everything with it.</p>' : ''}</div>`;
   const ph = Object.entries(x.placeholders);

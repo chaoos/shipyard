@@ -1,10 +1,11 @@
 // The fields and blocks of a machine's or a code's form: layers, sources, variants, environments, run settings
 import {app} from '../app.js';
+import {cT, inOrder, tT} from '../lib/names.js';
 import {esc, mdHtml} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {BS, bsAddDir, bsAll, bsLayerLinks, bsMode, buildSystemFld} from './buildsys.js';
 import {gatherLayer} from './editor.js';
-import {cfgData, envChecks, envsOf, machineChecks, targetsOf} from './list.js';
+import {cfgData, envChecks, envsOf, machineChecks, machineIds, targetsOf} from './list.js';
 import {FLAGS_HINT, RUN_NAMES, isSet} from './steps.js';
 export function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
@@ -120,8 +121,8 @@ function layerFieldsAll(l, inherit) {
     + fld('test on build', 'test_on_build', '', {html: `<div class="checks"><label><input type="checkbox" data-f="test_on_build" ${l.test_on_build ? 'checked' : ''}>run the tests after every build</label></div>`})
     + fld('wrapper', 'wrapper', l.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix the build runs inside' + over})
     + fld('build vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: BUILD_VARS_HINT + (inherit ? ' Added to those of the machine and the code; of the same name: these win (the most specific table)' : ' Over those of the machine of the same name; a table below (by, on, variant) can override them')})
-    + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', multi: true, combo: Object.entries((cfgData || {}).codes || {}).filter(([c]) => !(app.cfgSel && app.cfgSel.kind === 'codes' && app.cfgSel.name === c))
-        .flatMap(([c, x]) => [[c, 'codes'], ...Object.keys((x.form || {}).variants || {}).map(v => [`${c}:${v}`, 'variants of codes'])]), hint: 'codes it is built against: {quda.prefix}, …' + over})
+    + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', multi: true, combo: needCodes()
+        .flatMap(([c, x]) => [[c, 'codes', tHint(c)], ...Object.keys((x.form || {}).variants || {}).map(v => [`${c}:${v}`, 'variants of codes', tHint(c)])]), hint: 'codes it is built against: {quda.prefix}, …' + needsIds() + over})
     + fld('tunnel', 'tunnel', l.tunnel || '', {mono: true, ph: inherit ? 'empty: as for the code' : 'empty: none; all; or hosts: gitlab.example.org …',
         combo: [['all', 'every download (http_proxy, https_proxy)'], ...(inherit ? [['none', 'no tunnel (over the code\'s)']] : []), ...tunnelHosts().map(h => [h, 'hosts of the tunnels of codes'])],
         hint: inherit ? 'downloads of the build through shipyard (this computer), as in the step Tunnel: hosts (git to them only), or all; empty: as for the code; none: no tunnel'
@@ -135,9 +136,14 @@ function layerFieldsAll(l, inherit) {
           hint: 'environment variables the environment must set: a build stops before configuring if one is not set' + (inherit ? '; added to those of the code' : '')});
 }
 
-export const onChoices = () => Object.keys(cfgData.machines).flatMap(m => envsOf(m).length ? [m, ...targetsOf(m)] : [m]);
+// the codes a code can need (not itself), in the configuration's order; codes by id: those whose title is another
+const needCodes = () => inOrder((cfgData || {}).codes, ((cfgData || {}).order || {}).codes).filter(([c]) => !(app.cfgSel && app.cfgSel.kind === 'codes' && app.cfgSel.name === c));
+const tHint = c => cT(c) !== c ? cT(c) : '';
+const needsIds = () => (ids => ids.length ? `; by id: ${ids.map(([c]) => `${esc(c)} = ${esc(cT(c))}`).join(', ')} (a title typed is saved as the id)` : '')(needCodes().filter(([c]) => tHint(c)));
+// machines and environments (M%E) of a code's on tables: by title, the values ids
+export const onChoices = () => machineIds().flatMap(m => envsOf(m).length ? [m, ...targetsOf(m)] : [m]);
 export const onBlock = (m, l, isNew) => `<div class="${subCls('on', isNew ? '' : m)}" data-layer="on"><div class="row">${subHead(l)}<b>on</b><select data-key>${[...new Set([...onChoices(), m])].map(x =>
-  `<option ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><span class="meta subsum"></span><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
+  `<option value="${esc(x)}" ${x === m ? 'selected' : ''}>${esc(tT(x))}</option>`).join('')}</select><span class="meta subsum"></span><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${layerFields(l, true)}</div></div>`;
 // What is built: a branch, tag or commit of the local clone, or (checkbox, instead) its current state.
 let comboSeq = 0;  // (combo boxes added more than once, e.g. a variant's: an id each)
@@ -215,7 +221,7 @@ function varsOf(text) {
   return out;
 }
 function byMatches(v, val) {  // the machines (environments) a by table is for (unset: those without the var)
-  const ms = Object.keys(cfgData.machines).flatMap(targetsOf);
+  const ms = machineIds().flatMap(targetsOf);
   if (val === 'unset') return ms.filter(m => machineVars(m)[v] === undefined);
   if (val === 'default') {
     const own = new Set([...document.querySelectorAll('#cfg-by .sub')].filter(b => b.querySelector('[data-key]').value.trim() === v)
@@ -227,7 +233,7 @@ function byMatches(v, val) {  // the machines (environments) a by table is for (
 function byMatchText(v, val) {
   if (!v || !val) return '';
   const ms = byMatches(v, val);
-  return ms.length ? `for ${ms.map(esc).join(', ')}` : `<span class="cellerr">${val === 'unset' ? `every machine sets ${esc(v)}` : val === 'default' ? 'no other machine' : `no machine has ${esc(v)} = ${esc(val)}`}</span>`;
+  return ms.length ? `for ${ms.map(t => esc(tT(t))).join(', ')}` : `<span class="cellerr">${val === 'unset' ? `every machine sets ${esc(v)}` : val === 'default' ? 'no other machine' : `no machine has ${esc(v)} = ${esc(val)}`}</span>`;
 }
 function machineVarMap() {  // {var: Set of its values} of all machines (and their environments)
   const vars = {}, ms = Object.keys((cfgData || {}).machines || {}).flatMap(targetsOf);

@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {progBar} from '../builds/detail.js';
 import {deletedHtml} from '../history.js';
-import {inOrder, nameHtml, setTitles, titleOf} from '../lib/names.js';
+import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {$, ago, api, esc, fmtMem, ico, mdLine, nfmt, toast} from '../lib/util.js';
 import {view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
@@ -39,12 +39,12 @@ function renderCfgList() {
 // The environments of a machine (its form's), and what is built on: a machine, or each of its environments (M%E).
 export const envsOf = m => Object.keys(((cfgData.machines[m] || {}).form || {}).envs || {});
 export const targetsOf = m => envsOf(m).length ? envsOf(m).map(e => `${m}%${e}`) : [m];
-const machineIds = () => inOrder(cfgData.machines, cfgData.order.machines).map(([m]) => m);  // (in the configuration's order)
+export const machineIds = () => inOrder(cfgData.machines, cfgData.order.machines).map(([m]) => m);  // (in the configuration's order)
 const allEnvs = () => [...new Set(machineIds().flatMap(envsOf))];
-// machines (all its environments) and single environments of them (M%E)
+// machines (all its environments) and single environments of them (M%E); by title, the values ids
 export const machineChecks = (key, chosen) => `<div class="checks" data-f="${key}" data-multi>${machineIds().map(m =>
-  `<label><input type="checkbox" value="${esc(m)}" ${(chosen || []).includes(m) ? 'checked' : ''}>${esc(m)}</label>`
-  + (envsOf(m).length ? `<span class="envs" title="only this environment of ${esc(m)}">${envsOf(m).map(e => `<label><input type="checkbox" value="${esc(m + '%' + e)}" ${(chosen || []).includes(m + '%' + e) ? 'checked' : ''}>%${esc(e)}</label>`).join('')}</span>` : '')).join('')}</div>`;
+  `<label><input type="checkbox" value="${esc(m)}" ${(chosen || []).includes(m) ? 'checked' : ''}>${nameHtml('machines', m)}</label>`
+  + (envsOf(m).length ? `<span class="envs" title="only this environment of ${esc(mT(m))}">${envsOf(m).map(e => `<label><input type="checkbox" value="${esc(m + '%' + e)}" ${(chosen || []).includes(m + '%' + e) ? 'checked' : ''}>%${esc(e)}</label>`).join('')}</span>` : '')).join('')}</div>`;
 // the environments a code (variant) is built in, on the machines that have them; none checked: all
 export const envChecks = (chosen, inherit) => allEnvs().length ? fld('environments', 'envs', '', {html: `<div class="checks" data-f="envs" data-multi>${allEnvs().map(e =>
   `<label><input type="checkbox" value="${esc(e)}" ${(chosen || []).includes(e) ? 'checked' : ''}>${esc(e)}</label>`).join('')}</div>`,
@@ -102,7 +102,7 @@ export async function cleanAct(what, name) {
   } catch (e) { toast(e.message, 8000); }
   cleanLoad(name);
 }
-const cleanName = i => i.kind === 'snapshot' ? `${i.partial ? 'incomplete ' : ''}snapshot of build ${i.build}` : i.whole ? `${i.code} (the whole code)` : `${i.code}:${i.variant || i.dir}${i.env ? ' in ' + i.env : ''}`;
+const cleanName = i => i.kind === 'snapshot' ? `${i.partial ? 'incomplete ' : ''}snapshot of build ${i.build}` : i.whole ? `${cT(i.code)} (the whole code)` : `${cT(i.code)}:${i.variant || i.dir}${i.env ? ' in ' + i.env : ''}`;  // (a code by title while configured)
 function cleanHtml(name, st) {
   if (!st || st.state === 'none') return '';
   const close = cleanBusy(st) ? '' : '<button class="small" data-clean="close" title="Close: forget what was found (Clean up… looks again)">✕ Close</button>';
@@ -126,7 +126,7 @@ function cleanHtml(name, st) {
   return head(st.looked ? `looked ${ago(st.looked)}` : '', `<button class="small" data-clean="again" title="Look again (the sizes now)">Look again</button>`) + note
     + `<p class="help">On ${nameHtml('machines', name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
     <table class="orphans"><tr><th></th><th>code, variant</th><th class="num">size</th><th class="num">files</th><th>last build</th></tr>${items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
-      <td><b>${esc(i.code || 'snapshot')}</b>${i.kind === 'snapshot' ? ` <span class="meta">of build ${esc(String(i.build))}${i.partial ? ' (incomplete: one cut short or replaced)' : ''}</span>` : i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant || i.dir) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
+      <td><b>${i.code ? nameHtml('codes', i.code) : 'snapshot'}</b>${i.kind === 'snapshot' ? ` <span class="meta">of build ${esc(String(i.build))}${i.partial ? ' (incomplete: one cut short or replaced)' : ''}</span>` : i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant || i.dir) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
         <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
       <td class="num">${fmtMem(i.kb)}</td><td class="num">${i.files ? nfmt(i.files) : ''}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${ago(i.last.finished)}` : ''}</td></tr>`).join('')}
       <tfoot><tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td class="num">${nfmt(items.reduce((a, i) => a + (i.files || 0), 0))}</td><td></td></tr></tfoot></table>

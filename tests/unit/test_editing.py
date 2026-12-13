@@ -253,6 +253,21 @@ class SaveEntityTest(YardCase):
     self.assertEqual((e.exception.path, e.exception.step), (["title"], "code"))
     self.assertIn("is the id of code demo", str(e.exception))
 
+  def test_needs_by_title_saved_as_id(self):
+    """needs typed in the form by a code's title (or its id in other case): saved as its id, in every layer; as TOML not."""
+    p = self.sb.set_title("codes", "demo", "Demoapp")
+    p.write_text(p.read_text() + "[codes.demo.variants.x]\n")
+    self.reload()
+    form = {"title": "user", "path": str(self.sb.code), "build": "make", "needs": "Demoapp",
+            "on": {"local": {"needs": "DEMO"}}, "variants": {"x": {"needs": "Demoapp:x"}}}
+    r = self.y.save_entity("codes", None, form=form, create=True)
+    c = self.toml(f"codes/{r['id']}.toml")["codes"][r["id"]]
+    self.assertEqual((c["needs"], c["on"]["local"]["needs"], c["variants"]["x"]["needs"]), (["demo"], ["demo"], {"demo": "x"}))
+    self.assertEqual(self.y.config().needs(r["id"], "local%default", "x"), {"demo": "x"})
+    # a raw TOML is as written: the title is no code (the error says whose title it is)
+    with self.assertRaisesRegex(ValueError, 'that is the title of code demo: files name it by its id, "demo"'):
+      self.y.save_entity("codes", None, raw=f'[codes.raw]\npath = "{self.sb.code}"\nbuild = "make"\nneeds = ["Demoapp"]\n', create=True)
+
   def test_dotted_keys_in_a_shared_file_are_refused(self):
     self.sb.write("shipyard.toml", 'studies = ["studies/*/study.toml"]\nmachines.dotted = { root = "/x" }\n')
     self.reload()

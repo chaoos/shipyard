@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {phChip, step} from '../form/editor.js';
 import {insertPlaceholder} from '../form/jobs.js';
+import {tT} from '../lib/names.js';
 import {$, api, esc, mdBlock} from '../lib/util.js';
 import {BS} from './buildsys.js';
 import {subToggle} from './commands.js';
@@ -26,7 +27,7 @@ const CFG_STEPS = isNew => ({
     ['by', 'By property', 'By machine property', 'Settings for the machines whose var has a value, e.g. <code>gpu = nvidia</code> (set the vars on the machines; <code>unset</code>: the machines that do not set the var at all; <code>default</code>: the other machines). They add to those of the code, or change them. Optional.',
       '<button class="small" data-cfg-add="by">+ Add</button>'],
     ['on', 'On a machine', 'On a machine', 'Settings for one machine only (a machine, or M%E: one of its environments), after those by property. They add to those of the code, or change them. Optional.',
-      () => `<select id="cfg-add-on">${onChoices().map(m => `<option>${esc(m)}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button>`],
+      () => `<select id="cfg-add-on">${onChoices().map(m => `<option value="${esc(m)}">${esc(tT(m))}</option>`).join('')}</select><button class="small" data-cfg-add="on">+ Add</button>`],
     ['variants', 'Variants', 'Variants', 'Other builds of the same code (e.g. debug), as rows of their own: each changes some settings. Optional.',
       '<button class="small" data-cfg-add="variants">+ Add</button>'],
     ['run', 'Runs', 'Runs', 'How studies start its programs: scheduler, launcher, sbatch options, environment, over those of the machine and environment. Optional.'],
@@ -114,7 +115,7 @@ export async function cfgSummary() {
     rows = titleRow('code') + (isSet(f.description) ? row('description', 'code', mdBlock(f.description)) : '')
       + row('path', 'code', sumVal(f.path))
       + row('commit', 'code', f.current ? 'the current state of the clone (uncommitted changes too)' : isSet(f.branch) ? `the commit of ${sumVal(f.branch)}` : 'what is checked out')
-      + row('where', 'where', (isSet(f.machines) ? f.machines.map(esc).join(', ') : 'every machine') + (isSet(f.envs) ? ` <span class="meta">in</span> ${f.envs.map(esc).join(', ')}` : ''))
+      + row('where', 'where', (isSet(f.machines) ? f.machines.map(t => esc(tT(t))).join(', ') : 'every machine') + (isSet(f.envs) ? ` <span class="meta">in</span> ${f.envs.map(esc).join(', ')}` : ''))
       + row('environment', 'env', CODE_ENV_KEYS.filter(k => isSet(f[k])).map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])} ${sumVal(f[k], 4)}</div>`).join(''))
       + row('build system', 'build', `<b>${esc(gen ? BS[sys].label : 'custom')}</b>${gen && isSet(f[sys]) ? ': ' + bsSummary(sys, f[sys]) : gen ? ' <span class="meta">(as the project has it)</span>' : ''}${isSet(f.build_type) ? `<div>build type ${sumVal(f.build_type)}</div>` : ''}`)
       + row(gen ? 'by hand' : 'commands', 'build', hand.map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])}${gen ? ' <span class="meta">(replaces the generated one)</span>' : ''} ${sumVal(f[k], 4)}</div>`).join('') || (gen ? '<span class="meta">none: all generated</span>' : ''))
@@ -125,7 +126,7 @@ export async function cfgSummary() {
       + (isSet(f.test_targets) ? row('tests offered', 'build', sumVal(f.test_targets, 3)) : '')
       + (isSet(f.test_wrapper) || f.test_on_build ? row('tests', 'build', `${isSet(f.test_wrapper) ? 'in ' + sumVal(f.test_wrapper) : ''}${f.test_on_build ? ' after every build' : ''}`) : '')
       + row('by machine property', 'by', Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => `<div><b>${esc(v)} = ${esc(val)}</b>${layerSummary(l)}</div>`)).join(''))
-      + row('on a machine', 'on', Object.entries(f.on || {}).map(([m, l]) => `<div><b>${esc(m)}</b>${layerSummary(l)}</div>`).join(''))
+      + row('on a machine', 'on', Object.entries(f.on || {}).map(([m, l]) => `<div><b>${esc(tT(m))}</b>${layerSummary(l)}</div>`).join(''))
       + row('variants', 'variants', Object.entries(f.variants || {}).map(([v, l]) => `<div><b>${esc(v)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary({...l, description: ''})}</div>`).join(''))
       + row('running studies', 'run', run || '<span class="meta">as for the machine</span>');
   }
@@ -178,7 +179,7 @@ function cphFrom(k) {
 }
 export function cfgPhHtml() {
   const d = app.cmdData, items = cphItems(), tg = (d && d.targets) || [], has = !!(d && d.explain);
-  const pick = tg.length ? `Values: of <select id="cph-target" style="max-width:100%">${tg.map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(m)}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>` : '';
+  const pick = tg.length ? `Values: of <select id="cph-target" style="max-width:100%">${tg.map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(tT(m))}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>` : '';
   const state = d && d.error && !(app.cfgSel && app.cfgSel.name) && !tg.length ? 'Values: once it has a path and somewhere to be built.'
     : d && d.error ? `<div class="cellerr">No values: ${esc(d.error)}</div>` : !d ? '<span class="pulse">working out the values…</span>' : !has && !tg.length ? 'Values: once it is built somewhere (Where).' : '';
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by its value in env, the commands, the wrapper and vars. Click one to write it where the cursor is; the number is the step that defines it (⚙ the machine, · shipyard).
@@ -195,12 +196,13 @@ function cphVarWhere(x) {
   return m ? 'from ' + m[1] : '';
 }
 export function cfgPhRender() { const e = $('#cfg-ph'); if (e) e.innerHTML = cfgPhHtml(); cfgFlowsRender(); }
-// what a step defines and what it can use (its vars and needs as typed)
+// what a step defines and what it can use (its vars and needs as typed: a code's title as its id, as saved)
+const needId = x => !x || (cfgData && x in cfgData.codes) ? x : (Object.entries((app.titles || {}).codes || {}).find(([, t]) => t.toLowerCase() === x.toLowerCase()) || [x])[0];
 const varNamesOf = text => (text || '').split('\n').map(l => (l.match(/^\s*([A-Za-z_][\w-]*)\s*=/) || [])[1]).filter(Boolean);
 function cfgFlowHtml(k) {
   const P = s => `#cfg-editor [data-cpanel="${k}"] ${s}`;
   const vars = [...new Set([...document.querySelectorAll(P('[data-f="vars"]'))].flatMap(e => varNamesOf(e.value)))];
-  const needs = [...new Set([...document.querySelectorAll(P('[data-f="needs"]'))].flatMap(e => e.value.split(/[,\s]+/).map(x => x.split(':')[0]).filter(Boolean)))];
+  const needs = [...new Set([...document.querySelectorAll(P('[data-f="needs"]'))].flatMap(e => e.value.split(/[,\s]+/).map(x => needId(x.split(':')[0])).filter(Boolean)))];
   const chips = ns => ns.map(n => phChip(n)).join(' '), m = t => `<span class="meta">${t}</span>`;
   const row = (label, html) => `<b>${label}</b><span>${html}</span>`, all = m('every placeholder on the right');
   const own = (more = '') => [chips(vars), chips(needs.flatMap(n => [n + '.prefix', n + '.src', n + '.build'])), more].filter(Boolean).join(' ');
