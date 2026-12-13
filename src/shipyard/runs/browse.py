@@ -13,7 +13,7 @@ from ..hub import NotFound
 from ..common import MARK
 from ..capture import MANIFEST as CAPTURES, parse_captures
 from ..studies import (KEPT, point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
-                       FINAL, point_dir_of)
+                       FINAL, point_dir_of, split_key, kept_of)
 from .helpers import RUN_FILES_SHOWN
 
 
@@ -21,6 +21,15 @@ class Browsing:
   """Yard: a run's logs and files."""
 
   SHARED_TAB = "@shared/"  # (a file of the run's shared directory, as run_log names it)
+
+  def run_info(self, run_id) -> dict:
+    """A run by its id alone (#/run/ID): {id, study, trial, kept, target, slug, rep, state}, its study's name, trial
+    True of a trial's run (the trial now, or a kept one: kept K)."""
+    r = self.one("SELECT id, study, target, slug, rep, state FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
+    name, t = split_key(r["study"])
+    if name not in self.studies():
+      raise NotFound(f"No run {run_id}: its study {name} is gone")
+    return {**r, "study": name, "trial": bool(t), "kept": kept_of(t)}
 
   def run_log(self, run_id, nbytes=20000, file=None) -> dict:
     """run_files_log, and the files of the run's shared directory ({shared_dir}, on the machine: shared with other

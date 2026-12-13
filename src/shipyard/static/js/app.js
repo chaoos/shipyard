@@ -21,6 +21,7 @@ export const app = {
   runSel: null, runData: null, runTab: 'runs', runPick: null, runLog: null, runLogTab: null,
   runBr: null,  // (the picked run's files, browsed: brState)
   runNew: false,
+  runIdWait: null,  // (a run opened by its id alone, #/run/ID: its study asked for meanwhile, nav.js)
   runShown: null,  // (what the study was last drawn from: a poll's redraws only when it changed; null: drawn anew)
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
   runPtLast: null,  // (the point whose box was clicked last: a shift-click chooses the boxes from it)

@@ -81,6 +81,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   return true;
 }
 function runInnerHtml() {
+  if (app.runIdWait !== null) return `<div class="detail">${loadingHtml(`run ${app.runIdWait}`)}</div>`;
   if (app.runNew) return studyEditorHtml(true);
   if (!app.runSel) return `<div class="detail"><p class="meta">Choose a study, or make one with <b>+ New</b>: a program, where it runs, what varies from run to run (e.g. a strong or weak scaling), the job script and files of a run, and what to take from its output.</p></div>`;
   const d = app.runData;

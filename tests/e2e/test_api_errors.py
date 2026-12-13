@@ -34,6 +34,7 @@ class ApiErrorsTest(ServerTest):
       with self.subTest(part=part):
         self.assertEqual(fetch(f"{self.url}/api/build/999999/{part}"), (404, {"error": "No build 999999"}))
     self.assertEqual(fetch(self.url + "/api/build/999999/cancel", {}), (404, {"error": "No build 999999"}))
+    self.assertEqual(fetch(self.url + "/api/run/999999"), (404, {"error": "No run 999999"}))
     for part in ("log", "ls", "outdated", "file?path=x"):
       with self.subTest(part=part):
         self.assertEqual(fetch(f"{self.url}/api/run/999999/{part}"), (404, {"error": "No run 999999"}))

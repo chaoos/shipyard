@@ -242,6 +242,25 @@ class RoutesTest(Runs, PageTest):
     expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(1)
     self.assertEqual(self.hash(pg), f"#/runs/demo/run/{rid}")
 
+  def test_run_by_id(self):
+    """#/run/ID: its study's route in its place (a trial's with ?trial), the run shown; a run not there: said, the
+    studies."""
+    real = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"]
+    self.try_("demo", "n=1")
+    rid = self.wait_final("demo", "n=1")["id"]
+    for i, want in ((rid, f"#/runs/demo/run/{rid}?trial"), (real, f"#/runs/demo/run/{real}")):
+      with self.subTest(run=i):
+        pg = self.open(f"#/run/{i}")
+        pg.wait_for_function(f"() => location.hash === '{want}'")
+        expect(pg.locator('#run-view [data-run="closelog"]')).to_be_visible()
+        expect(pg.locator(f'#run-view td.rc.sel[data-rid="{i}"]')).to_have_count(1)
+        self.assertEqual(where(pg)[:2], [want, 0])  # (in place of #/run/ID: no entry of its own)
+    pg = self.open("#/run/999999")
+    expect(pg.locator(".toast[role=alert]")).to_contain_text("No run 999999")
+    pg.wait_for_function("() => location.hash === '#/runs'")
+    expect(pg.locator("#run-list a.item").first).to_be_visible()
+    pg.errors[:] = [e for e in pg.errors if not re.search(r"status of 404\b", e)]
+
   def test_settings_step_and_config_routes(self):
     """A study's settings step and a machine's or code's step or tab: in the URL, and opened by it; a machine not
     there: said, the lists shown."""

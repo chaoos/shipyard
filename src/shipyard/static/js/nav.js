@@ -13,7 +13,7 @@ import {$, api, ico, q} from './lib/util.js';
 import {refresh, state} from './live.js';
 import {postDirty} from './runs/post.js';
 import {inTrial, keptSel, loadRun, runBuildSel, runList, runPoints, trialFromRoute, trialReset} from './runs/study.js';
-import {renderRun} from './runs/view.js';
+import {renderRun, renderRunInnerKeep} from './runs/view.js';
 export let hashOpen = false;
 // (the page's own headings: the views, the sections of Builds)
 export function wireNavIcons() {
@@ -143,10 +143,32 @@ function applyRuns(r) {
   }
   return false;
 }
+function showView() {
+  $('#v-builds').hidden = view !== 'builds';
+  $('#v-config').hidden = view !== 'config';
+  $('#v-run').hidden = view !== 'run';
+  $('#nav-run').classList.toggle('active', view === 'run');
+  $('#nav-builds').classList.toggle('active', view === 'builds');
+  $('#nav-config').classList.toggle('active', view === 'config');
+}
+// A run by its id alone (#/run/ID): Runs, loading, its study asked for; then its route in place of this one (not
+// found: said, and the list of studies)
+function applyRunId(r) {
+  view = 'run'; app.runIdWait = r.run; showView();
+  renderRunInnerKeep();
+  const here = () => { const h = parseRoute(location.hash); return h.view === 'runid' && h.run === r.run; };  // (not gone elsewhere meanwhile)
+  api(`/api/run/${r.run}`).then(x => {
+    if (here()) go({view: 'runs', study: x.study, run: x.id, trial: x.trial, kept: x.kept}, {push: false});
+  }, e => {
+    if (!here()) return;
+    toastError(e); go({view: 'runs'}, {push: false});
+  });
+}
 // What a route says is shown, set (the view's data then fetched, unless load is false: the caller does)
 function applyRoute(r, {load = true} = {}) {
   if (r.view === 'unknown') { toast(`No such page: #${r.raw}`, {kind: 'error'}); return go({view: 'builds'}, {push: false, load}); }
-  if (r.view === 'runid') { toast(`Run ${r.run}: open it from its study`, {kind: 'error'}); return go({view: 'runs'}, {push: false, load}); }
+  if (r.view === 'runid') return applyRunId(r);
+  app.runIdWait = null;
   let switched = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
   app.revealPending = false;  // (a cell's route sets it: brought into sight once drawn)
   hashOpen = false;
@@ -167,12 +189,7 @@ function applyRoute(r, {load = true} = {}) {
     app.cfgTab = r.tab;
     if (app.cfgSel) { app.cfgStep = r.step || ''; app.cfgStepOf = r.kind + '/' + r.name; }  // ('': its first)
   }
-  $('#v-builds').hidden = view !== 'builds';
-  $('#v-config').hidden = view !== 'config';
-  $('#v-run').hidden = view !== 'run';
-  $('#nav-run').classList.toggle('active', view === 'run');
-  $('#nav-builds').classList.toggle('active', view === 'builds');
-  $('#nav-config').classList.toggle('active', view === 'config');
+  showView();
   if (view === 'builds') $('#nav-builds').setAttribute('href', formatRoute(r));
   if (switched && runList && !isFailed(runList)) renderRun();
   if (view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name) cleanLoad(app.cfgSel.name);  // (back: its clean-up as it is now)

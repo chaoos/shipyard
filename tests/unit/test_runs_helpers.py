@@ -677,5 +677,43 @@ class StudyCountsTest(unittest.TestCase):
     self.assertEqual(Runs.count_runs(runs, [{"id": 9}]), {"counts": {"completed": 2, "new": 1, "problem": 1}, "outdated": 2})
 
 
+
+class RunInfoTest(unittest.TestCase):
+  """run_info: a run by its id alone (#/run/ID), its study's name, whether it is a trial's (the trial now, or kept)."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+    cls.stack = contextlib.ExitStack()
+    cls.stack.enter_context(cls.sb.patched_env())
+    cls.y = cls.sb.yard()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    cls.stack.close()
+    cls.sb.close()
+
+  def add(self, study, rep):
+    return self.y.x("INSERT INTO runs (study, target, pkey, rep, slug, state) VALUES (?, 'local%default', 'n=1', ?, 'n=1', 'completed')",
+                    (study, rep))[0]
+
+  def test_real_trial_kept(self):
+    real = self.sb.add_run(self.y, "demo", "n=1")
+    self.assertEqual(self.y.run_info(real), {"id": real, "study": "demo", "trial": False, "kept": None, "target": "local%default",
+                                             "slug": "n=1", "rep": 1, "state": "completed"})
+    trial, kept = self.add("demo#trial", 1), self.add("demo#kept:2", 1)
+    self.assertEqual({k: self.y.run_info(trial)[k] for k in ("study", "trial", "kept")}, {"study": "demo", "trial": True, "kept": None})
+    self.assertEqual({k: self.y.run_info(kept)[k] for k in ("study", "trial", "kept")}, {"study": "demo", "trial": True, "kept": 2})
+
+  def test_missing_run_or_study(self):
+    from shipyard.hub import NotFound
+    with self.assertRaisesRegex(NotFound, r"^No run 999999$"):
+      self.y.run_info(999999)
+    gone = self.add("gone#trial", 7)
+    with self.assertRaisesRegex(NotFound, rf"No run {gone}: its study gone is gone"):
+      self.y.run_info(gone)
+
+
 if __name__ == "__main__":
   unittest.main()
