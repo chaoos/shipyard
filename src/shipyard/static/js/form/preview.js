@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {keepOpen, xcol} from '../config/explain.js';
 import {textView} from '../lib/log.js';
+import {cT, tT} from '../lib/names.js';
 import {$, api, esc, fmtH, ico, itemsHtml, valText} from '../lib/util.js';
 import {langOf} from '../lib/widgets.js';
 import {loadOutMatches} from '../runs/post.js';
@@ -49,13 +50,13 @@ export function pointsHtml() {
 function phEach(name) {
   const ms = (app.runPrev && app.runPrev.machines) || [];
   if (name !== 'launcher' || ms.length < 2) return '';
-  return ms.map(m => `<div class="phc part" title="{launcher} on ${esc(m.target)} (${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'})${m.launch_error ? ': ' + esc(m.launch_error) : ''}"><span class="meta mono">${m.code ? esc(m.code) + ' @ ' : ''}${esc(m.target)}</span><span class="mono">${m.launch === undefined ? '–' : esc(m.launch) || '<i class="meta">empty</i>'}</span></div>`).join('');
+  return ms.map(m => `<div class="phc part" title="{launcher} on ${esc(tT(m.target))} (${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'})${m.launch_error ? ': ' + esc(m.launch_error) : ''}"><span class="meta mono">${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}</span><span class="mono">${m.launch === undefined ? '–' : esc(m.launch) || '<i class="meta">empty</i>'}</span></div>`).join('');
 }
 export function placeholdersHtml(f = app.runForm) {
   const p = app.runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script and the files. Click one to write it where the cursor is; the number is the tab that defines it.
     <ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{nodes_grid[0] * node_ranks[0]}</code>, <code>{size[3] / nodes_grid[3]}</code>, <code>{max(nodes, 2)}</code>: arithmetic of values and their parts (<code>+ - * / // % **</code>, <code>( )</code>, prod, sum, min, max, round …), worked out for each run; grids part by part (<code>{nodes_grid * node_ranks}</code>: <code>1x1x2x2 * 1x2x2x2</code> = <code>1x2x4x4</code>). To name one: a computed value (What varies)</li><li><code>{sbatch:cpus_per_task}</code>: an sbatch option the configuration sets (of the machine, its environment or the code: under Machine), also in arithmetic: <code>{min(ntasks, sbatch:ntasks_per_node)}</code></li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
-    ${has ? `Values: of ${esc(p.pick.slug)} on ${esc(p.pick.target)}.` : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
+    ${has ? `Values: of ${esc(p.pick.slug)} on ${esc(tT(p.pick.target))}.` : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
   return head + PH_GROUPS.map(([g, title]) => {
     const items = cat.filter(x => x.group === g);
     if (!items.length) return '';
@@ -76,7 +77,7 @@ export function previewHtml() {
   if (!tabs.some(t => t[0] === app.runPrevTab)) app.runPrevTab = 'script';
   const text = app.runPrevTab === 'script' ? p.script : app.runPrevTab === 'build' ? buildText(p.build) : (p.files || {})[app.runPrevTab.slice(5)];
   const t = app.runTest;
-  return `<div class="row"><select id="sf-pick" style="max-width:100%">${opts.map(r => `<option value="${esc(key(r))}" ${key(r) === cur ? 'selected' : ''} ${r.problem ? 'disabled' : ''}>${esc(r.target)} · ${esc(r.slug)}${r.rep > 1 ? ' · repeat ' + r.rep : ''}${r.problem ? ' (problem)' : ''}</option>`).join('')}</select>
+  return `<div class="row"><select id="sf-pick" style="max-width:100%">${opts.map(r => `<option value="${esc(key(r))}" ${key(r) === cur ? 'selected' : ''} ${r.problem ? 'disabled' : ''}>${esc(tT(r.target))} · ${esc(r.slug)}${r.rep > 1 ? ' · repeat ' + r.rep : ''}${r.problem ? ' (problem)' : ''}</option>`).join('')}</select>
       <button data-stest class="${runTestBusy ? 'busy' : ''}" ${runTestBusy || p.launcher !== 'slurm' ? 'disabled' : ''} title="${p.launcher === 'slurm' ? 'sbatch --test-only on the machine: whether Slurm accepts it, and when it would start (nothing runs)' : 'runs without Slurm (the shell launcher)'}">Test with Slurm</button></div>
     ${t ? `<div class="banner ${t.ok ? 'info' : 'err'}" style="margin:8px 0 0">${t.ok === null ? '' : t.ok ? '✓ ' : '✗ '}${esc(t.text)}</div>` : ''}
     <div class="meta" style="margin-top:6px">${esc(p.launcher === 'slurm' ? 'Slurm' : 'without Slurm (one after another)')} · ${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, <span title="${esc(p.res.ntasks_from ? 'from ' + p.res.ntasks_from : 'nothing gives the number of tasks: set tasks per run (Job script)')}">${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.ntasks_from ? '' : ' <span class="bad">(a guess)</span>'}</span>${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` · ≤ ${fmtH(p.node_hours)} node-hours` : ' · no --time: node-hours unknown'} · in <span class="mono">${esc(p.run_dir)}</span></div>
@@ -177,7 +178,7 @@ function jobHtml(p) {
     ${rest.length ? `<details ${keepOpen('job-ph-more')}><summary class="meta">${rest.length} more, not used in it: ${rest.map(([n]) => esc(n)).join(', ')}</summary><table class="xtab">${rest.map(phRow).join('')}</table></details>` : ''}`;
   const ms = pvMachines(p);
   const isPick = m => m.target === p.pick.target && (!m.code || m.code === (p.pick.unit ?? p.pick.code));
-  const machines = ms.length > 1 ? `<span class="seg">${ms.map(m => `<a class="${isPick(m) ? 'on' : ''}" ${m.script && !isPick(m) ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(m.launch_error || `the same point on ${m.target}`)}">${ico('machine')}${m.code ? esc(m.code) + ' @ ' : ''}${esc(m.target)}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
+  const machines = ms.length > 1 ? `<span class="seg">${ms.map(m => `<a class="${isPick(m) ? 'on' : ''}" ${m.script && !isPick(m) ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(m.launch_error || `the same point on ${tT(m.target)}`)}">${ico('machine')}${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
   return `<div class="xpl">
     <div class="row xhead">${machines}<span class="meta">${slurm ? 'what is submitted with sbatch, for this run' : 'what runs, for this run (no scheduler: the #SBATCH lines are comments)'}; each part in the colour of where it comes from (hover: how)</span>
       <label class="meta" style="margin-left:auto;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-jfill ${jobFilled ? 'checked' : ''}>placeholders filled in</label></div>
@@ -186,7 +187,7 @@ function jobHtml(p) {
     <div class="subhead">#SBATCH options <span class="help">how each came about: an option given again replaces the earlier one</span></div>${opts}
     <div class="subhead">Placeholders <span class="help">their values for this run and where they come from</span></div>${phs}
     <details ${keepOpen('job-files')}><summary class="meta">the files as shipyard writes them on the machine: the array's script, the run's task file, the run's job.sh</summary>
-      <p class="meta">${esc(j.jobdir)}/job.sh <span class="help">(the job array: one for the runs on ${esc(p.pick.target)} with the same build and options; submitted with sbatch)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.array_script || '')}</pre>
+      <p class="meta">${esc(j.jobdir)}/job.sh <span class="help">(the job array: one for the runs on ${esc(tT(p.pick.target))} with the same build and options; submitted with sbatch)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.array_script || '')}</pre>
       <p class="meta">${esc(j.jobdir)}/tasks/INDEX.sh <span class="help">(this run's: sourced by its task)</span></p><pre class="log" data-lang="sh">${esc(j.task || '')}</pre>
       <p class="meta">${esc(j.run_dir)}/job.sh <span class="help">(the run's script)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.script || '')}</pre></details></div>`;
 }
@@ -201,7 +202,7 @@ function pvMachinesHtml(p) {
   return pvMachines(p).map(m => {
     const cur = m.target === p.pick.target && (!m.code || m.code === (p.pick.unit ?? p.pick.code)), other = m.slug && (m.slug !== p.pick.slug || m.rep !== p.pick.rep);
     const r = m.res || {};
-    return `<div class="pvm" style="margin:10px 0"><div class="row" style="gap:8px"><b class="mono">${m.code ? esc(m.code) + ' @ ' : ''}${esc(m.target)}</b>
+    return `<div class="pvm" style="margin:10px 0"><div class="row" style="gap:8px"><b class="mono">${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}</b>
         <span class="meta">${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'}${m.script ? ` · {launcher} = <code>${esc(m.launch) || '(empty)'}</code> · ${r.nodes} node${r.nodes !== 1 ? 's' : ''}, ${r.ntasks} task${r.ntasks !== 1 ? 's' : ''}${other ? ` · ${esc(m.slug)}${m.rep > 1 ? ' repeat ' + m.rep : ''} (the point picked has no run here)` : ''}` : ''}</span>
         <span style="margin-left:auto"></span>${cur ? '<span class="meta">picked: the other tabs show this one</span>' : m.script ? `<button class="small" data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}" title="Show its files, job array and test with Slurm in the other tabs">Pick</button>` : ''}</div>
       ${m.script ? `${m.run_sbatch && m.run_sbatch.length ? `<div class="meta">sbatch: ${m.run_sbatch.map(o => `<code>${esc(o)}</code>`).join(' ')}</div>` : ''}<pre class="log" data-lang="sh" style="max-height:40vh">${esc(m.script)}</pre>` : `<div class="banner err">${esc(m.launch_error)}</div>`}</div>`;
@@ -274,7 +275,7 @@ export function computedValHtml(n) {
   const p = app.runPrev, x = ((p && p.placeholders) || []).find(q => q.name === n);
   const errs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])].filter(e => n && e.includes(`computed value ${n} `)) : [];
   if (errs.length) return `<span class="bad" title="${esc(errs.join('\n'))}">✗ ${esc(errs[0].replace(/^.*?computed value \S+ = .*?: /, ''))}</span>`;
-  return x ? `<span class="meta mono" title="its value in the run of the preview${p.pick ? ` (${esc(p.pick.slug)} on ${esc(p.pick.target)})` : ''}">= ${esc(x.value)}</span>` : '';
+  return x ? `<span class="meta mono" title="its value in the run of the preview${p.pick ? ` (${esc(p.pick.slug)} on ${esc(tT(p.pick.target))})` : ''}">= ${esc(x.value)}</span>` : '';
 }
 export function wireRanges() {
   document.addEventListener('input', ev => {  // (a value's ranges: what they give, as typed)

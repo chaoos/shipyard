@@ -4,7 +4,7 @@ import {oldHtml} from '../history.js';
 import {$, api, badge, esc, itemsHtml, toast} from '../lib/util.js';
 import {loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText, trialArg} from '../runs/study.js';
-import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotRuns} from './data.js';
+import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotRuns, plotShown} from './data.js';
 import {plotDownload} from './export.js';
 import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotScale, unitOf} from './svg.js';
 // --- the tab ---
@@ -76,7 +76,7 @@ function plotCardHtml(p, i) {
   const P = plotAll(p), d = P.d;
   app.runPlot.cache[i] = P;
   const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && a !== p.panels && plotDistinct(runs, a).length > 1), ...Object.keys(p.fixed || {}).filter(a => a !== p.panels)])];
-  const fixedHtml = others.map(a => `<label title="only the runs with this ${esc(a)} (all: they are mixed into the points)">${esc(a)} <select data-pfix="${esc(a)}" style="width:auto">${opt('', (p.fixed || {})[a] ?? '', 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String((p.fixed || {})[a] ?? ''), String(v))).join('')}</select></label>`).join('');
+  const fixedHtml = others.map(a => `<label title="only the runs with this ${esc(a)} (all: they are mixed into the points)">${esc(a)} <select data-pfix="${esc(a)}" style="width:auto">${opt('', (p.fixed || {})[a] ?? '', 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String((p.fixed || {})[a] ?? ''), String(plotShown(a, v)))).join('')}</select></label>`).join('');
   const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (${(sp => sp ? `in ${Object.keys(sp).length} units: choose one` : 'not in the runs')((app.runPost && app.runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(app.runPost.form)) : {})[y])})`)}</select>`}${p.y.length > 1 ? `<button class="small" data-pyrm="${j}" title="Remove this y">✕</button>` : ''}</span>`).join('');
   const has = k => p[k] && Object.keys(p[k]).length;
   const mode = plotDark() ? 'dark' : 'light', selS = (attr, cur, opts, title, auto) => `<select ${attr} class="psel${cur ? ' on' : ''}" title="${esc(title)}">${auto ? `<option value="">${esc(auto)}</option>` : ''}${opts.map(([v, l]) => opt(v, cur || '', l)).join('')}</select>`;

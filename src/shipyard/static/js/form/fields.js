@@ -1,5 +1,6 @@
 // The form's fields: their problems marked, values and ranges, scaling, the codes, units and groups of runs
 import {app} from '../app.js';
+import {buildT, cT} from '../lib/names.js';
 import {$, esc, mdHtml, toast} from '../lib/util.js';
 import {plotDirty} from '../plot/data.js';
 import {loadPost, postDirty} from '../runs/post.js';
@@ -213,19 +214,19 @@ export const tgGroups = f => { const ids = buildIds(f); return (f.run_groups || 
 // what makes runs of its own, a job script each (tab Job script): a code's builds that run alone, each group of two or more
 export function formUnits(f) {
   const gs = tgGroups(f), ids = buildIds(f), grouped = new Set(gs.filter(g => g.length > 1).flat()), out = [];
-  for (const c of formCodes(f)) { const solo = ids.filter(x => x.split(':')[0] === c && !grouped.has(x)); if (solo.length) out.push({key: c, builds: solo, label: c}); }
+  for (const c of formCodes(f)) { const solo = ids.filter(x => x.split(':')[0] === c && !grouped.has(x)); if (solo.length) out.push({key: c, builds: solo, label: cT(c)}); }
   gs.forEach((g, k) => { if (g.length > 1) out.push({key: `group:${k + 1}`, builds: g, label: `run group ${k + 1}`, group: k}); });
   return out;
 }
 export const unitCodes = u => [...new Set(u.builds.map(x => x.split(':')[0]))];
-export const curUnit = f => (us => us.find(u => u.key === app.sfScriptCode) || us[0] || {key: f.code, builds: [], label: f.code})(formUnits(f));
+export const curUnit = f => (us => us.find(u => u.key === app.sfScriptCode) || us[0] || {key: f.code, builds: [], label: cT(f.code)})(formUnits(f));
 // the builds and how they run (tab Where): a select each, its run group: –, 1, 2 …
 export function runGroupsHtml(f) {
   const ids = buildIds(f), gs = tgGroups(f), units = formUnits(f);
   const max = Math.max(1, Math.min(Math.floor(ids.length / 2), gs.filter(g => g.length > 1).length + 1), gs.length);
   const num = x => gs.findIndex(g => g.includes(x)) + 1;
-  const rows = ids.map(x => `<tr><td class="mono">${esc(x)}</td><td><select data-tg="${esc(x)}" title="builds with the same number share a run (one job, a job script that runs each); –: a run of its own">${['', ...Array.from({length: max}, (_, i) => String(i + 1))].map(v => `<option value="${v}" ${String(num(x) || '') === v ? 'selected' : ''}>${v || '–'}</option>`).join('')}</select></td></tr>`).join('');
-  const runsOf = units.flatMap(u => u.group !== undefined ? [`[${u.builds.map(esc).join(' + ')}]`] : u.builds.map(x => `[${esc(x)}]`));
+  const rows = ids.map(x => `<tr><td class="mono">${esc(buildT(x))}</td><td><select data-tg="${esc(x)}" title="builds with the same number share a run (one job, a job script that runs each); –: a run of its own">${['', ...Array.from({length: max}, (_, i) => String(i + 1))].map(v => `<option value="${v}" ${String(num(x) || '') === v ? 'selected' : ''}>${v || '–'}</option>`).join('')}</select></td></tr>`).join('');
+  const runsOf = units.flatMap(u => u.group !== undefined ? [`[${u.builds.map(x => esc(buildT(x))).join(' + ')}]`] : u.builds.map(x => `[${esc(buildT(x))}]`));
   const lonely = gs.map((g, k) => g.length === 1 ? `${k + 1}` : '').filter(Boolean);
   return `<table class="kv tgtable"><tr><th>build</th><th>run group</th></tr>${rows}</table>
     <div class="meta" style="margin-top:4px">${ids.length} builds in ${runsOf.length} run${runsOf.length !== 1 ? 's' : ''} per point: ${runsOf.join(', ')}</div>
@@ -235,7 +236,7 @@ export function runGroupsHtml(f) {
 export function codeSelHtml(f, v, title, all = true) {  // (several codes: which one a use, file, edit or value taken is of)
   const fc = formCodes(f);
   if (fc.length < 2 && !v) return '';
-  const opts = [...(all ? [['', 'every code']] : v ? [] : [['', 'choose the code…']]), ...fc.map(x => [x, x]), ...(v && !fc.includes(v) ? [[v, v + ' (not a code of the study)']] : [])];
+  const opts = [...(all ? [['', 'every code']] : v ? [] : [['', 'choose the code…']]), ...fc.map(x => [x, cT(x)]), ...(v && !fc.includes(v) ? [[v, cT(v) + ' (not a code of the study)']] : [])];
   return `<select data-r="code" title="${esc(title)}" class="${!v && !all ? 'bad' : ''}">${opts.map(([x, l]) => `<option value="${esc(x)}" ${x === (v || '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 }
 function scriptModeHtml(f) {  // (several kinds of runs: one job script for all, or one per code's builds that run alone and per run group)
@@ -247,7 +248,7 @@ function scriptModeHtml(f) {  // (several kinds of runs: one job script for all,
 }
 export function scriptCodesHtml(f) {  // (several job scripts: a code's builds that run alone, each run group; one shown)
   const units = formUnits(f), cur = curUnit(f);
-  const help = cur.group !== undefined ? `<div class="help" style="margin:4px 0">One job script runs ${cur.builds.map(x => `<code>${esc(x)}</code>`).join(' + ')} (run group ${cur.group + 1}): each code's environment <code>{CODE.env}</code> on a line of its own before its launch, best each in a subshell ( … ), its build <code>{CODE.prefix}</code>${unitCodes(cur).map(c => [c, cur.builds.filter(x => x.split(':')[0] === c)]).filter(([, bs]) => bs.length > 1).map(([c, bs]) => `; ${esc(c)} has several builds here: each by name, ${bs.map(b => `<code>{${esc(b)}.env}</code>`).join(', ')} and <code>{${esc(bs[0])}.prefix}</code> …, or a <code># shipyard: for ${esc(c)}</code> … <code># shipyard: end</code> block, written once per build (<code>{${esc(c)}.env}</code>, <code>{${esc(c)}.prefix}</code>, <code>{${esc(c)}.variant}</code> that build's: no loop variable of its own), e.g.
+  const help = cur.group !== undefined ? `<div class="help" style="margin:4px 0">One job script runs ${cur.builds.map(x => `<code>${esc(buildT(x))}</code>`).join(' + ')} (run group ${cur.group + 1}): each code's environment <code>{CODE.env}</code> on a line of its own before its launch, best each in a subshell ( … ), its build <code>{CODE.prefix}</code>${unitCodes(cur).map(c => [c, cur.builds.filter(x => x.split(':')[0] === c)]).filter(([, bs]) => bs.length > 1).map(([c, bs]) => `; ${esc(cT(c))} has several builds here: each by name, ${bs.map(b => `<code>{${esc(b)}.env}</code>`).join(', ')} and <code>{${esc(bs[0])}.prefix}</code> …, or a <code># shipyard: for ${esc(c)}</code> … <code># shipyard: end</code> block, written once per build (<code>{${esc(c)}.env}</code>, <code>{${esc(c)}.prefix}</code>, <code>{${esc(c)}.variant}</code> that build's: no loop variable of its own), e.g.
 <pre class="mono" style="margin:4px 0">${esc(`# shipyard: for ${c}
 (
   {${c}.env}
@@ -258,7 +259,7 @@ export function scriptCodesHtml(f) {  // (several job scripts: a code's builds t
   const oneBox = scriptModeHtml(f);
   if (f.one_script) {
     const codes = formCodes(f);
-    return `<div class="row" style="margin:4px 0;gap:6px">${oneBox}<span class="meta">for every run: ${units.map(u => u.group !== undefined ? `[${u.builds.map(esc).join(' + ')}]` : u.builds.map(x => `[${esc(x)}]`).join(', ')).join(', ')}</span></div>
+    return `<div class="row" style="margin:4px 0;gap:6px">${oneBox}<span class="meta">for every run: ${units.map(u => u.group !== undefined ? `[${u.builds.map(x => esc(buildT(x))).join(' + ')}]` : u.builds.map(x => `[${esc(buildT(x))}]`).join(', ')).join(', ')}</span></div>
     <div class="help" style="margin:4px 0">Each code's lines in a block <code># shipyard: for CODE</code> … <code># shipyard: end</code>: written into the runs that have a build of the code (in a run group once per build, <code>{code}</code>, <code>{variant}</code>, <code>{CODE.env}</code>, <code>{CODE.prefix}</code> that build's), left out of the others; in the runs of a build alone <code>{CODE.env}</code>, <code>{CODE.prefix}</code> are its environment and build. Lines outside the blocks: in every run. E.g.
 <pre class="mono" style="margin:4px 0">${esc(codes.map(c => `# shipyard: for ${c}
 (
@@ -268,7 +269,7 @@ export function scriptCodesHtml(f) {  // (several job scripts: a code's builds t
 # shipyard: end`).join('\n'))}</pre></div>`;
   }
   const same = units.filter(u => u.key !== cur.key && (u.group !== undefined) === (cur.group !== undefined));
-  return `<div class="row" style="margin:4px 0;gap:6px">${oneBox}<span class="segs" style="margin-bottom:0">${units.map(u => `<a class="${u.key === cur.key ? 'on' : ''}" data-sfscode="${esc(u.key)}" title="the job script of ${esc(u.group !== undefined ? u.builds.join(' + ') : u.label + "'s builds that run alone")}">${esc(u.label)}</a>`).join('')}</span>
-    <span class="meta">${cur.group !== undefined ? `the job script of the runs of ${cur.builds.map(esc).join(' + ')}` : `the job script of ${esc(cur.label)}'s runs (${cur.builds.map(esc).join(', ')}, each alone)`} (each its own #SBATCH options)</span>
+  return `<div class="row" style="margin:4px 0;gap:6px">${oneBox}<span class="segs" style="margin-bottom:0">${units.map(u => `<a class="${u.key === cur.key ? 'on' : ''}" data-sfscode="${esc(u.key)}" title="the job script of ${esc(u.group !== undefined ? u.builds.map(buildT).join(' + ') : u.label + "'s builds that run alone")}">${esc(u.label)}</a>`).join('')}</span>
+    <span class="meta">${cur.group !== undefined ? `the job script of the runs of ${cur.builds.map(x => esc(buildT(x))).join(' + ')}` : `the job script of ${esc(cur.label)}'s runs (${cur.builds.map(x => esc(buildT(x))).join(', ')}, each alone)`} (each its own #SBATCH options)</span>
     <span style="margin-left:auto">${same.map(u => `<button class="small" data-sfscopy="${esc(u.key)}" title="Replace this job script with that of ${esc(u.label)}">Copy from ${esc(u.label)}</button>`).join('')}</span></div>${help}`;
 }

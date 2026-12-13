@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {errHtml} from '../form/fields.js';
 import {formDirty} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
-import {setTitles} from '../lib/names.js';
+import {buildT, setTitles, tT} from '../lib/names.js';
 import {$, ago, api, badge, cls, esc, fmtWhen, ico, toast} from '../lib/util.js';
 import {refreshSoon} from '../live.js';
 import {view} from '../nav.js';
@@ -58,7 +58,7 @@ export function keptHtml(d) {  // (Trials: the trial now, or one of its kept tri
 }
 export const runGroupsText = d => {  // (the study's run groups, and whether other builds run alone)
   const all = Object.entries(d.targets_of || {}).flatMap(([c, o]) => Object.keys(o).map(v => `${c}:${v}`)), n = d.run_groups.flat().length;
-  return (d.run_groups.length > 1 ? 'run groups: ' : 'run group: ') + d.run_groups.map(g => g.map(esc).join(' + ')).join('; ') + (n < all.length ? ', the others a run of each' : '');
+  return (d.run_groups.length > 1 ? 'run groups: ' : 'run group: ') + d.run_groups.map(g => g.map(b => esc(buildT(b))).join(' + ')).join('; ') + (n < all.length ? ', the others a run of each' : '');
 };
 export const TRIAL_OK = {ok: 'done', outdated: 'stale', failed: 'failed', 'no values': 'failed', 'under way': 'running', none: 'new'};  // (badge colours)
 export const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for)
@@ -79,7 +79,7 @@ export function trialStatesHtml(d) {  // (each machine: how its trial runs went,
   const ts = Object.entries(d.trials || {});
   if (!ts.length) return '';
   if (!d.trial_runs) return `<span class="meta">${d.trial ? 'No trial runs yet: <b>Try…</b> chooses the points, machines and repeats.' : 'no trial runs (Trials → Try…)'}</span>`;
-  return `<span class="tstates"><span class="meta">trials:</span>${ts.map(([t, x]) => `<span title="${esc(t)}: ${esc(x.text)}">${esc(t)} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span>`).join('')}</span>`;
+  return `<span class="tstates"><span class="meta">trials:</span>${ts.map(([t, x]) => `<span title="${esc(tT(t))}: ${esc(x.text)}">${esc(tT(t))} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span>`).join('')}</span>`;
 }
 // a study with all the data it asks for (the server's study_done): marked so in the list and its header
 export const DONE_CHIP = '<span class="badge donechip" title="All the data the study asks for: each point of each machine has its repeats (but the warm-up ones) of completed runs that are not outdated">✓ done</span>';

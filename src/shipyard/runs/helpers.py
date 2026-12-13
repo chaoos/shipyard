@@ -276,9 +276,10 @@ def on_target(target, on) -> bool:
   return not on or target in on or base_of(target) in on
 
 
-def run_layer_name(where: str) -> str:
-  """A run layer (machines.M.run, machines.M.envs.E.run, codes.C.run) as the page names it."""
+def run_layer_name(cfg, where: str) -> str:
+  """A run layer (machines.M.run, machines.M.envs.E.run, codes.C.run) as the page names it: machines and codes by title."""
   parts = where.split(".")
   if parts[0] == "machines":
-    return f"environment {'.'.join(parts[3:-1])} of machine {parts[1]}" if len(parts) > 3 and parts[2] == "envs" else f"machine {parts[1]}"
-  return f"code {parts[1]}" if len(parts) > 1 else where
+    mt = cfg.title("machines", parts[1])
+    return f"environment {'.'.join(parts[3:-1])} of machine {mt}" if len(parts) > 3 and parts[2] == "envs" else f"machine {mt}"
+  return f"code {cfg.title('codes', parts[1])}" if len(parts) > 1 else where

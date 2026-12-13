@@ -14,6 +14,10 @@ export const mT = id => titleOf('machines', id);
 export const cT = id => titleOf('codes', id);
 // a target (M%E) by its machine's title
 export const tT = t => { const i = (t || '').indexOf('%'); return i < 0 ? mT(t) : mT(t.slice(0, i)) + t.slice(i); };
+// a build of a study (CODE:VARIANT, CODE:VARIANT@REF) by its code's title
+export const buildT = b => { const i = (b || '').indexOf(':'); return i < 0 ? cT(b) : cT(b.slice(0, i)) + b.slice(i); };
+// a value of a point as shown: the value code (a study of several codes) by its title
+export const shownVal = (n, v) => n === 'code' && typeof v === 'string' ? cT(v) : v;
 // that, escaped, with the machine's id in a tooltip (nameHtml)
 export const targetHtml = t => { const i = (t || '').indexOf('%'); return i < 0 ? nameHtml('machines', t) : nameHtml('machines', t.slice(0, i)) + esc(t.slice(i)); };
 // a name as one types it in a spec (the CLI, the filter): its title if that is one word, else its id

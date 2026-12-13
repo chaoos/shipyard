@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {progText, warnChip} from '../builds/detail.js';
 import {buildBadge} from '../history.js';
+import {buildT, cT, reasonText, tT} from '../lib/names.js';
 import {$, ago, api, esc, fmtBytes, itemsHtml, toast} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
@@ -19,12 +20,12 @@ export function buildTargetHtml(f) {
     const c = (runMeta.codes || {})[code] || {}, tf = c.targets_found || {}, seen = new Set(), opts = [];
     for (const [list, label] of [[c.build_targets, 'its configuration'], [tf.listed, 'build directory'], [tf.make, 'Makefile'], [tf.cmake, 'CMake files']])
       for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
-    const warn = val.trim() && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(code)} has no <i>build target</i> command (Configuration → ${esc(code)} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): its builds would fail. Add it there, or build everything (empty).</div>` : '';
-    const label = multi ? `List of targets to build<div class="meta mono">${esc(code)}</div>` : 'List of targets to build';
+    const warn = val.trim() && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(cT(code))} has no <i>build target</i> command (Configuration → ${esc(cT(code))} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): its builds would fail. Add it there, or build everything (empty).</div>` : '';
+    const label = multi ? `List of targets to build<div class="meta mono">${esc(cT(code))}</div>` : 'List of targets to build';
     return sfld(label, 'build_target', val, {
       html: comboHtml(`sf-build-target-${i}`, val, opts, (c.targets || []).length ? `the code's: ${c.targets.join(' ')} (empty), or pick or type targets` : c.build_target ? 'everything (empty), or pick or type targets' : 'everything (the code has no build target command)', true,
                       {attrs: multi ? `data-btcode="${esc(code)}"` : 'data-s="build_target"', full: true}) + warn,
-      hint: `${multi ? `the targets the runs of ${esc(code)} need` : 'the targets of the code the runs need'}, e.g. the one program they run: much faster than building everything. Empty: as the code builds (everything, or its own build only these targets). They replace the code's; such a build has no install step unless the code has an install target. ${opts.length ? `${opts.length} targets of ${esc(code)} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(code)} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''}${i === fc.length - 1 ? ` A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).` : ''}`});
+      hint: `${multi ? `the targets the runs of ${esc(cT(code))} need` : 'the targets of the code the runs need'}, e.g. the one program they run: much faster than building everything. Empty: as the code builds (everything, or its own build only these targets). They replace the code's; such a build has no install step unless the code has an install target. ${opts.length ? `${opts.length} targets of ${esc(cT(code))} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(cT(code))} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''}${i === fc.length - 1 ? ` A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).` : ''}`});
   };
   return `<div class="fields">${fc.map(field).join('')}</div>`;
 }
@@ -58,9 +59,9 @@ export const jobMachines = (f, k) => k ? (jobsOf(f)[k - 1] || {}).machines || []
 export const jobProfiles = f => [f.profile || {}, ...jobsOf(f).map(j => j.profile || {})];
 export function jobPickHtml(f, k) {  // (the machines of job script k: ticking one takes it from the job script that has it)
   const own = jobMachines(f, k), owner = t => { const i = jobsOf(f).findIndex(j => (j.machines || []).includes(t)); return i + 1; };
-  return `<details class="jpick" data-job="${k}" ${app.jobPickOpen === k ? 'open' : ''}><summary>for ${own.length ? own.map(t => `<b>${esc(t)}</b>`).join(', ') : `<span class="meta">${k ? 'no machine yet: choose' : 'no machine: each has a job script of its own below'}</span>`}</summary><div class="jpick-list notform">${(f.targets || []).map(t => {
+  return `<details class="jpick" data-job="${k}" ${app.jobPickOpen === k ? 'open' : ''}><summary>for ${own.length ? own.map(t => `<b>${esc(tT(t))}</b>`).join(', ') : `<span class="meta">${k ? 'no machine yet: choose' : 'no machine: each has a job script of its own below'}</span>`}</summary><div class="jpick-list notform">${(f.targets || []).map(t => {
     const mine = own.includes(t), o = owner(t);
-    return `<label><input type="checkbox" data-jm="${esc(t)}" data-job="${k}" ${mine ? 'checked' : ''} ${!k && mine ? 'disabled title="Tick it in another job script to give it one of its own"' : ''}> ${esc(t)}${!mine ? ` <span class="meta">(now job script ${o + 1})</span>` : ''}</label>`; }).join('')}</div></details>`;
+    return `<label><input type="checkbox" data-jm="${esc(t)}" data-job="${k}" ${mine ? 'checked' : ''} ${!k && mine ? 'disabled title="Tick it in another job script to give it one of its own"' : ''}> ${esc(tT(t))}${!mine ? ` <span class="meta">(now job script ${o + 1})</span>` : ''}</label>`; }).join('')}</div></details>`;
 }
 export const jobIsOpen = (f, k) => !jobsOf(f).length || !!app.jobOpen[k];
 export const jobCaret = (f, k) => `<a class="jcaret" data-jtoggle="${k}" title="Open or close job script ${k + 1}">${jobIsOpen(f, k) ? '▾' : '▸'}</a>`;
@@ -86,10 +87,10 @@ export function sharedHtml() {
   if (!o) return '';
   if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
   const kb = k => fmtBytes(k * 1024);
-  return o.machines.map(m => `<div style="margin-top:6px"><b>${esc(m.machine)}</b> <span class="meta mono">${esc(m.dir || '')}</span>
+  return o.machines.map(m => `<div style="margin-top:6px"><b>${esc(tT(m.machine))}</b> <span class="meta mono">${esc(m.dir || '')}</span>
     ${m.error ? `<div class="bad">${esc(m.error)}</div>` : !m.dirs.length ? '<div class="meta">none yet</div>'
       : `<div class="mono" style="font-size:12.5px">${m.dirs.map(d => `<label style="display:block;padding-left:${(d.depth - 1) * 18}px"><input type="checkbox" data-shsel="${esc(m.machine)}" value="${esc(d.path)}"> ${esc(d.path.split('/').pop())} <span class="meta">${kb(d.kb)}</span></label>`).join('')}</div>
-      <button class="small" data-shdel="${esc(m.machine)}" title="Delete the directories ticked on ${esc(m.machine)} (a directory with all in it)">Delete ticked</button>`}</div>`).join('');
+      <button class="small" data-shdel="${esc(m.machine)}" title="Delete the directories ticked on ${esc(tT(m.machine))} (a directory with all in it)">Delete ticked</button>`}</div>`).join('');
 }
 export async function sharedLoad(del) {
   runShared = {busy: true, out: runShared.study === app.runSel ? runShared.out : null, study: app.runSel};
@@ -134,7 +135,7 @@ function profCheckHtml(k = 0) {
   const o = profOf(k).out;
   if (!o) return '';
   if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
-  return `<div style="margin-top:6px">${o.results.map(r => `<div>${r.ok ? '<span class="good">✓</span>' : '<span class="bad">✗</span>'} <b>${esc(r.target)}</b>: ${r.ok ? `<code>${esc(r.path)}</code> <span class="meta">${esc(r.version)}</span>`
+  return `<div style="margin-top:6px">${o.results.map(r => `<div>${r.ok ? '<span class="good">✓</span>' : '<span class="bad">✗</span>'} <b>${esc(tT(r.target))}</b>: ${r.ok ? `<code>${esc(r.path)}</code> <span class="meta">${esc(r.version)}</span>`
     : `<span class="bad">no ${esc(o.tool)} there</span> <span class="meta">— load it in setup (a module), or ask the machine's admins${r.text ? ': ' + esc(r.text) : ''}</span>`}${r.uenv ? ` <span class="meta" title="it looked inside the uenv the runs have (#SBATCH --uenv, --view)">(in <code>${esc(r.uenv)}</code>)</span>` : ''}</div>`).join('')}</div>`;
 }
 export async function profCheck(k = 0) {  // (the profiler of job script k, on its machines)
@@ -151,7 +152,7 @@ export function buildInfo(b) {
   const act = (b.active || [])[0], ok = b.ok, last = b.last, failed = last && ['failed', 'cancelled', 'skipped'].includes(last.state) && (!ok || last.id > ok.id);
   return act ? `${act.state === 'running' ? esc(progText(act.progress) || 'building') : esc(act.state)} <span class="meta">build ${act.id}</span>`
     : failed ? `<span class="bad">${esc(last.error || last.state)}</span> <span class="meta">build ${last.id}</span>`
-    : ok ? `<span class="meta">build ${ok.id} · ${ago(ok.finished)}</span> ${warnChip(ok)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.join(', '))}</span>` : ''}`
+    : ok ? `<span class="meta">build ${ok.id} · ${ago(ok.finished)}</span> ${warnChip(ok)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.map(reasonText).join(', '))}</span>` : ''}`
     : b.error ? `<span class="bad">${esc(b.error)}</span>` : '<span class="meta">not built yet</span>';
 }
 // the builds the form's runs need (tab Build): their state, Build (all, or one), a log each
@@ -175,9 +176,9 @@ export function buildsHtml() {
   const row = b => {
     const info = buildInfo(b), code = b.code || o.code;
     const base = b.base || 'default', href = `#${esc(code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
-    return `<tr>${multi ? `<td class="mono">${esc(code)}</td>` : ''}${vcol ? `<td class="mono">${esc(base)}</td>` : ''}<td>${esc(b.target)}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${buildBadge(b.state, code, b.target, b.variant, b.reasons)} ${info}</td><td class="num">${b.runs}</td>
+    return `<tr>${multi ? `<td class="mono">${esc(cT(code))}</td>` : ''}${vcol ? `<td class="mono">${esc(base)}</td>` : ''}<td>${esc(tT(b.target))}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${buildBadge(b.state, code, b.target, b.variant, b.reasons)} ${info}</td><td class="num">${b.runs}</td>
       <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant, b.code].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
-        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(code)}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(b.target)} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
+        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(cT(code))}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(tT(b.target))} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
   };
   return head + `<table class="runs"><tr>${multi ? '<th>code</th>' : ''}${vcol ? '<th>variant</th>' : ''}<th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
     + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(o.problems, errHtml, 4)}</div>` : '');
@@ -227,11 +228,11 @@ export function progsHtml() {
   const wait = !pb ? '' : act ? `<div class="meta pulse" style="margin-top:6px">Waiting for the build of this run (${esc(act.state === 'running' ? progText(act.progress) || 'building' : act.state)}, build ${act.id}): its programs then show here.</div>`
     : !pb.ok ? `<div class="meta" style="margin-top:6px">The build of this run is not built yet: <a data-sftab="build">Build</a> it to see its programs here.</div>` : '';
   const ids = buildIds(app.runForm || {}), cur = progsBuild();
-  const sw = ids.length > 1 ? `<div class="row" style="margin-top:6px;gap:6px"><span class="meta">the build of</span><span class="segs" style="margin-bottom:0">${ids.map(x => `<a class="${x === cur ? 'on' : ''}" data-sprogb="${esc(x)}" title="the programs of ${esc(x)}">${esc(x)}</a>`).join('')}</span></div>` : '';
+  const sw = ids.length > 1 ? `<div class="row" style="margin-top:6px;gap:6px"><span class="meta">the build of</span><span class="segs" style="margin-bottom:0">${ids.map(x => `<a class="${x === cur ? 'on' : ''}" data-sprogb="${esc(x)}" title="the programs of ${esc(buildT(x))}">${esc(buildT(x))}</a>`).join('')}</span></div>` : '';
   if (wait && !app.runProgs.out) return sw + wait;
   const o = app.runProgs.out;
   const head = sw + `<div class="row" style="margin-top:6px"><button class="small${app.runProgs.busy ? ' busy' : ''}" data-sprogs ${app.runProgs.busy ? 'disabled' : ''} title="Look on the machine what the build has installed (what a study's snapshot takes)">${o ? 'Look again' : 'Programs in the build'}</button>
-    <span class="meta">${o && !o.error ? `${esc(o.instance)} on ${esc(o.target)}` : 'what is in {prefix} of the build on the machine: a click writes it into the job script'}</span></div>`;
+    <span class="meta">${o && !o.error ? `${esc(o.instance)} on ${esc(tT(o.target))}` : 'what is in {prefix} of the build on the machine: a click writes it into the job script'}</span></div>`;
   if (!o) return head + wait;
   if (o.error) return head + wait + `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
   // (the placeholder in the job script shown: in a run group's, the code's, or the build's when it has several there)

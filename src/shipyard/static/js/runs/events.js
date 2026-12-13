@@ -6,6 +6,7 @@ import {callPreviewHtml, exampleFile, renameValue, runTry, scriptTemplate, start
 import {loadPreview, schedulePreview, showFormTab, sourcePreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
 import {formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
 import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
+import {mT, tT} from '../lib/names.js';
 import {$, api, toast} from '../lib/util.js';
 import {plotDirty} from '../plot/data.js';
 import {loadPlotData, rerenderPlot} from '../plot/tab.js';
@@ -236,7 +237,7 @@ export function wireRunView() {
     if (jdel) {
       app.runForm = readStudyForm();
       const k = +jdel.dataset.jdel, j = app.runForm.jobs[k - 1];
-      if (j && (j.script || '').trim() !== (app.runForm.script || '').trim() && !confirm(`Remove job script ${k + 1}? Its machines${j.machines.length ? ` (${j.machines.join(', ')})` : ''} then run job script 1.`)) return;
+      if (j && (j.script || '').trim() !== (app.runForm.script || '').trim() && !confirm(`Remove job script ${k + 1}? Its machines${j.machines.length ? ` (${j.machines.map(tT).join(', ')})` : ''} then run job script 1.`)) return;
       app.runForm.jobs.splice(k - 1, 1); app.runFormDirty = true;
       app.runProf = {}; app.jobPickOpen = null;
       app.jobOpen = Object.fromEntries(Object.entries(app.jobOpen).filter(([i]) => +i !== k).map(([i, o]) => [+i > k ? +i - 1 : +i, o]));
@@ -248,7 +249,7 @@ export function wireRunView() {
     if (shd) {
       const m = shd.dataset.shdel, paths = [...document.querySelectorAll('[data-shsel]:checked')].filter(x => x.dataset.shsel === m).map(x => x.value);
       if (!paths.length) return toast('Tick the directories to delete first');
-      if (!confirm(`Delete on ${m}, with all in them:\n${paths.join('\n')}\n\nRuns that read them (a tune cache …) then start without.`)) return;
+      if (!confirm(`Delete on ${mT(m)}, with all in them:\n${paths.join('\n')}\n\nRuns that read them (a tune cache …) then start without.`)) return;
       return sharedLoad({machine: m, paths});
     }
     const spp = t.closest('[data-sprofput]');
@@ -356,7 +357,7 @@ export function wireRunView() {
     }
     const b = t.closest('[data-run]');
     if (!b) return;
-    const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${app.runOn}` : '';
+    const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '';
     if (act === 'closelog') { app.runPick = null; app.runLog = null; app.runLogTab = null; return renderRun(); }
     if (act === 'clearpts') { runPoints.clear(); return renderRun(); }
     if (act === 'clearbuilds') { runBuildSel.clear(); return renderRun(); }
@@ -368,7 +369,7 @@ export function wireRunView() {
       const runs = act === 'again1' ? (one && one.run ? [one] : []) : d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r));
       if (!runs.length) return;
       const reps = Math.max(ki.repeats || d.trial_repeats || 1, ...runs.map(r => r.rep)), warm = Math.min(ki.warmup ?? d.trial_warmup ?? 0, reps - 1);
-      const what = runs.length === 1 ? `${runs[0].target} · ${runs[0].slug}${reps > 1 ? ' · rep ' + runs[0].rep : ''}` : `the ${runs.length} runs${points.length ? ' of the chosen points' : ''}${onText}`;
+      const what = runs.length === 1 ? `${tT(runs[0].target)} · ${runs[0].slug}${reps > 1 ? ' · rep ' + runs[0].rep : ''}` : `the ${runs.length} runs${points.length ? ' of the chosen points' : ''}${onText}`;
       const anew = d.trial_runs && JSON.stringify(ki.values || null) !== JSON.stringify(d.trial_values || null);
       if (!confirm(`Try again ${what} of kept trial ${k} as trial runs of the trial now? They run with the study as it is now (${reps} repeat${reps > 1 ? 's' : ''}${warm ? `, ${warm} warm-up` : ''}${ki.values ? `, only ${valuesText(ki.values)}` : ''}, as kept trial ${k}). Kept trial ${k} stays as it is; ${anew ? `the trial now (of other values) is kept first and begun anew` : 'the trial now is kept first if they replace runs of it'}.`)) return;
       runBusy.add(act); renderRun();
@@ -395,10 +396,10 @@ export function wireRunView() {
       finally { runBusy.delete(act); await loadRun(true); }
       return;
     }
-    if (act === 'again1' && (!one || !confirm(trial ? `Try ${one.target} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`
-      : `Run ${one.target} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} once more? A new run of it (of its points the study has), the next repeat of its point; this one stays as it ran.`))) return;
+    if (act === 'again1' && (!one || !confirm(trial ? `Try ${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`
+      : `Run ${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} once more? A new run of it (of its points the study has), the next repeat of its point; this one stays as it ran.`))) return;
     if (act === 'cancel1') {
-      if (!one || !confirm(`Cancel the ${tw}run ${one.target} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''}?`)) return;
+      if (!one || !confirm(`Cancel the ${tw}run ${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''}?`)) return;
       runBusy.add(act); renderRun();
       try { toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, {ids: [one.run.id], trial})).cancelled} ${tw}run cancelled`); }
       catch (e) { toast(e.message, 6000); }
@@ -406,11 +407,11 @@ export function wireRunView() {
       return;
     }
     if (act === 'reset1' && !trial) {  // (a real run; a trial run's: Delete trial data, below)
-      if (!one || !confirm(`Delete the run ${one.target} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''}? It cannot be undone. Deleted: its directory on ${one.target.split('%')[0]} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.`)) return;
+      if (!one || !confirm(`Delete the run ${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''}? It cannot be undone. Deleted: its directory on ${mT(one.target.split('%')[0])} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.`)) return;
       runBusy.add(act); renderRun();
       try {
         const r = await api(`/api/run/${one.run.id}/reset`, {});
-        toast(r.error ? `Deleted, but ${r.error}` : `${one.target} · ${one.slug}: deleted`, r.error ? 10000 : 3000);
+        toast(r.error ? `Deleted, but ${r.error}` : `${tT(one.target)} · ${one.slug}: deleted`, r.error ? 10000 : 3000);
         app.runPick = null; app.runLog = null; app.runLogTab = null;
         if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
         if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
@@ -434,7 +435,7 @@ export function wireRunView() {
       let ids;
       if (act === 'move1') {
         if (!one || !one.run) return;
-        if (!confirm(`Make ${one.target} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} ${toReal ? `a real run? The next repeat of its point in the real runs, in the results; ${app.runData.kept ? 'its files copied back move along (its directory on the machine is the trial\'s now)' : 'its directory on the machine and its files copied back move along'}.` : 'a trial run of the trial now? Out of the results, the first repeat of its point free in the trial; its directory on the machine and its files copied back move along.'}`)) return;
+        if (!confirm(`Make ${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} ${toReal ? `a real run? The next repeat of its point in the real runs, in the results; ${app.runData.kept ? 'its files copied back move along (its directory on the machine is the trial\'s now)' : 'its directory on the machine and its files copied back move along'}.` : 'a trial run of the trial now? Out of the results, the first repeat of its point free in the trial; its directory on the machine and its files copied back move along.'}`)) return;
         ids = [one.run.id];
       } else {
         ids = await askMoveRuns(app.runData);
@@ -444,7 +445,7 @@ export function wireRunView() {
       try {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/move`, {ids, to: what});
         const n = r.moved.length;
-        toast(`${n ? `${n === 1 && act === 'move1' ? `${one.target} · ${one.slug}: now ${what} run, rep ${r.moved[0].rep}` : `${n} run${n > 1 ? 's' : ''} made ${what} runs`}` : 'Nothing moved'}${r.errors.length ? `; ${r.errors.join('; ')}` : ''}`, r.errors.length ? 12000 : 4000);
+        toast(`${n ? `${n === 1 && act === 'move1' ? `${tT(one.target)} · ${one.slug}: now ${what} run, rep ${r.moved[0].rep}` : `${n} run${n > 1 ? 's' : ''} made ${what} runs`}` : 'Nothing moved'}${r.errors.length ? `; ${r.errors.join('; ')}` : ''}`, r.errors.length ? 12000 : 4000);
         if (r.moved.some(x => x.id === app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; }
         if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
         if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
@@ -458,7 +459,7 @@ export function wireRunView() {
       runBusy.add(act); renderRun();
       try {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/runs`, {delete: ids}), bad = (r.machines || []).filter(m => m.error);
-        toast(`${r.deleted} run${r.deleted !== 1 ? 's' : ''} deleted${bad.length ? `; ${bad.map(m => `${m.machine}: ${m.error}`).join('; ')}` : ''}`, bad.length ? 10000 : 3000);
+        toast(`${r.deleted} run${r.deleted !== 1 ? 's' : ''} deleted${bad.length ? `; ${bad.map(m => `${tT(m.machine)}: ${m.error}`).join('; ')}` : ''}`, bad.length ? 10000 : 3000);
         if (ids.includes(app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; }
         if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
         if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
@@ -475,13 +476,13 @@ export function wireRunView() {
         const whole = which.filter(w => w !== 'run'), msgs = [];
         if (which.includes('run')) {
           const r = await api(`/api/run/${one.run.id}/reset`, {});
-          msgs.push(`${one.target} · ${one.slug}${app.runData.kept ? ` (from kept trial ${app.runData.kept})` : ''}${r.error ? ` (but ${r.error})` : ''}`);
+          msgs.push(`${tT(one.target)} · ${one.slug}${app.runData.kept ? ` (from kept trial ${app.runData.kept})` : ''}${r.error ? ` (but ${r.error})` : ''}`);
         }
         const r = whole.length ? await api(`/api/study/${encodeURIComponent(app.runSel)}/trials`, {delete: whole}) : null;
         const bad = r && whole.includes('trial') ? r.machines.filter(m => m.error) : [];
         if (runKept[app.runSel] && whole.includes(`kept:${runKept[app.runSel]}`)) delete runKept[app.runSel];
         msgs.push(...whole.map(w => w === 'trial' ? 'the trial now' : w.replace(':', ' ')));
-        toast(bad.length ? `Trial data deleted, but not on ${bad.map(m => `${m.machine} (${m.error})`).join(', ')}: Delete trial data again later` : `Deleted: ${msgs.join(', ')}`, bad.length ? 10000 : 3000);
+        toast(bad.length ? `Trial data deleted, but not on ${bad.map(m => `${tT(m.machine)} (${m.error})`).join(', ')}: Delete trial data again later` : `Deleted: ${msgs.join(', ')}`, bad.length ? 10000 : 3000);
         app.runPick = null; app.runLog = null; app.runLogTab = null;
         if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
         if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }

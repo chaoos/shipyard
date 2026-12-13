@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from tests.support import GIT_ENV, Sandbox, git
 
 from shipyard import render as R  # (tests.support puts src/ on the path)
+from shipyard.runs.helpers import run_layer_name
 
 RECIPE = "abcdef012345"  # (a study's changes to a build, kept in the recipes table: +RECIPE)
 
@@ -733,6 +734,12 @@ class TitlesTest(unittest.TestCase):
     with self.assertRaises(ValueError) as e:
       self.render("nob", "local%gnu")
     self.assertIn("nob@local%gnu:default: no build command", str(e.exception))
+
+  def test_run_layers_by_title(self):
+    """The run layers as the Preview names them (where a run var comes from): by title."""
+    cfg = self.y.config()
+    self.assertEqual([run_layer_name(cfg, w) for w in ("machines.local.run", "machines.local.envs.gnu.run", "codes.tool.run", "codes.demo.run")],
+                     ["machine Box", "environment gnu of machine Box", "code Toolkit", "code demo"])
 
 
 DEMO = """\

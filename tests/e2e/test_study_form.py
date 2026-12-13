@@ -673,5 +673,52 @@ class StudyFormTest(PageTest):
     self.assertNotIn("gone", [s["name"] for s in self.sb.get("/api/studies")["studies"]])
     self.assertTrue((self.sb.studies / "demo" / "study.toml").exists())  # (only it)
 
+
+class StudyFormTitlesTest(PageTest):
+  """The machine local titled Box, the code demo titled 'Demo app': the studies, a study's header, its runs and the
+  form show the titles; the study.toml keeps the ids."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.set_title("machines", "local", "Box")
+    sb.set_title("codes", "demo", "Demo app")
+
+  settings, tab, toml, save, wait_saved = (StudyFormTest.settings, StudyFormTest.tab, StudyFormTest.toml, StudyFormTest.save,
+                                           StudyFormTest.wait_saved)
+
+  def test_list_header_and_runs_by_title(self):
+    pg = self.open("#/runs/demo")
+    expect(pg.locator('#run-list a[href="#/runs/demo"] .meta').first).to_have_text("Demo app · Box%default")
+    view = pg.locator("#run-view .detail")
+    expect(view).to_contain_text("Demo app · targets Box%default")
+    expect(view.locator("table.runs th").last).to_have_text("Box%default")
+    view.locator('[data-rtab="builds"]').click()
+    expect(view.locator("table.runs td").nth(1)).to_have_text("Box%default")
+
+  def test_where_by_title_saved_by_id(self):
+    """The targets check reads Box%default (its value the id), the code's Demo app; saved: the ids."""
+    pg = self.settings("demo", "where")
+    t = pg.locator('[data-sl="targets"][value="local%default"]')
+    expect(t).to_be_checked()
+    expect(t.locator("xpath=..")).to_have_text("Box%default")
+    expect(pg.locator('[data-sl="codes"][value="demo"]').locator("xpath=..")).to_have_text("Demo app")
+    pg.locator('#study-form [data-s="title"]').fill("Titled")
+    self.save(pg)
+    self.wait_saved(pg, "f.title === 'Titled'")
+    data = self.toml("demo")
+    self.assertEqual((data["code"], data["targets"], data["title"]), ("demo", ["local%default"], "Titled"))
+
+  def test_summary_and_preview_by_title(self):
+    """The Summary's program and machines, the Preview's layers (the machine's, its environment's, the code's)."""
+    pg = self.settings("demo", "summary")
+    summary = pg.locator('[data-sfpanel="summary"]')
+    expect(summary).to_contain_text("Demo app, variant")
+    expect(summary.locator("tr", has=pg.locator('a[data-sftab="where"]', has_text="machines"))).to_contain_text("Box%default")
+    self.tab(pg, "preview")
+    pv = pg.locator("#sf-preview")
+    for name in ("machine Box", "environment Box%default", "code Demo app"):
+      expect(pv.locator("table.xtab b", has_text=name).first).to_be_visible()
+
+
 if __name__ == "__main__":
   unittest.main()

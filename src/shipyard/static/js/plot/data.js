@@ -1,5 +1,6 @@
 // The Plot tab's model: its looks, the fields and values of the runs, the data of a plot, its titles and labels
 import {app} from '../app.js';
+import {cT, tT} from '../lib/names.js';
 import {esc} from '../lib/util.js';
 import {ppPost, ppSelected, splitNames, unitsText} from '../runs/post.js';
 import {JOB_WIDE, RUN_ENDED, repsDirty, repsOk, repsText} from '../runs/study.js';
@@ -107,6 +108,9 @@ export function plotField(r, k) {
 // what the runs are of beside their values, as a value to plot by (x, series, plot series, fixed): the machine, the
 // commit of the build, the study's version (its settings then: History); those that differ between the runs
 const RUN_FIELDS = ['machine', 'commit', 'version'];
+// a value as shown (lines, ticks, titles): a machine or code by its title; the line's key and the CSV keep the id
+export const plotShown = (k, v) => k === 'machine' ? tT(v) : k === 'code' && typeof v === 'string' ? cT(v) : v;
+const shownVars = vars => Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, plotShown(k, v)]));
 export const plotRunFields = runs => RUN_FIELDS.filter(k => new Set(runs.map(r => String(plotField(r, k)))).size > 1);
 // The runs plotted: ended (completed, or failed with the values it has: a point without a number is not drawn), in the
 // results (Post-process → Runs, as edited), of the repeats chosen (runReps).
@@ -167,11 +171,12 @@ export function plotData(p) {
       for (const a of axes) if (a !== p.x && a !== ser && !(a in fixed) && new Set(g.rs.map(q => String(plotField(q.r, a)))).size > 1) mixed.add(a);
       return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, y: q.y, state: q.r.state}))};
     });
-    const label = [p.y.length > 1 ? y : '', ser ? (ser === 'machine' ? sk : `${ser}=${sk}`) : ''].filter(Boolean).join(' · ') || y;
+    const name = v => [p.y.length > 1 ? y : '', ser ? (ser === 'machine' ? v : `${ser}=${v}`) : ''].filter(Boolean).join(' · ') || y, label = name(sk);
     const vars = {y, ...out.vars, ...(ser ? {[ser]: (plotDistinct(runs, ser).find(v => String(v) === sk) ?? sk)} : {})};
     if (!('nruns' in out.vars)) vars.nruns = plotNruns(pts);  // (in a line's label: the runs of the line)
-    const own = (p.labels || {})[label], text = plotFill(own !== undefined && own !== '' ? own : p.label || label, vars);
-    const line = {label, text, y, key: sk, pts, ideal: []};
+    const own = (p.labels || {})[label], set = own !== undefined && own !== '' ? own : p.label;
+    const text = plotFill(set || name(plotShown(ser, sk)), shownVars(vars)), data = plotFill(set || label, vars);  // (data: the CSV's, by id)
+    const line = {label, text, data, y, key: sk, pts, ideal: []};
     const numeric = !out.cat && pts.length && pts.every(q => q.x > 0);
     if (as !== 'value' || p.ideal) {
       if (!numeric) { if (as !== 'value') out.warn.push(`${PLOT_AS.find(a => a[0] === as)[1]} needs x as positive numbers`); }
@@ -267,7 +272,7 @@ export function plotFill(text, vars) {  // ({name}, {name[0]}, {prod(lattice)}: 
     try { return calcJs(e, vars); } catch { return m; }
   });
 }
-export const plotTitle = (p, d) => plotFill(p.title !== undefined && p.title !== '' ? p.title : p.name, d.vars);
-export const plotXText = (p, d) => plotFill(p.xlabel || withUnit(p.x, unitOf(p.x)), d.vars);
-export const plotYText = (p, d) => plotFill(plotLabelY(p), d.vars);
+export const plotTitle = (p, d) => plotFill(p.title !== undefined && p.title !== '' ? p.title : p.name, shownVars(d.vars || {}));
+export const plotXText = (p, d) => plotFill(p.xlabel || withUnit(p.x, unitOf(p.x)), shownVars(d.vars || {}));
+export const plotYText = (p, d) => plotFill(plotLabelY(p), shownVars(d.vars || {}));
 export const plotLineLabel = p => [(p.y || []).length > 1 ? '{y}' : '', p.series ? (p.series === 'machine' ? '{machine}' : `${p.series}={${p.series}}`) : ''].filter(Boolean).join(' · ') || '{y}';

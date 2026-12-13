@@ -11,7 +11,8 @@ class NamesTest(unittest.TestCase):
 
   def test_imports_without_a_dom(self):
     self.assertEqual(run_js("lib/names.js", "Object.keys(m).sort()"),
-                     ["cT", "inOrder", "mT", "nameHtml", "reasonText", "setTitles", "specWord", "tT", "targetHtml", "titleOf"])
+                     ["buildT", "cT", "inOrder", "mT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",
+                      "titleOf"])
 
   def test_title_of(self):
     self.assertEqual(run_js("lib/names.js", "m.titleOf('machines', 'daint')"), "daint")  # (none known: the id)
@@ -35,6 +36,14 @@ class NamesTest(unittest.TestCase):
        m.targetHtml('3%gnu'), m.targetHtml('local%default')])""")
     self.assertEqual(got, ["Daint GPU%gnu", "Daint GPU", "local%default", "9%x", "Daint GPU", "Kokkos", "demo",
                            '<span title="id 3">Daint GPU</span>%gnu', "local%default"])
+
+  def test_builds_and_values(self):
+    """A build of a study (CODE:VARIANT, @REF) by its code's title; a point's value code by its title, the others as
+    they are."""
+    got = run_js("lib/names.js", """(m.setTitles({machines: {}, codes: {'7': 'Kokkos', demo: 'demo'}}),
+      [m.buildT('7:default'), m.buildT('7:dbg@v1.2'), m.buildT('demo:x'), m.buildT('7'), m.buildT(''),
+       m.shownVal('code', '7'), m.shownVal('variant', '7'), m.shownVal('n', 7), m.shownVal('code', 7)])""")
+    self.assertEqual(got, ["Kokkos:default", "Kokkos:dbg@v1.2", "demo:x", "Kokkos", "", "Kokkos", "7", 7, 7])
 
   def test_spec_word(self):
     """What one types in a spec: the title if it is one word, else the id."""

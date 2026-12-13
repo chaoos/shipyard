@@ -411,10 +411,10 @@ class Resolving:
                         and k not in r["var_src"] and (not insts or k not in ("prefix", "build", "src"))]
                        + [f"{c}.{k}" for c in dict.fromkeys(code_at.values()) for k in ("prefix", "build", "src", "variant")]
                        + [f"{sl}.{k}" for sl in many for k in ("prefix", "build", "src", "variant")],
-              "options": {k: run_layer_name(w) for k, w in opt_src.items() if k in values},
+              "options": {k: run_layer_name(cfg, w) for k, w in opt_src.items() if k in values},
               "machine": [k if k != "env" else "env_name" for k in r["machine_keys"] if k in r["values"] and k != "jobs" and k not in r["var_src"]],
               "vars": {k: r["var_src"][k] for k in r["var_src"] if k not in rv},
-              "runvars": {k: run_layer_name(merged["vars_src"][k]) for k in rv},
+              "runvars": {k: run_layer_name(cfg, merged["vars_src"][k]) for k in rv},
               "computed": [k for k in s.computed if k in values]}
     shared_used = any(shared_dir in x for x in [sc["text"], *files.values(), *run_env])  # (only then made, and exported)
     out = {"run_dir": run_dir, "point_dirs": [x["point_dir"] for x in subs or []], "shared_dir": shared_dir, "shared_used": shared_used, "point_computed": sc.get("points"),
@@ -490,12 +490,12 @@ class Resolving:
     cl = []  # (the configuration's layers: their index, or None for an environment the target does not have)
     for where, _ in layers:
       if where.startswith("machines.") and ".envs." in where:
-        cl.append(layer(f"environment {t}", where, "the environment its build is in", ["machine", mach]) if env else None)
+        cl.append(layer(f"environment {cfg.target_title(t)}", where, "the environment its build is in", ["machine", mach]) if env else None)
       elif where.startswith("machines."):
-        cl.append(layer(f"machine {mach}", where, "the machine the run is on", ["machine", mach]))
+        cl.append(layer(f"machine {cfg.title('machines', mach)}", where, "the machine the run is on", ["machine", mach]))
       else:
         c = where.split(".")[1]
-        cl.append(layer(f"code {c}", where, "the code the study runs" if c == s.code else "a code its build needs: its run settings come along",
+        cl.append(layer(f"code {cfg.title('codes', c)}", where, "the code the study runs" if c == s.code else "a code its build needs: its run settings come along",
                         ["code", c]))
     sd = s.data.get("script")
     script_name = s.script_file or str((sd.get(s.code) if isinstance(sd, dict) else sd) or "") or "the job script"
@@ -505,7 +505,9 @@ class Resolving:
     pl = layer(f"this point ({p['slug']})", f"{s.name}: values", "the study's values at this point (What varies, and the values worked out of them)",
                ["study", "values"])
     rl = layer(f"this run (repeat {run['rep']})", "", "the run itself: its own directory, its repeat")
-    bl = layer(f"the build {s.code}:{run['instance']}", "", "what the run runs: the directories and vars of its build"
+    pairs = split_multi(run["instance"])  # (a run group: a build of each code, CODE:INSTANCE|…)
+    bl = layer(f"the builds {' + '.join(cfg.title('codes', c) + ':' + i for c, i in pairs)}" if pairs else f"the build {cfg.title('codes', s.code)}:{run['instance']}", "",
+               "what the run runs: the directories and vars of its build"
                + ("" if snap else " (when it is submitted: a snapshot of the build, a copy of its install)"), ["build"])
 
     # the sbatch options: each from where it is set, a later one with the same name replacing it
@@ -606,11 +608,11 @@ class Resolving:
         src, n = "the profiler's command (Profile), in the repeats it profiles" + ("" if v else ": not this one"), js
       elif k in opt_src:
         w = opt_src[k]
-        src = f"the sbatch option --{k[7:].replace('_', '-')} of {run_layer_name(w)} ({w}.sbatch), as the configuration sets it"
+        src = f"the sbatch option --{k[7:].replace('_', '-')} of {run_layer_name(cfg, w)} ({w}.sbatch), as the configuration sets it"
         n = next((c for (wh, _), c in zip(layers, cl) if wh == w), None)
       elif k in merged["vars"]:
         w = merged["vars_src"][k]
-        src, n = f"a run var of {run_layer_name(w)} ({w}.vars)", next((c for (wh, _), c in zip(layers, cl) if wh == w), None)
+        src, n = f"a run var of {run_layer_name(cfg, w)} ({w}.vars)", next((c for (wh, _), c in zip(layers, cl) if wh == w), None)
       elif k in r["var_src"]:
         src, n = f"a build var of {r['var_src'][k]}", bl
       elif k in r["values"]:

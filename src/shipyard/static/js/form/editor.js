@@ -1,5 +1,6 @@
 // The study form's HTML: its steps and tabs, the placeholders' chips and where they flow
 import {app} from '../app.js';
+import {cT, inOrder, mT, tT} from '../lib/names.js';
 import {esc, ico, pathCopy} from '../lib/util.js';
 import {comboHtml, langOf} from '../lib/widgets.js';
 import {loadOutMatches, outMatchHead, outMatchHtml, scriptOutPaths} from '../runs/post.js';
@@ -31,13 +32,13 @@ export function studyEditorHtml(isNew) {
   const built = new Set(fc.flatMap(x => chosenOf(x).flatMap(v => ((codes[x] || {}).variants || {})[v] || [])));
   const checks = (k, items) => items.length ? `<div class="checkrow">${items.map(([v, l, on, title]) => `<label class="meta" title="${esc(title || '')}"><input type="checkbox" data-sl="${k}" value="${esc(v)}" ${on ? 'checked' : ''}> <span>${l}</span></label>`).join('')}</div>` : '';
   const tItems = [];
-  for (const [m, ts] of Object.entries(runMeta.machines || {})) {
+  for (const [m, ts] of inOrder(runMeta.machines, (runMeta.order || {}).machines)) {  // (in the configuration's order)
     const here = ts.filter(t => built.has(t));
     if (!here.length) continue;
-    if (ts.length > 1 || ts[0] !== m) tItems.push([m, `<b>${esc(m)}</b> (all)`, f.targets.includes(m), `every environment of ${m} it is built in`]);
-    for (const t of here) tItems.push([t, esc(t), f.targets.includes(t)]);
+    if (ts.length > 1 || ts[0] !== m) tItems.push([m, `<b>${esc(mT(m))}</b> (all)`, f.targets.includes(m), `every environment of ${mT(m)} it is built in`]);
+    for (const t of here) tItems.push([t, esc(tT(t)), f.targets.includes(t)]);
   }
-  for (const t of f.targets) if (!tItems.some(x => x[0] === t)) tItems.push([t, `<span class="cellerr">${esc(t)} (not built there)</span>`, true]);
+  for (const t of f.targets) if (!tItems.some(x => x[0] === t)) tItems.push([t, `<span class="cellerr">${esc(tT(t))} (not built there)</span>`, true]);
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const names = new Set([...(f.axes || []).map(a => a.name.trim()), ...(sc.kind ? [over, over + '_grid', 'size', 'local_size'] : [])].filter(Boolean));
   const axisRow = (a, i) => `<div class="vrow" data-srow="axes"><span class="vdesc"><input type="text" data-r="about" value="${esc(a.about || '')}" placeholder="what it is (optional)" spellcheck="false" title="what the value is: shown with it"></span>
@@ -94,7 +95,7 @@ export function studyEditorHtml(isNew) {
     if (!rk.length) return '<div class="srcchk meta">no branches found in the code\'s local clone</div>';
     const label = {branch: 'branches', origin: 'branches on origin', tag: 'tags'};
     const opts = rk.filter(([r]) => !have.has(r)).map(([r, k]) => [r, label[k] || k]);
-    return `<div class="srcchk refs row" style="gap:6px"><span class="meta">add a branch or tag of ${esc(f.code)} to ${esc(n)}:</span>${comboHtml('sf-ref-' + n.replace(/\W/g, '_'), '', opts,
+    return `<div class="srcchk refs row" style="gap:6px"><span class="meta">add a branch or tag of ${esc(cT(f.code))} to ${esc(n)}:</span>${comboHtml('sf-ref-' + n.replace(/\W/g, '_'), '', opts,
       `${opts.length} branches and tags: pick, or type one (Enter)`, false, {width: '340px', pick: r => addRefValue(n, r)})}</div>`;
   };
   const usedBy = n => [...(f.uses || []).filter(u => useNames(u).includes(n)).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]),
@@ -149,10 +150,10 @@ export function studyEditorHtml(isNew) {
         : pathCopy(app.runFormInfo.dir || ''), hint: isNew ? 'its id: the directory, its runs, its paths on the machines, the CLI (it never changes)'
         : `its id <code>${esc(f.name)}</code>: the directory, its runs, its paths on the machines, the CLI (<code>shipyard study submit ${esc(f.name)}</code>); it never changes`})}
       ${sfld('description', 'description', f.description, {md: true, ph: 'How the solver scales on 1 to 16 nodes', hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
-      ${sfld(multi ? 'codes' : 'code', '', '', {html: checks('codes', Object.keys(codes).map(x => [x, esc(x), fc.includes(x)])),
+      ${sfld(multi ? 'codes' : 'code', '', '', {html: checks('codes', inOrder(codes, (runMeta.order || {}).codes).map(([x]) => [x, esc(cT(x)), fc.includes(x)])),
         hint: multi ? 'each code its builds (its variants, below): each build its own runs (<code>{code}</code> and <code>{variant}</code> are values of the points, columns of the results), unless builds share runs (run group, below)'
           : 'the program, as configured under Configuration → codes (several: each is compared)'})}
-      ${multi ? sfld('variants', '', '', {html: fc.map(x => `<div class="row" style="gap:8px"><span class="mono" style="min-width:90px">${esc(x)}</span>${checks('variants:' + x, Object.keys((codes[x] || {}).variants || {}).map(v => [v, esc(v), chosenOf(x).includes(v)])) || '<span class="meta">none</span>'}</div>`).join(''),
+      ${multi ? sfld('variants', '', '', {html: fc.map(x => `<div class="row" style="gap:8px"><span class="mono" style="min-width:90px">${esc(cT(x))}</span>${checks('variants:' + x, Object.keys((codes[x] || {}).variants || {}).map(v => [v, esc(v), chosenOf(x).includes(v)])) || '<span class="meta">none</span>'}</div>`).join(''),
           hint: 'which builds of each code (several: each is compared)'})
         : sfld('variants', '', '', {html: checks('variants', vs.map(v => [v, esc(v), chosen.includes(v)])) || '<span class="meta">none</span>', hint: 'which builds of it (several: each is compared)'})}
       ${buildIds(f).length > 1 ? sfld('run group', '', '', {html: runGroupsHtml(f),
@@ -166,7 +167,7 @@ export function studyEditorHtml(isNew) {
       ${sfld('array limit', 'array_limit', f.array_limit, {mono: true, ph: 'none', hint: 'at most this many runs of a job array at the same time'})}
       ${sfld('hooks (Python)', 'hooks', f.hooks, {area: true, mono: true, rows: 8, lang: 'py', ph: 'def check(p):\n    if p["nodes"] > 8 and p["size"] < 1000: return "too small for 8 nodes"', hint: 'optional: point(p) → p (changed values), None, or False (skip the point); check(p) → a problem (text) or None; extract(run_dir, p) → {name: value}'})}
     </div></details>`],
-    ['patch', 'Patch', 'Patch: edits of the code', `Edits of the files of ${f.code ? `<code>${esc(f.code)}</code>` : 'the code'}, made here on the source the study builds (the commit of its builds) and applied to the checkout (<code>git apply</code>) before it is built, before the values used as markers or scripts change it: every build of the study has them. Choose a file, edit it, <i>Save edit</i>: each edit is listed with its diff, to edit again or remove. The study's <i>Save</i> keeps them (in its <code>patches/</code>).`,
+    ['patch', 'Patch', 'Patch: edits of the code', `Edits of the files of ${f.code ? `<code>${esc(cT(f.code))}</code>` : 'the code'}, made here on the source the study builds (the commit of its builds) and applied to the checkout (<code>git apply</code>) before it is built, before the values used as markers or scripts change it: every build of the study has them. Choose a file, edit it, <i>Save edit</i>: each edit is listed with its diff, to edit again or remove. The study's <i>Save</i> keeps them (in its <code>patches/</code>).`,
       `<div id="sf-patch">${patchHtml()}</div>`],
     ['varies', 'What varies', 'What varies between runs', 'Each run is one <i>point</i>: one value of everything that varies. Choose a scaling study and/or add values of your own; every combination is run, except that values <i>paired</i> in a group (A, B …) go through their values together (1st with 1st …), and the groups are crossed with the rest. Each name becomes a placeholder, <code>{NAME}</code>, for the job script and the files.', `
       ${scaling}

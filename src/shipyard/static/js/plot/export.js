@@ -12,7 +12,7 @@ const plotPanelCol = p => PLOT_CSV.includes(p.panels) ? 'plot' : p.panels;  // (
 function plotCsv(p, P) {
   const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v), f = v => plotNum(v) ? String(+v.toPrecision(10)) : '';
   const rows = [[...(P.panels ? [plotPanelCol(p)] : []), 'series', 'y', p.x, 'value', 'low', 'high', 'repeats', 'ideal']];
-  for (const pq of P.list) for (const l of pq.d.lines) l.pts.forEach((pt, j) => rows.push([...(P.panels ? [pq.v] : []), l.text, l.y, P.d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '']));
+  for (const pq of P.list) for (const l of pq.d.lines) l.pts.forEach((pt, j) => rows.push([...(P.panels ? [pq.v] : []), l.data ?? l.text, l.y, P.d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '']));
   return rows.map(r => r.map(q).join(',')).join('\n') + '\n';
 }
 function plotPy(p, P) {

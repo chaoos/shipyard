@@ -1,6 +1,7 @@
 // The dialogs of a study's runs: Try, Run, moving and deleting runs and trials, the builds' commits
 import {app} from '../app.js';
 import {oldBadge} from '../history.js';
+import {buildT, mT, shownVal, tT} from '../lib/names.js';
 import {api, badge, esc, fmtBytes, fmtH, fmtWhen, toast, valText} from '../lib/util.js';
 import {RUN_FAILED, TRIAL_OK, UNDER_WAY, manyReps, runIn, runPoints, warmBadge} from './study.js';
 import {copyingBack} from './view.js';
@@ -16,16 +17,16 @@ export function askTry(d) {
     const vary = Object.entries(d.axes || {}).filter(([, vs]) => (vs || []).length > 1);  // (the values to choose of)
     const tried = (d.runs || []).filter(r => r.run), failed = tried.filter(r => RUN_FAILED.includes(r.run.state));  // (the trial now's runs: as tried, failed)
     const resText = r => !r ? '' : [r.nodes ? `${r.nodes} node${r.nodes > 1 ? 's' : ''}` : '', r.ntasks ? `${r.ntasks} task${r.ntasks > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
-    const valsText = p => (axes.length ? axes : Object.keys(p.values)).filter(n => !oneRun.includes(n)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(p.values[n])}`).join('  ');
+    const valsText = p => (axes.length ? axes : Object.keys(p.values)).filter(n => !oneRun.includes(n)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(shownVal(n, p.values[n]))}`).join('  ');
     dl.innerHTML = `<form method="dialog"><h4>Try ${esc(d.title || d.name)}</h4>
       <p class="meta">Trial runs, to check that the study runs and its values come back: in directories of their own (<code>trial/</code>, here and on the machines), never in the study's results. They stay until <b>Delete trial data…</b>.</p>
       ${vary.length ? `<div class="row"><b>Values</b><span class="meta">tried: the points of those only; of values in one run, a run has only those ticked (<a href="#" data-tvall="1">all</a>)</span></div>
       <div class="tvals">${vary.map(([n, vs]) => `<div><b class="mono" title="${CVG.includes(n) ? 'run groups: a run has the builds ticked (the blocks of the others not written: # shipyard: for CODE)' : oneRun.includes(n) ? 'in one run: each run has its values (those ticked)' : 'a run each'}">${esc(n)}${CVG.includes(n) ? ' <span class="meta">(run groups)</span>' : oneRun.includes(n) ? ' <span class="meta">(in one run)</span>' : ''}</b><span class="meta">(<a href="#" data-tvn="${esc(n)}" data-on="1" title="tick every value of ${esc(n)}">all</a> · <a href="#" data-tvn="${esc(n)}" data-on="" title="untick every value of ${esc(n)} (then tick the ones to try)">none</a>)</span>${vs.map((v, i) =>
-        `<label><input type="checkbox" data-tval="${esc(n)}" data-ti="${i}" ${!was[n] || was[n].some(x => J(x) === J(v)) ? 'checked' : ''}><span class="mono">${esc(valText(v))}</span></label>`).join('')}</div>`).join('')}</div>` : ''}
+        `<label><input type="checkbox" data-tval="${esc(n)}" data-ti="${i}" ${!was[n] || was[n].some(x => J(x) === J(v)) ? 'checked' : ''}><span class="mono">${esc(valText(shownVal(n, v)))}</span></label>`).join('')}</div>`).join('')}</div>` : ''}
       <div class="row"><b>Points</b><span class="meta">(<a href="#" data-tall="1">all</a> · <a href="#" data-tall="">none</a>${tried.length ? ` · <a href="#" data-tlast="" title="the points and machines of the trial now, its repeats and warm-up">as tried</a>` : ''}${failed.length ? ` · <a href="#" data-tlast="1" title="the points and machines of its trial runs that failed (timed out, were cancelled or lost), the trial's repeats and warm-up">failed</a>` : ''})</span></div>
       <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(p.problem || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span class="mono">${esc(valsText(p))}<span data-tnp></span></span><span class="meta">${esc(p.problem || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}<p class="meta" data-tnone hidden>No point has the values ticked.</p></div>
       <b>Machines</b>
-      <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}"><span>${esc(t)}</span><span class="meta">${esc(((d.trials || {})[t] || {}).text || '')}</span></label>`).join('')}</div>
+      <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}"><span>${esc(tT(t))}</span><span class="meta">${esc(((d.trials || {})[t] || {}).text || '')}</span></label>`).join('')}</div>
       <div class="nums"><label>repeats <input type="number" min="1" step="1" data-trep placeholder="1, 2 …"></label><label>of them warm-up <input type="number" min="0" step="1" data-twarm placeholder="none"></label><span class="meta" data-tsum></span></div>
       <p class="meta" data-tanew hidden></p>
       <div class="row" style="justify-content:flex-end"><button value="no">Cancel</button><button value="ok" class="primary" data-tgo disabled>Try</button></div></form>`;
@@ -115,7 +116,7 @@ export function askMoveRuns(d) {
         : `Each ticked one becomes a trial run of the trial now: the first repeat of its point free there, out of the study's results. Its directory on the machine and its files copied back move along; it keeps its state, values, log and warm-up flag. A point then short of its runs: <b>Run…</b> runs it anew.`}</p>
       <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => `<a href="#" data-mkind="${k}">${l} (${runs.filter(f).length})</a>`).join(' · ')} · <a href="#" data-mkind="none">none</a></div>
       <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>rep</th><th>state</th></tr>
-      ${runs.map(r => `<tr><td><input type="checkbox" data-mid="${r.run.id}" ${toReal && runIn(r) && r.run.state === 'completed' && !(r.outdated || []).length ? 'checked' : ''}></td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} points)</span>` : ''}${r.gone ? ` <span class="meta" title="${esc(r.gone)}">(no longer in the study)</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
+      ${runs.map(r => `<tr><td><input type="checkbox" data-mid="${r.run.id}" ${toReal && runIn(r) && r.run.state === 'completed' && !(r.outdated || []).length ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} points)</span>` : ''}${r.gone ? ` <span class="meta" title="${esc(r.gone)}">(no longer in the study)</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
         <td>${badge(r.run.state)}${(r.outdated || []).length ? ' ' + oldBadge(r.run.id, r.outdated) : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table></div>
       <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-msum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary" data-mgo disabled></button></div></form>`;
     const chosen = () => [...dl.querySelectorAll('[data-mid]:checked')].map(x => +x.dataset.mid);
@@ -172,10 +173,10 @@ export function askDeleteRuns(d) {
       runs = o.runs;
       const tot = (f, k) => kbText(runs.filter(f).reduce((a, r) => a + (r[k] || 0), 0)) || '0';
       box.innerHTML = `<p class="meta">The runs kept (not under way): ${runs.length}, ${tot(() => true, 'kb')} here (their files copied back), ${tot(() => true, 'remote_kb')} on the machines (their directories). Each ticked one goes, and it cannot be undone: its directory on the machine, its files copied back, its row in the results and its state; the shared directory stays. A point then short of its runs: <b>Run…</b> runs it anew.</p>
-        ${(o.machines || []).map(m => `<div class="banner warn" style="margin:4px 0">${esc(m.machine)}: ${esc(m.error)}</div>`).join('')}
+        ${(o.machines || []).map(m => `<div class="banner warn" style="margin:4px 0">${esc(tT(m.machine))}: ${esc(m.error)}</div>`).join('')}
         <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => (n => `<a href="#" data-dkind="${k}">${l} (${n})</a>`)(runs.filter(f).length)).join(' · ')} · <a href="#" data-dkind="none">none</a></div>
         <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>rep</th><th>state</th><th class="num">here</th><th class="num">there</th></tr>
-        ${runs.map(r => `<tr><td><input type="checkbox" data-did="${r.id}" ${r.outdated.length ? 'checked' : ''}></td><td>${esc(r.target)}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} point${r.npoints > 1 ? 's' : ''})</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
+        ${runs.map(r => `<tr><td><input type="checkbox" data-did="${r.id}" ${r.outdated.length ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} point${r.npoints > 1 ? 's' : ''})</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
           <td>${badge(r.state)}${r.outdated.length ? ' ' + oldBadge(r.id, r.outdated) : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
       upd();
     }).catch(e => { const box = dl.querySelector('[data-dlist]'); if (box) box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
@@ -219,14 +220,14 @@ export function askDeleteTrials(d, run = null) {
       if (!box) return;
       under = o.under_way;
       const now = o.runs || o.local.kb || o.machines.some(m => m.kb != null);
-      const rn = run && run.run, rname = run ? `${run.target} · ${run.slug}${manyReps(d) ? ' · rep ' + run.rep : ''}` : '';
+      const rn = run && run.run, rname = run ? `${tT(run.target)} · ${run.slug}${manyReps(d) ? ' · rep ' + run.rep : ''}` : '';
       box.innerHTML = `<p>Each ticked one goes, and it cannot be undone:</p>
         <div class="picklist" style="max-height:50vh">${rn ? `<label style="align-items:flex-start"><input type="checkbox" data-twhich="run" checked><span><b>this run</b>: ${esc(rname)}${d.kept
             ? `, from kept trial ${esc(d.kept)}: its files copied back here and its values (the trial now and the other kept trials keep theirs)`
-            : `: its state, values and log, its files copied back, its row in the trial results<br><span class="meta">on ${esc(run.target.split('%')[0])}: ${rn.run_dir ? `<code>${esc(rn.run_dir)}</code>` : 'no directory'}</span><br><span class="meta">the point is new again in the trials</span>`}
+            : `: its state, values and log, its files copied back, its row in the trial results<br><span class="meta">on ${esc(mT(run.target.split('%')[0]))}: ${rn.run_dir ? `<code>${esc(rn.run_dir)}</code>` : 'no directory'}</span><br><span class="meta">the point is new again in the trials</span>`}
           <span class="meta" data-twith hidden><br>(goes with ${d.kept ? `kept trial ${esc(d.kept)}` : 'the trial now'}, ticked below)</span></span></label>` : ''}
           ${now ? `<label style="align-items:flex-start"><input type="checkbox" data-twhich="trial" ${run ? '' : 'checked'}><span><b>the trial now</b>: its ${o.runs} trial run${o.runs !== 1 ? 's' : ''} (their state, values and logs), their files copied back and results <code>${esc(o.local.dir)}/runs, results</code> ${o.local.kb ? `(${kbText(o.local.kb)})` : '(nothing)'}
-          ${o.machines.map(m => `<br><span class="meta">on ${esc(m.machine)}: ${m.error ? `<span class="bad">${esc(m.error)}</span>` : m.kb == null ? 'nothing there' : `<code>${esc(m.dir)}</code> (${kbText(m.kb)})`}</span>`).join('')}
+          ${o.machines.map(m => `<br><span class="meta">on ${esc(tT(m.machine))}: ${m.error ? `<span class="bad">${esc(m.error)}</span>` : m.kb == null ? 'nothing there' : `<code>${esc(m.dir)}</code> (${kbText(m.kb)})`}</span>`).join('')}
           ${o.under_way ? `<br><span class="bad">${o.under_way} run${o.under_way > 1 ? 's' : ''} under way: cancel ${o.under_way > 1 ? 'them' : 'it'} first</span>` : ''}</span></label>` : ''}
         ${(o.kept || []).map(x => `<label style="align-items:flex-start"><input type="checkbox" data-twhich="kept:${x.k}" ${run ? '' : 'checked'}><span><b>kept trial ${x.k}</b>, kept ${esc(fmtWhen(x.at))} ${esc(x.why || '')}: ${x.runs} run${x.runs !== 1 ? 's' : ''}, <code>${esc(x.dir)}</code> (${kbText(x.kb) || 'nothing'}; files it shares with the trial now or another kept trial stay with them)</span></label>`).join('')}</div>
         <p class="meta">The real runs, their results and the shared directories (<code>{shared_dir}</code>: Settings → Repeats → On the machines…) stay.</p>`;
@@ -245,7 +246,7 @@ export const movedPins = d => d.commit === 'pin' ? Object.entries(d.pins || {}).
 function commitsHtml(d) {
   const ms = movedPins(d);
   return ms.length ? `<b>Commits</b> <span class="meta">(pinned: the study's builds use these; the clones have moved on since)</span>
-    <div class="picklist">${ms.map(([k, p]) => `<label><input type="checkbox" data-repin="${esc(p.key)}"><span>use the clone's newer commit for <code>${esc(k)}</code>: <span class="mono">${esc(p.sha.slice(0, 12))}</span> (pinned) → <span class="mono">${esc(p.now.slice(0, 12))}</span>${p.subject ? ` <span class="meta">“${esc(p.subject)}”</span>` : ''}</span></label>`).join('')}</div>
+    <div class="picklist">${ms.map(([k, p]) => `<label><input type="checkbox" data-repin="${esc(p.key)}"><span>use the clone's newer commit for <code>${esc((d.codes || []).length > 1 ? buildT(k) : k)}</code>: <span class="mono">${esc(p.sha.slice(0, 12))}</span> (pinned) → <span class="mono">${esc(p.now.slice(0, 12))}</span>${p.subject ? ` <span class="meta">“${esc(p.subject)}”</span>` : ''}</span></label>`).join('')}</div>
     <p class="meta" style="margin-top:-6px">Ticked: pinned anew, its builds of the newer commit; the runs there are of the older one are then outdated (kept: Results, Plot by <code>commit</code>, when ticked).</p>` : '';
 }
 const commitsPicked = dl => [...dl.querySelectorAll('[data-repin]:checked')].map(x => x.dataset.repin);
@@ -273,7 +274,7 @@ export function askRun(d, how, toBuild) {
       if (!slots.has(k)) slots.set(k, {target: r.target, slug: r.slug, have: r.have || {'': 0}, problem: r.problem, pins: r.pins || []});
       if (!pts.has(r.slug)) pts.set(r.slug, r);
     }
-    const valsOf = r => (axes.length ? axes : Object.keys(r.values || {})).filter(n => !one.includes(n)).map(n => `${n}=${r.values[n] === undefined ? '' : valText(r.values[n])}`).join('  ') || r.slug;
+    const valsOf = r => (axes.length ? axes : Object.keys(r.values || {})).filter(n => !one.includes(n)).map(n => `${n}=${r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n]))}`).join('  ') || r.slug;
     let repin = new Set();  // (the commits ticked to build anew: the runs there are of their builds no longer count)
     const low = x => x.pins.some(k => repin.has(k)) ? 0 : Math.min(...Object.values(x.have));
     const ptOn = runPoints.size ? new Set(runPoints) : new Set(pts.keys()), tOn = new Set(app.runOn ? [app.runOn] : targets);
@@ -284,15 +285,15 @@ export function askRun(d, how, toBuild) {
       <div class="nums"><label><input type="radio" name="rhow" value="fill" ${how === 'fill' ? 'checked' : ''}> up to the study's ${R} run${R > 1 ? 's' : ''}</label>
         <label><input type="radio" name="rhow" value="more" ${how === 'more' ? 'checked' : ''}> <input type="number" min="1" step="1" data-rn value="${R}"> more of each</label>
         <label>warm-up runs first <input type="number" min="0" step="1" data-rw value="${d.warmup || 0}"></label></div>
-      <div class="wrap" style="max-height:40vh;overflow:auto;margin:4px 0 10px"><table class="runs"><tr><th><input type="checkbox" data-rpall title="all the points, or none"></th><th>point</th>${one.length ? '<th>points</th>' : ''}${targets.map(t => `<th><label><input type="checkbox" data-ron="${esc(t)}" ${tOn.has(t) ? 'checked' : ''}> ${esc(t)}</label></th>`).join('')}</tr>
+      <div class="wrap" style="max-height:40vh;overflow:auto;margin:4px 0 10px"><table class="runs"><tr><th><input type="checkbox" data-rpall title="all the points, or none"></th><th>point</th>${one.length ? '<th>points</th>' : ''}${targets.map(t => `<th><label><input type="checkbox" data-ron="${esc(t)}" ${tOn.has(t) ? 'checked' : ''}> ${esc(tT(t))}</label></th>`).join('')}</tr>
         ${[...pts.values()].map(r => `<tr><td><input type="checkbox" data-rpt="${esc(r.slug)}" ${ptOn.has(r.slug) ? 'checked' : ''}></td><td class="mono">${esc(valsOf(r))}</td>${one.length ? `<td class="meta">${Math.max(...[...slots.values()].filter(x => x.slug === r.slug).map(x => Object.keys(x.have).length))}</td>` : ''}${targets.map(t => `<td data-rc="${esc(t + '\u0000' + r.key)}"></td>`).join('')}</tr>`).join('')}</table></div>
       <p><b data-rsum></b> <span class="meta" data-rhours></span><span class="meta" data-rbuild></span></p>
       ${commitsHtml(d)}
       <b>Trials</b> <span class="meta">(as the study is now)</span>
-      <div class="tgrid">${trials.map(([t, x]) => `<span>${esc(t)} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span><span class="meta">${esc(x.text)}</span>`).join('')}</div>
-      ${notOk.length ? `<div class="banner warn" style="margin:0 0 10px">${notOk.length === trials.length ? 'No machine has' : `${notOk.map(([t]) => esc(t)).join(', ')} ${notOk.length > 1 ? 'have' : 'has'} no`} trial run that completed with the study as it is now${d.trial_runs ? '' : ' (Trials → Try…)'}.</div>` : ''}
+      <div class="tgrid">${trials.map(([t, x]) => `<span>${esc(tT(t))} <span class="badge s-${TRIAL_OK[x.state] || 'cancelled'}">${esc(x.state === 'ok' ? '✓ ok' : x.state)}</span></span><span class="meta">${esc(x.text)}</span>`).join('')}</div>
+      ${notOk.length ? `<div class="banner warn" style="margin:0 0 10px">${notOk.length === trials.length ? 'No machine has' : `${notOk.map(([t]) => esc(tT(t))).join(', ')} ${notOk.length > 1 ? 'have' : 'has'} no`} trial run that completed with the study as it is now${d.trial_runs ? '' : ' (Trials → Try…)'}.</div>` : ''}
       <b>Shared data</b> <span class="meta">(<code>{shared_dir}</code>: what runs leave there for later runs, e.g. a tune cache; trial runs use it too)</span>
-      <div data-shbox><p class="meta pulse">looking on ${machines.map(esc).join(', ')}…</p></div>
+      <div data-shbox><p class="meta pulse">looking on ${machines.map(m => esc(mT(m))).join(', ')}…</p></div>
       <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-rgo>Run</button></div></form>`;
     const pick = () => {
       const P = [...dl.querySelectorAll('[data-rpt]:checked')].map(x => x.dataset.rpt), T = [...dl.querySelectorAll('[data-ron]:checked')].map(x => x.dataset.ron);
@@ -337,7 +338,7 @@ export function askRun(d, how, toBuild) {
       if (o.error) { box.innerHTML = `<div class="banner err">${esc(o.error)}</div>`; return; }
       const ms = (o.machines || []).filter(m => machines.includes(m.machine)), any = ms.some(m => m.dirs && m.dirs.length);
       box.innerHTML = (any ? '<div class="banner warn" style="margin:4px 0">Shared data is still there: the runs find it (tick and delete what should go first, or run with it).</div>' : '<p class="meta">none on these machines</p>')
-        + ms.filter(m => m.error || (m.dirs || []).length).map(m => `<div style="margin-top:6px"><b>${esc(m.machine)}</b> <span class="meta mono">${esc(m.dir || '')}</span>
+        + ms.filter(m => m.error || (m.dirs || []).length).map(m => `<div style="margin-top:6px"><b>${esc(tT(m.machine))}</b> <span class="meta mono">${esc(m.dir || '')}</span>
           ${m.error ? `<div class="bad">${esc(m.error)}</div>` : `<div class="mono" style="font-size:12.5px">${m.dirs.map(x => `<label style="display:block;padding-left:${(x.depth - 1) * 18}px"><input type="checkbox" data-stsel="${esc(m.machine)}" value="${esc(x.path)}"> ${esc(x.path.split('/').pop())} <span class="meta">${kbText(x.kb)}</span></label>`).join('')}</div>
           <button type="button" class="small" data-stdel="${esc(m.machine)}">Delete ticked</button>`}</div>`).join('');
     };

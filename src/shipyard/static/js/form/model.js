@@ -1,5 +1,6 @@
 // A study's form: its defaults, its values renamed, the example job script, the help on placeholders and uses
 import {app} from '../app.js';
+import {inOrder} from '../lib/names.js';
 import {esc, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
 import {axisValues, formCodes, formUnits, unitCodes, zipOf} from './fields.js';
@@ -8,7 +9,7 @@ import {runPrevBusy} from './preview.js';
 export let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
 export const STUDY_DEFAULTS = () => {
-  const f = {name: '', title: '', description: '', code: Object.keys(runMeta.codes || {})[0] || '', variants: ['default'], targets: [],
+  const f = {name: '', title: '', description: '', code: (inOrder(runMeta.codes, (runMeta.order || {}).codes)[0] || [''])[0], variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', warmup: '', shared: {scope: 'point', per_build: true}, launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '', tasks: '',
     scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', command: '', setup: '', runs: 'first'}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);

@@ -1,5 +1,6 @@
 // The form read back from the page, and what changed: the tabs marked, the diffs, the matches of files
 import {app} from '../app.js';
+import {buildT, cT, tT} from '../lib/names.js';
 import {$, esc, same} from '../lib/util.js';
 import {runToml} from '../runs/study.js';
 import {phFlowHtml} from './editor.js';
@@ -203,17 +204,17 @@ export function changeHtml([k, a, b]) {
   const per = x => { try { return x.startsWith('{"') ? JSON.parse(x) : null; } catch (e) { return null; } };  // (a job script per code)
   if (k === 'script' && (per(a) || per(b))) {
     const A = per(a) || {}, B = per(b) || {}, all = [...new Set([...Object.keys(A), ...Object.keys(B)])];
-    body = all.filter(c => A[c] !== B[c]).map(c => `<div class="meta">${esc(c)}</div>${diffHtml(A[c] ?? (per(a) ? '' : a), B[c] ?? (per(b) ? '' : b))}`).join('');
+    body = all.filter(c => A[c] !== B[c]).map(c => `<div class="meta">${esc(cT(c))}</div>${diffHtml(A[c] ?? (per(a) ? '' : a), B[c] ?? (per(b) ? '' : b))}`).join('');
   }
   else if (k === 'script' || k === 'hooks') body = diffHtml(a, b);
   else if (k === 'build_target' && (per(a) || per(b))) {
     const A = per(a) || {}, B = per(b) || {};
-    body = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter(c => (A[c] || '') !== (B[c] || '')).map(c => `<code>${esc(c)}</code>: ${qq(A[c] || '')} → ${qq(B[c] || '')}`).join('; ');
+    body = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter(c => (A[c] || '') !== (B[c] || '')).map(c => `<code>${esc(cT(c))}</code>: ${qq(A[c] || '')} → ${qq(B[c] || '')}`).join('; ');
   }
-  else if (k === 'codes') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
-  else if (k === 'run_groups') body = (x => x.length ? x.map(g => `[${g.map(esc).join(' + ')}]`).join(', ') : 'each build alone')(JSON.parse(b || '[]'));
-  else if (k === 'variants_of') body = Object.keys({...a, ...b}).filter(c => !same(a[c], b[c])).map(c => `<code>${esc(c)}</code>: ${esc((b[c] || []).join(', ') || '—')}`).join('; ');
-  else if (k === 'variants' || k === 'targets') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
+  else if (k === 'codes' || k === 'targets') { const T = k === 'codes' ? cT : tT; body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(T(x))}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(T(x))}</span>`)].join(' '); }
+  else if (k === 'run_groups') body = (x => x.length ? x.map(g => `[${g.map(y => esc(buildT(y))).join(' + ')}]`).join(', ') : 'each build alone')(JSON.parse(b || '[]'));
+  else if (k === 'variants_of') body = Object.keys({...a, ...b}).filter(c => !same(a[c], b[c])).map(c => `<code>${esc(cT(c))}</code>: ${esc((b[c] || []).join(', ') || '—')}`).join('; ');
+  else if (k === 'variants') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
   else if (k === 'scaling') body = `${esc(scalingText(a))} → <b>${esc(scalingText(b))}</b>`;
   else if (k === 'profile') body = `${esc(profText(a))} → <b>${esc(profText(b))}</b>`;
   else if (k === 'axes') body = byName(a, b, x => `<code>${esc(axisText(x))}</code>`);
@@ -226,6 +227,7 @@ export function changeHtml([k, a, b]) {
   else if (k === 'files') body = byName(a, b, x => `<code>${esc(x.name)}</code>`, true);
   else if (k === 'outputs') body = byName(a, b, x => `<code>${esc(x.name === x.path ? x.path : x.name + ': ' + x.path)}</code>`);
   else if (k === 'extract') body = byName(a, b, x => `<code>${esc(exText(x))}</code>`);
+  else if (k === 'code') body = `${qq(a && cT(a))} → ${qq(b && cT(b))}`;
   else body = `${qq(a)} → ${qq(b)}`;
   return `<tr><th><a data-sftab="${FORM_TAB[k]}" title="Go to it">${LABELS[k]}</a></th><td>${body}</td></tr>`;
 }

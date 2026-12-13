@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {esc} from '../lib/util.js';
 import {colKeys, ppPost, showUnit} from '../runs/post.js';
-import {PLOT_INK, PLOT_MARKS, PLOT_PAL, plotDashAttr, plotData, plotDistinct, plotField, plotFill, plotFns, plotLook, plotNum, plotRuns, plotTitle, plotXText, plotYText} from './data.js';
+import {PLOT_INK, PLOT_MARKS, PLOT_PAL, plotDashAttr, plotData, plotDistinct, plotField, plotFill, plotFns, plotLook, plotNum, plotRuns, plotShown, plotTitle, plotXText, plotYText} from './data.js';
 // --- drawing: an SVG (its own colours: on the page as the theme, in a download light) ---
 function plotTicks(a, b, n = 6) {  // (nice ticks over [a, b])
   const span = b - a || Math.abs(a) || 1, s0 = span / n, mag = 10 ** Math.floor(Math.log10(s0)), f = s0 / mag;
@@ -150,7 +150,7 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
   const R = v => Math.round(v * 10) / 10;
   // grid, axes, ticks
   for (const t of yt) svg += `<line x1="${ml}" x2="${ml + pw}" y1="${R(sy(t))}" y2="${R(sy(t))}" stroke="${th.grid}" stroke-width="1"/>${o.noYLab ? '' : `<text x="${ml - 8}" y="${R(sy(t)) + 4}" text-anchor="end" font-size="11" fill="${th.muted}">${xe(plotFmt(t))}</text>`}`;
-  for (const t of xt) svg += `<line x1="${R(sx(t))}" x2="${R(sx(t))}" y1="${mt}" y2="${mt + ph}" stroke="${th.grid}" stroke-width="1"/>${o.noXLab ? '' : `<text x="${R(sx(t))}" y="${mt + ph + 17}" text-anchor="middle" font-size="11" fill="${th.muted}">${xe(cat ? (String(t).length > 14 ? String(t).slice(0, 13) + '…' : t) : plotFmt(t))}</text>`}`;
+  for (const t of xt) svg += `<line x1="${R(sx(t))}" x2="${R(sx(t))}" y1="${mt}" y2="${mt + ph}" stroke="${th.grid}" stroke-width="1"/>${o.noXLab ? '' : `<text x="${R(sx(t))}" y="${mt + ph + 17}" text-anchor="middle" font-size="11" fill="${th.muted}">${xe(cat ? (s => s.length > 14 ? s.slice(0, 13) + '…' : s)(String(plotShown(p.x, t))) : plotFmt(t))}</text>`}`;
   svg += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="${th.axis}"/><line x1="${ml}" x2="${ml}" y1="${mt}" y2="${mt + ph}" stroke="${th.axis}"/>`;
   if (!o.noXLab) svg += `<text x="${ml + pw / 2}" y="${H - 10}" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotXText(p, d))}${xax ? ` (${xe(xax.label)})` : ''}</text>`;
   if (!o.noYLab) svg += `<text transform="translate(16 ${mt + ph / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotYText(p, d))}${yax ? ` (${xe(yax.label)})` : ''}</text>`;
@@ -204,7 +204,7 @@ export function plotAll(p) {
   const d = plotData({...p, fixed}), runs = plotRuns().filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
   const list = d.none ? [] : plotDistinct(runs, pan).map(v => {
     const pd = plotData({...p, fixed: {...fixed, [pan]: v}});
-    return {v, d: pd, title: plotFill(p.panel_title || `${pan} = {${pan}}`, {...(pd.vars || d.vars || {}), [pan]: v})};
+    return {v, d: pd, title: plotFill(p.panel_title || `${pan} = {${pan}}`, {...(pd.vars || d.vars || {}), [pan]: plotShown(pan, v)})};
   });
   const seen = new Map();
   for (const l of [...d.lines, ...list.flatMap(q => q.d.lines)]) if (!seen.has(l.label)) seen.set(l.label, l);
