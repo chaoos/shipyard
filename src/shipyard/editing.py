@@ -6,6 +6,7 @@ import difflib
 import hashlib
 import json
 import re
+import socket
 import time
 import tomllib
 from pathlib import Path
@@ -31,7 +32,8 @@ class Editing(Impact):
   def config_view(self) -> dict:
     out = {"path": str(self.config_path), "dir": str(self.config_path.parent), "error": None, "machines": {},
            "codes": {}, "deleted": [], "example": str(HUB_DIR / "shipyard.example.toml"),
-           "titles": {"machines": {}, "codes": {}}, "order": {"machines": [], "codes": []}, "next_id": {}}
+           "titles": {"machines": {}, "codes": {}}, "order": {"machines": [], "codes": []}, "next_id": {},
+           "hostname": socket.gethostname().split(".")[0] or "this computer"}  # (Add this computer: its title)
     try:
       cfg = self.config()
     except ValueError as e:

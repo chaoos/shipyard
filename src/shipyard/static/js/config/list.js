@@ -34,7 +34,7 @@ function renderCfgList(poll) {
   const d = cfgData;
   if (isFailed(d)) { $('#cfg-banner').innerHTML = ''; return paint($('#cfg-list'), failedHtml(d.failed, 'config'), {poll, again: () => renderCfgList()}); }
   $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
-    + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '')
+    + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add a machine (this computer, or one over ssh), then a code. An example to copy from: <code>${esc(d.example)}</code>.</div>` : '')
     + (d.renamed_outside || []).map(renamedHtml).join('');
   const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}" title="id ${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
       ${kind === 'machines' ? `<span class="meta"${e.form.host ? ` title="${esc(e.form.host)}"` : ''}>${esc(e.form.host || 'this machine')}</span>`
@@ -47,7 +47,7 @@ function renderCfgList(poll) {
     ${inOrder(d.codes, d.order.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     ${deletedHtml(d.deleted)}
     <div class="sep"></div>
-    <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History.</div>`, {poll, again: () => renderCfgList()});
+    <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History. <code>shipyard.toml</code> there: where studies go, forges, include (by hand).</div>`, {poll, again: () => renderCfgList()});
   const list = $('#cfg-list'), key = app.cfgSel && app.cfgSel.name ? `${app.cfgSel.kind}/${app.cfgSel.name}` : null;
   if (key !== listKey && list.offsetParent) { listKey = key; listReveal(list); }
 }

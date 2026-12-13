@@ -56,6 +56,21 @@ class EmptyConfigTest(PageTest):
     expect(pg.locator("#v-config")).to_be_visible()
     self.assertEqual(dialogs, [])
 
+  def test_new_code_needs_a_machine(self):
+    """A new code with no machine: why not and the way to one, no form, nothing to add, nothing to leave."""
+    pg = self.open("#/config/codes/_new", wait="#cfg-editor .editor")
+    ed = pg.locator("#cfg-editor .editor")
+    expect(ed.locator(".banner.info")).to_contain_text("there is none yet")
+    expect(ed.locator("a[href='#/config/machines/_new']")).to_be_visible()
+    expect(ed.locator("input[data-f=title]")).to_have_count(0)
+    expect(ed.locator("[data-cfg=save]")).to_have_count(0)
+    expect(ed.locator("[data-cmd-open]")).to_have_count(0)
+    dialogs = []
+    pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+    ed.locator("a[href='#/config/machines/_new']").click()
+    expect(pg.locator("#cfg-editor h3")).to_contain_text("New machine")
+    self.assertEqual(dialogs, [])
+
   def test_runs_and_config_open(self):
     """The other views with nothing configured: no errors of the page (tearDown)."""
     pg = self.open("#/runs", wait="#v-run:not([hidden])")

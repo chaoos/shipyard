@@ -984,5 +984,59 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(pg.locator('#cfg-list a.item[href="#/config/machines/local"]')).to_have_count(1)
 
 
+class EmptyConfigPageTest(PageTest):
+  """Nothing configured: the editor's pane offers this computer or a machine over ssh, the new machine's form begun."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    (sb.cfg_dir / "machines/local.toml").unlink()
+    (sb.cfg_dir / "codes/demo.toml").unlink()
+
+  def test_first_machine(self):
+    pg = self.open("#/config", wait="#v-config:not([hidden])")
+    expect(pg.locator("#cfg-editor")).to_contain_text("No machines yet.")
+    expect(pg.locator("#cfg-banner")).to_contain_text("Add a machine")
+    expect(pg.locator("#cfg-list .help")).to_contain_text("shipyard.toml")
+    dialogs = []
+    pg.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+    pg.locator('#cfg-editor [data-cfg-first="here"]').click()
+    pg.wait_for_function("() => location.hash === '#/config/machines/_new'")
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("New machine")
+    expect(pg.locator(f'{EDITOR} input[data-f="title"]')).to_have_value(self.sb.get("/api/config")["hostname"])
+    expect(pg.locator(f'{EDITOR} input[data-f="host"]')).to_have_value("")
+    expect(pg.locator(f'{EDITOR} input[data-f="root"]')).to_be_focused()
+    expect(pg.locator("#cfg-unsaved")).to_be_visible()  # (the title given counts as typed)
+    pg.go_back()
+    pg.wait_for_function("() => location.hash === '#/config'")
+    self.assertEqual(len(dialogs), 1, dialogs)  # (leaving asked, accepted)
+    expect(pg.locator("#cfg-editor")).to_contain_text("No machines yet.")
+    pg.locator('#cfg-editor [data-cfg-first="ssh"]').click()
+    pg.wait_for_function("() => location.hash === '#/config/machines/_new'")
+    expect(pg.locator(f'{EDITOR} input[data-f="host"]')).to_be_focused()
+    expect(pg.locator(f'{EDITOR} input[data-f="title"]')).to_have_value("")
+    pg.go_back()
+    pg.wait_for_function("() => location.hash === '#/config'")
+    self.assertEqual(len(dialogs), 1, dialogs)  # (nothing given: nothing to discard)
+
+
+class NoCodeConfigPageTest(PageTest):
+  """A machine and no code: the editor's pane offers the code next."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    (sb.cfg_dir / "codes/demo.toml").unlink()
+
+  def test_code_next(self):
+    pg = self.open("#/config", wait="#v-config:not([hidden])")
+    expect(pg.locator("#cfg-editor")).to_contain_text("No codes yet.")
+    expect(pg.locator("#cfg-banner")).not_to_contain_text("Nothing configured")
+    pg.locator('#cfg-editor [data-cfg-new="codes"]').click()
+    pg.wait_for_function("() => location.hash === '#/config/codes/_new'")
+    expect(pg.locator(f'{EDITOR} input[data-f="title"]')).to_be_visible()
+    expect(pg.locator(f"{EDITOR} .banner.info")).to_have_count(0)  # (a machine: the form, not 'there is none yet')
+
+
 if __name__ == "__main__":
   unittest.main()

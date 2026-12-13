@@ -19,7 +19,7 @@ import {FLAGS_HINT, cfgFlowsRender, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRend
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
-  if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
+  if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? noneHtml() : ''; app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; app.cfgShown = null; cfgDraftReset(); return; }  // (there again: drawn)
   const key = `${kind}/${name}/${app.cfgTab}`;
@@ -29,6 +29,11 @@ export function renderCfgEditor() {
   const kept = isNew && app.cfgRestore && (app.cfgRestore.raw.match(new RegExp(`^\\s*\\[${kind}\\.([\\w-]+)`, 'm')) || [])[1];  // (a removed one restored: its own)
   const id = name || kept || (cfgData.next_id || {})[kind] || 'ID', what = kind.slice(0, -1);  // (a new one's: the next number, given when added)
   app.cfgShown = key; app.cfgBase = e ? e.base : null; app.cfgDirty = false; app.cfgOut = '';
+  if (kind === 'codes' && isNew && !Object.keys(cfgData.machines).length) {  // (as the list's Add: no form, nothing to leave)
+    ed.innerHTML = `<div class="editor"><div class="ehead"><div class="row"><h3>${ico('code')}New code</h3></div></div>
+      <div class="banner info">A code is built on machines, and there is none yet: <a href="#/config/machines/_new">add one</a> first (one without a host is this computer).</div></div>`;
+    eheadWatch(ed); app.cfgOrig = ''; app.cfgPrefill = null; return;
+  }
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
   if (app.cfgStepOf !== kind + '/' + name) { app.cfgStep = ''; app.cfgStepOf = kind + '/' + name; }
   const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
@@ -112,6 +117,21 @@ export function renderCfgEditor() {
   if (app.cfgStep === 'summary' && app.cfgTab === 'form') { cfgSummary(); cfgDraft.now(); } else cfgDraft.kick();  // (checked as drawn: the TOML tab's line, the steps' marks)
   if (kind === 'codes' && app.cfgTab === 'form') { cfgFlowsRender(); byMatchAll(); }
   if (withCmd || (kind === 'codes' && app.cfgTab === 'form')) { app.cmdData = null; cfgPhRender(); cmdRefresh(); }
+  const p = app.cfgPrefill; app.cfgPrefill = null;
+  if (p && isNew && kind === 'machines' && app.cfgTab === 'form') prefill(ed, p);
+}
+// Nothing chosen: the first steps while there is no machine or no code (the banner says what is wrong, if anything)
+const noneHtml = () => cfgData.error ? ''
+  : !Object.keys(cfgData.machines).length ? `<div class="editor"><h3>No machines yet.</h3><p class="help">First the machines it builds on, then the codes.</p>
+    <div class="row"><button class="primary" data-cfg-first="here">Add this computer</button><button data-cfg-first="ssh">Add a machine over ssh</button></div></div>`
+  : !Object.keys(cfgData.codes).length ? '<div class="editor"><h3>No codes yet.</h3><p class="help">Next the codes built on the machines.</p><div class="row"><button class="primary" data-cfg-new="codes">Add a code</button></div></div>'
+  : '<div class="editor meta">Choose a machine or code, or add one.</div>';
+// A new machine's fields as the first run's button gives them (after cfgOrig: as typed, leaving asks), the cursor where to go on
+function prefill(ed, p) {
+  const t = ed.querySelector('input[data-f="title"]');
+  if (p.title && t) { t.value = p.title; t.dispatchEvent(new Event('input', {bubbles: true})); }
+  const f = ed.querySelector(`input[data-f="${p.focus}"]`); if (f) f.focus();
+  app.cfgDirty = true;
 }
 
 // A build type that no command uses: the configure fields get a red border and say so (as you type).
@@ -314,6 +334,12 @@ export function wireConfigEditor() {
     if (li && !leaveCfg()) { ev.preventDefault(); return; }
     const rh = t.closest('[data-renamed-hide]');
     if (rh) { renamedHide(rh.dataset.renamedHide); return; }
+    const first = t.closest('#cfg-editor [data-cfg-first]');
+    if (first) {
+      if (!leaveCfg()) return;
+      app.cfgPrefill = first.dataset.cfgFirst === 'here' ? {title: cfgData.hostname, focus: 'root'} : {focus: 'host'};
+      app.cfgShown = null; go({view: 'config', kind: 'machines', isNew: true, tab: 'form'}); return;
+    }
     const n = t.closest('[data-cfg-new]');
     if (n) { if (leaveCfg()) { app.cfgShown = null; go({view: 'config', kind: n.dataset.cfgNew, isNew: true}); } return; }
     const ct = t.closest('[data-ctab]');

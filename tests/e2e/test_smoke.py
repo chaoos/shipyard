@@ -40,7 +40,8 @@ class SmokeTest(PageTest):
     self.assertClosesNamed(pg, "a cell")
 
   def test_config_views(self):
-    for h, text in (("#/config", "local"), ("#/config/machines/local", "local"), ("#/config/codes/demo", "demo")):
+    for h, text in (("#/config", "local"), ("#/config/machines/local", "local"), ("#/config/codes/demo", "demo"),
+                    ("#/config/codes/_new", "New code"), ("#/config/machines/_new", "New machine")):
       with self.subTest(view=h):
         pg = self.open(h)
         expect(pg.locator("#v-config")).to_be_visible()
