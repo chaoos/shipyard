@@ -234,12 +234,15 @@ class StudyFormTest(PageTest):
 
   def test_head_follows_the_changes(self):
     """A value changed: '• not saved' (after the Form/TOML switch, one of it), Revert, and a green Save in the head;
-    typed back as saved: no mark, no Revert, Save not green (it still writes the study again)."""
+    typed back as saved: no mark, no Revert, Save not green (it still writes the study again). The Summary's Save, its
+    title too, follows."""
     pg = self.settings("head", "repeats")
     dirty, revert = pg.locator("#study-form [data-sfdirty]"), pg.locator("#study-form [data-srevert]")
     save = pg.locator("#study-form [data-sfacts] [data-ssave]")
+    save2 = pg.locator('#study-form [data-sfpanel="summary"] [data-ssave]')
     expect(dirty).to_have_text("")
     expect(save).not_to_have_class(PRIMARY)
+    expect(save2).to_have_attribute("title", re.compile("^Nothing changed"))
     reps = pg.locator('[data-sfpanel="repeats"] [data-s="repeats"]')
     was = reps.input_value()
     reps.fill("5")
@@ -247,6 +250,8 @@ class StudyFormTest(PageTest):
     expect(revert).to_be_visible()
     expect(revert).to_have_attribute("title", "Back to the study as saved (1 change)")
     expect(save).to_have_class(PRIMARY)
+    expect(save2).to_have_class(PRIMARY)
+    self.assertIsNone(save2.get_attribute("title"))  # (not 'Nothing changed')
     self.assertEqual(dirty.count(), 1)
     self.assertTrue(pg.evaluate("""() => !!(document.querySelector('#study-form [data-stoml="form"]')
       .compareDocumentPosition(document.querySelector('#study-form [data-sfdirty]')) & Node.DOCUMENT_POSITION_FOLLOWING)"""))
@@ -254,6 +259,8 @@ class StudyFormTest(PageTest):
     expect(dirty).to_have_text("")
     expect(revert).to_have_count(0)
     expect(save).not_to_have_class(PRIMARY)
+    expect(save2).not_to_have_class(PRIMARY)
+    expect(save2).to_have_attribute("title", re.compile("^Nothing changed"))
     self.assertEqual(pg.locator("#study-form .row > .meta", has_text="changed").count(), 0)
 
   def test_revert_offers_undo(self):

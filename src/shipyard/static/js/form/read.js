@@ -4,7 +4,7 @@ import {buildT, cT, tT} from '../lib/names.js';
 import {$, esc, same} from '../lib/util.js';
 import {flushRender} from '../runs/events.js';
 import {runToml} from '../runs/study.js';
-import {NOT_SAVED, actsKey, formActsHtml, phFlowHtml} from './editor.js';
+import {NOT_SAVED, SAVE_SAME, actsKey, formActsHtml, phFlowHtml} from './editor.js';
 import {formCodes, formUnits, splitVals, tgGroups, zipOf} from './fields.js';
 import {jobsOf} from './jobs.js';
 import {scriptTemplate, useNames, useText} from './model.js';
@@ -135,7 +135,8 @@ export function updateFormHead(ch) {  // (• not saved, Revert and a green Save
   const d = sf.querySelector('[data-sfdirty]'); if (d) d.textContent = dirty && !app.runNew ? NOT_SAVED : '';
   const a = sf.querySelector('[data-sfacts]');  // (written again only when they change: Save keeps the focus)
   if (a && a.dataset.sfacts !== k) { a.innerHTML = formActsHtml(app.runNew, dirty, ch.length); a.dataset.sfacts = k; }
-  sf.querySelectorAll('[data-sfpanel] [data-ssave]').forEach(b => b.classList.toggle('primary', app.runNew || dirty));
+  const on = app.runNew || dirty;  // (the Summary's Save: green, and its title, as the head's)
+  sf.querySelectorAll('[data-sfpanel] [data-ssave]').forEach(b => { b.classList.toggle('primary', on); if (on) b.removeAttribute('title'); else b.title = SAVE_SAME; });
 }
 export function updateFormTabs() {  // (the marks of the changed tabs, the head and the summary, as the form is edited)
   if (!$('#study-form')) return;

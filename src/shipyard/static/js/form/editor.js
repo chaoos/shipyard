@@ -248,8 +248,8 @@ export function studyEditorHtml(isNew) {
     </div><aside class="sph" id="sf-ph">${placeholdersHtml()}</aside></div></div>`;
 }
 // The head's buttons: Revert only with changes; Save green only with them (Create: always), else it writes the study again
-export const NOT_SAVED = '• not saved', actsKey = (dirty, n) => dirty ? 'n' + n : '';
-const saveHtml = (isNew, dirty) => `<button class="${isNew || dirty ? 'primary' : ''}" data-ssave${isNew || dirty ? '' : ' title="Nothing changed: Save writes the study again (normalized, without the TOML\'s comments)"'}>${isNew ? 'Create' : 'Save'}</button>`;
+export const NOT_SAVED = '• not saved', SAVE_SAME = 'Nothing changed: Save writes the study again (normalized, without the TOML\'s comments)', actsKey = (dirty, n) => dirty ? 'n' + n : '';
+const saveHtml = (isNew, dirty) => `<button class="${isNew || dirty ? 'primary' : ''}" data-ssave${isNew || dirty ? '' : ` title="${esc(SAVE_SAME)}"`}>${isNew ? 'Create' : 'Save'}</button>`;
 export function formActsHtml(isNew, dirty, n) {
   return (isNew ? '' : '<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button><span class="sep"></span>')
     + (dirty ? `<button data-srevert title="${isNew ? 'Start the new study again' : `Back to the study as saved (${n} change${n !== 1 ? 's' : ''})`}">Revert</button>` : '')
