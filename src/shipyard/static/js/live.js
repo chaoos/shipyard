@@ -13,7 +13,7 @@ export async function refresh() {
   try {
     state = await api('/api/state?' + q({seen: JSON.stringify(rseen || {})}));
   } catch (e) {
-    $('#banner').innerHTML = `<div class="banner err">${esc(e.message)} — is shipyard serve running?</div>`;
+    $('#banner').innerHTML = `<div class="banner err">${esc(e.message)}${e.status ? ' — is shipyard serve running?' : ''}</div>`;  // (status 0: 'No answer from shipyard serve')
     return;
   }
   renderConns();
