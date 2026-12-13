@@ -1,9 +1,10 @@
 // The page: its parts wired up (listeners, observers, the DOM) in the order the one script had them, then started
-import {wireActions} from './builds/actions.js';
+import {app} from './app.js';
+import {closeCell, wireActions} from './builds/actions.js';
 import {wireDiagFlags, wireTargetFields} from './builds/detail.js';
 import {wireFilter, wireMatrix} from './builds/matrix.js';
 import {wireBuildSys} from './config/buildsys.js';
-import {wireCommands} from './config/commands.js';
+import {closeCmd, wireCommands} from './config/commands.js';
 import {wireConfigEditor} from './config/editor.js';
 import {wireExplain} from './config/explain.js';
 import {wireLayers} from './config/layers.js';
@@ -13,16 +14,17 @@ import {wirePatch} from './form/patch.js';
 import {wireJobView, wireRanges} from './form/preview.js';
 import {wireMatchFields} from './form/read.js';
 import {wireHistory, wireOutdatedBadges} from './history.js';
+import {inEditor, shortcut, typing, wireShortcuts} from './lib/keys.js';
 import {onRetry, wireRetry} from './lib/load.js';
 import {wireLogOptions} from './lib/log.js';
 import {wirePaint} from './lib/paint.js';
 import {wireHeader} from './lib/reveal.js';
-import {wireCopy, wireMdPreview} from './lib/util.js';
+import {$, wireCopy, wireMdPreview} from './lib/util.js';
 import {wireCombo, wireEditors} from './lib/widgets.js';
 import {startLive, wireLive} from './live.js';
 import {startNav, view, wireNavIcons} from './nav.js';
 import {wirePlot} from './plot/tab.js';
-import {wireFormFocus, wireRunView} from './runs/events.js';
+import {closeRun, wireFormFocus, wireRunView} from './runs/events.js';
 import {wirePost} from './runs/post.js';
 import {loadRun, wireStudy} from './runs/study.js';
 import {wireRunList} from './runs/view.js';
@@ -36,6 +38,15 @@ wireMdPreview();
 wireFilter();
 wireDiagFlags();
 wireCombo();
+wireShortcuts();  // (after the combo box: an open list keeps its keys)
+shortcut('/', () => view === 'builds' && !typing(), () => { $('#mq').focus(); $('#mq').select(); });
+shortcut('Mod+s', () => view === 'config' && app.cfgTab !== 'history' && !!$('#cfg-editor .editor [data-cfg=save]'),
+  () => $('#cfg-editor .editor [data-cfg=save]').click());  // (as a click: busy, its errors in sight)
+// Escape: the topmost panel closed (not in a code editor: Escape then Tab leaves it), the focus back where it came from
+shortcut('Escape', () => view === 'config' && !inEditor() && !!$('#cmdpanel'), () => {
+  closeCmd(); const b = $('#cfg-editor [data-cmd-open]'); if (b) b.focus({preventScroll: true}); });
+shortcut('Escape', () => view === 'run' && !inEditor() && app.runPick != null, () => closeRun());
+shortcut('Escape', () => view === 'builds' && !inEditor() && !!app.sel, () => { closeCell(); $('#mq').focus({preventScroll: true}); });
 wirePaint();
 wireFormFocus();
 wireTargetFields();

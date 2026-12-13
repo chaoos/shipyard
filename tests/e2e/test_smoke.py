@@ -1,5 +1,5 @@
 """The page loads and every view and settings tab opens without a JavaScript error, and none shows 'undefined',
-'[object Object]' or 'NaN'; each also reached by its route (the URL)."""
+'[object Object]' or 'NaN'; each also reached by its route (the URL). A close button (✕) has a name."""
 
 import re
 import unittest
@@ -16,6 +16,13 @@ class SmokeTest(PageTest):
     text = pg.evaluate("document.body.innerText")
     self.assertEqual([text[max(0, m.start() - 60):m.end() + 20] for m in JUNK.finditer(text)], [], f"{where}: junk in the text")
 
+  def assertClosesNamed(self, pg, where, n=1):
+    """Every visible button that is only ✕: named Close (at least n of them)."""
+    names = pg.evaluate("""[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === '✕' && b.checkVisibility())
+      .map(b => b.getAttribute('aria-label'))""")
+    self.assertGreaterEqual(len(names), n, f"{where}: its ✕")
+    self.assertEqual([x for x in names if x != "Close"], [], f"{where}: a ✕ named otherwise")
+
   def test_builds_view(self):
     pg = self.open("")
     expect(pg.locator("#v-builds")).to_be_visible()
@@ -24,6 +31,7 @@ class SmokeTest(PageTest):
     pg.locator("#matrix td.cell").first.click()
     expect(pg.locator("#detail h3")).to_be_visible()
     self.assertNoJunk(pg, "a cell")
+    self.assertClosesNamed(pg, "a cell")
 
   def test_config_views(self):
     for h, text in (("#/config", "local"), ("#/config/machines/local", "local"), ("#/config/codes/demo", "demo")):
@@ -32,6 +40,10 @@ class SmokeTest(PageTest):
         expect(pg.locator("#v-config")).to_be_visible()
         expect(pg.locator("#v-config")).to_contain_text(text)
         self.assertNoJunk(pg, h)
+        if h.endswith("/demo"):
+          pg.locator("[data-cmd-open]").click()
+          expect(pg.locator("#cmdpanel")).to_be_visible()
+          self.assertClosesNamed(pg, "the Commands drawer")
 
   def test_study_settings_tabs_change_nothing(self):
     """Each settings tab of the study opens; opening them leaves the form unchanged (nothing to save)."""

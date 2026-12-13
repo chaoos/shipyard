@@ -6,7 +6,7 @@ import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, ago, api, esc, fmtMem, ico, mdLine, nfmt} from '../lib/util.js';
+import {$, ago, api, closeBtn, esc, fmtMem, ico, mdLine, nfmt} from '../lib/util.js';
 import {go, view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
@@ -48,7 +48,7 @@ function renderCfgList(poll) {
 const renamedHtml = r => {
   const what = r.kind.slice(0, -1), at = r.kind === 'machines' ? '@' : '';
   const who = (id, title) => `${what} <b>${esc(title || id)}</b>${title && title !== id ? ` (id ${esc(id)})` : ''}`;
-  return `<div class="banner warn" data-renamed="${esc(r.kind)}/${esc(r.old)}"><button class="small" style="float:right" data-renamed-hide="${esc(r.kind)}/${esc(r.old)}" title="Hide this (shipyard renamed still takes them along)">✕</button>${who(r.old, r.old_title)} was removed and ${who(r.new, r.new_title)} added outside shipyard, with the same settings: renamed by hand? Its builds and history are still under ${esc(r.old)}: <code style="white-space:nowrap">shipyard renamed ${at}${esc(r.old)} ${at}${esc(r.new)}</code> takes them along.</div>`;
+  return `<div class="banner warn" data-renamed="${esc(r.kind)}/${esc(r.old)}">${closeBtn(`style="float:right" data-renamed-hide="${esc(r.kind)}/${esc(r.old)}"`, 'Hide', 'small', 'Hide this (shipyard renamed still takes them along)')}${who(r.old, r.old_title)} was removed and ${who(r.new, r.new_title)} added outside shipyard, with the same settings: renamed by hand? Its builds and history are still under ${esc(r.old)}: <code style="white-space:nowrap">shipyard renamed ${at}${esc(r.old)} ${at}${esc(r.new)}</code> takes them along.</div>`;
 };
 export async function renamedHide(key) {
   try { await api(`/api/config/${key}/renamed-hint`, {}); } catch (e) { return toastError(e); }

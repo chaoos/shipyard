@@ -32,6 +32,8 @@ export function wireFormFocus() {
   document.addEventListener('pointerdown', ev => { downAt = isTextEntry(ev.target) ? Date.now() : 0; }, true);
   document.addEventListener('focusin', () => { if (app.sfPending) flushRender({caretEnd: Date.now() - downAt < 300}); }, true);
 }
+// The run detail closed (✕, Escape)
+export function closeRun() { app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute(); renderRun(); }
 export function wireRunView() {
   $('#run-view').addEventListener('input', ev => {
     if ((ev.target.id === 'br-q' || ev.target.id === 'br-deep') && app.runBr) {  // (the names shown: at once in the directory; below too: asked, after a pause)
@@ -395,7 +397,7 @@ export function wireRunView() {
     if (b.dataset.run === 'clearbuilds') { ev.preventDefault(); runBuildSel.clear(); return renderRun(); }
     if (!app.runData || app.runData.failed || app.runData.name !== app.runSel) return;  // (drawn for a study no longer the one chosen)
     const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '';
-    if (act === 'closelog') { app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute(); return renderRun(); }
+    if (act === 'closelog') return closeRun();
     const trial = !!(app.runData && app.runData.trial), tw = trial ? 'trial ' : '';
     if (act === 'cancel' && !confirm(`Cancel the ${tw}runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
     const one = ['again1', 'reset1', 'cancel1', 'move1'].includes(act) && (runById(app.runData, app.runPick) || null);

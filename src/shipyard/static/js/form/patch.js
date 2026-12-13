@@ -156,7 +156,7 @@ function ptEditorHtml() {
   if (o.busy) return '<p class="meta pulse">opening…</p>';
   if (o.loadErr) return `<div class="banner err">${esc(o.loadErr)}</div>`;
   return `<div class="pteditor"><div class="row" style="margin:6px 0"><b><code>${esc(o.file)}</code></b><span class="meta">at ${esc(o.sha)}</span>
-      <span style="margin-left:auto"></span><button class="primary${o.saving ? ' busy' : ''}" data-ptsave ${o.saving ? 'disabled' : ''}>Save edit</button><button data-ptclose>Close</button></div>
+      <span style="margin-left:auto"></span><button class="primary${o.saving ? ' busy' : ''}" data-ptsave ${o.saving ? 'disabled' : ''} title="Save edit (Ctrl+S)">Save edit</button><button data-ptclose>Close</button></div>
     ${o.error ? `<div class="banner warn">${esc(o.error)}</div>` : ''}
     ${(names => names.length ? `<div class="row meta" style="margin:4px 0;gap:6px">a value in a line you add or change is filled in for each point (a build per value): ${names.map(n => `<a class="phchip" data-ptph="{${esc(n)}}" title="Insert {${esc(n)}} at the cursor (a part of 8x4x2: {${esc(n)}[0]}, {${esc(n)}[1]}, …)"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '')(ptValueNames(app.runForm || {}))}
     <textarea id="pt-text" class="mono" rows="28" spellcheck="false" wrap="off">${esc(o.text)}</textarea>

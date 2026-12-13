@@ -1,7 +1,7 @@
 // The study form's HTML: its steps and tabs, the placeholders' chips and where they flow
 import {app} from '../app.js';
 import {cT, inOrder, mT, tT} from '../lib/names.js';
-import {esc, ico, pathCopy} from '../lib/util.js';
+import {closeBtn, esc, ico, pathCopy} from '../lib/util.js';
 import {comboHtml, langOf} from '../lib/widgets.js';
 import {loadOutMatches, outMatchHead, outMatchHtml, scriptOutPaths} from '../runs/post.js';
 import {restoreBanner, runMeta, runToml, studyHistHtml, studyTomlHtml, studyTomlSeg} from '../runs/study.js';
@@ -18,7 +18,7 @@ export function studyEditorHtml(isNew) {
   if (!f) return app.runFormInfo.loadError ? `<div class="banner err">${esc(app.runFormInfo.loadError)}</div>` : '<p class="meta pulse">loading…</p>';
   if (!isNew && runToml && runToml.hist && runToml.name === app.runSel) return studyHistHtml();
   if (!isNew && runToml && runToml.on && runToml.name === app.runSel) return studyTomlHtml();
-  const close = isNew ? '<button data-rnew-cancel title="Close without creating">✕</button>' : '';
+  const close = isNew ? closeBtn('data-rnew-cancel', 'Close without creating', '') : '';
   if (isNew && !L.length) return `<div class="editor"><div class="row"><h3>${ico('study')}New study</h3><span style="margin-left:auto">${close}</span></div>
     <p>First, where studies go: a directory with one directory per study.</p>
     <div class="fields"><label>directory</label><div><input type="text" id="rglob" value="~/studies/*/study.toml" spellcheck="false">
@@ -253,7 +253,7 @@ const saveHtml = (isNew, dirty) => `<button class="${isNew || dirty ? 'primary' 
 export function formActsHtml(isNew, dirty, n) {
   return (isNew ? '' : '<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button><span class="sep"></span>')
     + (dirty ? `<button data-srevert title="${isNew ? 'Start the new study again' : `Back to the study as saved (${n} change${n !== 1 ? 's' : ''})`}">Revert</button>` : '')
-    + saveHtml(isNew, dirty) + (isNew ? '<button data-rnew-cancel title="Close without creating">✕</button>' : '');
+    + saveHtml(isNew, dirty) + (isNew ? closeBtn('data-rnew-cancel', 'Close without creating', '') : '');
 }
 // The placeholders a study's form has, and the tab that defines each (from): the panel beside the form and the
 // "defines / can use" of each tab come from this (with the values of the previewed run, once there is one).

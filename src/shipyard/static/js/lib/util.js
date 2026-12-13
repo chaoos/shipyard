@@ -101,8 +101,8 @@ export function dur(b) {
 }
 const onBranch = b => b.branch && !b.sha.startsWith(b.branch) ? ` on ${esc(b.branch)}` : '';  // (none for a commit hash)
 export const shaText = b => b && b.sha ? `${b.sha.slice(0, 10)}${onBranch(b)}${b.dirty ? ' +changes' : ''}` : '';
-// a button that closes something: ✕, named (attrs: its data-… for the handler)
-export const closeBtn = (attrs, label = 'Close', cls = 'small') => `<button class="${cls} icon" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">✕</button>`;
+// a button that closes something: ✕, named (attrs: its data-… for the handler; title: its key too, 'Close (Esc)')
+export const closeBtn = (attrs, label = 'Close', cls = 'small', title = label) => `<button class="${cls} icon" ${attrs} title="${esc(title)}" aria-label="${esc(label)}">✕</button>`;
 // An error of the API: status (0: no answer), data (its JSON: error, and a FieldError's path, step; a 409's conflict, …)
 export class ApiError extends Error {
   constructor(msg, status, data) { super(msg); this.name = 'ApiError'; this.status = status; this.data = data || {}; }

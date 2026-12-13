@@ -222,6 +222,16 @@ class RoutesTest(Runs, PageTest):
     expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(0)
     self.assertEqual(self.hash(pg), "#/runs/demo")
 
+  def test_escape_closes_the_run(self):
+    """Escape closes the run open (its ✕ named): the study's route."""
+    rid = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"]
+    pg = self.open(f"#/runs/demo/run/{rid}", wait='#run-view [data-run="closelog"]')
+    expect(pg.locator('#run-view [data-run="closelog"]')).to_have_attribute("aria-label", "Close")
+    pg.keyboard.press("Escape")
+    expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(0)
+    expect(pg.locator("#run-view td.rc.sel")).to_have_count(0)
+    self.assertEqual(self.hash(pg), "#/runs/demo")
+
   def test_settings_step_and_config_routes(self):
     """A study's settings step and a machine's or code's step or tab: in the URL, and opened by it; a machine not
     there: said, the lists shown."""

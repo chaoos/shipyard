@@ -4,7 +4,7 @@ import {explainHtml} from '../config/explain.js';
 import {buildBadge, versionRef} from '../history.js';
 import {ANSI, autoScroll, fmtLog, lnWidth, logAppend, logChunks, logOptsHtml, logPreCls, scriptView, textView} from '../lib/log.js';
 import {toastError} from '../lib/toast.js';
-import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText} from '../lib/util.js';
+import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText} from '../lib/util.js';
 import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {reveal, revealSel} from '../lib/reveal.js';
@@ -294,7 +294,7 @@ export function renderDetail({poll = false} = {}) {
         <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) || dead || !c ? 'disabled' : ''} title="${esc(dead || (c ? 'Compare the environment on the machine now with the one of the last build' : 'loading'))}">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
         ${(mc => mc && lastDone(mc) ? `<button data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}
-        <button data-do="close">✕</button></span></div>
+        ${closeBtn('data-do="close"', 'Close', '', 'Close (Esc)')}</span></div>
     ${gone ? `<div class="banner err">${esc(gone)}</div>` : failed ? `<div class="banner err">Could not load it: ${esc(failed.message)} <button class="small" data-do="reload">Try again</button></div>`
       : c && c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
     ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}

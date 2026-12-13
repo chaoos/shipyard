@@ -37,7 +37,7 @@ export function cfgStepsHtml(kind, isNew, parts) {
   const S = CFG_STEPS(isNew)[kind];
   if (!S.some(x => x[0] === app.cfgStep)) app.cfgStep = S[0][0];
   const nav = (i, label) => `<button data-cstep="${S[i][0]}">${label}</button>`;
-  const save = `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`;
+  const save = `<button class="primary" data-cfg="save" title="${isNew ? 'Add' : 'Save'} (Ctrl+S)">${isNew ? 'Add' : 'Save'}</button>`;
   return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === app.cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="chg" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
     + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === app.cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, (kind === 'codes' ? `<div data-cflow="${k}"></div>` : '') + (k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || ''), (typeof extra === 'function' ? extra() : extra) || '')}
       <div class="row" style="margin-top:14px">${i ? nav(i - 1, '← ' + S[i - 1][1]) : ''}<span style="margin-left:auto"></span>${i + 1 < S.length ? nav(i + 1, S[i + 1][1] + ' →') : save}</div></div>`).join('');

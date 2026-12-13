@@ -6,7 +6,7 @@ import {schedulePreview} from './form/preview.js';
 import {lnOptsHtml, logOpt} from './lib/log.js';
 import {cT, reasonText, tT} from './lib/names.js';
 import {toast, toastError} from './lib/toast.js';
-import {$, ago, api, badge, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
+import {$, ago, api, badge, closeBtn, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
 import {canLeave, go, syncRoute, view} from './nav.js';
 import {loadRun, runToml} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
@@ -170,7 +170,7 @@ async function openOutdated(id) {
   const old = $('#old-dlg'); if (old) old.remove();
   const dl = document.createElement('dialog');
   dl.id = 'old-dlg'; dl.className = 'ask wide';
-  dl.innerHTML = `<div class="row"><h4 style="margin:0">Run ${id}: why it is outdated</h4><span style="margin-left:auto"><button data-oldclose title="Close">✕</button></span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
+  dl.innerHTML = `<div class="row"><h4 style="margin:0">Run ${id}: why it is outdated</h4><span style="margin-left:auto">${closeBtn('data-oldclose', 'Close', '', 'Close (Esc)')}</span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
   document.body.appendChild(dl);
   dl.addEventListener('close', () => dl.remove());
   dl.showModal();
@@ -223,7 +223,7 @@ async function openStale(code, machine, variant) {  // (why a build is stale: ea
   const old = $('#old-dlg'); if (old) old.remove();
   const dl = document.createElement('dialog'), name = `${cT(code)}@${tT(machine)}${variant !== 'default' ? ':' + variant : ''}`;
   dl.id = 'old-dlg'; dl.className = 'ask wide';
-  dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(name)}: why it is stale</h4><span style="margin-left:auto"><button data-oldclose title="Close">✕</button></span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
+  dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(name)}: why it is stale</h4><span style="margin-left:auto">${closeBtn('data-oldclose', 'Close', '', 'Close (Esc)')}</span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
   document.body.appendChild(dl);
   dl.addEventListener('close', () => dl.remove());
   dl.showModal();
@@ -264,7 +264,7 @@ function openDeletedHist(kind, key, label, sel, against) {  // (a removed one's 
   const old = $('#vhist-dlg'); if (old) old.remove();
   const dl = document.createElement('dialog');
   dl.id = 'vhist-dlg'; dl.className = 'ask wide';
-  dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(label)}</h4><span style="margin-left:auto"><button data-hclose title="Close">✕</button></span></div>
+  dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(label)}</h4><span style="margin-left:auto">${closeBtn('data-hclose', 'Close', '', 'Close (Esc)')}</span></div>
     <p class="help" data-hhelp></p><div class="vhist"></div>`;
   document.body.appendChild(dl);
   dl.addEventListener('close', () => dl.remove());

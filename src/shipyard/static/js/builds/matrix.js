@@ -4,7 +4,7 @@ import {buildBadge} from '../history.js';
 import {parseQuery, queryOk} from '../lib/filter.js';
 import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
-import {$, ago, badge, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText} from '../lib/util.js';
+import {$, ago, badge, closeBtn, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText} from '../lib/util.js';
 import {state} from '../live.js';
 import {renderNav, syncRoute, view} from '../nav.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
@@ -356,7 +356,7 @@ export function renderPop() {
   if (!c) { $('#pop').innerHTML = ''; app.popFor = null; return; }
   const cmd = 'shipyard connect ' + specWord('machines', app.popFor);
   $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${nameHtml('machines', app.popFor)}</b><span class="meta">${esc(c.host)}</span>${badge(c.state)}
-    <span style="margin-left:auto"><button class="small" data-close>✕</button></span></div>
+    <span style="margin-left:auto">${closeBtn('data-close')}</span></div>
     ${c.error ? `<pre class="meta">${esc(c.error)}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(c.poll_error)}</pre>` : ''}
     <p class="meta">${c.ok_at ? `last call worked ${ago(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
     <div class="row" style="align-items:center;gap:6px"><pre style="margin:0;flex:1">${esc(cmd)}</pre><button class="small" data-copy="${esc(cmd)}" title="Copy the command, to paste it into a terminal">Copy</button></div>

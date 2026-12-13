@@ -92,6 +92,8 @@ async function remRefresh() {  // (one refresh at a time: one more after it if a
   remRefreshing = (async () => { do { remRefreshAgain = false; await refresh(); } while (remRefreshAgain); })();
   try { await remRefreshing; } finally { remRefreshing = null; }
 }
+// The cell detail closed (✕, Escape)
+export function closeCell() { app.sel = null; app.cellData = null; syncRoute(); renderDetail(); renderMatrix(); }
 export function wireActions() {
   document.addEventListener('click', async ev => {
     const t = ev.target;
@@ -142,7 +144,7 @@ export function wireActions() {
     if (act && app.sel) {
       const what = act.dataset.do;
       if (what === 'reload') { app.cellData = null; renderDetail(); return loadCell(); }  // (Try again: a failed load)
-      if (what === 'close' || what === 'unread') { if (what === 'unread') markUnread(app.sel); app.sel = null; app.cellData = null; syncRoute(); renderDetail(); return renderMatrix(); }
+      if (what === 'close' || what === 'unread') { if (what === 'unread') markUnread(app.sel); return closeCell(); }
       if (what === 'update') return build([app.sel], what);
       if (what === 'test') return runTests([app.sel]);
       if (what === 'clean') { const s0 = {...app.sel}, a = await askClean(s0); return a ? stage([s0], 'clean', undefined, a.install) : undefined; }

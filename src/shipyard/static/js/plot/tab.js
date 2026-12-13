@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {oldHtml} from '../history.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, api, badge, esc, itemsHtml} from '../lib/util.js';
+import {$, api, badge, closeBtn, esc, itemsHtml} from '../lib/util.js';
 import {isOutdated} from '../runs/facts.js';
 import {loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText, trialArg} from '../runs/study.js';
@@ -79,7 +79,7 @@ function plotCardHtml(p, i) {
   app.runPlot.cache[i] = P;
   const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && a !== p.panels && plotDistinct(runs, a).length > 1), ...Object.keys(p.fixed || {}).filter(a => a !== p.panels)])];
   const fixedHtml = others.map(a => `<label title="only the runs with this ${esc(a)} (all: they are mixed into the points)">${esc(a)} <select data-pfix="${esc(a)}" style="width:auto">${opt('', (p.fixed || {})[a] ?? '', 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String((p.fixed || {})[a] ?? ''), String(plotShown(a, v)))).join('')}</select></label>`).join('');
-  const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (${(sp => sp ? `in ${Object.keys(sp).length} units: choose one` : 'not in the runs')((app.runPost && app.runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(app.runPost.form)) : {})[y])})`)}</select>`}${p.y.length > 1 ? `<button class="small" data-pyrm="${j}" title="Remove this y">✕</button>` : ''}</span>`).join('');
+  const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (${(sp => sp ? `in ${Object.keys(sp).length} units: choose one` : 'not in the runs')((app.runPost && app.runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(app.runPost.form)) : {})[y])})`)}</select>`}${p.y.length > 1 ? closeBtn(`data-pyrm="${j}"`, 'Remove this y') : ''}</span>`).join('');
   const has = k => p[k] && Object.keys(p[k]).length;
   const mode = plotDark() ? 'dark' : 'light', selS = (attr, cur, opts, title, auto) => `<select ${attr} class="psel${cur ? ' on' : ''}" title="${esc(title)}">${auto ? `<option value="">${esc(auto)}</option>` : ''}${opts.map(([v, l]) => opt(v, cur || '', l)).join('')}</select>`;
   const resets = (has('offsets') ? '<button class="small" data-poffreset title="Every line where its values are again">no shifts</button>' : '')
@@ -91,7 +91,7 @@ function plotCardHtml(p, i) {
       <input type="color" data-fk="color" value="${c}" title="its colour" style="width:26px;height:20px;padding:0;border:0;background:none">${selS('data-fk="line_style"', f.line_style || 'solid', PLOT_LS, 'its line')}${selS('data-fk="marker"', f.marker || 'none', PLOT_MS, 'its markers: at the x of the plot\'s points')}
       <input type="text" data-fk="label" value="${esc(f.label || '')}" placeholder="${esc(e && !e.error ? `y = ${e.text}` : 'its label')}" class="plab" spellcheck="false" title="its label in the legend; {NAME} of a value is filled in">
       <span class="meta" title="its x range (empty: the plot's points')">x</span><input type="text" data-fk="from" value="${esc(f.from ?? '')}" placeholder="from" style="width:52px" title="from this x (empty: the smallest x of the points)"><span class="meta">–</span><input type="text" data-fk="to" value="${esc(f.to ?? '')}" placeholder="to" style="width:52px" title="to this x (empty: the largest x of the points)">
-      <button class="small" data-pfnrm="${j}" title="Remove this function">✕</button></span>`;
+      ${closeBtn(`data-pfnrm="${j}"`, 'Remove this function')}</span>`;
   }).join('');
   const vars = d.vars || {}, perLine = [...(p.series ? [p.series] : []), ...('y' in vars ? [] : ['y'])];
   const chips = [...Object.keys(vars).filter(n => n !== p.series && n !== p.panels).map(n => [n, n === 'nruns' && !plotFields(plotRuns()).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`]),

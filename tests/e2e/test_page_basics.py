@@ -1,5 +1,5 @@
 """What every view has: the toasts (a stack at the bottom; an error stays until closed, hovering pauses the others);
-loading, failed and empty the same way (lib/load.js)."""
+loading, failed and empty the same way (lib/load.js); the shortcuts (lib/keys.js: '/', Escape, Ctrl+S)."""
 
 import json
 import re
@@ -186,6 +186,86 @@ class LoadTest(PageTest):
     pg.unroute("**/api/state*")  # (a request held meanwhile: let through)
     expect(pg.locator("#matrix")).to_contain_text("demo")
     expect(pg.locator("#matrix .pulse")).to_have_count(0)
+
+
+CELL = 'td.cell[data-code="demo"][data-machine="local%default"][data-variant="default"]'
+EDITOR = "#cfg-editor .editor"
+
+
+class ShortcutsTest(PageTest):
+  """'/' focuses the filter; Escape closes the topmost panel (the Commands drawer, a cell), not in a code editor:
+  there Escape then Tab leaves it; Ctrl+S saves the configuration's editor, not the browser's page."""
+  study = False
+
+  def test_slash_focuses_the_filter(self):
+    pg = self.open("")
+    expect(pg.locator("#mq")).to_have_attribute("placeholder", re.compile(r"\(/\)$"))
+    pg.keyboard.press("/")
+    expect(pg.locator("#mq")).to_be_focused()
+    pg.keyboard.type("de/mo")  # (in the field: '/' is text)
+    expect(pg.locator("#mq")).to_have_value("de/mo")
+
+  def test_escape_closes_the_cell(self):
+    pg = self.open("#demo@local%25default")
+    d = pg.locator("#detail .detail")
+    expect(d.locator('[data-do="close"]')).to_have_attribute("aria-label", "Close")
+    expect(d.locator('[data-do="close"]')).to_have_attribute("title", "Close (Esc)")
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#detail")).to_be_empty()
+    expect(pg.locator(CELL)).not_to_have_class(re.compile(r"\bsel\b"))
+    self.assertEqual(pg.evaluate("location.hash"), "")
+    expect(pg.locator("#mq")).to_be_focused()
+
+  def test_escape_closes_the_commands_drawer_only(self):
+    pg = self.open("#/config/codes/demo", wait=EDITOR)
+    pg.locator(f"{EDITOR} [data-cmd-open]").click()
+    expect(pg.locator("#cmdpanel")).to_be_visible()
+    expect(pg.locator("[data-cmd-close]")).to_have_attribute("aria-label", "Close")
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#cmdpanel")).to_have_count(0)
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("demo")
+    self.assertEqual(pg.evaluate("location.hash"), "#/config/codes/demo")
+    expect(pg.locator(f"{EDITOR} [data-cmd-open]")).to_be_focused()
+
+  def test_escape_then_tab_leaves_a_code_editor(self):
+    """In a code editor Tab indents; Escape there closes nothing (the drawer stays), and the Tab after it leaves."""
+    pg = self.open("#/config/codes/demo/toml", wait="#cfg-raw.ced-ta")
+    pg.locator(f"{EDITOR} [data-cmd-open]").click()
+    expect(pg.locator("#cmdpanel")).to_be_visible()
+    ta = pg.locator("#cfg-raw")
+    expect(ta).to_have_attribute("title", re.compile("Esc then Tab"))
+    ta.focus()
+    pg.evaluate("document.querySelector('#cfg-raw').setSelectionRange(0, 0)")
+    before = ta.input_value()
+    pg.keyboard.press("Tab")
+    expect(ta).to_be_focused()
+    self.assertEqual(ta.input_value(), "  " + before)
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#cmdpanel")).to_be_visible()
+    self.assertEqual(pg.evaluate("location.hash"), "#/config/codes/demo/toml")
+    pg.keyboard.press("Tab")
+    expect(ta).not_to_be_focused()
+    self.assertEqual(ta.input_value(), "  " + before)
+
+  def test_ctrl_s_saves_the_config_editor(self):
+    pg = self.open("#/config/machines/local", wait=EDITOR)
+    downloads = []
+    pg.on("download", lambda d: downloads.append(d))
+    pg.evaluate("window.addEventListener('keydown', e => { window.kept = e.defaultPrevented; })")  # (after the page's)
+    expect(pg.locator(f'{EDITOR} > .row [data-cfg="save"]')).to_have_attribute("title", "Save (Ctrl+S)")
+    n = len(self.sb.get("/api/history/machines/local")["versions"])
+    f = pg.locator(f'{EDITOR} [data-cpanel="machine"] [data-f="description"]').first
+    f.fill("Saved by its key")
+    with pg.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/config/machines/local"), timeout=30000) as resp:
+      f.press("Control+s")
+    self.assertTrue(resp.value.ok, resp.value.text())
+    vs = self.sb.get("/api/history/machines/local")["versions"]
+    self.assertEqual(len(vs), n + 1)
+    self.assertIn('description = "Saved by its key"', vs[0]["changes"])
+    expect(pg.locator("#cfg-unsaved")).to_be_hidden()
+    self.assertIs(pg.evaluate("window.kept"), True, "the browser's Save page as… not opened")
+    pg.wait_for_timeout(300)
+    self.assertEqual(downloads, [])
 
 
 if __name__ == "__main__":

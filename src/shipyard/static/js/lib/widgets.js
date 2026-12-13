@@ -181,7 +181,7 @@ export function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data
   for (const ta of root.querySelectorAll('textarea[data-lang]:not(.ced-ta)')) {
     const w = document.createElement('div'), inner = document.createElement('div'), hl = document.createElement('pre');
     w.className = 'ced'; inner.className = 'ced-in'; hl.className = 'ced-hl'; hl.setAttribute('aria-hidden', 'true');
-    ta.classList.add('ced-ta'); ta.setAttribute('wrap', 'soft');
+    ta.classList.add('ced-ta'); ta.setAttribute('wrap', 'soft'); if (!ta.title) ta.title = 'Tab indents; Esc then Tab leaves';
     ta.replaceWith(w); w.append(inner); inner.append(hl, ta);
     hl.innerHTML = hlLines(ta.value, ta.dataset.lang);
     const h = cedSizes.get(cedKey(ta));
@@ -293,7 +293,9 @@ function sortTables(root = document) {
   }
 }
 let sortQueued = false;
+const tabOut = new WeakSet();  // (editors where Escape was the last key: the next Tab leaves)
 export function wireEditors() {
+  document.addEventListener('focusout', e => { tabOut.delete(e.target); });
   document.addEventListener('pointerdown', e => {  // (the corner: from the height it has, beyond 70vh too)
     const w = e.target.closest && e.target.closest('.ced');
     if (!w || e.button !== 0) return;
@@ -335,9 +337,13 @@ export function wireEditors() {
     const ta = e.target;
     if (ta.classList && ta.classList.contains('ced-ta')) ta.previousElementSibling.innerHTML = hlLines(ta.value, ta.dataset.lang);
   });
-  document.addEventListener('keydown', e => {  // (Tab in an editor: two spaces, not the next field)
+  document.addEventListener('keydown', e => {  // (Tab in an editor: two spaces, not the next field; after Escape: the next field)
     const ta = e.target;
-    if (e.key !== 'Tab' || e.shiftKey || !ta.classList || !ta.classList.contains('ced-ta')) return;
+    if (!ta.classList || !ta.classList.contains('ced-ta')) return;
+    if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) return tabOut.add(ta);
+    if (e.key === 'Shift') return;
+    const out = tabOut.delete(ta);
+    if (e.key !== 'Tab' || e.shiftKey || out) return;
     e.preventDefault();
     const a = ta.selectionStart, b = ta.selectionEnd;
     ta.value = ta.value.slice(0, a) + '  ' + ta.value.slice(b);
