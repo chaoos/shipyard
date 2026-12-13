@@ -10,3 +10,13 @@ export const titleOf = (kind, id) => ((app.titles || {})[kind] || {})[id] || id;
 export const nameHtml = (kind, id) => titleOf(kind, id) === id ? esc(id) : `<span title="id ${esc(id)}">${esc(titleOf(kind, id))}</span>`;
 // the entries of an object keyed by ids, in the server's order (JSON puts number keys first), then any others
 export const inOrder = (obj, order) => [...(order || []).filter(k => k in (obj || {})), ...Object.keys(obj || {}).filter(k => !(order || []).includes(k))].map(k => [k, obj[k]]);
+export const mT = id => titleOf('machines', id);
+export const cT = id => titleOf('codes', id);
+// a target (M%E) by its machine's title
+export const tT = t => { const i = (t || '').indexOf('%'); return i < 0 ? mT(t) : mT(t.slice(0, i)) + t.slice(i); };
+// that, escaped, with the machine's id in a tooltip (nameHtml)
+export const targetHtml = t => { const i = (t || '').indexOf('%'); return i < 0 ? nameHtml('machines', t) : nameHtml('machines', t.slice(0, i)) + esc(t.slice(i)); };
+// a name as one types it in a spec (the CLI, the filter): its title if that is one word, else its id
+export const specWord = (kind, id) => /^[\w.-]+$/.test(titleOf(kind, id)) ? titleOf(kind, id) : id;
+// a cell's reason by title: "{code} stale|rebuilt|not built" (the server's, by id: the code mapped)
+export const reasonText = r => { const m = /^(\S+)( stale| rebuilt| not built)$/.exec(r); return m ? cT(m[1]) + m[2] : r; };

@@ -1,6 +1,7 @@
 // The Builds matrix: its view and filter, the cells and their badges (remotes, new), Recent builds, the connections
 import {app} from '../app.js';
 import {buildBadge} from '../history.js';
+import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {$, ago, badge, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText} from '../lib/util.js';
 import {state} from '../live.js';
 import {renderNav, view} from '../nav.js';
@@ -60,9 +61,10 @@ function matrixAxes(s) {
 }
 const sub = g => g.kind === 'code' ? g.leaves.length > 1 || g.leaves[0].variant !== 'default' : g.leaves.some(l => l.env);
 const isCollapsed = g => !!mv.collapsed[g.kind + ':' + g.key] && g.leaves.length > 1;
-const facts = (name, m) => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(name)}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
-// a name's tooltip: its description (only ever shown there), and what a click on it does
-const tipOf = (desc, only) => esc((desc ? mdPlain(desc) + '\n' : '') + `(click: only ${only})`);
+const facts = (name, m) => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(tT(name))}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
+// a name's tooltip: its id (if not its title), its description (only ever shown there), and what a click on it does
+const idLine = (kind, id) => titleOf(kind, id) === id ? '' : `id ${id}\n`;
+const tipOf = (desc, only, idl = '') => esc(idl + (desc ? mdPlain(desc) + '\n' : '') + `(click: only ${only})`);
 const tw = g => g.leaves.length > 1 ? `<span class="tw" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
 
 // the remote of a code's variant (as last checked) and what is only in the clone; full: with words for the detail;
@@ -149,7 +151,7 @@ function cellHtml(c, dim) {
   const issel = app.sel && key === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
   const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
   if (mv.compact) {
-    const tip = `${c.code}@${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${ago(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.join(', ') : ''}${c.error ? ' · ' + c.error : ''}`;
+    const tip = `${cT(c.code)}@${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${ago(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.map(reasonText).join(', ') : ''}${c.error ? ' · ' + c.error : ''}`;
     return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}" title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
   }
   return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}"${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
@@ -159,7 +161,7 @@ function cellHtml(c, dim) {
     ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
     ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${ago(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
     ${c.instances ? `<div class="meta" title="builds of this variant for studies (their changes to the build, a pinned commit): in its detail">+${c.instances} study build${c.instances > 1 ? 's' : ''}</div>` : ''}
-    ${c.reasons.length ? `<div class="reasons">${c.reasons.map(esc).join(', ')}</div>` : ''}
+    ${c.reasons.length ? `<div class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</div>` : ''}
     ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">${c.last.target ? kindOf(c.last) : 'build'} ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
     ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
     ${c.build_type && c.build_type.unused ? `<div class="cellerr" title="add {cmake_build_type} (or -DCMAKE_BUILD_TYPE={build_type}) to the configure command">build_type ${esc(c.build_type.set)} not used by any command</div>` : ''}
@@ -172,7 +174,7 @@ function groupCellHtml(cs, expand) {
   const n = cs.filter(c => c.state === worst.state).length, stale = cs.filter(c => c.state === 'stale');
   const counts = {};
   for (const c of cs) counts[c.state] = (counts[c.state] || 0) + 1;
-  const tip = cs.map(c => `${c.machine}${c.variant !== 'default' ? ':' + c.variant : ''} (${c.code}): ${c.state}`).join('\n');
+  const tip = cs.map(c => `${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} (${cT(c.code)}): ${c.state}`).join('\n');
   const specs = esc(JSON.stringify(stale.map(c => ({code: c.code, machine: c.machine, variant: c.variant}))));
   const nw = cs.some(isNew) ? ' new' : '';
   if (mv.compact) return `<td class="cell sqc sum${nw}" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : ''}</div></td>`;
@@ -188,7 +190,7 @@ export function renderMatrix() {
   renderNav();  // (a cell clicked: looked at)
   $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
   $('#banner').innerHTML = (s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '')
-    + ((s.no_envs || []).length ? `<div class="banner">${s.no_envs.map(m => `<a href="#/config/machines/${esc(m)}">${esc(m)}</a>`).join(', ')}: no environment, so nothing is built there. A machine's env lines (modules, compilers …) belong to an environment: add one to it.</div>` : '');
+    + ((s.no_envs || []).length ? `<div class="banner">${s.no_envs.map(m => `<a href="#/config/machines/${esc(m)}">${nameHtml('machines', m)}</a>`).join(', ')}: no environment, so nothing is built there. A machine's env lines (modules, compilers …) belong to an environment: add one to it.</div>` : '');
   const {codes, machs} = matrixAxes(s);
   const all = s.rows.flatMap(r => Object.values(r.cells));
   const terms = mv.q.split(/[\s,]+/).filter(Boolean).flatMap(parseTerm);
@@ -202,7 +204,10 @@ export function renderMatrix() {
   const pass = c => base(c) && mOk(c) && cOk(c);
   const filtering = terms.length || chip || mv.ms.length || mv.cs.length;
   // the machines' and codes' chips: each counted with the other filters (not its own kind's)
-  const pick = (kind, name, n, on) => `<a class="chip${on ? ' on' : ''}${n ? '' : ' zero'}" data-mpick="${kind}" data-name="${esc(name)}" title="${on ? 'shown: click to leave out' : 'click: show it (with the others picked)'}">${ico(kind === 'ms' ? 'machine' : 'code')}${esc(name)} ${n}</a>`;
+  const pick = (kind, name, n, on) => {
+    const k = kind === 'ms' ? 'machines' : 'codes';
+    return `<a class="chip${on ? ' on' : ''}${n ? '' : ' zero'}" data-mpick="${kind}" data-name="${esc(name)}" title="${esc(idLine(k, name))}${on ? 'shown: click to leave out' : 'click: show it (with the others picked)'}">${ico(k.slice(0, -1))}${esc(titleOf(k, name))} ${n}</a>`;
+  };
   $('#mfilt').innerHTML = `<span class="chips"><span class="mflabel">${ico('machine')}machines</span><a class="chip${mv.ms.length ? '' : ' on'}" data-mpick="ms" data-name="">all</a>${
       machs.map(g => pick('ms', g.key, all.filter(c => base(c) && cOk(c) && mOf(c) === g.key).length, mv.ms.includes(g.key))).join('')}</span>
     <span class="chips"><span class="mflabel">${ico('code')}codes</span><a class="chip${mv.cs.length ? '' : ' on'}" data-mpick="cs" data-name="">all</a>${
@@ -228,11 +233,11 @@ export function renderMatrix() {
   // the header: groups, then (if any has them) environments or variants
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
   const gHead = g => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${ico('machine')}${esc(g.key)}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
-    : `<a class="focus" data-focus="${esc(g.key)}" title="${tipOf(g.leaves[0].row.description, g.key)}">${ico('code')}${esc(g.key)}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}`;
+    ? `<a class="focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
+    : `<a class="focus" data-focus="${esc(g.key)}" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}`;
   const lHead = (g, l) => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">${ico('env')}%${esc(l.env)}</a>${facts(l.key, l.m)}`
-    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>`;
+    ? `<a class="focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, tT(l.key))}">${ico('env')}%${esc(l.env)}</a>${facts(l.key, l.m)}`
+    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>`;
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
@@ -249,13 +254,13 @@ export function renderMatrix() {
     let body;
     if (g.kind === 'code') {
       const r = g.vis[0].row;
-      body = `<a class="name focus" data-focus="${esc(g.key)}" title="${tipOf(r.description, g.key)}">${ico('code')}${esc(g.key)}</a>
+      body = `<a class="name focus" data-focus="${esc(g.key)}" title="${tipOf(r.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>
         <div class="meta" title="${esc(r.path)}">${esc(r.path)}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     } else {
-      body = `<a class="name focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, g.key)}">${ico('machine')}${esc(g.key)}</a>
+      body = `<a class="name focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a>
         <div class="meta">${esc(g.m.host || 'this machine')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     }
-    return `<td class="code grp" data-sort="${esc(g.key)}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
+    return `<td class="code grp" data-sort="${esc(titleOf(g.kind + 's', g.key))}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
   };
   // what a variant or environment shows: the clone (commit, remote) or the environment's facts
   function leafInfo(g, l) {
@@ -267,8 +272,8 @@ export function renderMatrix() {
     return `<div>${facts(l.key, l.m)}</div>`;
   }
   const lCell = (g, l) => `<td class="code leaf" data-sort="${esc(g.kind === 'code' ? l.variant : l.env)}">${g.kind === 'code'
-    ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, g.key + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
-    : `<a class="variant focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, l.key)}">${ico('env')}%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
+    ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
+    : `<a class="variant focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, tT(l.key))}">${ico('env')}%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
   for (const g of rows) {
     const split = sub(g) && !folded(g), leaves = folded(g) ? [null] : g.vis;
     for (const [i, l] of leaves.entries()) {
@@ -322,7 +327,7 @@ export function wireFilter() {
 export function renderRecent() {
   $('#recent').innerHTML = '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th></th></tr>' +
     (state.builds.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
-      <td>${b.id}</td><td>${badge(b.state)}</td><td>${esc(b.code)}@${esc(b.machine)}${b.variant !== 'default' ? ':' + esc(b.variant) : ''}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
+      <td>${b.id}</td><td>${badge(b.state)}</td><td>${esc(cT(b.code))}@${esc(tT(b.machine))}${b.variant !== 'default' ? ':' + esc(b.variant) : ''}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
       <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td>${ago(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
       <td class="meta">${esc(b.error || '')}</td></tr>`).join('') || '<tr><td class="meta" colspan="7">No builds yet.</td></tr>');
 }
@@ -330,17 +335,18 @@ export function renderRecent() {
 export function renderConns() {
   const cs = state.connections;
   $('#conns').innerHTML = Object.entries(cs).map(([n, c]) =>
-    `<span class="conn" data-m="${esc(n)}" title="${esc(c.error || c.state)}"><span class="dot ${c.state}"></span>${esc(n)}</span>`).join('');
+    `<span class="conn" data-m="${esc(n)}" title="${esc(idLine('machines', n) + (c.error || c.state))}"><span class="dot ${c.state}"></span>${esc(mT(n))}</span>`).join('');
   if (app.popFor) renderPop();
 }
 
 export function renderPop() {
   const c = state.connections[app.popFor];
   if (!c) { $('#pop').innerHTML = ''; app.popFor = null; return; }
-  $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${esc(app.popFor)}</b><span class="meta">${esc(c.host)}</span>${badge(c.state)}
+  const cmd = 'shipyard connect ' + specWord('machines', app.popFor);
+  $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${nameHtml('machines', app.popFor)}</b><span class="meta">${esc(c.host)}</span>${badge(c.state)}
     <span style="margin-left:auto"><button class="small" data-close>✕</button></span></div>
     ${c.error ? `<pre class="meta">${esc(c.error)}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(c.poll_error)}</pre>` : ''}
     <p class="meta">${c.ok_at ? `last call worked ${ago(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
-    <div class="row" style="align-items:center;gap:6px"><pre style="margin:0;flex:1">shipyard connect ${esc(app.popFor)}</pre><button class="small" data-copy="${esc('shipyard connect ' + app.popFor)}" title="Copy the command, to paste it into a terminal">Copy</button></div>
+    <div class="row" style="align-items:center;gap:6px"><pre style="margin:0;flex:1">${esc(cmd)}</pre><button class="small" data-copy="${esc(cmd)}" title="Copy the command, to paste it into a terminal">Copy</button></div>
     <div class="row"><button data-act="connect">Connect</button><button data-act="reconnect">Reconnect</button><button data-act="disconnect">Disconnect</button></div></div>`;
 }

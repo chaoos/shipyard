@@ -4,6 +4,7 @@ import {explainHtml} from '../config/explain.js';
 import {buildBadge, versionRef} from '../history.js';
 import {ANSI, autoScroll, fmtLog, lnWidth, logAppend, logChunks, logOptsHtml, logPreCls, scriptView, textView} from '../lib/log.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText, toast} from '../lib/util.js';
+import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {combo, comboHtml, comboRender} from '../lib/widgets.js';
 import {instancesHtml} from '../runs/study.js';
 import {cellKey, pend, runTests, settle, stage} from './actions.js';
@@ -187,7 +188,7 @@ export function renderDetail() {
   const keepScroll = $('#logpre') && app.tab === 'log' && shownPane === pane ? $('#logpre').scrollTop : null;
   let body = '';
   if (app.tab === 'log' && b && logLoading) {
-    const where = b.state === 'running' ? ` from ${esc(app.sel.machine)}` : '';
+    const where = b.state === 'running' ? ` from ${esc(tT(app.sel.machine))}` : '';
     const prog = logLoading.size ? ` · ${fmtBytes(logOffset)} of ${fmtBytes(logLoading.size)}` : '';
     body = `<div class="segs loading">${PANES.map(([, l]) => `<a class="empty">${l}</a>`).join('')}</div>
       <pre class="log loadlog"><span class="pulse">Loading the log of ${kindOf(b)} ${b.id}${where}…${prog}</span></pre>`;
@@ -254,15 +255,15 @@ export function renderDetail() {
   }
   if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);  // (what it was built against, made from: on every tab)
   const deps = (d.full && b && d.full.id === b.id && Object.keys(d.full.deps || {}).length
-    ? `<div class="meta">built against ${Object.entries(d.full.deps).map(([k, v]) => `${esc(k)} (build ${v})`).join(', ')}</div>` : '')
+    ? `<div class="meta">built against ${Object.entries(d.full.deps).map(([k, v]) => `${nameHtml('codes', k)} (build ${v})`).join(', ')}</div>` : '')
     + (d.full && b && d.full.id === b.id && (d.full.settings || []).length
-    ? `<div class="meta" title="The settings (configuration) it was made from: each a version in its history">made from ${d.full.settings.map(s => versionRef(s, `${{code: 'code', machine: 'machine', needs: 'needs'}[s.role]} ${s.shown}`)).join(', ')}</div>` : '');
+    ? `<div class="meta" title="The settings (configuration) it was made from: each a version in its history">made from ${d.full.settings.map(s => versionRef(s, `${{code: 'code', machine: 'machine', needs: 'needs'}[s.role]} ${s.title || s.shown}`)).join(', ')}</div>` : '');
   const fo = document.activeElement && ['bt-target', 'ts-target', 'xc-filter'].includes(document.activeElement.id) ? document.activeElement : null;  // (typing a target: kept)
   const foId = fo && fo.id;
   const foSel = fo ? [fo.selectionStart, fo.selectionEnd] : null;
   $('#detail').innerHTML = `<div class="detail">
-    <div class="row"><h3>${ico('code', 'code')}${esc(app.sel.code)}<span class="dsep">@</span>${ico(app.sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${esc(app.sel.machine)}${app.sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(app.sel.variant)}` : ''}</h3>${c ? buildBadge(c.state, app.sel.code, app.sel.machine, app.sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
-      ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(esc).join(', ')}</span>` : ''}
+    <div class="row"><h3>${ico('code', 'code')}${nameHtml('codes', app.sel.code)}<span class="dsep">@</span>${ico(app.sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${targetHtml(app.sel.machine)}${app.sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(app.sel.variant)}` : ''}</h3>${c ? buildBadge(c.state, app.sel.code, app.sel.machine, app.sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
+      ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
         ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), stageLabel('update', 'Update'), c && c.stages ? c.stages.update : null)}
         <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', stageLabel('configure', 'Configure', 'configure'), why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', stageLabel('compile', 'Build', 'build'), why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', stageLabel('install', 'Install', 'install'), why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', stageLabel('test', 'Test', 'test'), why('test'))}${bbtn('clean', '', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix too, if you choose", stageLabel('clean', 'Clean'), why('clean'))}</span>
@@ -284,7 +285,7 @@ export function renderDetail() {
     ${b && b.state === 'running' && b.progress ? `<div class="prog">${progBar(b.progress)}<div class="row"><b style="color:var(--run);font-size:13px">${esc(progText(b.progress))}</b>
       <span class="step" style="flex:1;min-width:0">${esc(b.progress.step || '')}</span></div>
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
-    ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(app.sel.machine)}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
+    ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(tT(app.sel.machine))}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
     <div class="cols"><div>
       <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${app.tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
 </div>
@@ -418,7 +419,7 @@ function targetRow(d, whyNot, pb) {
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
   const edit = `<a href="#/config/codes/${esc(app.sel.code)}">edit</a>`;
   if (!p.build_target)
-    return `<div class="btrow meta">To build single targets, give ${esc(app.sel.code)} a <code>build_target</code> command with <code>{build_target}</code> (e.g. <code>make -j {jobs} {build_target}</code>, <code>cmake --build {build} --target {build_target}</code>; ${edit})${opts.length ? ` — ${opts.length} targets found` : ''}</div>`;
+    return `<div class="btrow meta">To build single targets, give ${esc(cT(app.sel.code))} a <code>build_target</code> command with <code>{build_target}</code> (e.g. <code>make -j {jobs} {build_target}</code>, <code>cmake --build {build} --target {build_target}</code>; ${edit})${opts.length ? ` — ${opts.length} targets found` : ''}</div>`;
   const val = targetText[cellKey(app.sel)] || '';
   return `<div class="btrow"><span title="Build only these targets (separated by spaces) with the code's build_target command, in the same build directory: no configure, no install, not the codes it needs; the build stays as it was">build only</span>
     ${comboHtml('bt-target', val, opts, opts.length ? 'pick or type targets' : 'type a target', true)}
@@ -435,7 +436,7 @@ function testRow(d, whyNot, pb) {
   for (const [list, label] of [[t.configured, 'tests'], [t.failed, 'failed last time'], [ls.tests, 'build directory'], [t.ctest, 'CMake files']])
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
   if (!p.test_target)
-    return `<div class="btrow meta">To run single tests, give ${esc(app.sel.code)} a <code>test_target</code> command with <code>{test_target}</code> (e.g. <code>ctest --test-dir {build} --output-on-failure -R {test_target}</code>; <a href="#/config/codes/${esc(app.sel.code)}">edit</a>)${opts.length ? ` — ${opts.length} tests found` : ''}</div>`;
+    return `<div class="btrow meta">To run single tests, give ${esc(cT(app.sel.code))} a <code>test_target</code> command with <code>{test_target}</code> (e.g. <code>ctest --test-dir {build} --output-on-failure -R {test_target}</code>; <a href="#/config/codes/${esc(app.sel.code)}">edit</a>)${opts.length ? ` — ${opts.length} tests found` : ''}</div>`;
   const val = testText[cellKey(app.sel)] || '';
   return `<div class="btrow"><span title="Run only this test (a name or a regex, as the code's test_target command takes it) against what is built; its result is not the build's">test only</span>
     ${comboHtml('ts-target', val, opts, 'pick a test, or type a name or regex')}
@@ -448,9 +449,9 @@ function listHtml(p, kind) {
   const ls = p.listing, cmd = 'list_' + kind, edit = `<a href="#/config/codes/${esc(app.sel.code)}">edit</a>`;
   const busy = pend.has('list:' + cellKey(app.sel));
   if (!(p.lists || []).includes(kind))
-    return `<span class="meta">from the sources only; for the ${kind} of the build, give ${esc(app.sel.code)} a <code>${cmd}</code> command (e.g. <code>${kind === 'tests' ? 'ctest --test-dir {build} -N' : 'cmake --build {build} --target help'}</code>; ${edit})</span>`;
+    return `<span class="meta">from the sources only; for the ${kind} of the build, give ${esc(cT(app.sel.code))} a <code>${cmd}</code> command (e.g. <code>${kind === 'tests' ? 'ctest --test-dir {build} -N' : 'cmake --build {build} --target help'}</code>; ${edit})</span>`;
   const n = ls && ls[kind] ? ls[kind].length : null;
-  return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(app.sel.machine)} now (they also run after every build and configure)">${busy ? 'Listing…' : 'List'}</button>
+  return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(tT(app.sel.machine))} now (they also run after every build and configure)">${busy ? 'Listing…' : 'List'}</button>
     <span class="meta">${n !== null ? `${n} ${kind} in the build directory (${ago(ls.at)})` : ls ? `${cmd} not run yet` : 'not listed yet'}${ls && ls.error ? ` — <span class="cellerr">${esc(ls.error)}</span>` : ''}</span>`;
 }
 const TARGET_FIELDS = {'bt-target': [targetText, 'compile-target', 'compile'], 'ts-target': [testText, 'test-target', 'test']};

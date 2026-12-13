@@ -372,6 +372,44 @@ class FinishedBuildsTest(PageTest):
     expect(cell(pg, "broken")).to_have_count(0)
 
 
+class TitlesTest(PageTest):
+  """The machine local titled 'Workstation': the matrix, its chips, Recent and the cell's detail show the title; the
+  id stays in data-* and the hash, and shows in the tooltips."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.set_title("machines", "local", "Workstation")
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      cls.b = wait_build(cls.sb, queue(cls.sb, "demo"))
+      assert cls.b["state"] == "done", cls.b
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def test_matrix_and_chips_by_title(self):
+    pg = self.open("")
+    head = pg.locator('#matrix th a.focus[data-focus="@local"]')
+    expect(head).to_have_text("Workstation")
+    self.assertIn("id local", head.get_attribute("title"))
+    self.assertIn("(click: only Workstation)", head.get_attribute("title"))
+    expect(pg.locator('#mfilt [data-mpick="ms"][data-name="local"]')).to_have_text(re.compile(r"^Workstation 1$"))
+    expect(cell(pg)).to_have_count(1)  # (data-* keep the id)
+
+  def test_recent_and_detail_by_title(self):
+    pg = self.open("")
+    expect(pg.locator(f'#recent tr[data-id="{self.b["id"]}"]')).to_contain_text("demo@Workstation%default")
+    cell(pg).locator(".badge").click()
+    h3 = pg.locator("#detail .detail h3")
+    expect(h3).to_have_accessible_name("demo@Workstation%default")
+    expect(h3.locator('[title="id local"]')).to_have_text("Workstation")
+    self.assertEqual(pg.evaluate("location.hash"), "#demo@local%25default")  # (routes keep the id)
+    expect(pg.locator("#detail .detail")).to_contain_text("machine Workstation v1")  # (made from: the versions by title)
+
 
 class CancelRunningBuildTest(PageTest):
   """A build that runs until cancelled: the cell and the detail while it runs, Cancel in the detail stops it."""

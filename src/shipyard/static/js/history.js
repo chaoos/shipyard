@@ -6,6 +6,7 @@ import {STUDY_DEFAULTS, startNewStudy} from './form/model.js';
 import {schedulePreview} from './form/preview.js';
 import {formDirty} from './form/read.js';
 import {lnOptsHtml, logOpt} from './lib/log.js';
+import {cT, reasonText, tT} from './lib/names.js';
 import {$, ago, api, badge, cls, esc, fmtWhen, ico, pulse, q, toast} from './lib/util.js';
 import {loadRun, runToml} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
@@ -25,7 +26,7 @@ export function wireOutdatedBadges() {
 // the outdated badge of a run: click, what changed (openOutdated)
 // a build's state; stale: click, why (what changed: openStale)
 export const buildBadge = (state, code, machine, variant, reasons) => state === 'stale' && code && machine
-  ? `<span class="badge ${cls('stale')} staleb" data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
+  ? `<span class="badge ${cls('stale')} staleb" data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).map(reasonText).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
 export const oldBadge = (id, why) => `<span class="badge s-stale oldb" data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
 export const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has): left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${app.runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
 // --- History: the versions of a machine, code or study (a save each), what each changed, restoring one ----------------
@@ -185,7 +186,7 @@ const betweenHtml = b => !b || !b.commits.length ? '' : `<details class="oldbetw
 const buildHtml = b => `build <b>${b.id}</b> <span class="meta">${b.finished ? `finished ${ago(b.finished)}` : ''}${b.sha ? ` · <code>${esc(b.sha.slice(0, 12))}</code>` : ''}${b.subject ? ' ' + esc(b.subject) : ''}</span>`;
 function outdatedHtml(d) {
   const r = d.run;
-  const head = `<p class="meta">${esc(r.target)} · <code>${esc(r.slug || '')}</code> · repeat ${r.rep}${r.submitted ? ` · submitted ${ago(r.submitted)}` : ''}${r.settings ? ` · ${versionRef(r.settings, 'study')}` : ''}</p>`;
+  const head = `<p class="meta">${esc(tT(r.target))} · <code>${esc(r.slug || '')}</code> · repeat ${r.rep}${r.submitted ? ` · submitted ${ago(r.submitted)}` : ''}${r.settings ? ` · ${versionRef(r.settings, 'study')}` : ''}</p>`;
   if (!d.items.length) return head + '<p>Not outdated (any more): it is as it would run now.</p>';
   const AS = {recorded: '', submitted: 'As it was submitted (the paths of its build\'s snapshot as <code>snapshots/b…</code>), against as it would be now:',
     none: 'Not known how: the run is from before shipyard kept its job script, and from before the study\'s history.'};
@@ -201,12 +202,12 @@ function outdatedHtml(d) {
     } else if (e.kind === 'env' || e.kind === 'sbatch') {
       h = `<p class="meta">${AS[e.as] || (e.kind === 'env' ? 'The lines of its run environment as it ran, against now:' : 'Its sbatch options as it ran, against now:')}</p>${box(e.diff)}`;
     } else if (e.kind === 'build') {
-      h = e.builds.map(b => `<div class="vhfile">${esc(b.then.code)}: ${buildHtml(b.then)} → ${b.now ? buildHtml(b.now) : '<span class="meta">none of it now</span>'}
+      h = e.builds.map(b => `<div class="vhfile">${esc(cT(b.then.code))}: ${buildHtml(b.then)} → ${b.now ? buildHtml(b.now) : '<span class="meta">none of it now</span>'}
         ${b.diff ? `<p class="meta">The environment of each (modules, compilers, MPI, …), as the build found it: − then, + now</p>${box(b.diff)}` : b.now ? '<p class="meta">Not known how their environments differ: one of them has no fingerprint.</p>' : ''}</div>`).join('');
     } else if (e.kind === 'pin') {
-      h = `<div class="vhfile">${esc(e.code)}: ${commitHtml(e.then)} → ${commitHtml(e.now)}${betweenHtml(e.between)}</div>`;
+      h = `<div class="vhfile">${esc(cT(e.code))}: ${commitHtml(e.then)} → ${commitHtml(e.now)}${betweenHtml(e.between)}</div>`;
     } else if (e.kind === 'instance') {
-      h = e.builds.map(b => `<div class="vhfile"><b>${esc(b.code)}</b> <code>${esc(b.then || '')}</code> → <code>${esc(b.now)}</code>
+      h = e.builds.map(b => `<div class="vhfile"><b>${esc(cT(b.code))}</b> <code>${esc(b.then || '')}</code> → <code>${esc(b.now)}</code>
         ${b.variant ? `<div>variant <code>${esc(b.variant[0] || '')}</code> → <code>${esc(b.variant[1])}</code></div>` : ''}
         ${b.commit ? `<div>commit ${commitHtml(b.commit[0])} → ${commitHtml(b.commit[1])}${betweenHtml(b.between)}</div>` : ''}
         ${b.recipe ? `<div class="meta" style="margin-top:4px">The study's changes to the build (patches, CMake and make settings, …): − then, + now</div>${box(b.recipe, 'The same.')}` : ''}</div>`).join('');
@@ -221,7 +222,7 @@ function outdatedHtml(d) {
 }
 async function openStale(code, machine, variant) {  // (why a build is stale: each reason, what changed)
   const old = $('#old-dlg'); if (old) old.remove();
-  const dl = document.createElement('dialog'), name = `${code}@${machine}${variant !== 'default' ? ':' + variant : ''}`;
+  const dl = document.createElement('dialog'), name = `${cT(code)}@${tT(machine)}${variant !== 'default' ? ':' + variant : ''}`;
   dl.id = 'old-dlg'; dl.className = 'ask wide';
   dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(name)}: why it is stale</h4><span style="margin-left:auto"><button data-oldclose title="Close">✕</button></span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
   document.body.appendChild(dl);
@@ -249,14 +250,14 @@ function staleHtml(d) {
     } else if (e.kind === 'env') {
       h = `<p class="meta">The environment on the machine (modules, compilers, MPI, …), as the build found it (−) against the last check${e.at ? ` (${ago(e.at)})` : ''} (+):</p>${box(e.diff)}`;
     } else if (e.kind === 'dep') {
-      h = `<div class="vhfile">${esc(e.code)}${e.variant !== 'default' ? ':' + esc(e.variant) : ''}: built against ${bref(e.then)} → now ${bref(e.now)}</div>`
-        + ((e.reasons || []).length ? `<div class="meta">${esc(e.code)} is stale itself: ${buildBadge('stale', e.code, e.machine, e.variant, e.reasons)} ${esc(e.reasons.join(', '))}</div>` : '');
+      h = `<div class="vhfile">${esc(cT(e.code))}${e.variant !== 'default' ? ':' + esc(e.variant) : ''}: built against ${bref(e.then)} → now ${bref(e.now)}</div>`
+        + ((e.reasons || []).length ? `<div class="meta">${esc(cT(e.code))} is stale itself: ${buildBadge('stale', e.code, e.machine, e.variant, e.reasons)} ${esc(e.reasons.map(reasonText).join(', '))}</div>` : '');
     } else if (/^renamed/.test(e.why)) {
       h = '<p class="meta">Built under its old name: its directories on the machine have that name. Update builds it under the new one.</p>';
     } else if (e.why === 'not installed') {
       h = '<p class="meta">Built since it was last installed: the install step has not run for this build.</p>';
     }
-    return `<div class="olditem"><div class="oldwhy">${esc(e.why)}</div>${h}</div>`;
+    return `<div class="olditem"><div class="oldwhy">${esc(reasonText(e.why))}</div>${h}</div>`;
   };
   return head + d.items.map(item).join('');
 }

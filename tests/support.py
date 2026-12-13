@@ -121,6 +121,14 @@ class Sandbox:
     p.write_text(textwrap.dedent(text))
     return p
 
+  def set_title(self, kind: str, id_: str, title: str) -> Path:
+    """title = "TITLE" under the [KIND.ID] header of KIND/ID.toml (the rest of the file as it is)."""
+    p, head = self.cfg_dir / kind / f"{id_}.toml", f"[{kind}.{id_}]\n"
+    text = p.read_text()
+    assert head in text, f"no {head.strip()} in {p}"
+    p.write_text(text.replace(head, head + f"title = {json.dumps(title)}\n", 1))
+    return p
+
   def add_study(self, name: str, toml: str | None = None, script: str = DEMO_JOB) -> Path:
     """A study in studies/NAME (default: code demo on local%default, axis n = [1, 2], job.sh)."""
     d = self.studies / name

@@ -10,7 +10,8 @@ class NamesTest(unittest.TestCase):
     need_node(self)
 
   def test_imports_without_a_dom(self):
-    self.assertEqual(run_js("lib/names.js", "Object.keys(m).sort()"), ["inOrder", "nameHtml", "setTitles", "titleOf"])
+    self.assertEqual(run_js("lib/names.js", "Object.keys(m).sort()"),
+                     ["cT", "inOrder", "mT", "nameHtml", "reasonText", "setTitles", "specWord", "tT", "targetHtml", "titleOf"])
 
   def test_title_of(self):
     self.assertEqual(run_js("lib/names.js", "m.titleOf('machines', 'daint')"), "daint")  # (none known: the id)
@@ -26,6 +27,27 @@ class NamesTest(unittest.TestCase):
     self.assertEqual(run_js("lib/names.js", "m.inOrder({'10': 1, '2': 2, a: 3}, ['a', '2', '10']).map(([k]) => k)"), ["a", "2", "10"])
     self.assertEqual(run_js("lib/names.js", "m.inOrder({'10': 1, b: 2, a: 3}, ['a', 'gone']).map(([k]) => k)"), ["a", "10", "b"])
     self.assertEqual(run_js("lib/names.js", "m.inOrder({x: 1}, undefined)"), [["x", 1]])
+
+  def test_targets_and_codes(self):
+    """A target by its machine's title (the environment as it is); a code by its title."""
+    got = run_js("lib/names.js", """(m.setTitles({machines: {'3': 'Daint GPU', local: 'local'}, codes: {'7': 'Kokkos'}}),
+      [m.tT('3%gnu'), m.tT('3'), m.tT('local%default'), m.tT('9%x'), m.mT('3'), m.cT('7'), m.cT('demo'),
+       m.targetHtml('3%gnu'), m.targetHtml('local%default')])""")
+    self.assertEqual(got, ["Daint GPU%gnu", "Daint GPU", "local%default", "9%x", "Daint GPU", "Kokkos", "demo",
+                           '<span title="id 3">Daint GPU</span>%gnu', "local%default"])
+
+  def test_spec_word(self):
+    """What one types in a spec: the title if it is one word, else the id."""
+    got = run_js("lib/names.js", """(m.setTitles({machines: {'3': 'Daint GPU', '4': 'Alps', local: 'local'}, codes: {}}),
+      [m.specWord('machines', '3'), m.specWord('machines', '4'), m.specWord('machines', 'local'), m.specWord('codes', 'x')])""")
+    self.assertEqual(got, ["3", "Alps", "local", "x"])
+
+  def test_reason_text(self):
+    """A cell's reasons name the codes it needs by id (the server's): shown by title; the others as they are."""
+    got = run_js("lib/names.js", """(m.setTitles({machines: {}, codes: {'7': 'Kokkos', demo: 'demo'}}),
+      ['7 stale', '7 rebuilt', '7 not built', 'code changed', 'renamed: built as 7:default', 'demo stale'].map(m.reasonText))""")
+    self.assertEqual(got, ["Kokkos stale", "Kokkos rebuilt", "Kokkos not built", "code changed", "renamed: built as 7:default",
+                           "demo stale"])
 
 
 if __name__ == "__main__":

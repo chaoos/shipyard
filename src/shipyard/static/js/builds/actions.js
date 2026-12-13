@@ -1,5 +1,6 @@
 // What the Builds page asks the server to do: build, stages, tests, clean, check remotes, update stale
 import {app} from '../app.js';
+import {cT, tT} from '../lib/names.js';
 import {$, ACTIVE, KIND, api, esc, pulse, q, toast} from '../lib/util.js';
 import {refresh, state} from '../live.js';
 import {setHash, view} from '../nav.js';
@@ -50,13 +51,13 @@ export async function stage(specs, name, target, install) {
 }
 // Clean: what goes (the build directory; the install prefix only if ticked), as a dialog: null (cancelled) or {install}
 function askClean(s) {
-  const name = `${s.code}@${s.machine}${s.variant !== 'default' ? ':' + s.variant : ''}`;
+  const name = `${cT(s.code)}@${tT(s.machine)}${s.variant !== 'default' ? ':' + s.variant : ''}`;
   const pre = (((app.cellData || {}).preview || {}).explain || {}).placeholders, prefix = pre && pre.prefix ? pre.prefix.value : '';
   return new Promise(res => {
     const d = document.createElement('dialog');
     d.className = 'ask';
     d.innerHTML = `<form method="dialog"><h4>Clean ${esc(name)}</h4>
-      <p>Removes its build directory (and untracked files in shipyard's checkout) on ${esc(s.machine)}: the next Update configures and builds from scratch.</p>
+      <p>Removes its build directory (and untracked files in shipyard's checkout) on ${esc(tT(s.machine))}: the next Update configures and builds from scratch.</p>
       <label class="askopt"><input type="checkbox" data-inst> <span>Also the install directory${prefix ? ` <code>${esc(prefix)}</code>` : ' (the install prefix)'}
         <span class="meta">What an earlier install left there stays otherwise, and a configure may find it again instead of building it
         (<code>find_package</code> searches the install prefix: e.g. a dependency FetchContent would build). Codes built against this one
@@ -124,7 +125,7 @@ export function wireActions() {
       if (pend.has(key)) return;
       pend.set(key, {kind: 'call'}); renderDetail();
       try {
-        if (fetch_) { await api('/api/remote/fetch', {code: s0.code, variant: s0.variant}); toast(`Fetched ${s0.code}`); }
+        if (fetch_) { await api('/api/remote/fetch', {code: s0.code, variant: s0.variant}); toast(`Fetched ${cT(s0.code)}`); }
         else {
           remChecking.add(s0.code); renderDetail(); renderMatrix();
           try { const r = await api('/api/remotes/check', {codes: [s0.code]}); const bad = r.results.filter(x => x.error); if (bad.length) toast(bad[0].error, 8000); }
@@ -207,8 +208,8 @@ export function wireActions() {
     remChecking.clear(); remCheckTotal = 0;
     await remRefresh();
     const bad = results.filter(x => x.error), now = new Set(state.rows.filter(x => x.remote && (x.remote.behind || x.remote.moved)).map(x => x.code));
-    toast(bad.length ? `${bad.length} of ${results.length} remote(s) could not be checked: ${bad[0].codes.join(', ')}: ${bad[0].error}`
-      : now.size ? `New commits on the remote of ${[...now].join(', ')}` : `${codes.length} code(s) checked: nothing new`, bad.length ? 10000 : 5000);
+    toast(bad.length ? `${bad.length} of ${results.length} remote(s) could not be checked: ${bad[0].codes.map(cT).join(', ')}: ${bad[0].error}`
+      : now.size ? `New commits on the remote of ${[...now].map(cT).join(', ')}` : `${codes.length} code(s) checked: nothing new`, bad.length ? 10000 : 5000);
     if (app.sel) await loadCell();
     pulse(b, false);
   };
