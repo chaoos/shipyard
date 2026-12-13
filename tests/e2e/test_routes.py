@@ -232,6 +232,16 @@ class RoutesTest(Runs, PageTest):
     expect(pg.locator("#run-view td.rc.sel")).to_have_count(0)
     self.assertEqual(self.hash(pg), "#/runs/demo")
 
+  def test_escape_on_another_tab_keeps_the_run(self):
+    """Escape on a study's other tab (its settings): the run open on Runs is not shown, so not closed."""
+    rid = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"]
+    pg = self.open(f"#/runs/demo/run/{rid}", wait='#run-view [data-run="closelog"]')
+    pg.locator('[data-rtab="settings"]').first.click()
+    pg.locator("#study-form input[type=text]:visible").first.press("Escape")
+    pg.locator('[data-rtab="runs"]').first.click()
+    expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(1)
+    self.assertEqual(self.hash(pg), f"#/runs/demo/run/{rid}")
+
   def test_settings_step_and_config_routes(self):
     """A study's settings step and a machine's or code's step or tab: in the URL, and opened by it; a machine not
     there: said, the lists shown."""

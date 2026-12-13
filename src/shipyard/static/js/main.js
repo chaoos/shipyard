@@ -45,7 +45,7 @@ shortcut('Mod+s', () => view === 'config' && app.cfgTab !== 'history' && !!$('#c
 // Escape: the topmost panel closed (not in a code editor: Escape then Tab leaves it), the focus back where it came from
 shortcut('Escape', () => view === 'config' && !inEditor() && !!$('#cmdpanel'), () => {
   closeCmd(); const b = $('#cfg-editor [data-cmd-open]'); if (b) b.focus({preventScroll: true}); });
-shortcut('Escape', () => view === 'run' && !inEditor() && app.runPick != null, () => closeRun());
+shortcut('Escape', () => view === 'run' && !inEditor() && app.runPick != null && app.runTab === 'runs', () => closeRun());  // (shown: on Runs only)
 shortcut('Escape', () => view === 'builds' && !inEditor() && !!app.sel, () => { closeCell(); $('#mq').focus({preventScroll: true}); });
 wirePaint();
 wireFormFocus();
