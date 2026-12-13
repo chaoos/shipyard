@@ -116,6 +116,9 @@ class NeverBuiltCellTest(PageTest):
     expect(pg.locator("#build-stale")).to_be_disabled()
     expect(pg.locator("#check-remotes")).to_be_disabled()
     expect(pg.locator("#matrix")).to_contain_text("loading…")
+    pg.keyboard.press("/")  # (the filter typed into meanwhile: no error; drawn with the state)
+    pg.keyboard.type("demo")
+    expect(pg.locator("#matrix")).to_contain_text("loading…")
     for r in held:
       r.continue_()
     pg.unroute("**/api/state*")  # (a request held meanwhile: let through)
@@ -124,6 +127,20 @@ class NeverBuiltCellTest(PageTest):
     expect(pg.locator("#check-remotes")).to_be_disabled()
     expect(pg.locator("#check-remotes")).to_have_attribute("title", re.compile(r"^No code builds from a branch or tag"))
     expect(pg.locator("#mfirst")).to_be_hidden()
+    expect(pg.locator("#mq")).to_have_value("demo")
+
+  def test_cell_closed_before_state(self):
+    """A cell's route opened and closed (Escape) before /api/state: no error; the matrix once it is there."""
+    held = []
+    pg = self.open("#demo@local%25default", setup=lambda p: p.route("**/api/state*", lambda r: held.append(r)))
+    self.assertTrue(held)
+    expect(pg.locator("#detail h3")).to_be_visible()
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#detail h3")).to_have_count(0)
+    for r in held:
+      r.continue_()
+    pg.unroute("**/api/state*")
+    expect(cell(pg)).to_be_visible()
 
   def test_click_cell_opens_detail(self):
     pg = self.open("")

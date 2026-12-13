@@ -199,6 +199,7 @@ function groupCellHtml(cs, expand) {
 
 export function renderMatrix({poll = false} = {}) {
   const s = state, again = () => renderMatrix();  // (a poll's: once the user is done there)
+  if (!s) return;  // (before the first state: its 'loading…' stays; a filter typed or a cell closed meanwhile: drawn with it)
   renderNav();  // (a cell clicked: looked at)
   $('#cfg').innerHTML = `config <code>${esc(s.config_path)}</code>`;
   $('#banner').innerHTML = (s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '')
