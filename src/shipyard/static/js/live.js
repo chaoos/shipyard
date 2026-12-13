@@ -5,25 +5,30 @@ import {app} from './app.js';
 import {settle} from './builds/actions.js';
 import {applyReveal, loadCell, pollLog, renderDetail} from './builds/detail.js';
 import {renderConns, renderMatrix} from './builds/matrix.js';
-import {loadConfig} from './config/list.js';
+import {cfgLive} from './config/editor.js';
+import {cfgData, loadConfig} from './config/list.js';
+import {isFailed} from './lib/load.js';
 import {setTitles} from './lib/names.js';
 import {$, api, esc, q, setHome} from './lib/util.js';
 import {fromHash, hashOpen, renderNav, rseen, syncRoute, view} from './nav.js';
 import {loadRun} from './runs/study.js';
 export let state = null;
 
-let lastVersion = null;
+let lastVersion = null, cfgMtime = null;  // (the configuration's files' newest time, as last seen: changed, loaded again)
 export async function refresh(poll = false) {
   try {
     state = await api('/api/state?' + q({seen: JSON.stringify(rseen || {}), limit: app.recentLimit}));
   } catch (e) { outage(e); return; }
   const back = outage(null);  // (back: the view's data again too, what failed meanwhile)
+  const was = cfgMtime ?? (cfgData && !isFailed(cfgData) ? cfgData.config_mtime : null);  // (the first: as the configuration shown was read)
+  const cfgMoved = was != null && state.config_mtime !== was; cfgMtime = state.config_mtime;
   setHome(state.home); setTitles(state.titles);
   renderConns();
   if (hashOpen) { fromHash(); syncRoute(); }
   renderNav();
   const settled = settle();
   if (view === 'run') return loadRun(back);
+  if (cfgMoved && view === 'config') return cfgLive();  // (changed on disk or in another page)
   if (back && view === 'config' && !app.cfgDirty) return loadConfig(true);
   if (view !== 'builds') return;
   renderMatrix({poll});  // (and Recent)

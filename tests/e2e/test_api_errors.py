@@ -64,6 +64,28 @@ class ApiErrorsTest(ServerTest):
     self.assertEqual(set(body), {"error"})
 
 
+class StaleBaseTest(ServerTest):
+
+  def test_save_with_a_stale_base_is_409(self):
+    """Save of a machine, code or study the page opened before it changed (its base): 409, with conflict: true and the
+    text now (current); nothing written."""
+    f = self.sb.cfg_dir / "codes" / "demo.toml"
+    was = f.read_text()
+    status, body = fetch(self.url + "/api/config/codes/demo", {"raw": was + "# mine\n", "base": "0123456789abcdef"})
+    self.assertEqual(status, 409)
+    self.assertIs(body["conflict"], True)
+    self.assertIn("changed since you opened it", body["error"])
+    self.assertEqual(body["current"], fetch(self.url + "/api/config")[1]["codes"]["demo"]["raw"])
+    self.assertEqual(f.read_text(), was)
+    s = self.sb.studies / "demo" / "study.toml"
+    was = s.read_text()
+    for part, data in (("form", {"form": fetch(self.url + "/api/study/demo/form")[1]["form"]}), ("toml", {"raw": was})):
+      with self.subTest(part=part):
+        status, body = fetch(f"{self.url}/api/study/demo/{part}", {**data, "base": "0123456789abcdef"})
+        self.assertEqual((status, body["conflict"], body["current"]), (409, True, was))
+    self.assertEqual(s.read_text(), was)
+
+
 class ConflictTest(unittest.TestCase):
   """Conflict and FieldError as dispatch answers them (no route raises a Conflict yet)."""
 

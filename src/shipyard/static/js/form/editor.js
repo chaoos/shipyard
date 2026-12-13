@@ -4,7 +4,7 @@ import {cT, inOrder, mT, tT} from '../lib/names.js';
 import {closeBtn, esc, ico, pathCopy} from '../lib/util.js';
 import {comboHtml, langOf} from '../lib/widgets.js';
 import {loadOutMatches, outMatchHead, outMatchHtml, scriptOutPaths} from '../runs/post.js';
-import {restoreBanner, runMeta, runToml, studyHistHtml, studyTomlHtml, studyTomlSeg} from '../runs/study.js';
+import {conflictBox, restoreBanner, runMeta, runToml, studyHistHtml, studyTomlHtml, studyTomlSeg} from '../runs/study.js';
 import {ONE_TIP, axisValues, buildIds, codeSelHtml, curUnit, errHtml, formCodes, formUnits, pointCount, rangeNoteHtml, runGroupsHtml, scalingBad, scalingBadText, scriptCodesHtml, sfld, sselect, tasksHint, unitCodes, zipOf} from './fields.js';
 import {PROFILERS, buildTargetHtml, buildsHtml, jobAddHtml, jobCardsHtml, jobCaret, jobIsOpen, jobPickHtml, jobProfiles, jobsOf, profCommand, profWarnHtml, profileHtml, progsHtml, runBuildsIntro, runShared, sharedHtml} from './jobs.js';
 import {PH_HELP, USE_KIND, USE_KINDS, callPreviewHtml, srcCheckHtml, useDefault, useNames} from './model.js';
@@ -239,7 +239,7 @@ export function studyEditorHtml(isNew) {
   return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
     <div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg('form') : ''}<span class="unsaved" data-sfdirty>${dirty && !isNew ? NOT_SAVED : ''}</span>
       <span class="row" data-sfacts="${actsKey(dirty, ch.length)}" style="margin-left:auto">${formActsHtml(isNew, dirty, ch.length)}</span></div>
-    ${restoreBanner()}
+    ${restoreBanner()}${conflictBox()}
     ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}
     <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === app.runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="chg" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div>
     <div class="sgrid"><div class="smain">

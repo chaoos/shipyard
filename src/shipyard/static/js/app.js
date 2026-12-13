@@ -16,6 +16,7 @@ export const app = {
   cfgPanelOrig: new Map(),  // (each step's values as shown: its tab's mark, config/steps.js)
   cfgRestore: null,  // (a version loaded into the TOML tab, not saved: {key KIND/NAME, n, raw})
   cfgStep: '', cfgStepOf: '',
+  cfgBase: null,  // (the machine's or code's base as shown: Save sends it, a 409 when it changed since)
   cmdData: null,
   envSeq: 0,  // (an environment's build block and its run block share an id: data-envid)
   titles: {machines: {}, codes: {}},  // (the names shown of machines and codes, by id: lib/names.js)
@@ -45,6 +46,7 @@ export const app = {
 
   // --- the form of a study
   runForm: null, runFormFor: undefined, runFormInfo: {}, runFormDirty: false, runFormErr: null,  // (the study's form)
+  runConflict: null,  // (the study changed since its form was loaded: what the banner says, Load it or Save mine anyway)
   runFormTab: 'where', runFormOrig: null,  // (the form's tab shown; the form as last saved)
   runLoc: '',
   runRestore: null, runRestoreOf: null,  // (a version loaded into the form or the TOML, not saved: its number; of a removed study: its history's key)

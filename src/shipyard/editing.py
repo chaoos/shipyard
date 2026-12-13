@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from .clones import clone_refs
-from .hub import EOF, NotFound
+from .hub import EOF, Conflict, NotFound
 from .common import ACTIVE, HUB_DIR, MARK, FieldError, log
 from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, TYPES, as_lines, elements_of, expand_patterns, text_of
 from .impact import Impact, study_data, study_targets, studies_on
@@ -221,7 +221,7 @@ class Editing(Impact):
                          "ended (or cancel them)")
 
   def save_entity(self, kind, name, form=None, raw=None, create=False, data=None, renames=None,
-                  origin=None, restore=None, restore_of=None) -> dict:
+                  origin=None, restore=None, restore_of=None, base=None, force=False) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<id>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written. Its id never changes (a new one
@@ -230,8 +230,11 @@ class Editing(Impact):
     (rename_history); an environment's runs too, and the codes and studies that name it are rewritten in the same
     write (rename_overrides), each a version of its own. What it would write, without writing: config_draft. Each
     save is a version of it (history): origin (default: TOML or form), restore: the version it restores (restore_of:
-    of a removed one, its history's key: the new one's history goes on from it)."""
+    of a removed one, its history's key: the new one's history goes on from it). base: what the page had when it
+    opened it (entity_base): changed since (its file, another page), a Conflict, unless force."""
     with self.lock:
+      if not create and base and not force:
+        self.check_base(kind, name, base)
       p = self.entity_plan(kind, name, form=form, raw=raw, create=create, data=data, renames=renames)
       cfg, new, text, overrides, target, what = p["cfg"], p["new"], p["text"], p["overrides"], p["target"], kind[:-1]
       after = Config(cfg.path, overrides)
@@ -383,6 +386,13 @@ class Editing(Impact):
   def entity_base(self, cfg: Config, kind, name) -> str:
     """What a page had when it opened a machine or code: of its text now (entity_now), text_base."""
     return text_base(self.entity_now(cfg, kind, name))
+
+  def check_base(self, kind, name, base):
+    """A Conflict (409, with its text now: current) when the machine or code is no longer as the page had it (base)."""
+    cfg = self.config()
+    if (kind, name) in cfg.origin and self.entity_base(cfg, kind, name) != base:
+      raise Conflict(f"{kind[:-1]} {cfg.title(kind, name)} changed since you opened it (in its file or another page)",
+                     current=self.entity_now(cfg, kind, name))
 
   def title_problem(self, cfg: Config, kind, id, title, create=False) -> str | None:
     """What is wrong with the title of machine or code id (None: nothing): one line, no other's id, nor another's title

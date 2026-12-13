@@ -107,6 +107,12 @@ const onBranch = b => b.branch && !b.sha.startsWith(b.branch) ? ` on ${esc(b.bra
 export const shaText = b => b && b.sha ? `${b.sha.slice(0, 10)}${onBranch(b)}${b.dirty ? ' +changes' : ''}` : '';
 // a button that closes something: ✕, named (attrs: its data-… for the handler; title: its key too, 'Close (Esc)')
 export const closeBtn = (attrs, label = 'Close', cls = 'small', title = label) => `<button class="${cls} icon" ${attrs} title="${esc(title)}" aria-label="${esc(label)}">✕</button>`;
+// Changed since it was opened (a Save refused: 409; or seen on disk meanwhile): load it, or save it anyway
+export const CHANGED = 'Changed since you opened it (in its files or another page): Save would overwrite that.';
+export const MEANWHILE = 'Changed on disk meanwhile (or in another page): Save would overwrite that.';
+export const conflictHtml = msg => !msg ? '' : `<div class="banner warn conflict" role="alert" style="margin:8px 0 0">${esc(msg)} <span class="row" style="display:inline-flex">`
+  + '<button class="small" data-conflict="load" title="Discard yours: it as it is now">Load it</button>'
+  + '<button class="small" data-conflict="force" title="Write yours over it">Save mine anyway</button></span></div>';
 // An error of the API: status (0: no answer), data (its JSON: error, and a FieldError's path, step; a 409's conflict, …)
 export class ApiError extends Error {
   constructor(msg, status, data) { super(msg); this.name = 'ApiError'; this.status = status; this.data = data || {}; }

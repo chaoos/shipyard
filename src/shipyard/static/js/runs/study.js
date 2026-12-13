@@ -2,12 +2,13 @@
 import {app} from '../app.js';
 import {NOT_SAVED} from '../form/editor.js';
 import {errHtml} from '../form/fields.js';
+import {saveStudy, studySaveFailed} from '../form/jobs.js';
 import {formDirty} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {buildT, setTitles, tT} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
 import {toast} from '../lib/toast.js';
-import {$, agoT, api, badge, cls, esc, fmtWhen, ico} from '../lib/util.js';
+import {$, MEANWHILE, agoT, api, badge, cls, conflictHtml, esc, fmtWhen, ico} from '../lib/util.js';
 import {connLost, outage, refreshSoon} from '../live.js';
 import {go, view} from '../nav.js';
 import {RUN_FAILED, countEntries} from './facts.js';
@@ -125,6 +126,7 @@ export async function loadRun(now) {
     runList = {failed: e};  // (the list says so, with Retry: lib/load.js)
   }
   if (moved()) return;
+  const reload = studyLive();  // (the form loaded again, below: drawn)
   renderRunList({poll: !now});  // (the list without waiting for the study; a study loading: its title)
   if (app.runSel && !app.runData) renderRunInnerKeep({poll: !now});
   const listed = !isFailed(runList);  // (else neither the study nor its form: the list says why)
@@ -161,12 +163,12 @@ export async function loadRun(now) {
   const running = app.runData && app.runData.runs && [...app.runData.runs, ...(app.runData.gone || [])].some(r => r.run && r.run.state === 'running');
   renderRunList({poll: !now});  // (now: asked for, not a poll's)
   const form = app.runNew || (app.runSel && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error)));  // (the form, Post-process, Plot: only when asked)
-  if (!now && (form || typing || (key === app.runShown && !running))) return;
+  if (!now && !reload && (form || typing || (key === app.runShown && !running))) return;
   app.runShown = key;
   renderRunInnerKeep({poll: !now});
 }
 export async function loadStudyForm() {
-  app.runFormFor = app.runSel; app.runForm = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runRestore = null; app.runRestoreOf = null;
+  app.runFormFor = app.runSel; app.runForm = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runConflict = null; app.runRestore = null; app.runRestoreOf = null;
   app.runPrev = null; app.runPrevPick = null; app.runTest = null;
   app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
   const tomlOn = !!(runToml && runToml.on && runToml.name === app.runSel);
@@ -188,6 +190,19 @@ export let runToml = null;
 export const studyTomlSeg = mode => `<span class="segs" style="margin:0 0 0 10px"><a class="${mode === 'form' ? 'on' : ''}" data-stoml="form" title="${app.runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${mode === 'toml' ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a><a class="${mode === 'history' ? 'on' : ''}" data-stoml="history" title="Its versions: each save one, what it changed, restoring one">History</a></span>`;
 export const restoreBanner = () => !app.runRestore ? '' : app.runRestoreOf ? `<div class="banner info" style="margin-top:8px">Version ${app.runRestore} of the removed study ${esc(app.runRestoreOf.split('~')[0])}, not saved: creating it makes it again, a new study (its history goes on; its id the next one).</div>`
   : `<div class="banner info" style="margin-top:8px">Version ${app.runRestore} of the study, not saved: <b>Save</b> makes it the current one (checked as a whole first); <b>Revert</b> goes back to how it is now.</div>`;
+export const conflictBox = () => `<div id="sf-conflict">${conflictHtml(app.runConflict)}</div>`;  // (changed since the form was loaded)
+// The study's files changed on disk or in another page (its time in the list, against the form's): the form, shown and
+// nothing changed in it, loaded again (true); changed in it, nothing anew: a banner (its Save would overwrite that)
+function studyLive() {
+  const s = app.runSel && !app.runNew && app.runForm && app.runFormFor === app.runSel && !(runToml && runToml.hist)
+    && !isFailed(runList) && runList.find(x => x.name === app.runSel);
+  if (!s || s.mtime === app.runFormInfo.mtime) return false;
+  app.runFormInfo.mtime = s.mtime;  // (said once: its base stays the one loaded, Save refused)
+  if (!formDirty()) { app.runFormFor = undefined; return true; }
+  if (app.runConflict) return false;  // (a Save refused: said so already)
+  app.runConflict = MEANWHILE; const b = $('#sf-conflict'); if (b) b.innerHTML = conflictHtml(app.runConflict);
+  return false;
+}
 export function studyHistHtml() {
   return `<div class="editor" id="study-hist" style="margin-top:8px">
     <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('history')}
@@ -201,7 +216,7 @@ export function studyTomlHtml() {
     <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('toml')}<span class="unsaved" data-stomlstate>${dirty ? NOT_SAVED : ''}</span>
       <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
         <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div>
-    ${restoreBanner()}
+    ${restoreBanner()}${conflictBox()}
     ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}
     ${err ? `<div class="banner err" style="margin-top:8px">${esc(err)}<br>It does not read as TOML, so the form cannot show it: put it right here.</div>` : ''}
     <p class="help">The study's <code>${esc(app.runFormInfo.path || 'study.toml')}</code> as it is in the file: its comments stay (the form's Save writes it anew, without them). <b>Save</b> checks it as a whole first, as the form's (nothing is written if it is wrong), then takes the values anew from the runs' files. Its id <code>${esc(app.runSel)}</code> stays (the name shown: <code>title = "…"</code>); the job script and the files it names are files of their own, next to it.</p>
@@ -212,6 +227,15 @@ function studyTomlMark() {  // (typed: changed or not, without drawing it anew)
   app.runFormDirty = dirty;
   const st = $('[data-stomlstate]'); if (st) st.textContent = dirty ? NOT_SAVED : '';
   for (const b of document.querySelectorAll('[data-stomlsave], [data-stomlrevert]')) b.disabled = !dirty;
+}
+async function saveStudyToml(btn, force = false) {  // (force: Save mine anyway)
+  btn.disabled = true; btn.classList.add('busy');
+  try {
+    await api(`/api/study/${encodeURIComponent(app.runSel)}/toml`, {raw: runToml.text, restore: app.runRestore, base: app.runFormInfo.base, force});
+    app.runFormDirty = false; app.runFormErr = null; toast('Saved');
+    await loadStudyForm();
+    return loadRun(true);
+  } catch (e) { studySaveFailed(e, '#study-toml', btn); }
 }
 export function wireStudy() {
   $('#run-view').addEventListener('input', ev => { if (ev.target.id === 'study-raw' && runToml) { runToml.text = ev.target.value; studyTomlMark(); } });
@@ -230,14 +254,12 @@ export function wireStudy() {
     }
     if (t.closest('[data-stomlrevert]') && runToml) { runToml.text = runToml.orig; app.runFormErr = null; app.runFormDirty = false; app.runRestore = null; return renderRunInnerKeep(); }
     const sv = t.closest('[data-stomlsave]');
-    if (sv && runToml) {
-      sv.disabled = true; sv.classList.add('busy');
-      try {
-        await api(`/api/study/${encodeURIComponent(app.runSel)}/toml`, {raw: runToml.text, restore: app.runRestore});
-        app.runFormDirty = false; app.runFormErr = null; toast('Saved');
-        await loadStudyForm();
-        return loadRun(true);
-      } catch (e) { app.runFormErr = e.message; renderRunInnerKeep(); const ed = $('#study-toml'); if (ed) ed.scrollIntoView({block: 'start'}); }
+    if (sv && runToml) return saveStudyToml(sv);
+    const cf = t.closest('[data-conflict]');
+    if (cf && cf.dataset.conflict === 'load') {  // (yours discarded: the study as it is now)
+      if (formDirty() && !confirm('Discard the changes you have not saved?')) return;
+      await loadStudyForm(); return renderRunInnerKeep();
     }
+    if (cf && !cf.classList.contains('busy')) return runToml && runToml.on ? saveStudyToml(cf, true) : saveStudy(cf, true);
   });
 }

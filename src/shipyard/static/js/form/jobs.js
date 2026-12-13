@@ -4,7 +4,7 @@ import {progText, warnChip} from '../builds/detail.js';
 import {buildBadge} from '../history.js';
 import {buildT, cT, reasonText, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
-import {$, agoT, api, esc, fmtBytes, itemsHtml} from '../lib/util.js';
+import {$, CHANGED, agoT, api, esc, fmtBytes, itemsHtml} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {go} from '../nav.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
@@ -276,12 +276,12 @@ export function insertPlaceholder(name, el = app.runLastField) {
   el.focus(); el.selectionStart = el.selectionEnd = s + text.length;
   el.dispatchEvent(new Event('input', {bubbles: true}));
 }
-export async function saveStudy(btn) {
+export async function saveStudy(btn, force = false) {  // (force: Save mine anyway, over a change since the form was loaded)
   app.runForm = readStudyForm();
   btn.disabled = true; btn.classList.add('busy');
   try {
     const r = app.runNew ? await api('/api/studies', {location: app.runLoc, form: app.runForm, restore: app.runRestore, restore_of: app.runRestoreOf})
-      : await api(`/api/study/${encodeURIComponent(app.runSel)}/form`, {form: app.runForm, restore: app.runRestore});
+      : await api(`/api/study/${encodeURIComponent(app.runSel)}/form`, {form: app.runForm, restore: app.runRestore, base: app.runFormInfo.base, force});
     const created = app.runNew;
     app.runFormDirty = false; app.runFormErr = null; app.runNew = false;
     toast(created ? `Study ${r.name} created: ${r.path.replace(/\/[^/]*$/, '')}` : 'Saved');
@@ -289,5 +289,11 @@ export async function saveStudy(btn) {
     if (r.name !== app.runSel) { go({view: 'runs', study: r.name, tab: app.runTab}, {push: false}); return; }  // (created: in place of the new one)
     await loadStudyForm();
     return loadRun(true);
-  } catch (e) { app.runFormErr = e.message; renderRunInnerKeep(); const ed = $('#study-form'); if (ed) ed.scrollIntoView({block: 'start'}); }
+  } catch (e) { studySaveFailed(e, '#study-form', btn); }
+}
+// a Save refused: why, at the top of the form (or TOML); changed since it was loaded (409): Load it or Save mine anyway
+export function studySaveFailed(e, sel, btn) {
+  if (e.status === 409) { app.runConflict = CHANGED; app.runFormErr = null; } else app.runFormErr = e.message;
+  if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
+  renderRunInnerKeep(); const ed = $(sel); if (ed) ed.scrollIntoView({block: 'start'});
 }

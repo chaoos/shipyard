@@ -21,7 +21,7 @@ from shipyard.buildsys import SCAN_AGE, SCANNED
 from shipyard.common import FieldError
 from shipyard.editing import ssh_hosts
 from shipyard.forms import to_form
-from shipyard.hub import NotFound
+from shipyard.hub import Conflict, NotFound
 from shipyard.params import instance_dir
 
 INSTANCE = "default[+0123456789ab]"  # (a study build of variant default)
@@ -671,6 +671,28 @@ class ConfigDraftTest(YardCase):
     self.assertNotEqual(r["base"], v["base"])
     self.assertTrue(r["stale_base"])
     self.assertEqual(r["files"][0]["same"], True)  # (the comment goes: the same table)
+
+  def test_save_with_a_stale_base_is_a_conflict(self):
+    """Save with the base of the page that opened it: refused (409, nothing written) once the file changed since,
+    unless forced; with the base as it is now, saved."""
+    v = self.y.config_view()["machines"]["local"]
+    p = self.sb.cfg_dir / "machines" / "local.toml"
+    p.write_text(p.read_text() + "# changed by hand\n")
+    self.reload()
+    edited = p.read_text()
+    form = dict(v["form"], description="mine")
+    with self.assertRaises(Conflict) as c:
+      self.y.save_entity("machines", "local", form=form, base=v["base"])
+    self.assertIn("machine local changed since you opened it", str(c.exception))
+    self.assertEqual(c.exception.extra["current"], edited)
+    self.assertEqual(p.read_text(), edited)
+    now = self.y.config_view()["machines"]["local"]["base"]
+    self.y.save_entity("machines", "local", form=form, base=now)  # (the base as it is now)
+    self.assertEqual(self.y.config().machines["local"]["description"], "mine")
+    self.y.save_entity("machines", "local", form=dict(form, description="forced"), base=v["base"], force=True)
+    self.assertEqual(self.y.config().machines["local"]["description"], "forced")
+    with self.assertRaises(Conflict):  # (TOML too)
+      self.y.save_entity("machines", "local", raw=self.y.config_view()["machines"]["local"]["raw"], base=v["base"])
 
   def test_the_saved_configuration_is_rendered_once(self):
     saved, calls, render = self.y.config(), [], self.y.render

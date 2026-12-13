@@ -114,6 +114,20 @@ class Yard(Editing, Cleanup, Render, Remotes, Status, Jobs, Runs, History, Tunne
         raise ValueError(self.config_error)
       return self._config
 
+  def config_mtime(self) -> float:
+    """The newest modification time of the configuration's files (those config() looks at; of one that does not read:
+    its main file, machines/ and codes/) and of their directories (a file added or removed): the page's live reload."""
+    c, d = self._config, self.config_path.parent
+    files = {Path(f) for f, _ in c.mtime} if c is not None else {self.config_path}
+    files |= {d, d / "machines", d / "codes", *d.glob("machines/*.toml"), *d.glob("codes/*.toml")}
+    out = 0.0
+    for f in files:
+      try:
+        out = max(out, f.stat().st_mtime)
+      except OSError:
+        pass
+    return out
+
   def machine(self, name) -> Machine:
     """The machine (ssh, root, max_builds) of a machine or target (M%E: M)."""
     cfg = self.config()

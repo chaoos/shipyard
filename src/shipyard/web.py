@@ -62,6 +62,7 @@ class Handler(BaseHandler):
       out["config_error"] = None
     except ValueError as e:
       out.update(machines=[], rows=[], titles={"machines": {}, "codes": {}}, config_error=str(e))
+    out["config_mtime"] = y.config_mtime()  # (changed: an open editor of the configuration loaded again)
     try:
       seen = json.loads(arg.get("seen") or "{}")
     except ValueError:
@@ -186,7 +187,8 @@ class Handler(BaseHandler):
     self.send_json({"remote": self.hub.fetch_remote(arg["code"], arg.get("variant", "default"))})
 
   def get_config(self, arg):
-    self.send_json({**self.hub.config_view(), "home": str(Path.home())})  # (a view opened directly: before /api/state)
+    mtime = self.hub.config_mtime()  # (before it is read: a change meanwhile is seen as one)
+    self.send_json({**self.hub.config_view(), "home": str(Path.home()), "config_mtime": mtime})  # (a view opened directly: before /api/state)
 
   def post_config_create(self, arg, kind):
     self.send_json(self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), create=True,
@@ -194,7 +196,8 @@ class Handler(BaseHandler):
 
   def post_config_save(self, arg, kind, name):
     self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"),
-                                        renames=(arg.get("form") or {}).get("renames"), restore=arg.get("restore") or None))
+                                        renames=(arg.get("form") or {}).get("renames"), restore=arg.get("restore") or None,
+                                        base=arg.get("base") or None, force=bool(arg.get("force"))))
 
   def post_cmake_cache(self, arg):
     """Read CMake's cache in a build's directory on the machine now."""
@@ -330,10 +333,12 @@ class Handler(BaseHandler):
     self.send_json(self.hub.study_form(name))
 
   def post_study_form(self, arg, name):
-    self.send_json(self.hub.save_study(name, arg.get("form") or {}, restore=arg.get("restore") or None))
+    self.send_json(self.hub.save_study(name, arg.get("form") or {}, restore=arg.get("restore") or None,
+                                       base=arg.get("base") or None, force=bool(arg.get("force"))))
 
   def post_study_toml(self, arg, name):
-    self.send_json(self.hub.save_study_raw(name, arg.get("raw"), restore=arg.get("restore") or None))
+    self.send_json(self.hub.save_study_raw(name, arg.get("raw"), restore=arg.get("restore") or None,
+                                           base=arg.get("base") or None, force=bool(arg.get("force"))))
 
   def post_study_delete(self, arg, name):
     self.send_json(self.hub.delete_study(name))

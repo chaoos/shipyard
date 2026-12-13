@@ -26,6 +26,10 @@ class Polling:
   def poller(self):
     while True:
       try:
+        self.config()  # (a file of it changed on disk: read again, the pages told: an open editor loaded again)
+      except ValueError:
+        pass
+      try:
         self.poll()
         self.poll_runs()
       except Exception:

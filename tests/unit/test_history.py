@@ -13,7 +13,7 @@ from tests.support import Sandbox
 
 from shipyard import history as H
 from shipyard.common import COLUMNS, SCHEMA
-from shipyard.hub import NotFound
+from shipyard.hub import Conflict, NotFound
 
 EXTRA = """\
 [codes.extra]
@@ -488,6 +488,36 @@ class HistoryTest(unittest.TestCase):
     v = self.versions("studies", "demo")
     self.assertEqual([(x["origin"], x["note"]) for x in v][-1], ("restore", "restored version 1"))
     self.assertEqual(f.read_text(), old)
+
+  def test_study_save_with_a_stale_base_is_a_conflict(self):
+    """The form's and the TOML's Save with the base the form was loaded with: refused (409, nothing written) once
+    study.toml or its job script changed since, unless forced; the base after a save (Post-process, Plot too) in
+    the reply, as the form has it then (no 409 after them)."""
+    f, job = self.sb.studies / "demo/study.toml", self.sb.studies / "demo/job.sh"
+    sf = self.y.study_form("demo")
+    self.assertEqual(len(sf["base"]), 16)
+    self.assertEqual(next(x for x in self.y.study_list() if x["name"] == "demo")["mtime"], sf["mtime"])  # (the list's: its live reload)
+    job.write_text(job.read_text() + "echo more\n")
+    bump(job)
+    edited = (f.read_text(), job.read_text())
+    form = dict(sf["form"], description="mine")
+    with self.assertRaises(Conflict) as c:
+      self.y.save_study("demo", form, base=sf["base"])
+    self.assertIn("study demo changed since you opened it", str(c.exception))
+    self.assertEqual(c.exception.extra["current"], edited[0])
+    with self.assertRaises(Conflict):
+      self.y.save_study_raw("demo", sf["raw"], base=sf["base"])
+    self.assertEqual((f.read_text(), job.read_text()), edited)
+    now = self.y.study_form("demo")
+    self.assertNotEqual(now["base"], sf["base"])
+    self.assertGreater(now["mtime"], sf["mtime"])
+    r = self.y.save_study("demo", dict(now["form"], description="mine"), base=now["base"])
+    self.assertEqual(r["base"], self.y.study_form("demo")["base"])
+    r = self.y.save_study_raw("demo", sf["raw"], base=sf["base"], force=True)
+    self.assertEqual(f.read_text(), sf["raw"])
+    r = self.y.save_post("demo", {"extract": [], "derive": []})
+    self.assertEqual(r["base"], self.y.study_form("demo")["base"])
+    self.y.save_study("demo", self.y.study_form("demo")["form"], base=r["base"])  # (no 409 after Post-process)
 
   def test_study_restore_with_other_files_gives_the_form(self):
     self.y.studies()

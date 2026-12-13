@@ -16,13 +16,13 @@ import {fld} from './layers.js';
 export let cfgData = null;
 export const KINDS = {machines: 'Machine', codes: 'Code'};
 
-export async function loadConfig(poll = false) {  // (poll: from a poll or an event, not the user's own action)
-  try { cfgData = await api('/api/config'); setHome(cfgData.home); setTitles(cfgData.titles); } catch (e) {
+export async function loadConfig(poll = false, got = null) {  // (poll: from a poll or an event, not the user's own action; got: fetched)
+  try { cfgData = got || await api('/api/config'); setHome(cfgData.home); setTitles(cfgData.titles); } catch (e) {
     if (connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; the lists as they were)
     cfgData = {failed: e};  // (the list and the editor say so, with Retry)
   }
   const s = app.cfgSel;
-  if (view === 'config' && s && s.name && !isFailed(cfgData) && !cfgData[s.kind][s.name]) {  // (a link to one not there: the lists)
+  if (view === 'config' && s && s.name && !isFailed(cfgData) && !cfgData.error && !cfgData[s.kind][s.name]) {  // (a link to one not there: the lists)
     toast(`No ${s.kind.slice(0, -1)} ${s.name}`, {kind: 'error'});
     return go({view: 'config', kind: s.kind}, {push: false});
   }

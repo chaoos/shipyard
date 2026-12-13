@@ -8,7 +8,7 @@ import {cT, titleOf} from '../lib/names.js';
 import {parseRoute} from '../lib/route.js';
 import {reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, api, esc, ico, pulse, sortedJson} from '../lib/util.js';
+import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, go, syncRoute, view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
@@ -20,13 +20,13 @@ export function renderCfgEditor() {
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; return; }
   if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; app.cfgDirty = false; return; }
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
-  if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; return; }
+  if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; app.cfgShown = null; return; }  // (there again: drawn)
   const key = `${kind}/${name}/${app.cfgTab}`;
   if (app.cfgShown === key) return;  // (keeps what is being typed)
   if (app.cfgRestore && (app.cfgRestore.key !== `${kind}/${name || ''}` || app.cfgTab !== 'toml')) app.cfgRestore = null;
   const kept = isNew && app.cfgRestore && (app.cfgRestore.raw.match(new RegExp(`^\\s*\\[${kind}\\.([\\w-]+)`, 'm')) || [])[1];  // (a removed one restored: its own)
   const id = name || kept || (cfgData.next_id || {})[kind] || 'ID', what = kind.slice(0, -1);  // (a new one's: the next number, given when added)
-  app.cfgShown = key; app.cfgDirty = false; app.cfgOut = '';
+  app.cfgShown = key; app.cfgBase = e ? e.base : null; app.cfgDirty = false; app.cfgOut = '';
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
   if (app.cfgStepOf !== kind + '/' + name) { app.cfgStep = ''; app.cfgStepOf = kind + '/' + name; }
   const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
@@ -210,13 +210,14 @@ function eheadWatch(ed) {
 // what Save and Delete say: in the head (#cfg-out), in sight; Test's output below the form (#cfg-test)
 function cfgShowOut(html, sel = '#cfg-out') { if (sel === '#cfg-out') app.cfgOut = html; const o = $(sel); if (o) o.innerHTML = html; }
 
-async function cfgAction(what) {
+async function cfgAction(what, force = false) {  // (force: Save mine anyway, over a change since it was opened)
   const {kind, name} = app.cfgSel;
   try {
     if (what === 'save') {
       let body;
       if (app.cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: app.cfgRestore ? app.cfgRestore.n : null, restore_of: app.cfgRestore ? app.cfgRestore.of : null};
       else body = {form: gatherForm()};
+      if (name) Object.assign(body, {base: app.cfgBase, force});
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
       app.cfgDirty = false; app.cfgShown = null; app.cfgRestore = null;
       const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
@@ -244,6 +245,7 @@ async function cfgAction(what) {
   } catch (e) {
     const err = `<div class="err-inline">${esc(e.message)}</div>`;
     if (what === 'test') return cfgShowOut(err, '#cfg-test');
+    if (what === 'save' && e.status === 409) { cfgShowOut(conflictHtml(CHANGED)); reveal('#cfg-out'); return; }  // (nothing written)
     cfgShowOut(err); toastError(e, what === 'save' ? 'Not saved: ' : 'Not deleted: '); reveal('#cfg-out');  // (an error toast: until closed)
   }
 }
@@ -258,6 +260,17 @@ function cfgSnap() {
   try { return sortedJson(bs(gatherForm())); } catch (e) { return 'error: ' + e.message; }
 }
 export const cfgChanged = () => app.cfgDirty && (!!app.cfgRestore || cfgSnap() !== app.cfgOrig);
+// The configuration changed on disk or in another page (live.js): the lists anew, and the machine or code shown anew
+// when it changed and nothing was changed in the editor; else, changed in it, nothing anew: a banner (Save would overwrite it)
+export async function cfgLive() {
+  let d;
+  try { d = await api('/api/config'); } catch { return; }  // (no answer: the banner under the header; the next refresh)
+  const s = app.cfgSel, was = s && s.name && cfgData && !isFailed(cfgData) && (cfgData[s.kind] || {})[s.name];
+  const now = was && (d[s.kind] || {})[s.name], moved = was && (!now || now.base !== app.cfgBase);
+  if (cfgChanged()) { if (moved && view === 'config' && !$('#cfg-out .conflict')) cfgShowOut(conflictHtml(MEANWHILE)); return; }  // (a Save refused: said so already)
+  if (moved) app.cfgShown = null;
+  return loadConfig(true, d);
+}
 export function leaveCfg() {  // (discarded: not asked again, as the hash changes)
   if (!canLeave()) return false;
   app.cfgDirty = false; return true;
@@ -303,6 +316,9 @@ export function wireConfigEditor() {
     const ct = t.closest('[data-ctab]');
     if (ct) { if (ct.dataset.ctab !== app.cfgTab && leaveCfg()) { app.cfgTab = ct.dataset.ctab; renderCfgEditor(); syncRoute(); } return; }
     if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { app.cfgRestore = null; app.cfgShown = null; renderCfgEditor(); } return; }
+    const cf = t.closest('#cfg-editor [data-conflict]');
+    if (cf && cf.dataset.conflict === 'load') { if (leaveCfg()) { app.cfgRestore = null; app.cfgShown = null; loadConfig(); } return; }
+    if (cf) { if (!cf.classList.contains('busy')) { pulse(cf, true); cfgAction('save', true).finally(() => pulse(cf, false)); } return; }
     const c = t.closest('[data-cfg]');
     if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(app.cfgSel.name); return; }  // (in the background: cleanLoad follows it)
     if (c) { if (c.classList.contains('busy')) return; pulse(c, true); cfgAction(c.dataset.cfg).finally(() => pulse(c, false)); return; }

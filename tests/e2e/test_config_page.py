@@ -26,7 +26,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
   @classmethod
   def prepare(cls, sb):
     # machines and codes of their own for the tests that change or remove them (local and demo stay as they are)
-    for name in ("spare", "spare2", "outside", "oldname"):
+    for name in ("spare", "spare2", "outside", "oldname", "stale", "live"):
       sb.write(f"machines/{name}.toml", f"""\
         [machines.{name}]
         root = "{sb.tmp / (name + '-root')}"
@@ -839,6 +839,49 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(self.field(pg, "machine", "description")).to_have_value("changed on disk")
     self.tab(pg, "history")
     expect(pg.locator(f'{EDITOR} .vhist tr[data-hv="{vs[0]["n"]}"]')).to_contain_text("changed outside shipyard")
+
+  def test_save_of_what_changed_on_disk_meanwhile_asks(self):
+    """A field changed, then the file on disk: Save refused (409), a banner says so, the file keeps the outside edit;
+    Save mine anyway writes the form's value."""
+    f = self.cfg("machines/stale.toml")
+    pg = self.edit("#/config/machines/stale")
+    self.field(pg, "machine", "description").fill("mine")
+    f.write_text(f.read_text().replace("jobs = 1", "jobs = 3"))
+    bump(f)
+    with pg.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/config/machines/stale")) as resp:
+      pg.locator(f'{EDITOR} .ehead button[data-cfg="save"]').click()
+    self.assertEqual(resp.value.status, 409)
+    banner = pg.locator("#cfg-out .banner[role=alert]")
+    expect(banner).to_contain_text("Changed since you opened it")
+    self.assertIn("jobs = 3", f.read_text())
+    self.assertNotIn("mine", f.read_text())
+    expect(self.field(pg, "machine", "description")).to_have_value("mine")  # (yours kept)
+    with pg.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/config/machines/stale")) as resp:
+      banner.locator('[data-conflict="force"]').click()
+    self.assertTrue(resp.value.ok)
+    self.sb.wait_for(lambda: tomllib.loads(f.read_text())["machines"]["stale"].get("description") == "mine", 10, msg="saved")
+    expect(pg.locator("#cfg-out .banner")).to_have_count(0)
+    pg.errors[:] = [e for e in pg.errors if not re.search(r"status of 409\b", e)]  # (the refusal asked for)
+
+  def test_clean_editor_loaded_again_when_the_file_changes(self):
+    """Nothing changed in the editor: the file changed on disk shows in it, without a reload of the page; changed in
+    it: not loaded, a banner says so (Load it: as on disk)."""
+    f = self.cfg("machines/live.toml")
+    pg = self.edit("#/config/machines/live")
+    pg.wait_for_timeout(500)  # (the page's first state seen)
+    f.write_text(f.read_text().replace("jobs = 1", 'jobs = 1\ndescription = "from disk"'))
+    bump(f)
+    expect(self.field(pg, "machine", "description")).to_have_value("from disk", timeout=6000)
+    self.field(pg, "machine", "description").fill("mine")
+    f.write_text(f.read_text().replace("from disk", "from disk again"))
+    bump(f)
+    banner = pg.locator("#cfg-out .banner[role=alert]")
+    expect(banner).to_contain_text("Changed on disk meanwhile", timeout=6000)
+    expect(self.field(pg, "machine", "description")).to_have_value("mine")
+    pg.once("dialog", lambda d: d.accept())  # (Discard the changes?)
+    banner.locator('[data-conflict="load"]').click()
+    expect(self.field(pg, "machine", "description")).to_have_value("from disk again")
+    expect(pg.locator("#cfg-out .banner")).to_have_count(0)
 
   def test_file_removed_on_disk_is_a_removal(self):
     f = self.sb.write("machines/vanish.toml", f'[machines.vanish]\nroot = "{self.sb.tmp / "vanish-root"}"\n[machines.vanish.envs.default]\n')

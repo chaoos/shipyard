@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -12,7 +13,7 @@ import tomllib
 from collections import defaultdict
 from pathlib import Path
 
-from ..hub import NotFound
+from ..hub import Conflict, NotFound
 from ..common import ACTIVE, log
 from ..config import Config
 from ..studies import (TRIAL, KEPT, kept_of, split_key, FINAL, Study, study_files, study_from_form, study_sources,
@@ -226,9 +227,37 @@ class Catalog:
     except tomllib.TOMLDecodeError as e:  # (a file that does not read: its TOML only, to put right)
       form, parse = {}, f"{f}: {e}"
     form["name"] = name
-    return {"form": form, "raw": raw, "toml_error": parse,
+    return {"form": form, "raw": raw, "toml_error": parse, "base": self.study_base(name), "mtime": study_mtime(s),
             "error": None if isinstance(s, Study) else s["error"], "path": str(f), "dir": str(f.parent),
             "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study IN (?, ?) LIMIT 1", (name, name + TRIAL)))}
+
+  def study_base(self, name) -> str:
+    """What a page had when it opened a study: the first 16 hex digits of the sha256 of its study.toml and of the files
+    it names (study_sources: job script, files, patches, hooks), as they are now."""
+    f, _ = self.study_entry(name)
+    try:
+      raw = f.read_text()
+    except OSError:
+      raw = ""
+    try:
+      rels = sorted(str(x) for x in study_sources(tomllib.loads(raw)))
+    except (tomllib.TOMLDecodeError, AttributeError, TypeError):
+      rels = []
+    h = hashlib.sha256(raw.encode())
+    for rel in rels:
+      try:
+        t = (f.parent / rel).read_text()
+      except (OSError, UnicodeDecodeError):
+        t = None
+      h.update(json.dumps([rel, t]).encode())
+    return h.hexdigest()[:16]
+
+  def check_study_base(self, name, base):
+    """A Conflict (409, with its study.toml now: current) when the study is no longer as the page had it (base)."""
+    if self.study_base(name) != base:
+      f, s = self.study_entry(name)
+      raise Conflict(f"study {s.title if isinstance(s, Study) else name} changed since you opened it (in its files or "
+                     "another page)", current=f.read_text() if f.exists() else "")
 
   def new_study_id(self, loc: dict) -> str:
     """The next number not taken in location loc, nor by any study (its id and directory: 1, 2, …)."""
@@ -278,11 +307,15 @@ class Catalog:
     finally:
       shutil.rmtree(check, ignore_errors=True)
 
-  def save_study(self, name, form, location=None, results=True, origin="form", restore=None, restore_of=None) -> dict:
+  def save_study(self, name, form, location=None, results=True, origin="form", restore=None, restore_of=None,
+                 base=None, force=False) -> dict:
     """Create (name None: in location, a studies glob) or change a study from the page's form: its study.toml, job
     script, files and hooks. Checked as a whole first (in a scratch directory); nothing is written if it is wrong.
     Each save is a version of it (history): origin, restore (the version it restores; restore_of: of a removed
-    study, its history's key: the new one's history goes on from it)."""
+    study, its history's key: the new one's history goes on from it). base: what the page had when it opened it
+    (study_base): changed since, a Conflict, unless force. Its base after it, in the reply."""
+    if name and base and not force:
+      self.check_study_base(name, base)
     if restore_of:
       self.history_check_restore_of("studies", restore_of)
     dr = self.study_draft(name, form, location)
@@ -321,13 +354,15 @@ class Catalog:
           self.write_results(self.study(dr["new"], trial=True), again=True)
       except Exception as e:
         log.warning(f"study {dr['new']}: results not rewritten: {e}")
-    return {"name": dr["new"], "path": str(target)}
+    return {"name": dr["new"], "path": str(target), "base": self.study_base(dr["new"])}
 
-  def save_study_raw(self, name, raw: str, restore=None) -> dict:
+  def save_study_raw(self, name, raw: str, restore=None, base=None, force=False) -> dict:
     """A study's study.toml as typed (tab TOML: its comments stay): checked as a whole first (a file of its own next to
     it, its job script and files where they are); nothing is written if it is wrong. Its id (name, or its
-    directory's) stays; the results anew (the values taken may have changed)."""
+    directory's) stays; the results anew (the values taken may have changed). base, force: as save_study's."""
     f, _ = self.study_entry(name)
+    if base and not force:
+      self.check_study_base(name, base)
     raw = str(raw or "")
     try:
       tomllib.loads(raw)
@@ -356,7 +391,7 @@ class Catalog:
         self.write_results(self.study(name, trial=True), again=True)
     except Exception as e:
       log.warning(f"study {name}: results not rewritten: {e}")
-    return {"name": name, "path": str(f)}
+    return {"name": name, "path": str(f), "base": self.study_base(name)}
 
   def delete_study(self, name) -> dict:
     """Remove a study: its directory (definition, collected outputs, results) and its runs in the database. Not
@@ -433,9 +468,9 @@ class Catalog:
     out = []
     for name, s in self.studies().items():
       if not isinstance(s, Study):
-        out.append({"name": name, "title": name, "path": s["path"], "error": s["error"]})
+        out.append({"name": name, "title": name, "path": s["path"], "error": s["error"], "mtime": study_mtime(s)})
         continue
-      out.append({"name": name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code, "codes": s.codes, "error": None,
+      out.append({"name": name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code, "codes": s.codes, "error": None, "mtime": study_mtime(s),
                   **self.study_summary(s), "targets": sorted({t for c in s.codes for ts in s.targets_of[c].values() for t in ts})})
     return out
 
@@ -443,3 +478,11 @@ class Catalog:
     return [dict(self.run_brief(r), target=r["target"], slug=r["slug"], rep=r["rep"], variant=r["variant"],
                  values=json.loads(r["point"] or "{}"))
             for r in self.q("SELECT * FROM runs WHERE study=? ORDER BY target, slug, rep", (name + (TRIAL if trial else ""),))]
+
+
+def study_mtime(s) -> float:
+  """The newest modification time of a study's files as read (study.toml, the job script, patches; of one that does not
+  read: its file): the page's live reload of its form."""
+  if not isinstance(s, Study):
+    return (mtime_of(Path(s["path"])) or 0) / 1e9
+  return max([s.mtime, *((t or 0) / 1e9 for _, t in getattr(s, "read_mtimes", []))])

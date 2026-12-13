@@ -76,7 +76,7 @@ class StudyFormTest(PageTest):
       [axes]
       cpus_per_task = [1]
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
-    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo"):
+    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo", "stale", "live"):
       sb.add_study(name)
     for name in ("toml", "tomlbad"):
       sb.add_study(name, f"""\
@@ -189,6 +189,47 @@ class StudyFormTest(PageTest):
     self.tab(pg, "script")
     script = pg.locator('[data-sfpanel="script"] textarea[data-s="script"]').input_value()
     self.assertEqual(script, (self.sb.studies / "demo" / "job.sh").read_text())
+
+  # changed by another page or on disk since the form was loaded
+  def test_save_of_what_changed_meanwhile_asks(self):
+    """A value changed, then study.toml on disk: Save refused (409), a banner says so, the file keeps the outside edit;
+    Save mine anyway writes the form's."""
+    f = self.sb.studies / "stale" / "study.toml"
+    pg = self.settings("stale", "varies")
+    self.axis_values(pg).fill("1, 2, 4")
+    f.write_text('description = "from disk"\n' + f.read_text())
+    with pg.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/study/stale/form")) as resp:
+      self.save(pg)
+    self.assertEqual(resp.value.status, 409)
+    banner = pg.locator("#sf-conflict .banner[role=alert]")
+    expect(banner).to_contain_text("Changed since you opened it")
+    self.assertEqual((self.toml("stale")["axes"]["n"], self.toml("stale")["description"]), ([1, 2], "from disk"))
+    self.assertEqual(self.changes(pg), ["axes"])  # (yours kept)
+    banner.locator('[data-conflict="force"]').click()
+    self.sb.wait_for(lambda: self.toml("stale")["axes"]["n"] == [1, 2, 4], 20, msg="study.toml with n = [1, 2, 4]")
+    self.wait_saved(pg, "f.axes && f.axes[0] && f.axes[0].values.includes('4')")
+    expect(pg.locator("#sf-conflict .banner")).to_have_count(0)
+    pg.errors[:] = [e for e in pg.errors if "status of 409" not in e]  # (the refusal asked for)
+
+  def test_clean_form_loaded_again_no_false_conflict(self):
+    """Post-process saved (another page): the form, nothing changed in it, loaded again with the study's base, so its
+    Save is not refused; the job script changed on disk: the form shows it."""
+    pg = self.settings("live", "varies")
+    page_modules(pg)
+    base = pg.evaluate("shipyard.app.runFormInfo.base")
+    r = self.sb.post("/api/study/live/post", {"post": {"extract": [{"name": "t", "regex": "t=(\\S+)"}], "derive": []}})
+    self.assertNotEqual(r["base"], base)
+    pg.wait_for_function("b => shipyard.app.runFormInfo.base === b", arg=r["base"], timeout=15000)
+    self.axis_values(pg).fill("1, 2, 4")
+    with pg.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/study/live/form")) as resp:
+      self.save(pg)
+    self.assertEqual(resp.value.status, 200)
+    self.wait_saved(pg, "f.axes && f.axes[0] && f.axes[0].values.includes('4')")
+    self.assertEqual(self.toml("live")["extract"][0]["name"], "t")  # (Post-process's kept)
+    job = self.sb.studies / "live" / "job.sh"
+    job.write_text(job.read_text() + "echo from disk\n")
+    self.tab(pg, "script")
+    expect(pg.locator('[data-sfpanel="script"] textarea[data-s="script"]')).to_have_value(re.compile("echo from disk"), timeout=15000)
 
   # changing and saving
   def test_change_axis_values_and_save(self):
