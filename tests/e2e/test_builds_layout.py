@@ -140,7 +140,6 @@ class WideMatrixTest(PageTest):
     pg.wait_for_timeout(1000)
     self.assertEqual(pg.evaluate("scrollY"), 0)
 
-
   def test_reveal_of_another_cell_dropped(self):
     """A reveal asked for a cell no longer the one open (another chosen meanwhile): dropped, nothing moves."""
     pg = self.open("#demo@m01%25default", setup=lambda p: p.emulate_media(reduced_motion="reduce"))
@@ -151,6 +150,22 @@ class WideMatrixTest(PageTest):
     pg.evaluate("shipyard.app.reveal = {key: 'demo@m09%default:default', block: 'start', cell: true}; shipyard.applyReveal()")
     self.assertIsNone(pg.evaluate("shipyard.app.reveal"))
     self.assertEqual(pg.evaluate("[scrollY, document.querySelector('.mwrap').scrollLeft]"), [0, 0])
+
+  def test_back_to_open_cell_reveals(self):
+    """The cell open, another view, then Builds again (the same cell's route): it and its detail brought into sight
+    again, though the box was scrolled away and the window up meanwhile."""
+    pg = self.open("#demo@m09%25default", setup=lambda p: p.emulate_media(reduced_motion="reduce"))
+    pg.wait_for_function(SEL_SHOWN)
+    pg.evaluate("document.querySelector('.mwrap').scrollLeft = 0")
+    pg.locator("#nav-config").click()
+    expect(pg.locator("#v-builds")).to_be_hidden()
+    pg.evaluate("window.scrollTo(0, 0)")
+    pg.locator("#nav-builds").click()
+    pg.wait_for_function("() => location.hash === '#demo@m09%25default'")
+    pg.wait_for_function(SEL_SHOWN)
+    self.assertGreater(pg.evaluate("document.querySelector('.mwrap').scrollLeft"), 0)
+    self.assertGreater(pg.evaluate("scrollY"), 0)
+    self.assertMarked(pg)
 
 if __name__ == "__main__":
   unittest.main()

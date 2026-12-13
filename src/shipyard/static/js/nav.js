@@ -104,15 +104,17 @@ export const syncRoute = ({push = false} = {}) => go(currentRoute(), {push, appl
 
 function applyBuilds(r) {
   if (r.q || r.st || r.m || r.c) setFilter(r);
+  // (the cell a route names: it and its detail brought into sight once drawn, also when it was open already, e.g. back
+  // from another view, where the matrix's box lost its scroll)
+  const want = () => { app.reveal = {key: cellKey(app.sel), block: 'start', cell: true}; };
   const shown = (id, tab) => {  // (the cell open: another of its builds, another tab)
-    const d = app.cellData, def = d && !d.failed && d.builds.length ? defaultBuild(d) : null, want = id ?? (def ? def.id : null);
-    if (want !== app.shownBuild) { app.shownBuild = want; resetLog(); }
-    app.tab = tab;
+    const d = app.cellData, def = d && !d.failed && d.builds.length ? defaultBuild(d) : null, b = id ?? (def ? def.id : null);
+    if (b !== app.shownBuild) { app.shownBuild = b; resetLog(); }
+    app.tab = tab; want();
     if (d) renderDetail();
   };
-  const open = (next, id, tab) => {  // (another cell: loaded, brought into sight once drawn)
-    app.sel = next; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab;
-    app.reveal = {key: cellKey(next), block: 'start', cell: true};
+  const open = (next, id, tab) => {  // (another cell: loaded)
+    app.sel = next; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab; want();
     $('#detail').innerHTML = '';
   };
   if (r.build !== null) {  // (one build, e.g. from a study: its cell, that build shown)
@@ -121,7 +123,7 @@ function applyBuilds(r) {
     api(`/api/build/${id}`).then(b => {
       if (view !== 'builds' || parseRoute(location.hash).build !== id) return;  // (gone elsewhere meanwhile)
       const next = {code: b.code, machine: b.machine, variant: b.variant};
-      if (app.sel && q(app.sel) === q(next)) { app.shownBuild = id; resetLog(); app.tab = r.tab; } else open(next, id, r.tab);
+      if (app.sel && q(app.sel) === q(next)) { app.shownBuild = id; resetLog(); app.tab = r.tab; want(); } else open(next, id, r.tab);
       if (state) renderMatrix();
       loadCell();
     }).catch(e => toastError(e, `build ${id}: `));
@@ -172,7 +174,7 @@ function applyRoute(r, {load = true} = {}) {
   if (r.view === 'runid') return applyRunId(r);
   app.runIdWait = null;
   let switched = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
-  if (!hashOpen) app.reveal = null;  // (a cell's route sets it: brought into sight once drawn; an older link read again keeps it)
+  app.reveal = null;  // (a cell's route sets it: brought into sight once drawn)
   hashOpen = false;
   if (r.view === 'builds') { view = 'builds'; applyBuilds(r); }
   else if (r.view === 'runs') {
