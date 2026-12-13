@@ -49,7 +49,7 @@ export async function cmdRefresh() {
 }
 const cmdLater = () => { clearTimeout(cmdTimer); cmdTimer = setTimeout(cmdRefresh, 500); };
 // The command panel opens or closes without losing what is being typed: the editor keeps its fields.
-function renderCfgEditorKeep() {
+function toggleCmdPanel() {
   const ed = $('#cfg-editor .editor');
   if (!ed) return;
   ed.classList.toggle('withcmd', cmdOpen);
@@ -112,8 +112,8 @@ export function wireCommands() {
   });
   document.addEventListener('click', ev => {
     const t = ev.target;
-    if (t.closest('[data-cmd-open]')) { cmdOpen = !cmdOpen; renderCfgEditorKeep(); return; }
-    if (t.closest('[data-cmd-close]')) { cmdOpen = false; renderCfgEditorKeep(); return; }
+    if (t.closest('[data-cmd-open]')) { cmdOpen = !cmdOpen; toggleCmdPanel(); return; }
+    if (t.closest('[data-cmd-close]')) { cmdOpen = false; toggleCmdPanel(); return; }
     const xp = !t.closest('[data-jenv], [data-jblk], .jfile') && t.closest('.xpl [data-xph]');  // (a caret in it, or the file it opened: theirs only)
     if (xp) {  // (a placeholder in a command: its row under Placeholders, highlighted)
       const row = [...xp.closest('.xpl').querySelectorAll('tr[data-xphrow]')].find(r => r.dataset.xphrow === xp.dataset.xph);

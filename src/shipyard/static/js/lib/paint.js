@@ -86,7 +86,9 @@ export function paint(el, html, {poll = false, force = false, again = null, afte
   return true;
 }
 function flush() {  // (the renders that waited: drawn, where the user is done)
-  for (const [el, p] of [...pending]) {
+  for (const el of [...pending.keys()]) {
+    const p = pending.get(el);
+    if (p === undefined) continue;  // (drawn meanwhile, by another's)
     if (!el.isConnected) { pending.delete(el); continue; }
     if (busy(el)) continue;
     pending.delete(el);

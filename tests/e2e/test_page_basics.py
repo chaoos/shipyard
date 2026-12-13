@@ -81,10 +81,6 @@ class ToastTest(PageTest):
     self.assertEqual(pg.evaluate("window.undone"), 1)
 
 
-if __name__ == "__main__":
-  unittest.main()
-
-
 class PaintTest(PageTest):
   """paint(): the same HTML again is not written; when it is, the field in focus keeps it and its caret, a <details>
   keyed (data-k) stays as the user left it; a poll's waits while the user types there."""
@@ -124,3 +120,7 @@ class PaintTest(PageTest):
     expect(pg.locator("#pin")).to_have_value("abc")
     pg.evaluate("document.activeElement.blur()")  # (done there: drawn)
     expect(pg.locator("#ptest b")).to_have_text("new")
+
+
+if __name__ == "__main__":
+  unittest.main()
