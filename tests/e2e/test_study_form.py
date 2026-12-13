@@ -75,7 +75,7 @@ class StudyFormTest(PageTest):
       [axes]
       cpus_per_task = [1]
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
-    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4"):
+    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch"):
       sb.add_study(name)
     for name in ("toml", "tomlbad"):
       sb.add_study(name, f"""\
@@ -743,6 +743,66 @@ class StudyFormTest(PageTest):
     chip.click()
     expect(pg.locator('textarea[data-s="script"]')).to_have_value(before + "{n}")
     expect(pg.locator("#toasts")).not_to_contain_text("copied")
+
+  def test_summary_changes_name_every_change(self):
+    """Summary → Changes: a label and readable text for a computed value, tasks per run and the shared directory."""
+    pg = self.settings("sumch", "varies")
+    self.refusals_expected(pg)  # (tasks per run that do not read: the preview refuses them)
+    pg.locator('[data-sadd="computed"]').click()
+    row = pg.locator('[data-srow="computed"]').last
+    row.locator('[data-r="name"]').fill("v")
+    row.locator('[data-r="expr"]').fill("n * 2")
+    row.locator('[data-r="expr"]').blur()
+    self.tab(pg, "script")
+    pg.locator('[data-s="tasks"]').fill("abc +")
+    self.tab(pg, "repeats")
+    pg.locator('[data-s="shared.scope"]').select_option("target")
+    self.tab(pg, "summary")
+    ch = pg.locator("#sf-summary")
+    expect(ch).to_contain_text("computed values")
+    text = ch.inner_text()
+    self.assertNotIn("undefined", text)
+    self.assertNotIn("[object Object]", text)
+    for x in ("v = n * 2", "tasks per run", "the points of a machine", "shared directory"):
+      self.assertIn(x, text)
+
+  def test_every_form_key_reads(self):
+    """Every key of the form has a label, and its change reads: no 'undefined', no '[object Object]' (an object, a
+    list of objects, a boolean); a key without a branch of its own shows as JSON."""
+    pg = self.settings("sumch")
+    page_modules(pg)
+    out = pg.evaluate("""() => {
+      const FORM_TAB = shipyard.FORM_TAB, LABELS = shipyard.LABELS, changeHtml = shipyard.changeHtml;
+      const job = (m, more) => ({machines: [m], script: '#!/bin/bash', tasks: '', profile: {tool: ''}, ...more});
+      const S = {  // (before, after: the shapes of normForm)
+        codes: [['demo'], ['demo', 'x']], targets: [['local%default'], ['local%other']], variants: [['default'], ['default', 'x']],
+        variants_of: [{demo: ['default']}, {demo: ['default', 'x']}], run_groups: ['[]', '[["demo:default","demo:x"]]'],
+        scaling: [{kind: ''}, {kind: 'strong', over: 'nodes', counts: '1 2', size: '8'}],
+        profile: [{tool: ''}, {tool: 'perf', command: '', setup: '', runs: 'first'}],
+        axes: [[{name: 'n', values: '1, 2', zip: '', about: ''}], [{name: 'n', values: '1, 3', zip: '', about: ''}]],
+        computed: [[{name: 'a', expr: '1', about: ''}], [{name: 'a', expr: '2', about: ''}, {name: 'b', expr: 'a', about: ''}]],
+        uses: [[], [{value: 'n', as: 'flag', text: '--n {}', file: ''}]],
+        files: [[{name: 'in', text: 'a', fill: true}], [{name: 'in', text: 'b', fill: false}]],
+        outputs: [[], [{name: 'o', path: 'o.txt', about: '', keep: true}]],
+        extract: [[], [{name: 't', file: 'stdout', how: 'regex', regex: 't=(\\S+)', match: 'last'}]],
+        keep_std: [{stdout: true, stderr: true}, {stdout: false, stderr: false}],
+        shared: [{scope: 'point', per_build: true}, {scope: 'study', per_build: false}],
+        one_script: [false, true],
+        jobs: [[job('local%default'), job('local%other')], [job('local%default', {machines: ['local%other'], script: '#!/bin/sh', tasks: '4', profile: {tool: 'perf', command: '', setup: '', runs: 'all'}}), job('local%other', {script: 'x'}), job('local%default')]],
+      };
+      const rows = Object.keys(FORM_TAB).flatMap(k => (S[k] ? [S[k], [...S[k]].reverse()] : [['', 'x'], ['x', 'y']]).map(([a, b]) => [k, changeHtml([k, a, b])]));
+      for (const [a, b] of [[{a: 1}, [{name: 'a', expr: '1'}]], [true, 'x']]) rows.push(['other', changeHtml(['other', a, b])]);
+      return {missing: Object.keys(FORM_TAB).filter(k => !LABELS[k]), rows, other: rows.filter(r => r[0] === 'other').map(r => r[1])};
+    }""")
+    self.assertEqual(out["missing"], [])
+    for k, h in out["rows"]:
+      self.assertNotIn("undefined", h, k)
+      self.assertNotIn("[object Object]", h, k)
+    self.assertIn("{&quot;a&quot;:1}", out["other"][0])  # (JSON)
+    self.assertIn("on → <code>x</code>", out["other"][1])
+    jobs = next(h for k, h in out["rows"] if k == "jobs")
+    for x in ("job script 2", "+ local%other", "− local%default", "tasks", "profiling", "job script 3", "added job script 4"):
+      self.assertIn(x, re.sub(r"<[^>]+>", "", jobs))
 
   def test_delete_study(self):
     """Delete in the form asks first (no: nothing removed); yes: the study's directory gone, the page at the studies,

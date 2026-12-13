@@ -111,7 +111,7 @@ export function normForm(f) {
     jobs: jobsOf(f).map(j => ({machines: [...(j.machines || [])].sort(), script: t(j.script).replace(/\s+$/, ''), tasks: t(j.tasks).trim(), profile: normProf(j.profile)})),
     shared: {scope: t((f.shared || {}).scope) || 'point', per_build: (f.shared || {}).per_build !== false}, one_script: !!f.one_script && formUnits(f).length > 1};
 }
-const FORM_TAB = {name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', jobs: 'script', build_target: 'build',
+export const FORM_TAB = {name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', jobs: 'script', build_target: 'build',
   scaling: 'varies', axes: 'varies', computed: 'varies', uses: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'patch', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 export function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!app.runFormOrig || app.runNew) return [];
@@ -162,9 +162,12 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   const plus = d.filter(r => r[0] === '+').length, minus = d.filter(r => r[0] === '-').length;
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
-const LABELS = {name: 'name', description: 'description', code: 'code', codes: 'codes', run_groups: 'run groups', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', jobs: 'job scripts of some machines', build_target: 'targets built',
+export const LABELS = {name: 'id', title: 'name', description: 'description', code: 'code', codes: 'codes', run_groups: 'run groups', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', jobs: 'job scripts of some machines', build_target: 'targets built',
+  tasks: 'tasks per run', one_script: 'job scripts', shared: 'shared directory', computed: 'computed values', keep_std: 'stdout, stderr in results/',
   scaling: 'scaling', axes: 'other values', uses: 'used as', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
 export const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
+// (the words of the form's select)
+const sharedText = s => ({point: 'the repeats of a point', target: 'the points of a machine', study: "all the study's runs on a machine"}[s.scope] || s.scope || 'the repeats of a point') + (s.per_build ? ', a new one for each build' : '');
 export const profText = x => !x || !x.tool ? 'none' : `${x.command || x.tool} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
 const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column + (e.where ? ' where ' + e.where : ''), json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.files ?? 'all') !== 'all' ? ` (${/^\d+$/.test(String(e.files)) ? 'file number ' + e.files + ' from 0' : e.files + ' file'})` : ''}${(e.match ?? 'last') !== 'last' && e.how !== 'file' ? ` (${/^\d+$/.test(String(e.match)) ? 'number ' + e.match + ' from 0' : e.match})` : ''}`;
 // Which one of a value found several times: last, first, the n-th (from 0; match = n in study.toml), or all.
@@ -194,7 +197,9 @@ export function wireMatchFields() {
 export const matchOf = (sel, nth) => sel === 'nth' ? String(Math.max(0, parseInt(nth, 10) || 0)) : /^\d+$/.test(String(sel ?? '')) ? String(sel) : (sel || 'last');
 export const axisText = a => `${a.name} = ${splitVals(a.values).join(', ')}${zipOf(a) ? ` (paired ${zipOf(a)})` : ''}`;
 export function changeHtml([k, a, b]) {
-  const qq = v => v === '' ? '<span class="meta">(empty)</span>' : `<code>${esc(v)}</code>`;
+  const qq = v => v === '' || v === undefined || v === null ? '<span class="meta">(empty)</span>' : typeof v === 'boolean' ? (v ? 'on' : 'off')
+    : typeof v === 'object' ? `<code>${esc(JSON.stringify(v))}</code>` : `<code>${esc(v)}</code>`;  // (a key without a branch of its own: never [object Object])
+  const plusMinus = (xs, ys, T) => [...ys.filter(x => !xs.includes(x)).map(x => `<span class="da">+ ${esc(T(x))}</span>`), ...xs.filter(x => !ys.includes(x)).map(x => `<span class="dr">− ${esc(T(x))}</span>`)].join(' ');
   const byName = (xs, ys, show, txt) => {
     const A = new Map(xs.map(x => [x.name, x])), B = new Map(ys.map(x => [x.name, x])), L = [];
     for (const [n, x] of B) if (!A.has(n)) L.push(`<div><span class="da">added</span> ${show(x)}</div>`);
@@ -213,13 +218,28 @@ export function changeHtml([k, a, b]) {
     const A = per(a) || {}, B = per(b) || {};
     body = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter(c => (A[c] || '') !== (B[c] || '')).map(c => `<code>${esc(cT(c))}</code>: ${qq(A[c] || '')} → ${qq(B[c] || '')}`).join('; ');
   }
-  else if (k === 'codes' || k === 'targets') { const T = k === 'codes' ? cT : tT; body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(T(x))}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(T(x))}</span>`)].join(' '); }
+  else if (k === 'codes' || k === 'targets') body = plusMinus(a, b, k === 'codes' ? cT : tT);
   else if (k === 'run_groups') body = (x => x.length ? x.map(g => `[${g.map(y => esc(buildT(y))).join(' + ')}]`).join(', ') : 'each build alone')(JSON.parse(b || '[]'));
   else if (k === 'variants_of') body = Object.keys({...a, ...b}).filter(c => !same(a[c], b[c])).map(c => `<code>${esc(cT(c))}</code>: ${esc((b[c] || []).join(', ') || '—')}`).join('; ');
-  else if (k === 'variants') body = [...b.filter(x => !a.includes(x)).map(x => `<span class="da">+ ${esc(x)}</span>`), ...a.filter(x => !b.includes(x)).map(x => `<span class="dr">− ${esc(x)}</span>`)].join(' ');
+  else if (k === 'variants') body = plusMinus(a, b, x => x);
   else if (k === 'scaling') body = `${esc(scalingText(a))} → <b>${esc(scalingText(b))}</b>`;
   else if (k === 'profile') body = `${esc(profText(a))} → <b>${esc(profText(b))}</b>`;
   else if (k === 'axes') body = byName(a, b, x => `<code>${esc(axisText(x))}</code>`);
+  else if (k === 'computed') body = byName(a, b, x => `<code>${esc(x.name + ' = ' + x.expr)}</code>`);
+  else if (k === 'shared') body = `${esc(sharedText(a || {}))} → <b>${esc(sharedText(b || {}))}</b>`;
+  else if (k === 'keep_std') { const kept = s => ['stdout', 'stderr'].filter(x => (s || {})[x]).join(' ') || 'none'; body = `${esc(kept(a))} → <b>${esc(kept(b))}</b>`; }
+  else if (k === 'one_script') { const one = x => x ? 'one for all' : 'one per code and run group'; body = `${one(a)} → <b>${one(b)}</b>`; }
+  else if (k === 'jobs') body = Array.from({length: Math.max(a.length, b.length)}, (_, i) => [a[i], b[i]]).map(([x, y], i) => {
+    if (same(x, y)) return '';
+    const w = `job script ${i + 2}`, ms = j => (j.machines || []).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>';
+    if (!x) return `<div><span class="da">added</span> ${w}, for ${ms(y)}</div>`;
+    if (!y) return `<div><span class="dr">removed</span> ${w}, for ${ms(x)}</div>`;
+    const L = [];
+    if (!same(x.machines || [], y.machines || [])) L.push(plusMinus(x.machines || [], y.machines || [], tT));
+    if ((x.tasks || '') !== (y.tasks || '')) L.push(`tasks ${qq(x.tasks || '')} → ${qq(y.tasks || '')}`);
+    if (!same(x.profile || {tool: ''}, y.profile || {tool: ''})) L.push(`profiling ${esc(profText(x.profile))} → <b>${esc(profText(y.profile))}</b>`);
+    return `<div><span class="dc">changed</span> ${w}${L.length ? ': ' + L.join(' · ') : ''}${(x.script || '') !== (y.script || '') ? diffHtml(x.script || '', y.script || '') : ''}</div>`;
+  }).join('');
   else if (k === 'uses') {
     const A = a.map(u => JSON.stringify(u)), B = b.map(u => JSON.stringify(u));
     body = [...b.filter((u, i) => !A.includes(B[i])).map(u => `<div><span class="da">added</span> <code>${esc(useText(u))}</code></div>`),
@@ -231,5 +251,6 @@ export function changeHtml([k, a, b]) {
   else if (k === 'extract') body = byName(a, b, x => `<code>${esc(exText(x))}</code>`);
   else if (k === 'code') body = `${qq(a && cT(a))} → ${qq(b && cT(b))}`;
   else body = `${qq(a)} → ${qq(b)}`;
-  return `<tr><th><a data-sftab="${FORM_TAB[k]}" title="Go to it">${LABELS[k]}</a></th><td>${body}</td></tr>`;
+  const label = esc(LABELS[k] || k);
+  return `<tr><th>${FORM_TAB[k] ? `<a data-sftab="${FORM_TAB[k]}" title="Go to it">${label}</a>` : label}</th><td>${body}</td></tr>`;
 }
