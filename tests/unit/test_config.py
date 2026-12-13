@@ -589,6 +589,97 @@ class CodeLayersTest(unittest.TestCase):
     self.assertEqual(parse_spec("d@m%gnu:12", cfg), ("d", "m%gnu:12", None))  # (d has no variant 12)
 
 
+class TitleTest(unittest.TestCase):
+  """A machine's or code's title: the name shown (none: its id), unique per kind and no other's id; find and resolve
+  take an id or a title."""
+
+  def setUp(self):
+    self.d = ConfigDir(self)
+
+  def config(self, more: str = "") -> Config:
+    """local (no title), 3 "Daint GPU" with gnu, code demo, code 7 "QUDA"; and more."""
+    return self.d.config(textwrap.dedent(f"""\
+      [machines.local]
+      [machines.local.envs.default]
+      [machines.3]
+      title = "Daint GPU"
+      [machines.3.envs.gnu]
+      [codes.demo]
+      path = "{self.d.clone}"
+      [codes.7]
+      title = "QUDA"
+      path = "{self.d.clone}"
+      """) + more)
+
+  def bad(self, more: str, *expect: str):
+    with self.assertRaises(ValueError) as e:
+      self.config(more)
+    for x in expect:
+      self.assertIn(x, str(e.exception))
+
+  def test_no_title_is_the_id(self):
+    cfg = self.config()
+    self.assertEqual(cfg.title("machines", "local"), "local")
+    self.assertEqual(cfg.title("machines", "3"), "Daint GPU")
+    self.assertEqual(cfg.title("codes", "gone"), "gone")  # (no longer configured)
+    self.assertEqual(cfg.titles(), {"machines": {"local": "local", "3": "Daint GPU"}, "codes": {"demo": "demo", "7": "QUDA"}})
+    self.assertEqual(cfg.target_title("3%gnu"), "Daint GPU%gnu")
+
+  def test_unique_per_kind_and_no_others_id(self):
+    self.bad('[machines.box1]\ntitle = "Box"\n[machines.box2]\ntitle = "box"\n',
+             'machines.box2.title: "box" is also the title of machine box1 (titles are unique)')
+    self.bad('[machines.m]\ntitle = "LOCAL"\n', 'machines.m.title: "LOCAL" is the id of machine local')
+    self.bad(f'[codes.c]\npath = "{self.d.clone}"\ntitle = "quda"\n', 'codes.c.title: "quda" is also the title of code 7')
+    cfg = self.config('[machines.m]\ntitle = "m"\n[machines.daint]\ntitle = "QUDA"\n')  # (its own id; a code's title)
+    self.assertEqual(cfg.title("machines", "daint"), "QUDA")
+
+  def test_what_a_title_is(self):
+    for v in ('""', '" x"', '"a\\nb"', '"a\\tb"', f'"{"x" * 81}"', "3"):
+      self.bad(f"[machines.m]\ntitle = {v}\n", "machines.m.title: expected one line of text")
+    self.config(f'[machines.m]\ntitle = "{"x" * 80}"\n')
+    self.bad('[codes.demo.on.local]\ntitle = "x"\n', "codes.demo.on.local: unknown key(s) title")
+    self.bad('[codes.demo.variants.v]\ntitle = "x"\n', "codes.demo.variants.v: unknown key(s) title")
+    self.bad('[machines.local.envs.e]\ntitle = "x"\n', "machines.local.envs.e: unknown key(s) title")
+
+  def test_find_and_resolve(self):
+    cfg = self.config()
+    for word, id in (("3", "3"), ("Daint GPU", "3"), ("daint gpu", "3"), ("LOCAL", "local"), ("quda", "7")):
+      self.assertEqual(cfg.find("machines" if id != "7" else "codes", word), id)
+    self.assertIsNone(cfg.find("machines", "nosuch"))
+    with self.assertRaises(ValueError) as e:
+      cfg.resolve("machines", "nosuch")
+    self.assertEqual(str(e.exception), "No machine 'nosuch' (known: local, Daint GPU (3))")
+    self.assertEqual(cfg.resolve("codes", "QUDA"), "7")
+    self.assertEqual(cfg.resolve_target("Daint GPU%gnu"), "3%gnu")
+    self.assertEqual(cfg.resolve_target("daint gpu"), "3")
+    self.assertIsNone(cfg.find_target("Daint GPU%nosuch"))
+    with self.assertRaises(ValueError) as e:
+      cfg.resolve_target("Daint GPU%nosuch")
+    self.assertIn("known: local, Daint GPU (3), local%default, Daint GPU%gnu (3%gnu)", str(e.exception))
+
+  def test_exact_id_first(self):
+    cfg = self.config('[machines.Box]\n[machines.box]\n')  # (ids that differ only in case: allowed, as before)
+    self.assertEqual(cfg.find("machines", "Box"), "Box")
+    self.assertEqual(cfg.find("machines", "box"), "box")
+    self.assertIsNone(cfg.find("machines", "BOX"))  # (two match without case: neither)
+
+  def test_a_title_where_a_file_needs_the_id(self):
+    cfg = self.config()
+    self.assertEqual(cfg.unknown("codes", "QUDA"), ' (that is the title of code 7: files name it by its id, "7")')
+    self.assertEqual(cfg.unknown("machines", "daint gpu%gnu"), ' (that is the title of machine 3: files name it by its id, "3")')
+    self.assertEqual(cfg.unknown("codes", "nosuch"), "")
+    self.bad(f'[codes.c]\npath = "{self.d.clone}"\nmachines = ["Daint GPU"]\n',
+             "codes.c.machines: no machine 'Daint GPU' (that is the title of machine 3: files name it by its id, \"3\")")
+    self.bad(f'[codes.c]\npath = "{self.d.clone}"\nneeds = ["QUDA"]\n', "needs 'QUDA', which is not a code (that is the title of code 7")
+    self.bad('[codes.demo.on."Daint GPU%gnu"]\n', "that is the title of machine 3")
+
+  def test_numbered_files_load_after_the_named_ones_in_order(self):
+    for n in ("10", "2", "zz"):
+      self.d.write(f"machines/{n}.toml", f"[machines.{n}]\n[machines.{n}.envs.e]\n")
+    self.assertEqual(list(self.d.config().machines), ["zz", "2", "10"])
+    self.assertEqual(list(self.d.config().targets), ["zz%e", "2%e", "10%e"])
+
+
 class HelpersTest(unittest.TestCase):
   """The values of vars and placeholders."""
 

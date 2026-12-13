@@ -44,7 +44,8 @@ and `codes/` next to it and `include = [globs]` (best in a git repository of its
 again whenever it changes and can be edited by hand or on the page. Unknown keys and placeholders are
 errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
 
-- **`[machines.M]`:** `host` (ssh host; none: this machine), `root`, `wrapper` (a command prefix the
+- **`[machines.M]`:** `title` (the name shown; none: M, its id, which files and the directories go by),
+  `host` (ssh host; none: this machine), `root`, `wrapper` (a command prefix the
   whole build runs inside, e.g. `uenv run --view=default prgenv-gnu/24.11:v1 --`, optionally after
   `srun …` to build on a compute node), `vars`, `jobs`, `max_builds` (default 1), `description`,
   `flags` (below).
@@ -57,7 +58,7 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   the machine, environment and code) that fails, e.g. a command not found (a missing `\` in a
   `module load` over several lines) or a module that does not load, is shown with its line number and what
   it printed. Lines of a script it sources are left to that script.
-- **`[codes.C]`:** `path` (the local clone), `configure`, `build`, `install`, `test`, `test_wrapper`,
+- **`[codes.C]`:** `title` (as a machine's), `path` (the local clone), `configure`, `build`, `install`, `test`, `test_wrapper`,
   `test_on_build`, `env`, `vars`, `needs` (`["quda"]` or `{quda = "debug"}`), `build_type`,
   `requires_env` (variables the environment must set, e.g. `["MPI_HOME", "GCC"]`; checked after
   loading it, before configuring), `machines`/`envs` (where it is built), `branch`/`current`,

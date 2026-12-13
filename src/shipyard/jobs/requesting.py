@@ -195,7 +195,7 @@ class Requesting:
     code, machine, variant = parse_spec(spec, cfg)
     for part, known, what in ((code, cfg.codes, "code"), (machine, [*cfg.machines, *cfg.targets], "machine")):
       if part and part not in known:
-        raise ValueError(f"No {what} {part!r} (known: {', '.join(dict.fromkeys(known))})")
+        raise ValueError(f"No {what} {part!r} (known: {', '.join(dict.fromkeys(known))}){cfg.unknown(what + 's', part)}")
     if code and variant and variant not in cfg.variants(code):
       raise ValueError(f"{code} has no variant {variant!r} (variants: {', '.join(cfg.variants(code))})")
     out = [(c, m, variant or "default") for c in ([code] if code else cfg.codes) if (variant or "default") in cfg.variants(c)

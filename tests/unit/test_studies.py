@@ -10,6 +10,7 @@ import unittest
 
 from tests.support import Sandbox
 
+from shipyard.config import Config
 from shipyard.hub import NotFound
 from shipyard.studies import (Study, axis_values, calc, computed_order, counts_of, kept_of, merge_options, option_values,
                               parse_list, ph_tokens, profile_command, range_values, resources_of, sbatch_options, split_key, time_hours,
@@ -360,6 +361,19 @@ class StudyDefinitionTest(unittest.TestCase):
           self.load(toml)
         self.assertRegex(str(e.exception), says)
         self.assertRegex(str(e.exception), rf"^(\S*/)?{self.last.name}\b")  # (which study)
+
+  def test_a_title_where_the_study_needs_the_id(self):
+    """A machine or code named by its title: the error says whose title it is and the id to write."""
+    keep = self.cfg
+    try:
+      self.cfg = Config(keep.path, overrides={keep.dir / "machines" / "3.toml": '[machines.3]\ntitle = "Daint GPU"\n[machines.3.envs.gnu]\n',
+                                              keep.dir / "codes" / "7.toml": f'[codes.7]\ntitle = "Kokkos"\npath = "{self.sb.code}"\n'})
+      with self.assertRaisesRegex(ValueError, "no machine 'Daint GPU%gnu' .*that is the title of machine 3: files name it by its id, \"3\""):
+        self.load('code = "demo"\ntargets = ["Daint GPU%gnu"]\nscript = "job.sh"\n')
+      with self.assertRaisesRegex(ValueError, "code = 'kokkos' is not a code .*that is the title of code 7"):
+        self.load('code = "kokkos"\ntargets = ["local"]\nscript = "job.sh"\n')
+    finally:
+      self.cfg = keep
 
   def test_a_job_script_that_runs_nothing(self):
     with self.assertRaisesRegex(ValueError, "runs nothing"):

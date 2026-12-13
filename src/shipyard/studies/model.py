@@ -66,7 +66,8 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     self.codes = list(dict.fromkeys(codes)) if isinstance(codes, list) else [codes]
     for c in self.codes or [None]:
       if c not in cfg.codes:
-        raise ValueError(f"{self.name}: code = {c!r} is not a code of the configuration (codes: {', '.join(cfg.codes)})")
+        raise ValueError(f"{self.name}: code = {c!r} is not a code of the configuration (codes: {', '.join(cfg.codes)})"
+                         f"{cfg.unknown('codes', c)}")
     self.code, self.multi, self.view_code, self.base = self.codes[0], len(self.codes) > 1, None, None
     self.group, self.unit, self.group_codes, self.several = None, None, None, set()  # (a group's view: group_view)
     variants = d.get("variant", "default")
@@ -98,7 +99,7 @@ class Study(StudyViews, StudyChecks, StudyPoints):
           elif t in cfg.machines:
             ts += [x for x in built if cfg.targets[x]["_machine"] == t]
           else:
-            raise ValueError(f"{self.name}: no machine {t!r} (nor environment of one: MACHINE%ENV)")
+            raise ValueError(f"{self.name}: no machine {t!r} (nor environment of one: MACHINE%ENV){cfg.unknown('machines', t)}")
         if not ts:
           raise ValueError(f"{self.name}: {c}:{v} is built on none of {', '.join(targets)}")
         self.targets_of[c][v] = list(dict.fromkeys(ts))
