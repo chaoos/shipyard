@@ -290,6 +290,12 @@ class PathTest(unittest.TestCase):
       '/tmp/claude-1000/-home-x-proj/sandbox/codes/at', '/home/u/.config/shipyard/shipyard.toml', '/a/b', ''].map(m.shortPath))""")
     self.assertEqual(got, ["~/projects/kronos", "~", "/home/user2/x", "…/codes/at", "~/…/shipyard/shipyard.toml", "/a/b", ""])
 
+  def test_tilde_path(self):
+    """~ for the home only (a whole part), nothing cut (the header's config path: cut to fit by its CSS)."""
+    got = run_js("lib/util.js", """(m.setHome('/home/u'), ['/home/u/.config/shipyard/shipyard.toml', '/home/u', '/home/ux/y',
+      '/etc/x'].map(p => m.tildePath(p)))""")
+    self.assertEqual(got, ["~/.config/shipyard/shipyard.toml", "~", "/home/ux/y", "/etc/x"])
+
   def test_no_home_yet(self):
     self.assertEqual(run_js("lib/util.js", "m.shortPath('/home/u/projects/kronos')"), "/home/u/projects/kronos")
 

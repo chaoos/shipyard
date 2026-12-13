@@ -10,7 +10,7 @@ import {cfgData, loadConfig} from './config/list.js';
 import {isFailed} from './lib/load.js';
 import {setTitles} from './lib/names.js';
 import {$, api, esc, q, setHome} from './lib/util.js';
-import {fromHash, hashOpen, renderNav, rseen, syncRoute, view} from './nav.js';
+import {fromHash, hashOpen, renderHead, renderNav, rseen, syncRoute, view} from './nav.js';
 import {loadRun} from './runs/study.js';
 export let state = null;
 
@@ -23,7 +23,7 @@ export async function refresh(poll = false) {
   const was = cfgMtime ?? (cfgData && !isFailed(cfgData) ? cfgData.config_mtime : null);  // (the first: as the configuration shown was read)
   const cfgMoved = was != null && state.config_mtime !== was; cfgMtime = state.config_mtime;
   setHome(state.home); setTitles(state.titles);
-  renderConns();
+  renderConns(); renderHead(state);  // (every view: before the run's and the config's own)
   if (hashOpen) { fromHash(); syncRoute(); }
   renderNav();
   const settled = settle();

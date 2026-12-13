@@ -12,7 +12,7 @@ import {isFailed} from './lib/load.js';
 import {reveal} from './lib/reveal.js';
 import {formatRoute, parseRoute} from './lib/route.js';
 import {toast, toastError} from './lib/toast.js';
-import {$, api, ico, q} from './lib/util.js';
+import {$, api, esc, ico, q, tildePath} from './lib/util.js';
 import {refresh, state} from './live.js';
 import {postDirty} from './runs/post.js';
 import {inTrial, keptSel, loadRun, runBuildSel, runList, runPoints, trialFromRoute, trialReset} from './runs/study.js';
@@ -68,6 +68,17 @@ export function renderNav() {
   navAct('run', {running: act('running'), queued: act('waiting') + act('submitting') + act('pending'), ...nw},
          'the studies marked in the list; open one');
   pageTitle();
+}
+// the header in every view: the configuration's file (~ for the home, cut to fit: whole in its title), and a chip
+// when serve runs without a token (as its log says)
+export function renderHead(s) {
+  const cfg = s.config_path ? `config <code>${esc(tildePath(s.config_path))}</code>` : '', c = $('#cfg');
+  if (c.innerHTML !== cfg) c.innerHTML = cfg;
+  c.title = s.config_path || '';
+  const t = $('#notoken'), html = s.token === false ? `<span class="chip warn" title="${esc('shipyard serve runs without an access token: anyone who can connect may run commands'
+    + (s.public ? ' (it listens beyond this computer)' : ''))}">no token${s.public ? ', on all interfaces' : ''}</span>` : '';
+  if (t.innerHTML !== html) t.innerHTML = html;
+  t.hidden = !html;
 }
 
 // --- routes: the URL says what is shown (lib/route.js) -----------------------------------------------------------

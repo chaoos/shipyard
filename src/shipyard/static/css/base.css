@@ -68,7 +68,9 @@ html { scroll-padding-top: calc(var(--hdr, 52px) + 8px); }
 header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 header .brand { font-weight: 650; font-size: 15px; display: inline-flex; align-items: center; gap: 8px; }
 header .brand img { width: 22px; height: 22px; }
-header .cfg { color: var(--muted); font-size: 12.5px; }
+/* the config path takes only the room left (basis 0: never a second line of the header), cut at its end; whole in its title */
+header .cfg { color: var(--muted); font-size: 12.5px; flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#notoken .chip { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--warn-bg); color: var(--warn); }
 /* the connection (live.js outage()): a row of the header of its own, so --hdr counts it */
 #conn-banner { flex-basis: 100%; } #conn-banner:empty { display: none; } #conn-banner .banner { margin: 0; }
 #conns { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }

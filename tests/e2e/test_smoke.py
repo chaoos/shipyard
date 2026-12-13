@@ -52,6 +52,20 @@ class SmokeTest(PageTest):
           expect(pg.locator("#cmdpanel")).to_be_visible()
           self.assertClosesNamed(pg, "the Commands drawer")
 
+  def test_header_in_every_view(self):
+    """The configuration's file in the header of a view opened directly (Builds never shown), whole in its title;
+    the sandbox serves with --no-token: its chip."""
+    st = self.sb.get("/api/state")
+    self.assertEqual((st["token"], st["public"]), (False, False))
+    for h in ("#/runs/demo", "#/config", ""):
+      with self.subTest(view=h):
+        pg = self.open(h)
+        expect(pg.locator("#cfg")).to_contain_text(str(self.sb.config))  # (not under the sandbox's home: no ~)
+        expect(pg.locator("#cfg")).to_have_attribute("title", str(self.sb.config))
+        expect(pg.locator("#notoken")).to_be_visible()
+        expect(pg.locator("#notoken")).to_contain_text("no token")
+        self.assertNotIn("all interfaces", pg.locator("#notoken").inner_text())
+
   def test_study_settings_tabs_change_nothing(self):
     """Each settings tab of the study opens; opening them leaves the form unchanged (nothing to save)."""
     pg = self.open("#/runs/demo")

@@ -148,7 +148,7 @@ export const sortedJson = v => JSON.stringify(v, (k, x) => x && typeof x === 'ob
 // a long one (over 28 characters, more than 3 parts) '…/' and its last two parts. Its full text in a title.
 let HOME = '';
 export function setHome(h) { HOME = h || ''; }
-const tildePath = (p, home = HOME) => home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p;
+export const tildePath = (p, home = HOME) => home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p;
 function tailPath(p, n = 2) {
   const parts = p.split('/');
   return p.length > 28 && parts.length > n + 1 ? (p.startsWith('~/') ? '~/…/' : '…/') + parts.slice(-n).join('/') : p;

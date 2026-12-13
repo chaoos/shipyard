@@ -975,7 +975,7 @@ class RevealTest(PageTest):
 
   def test_header_offset_when_it_wraps(self):
     pg = self.open("")
-    pg.set_viewport_size({"width": 700, "height": 700})
+    pg.set_viewport_size({"width": 460, "height": 700})  # (the config path is cut to fit: the nav and the chips wrap it)
     pg.wait_for_function("() => document.querySelector('header').offsetHeight > 60")  # (two lines)
     pg.wait_for_function("() => getComputedStyle(document.documentElement).getPropertyValue('--hdr')"
                          " === document.querySelector('header').offsetHeight + 'px'")

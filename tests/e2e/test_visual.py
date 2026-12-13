@@ -1,7 +1,8 @@
 """How the page looks where it is easy to get wrong: paths shortened where they would be cut off (~ for the home
-directory, '…/' and the last two parts of a long one; the full path in a title); a narrow window's list of studies (a
-short box above the study, the study chosen in its sight); class names two rules share (the Builds subtitle no box,
-the heading's buttons not bold, the study flush with the list); a time ago with the time itself in its title."""
+directory, '…/' and the last two parts of a long one; the full path in a title); the header on one line (the config
+path cut to fit); a narrow window's list of studies (a short box above the study, the study chosen in its sight); class
+names two rules share (the Builds subtitle no box, the heading's buttons not bold, the study flush with the list); a
+time ago with the time itself in its title."""
 
 import shutil
 import unittest
@@ -74,6 +75,37 @@ class CollisionsTest(PageTest):
                              - self.top(pg, "#run-list")), 1)
     pg = self.open("#/config/machines/local", wait="#cfg-editor .editor")
     self.assertLessEqual(abs(self.top(pg, "#cfg-editor .editor") - self.top(pg, "#cfg-list")), 1)
+
+
+class HeaderTest(PageTest):
+  """The header on one line: a long config path takes the room left and is cut, not a second line."""
+  viewport = {"width": 1280, "height": 800}
+  long = "/tmp/" + "x" * 140 + "/cfg/shipyard.toml"
+
+  def long_path(self, pg):
+    def answer(route):
+      r = route.fetch()
+      route.fulfill(response=r, json={**r.json(), "config_path": self.long})
+    pg.route("**/api/state*", answer)
+
+  def test_header_one_line(self):
+    for h in ("#", "#/runs/demo", "#/config/machines/local"):
+      with self.subTest(view=h):
+        pg = self.open(h, wait="#cfg code", setup=self.long_path)
+        expect(pg.locator("#cfg")).to_have_attribute("title", self.long)
+        self.assertTrue(pg.locator("#cfg code").inner_text().startswith("/tmp/xxx"))
+        self.assertLess(pg.evaluate("document.querySelector('header').offsetHeight"), 60)
+        self.assertGreater(*pg.eval_on_selector("#cfg", "e => [e.scrollWidth, e.clientWidth]"))
+        self.assertEqual(pg.eval_on_selector("#cfg", "e => getComputedStyle(e).textOverflow"), "ellipsis")
+
+  def test_home_as_tilde(self):
+    """Under the (server's) home: ~ for it."""
+    home = self.sb.get("/api/state")["home"]
+    def answer(route):
+      r = route.fetch()
+      route.fulfill(response=r, json={**r.json(), "config_path": home + "/.config/shipyard/shipyard.toml"})
+    pg = self.open("#/config", wait="#cfg code", setup=lambda p: p.route("**/api/state*", answer))
+    expect(pg.locator("#cfg code")).to_have_text("~/.config/shipyard/shipyard.toml")
 
 
 class NarrowListTest(PageTest):

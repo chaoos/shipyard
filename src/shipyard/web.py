@@ -56,7 +56,8 @@ class Handler(BaseHandler):
 
   def get_state(self, arg):
     y = self.hub
-    out = {"version": y.version, "config_path": str(y.config_path), "home": str(Path.home()), "connections": y.connections()}
+    out = {"version": y.version, "config_path": str(y.config_path), "home": str(Path.home()), "connections": y.connections(),
+           "token": bool(self.server.token), "public": bool(self.server.public)}  # (the header: a 'no token' chip)
     try:
       out.update(y.matrix())
       out["config_error"] = None
