@@ -674,6 +674,15 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(box.locator(".banner.warn")).to_contain_text("nosuch")
     expect(box).not_to_contain_text("Ready")
 
+  def test_step_not_marked_for_a_renamed_variant_failing_as_before(self):
+    """A variant renamed that does not resolve as saved either (its error names it anew): Save does not refuse it, no '!'."""
+    pg = self.edit("#/config/codes/presetcode/variants")
+    variants = pg.locator(f'{EDITOR} .csteps [data-cstep="variants"]')
+    with pg.expect_response(lambda r: "/api/config-draft/" in r.url and any(t["variant"] == "mine2" for t in r.json()["targets"])):
+      pg.locator('#cfg-variants .sub [data-key]').fill("mine2")
+    pg.wait_for_timeout(100)
+    expect(variants).not_to_have_class(re.compile(r"\bhaserr\b"))
+
   def test_id_shown_read_only(self):
     pg = self.edit("#/config/machines/spare")
     chip = pg.locator(f"{EDITOR} .idchip")

@@ -20,8 +20,9 @@ export const cfgDraft = drafter({
 export function cfgDraftReset() {  // (another editor drawn: nothing of the one before)
   cfgDraft.cancel(); app.cfgDraftRes = null; app.cfgDraftSteps = new Set();
 }
-// The builds Save would refuse: those that fail with it and did not as saved (another code's too)
-const draftWorse = d => (d.targets || []).filter(t => t.error && t.error !== t.was);
+// The builds Save would refuse: those that fail with it and did not as saved (another code's too); none when Save
+// refuses none (d.error: a variant renamed that failed before names itself anew, and is not refused)
+const draftWorse = d => d.error ? (d.targets || []).filter(t => t.error && t.error !== t.was) : [];
 function cfgDraftApply(d, sent) {
   if (!app.cfgSel) return;
   const errs = d.errors || [], worse = d.fail ? [] : draftWorse(d), ok = !d.fail && !errs.length && !worse.length && !d.error;

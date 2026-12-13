@@ -14,9 +14,9 @@ export function drafter({url, body, apply, ms = 500}) {
     if (hidden()) { if (!waiting) { waiting = true; document.addEventListener('visibilitychange', shown); } return; }
     const key = u + ' ' + JSON.stringify(b);
     if (flying === key) return;  // (on its way)
-    if (last && last.key === key) { apply(last.result, last.body); return; }
-    if (ctl) ctl.abort();
-    const n = ++seq, c = ctl = new AbortController();
+    if (last && last.key === key) { drop(); apply(last.result, last.body); return; }  // (one on its way: of a body no longer there)
+    drop();
+    const n = seq, c = ctl = new AbortController();
     flying = key;
     let r;
     try { r = await api(u, b, {signal: c.signal}); } catch (e) {
@@ -28,10 +28,9 @@ export function drafter({url, body, apply, ms = 500}) {
     if (!r.fail) last = {key, body: b, result: r};
     apply(r, b);
   }
+  function drop() { seq++; if (ctl) ctl.abort(); ctl = null; flying = null; }  // (the one on its way: never applied)
   function cancel() {  // (nothing on its way applied; the next one sent anew)
-    clearTimeout(timer); timer = 0; seq++; waiting = false;
-    if (ctl) ctl.abort();
-    ctl = null; flying = null; last = null;
+    clearTimeout(timer); timer = 0; waiting = false; drop(); last = null;
   }
   return {
     kick() { clearTimeout(timer); timer = setTimeout(send, ms); },

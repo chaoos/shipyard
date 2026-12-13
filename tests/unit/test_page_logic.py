@@ -345,6 +345,12 @@ class DraftTest(unittest.TestCase):
     self.assertEqual(posts, [{"v": 0}, {"v": 1}])
     self.assertEqual(applied, [[{"n": 2, "b": {"v": 1}}, {"v": 1}]])
 
+  def test_back_to_the_body_answered_before(self):
+    """Its answer applied again at once, and the call on its way (of a body no longer there) never applied."""
+    posts, applied = self.run_draft("await D.d.now(); D.body = {v: 1}; D.d.now(); await D.wait(10); D.body = {v: 0}; D.d.now(); await D.wait(80)")
+    self.assertEqual(posts, [{"v": 0}, {"v": 1}])
+    self.assertEqual([r["n"] for r, _ in applied], [1, 1])
+
   def test_cancel(self):
     """Nothing on its way applied, nothing debounced sent; the same body sent anew after."""
     posts, applied = self.run_draft("D.d.now(); D.d.cancel(); D.d.kick(); D.d.cancel(); await D.wait(100); D.d.now(); await D.wait(80)")
