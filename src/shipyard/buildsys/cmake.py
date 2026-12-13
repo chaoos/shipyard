@@ -3,7 +3,7 @@
 from __future__ import annotations
 import re
 
-PH = re.compile(r"(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}")
+PH = re.compile(r"(?<!\$)\{((?:[A-Za-z_]\w*|\d+)\.[A-Za-z_]\w*|[A-Za-z_]\w*)\}")  # ({name}, {code.name}, {7.prefix}: config.PLACEHOLDER's)
 FLAGS = {"c_flags": "CMAKE_C_FLAGS", "cxx_flags": "CMAKE_CXX_FLAGS", "cuda_flags": "CMAKE_CUDA_FLAGS",
          "hip_flags": "CMAKE_HIP_FLAGS", "fortran_flags": "CMAKE_Fortran_FLAGS", "linker_flags": "CMAKE_EXE_LINKER_FLAGS"}
 LISTS = (*FLAGS, "args")  # (appended; reset = [...] empties them)

@@ -113,7 +113,7 @@ const HL_KW = {
   sh: new Set('if then else elif fi for while until do done case esac in function return exit export source local set unset shift break continue select time readonly declare trap eval exec'.split(' ')),
   py: new Set('def class return if elif else for while in not and or is None True False import from as with try except finally raise pass break continue lambda yield global nonlocal assert del async await'.split(' ')),
   toml: new Set(['true', 'false'])};
-const HL_PH = /\{\{?(?:[A-Za-z_][\w-]*:[\w-]+\.(?:env|prefix|build|src|variant)|(?:sbatch:)?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:\[\d+\])?|(?=(?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*[A-Za-z_])(?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*[-+*/%(](?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*)\}\}?/y;  // ({name}, {name[0]}, {a[0] * b[0]})
+const HL_PH = /\{\{?(?:(?:[A-Za-z_][\w-]*|\d+):[\w-]+\.(?:env|prefix|build|src|variant)|(?:(?:[A-Za-z_]\w*|\d+)\.[A-Za-z_]\w*|(?:sbatch:)?[A-Za-z_]\w*)(?:\[\d+\])?|(?=(?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*[A-Za-z_])(?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*[-+*/%(](?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*)\}\}?/y;  // ({name}, {name[0]}, {a[0] * b[0]}, {7.prefix})
 const HL_RULES = {  // [class, sticky regex, where: 'line' (at a line's start), 'word' (not after a word character)]
   sh: [['hb', /[ \t]*#SBATCH[^\n]*/y, 'line'], ['hc', /#[^\n]*/y, 'space'], ['hs', /'[^']*'?/y], ['dq', /"(?:\\[\s\S]|[^"\\])*"?/y],
        ['hv', /\$\{[^}\n]*\}?|\$[A-Za-z_]\w*|\$[0-9@#?*$!-]/y], ['hp', HL_PH], ['w', /[A-Za-z_][\w-]*/y, 'word'], ['hn', /\d+(?:\.\d+)?\b/y, 'word']],

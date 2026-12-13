@@ -6,6 +6,7 @@ import itertools
 import json
 import re
 
+from ..config import not_a_code
 from ..params import instance_name, value_text
 from .keys import REF_RE, ANY_PH, EXPR_NAME, ENV_TOKEN
 from .values import parts_of, number, size_value, grid_parts, counts_of, time_hours_or_none
@@ -133,6 +134,8 @@ class StudyPoints:
       if m[3] is not None:
         return "{" + m[3] + "}"
       name, idx = m[4], m[5]
+      if not_a_code(name, values):  # ({0.real}: as written)
+        return m[0]
       if name not in values:
         if lenient:
           return m[0]

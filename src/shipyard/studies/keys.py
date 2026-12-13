@@ -86,11 +86,14 @@ def kept_of(trial) -> int | None:
   return int(m[1]) if m else None
 # {name}, {code.name}, {name[0]} (a part of 4x4x2), and {{name}}: {name} as it is; never ${VAR} (the shell's)
 # {CODE:VARIANT.prefix}: of one build of a code that has several in a run (a run group; .env .prefix .build .src .variant)
-BUILD_NAME = r"[A-Za-z_][\w-]*:[\w-]+\.(?:env|prefix|build|src|variant)"
+# (a code by a numbered id: {7.prefix}, {7:debug.prefix})
+CODE_NAME = r"(?:[A-Za-z_][\w-]*|\d+)"
+BUILD_NAME = rf"{CODE_NAME}:[\w-]+\.(?:env|prefix|build|src|variant)"
 # {sbatch:cpus_per_task}: an sbatch option of the configuration (machine, environment, codes), its - as _
 SBATCH_NAME = r"sbatch:[A-Za-z_]\w*"
-STUDY_PH = re.compile(rf"(?<!\$)\{{\{{((?:{BUILD_NAME}|{SBATCH_NAME}|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[\d+\])?)\}}\}}"
-                      rf"|(?<!\$)\{{({BUILD_NAME}|{SBATCH_NAME}|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[(\d+)\])?\}}")
+DOTTED = r"(?:[A-Za-z_]\w*|\d+)\.[A-Za-z_]\w*|[A-Za-z_]\w*"
+STUDY_PH = re.compile(rf"(?<!\$)\{{\{{((?:{BUILD_NAME}|{SBATCH_NAME}|{DOTTED})(?:\[\d+\])?)\}}\}}"
+                      rf"|(?<!\$)\{{({BUILD_NAME}|{SBATCH_NAME}|{DOTTED})(?:\[(\d+)\])?\}}")
 # {nodes_grid[0] * node_ranks[0]}: arithmetic of values (their parts, numbers; + - * / // % **, ( ), min() …) in
 # one placeholder; {{…}} writes it as it is. Only names (sbatch:NAME too), numbers, those signs inside (not ${…},
 # {a,b}, {1..3}, awk's)
@@ -114,10 +117,10 @@ ALWAYS_COLLECT = ["stdout", "stderr", "shipyard-run.txt", "shipyard.exit", CAPTU
 # (MACHINE%ENV: ENV) is {env_name} there (in the configuration's texts it stays {env})
 ENV_TOKEN = "\x00shipyard-env\x00"
 ENV_PH = re.compile(r"(?<![$\{])\{env\}(?!\})")
-CODE_ENV_PH = re.compile(r"(?<![$\{])\{([A-Za-z_][\w-]*)\.env\}(?!\})")  # ({CODE.env}: a run of several codes)
+CODE_ENV_PH = re.compile(rf"(?<![$\{{])\{{({CODE_NAME})\.env\}}(?!\}})")  # ({CODE.env}: a run of several codes)
 BUILD_PH = re.compile(r"(?<![$\{])\{(prefix|build|src)\}")  # (of the build: a run of several codes has one per code)
-SLOT_ENV_PH = re.compile(r"(?<![$\{])\{([A-Za-z_][\w-]*(?::[\w-]+)?)\.env\}(?!\})")  # ({CODE.env}, {CODE:VARIANT.env})
-ONE_BUILD_PH = re.compile(r"(?<![$\{])\{([A-Za-z_][\w-]*):([\w-]+)\.(env|prefix|build|src|variant)\}(?!\})")  # ({CODE:VARIANT.…})
+SLOT_ENV_PH = re.compile(rf"(?<![$\{{])\{{({CODE_NAME}(?::[\w-]+)?)\.env\}}(?!\}})")  # ({CODE.env}, {CODE:VARIANT.env})
+ONE_BUILD_PH = re.compile(rf"(?<![$\{{])\{{({CODE_NAME}):([\w-]+)\.(env|prefix|build|src|variant)\}}(?!\}})")  # ({CODE:VARIANT.…})
 FINAL = ("completed", "failed", "timeout", "oom", "node_fail", "cancelled", "preempted", "lost")
 FAILED = tuple(s for s in FINAL if s != "completed")
 

@@ -6,7 +6,7 @@ import shlex
 from collections import Counter
 
 from ..params import split_instance
-from .keys import ENV_TOKEN, ENV_PH, CODE_ENV_PH, BUILD_PH, SLOT_ENV_PH, ONE_BUILD_PH
+from .keys import ENV_TOKEN, ENV_PH, CODE_ENV_PH, BUILD_PH, SLOT_ENV_PH, ONE_BUILD_PH, CODE_NAME
 from .script import BLOCK_FOR, BLOCK_END, SKIP_LINE, script_header_end
 
 
@@ -203,7 +203,7 @@ def env_levels(text: str, several=()) -> list[str]:
       if x.endswith(")"):
         stack.pop()
   return out
-LAUNCH_PH = re.compile(r"(?<![$\{])\{(?:launcher|srun|prefix|build|[A-Za-z_][\w-]*(?::[\w-]+)?\.(?:prefix|build))\}")
+LAUNCH_PH = re.compile(rf"(?<![$\{{])\{{(?:launcher|srun|prefix|build|{CODE_NAME}(?::[\w-]+)?\.(?:prefix|build))\}}")
 
 
 def other_code_problem(n: int, ph: str, code: str, runs: str) -> str:

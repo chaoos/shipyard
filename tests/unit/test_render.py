@@ -259,6 +259,21 @@ CODES = """\
   needs = ["plainlib"]
   build = "make"
 
+  [codes.7]
+  path = "{code}"
+  machines = ["local"]
+  build = "make"
+  [codes.num]
+  path = "{code}"
+  machines = ["local"]
+  needs = ["7"]
+  configure = "./configure -DX={{7.prefix}} -DF='{{0.real}}'"
+  build = "make"
+  [codes.numbad]
+  path = "{code}"
+  needs = ["7"]
+  build = "make {{7.prefx}}"
+
   [codes.pin]
   path = "{code}"
   machines = ["local"]
@@ -488,9 +503,18 @@ class RenderTest(unittest.TestCase):
     self.assertEqual(self.last_line(r["build_sh"]), f"make T={self.dirs('default', 'tool', 'debug')['prefix']}")
     self.assertEqual(self.render("pin")["needs"], {"tool": "debug"})
 
+  def test_a_code_needed_by_a_numbered_id(self):
+    r = self.render("num", explain=True)
+    self.assertEqual(r["needs"], {"7": "default"})
+    # {7.prefix}: code 7's (needed); '{0.real}': no code 0 needed, as written (a Python format, not a placeholder)
+    self.assertEqual(self.last_line(r["configure_sh"]), f"./configure -DX={self.dirs('default', '7', 'default')['prefix']} -DF='{{0.real}}'")
+    ph = r["explain"]["placeholders"]
+    self.assertEqual(ph["7.prefix"]["source"], "of a code it needs")
+    self.assertNotIn("0.real", ph)
+
   def test_errors(self):
     cases = [("unk", {}, "unknown placeholder {nope}"), ("hide", {}, "vars.src would hide the built-in {src}"),
-             ("cyc1", {}, "circular needs"), ("nostar", {}, "needs a *"),
+             ("cyc1", {}, "circular needs"), ("nostar", {}, "needs a *"), ("numbad", {}, "unknown placeholder {7.prefx}"),
              ("prei", {}, "pre_install, but no install step"), ("nob", {}, "no build command"),
              ("tgt", {}, "codes.tgt.build_target"),  # (targets, but no command to build only some)
              ("tool", {"test": "t1"}, "codes.tool.test_target"),

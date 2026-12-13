@@ -12,8 +12,10 @@ from tests.support import Sandbox
 
 from shipyard.config import Config
 from shipyard.hub import NotFound
-from shipyard.studies import (Study, axis_values, calc, computed_order, counts_of, kept_of, merge_options, option_values,
-                              parse_list, ph_tokens, profile_command, range_values, resources_of, sbatch_options, split_key, time_hours,
+from shipyard.runs import program_paths, view_of
+from shipyard.studies import (ONE_BUILD_PH, Study, axis_values, calc, computed_order, counts_of, kept_of, merge_options,
+                              option_values, parse_list, ph_tokens, profile_command, range_values, resources_of,
+                              sbatch_options, split_key, time_hours,
                               zip_groups)
 
 HEAD = 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n'
@@ -153,6 +155,12 @@ class HelperTest(unittest.TestCase):
     with self.assertRaisesRegex(ValueError, "2 part"):
       Study.fill("{L[3]}", vals, "w")
     self.assertEqual(Study.fill("{zz} {n}", vals, "w", lenient=True), "{zz} 3")
+    # a code by a numbered id: {7.prefix} when code 7 is in the run; else digits are no code, as written ('{0.real}')
+    self.assertEqual(Study.fill("{7.prefix}/bin/x '{0.real}'", {**vals, "7.prefix": "/p7"}, "w"), "/p7/bin/x '{0.real}'")
+    with self.assertRaisesRegex(ValueError, r"unknown placeholder \{7\.prefx\}"):
+      Study.fill("{7.prefx}", {**vals, "7.prefix": "/p7"}, "w")
+    m = ONE_BUILD_PH.search("{launcher} {7:default.prefix}/bin/x")
+    self.assertEqual((m[1], m[2], m[3]), ("7", "default", "prefix"))
 
   def test_keys_of_trials_and_kept_trials(self):
     self.assertEqual(split_key("demo"), ("demo", False))
@@ -669,6 +677,11 @@ class StudyPlanTest(unittest.TestCase):
     sb.add_study("broken", HEAD + "repeats = 0\n", JOB)
     sb.add_study("twin1", 'name = "twin"\n' + HEAD, JOB)
     sb.add_study("twin2", 'name = "twin"\n' + HEAD, JOB)
+    sb.write("codes/7.toml", f'[codes.7]\npath = "{sb.code}"\nmachines = ["local"]\nbuild_system = "cmake"\n')  # (a numbered id)
+    sb.add_study("numbered", 'code = ["7", "demo"]\ntargets = ["local%default"]\nscript = "job.sh"\n'
+                             'run_groups = [["7:default", "demo:default"]]\n[axes]\nn = [1, 2]\n',
+                 "#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=10\n{7.env}\n{demo.env}\n"
+                 "{launcher} {7.prefix}/bin/seven --n {n} | python3 -c \"print('{0.real}'.format(2))\"\n{launcher} {demo.prefix}/bin/demo\n")
     with sb.patched_env():
       cls.y = sb.yard()
 
@@ -736,6 +749,21 @@ class StudyPlanTest(unittest.TestCase):
                      [("n=1", 2, ["variant=default_n=1", "variant=dbg_n=1"]), ("n=2", 2, ["variant=default_n=2", "variant=dbg_n=2"])])
     self.assertEqual(sorted((b["variant"], b["runs"]) for b in p["builds"]), [("dbg", 2), ("default", 2)])
     self.assertEqual(p["problems"], [])
+
+  def test_a_code_by_a_numbered_id_in_the_job_script(self):
+    p = self.plan("numbered")
+    self.assertEqual(p["problems"], [])
+    self.assertEqual([(r["slug"], r["instance"], r["problem"]) for r in p["runs"]],
+                     [("n=1", "7:default|demo:default", None), ("n=2", "7:default|demo:default", None)])
+    with self.sb.patched_env():
+      s = self.y.study("numbered")
+      run = self.y.runs_of(s)[0][0]
+      rr = self.y.resolve_run(s, run, "/R", None)
+    script = rr["script"]
+    self.assertIn(("{7.prefix}/bin/seven", "/R/envs/default/install/7/default/bin/seven"),
+                  program_paths(view_of(s, run), rr["values"]))  # (the programs it runs: code 7's too)
+    self.assertIn("# {7.env}: the build's environment", script)  # ({7.env}, {7.prefix}: code 7's; '{0.real}' as written)
+    self.assertIn("\nsrun /R/envs/default/install/7/default/bin/seven --n 1 | python3 -c \"print('{0.real}'.format(2))\"\n", script)
 
   def test_a_computed_value_that_does_not_divide_is_a_problem_of_its_point(self):
     p = self.plan("computed")

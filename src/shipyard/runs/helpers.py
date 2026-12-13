@@ -62,7 +62,7 @@ def run_limited(fn, timeout: float):
     raise ValueError(res)
   return res
 # a program of a build the job script runs: {prefix}/bin/app, {build}/app, {CODE.prefix}/bin/tool (up to a space, ;, |, &, …)
-PROGRAM_RE = re.compile(r"\{(?:prefix|build|[A-Za-z_][\w-]*\.(?:prefix|build))\}/[^\s;|&<>()'\"`]+")
+PROGRAM_RE = re.compile(r"\{(?:prefix|build|(?:[A-Za-z_][\w-]*|\d+)\.(?:prefix|build))\}/[^\s;|&<>()'\"`]+")
 
 
 def dir_kb(d: Path) -> int:

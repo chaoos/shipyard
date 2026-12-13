@@ -7,7 +7,7 @@ import shlex
 
 from .buildsys import (FLAGS as CMAKE_FLAGS, FLAG_PLACEHOLDERS, MACHINE_FLAGS, env_notes, machine_flags_table, SPEC, scan_cmake, scan_project, visible_presets, PH, cmake_commands, decided_by, merge_cmake, merge_system,
                        system_commands)
-from .config import PATTERN, PLACEHOLDER, PRE_KEYS, toml_name, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
+from .config import PATTERN, PLACEHOLDER, PRE_KEYS, toml_name, as_lines, elements_of, expand_patterns, not_a_code, recipe_hash, substitute, text_of
 from .logs import detect_build_type
 from .names import base_of, env_of, variant_dir
 from .params import instance_dir, recipe_id, split_instance
@@ -271,7 +271,7 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
     if t:
       used |= set(PH.findall(t["text"]))
   ph = {}
-  for n in sorted(used):
+  for n in sorted(n for n in used if not not_a_code(n, values)):  # ({0.real}: as written)
     if n in raw_src:
       i = raw_src[n]
       table = (f"machines.{m}.envs.{toml_name(e)}.vars" if n in evars else f"machines.{m}.vars") if i == 0 else f"{info[i]['table']}.vars"

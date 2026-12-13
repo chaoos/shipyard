@@ -124,7 +124,7 @@ TYPES = {  # key: (check, what it should be)
   "parallel": (lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
                "a number, 1 or more (the shell launcher: how many runs at once on the machine, of all studies)"),
 }
-PLACEHOLDER = re.compile(r"(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}")  # {name}, {code.name}; not ${VAR}
+PLACEHOLDER = re.compile(r"(?<!\$)\{((?:[A-Za-z_]\w*|\d+)\.[A-Za-z_]\w*|[A-Za-z_]\w*)\}")  # {name}, {code.name} ({7.prefix}); not ${VAR}
 # {name|pattern}: the pattern once per element of the var (* the element), separated by spaces; a plain value is
 # one element, an empty one, an empty list or a var that is not set: nothing. E.g. {kokkos_arch|-DKokkos_ARCH_*=ON}
 PATTERN = re.compile(r"(?<!\$)\{([A-Za-z_]\w*)\|([^{}]*)\}")
@@ -592,11 +592,20 @@ def expand_patterns(text: str, lists: dict, where: str) -> str:
   return PATTERN.sub(one, text)
 
 
+def not_a_code(name: str, values: dict) -> bool:
+  """{N.key} ({N:VARIANT.key}) of digits that no value names N.… (code N not needed, not in the run): no placeholder,
+  left as written (e.g. Python's '{0.real}'.format(z))."""
+  c = re.split(r"[.:]", name)[0]
+  return c.isdigit() and name not in values and not any(k.startswith((c + ".", c + ":")) for k in values)
+
+
 def substitute(text: str, values: dict, where: str, lists: dict | None = None) -> str:
   if lists is not None:
     text = expand_patterns(text, lists, where)
 
   def one(m):
+    if not_a_code(m[1], values):
+      return m[0]
     if m[1] not in values:
       raise ValueError(f"{where}: unknown placeholder {{{m[1]}}} (known: {', '.join(sorted(values))}; "
                        "a shell variable is ${NAME})")

@@ -54,7 +54,7 @@ function xref(x, l, o) {  // a layer's table: in the form, scrolls to its block;
 }
 // A command (or a part of one) with each {placeholder} in the colour of where its value comes from (hover: value and
 // source), as written or filled in; filled in only where that gives exactly the text the build runs (else that text).
-const PH_RE = /(^|[^$])\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}/g;
+const PH_RE = /(^|[^$])\{((?:[A-Za-z_]\w*|\d+)\.[A-Za-z_]\w*|[A-Za-z_]\w*)\}/g;
 function xph(x, tmpl, text) {
   tmpl = String(tmpl || '');
   if (xplFilled) {
