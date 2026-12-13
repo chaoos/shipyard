@@ -12,15 +12,16 @@ import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.j
 import {buildT, cT, mT, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint} from '../lib/paint.js';
+import {formatRoute} from '../lib/route.js';
 import {$, ago, api, badge, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
-import {canLeave, runsNew} from '../nav.js';
+import {canLeave, go, runsNew, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
 import {movable, valuesText} from './dialogs.js';
 import {RUN_FAILED, oldWhy, outdatedOf} from './facts.js';
 import {postHtml} from './post.js';
-import {DONE_CHIP, RUN_ENDED, UNDER_WAY, WARM_TIP, bOn, bselKey, countChips, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, trialStatesHtml, warmBadge} from './study.js';
+import {DONE_CHIP, RUN_ENDED, UNDER_WAY, WARM_TIP, bOn, bselKey, countChips, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, trialOn, trialStatesHtml, warmBadge} from './study.js';
 import {verifyHtml, verifyTabLabel} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
 export const FILES_TAB = '@files';  // (the tab Files: the browser of the run's files)
@@ -53,7 +54,7 @@ export async function loadRunLog() {
 export function renderRun() { renderRunList(); renderRunInnerKeep(); }
 export function renderRunList({poll = false} = {}) {
   const ph = placeholder(runList, {isEmpty: l => !l.length, empty: 'No studies yet: <b>+ New</b>.', retry: 'studies'});  // (loading, failed, none)
-  paint($('#run-list'), `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${ph ?? runList.map(st => `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
+  paint($('#run-list'), `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${ph ?? runList.map(st => `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="${esc(formatRoute({view: 'runs', study: st.name, trial: trialOn(st.name)}))}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc((st.codes || [st.code]).map(cT).join(', '))} · ${esc(st.targets.map(tT).join(', '))}`}</span>
     ${st.counts && Object.keys(st.counts).length || st.done ? `<span class="meta">${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, '', st.outdated)}</span>` : ''}
     ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')}${deletedHtml(runMeta.deleted)}`, {poll, again: () => renderRunList()});
@@ -149,10 +150,8 @@ function runInnerHtml() {
 export function wireRunList() {
   $('#run-list').addEventListener('click', ev => {
     if (!ev.target.closest('[data-rnew]')) return;
-    if (!canLeave()) return;
-    startNewStudy(); app.runSel = null; app.runData = null; app.runPost = null;
-    history.replaceState(history.state, '', '#/runs'); app.lastHash = location.hash;
-    renderRun();
+    if (!app.runNew || view !== 'run') return go({view: 'runs', isNew: true}, {load: false});  // (drawn now, not again once the list is in: what is typed stays)
+    if (canLeave()) { startNewStudy(); renderRun(); }  // (the new one shown: started again)
   });
 
   setInterval(() => document.querySelectorAll('[data-since]').forEach(e => { e.textContent = `${fmtSecs(Date.now() / 1000 - +e.dataset.since)} · ${e.dataset.post}`; }), 1000);

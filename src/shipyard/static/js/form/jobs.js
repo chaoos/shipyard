@@ -6,6 +6,7 @@ import {buildT, cT, reasonText, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {$, ago, api, esc, fmtBytes, itemsHtml} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
+import {go} from '../nav.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {buildIds, curUnit, errHtml, formCodes, sfld, sselect, tasksHint} from './fields.js';
@@ -285,7 +286,7 @@ export async function saveStudy(btn) {
     app.runFormDirty = false; app.runFormErr = null; app.runNew = false;
     toast(created ? `Study ${r.name} created: ${r.path.replace(/\/[^/]*$/, '')}` : 'Saved');
     if (created) app.runTab = 'runs';
-    if (r.name !== app.runSel) { location.hash = '#/runs/' + r.name; return; }
+    if (r.name !== app.runSel) { go({view: 'runs', study: r.name, tab: app.runTab}, {push: false}); return; }  // (created: in place of the new one)
     await loadStudyForm();
     return loadRun(true);
   } catch (e) { app.runFormErr = e.message; renderRunInnerKeep(); const ed = $('#study-form'); if (ed) ed.scrollIntoView({block: 'start'}); }

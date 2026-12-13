@@ -7,7 +7,7 @@ import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ago, api, esc, fmtMem, ico, mdLine, nfmt} from '../lib/util.js';
-import {view} from '../nav.js';
+import {go, view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
 // --- configuration ---------------------------------------------------------------------------------------
@@ -16,10 +16,13 @@ export const KINDS = {machines: 'Machine', codes: 'Code'};
 
 export async function loadConfig(poll = false) {  // (poll: from a poll or an event, not the user's own action)
   try { cfgData = await api('/api/config'); setTitles(cfgData.titles); } catch (e) { cfgData = {failed: e}; }  // (the list and the editor say so, with Retry)
+  const s = app.cfgSel;
+  if (view === 'config' && s && s.name && !isFailed(cfgData) && !cfgData[s.kind][s.name]) {  // (a link to one not there: the lists)
+    toast(`No ${s.kind.slice(0, -1)} ${s.name}`, {kind: 'error'});
+    return go({view: 'config', kind: s.kind}, {push: false});
+  }
   renderCfgList(poll); renderCfgEditor();
 }
-
-export function cfgHash(kind, name) { location.hash = kind ? `#/config/${kind}/${name || '_new'}` : '#/config'; }
 
 function renderCfgList(poll) {
   const d = cfgData;

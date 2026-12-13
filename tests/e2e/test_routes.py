@@ -1,9 +1,13 @@
 """The page's history: Back and Forward over its views, and leaving changes not saved (asked; refused, the entries
-stay as they were)."""
+stay as they were). Its routes: what is open and how it is looked at in the URL (a cell, its tab, an older build, the
+filter; a study's tab, a run; the configuration's), opening a thing a new entry, looking at it differently not; a route
+that is not one said so."""
 
+import re
 import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules
+from tests.e2e.test_submission_states import TARGET, Runs
 
 EDITOR = "#cfg-editor .editor"
 ROOT = f'{EDITOR} [data-cpanel="machine"] [data-f="root"]'
@@ -74,20 +78,20 @@ class HistoryTest(PageTest):
     self.assertEqual(where(pg), ["#/runs", 3, here[2]])
     self.assertEqual(len(asked), 3, asked)
 
-  def test_builds_link_from_no_hash_is_numbered(self):
-    """The Builds link on Builds with no hash ('#': the same location.hash, a new entry) has its number too, so a step
-    over it refused comes back to where it was."""
+  def test_builds_link_on_builds_adds_no_entry(self):
+    """The Builds link on Builds with no hash: no new entry (the route is the one shown); a step over several entries
+    refused comes back to where it was, accepted it lands on the first."""
     pg = self.open("")
     page_modules(pg)
+    length = where(pg)[2]
     pg.locator("#nav-builds").click()
-    until(pg, lambda: pg.evaluate("location.href.endsWith('#')"), "the entry '#'")
-    self.assertEqual(where(pg)[1], 1)
+    self.assertEqual(where(pg), ["", 0, length])
     pg.locator("#nav-config").click()
     pg.locator('#cfg-list a.item[href="#/config/machines/local"]').click()
     pg.wait_for_selector(ROOT)
     settled(pg)
     here = where(pg)
-    self.assertEqual(here[:2], ["#/config/machines/local", 3])
+    self.assertEqual(here[:2], ["#/config/machines/local", 2])
     pg.locator(ROOT).fill("/elsewhere")
     asked, answer = [], {"accept": False}
     pg.on("dialog", lambda d: (asked.append(d.message), d.accept() if answer["accept"] else d.dismiss()))
@@ -100,7 +104,7 @@ class HistoryTest(PageTest):
     pg.evaluate("history.go(-2)")
     expect(pg.locator("#v-builds")).to_be_visible()
     settled(pg)
-    self.assertEqual(where(pg), ["", 1, here[2]])
+    self.assertEqual(where(pg), ["", 0, here[2]])
 
   def test_hash_typed_in_refused_goes_back(self):
     """A hash typed in (a new entry) with changes not saved, refused: back to the editor, the entry typed in after it."""
@@ -115,6 +119,138 @@ class HistoryTest(PageTest):
     self.assertEqual(where(pg)[:2], ["#/config/machines/local", 0])
     expect(pg.locator(ROOT)).to_have_value("/elsewhere")
     self.assertTrue(pg.evaluate("!document.querySelector('#v-config').hidden"))
+
+
+CELL = 'td.cell[data-code="demo"][data-machine="local%default"][data-variant="default"]'
+ON = re.compile(r"\bon\b")
+
+
+class RoutesTest(Runs, PageTest):
+  """Two builds of demo (d1, then d2) and demo's runs, completed."""
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      cls.d1 = cls.build_demo()
+      cls.d2 = cls.build_demo()
+      cls.sb.post("/api/study/demo/submit", {"mode": "fill", "on": [TARGET]})
+      cls.sb.wait_for(lambda: (rs := cls.sb.get("/api/study/demo")["runs"]) and all(r["run"] and r["run"]["state"] == "completed" for r in rs),
+                      300, every=0.5, msg="demo: its runs completed")
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def hash(self, pg):
+    return pg.evaluate("location.hash")
+
+  def test_cell_and_its_tab(self):
+    """A cell opened: a new entry, its route; a tab: the same entry, in the URL (a reload shows it); Back: before the
+    cell."""
+    pg = self.open("")
+    page_modules(pg)
+    pg.locator(CELL).locator(".badge").click()
+    expect(pg.locator("#detail .detail h3")).to_have_accessible_name("demo@local%default")
+    self.assertEqual(where(pg)[:2], ["#demo@local%25default", 1])
+    self.assertEqual(self.hash(pg), pg.evaluate("shipyard.cellHash({code: 'demo', machine: 'local%default', variant: 'default'})"))
+    pg.locator('#detail [data-tab="env"]').click()
+    self.assertEqual(where(pg)[:2], ["#demo@local%25default?tab=env", 1])
+    pg.reload()
+    expect(pg.locator('#detail [data-tab="env"]')).to_have_class(ON)
+    expect(pg.locator("#detail .detail h3")).to_have_accessible_name("demo@local%default")
+    pg.go_back()
+    expect(pg.locator("#detail .detail")).to_have_count(0)
+    self.assertEqual(self.hash(pg), "")
+    expect(pg.locator(CELL)).not_to_have_class(re.compile(r"\bsel\b"))
+
+  def test_older_build_picked(self):
+    """An older build of History: #/build/ID, a new entry; Back: the cell's newest again."""
+    pg = self.open("#demo@local%25default", wait=f'#detail .hist [data-b="{self.d1}"]')
+    expect(pg.locator(f'#detail .hist [data-b="{self.d2}"]')).to_have_class(ON)
+    pg.locator(f'#detail .hist [data-b="{self.d1}"]').click()
+    expect(pg.locator(f'#detail .hist [data-b="{self.d1}"]')).to_have_class(ON)
+    self.assertEqual(self.hash(pg), f"#/build/{self.d1}")
+    pg.go_back()
+    expect(pg.locator(f'#detail .hist [data-b="{self.d2}"]')).to_have_class(ON)
+    self.assertEqual(self.hash(pg), "#demo@local%25default")
+    pg.go_forward()
+    expect(pg.locator(f'#detail .hist [data-b="{self.d1}"]')).to_have_class(ON)
+
+  def test_unknown_route_said(self):
+    pg = self.open("#/nope")
+    expect(pg.locator(".toast[role=alert]")).to_contain_text("No such page: #/nope")
+    expect(pg.locator("#v-builds")).to_be_visible()
+    self.assertEqual(self.hash(pg), "")
+    pg.evaluate("location.hash = '#/config/bogus'")  # (typed in: the same)
+    expect(pg.locator(".toast[role=alert]").last).to_contain_text("No such page: #/config/bogus")
+    pg.wait_for_function("() => location.hash === ''")
+
+  def test_filter_in_the_url(self):
+    """What is typed in the filter: in the URL once typing paused (the entry the same); the URL in a page that remembers
+    no filter: that filter."""
+    pg = self.open("")
+    pg.locator("#mq").fill("quda")
+    pg.wait_for_function("() => location.hash.endsWith('?q=quda')")
+    self.assertEqual(where(pg)[:2], ["#?q=quda", 0])
+    pg.locator('#mchips [data-mst="failed"]').click()
+    self.assertEqual(self.hash(pg), "#?q=quda&st=failed")
+    fresh = self.open("#?q=quda")
+    expect(fresh.locator("#mq")).to_have_value("quda")
+    expect(fresh.locator(CELL)).to_have_count(0)
+
+  def test_study_tab_and_run(self):
+    """A study's tab: in the URL, a reload shows it; a run opened: its route, a new entry, a reload shows it; closed:
+    the study's route."""
+    pg = self.open("#/runs/demo", wait="#run-view [data-rtab]")
+    pg.locator('[data-rtab="plot"]').first.click()
+    self.assertEqual(where(pg)[:2], ["#/runs/demo/plot", 0])
+    pg.reload()
+    expect(pg.locator('[data-rtab="plot"]').first).to_have_class(ON)
+    pg.locator('[data-rtab="runs"]').first.click()
+    self.assertEqual(self.hash(pg), "#/runs/demo")
+    rc = pg.locator("#run-view td.rc[data-rid]").first
+    rid = rc.get_attribute("data-rid")
+    rc.click()
+    expect(pg.locator('#run-view [data-run="closelog"]')).to_be_visible()
+    self.assertEqual(where(pg)[:2], [f"#/runs/demo/run/{rid}", 1])
+    pg.reload()
+    expect(pg.locator('#run-view [data-run="closelog"]')).to_be_visible()
+    expect(pg.locator(f'#run-view td.rc.sel[data-rid="{rid}"]')).to_have_count(1)
+    pg.locator('#run-view [data-run="closelog"]').click()
+    self.assertEqual(where(pg)[:2], ["#/runs/demo", 1])
+    pg.go_back()
+    expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(0)
+    self.assertEqual(self.hash(pg), "#/runs/demo")
+
+  def test_settings_step_and_config_routes(self):
+    """A study's settings step and a machine's or code's step or tab: in the URL, and opened by it; a machine not
+    there: said, the lists shown."""
+    pg = self.open("#/runs/demo/settings/script", wait='#study-form .stabs [data-sftab="script"].on')
+    expect(pg.locator('[data-sfpanel="script"]')).to_be_visible()
+    pg.locator('#study-form .stabs [data-sftab="outputs"]').click()
+    self.assertEqual(self.hash(pg), "#/runs/demo/settings/outputs")
+    pg = self.open("#/config/codes/demo/where", wait='#cfg-editor .csteps [data-cstep="where"].on')
+    expect(pg.locator('#cfg-editor [data-cpanel="where"]')).to_be_visible()
+    pg.locator('#cfg-editor .csteps [data-cstep="build"]').click()
+    self.assertEqual(self.hash(pg), "#/config/codes/demo/build")
+    pg.locator('#cfg-editor [data-ctab="toml"]').click()
+    self.assertEqual(self.hash(pg), "#/config/codes/demo/toml")
+    pg = self.open("#/config/machines/nosuch")
+    expect(pg.locator(".toast[role=alert]")).to_contain_text("No machine nosuch")
+    pg.wait_for_function("() => location.hash === '#/config/machines'")
+    expect(pg.locator("#cfg-list a.item").first).to_be_visible()
+    expect(pg.locator("#cfg-editor")).to_contain_text("Choose a machine or code")
+
+  def test_links_are_numbered(self):
+    """A link to a route clicked: a new entry with its number (as go() writes it); the page's title says where."""
+    pg = self.open("#/runs")
+    pg.locator('#run-list a.item[href="#/runs/demo"]').click()
+    expect(pg.locator("#run-view h3")).to_contain_text("demo")
+    self.assertEqual(where(pg)[:2], ["#/runs/demo", 1])
+    self.assertEqual(pg.title(), "demo · Runs · Shipyard")
+    pg.locator("#nav-config").click()
+    self.assertEqual(where(pg)[:2], ["#/config", 2])
+    self.assertEqual(pg.title(), "Configuration · Shipyard")
 
 
 if __name__ == "__main__":

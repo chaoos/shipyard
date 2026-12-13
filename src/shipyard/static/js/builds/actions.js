@@ -5,7 +5,7 @@ import {reveal, revealSel} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, api, esc, pulse, q} from '../lib/util.js';
 import {refresh, state} from '../live.js';
-import {setHash, view} from '../nav.js';
+import {syncRoute, view} from '../nav.js';
 import {loadCell, logPhase, renderDetail, resetLog, targetText, testText} from './detail.js';
 import {markUnread, mv, renderMatrix, renderPop, saveMv} from './matrix.js';
 // --- actions ------------------------------------------------------------------------------------------
@@ -112,14 +112,14 @@ export function wireActions() {
       const id = cell.dataset.id ? +cell.dataset.id : null;
       if (!same || id) { app.shownBuild = id; resetLog(); app.cellData = null; app.tab = 'log'; $('#detail').innerHTML = ''; }
       app.revealPending = false;  // (chosen here: brought into sight here)
-      setHash(); renderMatrix(); await loadCell();
+      syncRoute({push: !same || !!id}); renderMatrix(); await loadCell();  // (opened: a new entry)
       if (!same) { if (id) revealSel(); reveal($('#detail'), {block: 'start'}); }  // (a Recent row's cell: maybe off to the side)
       return;
     }
     const hb = t.closest('.hist [data-b]');
-    if (hb) { app.shownBuild = +hb.dataset.b; resetLog(); app.tab = 'log'; return renderDetail(); }
+    if (hb) { app.shownBuild = +hb.dataset.b; resetLog(); app.tab = 'log'; renderDetail(); return syncRoute({push: true}); }  // (another build: #/build/ID, or the cell's own for the one it opens on)
     const tb = t.closest('[data-tab]');
-    if (tb && tb.dataset.tab) { app.tab = tb.dataset.tab; return renderDetail(); }
+    if (tb && tb.dataset.tab) { app.tab = tb.dataset.tab; renderDetail(); return syncRoute(); }
     const pn = t.closest('[data-pane]');
     if (pn) { app.logPane = pn.dataset.pane === logPhase && app.cellData && app.cellData.builds.some(x => x.id === app.shownBuild && ACTIVE.includes(x.state)) ? null : pn.dataset.pane; return renderDetail(); }
     const rc = t.closest('[data-rcheck], [data-rfetch]');
@@ -142,7 +142,7 @@ export function wireActions() {
     if (act && app.sel) {
       const what = act.dataset.do;
       if (what === 'reload') { app.cellData = null; renderDetail(); return loadCell(); }  // (Try again: a failed load)
-      if (what === 'close' || what === 'unread') { if (what === 'unread') markUnread(app.sel); app.sel = null; app.cellData = null; setHash(); renderDetail(); return renderMatrix(); }
+      if (what === 'close' || what === 'unread') { if (what === 'unread') markUnread(app.sel); app.sel = null; app.cellData = null; syncRoute(); renderDetail(); return renderMatrix(); }
       if (what === 'update') return build([app.sel], what);
       if (what === 'test') return runTests([app.sel]);
       if (what === 'clean') { const s0 = {...app.sel}, a = await askClean(s0); return a ? stage([s0], 'clean', undefined, a.install) : undefined; }
@@ -172,7 +172,7 @@ export function wireActions() {
           const r = await api('/api/check', app.sel);
           toast((r.missing.length ? `Not set there: ${r.missing.join(', ')}. ` : r.requires_env.length ? 'The required variables are set. ' : '')
             + (r.build === null ? 'Never built: nothing to compare with' : r.diff.length ? `The environment changed since build ${r.build}` : `The environment is as for build ${r.build}`), 6000);
-          pend.delete(key); app.tab = 'fp'; await loadCell(); renderDetail();
+          pend.delete(key); app.tab = 'fp'; syncRoute(); await loadCell(); renderDetail();
         } catch (e) { pend.delete(key); toastError(e); renderDetail(); }
         return;
       }

@@ -5,13 +5,14 @@ import {readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, titleOf} from '../lib/names.js';
+import {parseRoute} from '../lib/route.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, ico, pulse, sortedJson} from '../lib/util.js';
-import {canLeave, view} from '../nav.js';
+import {canLeave, go, syncRoute, view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
-import {KINDS, cfgData, cfgHash, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
+import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
@@ -210,7 +211,7 @@ async function cfgAction(what) {
       const also = r.also && r.also.length ? ` Also rewritten: ${[of('codes').length ? 'codes ' + some(of('codes')) : '', of('studies').length ? 'studies ' + some(of('studies')) : ''].filter(Boolean).join('; ')}.` : '';
       toast(`Saved ${r.title}: ${r.file}.` + moved + also, moved || also ? 8000 : 3000);
       await loadConfig();
-      if (r.id !== name) { app.cfgTabNext = app.cfgTab; cfgHash(kind, r.id); }  // (added: its id given; on the tab it was saved from)
+      if (r.id !== name) go({view: 'config', kind, name: r.id, tab: app.cfgTab}, {push: false});  // (added: its id given, in place of the new one; on the tab it was saved from)
     } else if (what === 'delete') {
       const t = titleOf(kind, name), e = cfgData[kind][name];
       if (e.named_in && e.named_in.length) {  // (refused: not asked first)
@@ -221,7 +222,7 @@ async function cfgAction(what) {
       const runs = e.studies && e.studies.length ? ` Studies ${e.studies.map(s => s.title).join(', ')} run there: they no longer plan without it.` : '';
       if (!confirm(`Delete ${kind.slice(0, -1)} ${t}? (Its builds stay on the machines and in the history.)${runs}`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
-      toast(`Removed ${t} from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; cfgHash(); await loadConfig();
+      toast(`Removed ${t} from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; go({view: 'config'}, {push: false});
     } else if (what === 'test') {
       cfgShowOut('<p class="meta">Testing…</p>');
       const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
@@ -266,7 +267,9 @@ export function wireConfigEditor() {
   document.addEventListener('click', ev => {
     const t = ev.target;
     const li = t.closest('#cfg-list a.item[href]');  // (a removed one: its history opened, nothing left; asked as one is restored)
-    if (li && li.getAttribute('href') === location.hash) {  // (the one shown: discarded, as it is again)
+    const lr = li && parseRoute(li.getAttribute('href')), s = app.cfgSel;
+    if (lr && s && lr.kind === s.kind && lr.name === s.name) {  // (the one shown: discarded, as it is again)
+      ev.preventDefault();
       if (cfgChanged() && leaveCfg()) { app.cfgShown = null; renderCfgEditor(); }
       return;
     }
@@ -274,9 +277,9 @@ export function wireConfigEditor() {
     const rh = t.closest('[data-renamed-hide]');
     if (rh) { renamedHide(rh.dataset.renamedHide); return; }
     const n = t.closest('[data-cfg-new]');
-    if (n) { if (leaveCfg()) { app.cfgTab = 'form'; app.cfgShown = null; cfgHash(n.dataset.cfgNew); } return; }
+    if (n) { if (leaveCfg()) { app.cfgShown = null; go({view: 'config', kind: n.dataset.cfgNew, isNew: true}); } return; }
     const ct = t.closest('[data-ctab]');
-    if (ct) { if (ct.dataset.ctab !== app.cfgTab && leaveCfg()) { app.cfgTab = ct.dataset.ctab; renderCfgEditor(); } return; }
+    if (ct) { if (ct.dataset.ctab !== app.cfgTab && leaveCfg()) { app.cfgTab = ct.dataset.ctab; renderCfgEditor(); syncRoute(); } return; }
     if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { app.cfgRestore = null; app.cfgShown = null; renderCfgEditor(); } return; }
     const c = t.closest('[data-cfg]');
     if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(app.cfgSel.name); return; }  // (in the background: cleanLoad follows it)

@@ -9,7 +9,7 @@ import {isFailed} from '../lib/load.js';
 import {toast} from '../lib/toast.js';
 import {$, ago, api, badge, cls, esc, fmtWhen, ico} from '../lib/util.js';
 import {refreshSoon} from '../live.js';
-import {view} from '../nav.js';
+import {go, view} from '../nav.js';
 import {RUN_FAILED, countEntries} from './facts.js';
 import {brRefresh, loadRunLog, renderRunInnerKeep, renderRunList} from './view.js';
 import {loadVerify} from './verify.js';
@@ -46,11 +46,26 @@ export const needsBuild = b => !['up to date', 'running', 'starting', 'queued', 
 // Trials (trial runs: Try) or the real runs: what the study's tabs show and act on, per study (as chosen last; not
 // chosen yet: trials while a study has trial runs and no real ones)
 let runTrialMap = {}; try { runTrialMap = JSON.parse(localStorage.getItem('shipyard.trialmode') || '{}') || {}; } catch (e) { runTrialMap = {}; }
-const inTrial = () => runTrialMap[app.runSel] === true;
+export const trialOn = name => runTrialMap[name] === true;
+export const inTrial = () => trialOn(app.runSel);
 export function setTrial(on) { runTrialMap[app.runSel] = !!on; try { localStorage.setItem('shipyard.trialmode', JSON.stringify(runTrialMap)); } catch (e) { /* (not kept) */ } }
 // a kept trial shown instead of the trial now (the trial runs as they were before a Try replaced some): K, per study
 export const runKept = {};
-const keptSel = () => inTrial() && runKept[app.runSel] || null;
+export const keptSel = () => inTrial() && runKept[app.runSel] || null;
+// the trial or the real runs as the URL says (no trial in it: the real runs; one never chosen stays so, for loadRun
+// to choose); whether that changed what the study shows
+export function trialFromRoute(trial, kept) {
+  const was = trialArg();
+  if (trial) { if (!inTrial()) setTrial(true); if (kept) runKept[app.runSel] = kept; else delete runKept[app.runSel]; }
+  else if (inTrial()) setTrial(false);
+  return trialArg() !== was;
+}
+// what was shown of the trial or the real runs, gone with a switch between them (the run open, the results)
+export function trialReset() {
+  app.runPick = null; app.runLog = null; app.runLogTab = null; app.runData = null;
+  if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; app.runPost.rel = null; }
+  if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; app.runPlot.pick = null; }
+}
 export const trialArg = () => inTrial() ? (keptSel() ? `kept:${keptSel()}` : true) : false;  // (what the server's trial is)
 const trialQ = () => inTrial() ? (keptSel() ? `?trial=kept:${keptSel()}` : '?trial=1') : '';
 const keptLabel = x => `kept ${x.k} · ${fmtWhen(x.at)} · ${x.runs} run${x.runs !== 1 ? 's' : ''}`;
@@ -120,6 +135,7 @@ export async function loadRun(now) {
       if (runTrialMap[want] === undefined && !d.error && d.trial_runs && !d.runs.some(r => r.run) && !(d.gone || []).length) {
         setTrial(true); d = await study();
         if (moved()) return;
+        go({trial: true}, {merge: true, push: false, apply: false});  // (the URL says so)
       }
       app.runData = d;
     }

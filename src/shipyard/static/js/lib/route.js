@@ -1,0 +1,110 @@
+// The page's routes: what the URL's hash says is shown, read (parseRoute) and written (formatRoute) one way. A route
+// is one of
+//   {view: 'builds', cell: {code, machine, variant} | null, alts: [[c, m, v] …], build: ID | null, tab, q, st, m, c}
+//   {view: 'runs', study | null, isNew, tab, step, run: ID | null, trial, kept: K | null}
+//   {view: 'runid', run: ID}  (a run by its id alone)
+//   {view: 'config', kind | null, name | null, isNew, tab, step}
+//   {view: 'unknown', raw}
+// The hash: a path, then ?query. Builds: '' (no cell), CELL = code[:variant]@machine[%25env], /build/ID; ?tab= q= st=
+// m= c= (the detail's tab, the filter typed, the state chip, the machines and codes picked). Runs: /runs, /runs/+new,
+// /runs/STUDY[/TAB[/STEP]], /runs/STUDY/run/ID; ?trial or ?kept=K. /run/ID: a run; /run/NAME: an old link, a study.
+// Config: /config[/KIND[/NAME|_new[/toml|history|STEP]]]. What is as it is anyway (tab log, runs, form; the first
+// step) is not written; a segment more than a route has is dropped (its base shown). Pure: no imports, no DOM.
+const BUILD_TABS = ['log', 'env', 'configure', 'build', 'install', 'test', 'conflog', 'why', 'warn', 'fp', 'next'];
+const ST_KEYS = ['new', 'stale', 'failed', 'running', 'never', 'remote'];
+const RUN_TABS = ['runs', 'builds', 'process', 'plot', 'results', 'settings'];
+const FORM_STEPS = ['where', 'patch', 'varies', 'repeats', 'build', 'files', 'script', 'preview', 'outputs', 'summary'];
+const CFG_TABS = ['form', 'toml', 'history'];
+const CFG_STEP_KEYS = {machines: ['machine', 'builds', 'envs', 'run', 'runenvs', 'summary'],
+  codes: ['code', 'where', 'env', 'build', 'tunnel', 'by', 'on', 'variants', 'run', 'summary']};
+const CELL_RE = /^[\w.-]+(:[\w.\/:-]+)?@[\w.%\/:-]+$/;
+
+// the readings of code@machine:variant or code:variant@machine (each part may be left out): names may have
+// colons (gnu:12), so code@daint%gnu:12:debug is daint%gnu with 12:debug, or daint%gnu:12 with debug
+export function specSplits(t) {
+  const at = t.indexOf('@'), left = at < 0 ? t : t.slice(0, at), right = at < 0 ? '' : t.slice(at + 1);
+  const c = left.indexOf(':'), code = c < 0 ? left : left.slice(0, c), variant = c < 0 ? '' : left.slice(c + 1);
+  if (c >= 0 || at < 0) return [[code, right, variant]];
+  const out = [[code, right, '']];
+  for (let i = 0; i < right.length; i++) if (right[i] === ':') out.push([code, right.slice(0, i), right.slice(i + 1)]);
+  return out;
+}
+const dec = x => { try { return decodeURIComponent(x); } catch { return x; } };  // (a bare % typed in: as it is)
+// a value in the query: what a hash may hold as it is (@ : , /) left so, to stay readable
+const enc = x => encodeURIComponent(x).replace(/%(40|3A|2C|2F)/g, s => decodeURIComponent(s));
+function readQuery(s) {
+  const o = {};
+  for (const kv of s.split('&')) {
+    if (!kv) continue;
+    const i = kv.indexOf('=');
+    o[dec(i < 0 ? kv : kv.slice(0, i))] = i < 0 ? '' : dec(kv.slice(i + 1));
+  }
+  return o;
+}
+const builds = (cell, alts, build, o) => ({view: 'builds', cell, alts, build, tab: BUILD_TABS.includes(o.tab) ? o.tab : 'log',
+  q: o.q || '', st: ST_KEYS.includes(o.st) ? o.st : '', m: o.m || '', c: o.c || ''});
+const runs = (study, o, more = {}) => ({view: 'runs', study, isNew: false, tab: 'runs', step: null, run: null,
+  trial: 'trial' in o || /^\d+$/.test(o.kept || ''), kept: /^\d+$/.test(o.kept || '') ? +o.kept : null, ...more});
+const config = (kind, name, isNew, tab, step) => ({view: 'config', kind, name, isNew, tab, step});
+
+export function parseRoute(hash) {
+  const raw = (hash || '').replace(/^#/, ''), qi = raw.indexOf('?');
+  let path = qi < 0 ? raw : raw.slice(0, qi);
+  const o = readQuery(qi < 0 ? '' : raw.slice(qi + 1)), unknown = {view: 'unknown', raw};
+  if (!path.startsWith('/') && dec(path).startsWith('/')) path = dec(path);  // (a hash encoded as a whole)
+  if (!path || path === '/') return builds(null, [], null, o);
+  if (!path.startsWith('/')) {
+    const h = dec(path);
+    if (!CELL_RE.test(h)) return unknown;
+    const alts = specSplits(h), [c, m, v] = alts[0];
+    return builds({code: c, machine: m, variant: v || 'default'}, alts, null, o);
+  }
+  const s = path.slice(1).split('/').map(dec);
+  if (s[0] === 'build') return /^\d+$/.test(s[1] || '') ? builds(null, [], +s[1], o) : unknown;
+  if (s[0] === 'run' && /^\d+$/.test(s[1] || '')) return {view: 'runid', run: +s[1]};
+  if (s[0] === 'run' || s[0] === 'runs') {
+    if (!s[1]) return runs(null, o);
+    if (s[1] === '+new' && s[0] === 'runs') return runs(null, o, {isNew: true});
+    if (!/^[\w.-]+$/.test(s[1])) return unknown;
+    if (s[0] === 'run') return runs(s[1], o);  // (the old link of a study)
+    if (s[2] === 'run' && /^\d+$/.test(s[3] || '')) return runs(s[1], o, {run: +s[3]});
+    const tab = RUN_TABS.includes(s[2]) ? s[2] : 'runs';
+    const step = tab === 'settings' && FORM_STEPS.includes(s[3]) && s[3] !== FORM_STEPS[0] ? s[3] : null;
+    return runs(s[1], o, {tab, step});
+  }
+  if (s[0] === 'config') {
+    if (!s[1]) return config(null, null, false, 'form', null);
+    if (!(s[1] in CFG_STEP_KEYS)) return unknown;
+    if (!s[2]) return config(s[1], null, false, 'form', null);
+    if (!/^[\w-]+$/.test(s[2])) return unknown;
+    const isNew = s[2] === '_new', steps = CFG_STEP_KEYS[s[1]];
+    const tab = CFG_TABS.includes(s[3]) ? s[3] : 'form', step = tab === 'form' && steps.includes(s[3]) && s[3] !== steps[0] ? s[3] : null;
+    return config(s[1], isNew ? null : s[2], isNew, tab, step);
+  }
+  return unknown;
+}
+
+// the hash of a route (fields left out: as a parse without them gives); '#' alone: Builds, nothing in it
+export function formatRoute(r) {
+  const qs = kv => { const s = kv.filter(([, v]) => v !== '' && v != null).map(([k, v]) => v === true ? k : `${k}=${enc(String(v))}`).join('&'); return s ? '?' + s : ''; };
+  if (r.view === 'builds') {
+    const c = r.cell, path = r.build != null ? `/build/${r.build}`
+      : c ? `${c.code}${c.variant && c.variant !== 'default' ? ':' + c.variant : ''}@${c.machine.replace(/%/g, '%25')}` : '';
+    return '#' + path + qs([['tab', r.tab === 'log' ? '' : r.tab], ['q', r.q], ['st', r.st === 'all' ? '' : r.st], ['m', r.m], ['c', r.c]]);
+  }
+  if (r.view === 'runs') {
+    const sub = r.run != null ? `/run/${r.run}` : r.tab && r.tab !== 'runs'
+      ? `/${r.tab}${r.tab === 'settings' && r.step && r.step !== FORM_STEPS[0] ? '/' + r.step : ''}` : '';
+    return '#/runs' + (r.isNew ? '/+new' : r.study ? `/${encodeURIComponent(r.study)}${sub}` : '')
+      + qs([r.kept != null ? ['kept', r.kept] : ['trial', !!r.trial || '']]);
+  }
+  if (r.view === 'runid') return `#/run/${r.run}`;
+  if (r.view === 'config') {
+    const steps = CFG_STEP_KEYS[r.kind] || [], one = r.isNew ? '_new' : r.name;
+    const sub = r.tab && r.tab !== 'form' ? '/' + r.tab : r.step && r.step !== steps[0] && steps.includes(r.step) ? '/' + r.step : '';
+    return '#/config' + (r.kind ? `/${r.kind}` + (one ? `/${one}${sub}` : '') : '');
+  }
+  return '#' + (r.raw || '');
+}
+// a cell's own route (the default variant left out; the % of M%E written %25: the URL's escape of itself)
+export const cellHash = cell => formatRoute({view: 'builds', cell, tab: 'log'});

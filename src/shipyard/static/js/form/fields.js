@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {buildT, cT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {$, esc, mdHtml} from '../lib/util.js';
+import {syncRoute} from '../nav.js';
 import {plotDirty} from '../plot/data.js';
 import {loadPost, postDirty} from '../runs/post.js';
 import {loadStudyForm, runToml} from '../runs/study.js';
@@ -70,7 +71,7 @@ export async function errGo(sp) {  // (Settings, the form, the field: the line o
   if (app.runTab !== 'settings' && !(app.runData && app.runData.error)) {
     if (app.runTab === 'process' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
     if (app.runTab === 'plot' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
-    app.runTab = 'settings';
+    app.runTab = 'settings'; syncRoute();
     if (app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
     renderRun();
   }
@@ -99,7 +100,7 @@ async function ppGo(name, file) {  // (Post-process, the value taken of this nam
   if (app.runTab !== 'process') {
     if (app.runTab === 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return;
     if (app.runTab === 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
-    app.runTab = 'process';
+    app.runTab = 'process'; syncRoute();
     renderRun();
     if (!app.runPost || app.runPost.name !== app.runSel) await loadPost();
   }

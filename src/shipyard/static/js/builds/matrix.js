@@ -6,7 +6,7 @@ import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.
 import {paint} from '../lib/paint.js';
 import {$, ago, badge, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText} from '../lib/util.js';
 import {state} from '../live.js';
-import {renderNav, view} from '../nav.js';
+import {renderNav, syncRoute, view} from '../nav.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
 import {btChip, memText, progBar, progText, testChip, warnChip} from './detail.js';
 // --- matrix -----------------------------------------------------------------------------------------
@@ -26,6 +26,13 @@ const ACTIVE_STATES = ['running', 'starting', 'queued'];
 const ST_CHIPS = [['new', 'new', c => isNew(c) || newShown.has(seenKey(c))], ['stale', 'stale', c => c.state === 'stale'], ['failed', 'failed', c => ['failed', 'lost', 'skipped'].includes(c.state)],
   ['running', 'running', c => ACTIVE_STATES.includes(c.state) || (c.active && c.active.length > 0)], ['never', 'never built', c => c.state === 'never built'],
   ['remote', 'remote ahead', c => !!c.remote_behind]];
+// the filter as a link gives it (a route with any of q, st, m, c: the whole filter, remembered as typed)
+export function setFilter(r) {
+  Object.assign(mv, {q: r.q, st: r.st || 'all', ms: r.m.split(',').filter(Boolean), cs: r.c.split(',').filter(Boolean)});
+  $('#mq').value = mv.q; saveMv();
+}
+// the cells of a state chip's (the page's title counts those running and failed)
+export const stCount = k => { const f = ST_CHIPS.find(x => x[0] === k)[2]; return state ? state.rows.flatMap(r => Object.values(r.cells)).filter(f).length : 0; };
 const RANK = {failed: 0, lost: 0, skipped: 0, stale: 1, running: 2, starting: 2, queued: 2, 'never built': 3, configured: 4, cleaned: 4, checking: 5, 'up to date': 6};
 const rank = c => RANK[c.state] ?? 5;
 const mOf = c => c.machine.split('%')[0];
@@ -297,7 +304,7 @@ export function renderMatrix({poll = false} = {}) {
 export function wireMatrix() {
   document.addEventListener('click', ev => {
     const t = ev.target;
-    const set = (k, v) => { mv[k] = v; saveMv(); renderMatrix(); };
+    const set = (k, v) => { mv[k] = v; saveMv(); renderMatrix(); syncRoute(); };
     const a = t.closest('[data-mst]'); if (a) { newShown.clear(); return set('st', a.dataset.mst === mv.st ? 'all' : a.dataset.mst); }
     if (t.closest('[data-mclear]')) { newShown.clear(); mv.st = 'all'; mv.ms = []; mv.cs = []; $('#mq').value = ''; return set('q', ''); }
     const pk = t.closest('[data-mpick]');
@@ -314,7 +321,12 @@ export function wireMatrix() {
   }, true);
 }
 export function wireFilter() {
-  document.addEventListener('input', ev => { if (ev.target.id === 'mq') { mv.q = ev.target.value; saveMv(); renderMatrix(); } });
+  let later = null;  // (the URL: once typing paused)
+  document.addEventListener('input', ev => {
+    if (ev.target.id !== 'mq') return;
+    mv.q = ev.target.value; saveMv(); renderMatrix();
+    clearTimeout(later); later = setTimeout(() => { if (view === 'builds') syncRoute(); }, 300);
+  });
   $('#mq').value = mv.q;
 }
 

@@ -477,7 +477,7 @@ class StudyFormTest(PageTest):
     expect(self.banner_err(pg)).to_be_visible()
     expect(self.banner_err(pg)).to_contain_text("targets")
     self.assertEqual({p.name for p in self.sb.studies.iterdir()}, before)
-    self.assertEqual(pg.evaluate("location.hash"), "#/runs")
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/+new")
     page_modules(pg)
     self.assertEqual(pg.evaluate("shipyard.readStudyForm().title"), "No machine")  # (the form kept, to put right)
     self.assertNotIn("No machine", [s.get("title") for s in self.sb.get("/api/studies")["studies"]])
@@ -693,8 +693,8 @@ class StudyFormTest(PageTest):
     self.assertEqual(len(asked), 2, asked)
 
   def test_leaving_by_a_link_refused_keeps_the_entries(self):
-    """The Builds link with changes not saved, refused: the study's form as it was, the same URL; Back and Forward go
-    where they went (the entry before it, the link's entry after it), not to a copy of the study's."""
+    """The Builds link with changes not saved, refused: the study's form as it was, the same URL and entries (no entry
+    for the link); Back and Forward go where they went; the link once nothing is left unsaved: Builds."""
     pg = self.open("#/runs")
     page_modules(pg)
     pg.evaluate("location.hash = '#/runs/back'")
@@ -702,12 +702,14 @@ class StudyFormTest(PageTest):
     pg.wait_for_selector("#study-form .stabs [data-sftab]")
     self.tab(pg, "varies")
     self.axis_values(pg).fill("1, 2, 9")
+    here = pg.evaluate("[location.hash, history.length]")
+    self.assertEqual(here[0], "#/runs/back/settings/varies")
     asked, answer = [], {"accept": False}
     pg.on("dialog", lambda d: (asked.append(d.message), d.accept() if answer["accept"] else d.dismiss()))
     pg.locator("#nav-builds").click()
     self.sb.wait_for(lambda: asked, 10, every=0.05, msg="a confirmation asked")
     pg.wait_for_function("() => !shipyard.app.undoing && location.hash === shipyard.app.lastHash")
-    self.assertEqual(pg.evaluate("location.hash"), "#/runs/back")
+    self.assertEqual(pg.evaluate("[location.hash, history.length]"), here)
     expect(pg.locator("#v-run")).to_be_visible()
     expect(self.axis_values(pg)).to_have_value("1, 2, 9")
     answer["accept"] = True
@@ -715,9 +717,10 @@ class StudyFormTest(PageTest):
     pg.wait_for_function("() => location.hash === '#/runs'")
     expect(pg.locator("#study-form")).to_have_count(0)
     pg.evaluate("history.forward()")
-    pg.wait_for_function("() => location.hash === '#/runs/back'")
+    pg.wait_for_function("() => location.hash === '#/runs/back/settings/varies'")
     pg.wait_for_function("() => location.hash === shipyard.app.lastHash")
-    pg.evaluate("history.forward()")
+    expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).to_have_class(ON)  # (the step it was on)
+    pg.locator("#nav-builds").click()
     expect(pg.locator("#v-builds")).to_be_visible()
     self.assertEqual(pg.evaluate("location.hash"), "")
     self.assertEqual(len(asked), 2, asked)

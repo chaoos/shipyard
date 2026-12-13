@@ -497,7 +497,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     f = self.cfg("codes/newcode.toml")
     self.assertEqual(self.save(pg)["file"], str(f))
     self.assertEqual(f.read_text(), text)
-    expect(pg).to_have_url(re.compile(r"#/config/codes/newcode$"))
+    expect(pg).to_have_url(re.compile(r"#/config/codes/newcode/toml$"))  # (its tab in the URL)
     expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Code newcode")
     expect(pg.locator(f'{EDITOR} .tabs [data-ctab="toml"]')).to_have_class(ON)  # (on the tab it was added from)
     expect(pg.locator("#cfg-raw")).to_have_value(text)
@@ -572,7 +572,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(dlg.locator("tr[data-hv]")).to_have_count(2)
     expect(dlg.locator('tr[data-hv="1"]')).to_have_class(ON)
     dlg.locator('button[data-hrestore="1"]').click()
-    expect(pg).to_have_url(re.compile(r"#/config/machines/_new$"))
+    expect(pg).to_have_url(re.compile(r"#/config/machines/_new/toml$"))
     expect(pg.locator(f"{EDITOR} .banner.info")).to_contain_text("removed machine doomed")
     expect(pg.locator("#cfg-raw")).to_have_value(raw)
     expect(pg.locator(f"{EDITOR} .idchip")).to_have_text("id doomed when added")  # (its own id, not the next number)
@@ -583,7 +583,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     vs = self.history("machines", "doomed")
     self.assertEqual([v["origin"] for v in vs], ["restore", "deleted", "created"])
     self.assertIn("restored version 1 of removed machine doomed", vs[0]["note"])
-    expect(pg).to_have_url(re.compile(r"#/config/machines/doomed$"))
+    expect(pg).to_have_url(re.compile(r"#/config/machines/doomed/toml$"))  # (added from its TOML: on it)
 
   def test_delete_refused_while_a_code_names_it(self):
     """Delete of a machine a code names: refused at once, not asked first nor sent; the codes named, by title and
@@ -684,7 +684,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
       '<a id="vref" data-hopen="codes" data-hkey="formcode" data-hn="1" data-hlabel="Code formcode: version 1">v1</a>')""")
     pg.locator("#vref").click()
     pg.locator("#vhist-dlg [data-hgoto]").click()
-    expect(pg).to_have_url(re.compile(r"#/config/codes/formcode$"))
+    expect(pg).to_have_url(re.compile(r"#/config/codes/formcode/history$"))
     expect(pg.locator(f'{EDITOR} .tabs [data-ctab="history"]')).to_have_class(ON)
     # and back to the first: its Form
     pg.locator('#cfg-list a.item[href="#/config/codes/tomlcode"]').click()
@@ -778,7 +778,8 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(pg.locator('#cfg-list a.item[href="#/config/machines/vanish"]')).to_have_count(0)
     expect(pg.locator('#cfg-list [data-hdel="machines"][data-hkey="vanish"]')).to_have_count(1)
     pg = self.edit("#/config/machines/vanish")
-    expect(pg.locator(EDITOR)).to_contain_text("No machine vanish")
+    expect(pg.locator(".toast[role=alert]")).to_contain_text("No machine vanish")  # (said, and the lists shown)
+    expect(pg).to_have_url(re.compile(r"#/config/machines$"))
 
   def test_broken_file_on_disk_shown_until_put_right(self):
     f = self.sb.write("machines/broken.toml", "[machines.broken\nroot = 1\n")

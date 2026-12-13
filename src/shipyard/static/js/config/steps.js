@@ -4,6 +4,7 @@ import {phChip, step} from '../form/editor.js';
 import {insertPlaceholder} from '../form/jobs.js';
 import {tT} from '../lib/names.js';
 import {$, api, esc, mdBlock, sortedJson} from '../lib/util.js';
+import {syncRoute} from '../nav.js';
 import {BS, bsMode} from './buildsys.js';
 import {subToggle} from './commands.js';
 import {cfgChanged, gatherForm} from './editor.js';
@@ -48,6 +49,7 @@ export function cfgGoStep(k, quiet) {
   ed.querySelectorAll('[data-cpanel]').forEach(x => { x.hidden = x.dataset.cpanel !== k; });
   ed.querySelectorAll('.csteps [data-cstep]').forEach(x => x.classList.toggle('on', x.dataset.cstep === k));
   if (k === 'summary') cfgSummary();
+  syncRoute();
   if (!quiet) ed.querySelector('.csteps').scrollIntoView({block: 'nearest'});
 }
 // A step's values as shown, in order (its fields, the names of its blocks, their checks): its tab's mark is on while

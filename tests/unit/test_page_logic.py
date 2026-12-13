@@ -1,6 +1,6 @@
 """The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
-Builds filter (lib/filter.js), a run's facts (runs/facts.js: outdated, the order of the counts), where a code is built and
-what its by tables are for (config/where.js)."""
+Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
+counts), where a code is built and what its by tables are for (config/where.js)."""
 
 import unittest
 
@@ -69,7 +69,7 @@ class FilterTest(unittest.TestCase):
     return run_js("lib/filter.js", f"m.queryOk({cell}, m.parseQuery({q!r}), {titles})")
 
   def test_imports_without_a_dom(self):
-    self.assertEqual(run_js("lib/filter.js", "Object.keys(m).sort()"), ["parseQuery", "queryOk", "specSplits"])
+    self.assertEqual(run_js("lib/filter.js", "Object.keys(m).sort()"), ["parseQuery", "queryOk"])  # (specSplits: lib/route.js)
 
   def test_id_or_title(self):
     """A machine or code by its id or by its title, globs on either; the environment after either."""
@@ -105,6 +105,61 @@ class FilterTest(unittest.TestCase):
     for q in ("quda@daint%cray", "quda:debug@mi300", "quda@daint:release"):
       with self.subTest(q=q):
         self.assertFalse(self.ok(q, c))
+
+
+class RouteTest(unittest.TestCase):
+  """The page's routes (lib/route.js): a hash read into a route and written back, the same."""
+
+  def setUp(self):
+    need_node(self)
+
+  def parse(self, h):
+    return run_js("lib/route.js", f"m.parseRoute({h!r})")
+
+  def test_imports_without_a_dom(self):
+    self.assertEqual(run_js("lib/route.js", "Object.keys(m).sort()"), ["cellHash", "formatRoute", "parseRoute", "specSplits"])
+
+  def test_round_trips(self):
+    """Each hash as written is the one its route writes, and its route read again is the same route."""
+    for h in ("#atl:bad@scratchm%25default", "#/build/12?tab=env", "#?q=quda&st=failed", "#/runs/demo/settings/script",
+              "#/runs/demo/run/7?trial", "#/runs/demo?kept=2", "#/config/codes/demo/where", "#/config/machines/_new",
+              "#/runs/+new", "#", "#demo@local%25default?tab=why&q=demo%20x&m=local,3&c=demo", "#/runs", "#/runs/demo/plot",
+              "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history"):
+      with self.subTest(h=h):
+        self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), h)
+        self.assertTrue(run_js("lib/route.js", f"(r => JSON.stringify(m.parseRoute(m.formatRoute(r))) === JSON.stringify(r))(m.parseRoute({h!r}))"))
+
+  def test_routes(self):
+    self.assertEqual(self.parse("#/run/124"), {"view": "runid", "run": 124})
+    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "runs", "step": None, "run": None,
+                                                "trial": False, "kept": None})  # (an old link of a study)
+    self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
+    self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
+    self.assertEqual(self.parse("#/runs/demo?kept=2")["trial"], True)
+    self.assertEqual(self.parse("#/config/machines/_new"), {"view": "config", "kind": "machines", "name": None, "isNew": True, "tab": "form",
+                                                            "step": None})
+    # (an older link code@machine:variant: each reading, the first as its cell)
+    r = self.parse("#q@daint%25gnu:12")
+    self.assertEqual(r["alts"], [["q", "daint%gnu:12", ""], ["q", "daint%gnu", "12"]])
+    self.assertEqual(r["cell"], {"code": "q", "machine": "daint%gnu:12", "variant": "default"})
+
+  def test_canonical(self):
+    """What is so anyway is not written; a value not of the route's left out; a segment more: its base."""
+    for h, want in (("#/runs/demo/settings/where", "#/runs/demo/settings"), ("#/config/codes/demo/code", "#/config/codes/demo"),
+                    ("#/build/3?tab=log", "#/build/3"), ("#?st=bogus&tab=nope", "#"), ("#/runs/demo/runs", "#/runs/demo"),
+                    ("#/runs/demo/plot/x", "#/runs/demo/plot"), ("#/config/machines/local/where", "#/config/machines/local"),
+                    ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default")):
+      with self.subTest(h=h):
+        self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), want)
+    self.assertEqual(run_js("lib/route.js", "m.formatRoute({view: 'builds', cell: null, q: 'a b', st: 'all'})"), "#?q=a%20b")
+
+  def test_cell_hash(self):
+    self.assertEqual(run_js("lib/route.js", "m.cellHash({code: 'demo', machine: 'local%default', variant: 'default'})"), "#demo@local%25default")
+    self.assertEqual(run_js("lib/route.js", "m.cellHash({code: 'q', machine: 'd%gnu', variant: 'dbg'})"), "#q:dbg@d%25gnu")
+
+  def test_spec_splits(self):
+    self.assertEqual(run_js("lib/route.js", "m.specSplits('q@d%gnu:12:dbg')"), [["q", "d%gnu:12:dbg", ""], ["q", "d%gnu", "12:dbg"], ["q", "d%gnu:12", "dbg"]])
+    self.assertEqual(run_js("lib/route.js", "m.specSplits('q:dbg@d')"), [["q", "d", "dbg"]])
 
 
 class RunFactsTest(unittest.TestCase):

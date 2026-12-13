@@ -7,7 +7,7 @@ import {applyReveal, loadCell, pollLog, renderDetail} from './builds/detail.js';
 import {renderConns, renderMatrix} from './builds/matrix.js';
 import {setTitles} from './lib/names.js';
 import {$, api, esc, q} from './lib/util.js';
-import {fromHash, hashOpen, renderNav, rseen, setHash, view} from './nav.js';
+import {fromHash, hashOpen, renderNav, rseen, syncRoute, view} from './nav.js';
 import {loadRun} from './runs/study.js';
 export let state = null;
 
@@ -21,7 +21,7 @@ export async function refresh(poll = false) {
   }
   setTitles(state.titles);
   renderConns();
-  if (hashOpen) { fromHash(); setHash(); }
+  if (hashOpen) { fromHash(); syncRoute(); }
   renderNav();
   const settled = settle();
   if (view === 'run') return loadRun();

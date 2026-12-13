@@ -366,7 +366,7 @@ class FinishedBuildsTest(PageTest):
     pg.locator(f'#recent tr[data-id="{self.d1["id"]}"] td').first.click()
     expect(pg.locator("#detail h3")).to_have_accessible_name("demo@local%default")
     expect(pg.locator(f'#detail .hist [data-b="{self.d1["id"]}"]')).to_have_class(ON)
-    self.assertEqual(pg.evaluate("location.hash"), "#demo@local%25default")
+    self.assertEqual(pg.evaluate("location.hash"), f"#/build/{self.d1['id']}")  # (not the cell's newest: that build's route)
     pg.locator(f'#recent tr[data-id="{self.f1["id"]}"] td').first.click()
     expect(pg.locator("#detail h3")).to_have_accessible_name("broken@local%default")
     expect(pg.locator(f'#detail .hist [data-b="{self.f1["id"]}"]')).to_have_class(ON)

@@ -1,5 +1,5 @@
 """The page loads and every view and settings tab opens without a JavaScript error, and none shows 'undefined',
-'[object Object]' or 'NaN'."""
+'[object Object]' or 'NaN'; each also reached by its route (the URL)."""
 
 import re
 import unittest
@@ -56,6 +56,29 @@ class SmokeTest(PageTest):
         self.assertNoJunk(pg, f"settings: {t}")
     page_modules(pg)
     self.assertEqual(pg.evaluate("shipyard.formChanges(shipyard.readStudyForm()).map(c => c[0])"), [])
+
+  def test_every_tab_by_its_route(self):
+    """Each tab of a cell, of the study, of its settings and of a machine's and a code's editor, by its route (typed
+    in: the view as the URL says, no error)."""
+    pg = self.open("")
+    page_modules(pg)
+    routes = [(f"#demo@local%25default?tab={t}", f'#detail [data-tab="{t}"].on') for t in ("env", "configure", "why", "warn", "fp", "next")]
+    routes += [(f"#/runs/demo/{t}", f'[data-rtab="{t}"].on') for t in ("builds", "process", "plot", "results")]
+    routes += [(f"#/runs/demo/settings/{t}", f'#study-form .stabs [data-sftab="{t}"].on')
+               for t in ("where", "patch", "varies", "repeats", "build", "files", "script", "preview", "outputs", "summary")]
+    routes += [(f"#/config/machines/local/{t}", f'#cfg-editor .csteps [data-cstep="{t}"].on') for t in ("builds", "envs", "run", "runenvs", "summary")]
+    routes += [(f"#/config/codes/demo/{t}", f'#cfg-editor .csteps [data-cstep="{t}"].on')
+               for t in ("where", "env", "build", "tunnel", "by", "on", "variants", "run", "summary")]
+    routes += [(f"#/config/{k}/{t}", f'#cfg-editor [data-ctab="{t}"].on') for k in ("machines/local", "codes/demo") for t in ("toml", "history")]
+    routes += [("#/config/machines/_new", '#cfg-editor [data-cstep="machine"].on')]  # (a new study: test_study_form, its preview refused)
+    for h, shown in routes:
+      with self.subTest(route=h):
+        pg.evaluate(f"location.hash = {h!r}")
+        pg.wait_for_selector(shown)
+        self.assertEqual(pg.evaluate("location.hash"), h)
+        expect(pg.locator("#run-view .pulse, #detail .pulse")).to_have_count(0)
+        self.assertNoJunk(pg, h)
+    self.assertEqual(pg.errors, [])
 
 
 if __name__ == "__main__":

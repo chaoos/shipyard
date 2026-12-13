@@ -1,17 +1,18 @@
 // The header and the hash: the views' tabs and what they say is going on, which view and what in it the URL names
 import {app} from './app.js';
-import {loadCell, resetLog} from './builds/detail.js';
-import {BAD_STATES, isNew, lastDone, renderMatrix, syncSeen} from './builds/matrix.js';
+import {defaultBuild, loadCell, renderDetail, resetLog} from './builds/detail.js';
+import {BAD_STATES, isNew, lastDone, mv, renderMatrix, setFilter, stCount, syncSeen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
 import {cleanLoad, loadConfig} from './config/list.js';
+import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
-import {specSplits} from './lib/filter.js';
 import {isFailed} from './lib/load.js';
-import {toastError} from './lib/toast.js';
-import {$, api, ico} from './lib/util.js';
+import {formatRoute, parseRoute} from './lib/route.js';
+import {toast, toastError} from './lib/toast.js';
+import {$, api, ico, q} from './lib/util.js';
 import {refresh, state} from './live.js';
 import {postDirty} from './runs/post.js';
-import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
+import {inTrial, keptSel, loadRun, runBuildSel, runList, runPoints, trialFromRoute, trialReset} from './runs/study.js';
 import {renderRun} from './runs/view.js';
 export let hashOpen = false;
 // (the page's own headings: the views, the sections of Builds)
@@ -63,45 +64,108 @@ export function renderNav() {
   const nw = ss.reduce((o, s) => { for (const [k, v] of Object.entries(s.new || {})) o[k === 'completed' ? 'done' : 'failed'] += v; return o; }, {done: 0, failed: 0});
   navAct('run', {running: act('running'), queued: act('waiting') + act('submitting') + act('pending'), ...nw},
          'the studies marked in the list; open one');
+  pageTitle();
 }
 
-export function setHash() {
-  if (view !== 'builds') return;
-  // (code:variant@machine: one reading; a study's build, default[+…]#…: #/build/ID)
-  const h = app.sel && app.shownBuild !== null && !/^[\w.\/:-]+$/.test(app.sel.variant) ? `#/build/${app.shownBuild}`
-    : app.sel ? `#${app.sel.code}${app.sel.variant !== 'default' ? ':' + app.sel.variant : ''}@${app.sel.machine.replace('%', '%25')}` : ' ';
-  history.replaceState(history.state, '', h === ' ' ? location.pathname : h); app.lastHash = location.hash;  // (the entry's number kept)
+// --- routes: the URL says what is shown (lib/route.js) -----------------------------------------------------------
+// What is shown as a route: the view and what is open in it, how it is looked at
+function currentRoute() {
+  if (view === 'run') {
+    const st = app.runSel;
+    return {view: 'runs', study: st, isNew: !st && app.runNew, tab: app.runTab, step: app.runTab === 'settings' ? app.runFormTab : null,
+            run: st && app.runTab === 'runs' ? app.runPick : null, trial: inTrial(), kept: keptSel()};
+  }
+  if (view === 'config') {
+    const s = app.cfgSel;
+    return s ? {view: 'config', kind: s.kind, name: s.name, isNew: !s.name, tab: app.cfgTab, step: app.cfgTab === 'form' ? app.cfgStep : null} : {view: 'config'};
+  }
+  // (a build that is not the one the cell opens on, or of a study (default+…#…: no cell's route): #/build/ID)
+  const d = app.cellData, def = d && !d.failed && d.builds.length ? defaultBuild(d) : null;
+  const build = app.sel && app.shownBuild !== null && (!/^[\w.\/:-]+$/.test(app.sel.variant) || !def || app.shownBuild !== def.id) ? app.shownBuild : null;
+  return {view: 'builds', cell: app.sel, build, tab: app.tab, q: mv.q, st: mv.st, m: mv.ms.join(','), c: mv.cs.join(',')};
 }
-export function fromHash() {
-  let h = location.hash.slice(1);
-  try { h = decodeURIComponent(h); } catch (e) { /* (a bare % of M%E typed in) */ }
-  const c = h.match(/^\/config(?:\/(machines|codes)(?:\/([\w-]+))?)?$/), rm = h.match(/^\/runs?(?:\/([\w.-]+))?$/), bm = h.match(/^\/build\/(\d+)$/);
+// The URL to a route (merge: over the route there now): pushed, a new entry (opening something; asked first when
+// changes would be lost), or replacing this one (looking at it differently). apply: shown as well (else only the URL,
+// what is shown already so); load: and its data fetched. false: refused
+export function go(r, {push = true, merge = false, apply = true, load = true} = {}) {
+  const h = formatRoute(merge ? {...parseRoute(location.hash), ...r} : r);
+  if (h === (location.hash || '#')) return true;
+  if (push && apply && !canLeave()) return false;
+  const url = h === '#' ? location.pathname + location.search : h;
+  if (push) history.pushState({n: ++app.histN}, '', url); else history.replaceState({...history.state, n: app.histN}, '', url);
+  app.lastHash = location.hash;
+  if (!apply && view === 'builds') $('#nav-builds').setAttribute('href', h);  // (back to Builds: as it was left)
+  if (apply) { app.cfgDirty = false; applyRoute(parseRoute(h), {load}); }  // (discarded: not asked again before it is drawn anew)
+  return true;
+}
+// the URL as what is shown now (push: a new entry, e.g. a cell opened)
+export const syncRoute = ({push = false} = {}) => go(currentRoute(), {push, apply: false});
+
+function applyBuilds(r) {
+  if (r.q || r.st || r.m || r.c) setFilter(r);
+  const shown = (id, tab) => {  // (the cell open: another of its builds, another tab)
+    const d = app.cellData, def = d && !d.failed && d.builds.length ? defaultBuild(d) : null, want = id ?? (def ? def.id : null);
+    if (want !== app.shownBuild) { app.shownBuild = want; resetLog(); }
+    app.tab = tab;
+    if (d) renderDetail();
+  };
+  const open = (next, id, tab) => {  // (another cell: loaded, brought into sight once drawn)
+    app.sel = next; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab; app.revealPending = true;
+    $('#detail').innerHTML = '';
+  };
+  if (r.build !== null) {  // (one build, e.g. from a study: its cell, that build shown)
+    const id = r.build, d = app.cellData;
+    if (app.sel && d && !d.failed && d.builds.some(b => b.id === id)) return shown(id, r.tab);
+    api(`/api/build/${id}`).then(b => {
+      if (view !== 'builds' || parseRoute(location.hash).build !== id) return;  // (gone elsewhere meanwhile)
+      const next = {code: b.code, machine: b.machine, variant: b.variant};
+      if (app.sel && q(app.sel) === q(next)) { app.shownBuild = id; resetLog(); app.tab = r.tab; } else open(next, id, r.tab);
+      if (state) renderMatrix();
+      loadCell();
+    }).catch(e => toastError(e, `build ${id}: `));
+  } else if (r.cell) {
+    let alts = r.alts;
+    // (an older link code@machine:variant: the reading that is a cell, if the matrix is there yet)
+    if (alts.length > 1 && state) alts = alts.filter(([c, m, v]) => state.rows.some(x => x.code === c && x.variant === (v || 'default') && x.cells[m])).concat(alts);
+    const [c, m, v] = alts[alts.length > 1 && !state ? 1 : 0], next = {code: c, machine: m, variant: v || 'default'};
+    if (app.sel && q(app.sel) === q(next)) shown(null, r.tab); else open(next, null, r.tab);
+    hashOpen = alts.length > 1 && !state;  // (read again when the matrix is there)
+  } else if (app.sel) {  // (Builds, no cell)
+    app.sel = null; app.cellData = null; app.shownBuild = null; resetLog(); renderDetail();
+    if (state) renderMatrix();
+  }
+}
+function applyRuns(r) {
+  if (r.study !== app.runSel || (r.isNew && !app.runNew)) {
+    app.runSel = r.study; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runPick = null; runPoints.clear(); app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
+    if (r.isNew) { startNewStudy(); app.runPost = null; }
+    return true;
+  }
+  return false;
+}
+// What a route says is shown, set (the view's data then fetched, unless load is false: the caller does)
+function applyRoute(r, {load = true} = {}) {
+  if (r.view === 'unknown') { toast(`No such page: #${r.raw}`, {kind: 'error'}); return go({view: 'builds'}, {push: false, load}); }
+  if (r.view === 'runid') { toast(`Run ${r.run}: open it from its study`, {kind: 'error'}); return go({view: 'runs'}, {push: false, load}); }
   let switched = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
   app.revealPending = false;  // (a cell's route sets it: brought into sight once drawn)
-  if (bm) {  // (one build, e.g. from a study: its cell, that build shown)
-    view = 'builds';
-    const id = +bm[1];
-    api(`/api/build/${id}`).then(b => {
-      app.sel = {code: b.code, machine: b.machine, variant: b.variant}; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = 'log'; app.revealPending = true;
-      $('#detail').innerHTML = ''; if (state) renderMatrix(); loadCell();
-    }).catch(e => toastError(e, `build ${id}: `));
-  } else if (rm) {
+  hashOpen = false;
+  if (r.view === 'builds') { view = 'builds'; applyBuilds(r); }
+  else if (r.view === 'runs') {
     view = 'run';
-    if ((rm[1] || null) !== app.runSel) { app.runSel = rm[1] || null; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runPick = null; runPoints.clear(); app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null; if (app.runSel) app.runNew = false; switched = true; }
-  } else if (c) {
-    view = 'config';
-    const was = app.cfgSel;
-    app.cfgSel = c[1] ? {kind: c[1], name: c[2] && c[2] !== '_new' ? c[2] : null} : null;
-    if (!was || !app.cfgSel || was.kind !== app.cfgSel.kind || was.name !== app.cfgSel.name) app.cfgTab = app.cfgTabNext || 'form';  // (another one: on its Form)
-    else if (app.cfgTabNext) app.cfgTab = app.cfgTabNext;
-    app.cfgTabNext = null;
+    switched = applyRuns(r);
+    app.runNew = r.isNew;
+    if (r.study) {
+      if (trialFromRoute(r.trial, r.kept) && !switched) { trialReset(); switched = true; }
+      app.runTab = r.run !== null ? 'runs' : r.tab;
+      if (r.tab === 'settings') app.runFormTab = r.step || 'where';
+      if (r.run !== app.runPick) { app.runPick = r.run; app.runLog = null; app.runLogTab = null; }
+    }
   } else {
-    view = 'builds';
-    let alts = /^[\w.-]+(:[\w.\/:-]+)?@[\w.%\/:-]+$/.test(h) ? specSplits(h) : [];
-    // (an older link code@machine:variant: the reading that is a cell, if the matrix is there yet)
-    if (alts.length > 1 && state) alts = alts.filter(([c, m, v]) => state.rows.some(r => r.code === c && r.variant === (v || 'default') && r.cells[m])).concat(alts);
-    if (alts.length) { const [c, m, v] = alts[alts.length > 1 && !state ? 1 : 0]; app.sel = {code: c, machine: m, variant: v || 'default'}; app.shownBuild = null; resetLog(); app.cellData = null; app.revealPending = true; }
-    hashOpen = alts.length > 1 && !state;  // (read again when the matrix is there)
+    view = 'config';
+    app.cfgSel = r.kind && (r.name || r.isNew) ? {kind: r.kind, name: r.name} : null;
+    app.cfgTab = r.tab;
+    if (app.cfgSel) { app.cfgStep = r.step || ''; app.cfgStepOf = r.kind + '/' + r.name; }  // ('': its first)
   }
   $('#v-builds').hidden = view !== 'builds';
   $('#v-config').hidden = view !== 'config';
@@ -109,9 +173,21 @@ export function fromHash() {
   $('#nav-run').classList.toggle('active', view === 'run');
   $('#nav-builds').classList.toggle('active', view === 'builds');
   $('#nav-config').classList.toggle('active', view === 'config');
+  if (view === 'builds') $('#nav-builds').setAttribute('href', formatRoute(r));
   if (switched && runList && !isFailed(runList)) renderRun();
   if (view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name) cleanLoad(app.cfgSel.name);  // (back: its clean-up as it is now)
-  if (state) renderNav();
+  if (state) renderNav(); else pageTitle();
+  if (!load) return;
+  if (view === 'config') { app.cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
+}
+export const fromHash = () => applyRoute(parseRoute(location.hash), {load: false});
+
+// the tab's title: where, and on Builds what runs and what failed
+function pageTitle() {
+  const s = app.cfgSel, where = view === 'run' ? [app.runNew ? 'New study' : app.runSel, 'Runs']
+    : view === 'config' ? [s && `${s.kind}/${s.name || 'new'}`, 'Configuration'] : ['Builds'];
+  const n = view === 'builds' ? [['▶', stCount('running')], ['✗', stCount('failed')]].filter(([, k]) => k).map(([x, k]) => x + k).join(' ') : '';
+  document.title = [n, ...where, 'Shipyard'].filter(Boolean).join(' · ');
 }
 
 export let view = 'builds';
@@ -135,8 +211,16 @@ function onNavigate() {
     return;
   }
   app.histN = n; app.lastHash = location.hash; app.cfgDirty = false;  // (discarded: not asked again before it is drawn anew)
-  fromHash();
-  if (view === 'config') { app.cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
+  applyRoute(parseRoute(location.hash));
+}
+// A link to a route (href="#…") clicked as it is (no new tab or window asked for): through go(), so its entry is
+// numbered and leaving is asked before
+function onLink(ev) {
+  if (ev.defaultPrevented || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+  const a = ev.target.closest && ev.target.closest('a[href^="#"]');
+  if (!a || a.target) return;
+  ev.preventDefault();
+  go(parseRoute(a.getAttribute('href')));
 }
 
 export function startNav() {
@@ -146,4 +230,5 @@ export function startNav() {
   app.lastHash = location.hash;
   window.addEventListener('popstate', onNavigate);
   window.addEventListener('hashchange', onNavigate);
+  document.addEventListener('click', onLink);  // (after the views' own: one that took the click has prevented it)
 }

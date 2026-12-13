@@ -5,6 +5,7 @@ import {textView} from '../lib/log.js';
 import {cT, tT} from '../lib/names.js';
 import {$, api, esc, fmtH, ico, itemsHtml, valText} from '../lib/util.js';
 import {langOf} from '../lib/widgets.js';
+import {syncRoute} from '../nav.js';
 import {loadOutMatches} from '../runs/post.js';
 import {phCatalog, phFrom} from './editor.js';
 import {errHtml, markFields, probHtml, rangeNoteHtml} from './fields.js';
@@ -222,6 +223,7 @@ export function showFormTab(k) {  // (only shows another part of the form: the f
   if (app.runFormTab === 'outputs') loadOutMatches();
   if (['build', 'script', 'summary'].includes(app.runFormTab) && !app.runBuilds.busy && (!app.runBuilds.out || app.runBuilds.sent !== JSON.stringify(readStudyForm()) || app.runFormTab === 'build')) loadBuilds();
   else if (app.runFormTab === 'script') autoPrograms();
+  syncRoute();
   $('#study-form .stabs').scrollIntoView({block: 'nearest'});
 }
 function srcPrevHtml() {

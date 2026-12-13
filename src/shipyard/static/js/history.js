@@ -1,14 +1,13 @@
 // What changed: outdated runs and stale builds (their badges and dialogs), the versions of a machine, code or study
 import {app} from './app.js';
 import {leaveCfg, renderCfgEditor} from './config/editor.js';
-import {cfgHash} from './config/list.js';
 import {STUDY_DEFAULTS, startNewStudy} from './form/model.js';
 import {schedulePreview} from './form/preview.js';
 import {lnOptsHtml, logOpt} from './lib/log.js';
 import {cT, reasonText, tT} from './lib/names.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, ago, api, badge, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
-import {canLeave} from './nav.js';
+import {canLeave, go, syncRoute, view} from './nav.js';
 import {loadRun, runToml} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
 // the outdated badge of a run: click, what changed (openOutdated; before the run's own click: its output)
@@ -36,16 +35,17 @@ function vhistGoto() {
   if (dl) dl.close();
   if (h.kind === 'studies') {
     app.runTab = 'settings';
-    if (app.runSel === h.name && runToml && runToml.name === h.name) { runToml.hist = true; runToml.on = false; vhistLoad('studies', h.name); renderRun(); }
+    if (app.runSel === h.name && runToml && runToml.name === h.name) { runToml.hist = true; runToml.on = false; vhistLoad('studies', h.name); renderRun(); syncRoute(); }
     else {
       app.runHistOpen = h.name;
-      if (app.runSel === h.name) { app.runFormFor = undefined; renderRun(); loadRun(true); }  // (its form not loaded yet: then, at its History)
-      else location.hash = '#/runs/' + h.name;
+      if (app.runSel === h.name) { app.runFormFor = undefined; renderRun(); syncRoute(); loadRun(true); }  // (its form not loaded yet: then, at its History)
+      else go({view: 'runs', study: h.name, tab: 'settings'});
     }
   } else {
     if (!leaveCfg()) return;
     app.cfgShown = null;
-    if (location.hash === `#/config/${h.kind}/${h.name}`) { app.cfgTab = 'history'; renderCfgEditor(); } else { app.cfgTabNext = 'history'; cfgHash(h.kind, h.name); }
+    const s = app.cfgSel;
+    if (view === 'config' && s && s.kind === h.kind && s.name === h.name) { app.cfgTab = 'history'; renderCfgEditor(); syncRoute(); } else go({view: 'config', kind: h.kind, name: h.name, tab: 'history'});
   }
 }
 export async function vhistLoad(kind, name, box) {
@@ -116,13 +116,14 @@ async function vhistRestore(n) {
       if (!canLeave()) return;
       if (dl) dl.close();
       startNewStudy(); app.runForm = Object.assign(STUDY_DEFAULTS(), r.form); app.runFormDirty = true; app.runRestore = n; app.runRestoreOf = h.name;
-      app.runSel = null; app.runData = null; app.runPost = null; history.replaceState(history.state, '', '#/runs'); app.lastHash = location.hash;
+      app.runSel = null; app.runData = null; app.runPost = null; syncRoute({push: true});
       renderRun();
     } else {
       if (!leaveCfg()) return;
       if (dl) dl.close();
       app.cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.title || h.data.shown}; app.cfgShown = null; app.cfgDirty = false;
-      if (location.hash === `#/config/${h.kind}/_new`) { app.cfgTab = 'toml'; renderCfgEditor(); } else { app.cfgTabNext = 'toml'; cfgHash(h.kind); }
+      const s = app.cfgSel;
+      if (view === 'config' && s && s.kind === h.kind && !s.name) { app.cfgTab = 'toml'; renderCfgEditor(); syncRoute(); } else go({view: 'config', kind: h.kind, isNew: true, tab: 'toml'});
     }
     return;
   }
@@ -136,7 +137,7 @@ async function vhistRestore(n) {
     toast(`Version ${n} loaded${r.toml_only ? ' into the TOML (only study.toml differs: its comments stay)' : ' into the form'}: not saved yet`, 5000);
   } else {
     app.cfgRestore = {key: `${h.kind}/${h.name}`, n, raw: r.raw};
-    app.cfgTab = 'toml'; app.cfgShown = null; renderCfgEditor();
+    app.cfgTab = 'toml'; app.cfgShown = null; renderCfgEditor(); syncRoute();
   }
 }
 // the removed machines, codes (the configuration's list) and studies (the studies' list): their histories, to restore one

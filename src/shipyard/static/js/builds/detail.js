@@ -154,6 +154,8 @@ export function progBar(p) {
   return `<div class="pbar${busy ? ' busy' : ''}"><div style="width:${busy ? 30 : p.pct}%"></div></div>`;
 }
 // --- detail of a cell ---------------------------------------------------------------------------------
+// the build a cell opens on: the one running, rather than one that waits; else its newest (a route without a build)
+export const defaultBuild = d => d.builds.find(x => x.state === 'running' || x.state === 'starting') || d.builds[0];
 export async function loadCell({poll = false} = {}) {
   if (!app.sel) return;
   let next;
@@ -174,7 +176,7 @@ export async function loadCell({poll = false} = {}) {
   if (settle()) renderMatrix({poll});
   else if (same && app.shownBuild !== null) { if (app.tab === 'log') pollLog(); return; }  // (nothing of this cell changed: no redraw)
   if (app.shownBuild === null || !app.cellData.builds.some(b => b.id === app.shownBuild)) {
-    const b = app.cellData.builds.find(x => x.state === 'running' || x.state === 'starting') || app.cellData.builds[0];  // (rather what runs than what waits)
+    const b = defaultBuild(app.cellData);
     if (b && b.id !== app.shownBuild) { app.shownBuild = b.id; resetLog(); }
   }
   renderDetail({poll});

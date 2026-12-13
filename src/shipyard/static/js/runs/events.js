@@ -10,13 +10,13 @@ import {mT, tT} from '../lib/names.js';
 import {isTextEntry} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api} from '../lib/util.js';
-import {view} from '../nav.js';
+import {go, syncRoute, view} from '../nav.js';
 import {plotDirty} from '../plot/data.js';
 import {loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {askBuildCommits, askDeleteRuns, askDeleteTrials, askMoveRuns, askRun, askTry, movedPins, valuesText} from './dialogs.js';
 import {RUN_FAILED} from './facts.js';
 import {loadPost, loadPostPreview, postDirty, scheduleOutMatches, schedulePostPreview} from './post.js';
-import {bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runIn, runKept, runMeta, runPoints, setTrial, studyTitle} from './study.js';
+import {bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runIn, runKept, runMeta, runPoints, setTrial, studyTitle, trialReset} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brState, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
@@ -151,6 +151,7 @@ export function wireRunView() {
     else if (t.id === 'run-on' || t.matches('[data-onfilter]')) { app.runOn = t.value; renderRun(); }
     else if (t.id === 'run-kept') {  // (the trial now, or a kept trial: the tabs show it)
       if (t.value) runKept[app.runSel] = +t.value; else delete runKept[app.runSel];
+      syncRoute();
       app.runPick = null; app.runLog = null; app.runLogTab = null; runPoints.clear();
       if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; app.runPost.rel = null; }
       if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; app.runPlot.pick = null; }
@@ -183,7 +184,7 @@ export function wireRunView() {
       if (app.runTab === 'settings' && tb.dataset.rtab !== 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
       if (app.runTab === 'process' && tb.dataset.rtab !== 'process' && tb.dataset.rtab !== 'plot' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
       if (app.runTab === 'plot' && tb.dataset.rtab !== 'plot' && tb.dataset.rtab !== 'process' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
-      app.runTab = tb.dataset.rtab;
+      app.runTab = tb.dataset.rtab; syncRoute();
       if (app.runTab === 'settings' && app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
       if (app.runTab === 'process' && (!app.runPost || app.runPost.name !== app.runSel)) { renderRun(); return loadPost(); }
       if (app.runTab === 'plot') { if (!app.runPost || app.runPost.name !== app.runSel || !app.runPlot) { app.runPost = null; renderRun(); return loadPost(); } renderRun(); return loadPlotData(); }
@@ -193,7 +194,7 @@ export function wireRunView() {
     }
     if (t.closest('[data-rnew-cancel]')) {
       if (formDirty() && !confirm('Discard the new study?')) return;
-      app.runNew = false; app.runFormDirty = false; return renderRun();
+      app.runNew = false; app.runFormDirty = false; syncRoute(); return renderRun();
     }
     if (t.closest('[data-rglob]')) {
       try { const r = await api('/api/studies/glob', {glob: $('#rglob').value}); runMeta.locations = r.locations; toast('Added to the configuration'); }
@@ -348,7 +349,7 @@ export function wireRunView() {
     }
     if (t.closest('[data-sdelete]')) {
       if (!confirm(`Delete the study ${studyTitle()}? Its directory goes, with the results and the outputs copied back (${app.runFormInfo.path || ''}). The runs' directories on the machines stay.`)) return;
-      try { await api(`/api/study/${encodeURIComponent(app.runSel)}/delete`, {}); app.runFormDirty = false; toast(`${studyTitle()} deleted`); location.hash = '#/runs'; }
+      try { await api(`/api/study/${encodeURIComponent(app.runSel)}/delete`, {}); app.runFormDirty = false; toast(`${studyTitle()} deleted`); go({view: 'runs'}, {push: false}); }
       catch (e) { toastError(e); }
       return;
     }
@@ -356,10 +357,7 @@ export function wireRunView() {
     if (rmode) {  // (trials or the real runs: the tabs show and act on them)
       const on = rmode.dataset.rmode === 'trial';
       if (on === !!(app.runData && app.runData.trial)) return;
-      setTrial(on);
-      app.runPick = null; app.runLog = null; app.runLogTab = null; app.runData = null;
-      if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; app.runPost.rel = null; }
-      if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; app.runPlot.pick = null; }
+      setTrial(on); trialReset(); syncRoute();
       renderRun();
       await loadRun(true);
       if (app.runTab === 'process' && app.runPost && app.runPost.form) schedulePostPreview(0);
@@ -367,7 +365,7 @@ export function wireRunView() {
       return;
     }
     const rc = t.closest('[data-rid]');
-    if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; renderRun(); await loadRunLog(); return renderRun(); }
+    if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }
     const bw = t.closest('[data-brwhere]');
     if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }
     const bd = t.closest('[data-brdir]');
@@ -397,7 +395,7 @@ export function wireRunView() {
     if (b.dataset.run === 'clearbuilds') { ev.preventDefault(); runBuildSel.clear(); return renderRun(); }
     if (!app.runData || app.runData.failed || app.runData.name !== app.runSel) return;  // (drawn for a study no longer the one chosen)
     const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '';
-    if (act === 'closelog') { app.runPick = null; app.runLog = null; app.runLogTab = null; return renderRun(); }
+    if (act === 'closelog') { app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute(); return renderRun(); }
     const trial = !!(app.runData && app.runData.trial), tw = trial ? 'trial ' : '';
     if (act === 'cancel' && !confirm(`Cancel the ${tw}runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
     const one = ['again1', 'reset1', 'cancel1', 'move1'].includes(act) && (runById(app.runData, app.runPick) || null);
@@ -413,7 +411,7 @@ export function wireRunView() {
       try {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'try', trial: {repeats: reps, warmup: warm, values: ki.values || null}, runs: runs.map(x => ({target: x.target, slug: x.slug, rep: x.rep})), on: [...new Set(runs.map(x => x.target))]});
         toast(`${r.runs} trial run(s) queued in the trial now${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
-        delete runKept[app.runSel]; app.runPick = null; app.runLog = null; app.runLogTab = null;
+        delete runKept[app.runSel]; app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute();
         if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; } if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
       } catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }
@@ -449,7 +447,7 @@ export function wireRunView() {
       try {
         const r = await api(`/api/run/${one.run.id}/reset`, {});
         toast(r.error ? `Deleted, but ${r.error}` : `${tT(one.target)} · ${one.slug}: deleted`, r.error ? 10000 : 3000);
-        app.runPick = null; app.runLog = null; app.runLogTab = null;
+        app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute();
         if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
         if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
       } catch (e) { toastError(e); }
@@ -483,7 +481,7 @@ export function wireRunView() {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/move`, {ids, to: what});
         const n = r.moved.length;
         toast(`${n ? `${n === 1 && act === 'move1' ? `${tT(one.target)} · ${one.slug}: now ${what} run, rep ${r.moved[0].rep}` : `${n} run${n > 1 ? 's' : ''} made ${what} runs`}` : 'Nothing moved'}${r.errors.length ? `; ${r.errors.join('; ')}` : ''}`, r.errors.length ? 12000 : 4000);
-        if (r.moved.some(x => x.id === app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; }
+        if (r.moved.some(x => x.id === app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute(); }
         if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
         if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
       } catch (e) { toastError(e); }
@@ -497,7 +495,7 @@ export function wireRunView() {
       try {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/runs`, {delete: ids}), bad = (r.machines || []).filter(m => m.error);
         toast(`${r.deleted} run${r.deleted !== 1 ? 's' : ''} deleted${bad.length ? `; ${bad.map(m => `${tT(m.machine)}: ${m.error}`).join('; ')}` : ''}`, bad.length ? 10000 : 3000);
-        if (ids.includes(app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; }
+        if (ids.includes(app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute(); }
         if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
         if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
       } catch (e) { toastError(e); }
@@ -520,7 +518,7 @@ export function wireRunView() {
         if (runKept[app.runSel] && whole.includes(`kept:${runKept[app.runSel]}`)) delete runKept[app.runSel];
         msgs.push(...whole.map(w => w === 'trial' ? 'the trial now' : w.replace(':', ' ')));
         toast(bad.length ? `Trial data deleted, but not on ${bad.map(m => `${tT(m.machine)} (${m.error})`).join(', ')}: Delete trial data again later` : `Deleted: ${msgs.join(', ')}`, bad.length ? 10000 : 3000);
-        app.runPick = null; app.runLog = null; app.runLogTab = null;
+        app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute();
         if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
         if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
       } catch (e) { toastError(e); }
@@ -536,7 +534,7 @@ export function wireRunView() {
         const chosen = app.runData ? app.runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant, b.code]) : [];
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/build`, chosen.length ? {repin, builds: chosen} : {repin, points, on});
         toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
-        app.runTab = 'builds';
+        app.runTab = 'builds'; syncRoute();
       } else if (act === 'again' || act === 'again1') {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {...(act === 'again1' ? {mode: 'again', runs: [{target: one.target, slug: one.slug, rep: one.rep}]} : {mode: act, points, on}), ...(trial ? {trial: true} : {})});
         toast(`${r.runs} ${tw}run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);

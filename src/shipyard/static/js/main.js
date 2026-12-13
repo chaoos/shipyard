@@ -63,7 +63,7 @@ wireRetry();  // ([data-retry]: a view's load again, as registered here)
 onRetry('studies', () => loadRun(true));
 onRetry('config', () => loadConfig());
 
-startNav();  // fromHash(); app.lastHash = location.hash; hashchange
+startNav();  // fromHash(); app.lastHash = location.hash; popstate, hashchange; links to routes
 if (view === 'config') loadConfig();
 if (view === 'run') loadRun(true);
 
