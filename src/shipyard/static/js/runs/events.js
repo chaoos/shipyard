@@ -1,5 +1,6 @@
 // The study view's handlers, kept whole: input, focus, change and click (the runs' actions and the form's)
 import {app} from '../app.js';
+import {formCheck} from '../form/check.js';
 import {curUnit, errGo, formUnits, markScaling, pointCount} from '../form/fields.js';
 import {PROFILERS, autoPrograms, buildKey, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, lookPrograms, profCheck, saveStudy, sharedLoad} from '../form/jobs.js';
 import {callPreviewHtml, exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
@@ -53,7 +54,7 @@ export function wireRunView() {
     if (ev.target.id === 'sf-trytext') { runTry.text = ev.target.value; return; }
     if (ev.target.id === 'sf-tryfile') { runTry.file = ev.target.value; return; }
     if (ev.target.closest('.notform')) return;
-    if (!ev.target.closest('#study-form')) return;
+    if (!ev.target.closest('#study-form') || !app.runForm) return;  // (the form loading anew: drawn again once loaded)
     if (/^scaling\.(counts|size)$/.test(ev.target.dataset.s || '')) markScaling(ev.target);
     if (ev.target.closest('[data-srow="outputs"]')) scheduleOutMatches();
     if (ev.target.dataset.s === 'build_target' || ev.target.dataset.btcode) {  // (other targets: other builds, their state)
@@ -73,7 +74,7 @@ export function wireRunView() {
     const ff2 = document.querySelector('[data-upatchlines]') && readStudyForm();
     if (ff2) document.querySelectorAll('#study-form [data-srow="uses"]').forEach((r, i) => { const e = r.querySelector('[data-upatchlines]'); if (e && ff2.uses[i]) e.innerHTML = usePatchLinesHtml(ff2.uses[i]); });
     updateFormTabs();
-    schedulePreview();
+    formCheck.kick(); schedulePreview();
   });
   $('#run-view').addEventListener('focusin', ev => {
     const t = ev.target;
@@ -148,7 +149,7 @@ export function wireRunView() {
         return deferRender();
       }
       for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
-      updateFormTabs();
+      updateFormTabs(); formCheck.kick();
       return schedulePreview();
     }
     if (t.dataset.bsel !== undefined) { t.checked ? runBuildSel.add(t.dataset.bsel) : runBuildSel.delete(t.dataset.bsel); renderRun(); }

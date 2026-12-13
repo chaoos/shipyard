@@ -258,7 +258,7 @@ export function formActsHtml(isNew, dirty, n) {
 // The placeholders a study's form has, and the tab that defines each (from): the panel beside the form and the
 // "defines / can use" of each tab come from this (with the values of the previewed run, once there is one).
 const TAB_NUM = {};  // (tab: its number, as shown)
-const TAB_NAME = {where: 'What runs where', varies: 'What varies', repeats: 'Repeats', patch: 'Patch', build: 'Build', script: 'Job script', files: 'Input', preview: 'Preview and test', outputs: 'Output', summary: 'Summary', config: 'the configuration'};
+export const TAB_NAME = {where: 'What runs where', varies: 'What varies', repeats: 'Repeats', patch: 'Patch', build: 'Build', script: 'Job script', files: 'Input', preview: 'Preview and test', outputs: 'Output', summary: 'Summary', config: 'the configuration'};
 export function phCatalog(f) {
   const sc = (f && f.scaling) || {}, over = (sc.over || 'nodes').trim() || 'nodes', out = [];
   const add = (group, from, names) => names.forEach(n => { if (n && !out.some(x => x.name === n)) out.push({name: n, group, from}); });

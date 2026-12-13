@@ -1,4 +1,5 @@
-"""The study form's server side: previews of a run, the sources and patches, builds, programs, extract, profile."""
+"""The study form's server side: the draft check, previews of a run, the sources and patches, builds, programs, extract,
+profile."""
 
 from __future__ import annotations
 import json
@@ -7,6 +8,7 @@ import re
 import shlex
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,8 +17,9 @@ from ..params import split_instance, value_text
 from ..render import build_paths, prepare_body, recipe_text, script_label, template_dest
 from ..studies import (TRIAL, build_id, split_multi, uenv_run, point_rows, patch_names, source_path, RUN_SCRIPT,
                        check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics,
-                       job_script, merge_options, merge_run, task_file, own_options, point_dir_of)
-from .helpers import cells_of, one_build_of, unit_label, code_of
+                       job_script, merge_options, merge_run, task_file, own_options, point_dir_of, study_sources, study_to_form,
+                       study_toml)
+from .helpers import cells_of, one_build_of, unit_label, code_of, udiff
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -130,6 +133,66 @@ class Previews:
           x["value"] = f"source {b[1].split(' ', 1)[1]} + {n} line{'s' if n != 1 else ''} of the run settings"
       out["placeholders"] = ph
       return out
+
+  def study_check(self, name, form=None, raw=None, location=None, base=None) -> dict:
+    """The page's form (raw: its study.toml as typed, of a study there) checked as Save would, nothing written; lighter
+    than study_preview (its points, not its runs). {toml (the study.toml Save writes), errors [{msg, path (the form's
+    keys down to the field: a FieldError's), tab}], problems (of its points), files [{file, action, diff, same (only
+    written anew: the same values)}] (what Save changes), changed, base (the study's now), stale_base (not the base
+    the page had), form (raw: the form of it)}. What is wrong with the draft is in errors: it never raises for it."""
+    out = {"toml": None, "errors": [], "problems": [], "files": [], "changed": False, "base": None, "stale_base": False}
+    if name:
+      out["base"] = self.study_base(name)
+      out["stale_base"] = bool(base) and base != out["base"]
+    try:
+      if raw is not None:
+        if not name:
+          raise ValueError("a new study: its form (it has no study.toml yet)")
+        f, _ = self.study_entry(name)
+        out["toml"] = raw = str(raw)
+        out["files"] = self.check_files(f.parent, {f.name: raw}, f.name)
+        with self.raw_study(name, raw) as s:
+          out["problems"] = s.points()[1]
+        out["form"] = {**study_to_form(tomllib.loads(raw), f.parent), "name": name}
+      else:
+        form = form or {}
+        dr = self.study_draft(name, {**form, "name": str(form.get("name") or "").strip() or "untitled"}, location)
+        out["toml"] = study_toml(dr["data"])
+        out["files"] = self.check_files(dr["target"].parent, {dr["f"].name: out["toml"], **dr["files"]}, dr["f"].name, dr["data"],
+                                        study_sources(dr["old"]) - set(dr["files"]))
+        with self.draft_study(dr) as s:
+          out["problems"] = s.points()[1]
+    except ValueError as e:  # (a FieldError: where in the form, its tab)
+      out["errors"].append({"msg": str(e), "path": getattr(e, "path", None), "tab": getattr(e, "step", None)})
+    out["changed"] = any(not x.get("same") for x in out["files"])
+    return out
+
+  @staticmethod
+  def check_files(d: Path, texts: dict, toml: str, data=None, gone=()) -> list[dict]:
+    """What writing texts ({file of the study's directory d: text}) and removing gone changes: [{file, action (create,
+    write, remove), diff}], the files as they are left out; study.toml (toml) of the same values as data: same."""
+    out = []
+    def now(rel):
+      try:
+        return (d / rel).read_text()
+      except (OSError, UnicodeDecodeError):
+        return None
+    for rel, text in texts.items():
+      was = now(rel)
+      if was == text:
+        continue
+      x = {"file": rel, "action": "create" if was is None else "write", "diff": udiff((was or "").splitlines(), text.splitlines())}
+      if rel == toml and was is not None and data is not None:
+        try:
+          x["same"] = tomllib.loads(was) == data
+        except tomllib.TOMLDecodeError:
+          pass
+      out.append(x)
+    for rel in sorted(gone):
+      was = now(rel)
+      if was is not None:
+        out.append({"file": rel, "action": "remove", "diff": udiff(was.splitlines(), [])})
+    return out
 
   def machines_run(self, s: Study) -> list[dict]:
     """How a study runs on each of its targets (the Summary's check): [{target, launcher (what it runs with), own (the

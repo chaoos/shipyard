@@ -1,5 +1,6 @@
 // A study: its repeats and warm-up runs, trials, loading it and its form, its study.toml as text
 import {app} from '../app.js';
+import {formCheck, formCheckReset, tomlCheckHtml} from '../form/check.js';
 import {NOT_SAVED} from '../form/editor.js';
 import {errHtml} from '../form/fields.js';
 import {saveStudy, studySaveFailed} from '../form/jobs.js';
@@ -172,7 +173,7 @@ export async function loadStudyForm() {
   app.runPrev = null; app.runPrevPick = null; app.runTest = null;
   app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
   const tomlOn = !!(runToml && runToml.on && runToml.name === app.runSel);
-  runToml = null;
+  runToml = null; formCheckReset();
   const want = app.runSel;
   try {
     const r = await api(`/api/study/${encodeURIComponent(want)}/form`);
@@ -220,7 +221,7 @@ export function studyTomlHtml() {
     ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}
     ${err ? `<div class="banner err" style="margin-top:8px">${esc(err)}<br>It does not read as TOML, so the form cannot show it: put it right here.</div>` : ''}
     <p class="help">The study's <code>${esc(app.runFormInfo.path || 'study.toml')}</code> as it is in the file: its comments stay (the form's Save writes it anew, without them). <b>Save</b> checks it as a whole first, as the form's (nothing is written if it is wrong), then takes the values anew from the runs' files. Its id <code>${esc(app.runSel)}</code> stays (the name shown: <code>title = "…"</code>); the job script and the files it names are files of their own, next to it.</p>
-    <textarea class="raw" id="study-raw" data-lang="toml" spellcheck="false">${esc(T.text)}</textarea></div>`;
+    <textarea class="raw" id="study-raw" data-lang="toml" spellcheck="false">${esc(T.text)}</textarea>${tomlCheckHtml()}</div>`;
 }
 function studyTomlMark() {  // (typed: changed or not, without drawing it anew)
   const dirty = runToml.text !== runToml.orig;
@@ -238,7 +239,7 @@ async function saveStudyToml(btn, force = false) {  // (force: Save mine anyway)
   } catch (e) { studySaveFailed(e, '#study-toml', btn); }
 }
 export function wireStudy() {
-  $('#run-view').addEventListener('input', ev => { if (ev.target.id === 'study-raw' && runToml) { runToml.text = ev.target.value; studyTomlMark(); } });
+  $('#run-view').addEventListener('input', ev => { if (ev.target.id === 'study-raw' && runToml) { runToml.text = ev.target.value; studyTomlMark(); formCheck.kick(); } });
   $('#run-view').addEventListener('click', async ev => {
     const t = ev.target, sw = t.closest('[data-stoml]');
     if (sw && runToml) {

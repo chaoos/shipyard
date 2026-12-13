@@ -88,7 +88,7 @@ pre.cview.noln .l::before { display: none; }
 .hp { color: var(--accent); font-weight: 600; } .hn { color: #0550ae; } .hb { color: #b3005a; font-weight: 600; } .ht { color: #0550ae; font-weight: 600; }
 textarea.big { min-height: 150px; }
 textarea.raw { min-height: 420px; }
-#cfg-check { margin-top: 6px; font-size: 12.5px; overflow-wrap: anywhere; } #cfg-check.ok { color: var(--ok); } #cfg-check.bad { color: var(--err); }  /* (the TOML tab's draft check) */
+#cfg-check, #study-check { margin-top: 6px; font-size: 12.5px; overflow-wrap: anywhere; } #cfg-check.ok, #study-check.ok { color: var(--ok); } #cfg-check.bad, #study-check.bad { color: var(--err); }  /* (the TOML tab's draft check) */
 input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
 .checks { display: flex; gap: 4px 14px; flex-wrap: wrap; padding-top: 5px; }
 .checks label { padding: 0; display: inline-flex; gap: 5px; align-items: center; }

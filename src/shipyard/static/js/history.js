@@ -151,7 +151,7 @@ export const deletedHtml = (xs, {kind = true} = {}) => !(xs || []).length ? '' :
 }).join('')}</details>`;
 // A unified diff (its lines, without the file lines), each line with the file's line number: of the new file, a
 // removed line of the old one's (shown with Line numbers)
-function udiffBox(ls, opts = true) {
+export function udiffBox(ls, opts = true) {
   let a = 0, b = 0, w = 1;
   const out = ls.map(l => {
     const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);

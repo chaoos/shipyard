@@ -1,6 +1,7 @@
 // The Runs view: the list of studies, a study's tabs and tables, a run's output and the browser of its files
 import {app} from '../app.js';
 import {progText} from '../builds/detail.js';
+import {formCheck, tomlCheckPaint} from '../form/check.js';
 import {studyEditorHtml} from '../form/editor.js';
 import {errHtml, markFields} from '../form/fields.js';
 import {buildInfo, buildKey} from '../form/jobs.js';
@@ -107,6 +108,8 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
     $('#run-head').focus({preventScroll: true});
   }
   if ($('#study-form') && !app.runPrev && !runPrevBusy) schedulePreview(50);
+  if ($('#study-raw')) tomlCheckPaint();
+  if ($('#study-form') || $('#study-raw')) formCheck.kick();  // (checked as drawn: the same form not sent again)
   markFields(); updateFormHead();
   return true;
 }

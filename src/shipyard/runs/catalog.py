@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import tomllib
 from collections import defaultdict
@@ -356,6 +357,26 @@ class Catalog:
         log.warning(f"study {dr['new']}: results not rewritten: {e}")
     return {"name": dr["new"], "path": str(target), "base": self.study_base(dr["new"])}
 
+  @contextlib.contextmanager
+  def raw_study(self, name, raw: str):
+    """The study of a study.toml as typed (a file of its own next to it, removed afterwards; its job script and files
+    where they are): a ValueError if it does not read, or names another id."""
+    f, _ = self.study_entry(name)
+    try:
+      tomllib.loads(raw)
+    except tomllib.TOMLDecodeError as e:
+      raise ValueError(f"study.toml: {e}") from None
+    check = f.with_name(f".{f.name}.check-{os.getpid()}-{threading.get_ident()}")  # (hidden: no study glob finds it)
+    try:
+      check.write_text(raw)
+      s = Study(check, self.config())
+      if s.name != name:
+        raise ValueError(f"name = {s.name!r}: the study's id is {name!r} (its runs, its directories on the machines): "
+                         f"it stays (the title shown: title = \"…\")")
+      yield s
+    finally:
+      check.unlink(missing_ok=True)
+
   def save_study_raw(self, name, raw: str, restore=None, base=None, force=False) -> dict:
     """A study's study.toml as typed (tab TOML: its comments stay): checked as a whole first (a file of its own next to
     it, its job script and files where they are); nothing is written if it is wrong. Its id (name, or its
@@ -364,20 +385,8 @@ class Catalog:
     if base and not force:
       self.check_study_base(name, base)
     raw = str(raw or "")
-    try:
-      tomllib.loads(raw)
-    except tomllib.TOMLDecodeError as e:
-      raise ValueError(f"study.toml: {e}") from None
-    check = f.with_name(f".{f.name}.check-{os.getpid()}")  # (hidden: no study glob finds it)
-    try:
-      check.write_text(raw)
-      s = Study(check, self.config())
-      if s.name != name:
-        raise ValueError(f"name = {s.name!r}: the study's id is {name!r} (its runs, its directories on the machines): "
-                         f"it stays (the title shown: title = \"…\")")
+    with self.raw_study(name, raw) as s:
       s.points()
-    finally:
-      check.unlink(missing_ok=True)
     with self.history_hold("studies", name):
       self.history_sync("studies", name)
       tmp = f.with_name(f".{f.name}.tmp")

@@ -4,10 +4,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ..common import FieldError
 from ..config import as_lines
-from .keys import STD_FILES, EXTRACT_FILES, COMBINE, profile_command, SCALING_KINDS, SHARED_SCOPES
-from .values import zip_groups, list_text, has_range, axis_values, values_text, parse_list
-from .exprs import computed_order
+from .keys import STD_FILES, EXTRACT_FILES, COMBINE, profile_command, SCALING_KINDS, SHARED_SCOPES, ANY_PH
+from .values import zip_groups, list_text, has_range, axis_values, values_text, parse_list, counts_of, grid_parts, number
+from .exprs import check_calc, computed_order
 from .patches import source_path, patch_file
 from .plots import SHOW_REPEATS, plot_form, plots_from_form
 from .envs import build_id
@@ -151,13 +152,14 @@ def study_to_form(data: dict, d: Path) -> dict:
 def outputs_from_form(rows: list) -> list[dict]:
   """The [[output]] tables of the form's output files (a name only if it is not the path)."""
   out = []
-  for o in rows:
+  for n, o in enumerate(rows):
     if not isinstance(o, dict):
       continue
     name, path, about = (str(o.get(k) or "").strip() for k in ("name", "path", "about"))
     if not path:
       if name or about:
-        raise ValueError(f"output file {name or about!r}: its path in the run's directory (e.g. out/timings.json)")
+        raise FieldError(f"output file {name or about!r}: its path in the run's directory (e.g. out/timings.json)",
+                         ["outputs", n, "path"], "outputs")
       continue
     item = {"name": name} if name and name != path else {}
     item["path"] = path
@@ -245,25 +247,30 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     data["commit"] = t("commit")
   if t("repeats"):
     if not t("repeats").isdigit() or int(t("repeats")) < 1:
-      raise ValueError("repeats: a number (1 or more)")
+      raise FieldError("repeats: a number (1 or more)", ["repeats"], "repeats")
     if int(t("repeats")) != 1:
       data["repeats"] = int(t("repeats"))
   if t("warmup") and t("warmup") != "0":
     reps = int(t("repeats")) if t("repeats").isdigit() else 1
     if not t("warmup").isdigit() or int(t("warmup")) >= reps:
-      raise ValueError(f"warm-up repeats: a number below the repeats ({reps}): those run first, the others after them")
+      raise FieldError(f"warm-up repeats: a number below the repeats ({reps}): those run first, the others after them",
+                       ["warmup"], "repeats")
     data["warmup"] = int(t("warmup"))
   sh = f.get("shared") if isinstance(f.get("shared"), dict) else {}
   shared = {}
   if str(sh.get("scope") or "point") != "point":
     if sh["scope"] not in SHARED_SCOPES:
-      raise ValueError(f"shared directory: who shares it: {', '.join(SHARED_SCOPES)}")
+      raise FieldError(f"shared directory: who shares it: {', '.join(SHARED_SCOPES)}", ["shared", "scope"], "repeats")
     shared["scope"] = sh["scope"]
   if sh.get("per_build", True) is False:
     shared["per_build"] = False
   if shared:
     data["shared"] = shared
   if t("tasks"):
+    try:
+      check_calc(ANY_PH.sub("1", t("tasks")), "tasks per run")  # (as the study checks it: placeholders and arithmetic)
+    except ValueError as e:
+      raise FieldError(str(e), ["tasks"], "script") from None
     data["tasks"] = int(t("tasks")) if t("tasks").isdigit() else t("tasks")
   if multi:  # (each code its own targets: { CODE = [targets] }, the codes that build everything left out)
     bts = f.get("build_targets") if isinstance(f.get("build_targets"), dict) else {}
@@ -286,7 +293,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if len(xs) == 1:
       continue  # (a group of one: it runs alone)
     if any(x in y for y in together for x in xs):
-      raise ValueError(f"run groups: {', '.join(x for x in xs if any(x in y for y in together))} in two groups")
+      raise FieldError(f"run groups: {', '.join(x for x in xs if any(x in y for y in together))} in two groups", ["run_groups"], "where")
     if xs:
       together.append(xs)
       form_key.append(f"group:{n}")
@@ -308,7 +315,8 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
       k = form_key.index(tab) if tab in form_key else None
       what = f"run group {k + 1} ({' + '.join(together[k])})" if k is not None else tab
       if not text.strip():
-        raise ValueError(f"the job script of {what}: what each of its runs runs (e.g. {{launcher}} {{prefix}}/bin/program)")
+        raise FieldError(f"the job script of {what}: what each of its runs runs (e.g. {{launcher}} {{prefix}}/bin/program)",
+                         ["scripts", tab], "script")
       if k is None:
         file = data["script"][tab] = old_sc.get(tab) or f"job.{tab}.sbatch"
       else:
@@ -323,7 +331,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     script = str((f.get("scripts") or {}).get(tabs[0]) if isinstance(f.get("scripts"), dict) and not f.get("one_script") and (f.get("scripts") or {}).get(tabs[0])
                  else f.get("script") or "").replace("\r\n", "\n")
     if not script.strip():
-      raise ValueError("the job script: what each run runs (e.g. {launcher} {prefix}/bin/program)")
+      raise FieldError("the job script: what each run runs (e.g. {launcher} {prefix}/bin/program)", ["script"], "script")
     old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("run_groups") or []]
     old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
     was = old_sc.get(tabs[0]) if not together else old_tg[0] if len(together) == 1 and old_tg and old_tg[0] else None
@@ -350,71 +358,90 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     data["results"] = t("results")
   if t("array_limit"):
     if not t("array_limit").isdigit():
-      raise ValueError("array limit: a number (empty: none)")
+      raise FieldError("array limit: a number (empty: none)", ["array_limit"], "where")
     data["array_limit"] = int(t("array_limit"))
   sc = f.get("scaling") or {}
   if t("kind", sc) in SCALING_KINDS:
     over = t("over", sc) or "nodes"
     if not re.fullmatch(r"[A-Za-z_]\w*", over):
-      raise ValueError(f"scaling: {over!r}: a name (letters, digits, _), e.g. nodes")
-    counts, size = parse_list(sc.get("counts")), parse_list(sc.get("size"))
-    if not counts:
-      raise ValueError(f"scaling: how many {over} the runs have (e.g. 1, 2, 4, 8)")
-    if not size:
-      raise ValueError("scaling: the problem size" + (" (of the whole problem)" if t("kind", sc) == "strong" else f" per one of {over}"))
+      raise FieldError(f"scaling: {over!r}: a name (letters, digits, _), e.g. nodes", ["scaling", "over"], "varies")
+    try:
+      counts, size = parse_list(sc.get("counts")), None
+      if not counts:
+        raise ValueError(f"scaling: how many {over} the runs have (e.g. 1, 2, 4, 8)")
+      for c in counts:  # (as the study checks them: a whole number or a grid)
+        counts_of(c, f"scaling: {over}")
+    except ValueError as e:
+      raise FieldError(str(e), ["scaling", "counts"], "varies") from None
+    try:
+      size = parse_list(sc.get("size"))
+      if not size:
+        raise ValueError("scaling: the problem size" + (" (of the whole problem)" if t("kind", sc) == "strong" else f" per one of {over}"))
+      for x in size:
+        [number(y, "scaling: size") for y in grid_parts(x, "scaling: size", "a number or a grid (256x256x256)")]
+    except ValueError as e:
+      raise FieldError(str(e), ["scaling", "size"], "varies") from None
     data["scaling"] = {"kind": t("kind", sc), "over": over, "counts": counts, "size": size}
   axes, zipped, about, one_run = {}, {}, {}, []
-  for a in f.get("axes") or []:
+  first = {}  # (a value's row in the form: its marks)
+  for i, a in enumerate(f.get("axes") or []):
     n = t("name", a)
     if not n:
       if t("values", a) or t("about", a):
-        raise ValueError("values without a name")
+        raise FieldError("values without a name", ["axes", i, "name"], "varies")
       continue
     if a.get("one_run"):  # (its values all in one run: one_run; a group of paired values: by any of its names)
       one_run.append(n)
     if t("about", a):
       about[n] = t("about", a)
     if not re.fullmatch(r"[A-Za-z_]\w*", n):
-      raise ValueError(f"{n!r}: a name (letters, digits, _; not first a digit)")
+      raise FieldError(f"{n!r}: a name (letters, digits, _; not first a digit)", ["axes", i, "name"], "varies")
     if n in axes or n in zipped:
-      raise ValueError(f"{n} twice")
+      raise FieldError(f"{n} twice", ["axes", i, "name"], "varies")
+    first.setdefault(n, i)
     try:
       vals = parse_list(a.get("values"))
     except ValueError as e:
-      raise ValueError(f"{n}: {e}") from None
+      raise FieldError(f"{n}: {e}", ["axes", i, "values"], "varies") from None
     if not vals:
-      raise ValueError(f"{n}: its values")
+      raise FieldError(f"{n}: its values", ["axes", i, "values"], "varies")
     if has_range(a.get("values")):  # (in study.toml as typed, 4:16:4; its values each time it is read)
       v = str(a["values"]).strip()
       vals = re.sub(r"\s*[,\n]+\s*", ", ", v).strip(", ") if re.search(r"[,\n]", v) else " ".join(v.split())
     g = a.get("zip")
     g = "A" if g is True else str(g or "").strip()  # (paired: the name of its group; true: the one group of old)
     if g and not re.fullmatch(r"[\w-]+", g):
-      raise ValueError(f"{n}: paired in group {g!r}: a group's name is letters, digits, _ and -")
+      raise FieldError(f"{n}: paired in group {g!r}: a group's name is letters, digits, _ and -", ["axes", i, "zip"], "varies")
     if g:
       zipped.setdefault(g, {})[n] = vals
     else:
       axes[n] = vals
   for g, vs in zipped.items():
     if len({len(axis_values(v, k)) for k, v in vs.items()}) > 1:
-      raise ValueError(f"the paired values{f' {g}' if len(zipped) > 1 else ''} go together: they need as many values each "
-                       f"({', '.join(f'{k}: {len(axis_values(v, k))}' for k, v in vs.items())})")
+      raise FieldError(f"the paired values{f' {g}' if len(zipped) > 1 else ''} go together: they need as many values each "
+                       f"({', '.join(f'{k}: {len(axis_values(v, k))}' for k, v in vs.items())})", ["axes", first[list(vs)[-1]], "values"], "varies")
   computed = {}
-  for c in f.get("computed") or []:  # (computed values: NAME = expression, in the form's order)
+  for i, c in enumerate(f.get("computed") or []):  # (computed values: NAME = expression, in the form's order)
     n, e = t("name", c), t("expr", c)
     if not n and not e:
       continue
     if not n:
-      raise ValueError(f"computed value {e!r}: its name")
+      raise FieldError(f"computed value {e!r}: its name", ["computed", i, "name"], "varies")
     if n in computed or n in axes or any(n in g for g in zipped.values()):
-      raise ValueError(f"{n} twice (a value and a computed value)")
+      raise FieldError(f"{n} twice (a value and a computed value)", ["computed", i, "name"], "varies")
     if not e:
-      raise ValueError(f"computed value {n}: its expression (e.g. nodes_grid * node_ranks)")
+      raise FieldError(f"computed value {n}: its expression (e.g. nodes_grid * node_ranks)", ["computed", i, "expr"], "varies")
     computed[n] = e
     if t("about", c):
       about[n] = t("about", c)
   if computed:
-    computed_order(computed, set(), "What varies")  # (names, expressions, no cycle)
+    try:
+      computed_order(computed, set(), "What varies")  # (names, expressions, no cycle)
+    except ValueError as e:  # (the row of the computed value it names, if one)
+      m = re.search(r"computed value ([^\s:=]+)", str(e))
+      k = next((i for i, c in enumerate(f.get("computed") or []) if m and t("name", c) == m.group(1)), None)
+      field = "name" if re.search(r": (a name|the name of)", str(e)) else "expr"
+      raise FieldError(str(e), ["computed", k, field] if k is not None else ["computed"], "varies") from None
     data["computed"] = computed
   if about:
     data["about"] = about
@@ -426,16 +453,16 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   if zipped:  # (one group: [zip] as before; several: [zip.A], [zip.B])
     data["zip"] = next(iter(zipped.values())) if len(zipped) == 1 else zipped
   rows, old_src = [], {x.get("name"): x.get("source") for x in old.get("files", [])} | dict(old.get("inputs", {}))
-  for row in f.get("files") or []:
+  for i, row in enumerate(f.get("files") or []):
     n = t("name", row)
     if not n:
       if t("text", row):
-        raise ValueError("a file without a name")
+        raise FieldError("a file without a name", ["files", i, "name"], "files")
       continue
     if n.startswith(("/", "~")) or ".." in Path(n).parts:
-      raise ValueError(f"file {n!r}: a name in the run's directory (e.g. input.txt)")
+      raise FieldError(f"file {n!r}: a name in the run's directory (e.g. input.txt)", ["files", i, "name"], "files")
     if any(r["name"] == n and r.get("code") in (None, t("code", row) or None) for r in rows):
-      raise ValueError(f"file {n} twice")
+      raise FieldError(f"file {n} twice", ["files", i, "name"], "files")
     src = t("source", row) or old_src.get(n) or f"files/{n}"
     if src in files:
       src = f"files/{t('code', row)}/{n}" if t("code", row) else f"files/{n}"
@@ -452,10 +479,10 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   if pr:
     data["profile"] = pr
   uses = []
-  for u in f.get("uses") or []:
+  for i, u in enumerate(f.get("uses") or []):
     if not t("value", u):
       if t("text", u):
-        raise ValueError("a use without the value it uses")
+        raise FieldError("a use without the value it uses", ["uses", i, "value"], "varies")
       continue
     item = {"value": t("value", u), "as": t("as", u) or "flag"} | ({"code": t("code", u)} if t("code", u) else {})
     several = [str(x).strip() for x in (u.get("values") or []) if str(x).strip()]
@@ -468,14 +495,16 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if item["as"] in ("file", "template") or repo:
       item["file"] = t("file", u)
       if repo and not item["file"]:
-        raise ValueError(f"{item['value']} used as a script of the code: its path in the repository (e.g. tools/set_size.py)")
+        raise FieldError(f"{item['value']} used as a script of the code: its path in the repository (e.g. tools/set_size.py)",
+                         ["uses", i, "file"], "varies")
     if repo and "text" in item:
       item["text"] = item["text"].strip()
     if item["as"] == "patch":
       item.pop("text", None)
       item["patches"] = [str(x).strip() for x in u.get("patches") or [] if str(x).strip()]
       if not item["patches"]:
-        raise ValueError(f"{item['value']} used as patch of the code: choose the patch(es) it is filled into (tab Patch has them)")
+        raise FieldError(f"{item['value']} used as patch of the code: choose the patch(es) it is filled into (tab Patch has them)",
+                         ["uses", i, "patches"], "varies")
     if item["as"] == "script":
       lang = t("lang", u) or ("python" if repo and item["file"].endswith(".py") else "shell")
       if lang != ("python" if repo and item["file"].endswith(".py") else "shell"):
@@ -508,13 +537,13 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   if shown != "repeats":
     data["show_repeats"] = shown
   patches = []
-  for x in f.get("patches") or []:
+  for i, x in enumerate(f.get("patches") or []):
     if not isinstance(x, dict) or not str(x.get("diff") or "").strip():
       continue
     src = source_path(x.get("file"), "patch")
     pc = str(x.get("code") or "").strip()
     if any(p["file"] == src and p.get("code", "") == pc for p in patches):
-      raise ValueError(f"patch: {src} twice")
+      raise FieldError(f"patch: {src} twice", ["patches", i], "patch")
     pf = patch_file(src, pc)
     patches.append({"file": src, "diff": pf} | ({"code": pc} if pc else {}))
     files[pf] = str(x["diff"]) if str(x["diff"]).endswith("\n") else str(x["diff"]) + "\n"
@@ -559,9 +588,10 @@ def jobs_from_form(rows: list, old: dict, files: dict) -> list[dict]:
     ms = [str(m).strip() for m in j.get("machines") or [] if str(m).strip()]
     text = str(j.get("script") or "").replace("\r\n", "\n")
     if not ms:
-      raise ValueError(f"job script {n + 2}: tick the machines it is of (or remove it)")
+      raise FieldError(f"job script {n + 2}: tick the machines it is of (or remove it)", ["jobs", n, "machines"], "script")
     if not text.strip():
-      raise ValueError(f"the job script for {', '.join(ms)}: what each run runs (e.g. {{launcher}} {{prefix}}/bin/program)")
+      raise FieldError(f"the job script for {', '.join(ms)}: what each run runs (e.g. {{launcher}} {{prefix}}/bin/program)",
+                       ["jobs", n, "script"], "script")
     file = was[n] if n < len(was) and isinstance(was[n], str) and was[n] else None
     if not file or file in files:
       base = "job." + re.sub(r"[^\w.-]+", "_", ms[0]) + ".sh"

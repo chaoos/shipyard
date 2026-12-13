@@ -296,6 +296,11 @@ class Handler(BaseHandler):
   def post_study_preview(self, arg):
     self.send_json(self.hub.study_preview(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
 
+  def post_study_check(self, arg):  # (the form, or its study.toml as typed: raw, checked as Save would)
+    raw = arg.get("raw")
+    self.send_json(self.hub.study_check(arg.get("name") or None, None if raw is not None else arg.get("form") or {},
+                                        None if raw is None else str(raw), arg.get("location"), arg.get("base")))
+
   def post_study_extract(self, arg):
     self.send_json(self.hub.try_extract(arg.get("name") or None, arg.get("form") or {}, arg.get("run"), arg.get("sample")))
 
@@ -477,6 +482,7 @@ Handler.ROUTES = [
   ("POST", r"/api/studies", Handler.post_study_create),
   ("POST", r"/api/studies/glob", Handler.post_studies_glob),
   ("POST", r"/api/studies/preview", Handler.post_study_preview),
+  ("POST", r"/api/studies/check", Handler.post_study_check),
   ("POST", r"/api/studies/test", Handler.post_study_test),
   ("POST", r"/api/studies/extract", Handler.post_study_extract),
   ("POST", r"/api/studies/profile-check", Handler.post_study_profile_check),

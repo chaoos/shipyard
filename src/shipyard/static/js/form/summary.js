@@ -1,9 +1,12 @@
 // The form's Summary: what runs, with what, the values not used, what changed
 import {app} from '../app.js';
+import {udiffBox} from '../history.js';
 import {cT, tT} from '../lib/names.js';
 import {$, esc, fmtH, itemsHtml, mdBlock, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
+import {formCheckOf} from './check.js';
+import {TAB_NAME} from './editor.js';
 import {axisValues, errHtml, pointCount, probHtml, scalingBad, splitVals} from './fields.js';
 import {jobMachines, jobsOf, onScriptWide, profOf} from './jobs.js';
 import {USE_KIND, useNames, useText} from './model.js';
@@ -153,7 +156,9 @@ export function summaryHtml(f = readStudyForm()) {
   });
   for (const [k, P] of Object.entries(app.runProf)) if (P.out && P.out.results && P.out.results.some(r => !r.ok)) missing.push(['script', `${P.out.tool} on ${P.out.results.filter(r => !r.ok).map(r => tT(r.target)).join(', ')}`]);
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
+  const ck = formCheckOf(), ckErrs = ck ? ck.errors || [] : [];  // (what Save would refuse: form/check.js)
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w]) => `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
+    : ckErrs.length ? `<div class="banner err">${itemsHtml(ckErrs, e => e.tab ? `${esc(e.msg)} <a class="errgo" data-sftab="${e.tab}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>` : errHtml(e.msg), 6)}</div>`
     : probs.length ? `<div class="banner err">${itemsHtml(probs, probHtml, 6)}</div>`
     : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${app.runTest ? ` · Slurm test: ${esc(app.runTest.ok ? 'accepted' : app.runTest.ok === false ? 'refused' : app.runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
@@ -202,7 +207,16 @@ ${forced.some(m => m.launcher === 'slurm') ? 'Without Slurm there, the runs cann
   const partly = partlyUsedValues(f);
   const warn2 = partly.length ? `<div class="banner warn">Only partly used: ${partly.map(x => `<a data-sftab="varies"><code>{${esc(x.name)}}</code></a> has ${x.parts} parts, only ${x.used.map(i => `<code>{${esc(x.name)}[${i}]}</code>`).join(', ')} ${x.used.length > 1 ? 'are' : 'is'} used (not ${[...Array(x.parts).keys()].filter(i => !x.used.includes(i)).map(i => `[${i}]`).join(', ')})`).join('; ')}.
 Runs whose values differ only in the other parts would be the same. Use the other parts too (parts count from 0), or the whole value.</div>` : '';
-  return `${status}${warns}${warn3}${warn}${warn2}${warn4}${warn5}${warn6}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f)}${inputFilePlaces(f).length ? `<div class="subhead">Where each input file is named</div><table class="kv vplaces">${inputFilePlaces(f).map(x => `<tr><th><code>${esc(x.name)}</code></th><td>${x.places.length ? x.places.map(y => `<div><a data-sftab="${y.tab}" title="Go to it">${esc(y.label)}</a>${y.line ? `: <code>${esc(y.line.length > 140 ? y.line.slice(0, 140) + '…' : y.line)}</code>` : ''}</div>`).join('') : '<span class="warnt">never named</span>'}</td></tr>`).join('')}</table>` : ''}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}`;
+  return `${status}${warns}${warn3}${warn}${warn2}${warn4}${warn5}${warn6}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f)}${inputFilePlaces(f).length ? `<div class="subhead">Where each input file is named</div><table class="kv vplaces">${inputFilePlaces(f).map(x => `<tr><th><code>${esc(x.name)}</code></th><td>${x.places.length ? x.places.map(y => `<div><a data-sftab="${y.tab}" title="Go to it">${esc(y.label)}</a>${y.line ? `: <code>${esc(y.line.length > 140 ? y.line.slice(0, 140) + '…' : y.line)}</code>` : ''}</div>`).join('') : '<span class="warnt">never named</span>'}</td></tr>`).join('')}</table>` : ''}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}<div class="subhead">${app.runNew ? 'Create writes these files' : 'Save changes these files'}</div><div id="sf-ckfiles">${ckFilesHtml()}</div>`;
+}
+// What Save (Create) writes, as the draft check says (form/check.js): each file, its diff folded
+export function ckFilesHtml() {
+  const ck = formCheckOf();
+  const d = app.formCheckRes;
+  if (!ck) return d && d.fail && app.formCheckSent && 'form' in app.formCheckSent ? `<p class="meta">not checked: ${esc(d.fail)}</p>` : '<p class="meta pulse">checking…</p>';
+  const act = x => x.same ? 'written anew: the same values, without its comments' : {create: 'new', write: 'changed', remove: 'removed'}[x.action] || x.action;
+  return !ck.files.length ? '<p class="meta">None: the files are as they are.</p>'
+    : ck.files.map(x => `<details class="ckfile"><summary><code>${esc(x.file)}</code> <span class="meta">${esc(act(x))}</span></summary>${udiffBox(x.diff, false)}</details>`).join('');
 }
 // a branch or tag added to the values of a value (a use "branch of the code")
 export function addRefValue(name, r) {

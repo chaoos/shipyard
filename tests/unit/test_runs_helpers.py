@@ -717,3 +717,117 @@ class RunInfoTest(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class StudyCheckTest(unittest.TestCase):
+  """study_check: the study form (or its study.toml as typed) checked as Save would, nothing written: the errors of the
+  form with the field they are of (path, tab), what Save would change, and never an exception for a draft that is wrong."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+    cls.stack = contextlib.ExitStack()
+    cls.stack.enter_context(cls.sb.patched_env())
+    cls.y = cls.sb.yard()
+    cls.f = cls.y.study_form("demo")
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    cls.stack.close()
+    cls.sb.close()
+
+  def form(self, **kw):
+    return {**json.loads(json.dumps(self.f["form"])), **kw}
+
+  def files(self):
+    d = self.sb.studies / "demo"
+    return {p.name: p.read_text() for p in d.iterdir() if p.is_file()}
+
+  def test_scaling_counts_marked(self):
+    r = self.y.study_check("demo", self.form(scaling={"kind": "strong", "over": "nodes", "counts": "x", "size": "8"}))
+    self.assertEqual(len(r["errors"]), 1, r["errors"])
+    self.assertEqual(r["errors"][0]["path"], ["scaling", "counts"])
+    self.assertEqual(r["errors"][0]["tab"], "varies")
+    self.assertIn("'x'", r["errors"][0]["msg"])
+    r = self.y.study_check("demo", self.form(scaling={"kind": "strong", "over": "nodes", "counts": "1, 2x2", "size": "8"}))
+    self.assertEqual(r["errors"], [])
+    self.assertIn("[scaling]", r["toml"])
+
+  def test_unchanged_form(self):
+    before = self.files()
+    r = self.y.study_check("demo", self.form(), base=self.f["base"])
+    self.assertEqual((r["errors"], r["files"], r["changed"], r["stale_base"]), ([], [], False, False))
+    self.assertEqual(r["base"], self.f["base"])
+    self.assertEqual(r["toml"], (self.sb.studies / "demo" / "study.toml").read_text())
+    self.assertEqual(self.files(), before, "nothing written")
+    self.assertTrue(self.y.study_check("demo", self.form(), base="0" * 16)["stale_base"])
+
+  def test_what_save_changes(self):
+    before = self.files()
+    r = self.y.study_check("demo", self.form(script="#!/bin/bash\n{env}\necho {n}\n", axes=[{"name": "n", "values": "1, 2, 3"}]))
+    self.assertTrue(r["changed"])
+    self.assertEqual([(x["file"], x["action"]) for x in r["files"]], [("study.toml", "write"), ("job.sh", "write")])
+    self.assertIn("+n = [1, 2, 3]", r["files"][0]["diff"])
+    self.assertIn("+echo {n}", r["files"][1]["diff"])
+    self.assertEqual(self.files(), before, "nothing written")
+    loc = self.y.study_locations()[0]["pattern"]
+    r = self.y.study_check(None, self.form(title="A new one"), location=loc)
+    self.assertEqual(r["errors"], [])
+    self.assertEqual({x["action"] for x in r["files"]}, {"create"})
+    self.assertEqual(sorted(p.name for p in self.sb.studies.iterdir() if not p.name.startswith(".")), ["demo"])
+
+  def test_raw(self):
+    raw = (self.sb.studies / "demo" / "study.toml").read_text()
+    r = self.y.study_check("demo", raw=raw)
+    self.assertEqual((r["errors"], r["changed"], r["toml"]), ([], False, raw))
+    self.assertEqual(r["form"], self.f["form"])
+    r = self.y.study_check("demo", raw=raw.replace("n = [1, 2]", "n = [1, 2, 4]  # more"))
+    self.assertEqual(r["errors"], [])
+    self.assertTrue(r["changed"])
+    self.assertEqual(r["form"]["axes"][0]["values"], "1, 2, 4")
+    for bad, says in (("x = [", "study.toml"), (raw.replace('name = "demo"', 'name = "other"'), "'demo'"),
+                      (raw.replace('code = "demo"', 'code = "nosuch"'), "nosuch")):
+      with self.subTest(says=says):
+        r = self.y.study_check("demo", raw=bad)
+        self.assertEqual(len(r["errors"]), 1)
+        self.assertIn(says, r["errors"][0]["msg"])
+        self.assertIsNone(r["errors"][0]["path"])
+    self.assertEqual(sorted(p.name for p in (self.sb.studies / "demo").iterdir() if p.name.startswith(".")), [], "no check file left")
+
+  def test_every_field_error_has_its_path(self):
+    """Each check of the form gives the field it is of (and its tab), never an exception."""
+    sc = {"kind": "strong", "over": "nodes", "counts": "1", "size": "8"}
+    cases = [
+      ({"repeats": "x"}, ["repeats"], "repeats"),
+      ({"repeats": "2", "warmup": "2"}, ["warmup"], "repeats"),
+      ({"shared": {"scope": "nosuch"}}, ["shared", "scope"], "repeats"),
+      ({"tasks": "1 +"}, ["tasks"], "script"),
+      ({"script": " "}, ["script"], "script"),
+      ({"array_limit": "x"}, ["array_limit"], "where"),
+      ({"scaling": {**sc, "over": "1x"}}, ["scaling", "over"], "varies"),
+      ({"scaling": {**sc, "counts": ""}}, ["scaling", "counts"], "varies"),
+      ({"scaling": {**sc, "size": "big"}}, ["scaling", "size"], "varies"),
+      ({"axes": [{"name": "n", "values": "1"}, {"name": "", "values": "3"}]}, ["axes", 1, "name"], "varies"),
+      ({"axes": [{"name": "n", "values": "1"}, {"name": "2k", "values": "3"}]}, ["axes", 1, "name"], "varies"),
+      ({"axes": [{"name": "n", "values": "1"}, {"name": "n", "values": "3"}]}, ["axes", 1, "name"], "varies"),
+      ({"axes": [{"name": "n", "values": " "}]}, ["axes", 0, "values"], "varies"),
+      ({"axes": [{"name": "n", "values": "1", "zip": "a b"}]}, ["axes", 0, "zip"], "varies"),
+      ({"axes": [{"name": "n", "values": "1, 2", "zip": "A"}, {"name": "k", "values": "1", "zip": "A"}]}, ["axes", 1, "values"], "varies"),  # (the group's last)
+      ({"computed": [{"name": "", "expr": "n * 2"}]}, ["computed", 0, "name"], "varies"),
+      ({"computed": [{"name": "m", "expr": ""}]}, ["computed", 0, "expr"], "varies"),
+      ({"computed": [{"name": "m", "expr": "n +"}]}, ["computed", 0, "expr"], "varies"),
+      ({"computed": [{"name": "n", "expr": "2"}]}, ["computed", 0, "name"], "varies"),
+      ({"files": [{"name": "../in.txt", "text": "x"}]}, ["files", 0, "name"], "files"),
+      ({"files": [{"name": "", "text": "x"}]}, ["files", 0, "name"], "files"),
+      ({"outputs": [{"name": "t", "path": ""}]}, ["outputs", 0, "path"], "outputs"),
+      ({"uses": [{"value": "", "text": "x"}]}, ["uses", 0, "value"], "varies"),
+      ({"uses": [{"value": "n", "as": "patch", "patches": []}]}, ["uses", 0, "patches"], "varies"),
+      ({"jobs": [{"machines": [], "script": "echo"}]}, ["jobs", 0, "machines"], "script"),
+      ({"jobs": [{"machines": ["local%default"], "script": " "}]}, ["jobs", 0, "script"], "script"),
+    ]
+    for change, path, tab in cases:
+      with self.subTest(change=change):
+        r = self.y.study_check("demo", self.form(**change))
+        self.assertEqual([(e["path"], e["tab"]) for e in r["errors"]], [(path, tab)], r["errors"])
+        self.assertIsNone(r["toml"])

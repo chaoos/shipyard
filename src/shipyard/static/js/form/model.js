@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {inOrder} from '../lib/names.js';
 import {esc, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
+import {formCheckReset} from './check.js';
 import {axisValues, formCodes, formUnits, unitCodes, zipOf} from './fields.js';
 import {runPrevBusy} from './preview.js';
 // --- the form of a study: everything it is (the page writes its study.toml, job script, files and hooks) ---------
@@ -16,6 +17,7 @@ export const STUDY_DEFAULTS = () => {
   return f;
 };
 export function startNewStudy() {
+  formCheckReset();
   app.runNew = true; app.runForm = STUDY_DEFAULTS(); app.runFormFor = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runRestore = null; app.runRestoreOf = null;
   app.runPrev = null; app.runPrevPick = null; app.runTest = null; app.runFormTab = 'where'; app.runFormOrig = null; app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
 }

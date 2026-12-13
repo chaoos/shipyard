@@ -78,7 +78,24 @@ class StudyFormTest(PageTest):
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
     for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo", "stale", "live"):
       sb.add_study(name)
-    for name in ("toml", "tomlbad"):
+    for name in ("ckfiles", "ckfast"):
+      sb.add_study(name)
+    sb.add_study("scal", """\
+      name = "scal"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [scaling]
+      kind = "strong"
+      over = "nodes"
+      counts = [1, 2]
+      size = [8]
+
+      [axes]
+      n = [1, 2]
+      """)
+    for name in ("toml", "tomlbad", "tomlck"):
       sb.add_study(name, f"""\
         # a comment the TOML tab keeps
         name = "{name}"
@@ -413,7 +430,95 @@ class StudyFormTest(PageTest):
     self.tab(pg, "preview")
     expect(pg.locator("#sf-preview")).to_contain_text("no --qos with a value")
 
+  # the draft check (/api/studies/check)
+  def checked(self, pg):
+    """Until the draft check has answered the form as it is now."""
+    page_modules(pg)
+    pg.wait_for_function("() => { const s = shipyard.app.formCheckSent; return !!(shipyard.app.formCheckRes && s && JSON.stringify(s.form) === JSON.stringify(shipyard.readStudyForm())); }")
+
+  def test_check_marks_the_field_and_its_tab(self):
+    """A value the server refuses (the scaling's counts 'x'): within 1.5 s the field is marked (aria-invalid) and its
+    tab has '!', without Preview or Summary opened; a value row's field gets the message under it; put right, the
+    marks go."""
+    pg = self.settings("scal", "varies")
+    self.refusals_expected(pg)  # (the preview of a form that is wrong)
+    self.checked(pg)
+    counts = pg.locator('#study-form [data-s="scaling.counts"]')
+    tab = pg.locator('#study-form .stabs [data-sftab="varies"]')
+    expect(counts).not_to_have_attribute("aria-invalid", "true")
+    expect(tab).not_to_have_class(HASERR)
+    counts.press("End")
+    counts.press_sequentially(", x")
+    expect(counts).to_have_attribute("aria-invalid", "true", timeout=1500)
+    expect(tab).to_have_class(HASERR)
+    expect(counts).to_have_class(FERR)
+    expect(pg.locator('#study-form .stabs [data-sftab="preview"]')).not_to_have_class(ON)
+    counts.fill("1, 2")
+    expect(counts).not_to_have_attribute("aria-invalid", "true")
+    expect(tab).not_to_have_class(HASERR)
+    # (a value row: its field marked, the message under it)
+    vals = self.axis_values(pg)
+    vals.fill("")
+    expect(vals).to_have_attribute("aria-invalid", "true")
+    expect(pg.locator("#study-form [data-ckerr]")).to_have_text("⚠ n: its values")
+    expect(tab).to_have_class(HASERR)
+    vals.fill("1, 2")
+    expect(vals).not_to_have_attribute("aria-invalid", "true")
+    expect(pg.locator("#study-form [data-ckerr]")).to_have_count(0)
+    expect(tab).not_to_have_class(HASERR)
+
+  def test_check_once_per_pause(self):
+    """Typing quickly (10 keys in 300 ms) asks the server to check the form at most twice."""
+    pg = self.settings("ckfast", "varies")
+    self.checked(pg)
+    calls = []
+    pg.on("request", lambda r: r.method == "POST" and r.url.endswith("/api/studies/check") and calls.append(r.url))
+    vals = self.axis_values(pg)
+    vals.press("End")
+    vals.press_sequentially(", 3, 4, 5", delay=30)
+    self.checked(pg)
+    self.assertLessEqual(len(calls), 2, calls)
+    self.assertGreaterEqual(len(calls), 1)
+
+  def test_summary_lists_the_files_save_changes(self):
+    """Summary: 'Save changes these files', each with its diff; nothing written."""
+    f = self.sb.studies / "ckfiles" / "study.toml"
+    before = f.read_text()
+    pg = self.settings("ckfiles", "varies")
+    self.checked(pg)
+    self.axis_values(pg).fill("1, 2, 7")
+    self.tab(pg, "summary")
+    box = pg.locator("#sf-ckfiles")
+    expect(box).to_contain_text("study.toml")
+    expect(box).to_contain_text("changed")
+    expect(box.locator(".ckfile summary")).to_have_count(1)  # (not job.sh: as it is)
+    box.locator(".ckfile summary").first.click()
+    expect(box.locator(".ckfile pre")).to_contain_text("+n = [1, 2, 7]")
+    expect(pg.locator("#sf-summary")).to_contain_text("Save changes these files")
+    self.assertEqual(f.read_text(), before)
+
   # the TOML tab
+  def test_toml_tab_checked_as_typed(self):
+    """The TOML tab says whether the text typed reads as a study ('✓ valid'), or what is wrong (its line), with '!' on
+    the tab; nothing is saved."""
+    f = self.sb.studies / "tomlck" / "study.toml"
+    before = f.read_text()
+    pg = self.settings("tomlck")
+    pg.locator('#study-form [data-stoml="toml"]').click()
+    raw, line = pg.locator("#study-raw"), pg.locator("#study-check")
+    seg = pg.locator('#study-toml [data-stoml="toml"]')
+    expect(line).to_have_text("✓ valid")
+    raw.fill(before + "\n[\n")
+    expect(line).to_contain_text("✗", timeout=1500)
+    expect(line).to_contain_text("line")
+    expect(seg).to_have_class(HASERR)
+    raw.fill(before.replace('code = "demo"', 'code = "nosuch"'))
+    expect(line).to_contain_text("nosuch")
+    raw.fill(before)
+    expect(line).to_have_text("✓ valid")
+    expect(seg).not_to_have_class(HASERR)
+    self.assertEqual(f.read_text(), before)
+
   def test_toml_tab_round_trip(self):
     """The TOML tab shows study.toml as it is (its comments); saved, the file is the text typed; the form then shows
     the new values."""
@@ -722,6 +827,8 @@ class StudyFormTest(PageTest):
     # (back in the form: as saved; changed and put back: nothing asked on leaving)
     pg.locator('#run-view [data-rtab="settings"]').click()
     pg.wait_for_selector("#study-form .stabs [data-sftab]")
+    page_modules(pg)  # (loaded anew: not the form of before, drawn meanwhile)
+    pg.wait_for_function("() => { const a = shipyard.app; return !!(a.runForm && a.runFormFor === a.runSel && a.runFormInfo.base); }")
     self.tab(pg, "varies")
     vals = self.axis_values(pg)
     self.assertEqual(re.split(r"[,\s]+", vals.input_value().strip()), ["1", "2"])

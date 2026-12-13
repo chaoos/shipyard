@@ -27,6 +27,7 @@ export const app = {
   runSel: null, runData: null, runTab: 'runs', runPick: null, runLog: null, runLogTab: null,
   runBr: null,  // (the picked run's files, browsed: brState)
   runNew: false,
+  formCheckRes: null, formCheckSent: null,  // (the study form's draft check: its last answer, and what it was of: form/check.js)
   runReveal: false,  // (the run opened, by a click or a route: its detail brought into sight and focused once drawn with its output)
   runQ: '',  // (the studies' filter, as typed: kept for the tab's session, runs/view.js wireRunList)
   runListReveal: true,  // (the study chosen into the list's sight when it is drawn next: the first time, another chosen)

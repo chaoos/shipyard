@@ -8,6 +8,7 @@ import {plotDirty} from '../plot/data.js';
 import {loadPost, postDirty} from '../runs/post.js';
 import {loadStudyForm, runToml} from '../runs/study.js';
 import {renderRun} from '../runs/view.js';
+import {checkMarks} from './check.js';
 import {jobToggle} from './jobs.js';
 import {showFormTab} from './preview.js';
 import {formDirty} from './read.js';
@@ -123,18 +124,33 @@ function fieldProblems() {  // ({field: the first problem naming it} of the prev
   }
   return out;
 }
+// The fields marked: those the preview's problems name (FIELD_LINKS), and those the draft check's errors name (form/
+// check.js: the message under the field); their tabs get '!'
 export function markFields() {
   const root = $('#study-form');
   if (!root) return;
-  const probs = fieldProblems();
+  for (const e of root.querySelectorAll('[data-ckerr]')) e.remove();
+  for (const e of root.querySelectorAll('[data-ckmark]')) { e.removeAttribute('data-ckmark'); e.classList.remove('ferr'); e.setAttribute('aria-invalid', 'false'); }
+  const probs = fieldProblems(), tabs = new Set();
   for (const [, [tab, key]] of Object.entries(FIELD_LINKS)) {
     const el = root.querySelector(`[data-s="${key}"]`), msg = probs[key];
     if (el) { el.classList.toggle('ferr', !!msg); el.setAttribute('aria-invalid', msg ? 'true' : 'false'); }
     const box = root.querySelector(`[data-ferr="${key}"]`);
     if (box) box.innerHTML = msg ? '⚠ ' + esc(msg.replace(/\*([^*]+)\*/g, '$1')) : '';
-    const tb = root.querySelector(`.stabs [data-sftab="${tab}"]`);
-    if (tb) tb.classList.toggle('haserr', Object.entries(FIELD_LINKS).some(([, [t, k]]) => t === tab && probs[k]));
+    if (msg) tabs.add(tab);
   }
+  for (const m of checkMarks(root)) {
+    if (m.tab) tabs.add(m.tab);
+    if (!m.el || m.el.dataset.ckmark !== undefined) continue;  // (one message a field)
+    const shown = m.el.classList.contains('ferr');  // (the preview's problem: its message is there)
+    m.el.classList.add('ferr'); m.el.setAttribute('aria-invalid', 'true'); m.el.dataset.ckmark = '';
+    const at = m.el.closest('.ced') || m.el, near = at.nextElementSibling;
+    if (shown || (near && near.matches('.err-inline') && near.textContent.trim())) continue;  // (said there: the client's own check)
+    const box = document.createElement('div');
+    box.className = 'fielderr'; box.dataset.ckerr = ''; box.textContent = '⚠ ' + m.msg;
+    at.after(box);
+  }
+  for (const tb of root.querySelectorAll('.stabs [data-sftab]')) tb.classList.toggle('haserr', tabs.has(tb.dataset.sftab));
 }
 // what tasks per run could be: one per GPU of the scaling, else from the #SBATCH lines
 export const tasksHint = f => { const o = ((f.scaling || {}).over || '').trim(); return o && o !== 'nodes' && o !== 'ntasks' ? `{${o}}  (empty: from the #SBATCH lines)` : 'empty: from the #SBATCH lines'; };
