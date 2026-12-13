@@ -226,7 +226,7 @@ class RoutesTest(Runs, PageTest):
     """Escape closes the run open (its ✕ named): the study's route."""
     rid = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"]
     pg = self.open(f"#/runs/demo/run/{rid}", wait='#run-view [data-run="closelog"]')
-    expect(pg.locator('#run-view [data-run="closelog"]')).to_have_attribute("aria-label", "Close")
+    expect(pg.locator('#run-view [data-run="closelog"]')).to_have_attribute("aria-label", "Close the run")
     pg.keyboard.press("Escape")
     expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(0)
     expect(pg.locator("#run-view td.rc.sel")).to_have_count(0)

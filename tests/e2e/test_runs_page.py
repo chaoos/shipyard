@@ -246,6 +246,56 @@ class RunsPageTest(Runs, PageTest):
     expect(pg.locator("#run-view .plotpick")).to_be_visible()
     self.assertEqual(pg.evaluate("shipyard.runPoints.size"), 0)
 
+  def run_id(self, slug="n=1", rep=1):
+    return next(r["run"]["id"] for r in self.sb.get("/api/study/rp")["runs"] if r["slug"] == slug and r["rep"] == rep)
+
+  def open_run(self, pg, rid):
+    """A click on the run's cell: its detail with its output."""
+    pg.locator(f'#run-view td.rc[data-rid="{rid}"]').click()
+    pg.wait_for_selector(f"#run-detail pre[data-keep^='log:{rid}:']")
+
+  def focus_in_cell(self, pg, rid):
+    return pg.evaluate(f"""() => {{ const td = document.querySelector('#run-view td[data-rid="{rid}"]');
+      return !!td && td.contains(document.activeElement); }}""")
+
+  def test_open_run_reveals_detail(self):
+    """A run opened: its detail in sight below the header, the focus on its heading, kept over a redraw."""
+    self.viewport = {"width": 1280, "height": 800}
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    page_modules(pg)
+    self.open_run(pg, self.run_id())
+    pg.wait_for_function("""() => { const t = document.querySelector('#run-detail').getBoundingClientRect().top;
+      return t >= document.querySelector('header').offsetHeight && t < 760; }""")
+    self.assertEqual(pg.evaluate("document.activeElement.id"), "run-head")
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(300)
+    self.assertEqual(pg.evaluate("document.activeElement.id"), "run-head")
+
+  def test_close_returns_focus(self):
+    """Escape, or the ✕, closes the run: the focus back on its cell."""
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    rid = self.run_id("n=2", 2)
+    self.open_run(pg, rid)
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#run-detail")).to_have_count(0)
+    self.assertTrue(self.focus_in_cell(pg, rid))
+    self.open_run(pg, rid)
+    close = pg.locator('#run-detail [data-run="closelog"]')
+    expect(close).to_have_attribute("aria-label", "Close the run")
+    close.click()
+    expect(pg.locator("#run-detail")).to_have_count(0)
+    self.assertTrue(self.focus_in_cell(pg, rid))
+    self.assertNotIn("/run/", pg.evaluate("location.hash"))
+
+  def test_route_reveals_run(self):
+    """A run's route (a link, back): its detail in sight and focused, as when clicked."""
+    self.viewport = {"width": 1280, "height": 800}
+    rid = self.run_id("n=6", 2)
+    pg = self.open(f"#/runs/rp/run/{rid}", wait=f"#run-detail pre[data-keep^='log:{rid}:']")
+    pg.wait_for_function("""() => { const t = document.querySelector('#run-detail').getBoundingClientRect().top;
+      return t >= document.querySelector('header').offsetHeight && t < 760; }""")
+    self.assertEqual(pg.evaluate("document.activeElement.id"), "run-head")
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -12,7 +12,7 @@ import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.j
 import {buildT, cT, mT, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint} from '../lib/paint.js';
-import {listReveal} from '../lib/reveal.js';
+import {listReveal, reveal} from '../lib/reveal.js';
 import {formatRoute} from '../lib/route.js';
 import {$, ago, api, badge, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
@@ -84,6 +84,15 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   };
   if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk})) return false;
   logFollow(v);
+  // (a run opened: its detail in sight once it has its height (its output loaded, or failed), the focus on its heading;
+  // a poll's paint keeps it there)
+  const det = $('#run-detail');
+  if (app.runReveal && det && app.runLog != null) {
+    app.runReveal = false;
+    const hdr = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 52;
+    reveal(det, {block: det.offsetHeight > innerHeight - hdr - 16 ? 'start' : 'nearest'});
+    $('#run-head').focus({preventScroll: true});
+  }
   if ($('#study-form') && !app.runPrev && !runPrevBusy) schedulePreview(50);
   markFields(); updateFormHead();
   return true;
@@ -282,13 +291,13 @@ function runLogHtml(d) {
   const r = runById(d, app.runPick);
   if (!r) return '';
   const x = r.run, L = app.runLog || {};
-  return `<div style="margin-top:12px"><div class="row"><b>${esc(tT(r.target))} · ${esc(r.slug)}${manyReps(d) ? ' · rep ' + r.rep : ''}</b>${warmBadge(r)}${badge(x.state)}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}
+  return `<div id="run-detail" style="margin-top:12px"><div class="row"><b id="run-head" tabindex="-1">${esc(tT(r.target))} · ${esc(r.slug)}${manyReps(d) ? ' · rep ' + r.rep : ''}</b>${warmBadge(r)}${badge(x.state)}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone && d.kept ? '' : r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : d.kept ? `<button class="small" data-run="again1" title="Try this run again as a trial run of the trial now: with the study as it is now (the trial now is kept first, if it replaces a run of it)">Try again</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : d.trial ? 'Submit this trial run again: the new run replaces its data (the files copied back, its values in the results)' : 'Run it once more: a new run of its point (of its points the study has), the next repeat; this one stays as it ran'}">${d.trial ? 'Try again' : 'Run again'}</button>`}
         <button class="small" data-run="move1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : d.trial ? `Make it a real run: the next repeat of its point in the real runs, in the results; ${d.kept ? 'its files copied back move along (its directory on the machine is the trial\'s now)' : 'its directory on the machine and its files copied back move along'} (asks first)` : 'Make it a trial run of the trial now: out of the results, the first repeat of its point free in the trial; its directory on the machine and its files copied back move along (asks first)'}">${d.trial ? 'Make real run' : 'Make trial run'}</button>
         <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : d.kept ? `Delete this run from kept trial ${d.kept}: its files copied back here and its values (the trial now and the other kept trials keep theirs)` : d.trial ? 'Delete the trial data of this run: its directory on the machine, its files copied back, its row in the trial results and its state (asks first); the point is new again in the trials' : 'Delete this run: its directory on the machine, its files copied back, its row in the results and its state go (asks first); the other runs of its point stay'}">${d.trial ? 'Delete trial data' : 'Delete'}</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}
-        ${closeBtn('data-run="closelog"', 'Close', 'small', 'Close (Esc)')}</span></div>
+        ${closeBtn('data-run="closelog"', 'Close the run', 'small', 'Close (Esc)')}</span></div>
     ${copyingBack(x) ? `<div class="banner info" style="margin:6px 0">It ended ${ago(x.finished || x.copying)}: its files are being copied back (since ${fmtSecs(Date.now() / 1000 - x.copying)}), its values taken then. Until they are here: as they are on the machine.</div>` : ''}
     ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files${d.trial ? ', its values in the trial results' : ''}) until ${d.trial ? 'Delete trial data' : 'Delete'}; it cannot be ${d.trial ? 'tried' : 'run'} again as it is.</div>` : ''}
     ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true)}${x.reason ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}

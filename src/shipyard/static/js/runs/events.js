@@ -32,8 +32,14 @@ export function wireFormFocus() {
   document.addEventListener('pointerdown', ev => { downAt = isTextEntry(ev.target) ? Date.now() : 0; }, true);
   document.addEventListener('focusin', () => { if (app.sfPending) flushRender({caretEnd: Date.now() - downAt < 300}); }, true);
 }
-// The run detail closed (✕, Escape)
-export function closeRun() { app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute(); renderRun(); }
+// The run detail closed (✕, Escape): the focus back on its cell
+export function closeRun() {
+  const id = app.runPick;
+  app.runPick = null; app.runLog = null; app.runLogTab = null; app.runReveal = false; syncRoute(); renderRun();
+  const td = $(`#run-view td[data-rid="${id}"]`), a = td && td.querySelector('a.rclink');
+  if (a) a.focus({preventScroll: true});
+  else if (td) { td.tabIndex = -1; td.focus({preventScroll: true}); }
+}
 export function wireRunView() {
   $('#run-view').addEventListener('input', ev => {
     if ((ev.target.id === 'br-q' || ev.target.id === 'br-deep') && app.runBr) {  // (the names shown: at once in the directory; below too: asked, after a pause)
@@ -367,7 +373,7 @@ export function wireRunView() {
       return;
     }
     const rc = t.closest('[data-rid]');
-    if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }
+    if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; app.runReveal = true; syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }
     const bw = t.closest('[data-brwhere]');
     if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }
     const bd = t.closest('[data-brdir]');

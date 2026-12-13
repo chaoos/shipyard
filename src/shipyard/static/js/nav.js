@@ -193,7 +193,7 @@ function applyRoute(r, {load = true} = {}) {
       if (trialFromRoute(r.trial, r.kept) && !switched) { trialReset(); switched = true; }
       app.runTab = r.run !== null ? 'runs' : r.tab;
       if (r.tab === 'settings') app.runFormTab = r.step || 'where';
-      if (r.run !== app.runPick) { app.runPick = r.run; app.runLog = null; app.runLogTab = null; }
+      if (r.run !== app.runPick) { app.runPick = r.run; app.runLog = null; app.runLogTab = null; app.runReveal = r.run !== null; }
     }
   } else {
     view = 'config';

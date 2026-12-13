@@ -17,11 +17,11 @@ class SmokeTest(PageTest):
     self.assertEqual([text[max(0, m.start() - 60):m.end() + 20] for m in JUNK.finditer(text)], [], f"{where}: junk in the text")
 
   def assertClosesNamed(self, pg, where, n=1):
-    """Every visible button that is only ✕: named Close (at least n of them)."""
+    """Every visible button that is only ✕: named Close, or Close and what (the run's: Close the run; at least n of them)."""
     names = pg.evaluate("""[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === '✕' && b.checkVisibility())
       .map(b => b.getAttribute('aria-label'))""")
     self.assertGreaterEqual(len(names), n, f"{where}: its ✕")
-    self.assertEqual([x for x in names if x != "Close"], [], f"{where}: a ✕ named otherwise")
+    self.assertEqual([x for x in names if x != "Close" and not (x or "").startswith("Close ")], [], f"{where}: a ✕ named otherwise")
 
   def test_builds_view(self):
     pg = self.open("")
