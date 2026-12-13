@@ -142,8 +142,7 @@ export function wireRunView() {
       updateFormTabs();
       return schedulePreview();
     }
-    if (t.dataset.pt !== undefined) { t.checked ? runPoints.add(t.dataset.pt) : runPoints.delete(t.dataset.pt); renderRun(); }
-    else if (t.dataset.bsel !== undefined) { t.checked ? runBuildSel.add(t.dataset.bsel) : runBuildSel.delete(t.dataset.bsel); renderRun(); }
+    if (t.dataset.bsel !== undefined) { t.checked ? runBuildSel.add(t.dataset.bsel) : runBuildSel.delete(t.dataset.bsel); renderRun(); }
     else if (t.hasAttribute('data-bsel-all')) {
       for (const b of (app.runData && app.runData.builds || []).filter(b => bOn(b) && (needsBuild(b) || !t.checked))) t.checked ? runBuildSel.add(bselKey(b)) : runBuildSel.delete(bselKey(b));
       renderRun();
@@ -162,6 +161,21 @@ export function wireRunView() {
   });
   $('#run-view').addEventListener('click', async ev => {
     const t = ev.target;
+    const ps = t.closest('input[data-ptsel]');
+    if (ps) {  // (a point chosen or not: its state as clicked; shift: the boxes from the last one clicked too)
+      const on = ps.checked, boxes = [...ps.closest('table').querySelectorAll('input[data-ptsel]')], i = boxes.indexOf(ps);
+      const from = ev.shiftKey && app.runPtLast != null ? boxes.map((x, j) => x.dataset.ptsel === app.runPtLast ? j : -1).filter(j => j >= 0).sort((a, b) => Math.abs(a - i) - Math.abs(b - i))[0] : undefined;
+      for (const x of from === undefined ? [ps] : boxes.slice(Math.min(from, i), Math.max(from, i) + 1)) on ? runPoints.add(x.dataset.ptsel) : runPoints.delete(x.dataset.ptsel);
+      app.runPtLast = ps.dataset.ptsel;
+      return renderRun();
+    }
+    const pa = t.closest('input[data-ptsel-all]');
+    if (pa) {  // (every point shown, or none)
+      if (pa.checked) pa.closest('table').querySelectorAll('input[data-ptsel]').forEach(x => runPoints.add(x.dataset.ptsel));
+      else runPoints.clear();
+      app.runPtLast = null;
+      return renderRun();
+    }
     const tb = t.closest('[data-rtab]');
     if (tb) {
       if (app.runTab === 'settings' && tb.dataset.rtab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return;
@@ -372,11 +386,11 @@ export function wireRunView() {
     }
     const b = t.closest('[data-run]');
     if (!b) return;
+    if (b.dataset.run === 'clearpts') { ev.preventDefault(); runPoints.clear(); app.runPtLast = null; return renderRun(); }
+    if (b.dataset.run === 'clearbuilds') { ev.preventDefault(); runBuildSel.clear(); return renderRun(); }
     if (!app.runData || app.runData.failed || app.runData.name !== app.runSel) return;  // (drawn for a study no longer the one chosen)
     const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '';
     if (act === 'closelog') { app.runPick = null; app.runLog = null; app.runLogTab = null; return renderRun(); }
-    if (act === 'clearpts') { runPoints.clear(); return renderRun(); }
-    if (act === 'clearbuilds') { runBuildSel.clear(); return renderRun(); }
     const trial = !!(app.runData && app.runData.trial), tw = trial ? 'trial ' : '';
     if (act === 'cancel' && !confirm(`Cancel the ${tw}runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
     const one = ['again1', 'reset1', 'cancel1', 'move1'].includes(act) && (runById(app.runData, app.runPick) || null);

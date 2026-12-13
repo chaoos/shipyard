@@ -65,6 +65,8 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   const fk = focusKey(document.activeElement, v), lk = focusKey(app.runLastField, v);
   if (fk && caretEnd) fk.end = true;
   const after = () => {
+    const pa = v.querySelector('[data-ptsel-all]');
+    if (pa) pa.indeterminate = runPoints.size > 0 && !pa.checked;  // (some points chosen, not all)
     codeEnhance(v);  // (the code editors made now: made by their observer later, they would take the focus away again)
     if (!lk) return;  // (where a placeholder clicked goes: that field as drawn now, its caret as it was; before the focus, which may set it)
     const f = app.runLastField = findByKey(v, lk);
@@ -138,8 +140,8 @@ function runInnerHtml() {
       ${d.kept_info && d.kept_info.study ? `<details style="margin-top:4px"><summary>the study.toml then</summary><pre class="log" data-lang="toml" style="max-height:40vh;overflow:auto;white-space:pre-wrap">${esc(d.kept_info.study)}</pre></details>` : ''}</div>`
       : trial ? `<div class="banner trial">Trials: the tabs show and act on the trial runs, their Post-process, Plot and Results as for real runs (results in <code>trial/results/</code>, never in the study's). Trying runs again keeps the trial as it was first (a kept trial, chosen beside <i>Trials</i>); Delete trial data… removes them.${d.values_tried ? `<div style="margin-top:4px">The trial now is of these values only (Try…): <span class="mono">${esc(valuesText(d.values_tried))}</span></div>` : ''}</div>` : ''}
     <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['verify', verifyTabLabel()], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${app.runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
-      ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}
-      ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a data-run="clearbuilds">all</a></span>` : ''}</div>
+      ${runPoints.size ? (m => `<span class="meta" style="margin-left:auto">${runPoints.size} point${runPoints.size > 1 ? 's' : ''} chosen (${m} run${m !== 1 ? 's' : ''}): the buttons act on them · <a href="#" data-run="clearpts">clear</a></span>`)(d.runs.filter(r => runPoints.has(r.slug) && (!app.runOn || r.target === app.runOn)).length) : ''}
+      ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a href="#" data-run="clearbuilds">clear</a></span>` : ''}</div>
     ${body === null ? studyEditorHtml(false) : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
     ${app.runPick && app.runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
 }
@@ -168,11 +170,16 @@ function runsTable(d) {
   const one = d.one_run || [], names = (axes.length ? axes : Object.keys((d.runs[0] || {}).values || {})).filter(n => !one.includes(n));
   for (const row of rows.values()) { const r = Object.values(row.by)[0]; row.npoints = r.npoints; row.subs = r.subs; row.warm = Object.values(row.by).every(x => isWarm(x)); }
   const oneTip = `In one run (What varies): ${one.join(', ')}. Each run goes through all their values, each a point of the results:`;
-  return `<table class="runs"><tr><th>${every.length > 1 ? onFilter(d.runs, 'runs') : ''}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${one.length ? `<th title="${esc(oneTip)}">points</th>` : ''}${manyReps(d) ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(tT(t))}</th>`).join('')}</tr>
-    ${[...rows.values()].map(row => `<tr${row.warm ? ` class="warmrow" title="${esc(WARM_TIP)}"` : ''}><td><input type="checkbox" data-pt="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="act on this ${one.length ? 'run' : 'point'} only"></td>
+  const all = rows.size > 0 && [...rows.values()].every(row => runPoints.has(row.slug)), reps = {};
+  for (const row of rows.values()) reps[row.slug] = (reps[row.slug] || 0) + 1;  // (the rows of a point: its box ticks them all)
+  return `<table class="runs"><tr><th><input type="checkbox" data-ptsel-all title="Choose every point (or none)" aria-label="every point" ${all ? 'checked' : ''}>${every.length > 1 ? onFilter(d.runs, 'runs') : ''}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${one.length ? `<th title="${esc(oneTip)}">points</th>` : ''}${manyReps(d) ? '<th>rep</th>' : ''}${targets.map(t => `<th>${esc(tT(t))}</th>`).join('')}</tr>
+    ${[...rows.values()].map(row => `<tr${row.warm ? ` class="warmrow" title="${esc(WARM_TIP)}"` : ''}><td><input type="checkbox" data-ptsel="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="${esc(ptselTip(one, reps[row.slug]))}" aria-label="choose ${esc(row.slug)}"></td>
       ${names.map(n => `<td class="vals mono">${esc(row.values[n] === undefined ? '' : valText(shownVal(n, row.values[n])))}</td>`).join('')}${one.length ? `<td class="meta" data-sort="${row.npoints || 0}" title="${esc(oneTip + '\n' + (row.subs || []).join('\n'))}" style="white-space:nowrap">${row.npoints || 0} × <span class="mono">${esc(one.join(', '))}</span></td>` : ''}${manyReps(d) ? `<td data-sort="${row.rep}" style="white-space:nowrap">${row.rep}${row.warm ? warmBadge(row) : ''}</td>` : ''}
       ${targets.map(t => runCell(row.by[t], !row.warm)).join('')}</tr>`).join('')}</table>` + goneHtml(d);
 }
+// (a row's box: its point, so all its repeats, n rows)
+const ptselTip = (one, n) => one.length ? `Choose this run's point${n > 1 ? `, all its ${n} repeats` : ''}: the buttons above act on the runs chosen`
+  : `Choose this point${n > 1 ? ` (all its ${n} repeats)` : ''}: the buttons above act on the points chosen`;
 // the runs kept that are not the study's now (a point, machine or run group it no longer has): apart, each with why
 function goneHtml(d) {
   const g = d.gone || [];

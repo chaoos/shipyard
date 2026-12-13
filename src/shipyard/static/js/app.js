@@ -21,6 +21,7 @@ export const app = {
   runNew: false,
   runShown: null,  // (what the study was last drawn from: a poll's redraws only when it changed; null: drawn anew)
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
+  runPtLast: null,  // (the point whose box was clicked last: a shift-click chooses the boxes from it)
   runReps: null,  // (as ticked, not saved yet; null: as saved)
   // The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
   // study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
