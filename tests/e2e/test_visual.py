@@ -1,6 +1,7 @@
 """How the page looks where it is easy to get wrong: paths shortened where they would be cut off (~ for the home
 directory, '…/' and the last two parts of a long one; the full path in a title); a narrow window's list of studies (a
-short box above the study, the study chosen in its sight)."""
+short box above the study, the study chosen in its sight); class names two rules share (the Builds subtitle no box,
+the heading's buttons not bold, the study flush with the list)."""
 
 import shutil
 import unittest
@@ -47,6 +48,31 @@ class PathsTest(PageTest):
     got = {t: text for t, text, _ in self.metas(pg, "#matrix td.code .meta[title]")}
     self.assertEqual(got.get(self.paths["demo2"]), "…/x/demo")
     self.assertEqual(got.get(self.paths["demo3"]), "~/src/demo")
+
+
+class CollisionsTest(PageTest):
+  """A rule meant for one thing that styled another too."""
+  viewport = {"width": 1280, "height": 900}
+
+  def test_builds_heading(self):
+    """The subtitle is text, not a config block's box; the buttons in the heading normal-sized, not its bold 15px."""
+    pg = self.open("#", wait="#v-builds h2 .hsub")
+    st = pg.eval_on_selector("#v-builds h2 .hsub", "e => { const s = getComputedStyle(e); return [s.borderTopWidth, s.paddingTop]; }")
+    self.assertEqual(st, ["0px", "0px"])
+    self.assertLess(pg.eval_on_selector("#v-builds h2", "e => e.getBoundingClientRect().height"), 40)
+    st = pg.eval_on_selector("#check-remotes", "e => { const s = getComputedStyle(e); return [s.fontSize, s.fontWeight]; }")
+    self.assertEqual(st, ["13px", "400"])
+
+  def top(self, pg, sel):
+    return pg.eval_on_selector(sel, "e => e.getBoundingClientRect().top")
+
+  def test_run_view_flush(self):
+    """The study's panel starts where the list does (as the config editor does)."""
+    pg = self.open("#/runs/demo", wait="#run-view .detail h3")
+    self.assertLessEqual(abs(pg.evaluate("document.querySelector('#run-view').firstElementChild.getBoundingClientRect().top")
+                             - self.top(pg, "#run-list")), 1)
+    pg = self.open("#/config/machines/local", wait="#cfg-editor .editor")
+    self.assertLessEqual(abs(self.top(pg, "#cfg-editor .editor") - self.top(pg, "#cfg-list")), 1)
 
 
 class NarrowListTest(PageTest):

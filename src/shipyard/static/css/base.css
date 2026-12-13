@@ -75,8 +75,9 @@ header .cfg { color: var(--muted); font-size: 12.5px; }
 .dot.open { background: var(--ok); } .dot.error { background: var(--err); } .dot.disconnected { background: transparent; border: 1.5px solid var(--none); }
 main { padding: 16px; max-width: 1500px; margin: 0 auto; }
 h2 { font-size: 15px; margin: 22px 0 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-h2 .sub { font-weight: 400; color: var(--muted); font-size: 13px; }
+h2 .hsub { font-weight: 400; color: var(--muted); font-size: 13px; }
 button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); cursor: pointer; white-space: nowrap; }
+h2 button { font-size: 13px; font-weight: 400; }
 button:hover { border-color: var(--muted); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 dialog.ask { max-width: min(560px, calc(100vw - 32px)); padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--fg); box-shadow: 0 12px 40px rgba(0,0,0,.25); }

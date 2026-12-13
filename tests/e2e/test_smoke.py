@@ -23,11 +23,17 @@ class SmokeTest(PageTest):
     self.assertGreaterEqual(len(names), n, f"{where}: its ✕")
     self.assertEqual([x for x in names if x != "Close" and not (x or "").startswith("Close ")], [], f"{where}: a ✕ named otherwise")
 
+  def assertNoStraySub(self, pg, where):
+    """.sub is a config block (a box): none elsewhere."""
+    self.assertEqual(pg.evaluate("document.querySelectorAll('.sub').length"), pg.evaluate("document.querySelectorAll('#cfg-editor .sub').length"),
+                     f"{where}: a .sub outside the config editor")
+
   def test_builds_view(self):
     pg = self.open("")
     expect(pg.locator("#v-builds")).to_be_visible()
     expect(pg.locator("#v-builds")).to_contain_text("demo")
     self.assertNoJunk(pg, "builds")
+    self.assertNoStraySub(pg, "builds")
     pg.locator("#matrix td.cell").first.click()
     expect(pg.locator("#detail h3")).to_be_visible()
     self.assertNoJunk(pg, "a cell")
@@ -90,6 +96,7 @@ class SmokeTest(PageTest):
         self.assertEqual(pg.evaluate("location.hash"), h)
         expect(pg.locator("#run-view .pulse, #detail .pulse")).to_have_count(0)
         self.assertNoJunk(pg, h)
+        self.assertNoStraySub(pg, h)
     self.assertEqual(pg.errors, [])
 
 
