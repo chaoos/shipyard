@@ -15,11 +15,12 @@ export function renderCfgEditor() {
   const ed = $('#cfg-editor');
   if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; return; }
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
-  const id = name || (cfgData.next_id || {})[kind] || 'ID', what = kind.slice(0, -1);  // (a new one's: the next number, given when added)
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; return; }
   const key = `${kind}/${name}/${app.cfgTab}`;
   if (app.cfgShown === key) return;  // (keeps what is being typed)
   if (app.cfgRestore && (app.cfgRestore.key !== `${kind}/${name || ''}` || app.cfgTab !== 'toml')) app.cfgRestore = null;
+  const kept = isNew && app.cfgRestore && (app.cfgRestore.raw.match(new RegExp(`^\\s*\\[${kind}\\.([\\w-]+)`, 'm')) || [])[1];  // (a removed one restored: its own)
+  const id = name || kept || (cfgData.next_id || {})[kind] || 'ID', what = kind.slice(0, -1);  // (a new one's: the next number, given when added)
   app.cfgShown = key; app.cfgDirty = false; app.cfgOut = '';
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
   if (app.cfgStepOf !== kind + '/' + name) { app.cfgStep = ''; app.cfgStepOf = kind + '/' + name; }

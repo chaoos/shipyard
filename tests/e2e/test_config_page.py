@@ -505,6 +505,8 @@ class ConfigPageTest(PageTest):
     expect(pg).to_have_url(re.compile(r"#/config/machines/_new$"))
     expect(pg.locator(f"{EDITOR} .banner.info")).to_contain_text("removed machine doomed")
     expect(pg.locator("#cfg-raw")).to_have_value(raw)
+    expect(pg.locator(f"{EDITOR} .idchip")).to_have_text("id doomed when added")  # (its own id, not the next number)
+    expect(pg.locator(EDITOR)).to_contain_text(f"goes into {f}")
     self.assertFalse(f.exists())  # (not saved yet)
     self.save(pg)
     self.assertEqual(f.read_text(), raw)  # (its comment too)
