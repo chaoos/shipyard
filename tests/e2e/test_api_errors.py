@@ -123,12 +123,14 @@ class ApiErrorPageTest(PageTest):
     pg.errors[:] = [e for e in pg.errors if not re.match(r"console: Failed to load resource: (.*\b(400|404)\b|net::ERR_UNSAFE_PORT)", e)]
 
   def test_no_answer_banner(self):
-    """No answer: the banner says so once ('No answer from shipyard serve', not '… — is shipyard serve running?')."""
+    """No answer: the connection's banner says so once ('No answer from shipyard serve', not '… — is shipyard serve
+    running?'); the Builds banner not."""
     pg = self.open("#/")
     page_modules(pg)
     pg.route("**/api/state*", lambda r: r.abort())
     pg.evaluate("shipyard.refresh()")
-    self.assertEqual(pg.locator("#banner").inner_text().strip(), "No answer from shipyard serve")
+    self.assertEqual(pg.locator("#conn-banner").inner_text().strip(), "No answer from shipyard serve: trying again… Retry now")
+    self.assertEqual(pg.locator("#banner").inner_text().strip(), "")
     pg.unroute("**/api/state*")
     pg.errors[:] = [e for e in pg.errors if "net::ERR_FAILED" not in e]
 

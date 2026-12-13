@@ -69,6 +69,8 @@ header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding
 header .brand { font-weight: 650; font-size: 15px; display: inline-flex; align-items: center; gap: 8px; }
 header .brand img { width: 22px; height: 22px; }
 header .cfg { color: var(--muted); font-size: 12.5px; }
+/* the connection (live.js outage()): a row of the header of its own, so --hdr counts it */
+#conn-banner { flex-basis: 100%; } #conn-banner:empty { display: none; } #conn-banner .banner { margin: 0; }
 #conns { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
 .conn { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; cursor: pointer; background: var(--panel); color: var(--fg); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--none); }

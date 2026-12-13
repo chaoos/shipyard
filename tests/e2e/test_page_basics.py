@@ -1,5 +1,5 @@
 """What every view has: the toasts (a stack at the bottom; an error stays until closed, hovering pauses the others);
-loading, failed and empty the same way (lib/load.js); the shortcuts (lib/keys.js: '/', Escape, Ctrl+S)."""
+loading, failed and empty the same way (lib/load.js); the connection's banner under the header; the shortcuts (lib/keys.js: '/', Escape, Ctrl+S)."""
 
 import json
 import re
@@ -186,6 +186,75 @@ class LoadTest(PageTest):
     pg.unroute("**/api/state*")  # (a request held meanwhile: let through)
     expect(pg.locator("#matrix")).to_contain_text("demo")
     expect(pg.locator("#matrix .pulse")).to_have_count(0)
+
+
+class ConnTest(PageTest):
+  """The connection: one banner under the header (in it: --hdr counts it) in every view, from live.js outage(): no
+  answer (trying again, Retry now), signed out (401); a view's load that got no answer keeps its data, and is loaded
+  again when the connection is back."""
+
+  def open(self, hash_):  # (no events: the page polls every 2.5 s)
+    return super().open(hash_, setup=lambda p: p.route("**/api/events", lambda r: r.abort()))
+
+  def forget(self, pg, what="net::ERR_FAILED"):  # (and the events' aborted requests)
+    pg.errors[:] = [e for e in pg.errors if not re.fullmatch(rf"console: Failed to load resource: .*(net::ERR_FAILED|{what}).*", e)]
+
+  def test_no_answer_then_back(self):
+    pg = self.open("#/runs/demo")
+    expect(pg.locator("#run-view h3")).to_contain_text("demo")
+    ban = pg.locator("#conn-banner")
+    expect(ban).to_be_hidden()
+    for u in ("**/api/state*", "**/api/studies", "**/api/study/**"):
+      pg.route(u, lambda r: r.abort())
+    expect(ban).to_contain_text("No answer from shipyard serve: trying again…", timeout=6000)
+    self.assertEqual(pg.locator("header #conn-banner").count(), 1)
+    box = ban.bounding_box()  # (below it what sticks: --hdr counts it)
+    self.assertGreaterEqual(pg.evaluate("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr'))"),
+                            box["y"] + box["height"])
+    page_modules(pg)
+    pg.evaluate("shipyard.loadRun(true)")  # (the view's own load: the banner, its data as it was)
+    expect(pg.locator("#run-view h3")).to_contain_text("demo")
+    expect(pg.locator("#run-list a.item", has_text="demo")).to_be_visible()
+    expect(pg.locator("#v-run .banner.err")).to_have_count(0)
+    for u in ("**/api/state*", "**/api/studies", "**/api/study/**"):
+      pg.unroute(u)
+    ban.locator("button[data-retry]", has_text="Retry now").click()
+    expect(ban).to_be_empty(timeout=5000)
+    expect(ban).to_be_hidden()
+    self.forget(pg)
+
+  def test_config_load_kept_and_again_when_back(self):
+    pg = self.open("#/config/codes/demo")
+    expect(pg.locator("#cfg-editor h3")).to_contain_text("demo")
+    page_modules(pg)
+    pg.route("**/api/config", lambda r: r.abort())
+    pg.evaluate("shipyard.loadConfig()")
+    expect(pg.locator("#conn-banner")).to_contain_text("No answer from shipyard serve")
+    expect(pg.locator("#cfg-editor h3")).to_contain_text("demo")
+    expect(pg.locator("#v-config .banner.err")).to_have_count(0)
+    pg.unroute("**/api/config")
+    with pg.expect_request("**/api/config", timeout=6000):  # (the state's next answer: back, the lists again)
+      expect(pg.locator("#conn-banner")).to_be_empty(timeout=6000)
+    expect(pg.locator("#cfg-list a.item", has_text="local")).to_be_visible()
+    self.forget(pg)
+
+  def test_server_error_says_which(self):
+    pg = self.open("#/config")
+    pg.route("**/api/state*", boom)
+    expect(pg.locator("#conn-banner")).to_contain_text("No answer from shipyard serve (boom): trying again…", timeout=6000)
+    pg.unroute("**/api/state*")
+    expect(pg.locator("#conn-banner")).to_be_empty(timeout=6000)
+    self.forget(pg, r"\b500\b")
+
+  def test_signed_out(self):
+    pg = self.open("#/runs")
+    pg.route("**/api/state*", lambda r: r.fulfill(status=401, content_type="application/json", body=json.dumps({"error": "Token required"})))
+    expect(pg.locator("#conn-banner")).to_contain_text("Signed out", timeout=6000)
+    expect(pg.locator("#conn-banner")).to_contain_text("?token=")
+    expect(pg.locator("#conn-banner button")).to_have_count(0)
+    pg.unroute("**/api/state*")
+    expect(pg.locator("#conn-banner")).to_be_empty(timeout=6000)
+    self.forget(pg, r"\b401\b")
 
 
 CELL = 'td.cell[data-code="demo"][data-machine="local%default"][data-variant="default"]'

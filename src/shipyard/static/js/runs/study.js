@@ -8,7 +8,7 @@ import {buildT, setTitles, tT} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
 import {toast} from '../lib/toast.js';
 import {$, agoT, api, badge, cls, esc, fmtWhen, ico} from '../lib/util.js';
-import {refreshSoon} from '../live.js';
+import {connLost, outage, refreshSoon} from '../live.js';
 import {go, view} from '../nav.js';
 import {RUN_FAILED, countEntries} from './facts.js';
 import {brRefresh, loadRunLog, renderRunInnerKeep, renderRunList} from './view.js';
@@ -120,7 +120,10 @@ export async function loadRun(now) {
   try {
     const st = await api('/api/studies');
     runList = st.studies; runMeta = st; setTitles(st.titles);
-  } catch (e) { runList = {failed: e}; }  // (the list says so, with Retry: lib/load.js)
+  } catch (e) {
+    if (connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; the list as it was)
+    runList = {failed: e};  // (the list says so, with Retry: lib/load.js)
+  }
   if (moved()) return;
   renderRunList({poll: !now});  // (the list without waiting for the study; a study loading: its title)
   if (app.runSel && !app.runData) renderRunInnerKeep({poll: !now});
@@ -145,6 +148,7 @@ export async function loadRun(now) {
     $('#run-banner').innerHTML = '';
   } catch (e) {
     if (moved()) return;
+    if (connLost(e)) { outage(e); return; }
     $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
   }
   if (app.runPick && app.runTab === 'runs') await loadRunLog();

@@ -5,6 +5,7 @@ import {app} from './app.js';
 import {settle} from './builds/actions.js';
 import {applyReveal, loadCell, pollLog, renderDetail} from './builds/detail.js';
 import {renderConns, renderMatrix} from './builds/matrix.js';
+import {loadConfig} from './config/list.js';
 import {setTitles} from './lib/names.js';
 import {$, api, esc, q, setHome} from './lib/util.js';
 import {fromHash, hashOpen, renderNav, rseen, syncRoute, view} from './nav.js';
@@ -15,16 +16,15 @@ let lastVersion = null;
 export async function refresh(poll = false) {
   try {
     state = await api('/api/state?' + q({seen: JSON.stringify(rseen || {}), limit: app.recentLimit}));
-  } catch (e) {
-    $('#banner').innerHTML = `<div class="banner err">${esc(e.message)}${e.status ? ' — is shipyard serve running?' : ''}</div>`;  // (status 0: 'No answer from shipyard serve')
-    return;
-  }
+  } catch (e) { outage(e); return; }
+  const back = outage(null);  // (back: the view's data again too, what failed meanwhile)
   setHome(state.home); setTitles(state.titles);
   renderConns();
   if (hashOpen) { fromHash(); syncRoute(); }
   renderNav();
   const settled = settle();
-  if (view === 'run') return loadRun();
+  if (view === 'run') return loadRun(back);
+  if (back && view === 'config' && !app.cfgDirty) return loadConfig(true);
   if (view !== 'builds') return;
   renderMatrix({poll});  // (and Recent)
   if (settled && app.sel && app.cellData) renderDetail({poll});
@@ -33,6 +33,19 @@ export async function refresh(poll = false) {
   else if (app.sel && app.tab === 'log') pollLog();
   lastVersion = state.version;
   applyReveal();  // (a cell the URL opened: its detail may have come before the matrix)
+}
+// The connection, the same banner under the header in every view: no answer (or the server's own error, 5xx), or
+// signed out (401: the token not the one serve has now). null: it is back; true when one was shown till now.
+export const connLost = e => !!e && (e.status === 0 || e.status === 401);  // (a view's load: then the banner, its data kept)
+let outShown = '';
+export function outage(e) {
+  const html = !e ? ''
+    : e.status === 401 ? '<div class="banner err">Signed out (a new token?): reload and enter the token shipyard serve printed, or open the address it printed, with ?token=…</div>'
+    : !e.status || e.status >= 500 ? `<div class="banner err">No answer from shipyard serve${e.status ? ` (${esc(e.message)})` : ''}: trying again… <button class="small" data-retry="refresh">Retry now</button></div>`
+    : `<div class="banner err">${esc(e.message)}</div>`;
+  const was = outShown;
+  if (html !== was) $('#conn-banner').innerHTML = outShown = html;  // (the same: not again, for a screen reader)
+  return !!was && !html;
 }
 // Updates: the server says when something changed (server-sent events, /api/events), and the page then fetches
 // it; a refresh asked for while one is under way runs once after it. Polled as well, slowly (clocks, a clone's

@@ -8,6 +8,7 @@ import {paint} from '../lib/paint.js';
 import {listReveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, agoT, api, closeBtn, esc, fmtMem, ico, mdLine, nfmt, setHome, shortPath} from '../lib/util.js';
+import {connLost, outage} from '../live.js';
 import {go, view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
@@ -16,7 +17,10 @@ export let cfgData = null;
 export const KINDS = {machines: 'Machine', codes: 'Code'};
 
 export async function loadConfig(poll = false) {  // (poll: from a poll or an event, not the user's own action)
-  try { cfgData = await api('/api/config'); setHome(cfgData.home); setTitles(cfgData.titles); } catch (e) { cfgData = {failed: e}; }  // (the list and the editor say so, with Retry)
+  try { cfgData = await api('/api/config'); setHome(cfgData.home); setTitles(cfgData.titles); } catch (e) {
+    if (connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; the lists as they were)
+    cfgData = {failed: e};  // (the list and the editor say so, with Retry)
+  }
   const s = app.cfgSel;
   if (view === 'config' && s && s.name && !isFailed(cfgData) && !cfgData[s.kind][s.name]) {  // (a link to one not there: the lists)
     toast(`No ${s.kind.slice(0, -1)} ${s.name}`, {kind: 'error'});

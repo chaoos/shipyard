@@ -21,7 +21,7 @@ import {wirePaint} from './lib/paint.js';
 import {wireHeader} from './lib/reveal.js';
 import {$, wireCopy, wireMdPreview} from './lib/util.js';
 import {wireCombo, wireEditors} from './lib/widgets.js';
-import {startLive, wireLive} from './live.js';
+import {refresh, startLive, wireLive} from './live.js';
 import {startNav, view, wireNavIcons} from './nav.js';
 import {wirePlot} from './plot/tab.js';
 import {closeRun, wireFormFocus, wireRunView} from './runs/events.js';
@@ -74,6 +74,7 @@ wireRunView();
 wireRetry();  // ([data-retry]: a view's load again, as registered here)
 onRetry('studies', () => loadRun(true));
 onRetry('config', () => loadConfig());
+onRetry('refresh', () => refresh());  // (the connection's banner: Retry now)
 
 startNav();  // fromHash(); app.lastHash = location.hash; popstate, hashchange; links to routes
 if (view === 'config') loadConfig();
