@@ -828,6 +828,20 @@ class DeleteAndViewTest(YardCase):
     self.assertTrue(v["error"])
     self.assertEqual(v["machines"], {})
 
+  def test_a_broken_configuration_read_again_is_news_once(self):
+    """A file that does not read: one change for the pages (its error), not one at each read again (a page's state
+    reads it: it would ask for its state again and again); put right, news again."""
+    self.sb.write("machines/spare.toml", "[machines.spare\n")
+    self.reload()
+    v = self.y.version
+    for _ in range(3):
+      with self.assertRaises(ValueError):
+        self.y.config()
+    self.assertEqual(self.y.version, v + 1)
+    (self.sb.cfg_dir / "machines" / "spare.toml").unlink()
+    self.y.config()
+    self.assertGreater(self.y.version, v + 1)
+
 
 class BuildTypeTest(YardCase):
   def prepare(self, sb):

@@ -519,6 +519,25 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual(r["base"], self.y.study_form("demo")["base"])
     self.y.save_study("demo", self.y.study_form("demo")["form"], base=r["base"])  # (no 409 after Post-process)
 
+  def test_study_mtime_of_each_file_its_base_is_of(self):
+    """The study's time in the list (the page's live reload of its form) moves on with each file its base is of, its
+    hooks and files too (the form shows their texts), not only study.toml and the job script."""
+    d = self.sb.studies / "demo"
+    (d / "h.py").write_text("def check(p):\n  pass\n")
+    (d / "in.txt").write_text("a\n")
+    (d / "study.toml").write_text((d / "study.toml").read_text().replace(
+      'script = "job.sh"', 'script = "job.sh"\nhooks = "h.py"\nfiles = [{name = "in.txt", source = "in.txt"}]'))
+    mtime = lambda: next(x for x in self.y.study_list() if x["name"] == "demo")["mtime"]
+    sf = self.y.study_form("demo")
+    self.assertIsNone(sf["error"])
+    self.assertEqual(mtime(), sf["mtime"])
+    for rel in ("h.py", "in.txt"):
+      with self.subTest(rel=rel):
+        was = mtime()
+        bump(d / rel)
+        self.assertGreater(mtime(), was)
+        self.assertGreater(self.y.study_form("demo")["mtime"], was)
+
   def test_study_restore_with_other_files_gives_the_form(self):
     self.y.studies()
     job = self.sb.studies / "demo/job.sh"

@@ -481,8 +481,12 @@ class Catalog:
 
 
 def study_mtime(s) -> float:
-  """The newest modification time of a study's files as read (study.toml, the job script, patches; of one that does not
-  read: its file): the page's live reload of its form."""
+  """The newest modification time of a study's files (study.toml and those its base is of, study_sources: job script,
+  files, patches, hooks; of one that does not read: its file): the page's live reload of its form."""
   if not isinstance(s, Study):
     return (mtime_of(Path(s["path"])) or 0) / 1e9
-  return max([s.mtime, *((t or 0) / 1e9 for _, t in getattr(s, "read_mtimes", []))])
+  try:
+    rels = study_sources(s.data)
+  except (AttributeError, TypeError):
+    rels = set()
+  return max([s.mtime, *((mtime_of(s.dir / str(x)) or 0) / 1e9 for x in rels)])

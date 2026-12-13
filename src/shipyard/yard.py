@@ -102,12 +102,14 @@ class Yard(Editing, Cleanup, Render, Remotes, Status, Jobs, Runs, History, Tunne
     with self.lock:
       c = self._config
       if c is None or c.stamp() != c.mtime or c.path != self.config_path:
+        was = self.config_error if c is None else None
         try:
           self._config, self.config_error = Config(self.config_path), None
         except (ValueError, tomllib.TOMLDecodeError, OSError) as e:
           self._config, self.config_error = None, f"{self.config_path}: {e}"
         self.snapshots.clear()
-        self.changed()
+        if self._config is not None or self.config_error != was:  # (the same error again: no news; else each page's
+          self.changed()                                              # state, reading it, would ask for its state again)
         if self._config is not None:  # (what changed outside shipyard: kept in the history)
           self.history_scan_config(self._config)
       if self._config is None:
