@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {profIsHtml} from '../form/jobs.js';
 import {readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
+import {failedHtml, isFailed} from '../lib/load.js';
 import {titleOf} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, ico, pulse, sortedJson} from '../lib/util.js';
@@ -14,6 +15,7 @@ import {KINDS, cfgData, cfgHash, cleanAct, cleanLoad, cleanStart, envChecks, loa
 import {FLAGS_HINT, cfgFlowsRender, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
+  if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; return; }
   if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; app.cfgDirty = false; return; }
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; return; }

@@ -100,9 +100,9 @@ class PageTest(ServerTest):
       pg.close()
       self.assertEqual(errors, [], "JavaScript errors on the page")
 
-  def open(self, hash_="", wait="#nav-builds"):
+  def open(self, hash_="", wait="#nav-builds", setup=None):
     """A new page at the server's URL with this hash, once its script has run (html[data-ready]); JavaScript errors,
-    failed API calls and page files (/static/) that did not load in page.errors."""
+    failed API calls and page files (/static/) that did not load in page.errors. setup(page): before it loads (routes)."""
     pg = self.browser.new_page(viewport=self.viewport)
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(f"pageerror: {e}"))
@@ -111,6 +111,8 @@ class PageTest(ServerTest):
     pg.on("requestfailed", lambda r: "/static/" in r.url and pg.errors.append(f"failed: {r.url} ({r.failure})"))
     pg.set_default_timeout(15000)
     self.pages.append(pg)
+    if setup:
+      setup(pg)
     pg.goto(self.url + "/" + hash_)
     pg.wait_for_selector("html[data-ready]", state="attached")
     if wait:

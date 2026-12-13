@@ -4,6 +4,7 @@ import {errHtml} from '../form/fields.js';
 import {formDirty} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {buildT, setTitles, tT} from '../lib/names.js';
+import {isFailed} from '../lib/load.js';
 import {toast} from '../lib/toast.js';
 import {$, ago, api, badge, cls, esc, fmtWhen, ico} from '../lib/util.js';
 import {refreshSoon} from '../live.js';
@@ -102,15 +103,18 @@ export async function loadRun(now) {
   try {
     const st = await api('/api/studies');
     runList = st.studies; runMeta = st; setTitles(st.titles);
-    if (app.runSel) {
+  } catch (e) { runList = {failed: e}; }  // (the list says so, with Retry: lib/load.js)
+  const listed = !isFailed(runList);  // (else neither the study nor its form: the list says why)
+  try {
+    if (app.runSel && listed) {
       try { app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ()); }
       catch (e) { if (!keptSel()) throw e; delete runKept[app.runSel]; app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ()); }  // (a kept trial deleted meanwhile: the trial now)
       if (runTrialMap[app.runSel] === undefined && !app.runData.error && app.runData.trial_runs && !app.runData.runs.some(r => r.run) && !(app.runData.gone || []).length) {
         setTrial(true); app.runData = await api('/api/study/' + encodeURIComponent(app.runSel) + trialQ());
       }
     }
-    if (app.runSel && (app.runTab === 'settings' || (app.runData && app.runData.error)) && app.runFormFor !== app.runSel) await loadStudyForm();
-    if (app.runSel && app.runTab === 'verify') await loadVerify(false);  // (built since, the job script changed: outdated)
+    if (app.runSel && listed && (app.runTab === 'settings' || (app.runData && app.runData.error)) && app.runFormFor !== app.runSel) await loadStudyForm();
+    if (app.runSel && listed && app.runTab === 'verify') await loadVerify(false);  // (built since, the job script changed: outdated)
     $('#run-banner').innerHTML = '';
   } catch (e) {
     $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;

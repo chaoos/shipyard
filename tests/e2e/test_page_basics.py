@@ -1,5 +1,8 @@
-"""What every view has: the toasts (a stack at the bottom; an error stays until closed, hovering pauses the others)."""
+"""What every view has: the toasts (a stack at the bottom; an error stays until closed, hovering pauses the others);
+loading, failed and empty the same way (lib/load.js)."""
 
+import json
+import re
 import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules
@@ -120,6 +123,69 @@ class PaintTest(PageTest):
     expect(pg.locator("#pin")).to_have_value("abc")
     pg.evaluate("document.activeElement.blur()")  # (done there: drawn)
     expect(pg.locator("#ptest b")).to_have_text("new")
+
+
+def boom(route):
+  route.fulfill(status=500, content_type="application/json", body=json.dumps({"error": "boom"}))
+
+
+class LoadTest(PageTest):
+  """A view's data: 'loading…' until it is there; a load that failed says so, with Retry (not 'No studies yet')."""
+
+  def forget_500s(self, pg):
+    pg.errors[:] = [e for e in pg.errors if not re.fullmatch(r"console: Failed to load resource: .*\b500\b.*", e)]
+
+  def test_studies_failed_then_retry(self):
+    pg = self.open("#/runs", setup=lambda p: p.route("**/api/studies", boom))
+    lst = pg.locator("#run-list")
+    expect(lst.locator(".banner.err")).to_contain_text("boom")
+    expect(lst).not_to_contain_text("No studies yet")
+    expect(lst.locator(".pulse")).to_have_count(0)
+    pg.unroute("**/api/studies")
+    lst.locator("button[data-retry]", has_text="Retry").click()
+    expect(lst.locator("a.item", has_text="demo")).to_be_visible()
+    expect(lst.locator(".banner.err")).to_have_count(0)
+    self.forget_500s(pg)
+
+  def test_study_pane_says_why(self):
+    """A study opened while the list failed: its pane says why, not 'loading…' for ever."""
+    pg = self.open("#/runs/demo", setup=lambda p: p.route("**/api/studies", boom))
+    expect(pg.locator("#run-view .banner.err")).to_contain_text("boom")
+    expect(pg.locator("#run-view .pulse")).to_have_count(0)
+    pg.unroute("**/api/studies")
+    pg.locator("#run-view button[data-retry]").click()
+    expect(pg.locator("#run-view h3")).to_contain_text("demo")
+    self.forget_500s(pg)
+
+  def test_config_failed_then_retry(self):
+    pg = self.open("#/config/codes/demo", setup=lambda p: p.route("**/api/config", boom))
+    for where in ("#cfg-list", "#cfg-editor"):
+      expect(pg.locator(f"{where} .banner.err")).to_contain_text("boom")
+      expect(pg.locator(f"{where} button[data-retry]")).to_be_visible()
+    pg.unroute("**/api/config")
+    pg.locator("#cfg-editor button[data-retry]").click()
+    expect(pg.locator("#cfg-list a.item", has_text="local")).to_be_visible()
+    expect(pg.locator("#cfg-editor h3")).to_contain_text("demo")
+    expect(pg.locator("#v-config .banner.err")).to_have_count(0)
+    self.forget_500s(pg)
+
+  def test_loading_before_the_state(self):
+    """The page as served: 'loading…' in the matrix and the lists, Update all stale disabled, until the state is there."""
+    held = []
+    pg = self.open("", setup=lambda p: p.route("**/api/state*", lambda r: held.append(r)))
+    expect(pg.locator("#matrix")).to_contain_text("loading…")
+    expect(pg.locator("#build-stale")).to_be_disabled()
+    pg.wait_for_timeout(1000)  # (a second on: still)
+    self.assertTrue(held)
+    expect(pg.locator("#matrix .pulse")).to_have_text("loading…")
+    expect(pg.locator("#build-stale")).to_be_disabled()
+    for x in ("#run-list", "#cfg-list"):
+      self.assertEqual(pg.locator(f"{x} .pulse").text_content(), "loading…")
+    for r in held:
+      r.continue_()
+    pg.unroute("**/api/state*")  # (a request held meanwhile: let through)
+    expect(pg.locator("#matrix")).to_contain_text("demo")
+    expect(pg.locator("#matrix .pulse")).to_have_count(0)
 
 
 if __name__ == "__main__":

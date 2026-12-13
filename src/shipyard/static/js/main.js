@@ -13,6 +13,7 @@ import {wirePatch} from './form/patch.js';
 import {wireJobView, wireRanges} from './form/preview.js';
 import {wireMatchFields} from './form/read.js';
 import {wireHistory, wireOutdatedBadges} from './history.js';
+import {onRetry, wireRetry} from './lib/load.js';
 import {wireLogOptions} from './lib/log.js';
 import {wirePaint} from './lib/paint.js';
 import {wireCopy, wireMdPreview} from './lib/util.js';
@@ -56,6 +57,9 @@ wireRanges();
 wireRunList();
 wireVerify();
 wireRunView();
+wireRetry();  // ([data-retry]: a view's load again, as registered here)
+onRetry('studies', () => loadRun(true));
+onRetry('config', () => loadConfig());
 
 startNav();  // fromHash(); app.lastHash = location.hash; hashchange
 if (view === 'config') loadConfig();

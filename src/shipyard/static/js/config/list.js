@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {progBar} from '../builds/detail.js';
 import {deletedHtml} from '../history.js';
+import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
@@ -14,8 +15,7 @@ export let cfgData = null;
 export const KINDS = {machines: 'Machine', codes: 'Code'};
 
 export async function loadConfig(poll = false) {  // (poll: from a poll or an event, not the user's own action)
-  try { cfgData = await api('/api/config'); } catch (e) { $('#cfg-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
-  setTitles(cfgData.titles);
+  try { cfgData = await api('/api/config'); setTitles(cfgData.titles); } catch (e) { cfgData = {failed: e}; }  // (the list and the editor say so, with Retry)
   renderCfgList(poll); renderCfgEditor();
 }
 
@@ -23,6 +23,7 @@ export function cfgHash(kind, name) { location.hash = kind ? `#/config/${kind}/$
 
 function renderCfgList(poll) {
   const d = cfgData;
+  if (isFailed(d)) { $('#cfg-banner').innerHTML = ''; return paint($('#cfg-list'), failedHtml(d.failed, 'config'), {poll, again: () => renderCfgList()}); }
   $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
     + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add the machines (one without a host is this machine), then the codes. Or start from <code>${esc(d.example)}</code>: copy it to <code>${esc(d.path)}</code>.</div>` : '');
   const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}" title="id ${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}

@@ -97,6 +97,8 @@ button.busy { animation: skel .6s ease-in-out infinite alternate; cursor: progre
 .banner.err { background: var(--err-bg); color: var(--err); }
 .banner.info { background: var(--info-bg); color: var(--info); }
 .banner.warn { background: var(--warn-bg); color: var(--warn); }
+/* a view's data loaded, and none (lib/load.js) */
+.nodata { padding: 16px 8px; } .nodata p + * { margin-top: 6px; }  /* (not .empty: the config editor marks its empty fields so) */
 .banner ul.blist { margin: 0; padding-left: 1.3em; } .banner ul.blist > li + li { margin-top: 4px; } .banner ul.blist > li.more { list-style: none; opacity: .8; }
 .wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 table { border-collapse: collapse; width: 100%; }
