@@ -374,7 +374,7 @@ class FinishedBuildsTest(PageTest):
 
 class TitlesTest(PageTest):
   """The machine local titled 'Workstation': the matrix, its chips, Recent and the cell's detail show the title; the
-  id stays in data-* and the hash, and shows in the tooltips."""
+  id stays in data-* and the hash, and shows in the tooltips. The filter takes either."""
   study = False
 
   @classmethod
@@ -393,8 +393,8 @@ class TitlesTest(PageTest):
 
   def test_matrix_and_chips_by_title(self):
     pg = self.open("")
-    head = pg.locator('#matrix th a.focus[data-focus="@local"]')
-    expect(head).to_have_text("Workstation")
+    head = pg.locator('#matrix th a.focus').filter(has_text="Workstation")
+    expect(head).to_have_count(1)
     self.assertIn("id local", head.get_attribute("title"))
     self.assertIn("(click: only Workstation)", head.get_attribute("title"))
     expect(pg.locator('#mfilt [data-mpick="ms"][data-name="local"]')).to_have_text(re.compile(r"^Workstation 1$"))
@@ -409,6 +409,15 @@ class TitlesTest(PageTest):
     expect(h3.locator('[title="id local"]')).to_have_text("Workstation")
     self.assertEqual(pg.evaluate("location.hash"), "#demo@local%25default")  # (routes keep the id)
     expect(pg.locator("#detail .detail")).to_contain_text("machine Workstation v1")  # (made from: the versions by title)
+
+  def test_filter_by_id_or_title(self):
+    pg = self.open("")
+    for q in ("demo@Workstation", "demo@local", "@Work*", "@Workstation%default", "demo@Nope", ""):
+      pg.locator("#mq").fill(q)
+      expect(cell(pg)).to_have_count(0 if "Nope" in q else 1)
+    pg.locator('#matrix th a.focus').filter(has_text="Workstation").click()  # (a spec word: by its title)
+    expect(pg.locator("#mq")).to_have_value("@Workstation")
+    expect(cell(pg)).to_have_count(1)
 
 
 class CancelRunningBuildTest(PageTest):

@@ -1,6 +1,7 @@
 // The Builds matrix: its view and filter, the cells and their badges (remotes, new), Recent builds, the connections
 import {app} from '../app.js';
 import {buildBadge} from '../history.js';
+import {parseTerm, queryOk} from '../lib/filter.js';
 import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {$, ago, badge, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, shaText} from '../lib/util.js';
 import {state} from '../live.js';
@@ -9,7 +10,8 @@ import {pend, remCheckTotal, remChecking} from './actions.js';
 import {btChip, memText, progBar, progText, testChip, warnChip} from './detail.js';
 // --- matrix -----------------------------------------------------------------------------------------
 // The view (remembered in this browser): rows codes ▸ variants and columns machines ▸ environments, or swapped;
-// a filter (the CLI's code@machine%env:variant, with * and ?, several separated by spaces or commas) and a state;
+// a filter (the CLI's code@machine%env:variant, with * and ?, several separated by spaces or commas; machines and codes
+// by id or title: lib/filter.js; a name clicked: by its title when that is a spec word) and a state;
 // collapsed groups (a code's variants, a machine's environments: one summary cell each); compact (squares).
 const MV_KEY = 'shipyard.matrix';
 export let mv = {q: '', st: 'all', rows: 'code', compact: false, collapsed: {}, ms: [], cs: []};  // (ms, cs: the machines, codes picked)
@@ -25,24 +27,6 @@ export const ST_CHIPS = [['new', 'new', c => isNew(c) || newShown.has(seenKey(c)
   ['remote', 'remote ahead', c => !!c.remote_behind]];
 const RANK = {failed: 0, lost: 0, skipped: 0, stale: 1, running: 2, starting: 2, queued: 2, 'never built': 3, configured: 4, cleaned: 4, checking: 5, 'up to date': 6};
 const rank = c => RANK[c.state] ?? 5;
-const globRe = p => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
-// the readings of code@machine:variant or code:variant@machine (each part may be left out): names may have
-// colons (gnu:12), so code@daint%gnu:12:debug is daint%gnu with 12:debug, or daint%gnu:12 with debug
-export function specSplits(t) {
-  const at = t.indexOf('@'), left = at < 0 ? t : t.slice(0, at), right = at < 0 ? '' : t.slice(at + 1);
-  const c = left.indexOf(':'), code = c < 0 ? left : left.slice(0, c), variant = c < 0 ? '' : left.slice(c + 1);
-  if (c >= 0 || at < 0) return [[code, right, variant]];
-  const out = [[code, right, '']];
-  for (let i = 0; i < right.length; i++) if (right[i] === ':') out.push([code, right.slice(0, i), right.slice(i + 1)]);
-  return out;
-}
-export function parseTerm(t) {  // (a list: any reading matches)
-  return specSplits(t).map(([code, machine, variant]) => ({code: code ? globRe(code) : null, machine: machine ? globRe(machine) : null, variant: variant ? globRe(variant) : null}));
-}
-export function queryOk(c, terms) {
-  return !terms.length || terms.some(t => (!t.code || t.code.test(c.code)) && (!t.variant || t.variant.test(c.variant))
-    && (!t.machine || t.machine.test(c.machine) || t.machine.test(c.machine.split('%')[0])));
-}
 // the two axes: code groups (leaves: its variants) and machine groups (leaves: its environments, or itself)
 function matrixAxes(s) {
   const codes = [], machs = [];
@@ -62,6 +46,8 @@ function matrixAxes(s) {
 const sub = g => g.kind === 'code' ? g.leaves.length > 1 || g.leaves[0].variant !== 'default' : g.leaves.some(l => l.env);
 const isCollapsed = g => !!mv.collapsed[g.kind + ':' + g.key] && g.leaves.length > 1;
 const facts = (name, m) => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(tT(name))}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
+// a target as one types it in the filter: its machine by title when that is a spec word (lib/names.js specWord)
+const specT = t => { const i = t.indexOf('%'); return i < 0 ? specWord('machines', t) : specWord('machines', t.slice(0, i)) + t.slice(i); };
 // a name's tooltip: its id (if not its title), its description (only ever shown there), and what a click on it does
 const idLine = (kind, id) => titleOf(kind, id) === id ? '' : `id ${id}\n`;
 const tipOf = (desc, only, idl = '') => esc(idl + (desc ? mdPlain(desc) + '\n' : '') + `(click: only ${only})`);
@@ -194,13 +180,13 @@ export function renderMatrix() {
   const {codes, machs} = matrixAxes(s);
   const all = s.rows.flatMap(r => Object.values(r.cells));
   const terms = mv.q.split(/[\s,]+/).filter(Boolean).flatMap(parseTerm);
-  const inQuery = all.filter(c => queryOk(c, terms) && (!mv.ms.length || mv.ms.includes(c.machine.split('%')[0])) && (!mv.cs.length || mv.cs.includes(c.code)));
+  const inQuery = all.filter(c => queryOk(c, terms, app.titles) && (!mv.ms.length || mv.ms.includes(c.machine.split('%')[0])) && (!mv.cs.length || mv.cs.includes(c.code)));
   const chip = ST_CHIPS.find(x => x[0] === mv.st);
   // the machines and codes picked (none: all of them); a name no longer there is dropped
   const mOf = c => c.machine.split('%')[0];
   mv.ms = mv.ms.filter(m => machs.some(g => g.key === m)); mv.cs = mv.cs.filter(c => codes.some(g => g.key === c));
   const mOk = c => !mv.ms.length || mv.ms.includes(mOf(c)), cOk = c => !mv.cs.length || mv.cs.includes(c.code);
-  const base = c => queryOk(c, terms) && (!chip || chip[2](c));
+  const base = c => queryOk(c, terms, app.titles) && (!chip || chip[2](c));
   const pass = c => base(c) && mOk(c) && cOk(c);
   const filtering = terms.length || chip || mv.ms.length || mv.cs.length;
   // the machines' and codes' chips: each counted with the other filters (not its own kind's)
@@ -233,11 +219,11 @@ export function renderMatrix() {
   // the header: groups, then (if any has them) environments or variants
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
   const gHead = g => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
-    : `<a class="focus" data-focus="${esc(g.key)}" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}`;
+    ? `<a class="focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
+    : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}`;
   const lHead = (g, l) => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, tT(l.key))}">${ico('env')}%${esc(l.env)}</a>${facts(l.key, l.m)}`
-    : `<a class="focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>`;
+    ? `<a class="focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${ico('env')}%${esc(l.env)}</a>${facts(l.key, l.m)}`
+    : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>`;
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
@@ -254,10 +240,10 @@ export function renderMatrix() {
     let body;
     if (g.kind === 'code') {
       const r = g.vis[0].row;
-      body = `<a class="name focus" data-focus="${esc(g.key)}" title="${tipOf(r.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>
+      body = `<a class="name focus" data-focus="${esc(specWord('codes', g.key))}" title="${tipOf(r.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>
         <div class="meta" title="${esc(r.path)}">${esc(r.path)}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     } else {
-      body = `<a class="name focus" data-focus="@${esc(g.key)}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a>
+      body = `<a class="name focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a>
         <div class="meta">${esc(g.m.host || 'this machine')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     }
     return `<td class="code grp" data-sort="${esc(titleOf(g.kind + 's', g.key))}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
@@ -272,8 +258,8 @@ export function renderMatrix() {
     return `<div>${facts(l.key, l.m)}</div>`;
   }
   const lCell = (g, l) => `<td class="code leaf" data-sort="${esc(g.kind === 'code' ? l.variant : l.env)}">${g.kind === 'code'
-    ? `<a class="variant focus" data-focus="${esc(g.key)}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
-    : `<a class="variant focus" data-focus="@${esc(l.key)}" title="${tipOf(l.m.env_description, tT(l.key))}">${ico('env')}%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
+    ? `<a class="variant focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
+    : `<a class="variant focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${ico('env')}%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
   for (const g of rows) {
     const split = sub(g) && !folded(g), leaves = folded(g) ? [null] : g.vis;
     for (const [i, l] of leaves.entries()) {

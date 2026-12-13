@@ -1,11 +1,12 @@
 // What the Builds page asks the server to do: build, stages, tests, clean, check remotes, update stale
 import {app} from '../app.js';
+import {parseTerm, queryOk} from '../lib/filter.js';
 import {cT, tT} from '../lib/names.js';
 import {$, ACTIVE, KIND, api, esc, pulse, q, toast} from '../lib/util.js';
 import {refresh, state} from '../live.js';
 import {setHash, view} from '../nav.js';
 import {loadCell, logPhase, renderDetail, resetLog, targetText, testText} from './detail.js';
-import {ST_CHIPS, markUnread, mv, parseTerm, queryOk, renderMatrix, renderPop, saveMv} from './matrix.js';
+import {ST_CHIPS, markUnread, mv, renderMatrix, renderPop, saveMv} from './matrix.js';
 // --- actions ------------------------------------------------------------------------------------------
 // Actions under way: the button that started one pulses and takes no second click, and the buttons it
 // would collide with are off, until its effect is seen: a build until it shows up (queued or later), a
@@ -220,7 +221,7 @@ export function wireActions() {
     pulse(b, true);
     try {
       const terms = mv.q.split(/[\s,]+/).filter(Boolean).flatMap(parseTerm), chip = ST_CHIPS.find(x => x[0] === mv.st);
-      await build(state.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale' && queryOk(c, terms) && (!chip || chip[2](c)))
+      await build(state.rows.flatMap(r => Object.values(r.cells)).filter(c => c.state === 'stale' && queryOk(c, terms, app.titles) && (!chip || chip[2](c)))
         .map(c => ({code: c.code, machine: c.machine, variant: c.variant})), 'stale');
     } finally { b.classList.remove('busy'); renderMatrix(); }
   };

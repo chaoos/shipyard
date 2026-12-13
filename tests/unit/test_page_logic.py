@@ -1,4 +1,5 @@
-"""The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js)."""
+"""The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
+Builds filter (lib/filter.js)."""
 
 import unittest
 
@@ -57,6 +58,39 @@ class NamesTest(unittest.TestCase):
       ['7 stale', '7 rebuilt', '7 not built', 'code changed', 'renamed: built as 7:default', 'demo stale'].map(m.reasonText))""")
     self.assertEqual(got, ["Kokkos stale", "Kokkos rebuilt", "Kokkos not built", "code changed", "renamed: built as 7:default",
                            "demo stale"])
+
+
+class FilterTest(unittest.TestCase):
+  def setUp(self):
+    need_node(self)
+
+  def ok(self, q, cell, titles="{machines: {'3': 'Alps'}, codes: {demo: 'Demo-app'}}"):
+    return run_js("lib/filter.js", f"m.queryOk({cell}, {q!r}.split(/[\\s,]+/).filter(Boolean).flatMap(m.parseTerm), {titles})")
+
+  def test_imports_without_a_dom(self):
+    self.assertEqual(run_js("lib/filter.js", "Object.keys(m).sort()"), ["parseTerm", "queryOk", "specSplits"])
+
+  def test_id_or_title(self):
+    """A machine or code by its id or by its title, globs on either; the environment after either."""
+    c = "{code: 'demo', machine: '3%gnu', variant: 'default'}"
+    for q in ("demo@Alps", "demo@3", "demo@Al*", "@Alps%gnu", "@3%gnu", "Demo-app@Alps", "Demo*:default", "demo@A*%g*", ""):
+      with self.subTest(q=q):
+        self.assertTrue(self.ok(q, c))
+    for q in ("demo@Alps%cray", "demo@alps", "@Daint", "Demo-app:debug", "x@3", "@Alps:debug"):
+      with self.subTest(q=q):
+        self.assertFalse(self.ok(q, c))
+    self.assertFalse(self.ok("demo@Alps", c, "undefined"))  # (no titles: ids only)
+    self.assertTrue(self.ok("demo@3", c, "undefined"))
+
+  def test_spec_readings(self):
+    """Today's meaning kept: colons in an environment, either order of variant and machine, several terms or'd."""
+    c = "{code: 'quda', machine: 'daint%gnu:12', variant: 'debug'}"
+    for q in ("quda@daint%gnu:12:debug", "quda:debug@daint", "*@*%gnu*", "nope quda", "nope,@daint"):
+      with self.subTest(q=q):
+        self.assertTrue(self.ok(q, c))
+    for q in ("quda@daint%cray", "quda:debug@mi300", "quda@daint:release"):
+      with self.subTest(q=q):
+        self.assertFalse(self.ok(q, c))
 
 
 if __name__ == "__main__":

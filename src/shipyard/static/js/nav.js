@@ -1,10 +1,11 @@
 // The header and the hash: the views' tabs and what they say is going on, which view and what in it the URL names
 import {app} from './app.js';
 import {loadCell, resetLog} from './builds/detail.js';
-import {BAD_STATES, isNew, lastDone, renderMatrix, specSplits, syncSeen} from './builds/matrix.js';
+import {BAD_STATES, isNew, lastDone, renderMatrix, syncSeen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
 import {cleanLoad, loadConfig} from './config/list.js';
 import {formDirty} from './form/read.js';
+import {specSplits} from './lib/filter.js';
 import {$, api, ico, toast} from './lib/util.js';
 import {refresh, state} from './live.js';
 import {postDirty} from './runs/post.js';
