@@ -126,10 +126,10 @@ class CliErrorsTest(unittest.TestCase):
   def test_log_and_cancel_without_builds(self):
     for cmd in ("log", "errors", "warnings"):
       self.assertIn("No builds yet", self.fails(cmd))
-    self.assertIn("not found", self.fails("log", "99"))
+    self.assertIn("No build 99", self.fails("log", "99"))
     self.assertIn("No build of", self.fails("log", "demo@local%default"))
     self.assertIn("No build of demo@local", self.fails("log", "demo@local"))
-    self.assertIn("not found", self.fails("cancel", "99"))
+    self.assertIn("No build 99", self.fails("cancel", "99"))
 
   def test_unknown_study(self):
     for args in (("study", "plan", "nope"), ("study", "status", "nope"), ("study", "results", "nope"),

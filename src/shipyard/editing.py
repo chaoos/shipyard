@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .clones import clone_refs
 from .hub import EOF, NotFound
-from .common import HUB_DIR, MARK, log
+from .common import HUB_DIR, MARK, FieldError, log
 from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, as_lines, elements_of, expand_patterns, text_of
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
@@ -91,7 +91,7 @@ class Editing:
     origin (default: TOML or form), restore: the version it restores (restore_of: of a removed one, its history's key:
     the new one's history goes on from it)."""
     if kind not in ("machines", "codes"):
-      raise NotFound(kind)
+      raise NotFound(f"No such kind: {kind} (machines, codes)")
     with self.lock:
       cfg = self.config()
       if raw is not None:
@@ -106,7 +106,7 @@ class Editing:
       else:
         new = (new_name or name or "").strip()
         if not re.fullmatch(r"[\w-]+", new):
-          raise ValueError(f"Name {new!r}: use letters, digits, _ and -")
+          raise FieldError(f"Name {new!r}: use letters, digits, _ and -", ["name"], kind[:-1])
         if data is None:
           form = form or {}
           data = from_form(kind, form, new)
@@ -130,7 +130,7 @@ class Editing:
       if create and (kind, new) in cfg.origin:
         raise ValueError(f"There is a {kind[:-1]} {new} already")
       if not create and (kind, name) not in cfg.origin:
-        raise NotFound(f"{kind[:-1]} {name}")
+        raise NotFound(f"No {kind[:-1]} {name}")
       if not create and new != name:
         if (kind, new) in cfg.origin:
           raise ValueError(f"There is a {kind[:-1]} {new} already")
@@ -396,11 +396,11 @@ class Editing:
 
   def delete_entity(self, kind, name) -> dict:
     if kind not in ("machines", "codes"):
-      raise NotFound(kind)
+      raise NotFound(f"No such kind: {kind} (machines, codes)")
     with self.lock:
       cfg = self.config()
       if (kind, name) not in cfg.origin:
-        raise NotFound(f"{kind[:-1]} {name}")
+        raise NotFound(f"No {kind[:-1]} {name}")
       refs = self.references(cfg, kind, name)
       if refs:
         raise ValueError(f"{name} is named in {', '.join(refs)}: change those first")

@@ -33,6 +33,16 @@ KIND_LABEL = {"build": "update", "compile": "build", "configure": "configure", "
 
 log = logging.getLogger("shipyard")
 
+
+class FieldError(ValueError):
+  """A bad value of a form, at path: the keys down to its field ([key or index, …], to the page as a JSON list), on
+  step (the editor's step or the form's tab). A ValueError: a 400 like any other."""
+
+  def __init__(self, msg, path=None, step=None):
+    super().__init__(msg)
+    self.path, self.step = (list(path) if path is not None else None), step
+
+
 _static = [0.0, ""]  # static_version's last look: (when, version)
 
 

@@ -1,0 +1,126 @@
+"""The API's errors: a 404's error is the whole sentence ('No build 12', no 'Not found: not found'); a FieldError's
+400 says where (path, a JSON list; step); a Conflict is a 409 with conflict: true and what it sends along. The page's
+api() throws them as an ApiError with status and data (status 0: no answer)."""
+
+import json
+import re
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+from tests.e2e.base import PageTest, ServerTest, page_modules
+from shipyard.common import FieldError
+from shipyard.hub import BaseHandler, Conflict
+
+
+def fetch(url, data=None):
+  """(status, JSON) of a GET (data: a POST of it), also for an HTTP error."""
+  req = urllib.request.Request(url, data=None if data is None else json.dumps(data).encode(),
+                               headers={"Content-Type": "application/json"}, method="GET" if data is None else "POST")
+  try:
+    with urllib.request.urlopen(req, timeout=60) as r:
+      return r.status, json.loads(r.read())
+  except urllib.error.HTTPError as e:
+    return e.code, json.loads(e.read())
+
+
+class ApiErrorsTest(ServerTest):
+
+  def test_unknown_build_and_run(self):
+    self.assertEqual(fetch(self.url + "/api/build/999999"), (404, {"error": "No build 999999"}))
+    for part in ("log", "config_log", "diagnostics"):
+      with self.subTest(part=part):
+        self.assertEqual(fetch(f"{self.url}/api/build/999999/{part}"), (404, {"error": "No build 999999"}))
+    self.assertEqual(fetch(self.url + "/api/build/999999/cancel", {}), (404, {"error": "No build 999999"}))
+    for part in ("log", "ls", "outdated", "file?path=x"):
+      with self.subTest(part=part):
+        self.assertEqual(fetch(f"{self.url}/api/run/999999/{part}"), (404, {"error": "No run 999999"}))
+
+  def test_unknown_address(self):
+    status, body = fetch(self.url + "/api/nosuch")
+    self.assertEqual(status, 404)
+    self.assertTrue(body["error"].startswith("No such address"), body)
+    self.assertIn("/api/nosuch", body["error"])
+    status, body = fetch(self.url + "/api/nosuch", {})
+    self.assertEqual((status, body["error"]), (404, "No such address: /api/nosuch"))
+
+  def test_unknown_machine(self):
+    status, body = fetch(self.url + "/api/config/machines/nosuch", {"form": {"root": "/x"}})
+    self.assertEqual(status, 404)
+    self.assertIn("machine nosuch", body["error"])
+    self.assertNotIn("Not found", body["error"])
+    self.assertEqual(fetch(self.url + "/api/history/machines/nosuch"), (404, {"error": "No machine nosuch"}))
+
+  def test_field_error_says_where(self):
+    status, body = fetch(self.url + "/api/config/machines", {"form": {"root": "/x"}, "name": "a b"})
+    self.assertEqual(status, 400)
+    self.assertEqual((body["path"], body["step"]), (["name"], "machine"))
+    self.assertIn("use letters, digits, _ and -", body["error"])
+    status, body = fetch(self.url + "/api/config/machines", {"raw": "x = ["})  # (a plain ValueError: no path)
+    self.assertEqual(status, 400)
+    self.assertEqual(set(body), {"error"})
+
+
+class ConflictTest(unittest.TestCase):
+  """Conflict and FieldError as dispatch answers them (no route raises a Conflict yet)."""
+
+  @classmethod
+  def setUpClass(cls):
+    def conflict(h, arg):
+      raise Conflict("Changed since: load it again", current={"n": 2})
+
+    def field(h, arg):
+      raise FieldError("Runs at once: a number", ("envs", "a.b", 0, "run_parallel"), "run")
+
+    class Handler(BaseHandler):
+      ROUTES = [("POST", r"/conflict", conflict), ("POST", r"/field", field)]
+
+    cls.server = s = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    s.hub, s.public, s.allowed_hosts, s.token, s.cookie = None, False, (), None, "shipyard_test"
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    cls.url = f"http://127.0.0.1:{s.server_address[1]}"
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.server.shutdown()
+    cls.server.server_close()
+
+  def test_conflict_is_409(self):
+    self.assertEqual(fetch(self.url + "/conflict", {}),
+                     (409, {"error": "Changed since: load it again", "conflict": True, "current": {"n": 2}}))
+
+  def test_field_error_path_is_a_list(self):
+    self.assertEqual(fetch(self.url + "/field", {}),
+                     (400, {"error": "Runs at once: a number", "path": ["envs", "a.b", 0, "run_parallel"], "step": "run"}))
+    self.assertIsInstance(FieldError("x"), ValueError)
+    self.assertEqual((FieldError("x").path, FieldError("x").step), (None, None))
+
+
+class ApiErrorPageTest(PageTest):
+  study = False
+
+  def test_api_throws_status_and_data(self):
+    pg = self.open("#/")
+    page_modules(pg)
+    r = pg.evaluate("""async () => {
+      const out = {}, api = shipyard.api, ApiError = shipyard.ApiError;
+      try { await api('/api/build/999999'); } catch (e) { out.miss = [e instanceof ApiError, e instanceof Error, e.status, e.message, e.data]; }
+      try { await api('/api/config/machines', {form: {root: '/x'}, name: 'a b'}); } catch (e) { out.field = [e.status, e.data.path, e.data.step]; }
+      try { await api('http://127.0.0.1:9/api/state'); } catch (e) { out.none = [e instanceof ApiError, e.status, e.message]; }
+      const ac = new AbortController(); ac.abort();
+      try { await api('/api/state', undefined, {signal: ac.signal}); } catch (e) { out.abort = [e.name, e instanceof ApiError]; }
+      out.ok = 'config_path' in await api('/api/state');
+      return out; }""")
+    self.assertEqual(r["miss"], [True, True, 404, "No build 999999", {"error": "No build 999999"}])
+    self.assertEqual(r["field"], [400, ["name"], "machine"])
+    self.assertEqual(r["none"], [True, 0, "No answer from shipyard serve"])
+    self.assertEqual(r["abort"], ["AbortError", False])
+    self.assertTrue(r["ok"])
+    # (the failed requests, logged by the browser, are the ones asked for: nothing else)
+    pg.errors[:] = [e for e in pg.errors if not re.match(r"console: Failed to load resource: (.*\b(400|404)\b|net::ERR_UNSAFE_PORT)", e)]
+
+
+if __name__ == "__main__":
+  unittest.main()

@@ -29,7 +29,7 @@ class Browsing:
     if shared is not None and (not shared or shared.startswith("/") or ".." in Path(shared).parts):
       raise ValueError(f"not a file of the shared directory: {shared}")
     out = self.run_files_log(run_id, nbytes, None if shared is not None else file)
-    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
+    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
     sd = json.loads(r["run_env"] or "{}").get("shared_dir")
     if shared is None:  # (its files: browsed, run_ls)
       return out
@@ -120,7 +120,7 @@ class Browsing:
     else copied back): {where, wheres, root, dir, entries [{name, dir, size, mtime, n (a directory's entries), local
     (on the machine: copied back too)}], cut}; q with deep: the names below it that have q in them (name: its path from
     dir), the first BROWSE_FIND."""
-    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
+    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
     wheres = self.browse_wheres(r)
     if not wheres:
       raise NotFound("no files yet: it has no directory on the machine, and nothing was copied back")
@@ -219,7 +219,7 @@ class Browsing:
   def run_file(self, run_id, where, rel, start=False, nbytes=20000) -> dict:
     """A slice of one of a run's files (run_ls's where): its end (start: its beginning), nbytes of it: {where, path,
     size, cut, text} or, not text, {binary: True, kind (as file says)}."""
-    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
+    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
     rel = self.browse_rel(rel)
     if not rel:
       raise ValueError("which file?")
@@ -266,7 +266,7 @@ class Browsing:
 
   def run_file_path(self, run_id, rel) -> Path:
     """A file of a run copied back (to download)."""
-    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
+    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
     rel = self.browse_rel(rel)
     f = self.local_run_dir(self.study(r["study"]), r) / rel
     if not rel or not f.is_file():
@@ -277,7 +277,7 @@ class Browsing:
     """The end of a run's stdout and stderr, the other text files it wrote (files: name, size), its shipyard_capture
     calls (captures: parse_captures) and, with file, the end of that one: what was collected once it ended, else from its
     machine."""
-    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,))
+    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
     out = {"state": r["state"], "stdout": "", "stderr": "", "files": [], "source": self.run_source(r)}
     if file and (file.startswith("/") or ".." in Path(file).parts or file in RESERVED_FILES):
       raise ValueError(f"not a file of the run: {file}")

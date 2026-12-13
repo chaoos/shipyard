@@ -92,7 +92,15 @@ def job_state_sh(d: str) -> str:
 
 
 class NotFound(Exception):
-  pass
+  """A 404; its message is the whole error ('No build 12')."""
+
+
+class Conflict(Exception):
+  """A 409: what was asked for no longer fits what is there (extra: sent along, e.g. what is there now)."""
+
+  def __init__(self, msg, **extra):
+    super().__init__(msg)
+    self.extra = extra
 
 
 class Disconnected(RuntimeError):
@@ -379,7 +387,7 @@ class BaseHandler(BaseHTTPRequestHandler):
       if method == "GET" and (m := re.fullmatch(r"/(?:icon\.(svg|png)|favicon\.ico)", url.path)):  # also on the login page
         icon = self.ICONS.get(m.group(1) or "png")
         if not icon:
-          raise NotFound(url.path)
+          raise NotFound(f"No icon {url.path}")
         return self.send_path(*icon)
       for m, pattern, fn in self.PUBLIC:  # (before the token check)
         if m == method and (match := re.fullmatch(pattern, url.path)):
@@ -396,11 +404,13 @@ class BaseHandler(BaseHTTPRequestHandler):
       for m, pattern, fn in self.ROUTES:
         if m == method and (match := re.fullmatch(pattern, url.path)):
           return fn(self, arg, *map(unquote, match.groups()))
-      raise NotFound(url.path)
+      raise NotFound(f"No such address: {url.path}")
     except NotFound as e:
-      self.send_json({"error": f"Not found: {e}"}, 404)
-    except (ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
-      self.send_json({"error": str(e)}, 400)
+      self.send_json({"error": str(e)}, 404)
+    except Conflict as e:
+      self.send_json({"error": str(e), "conflict": True, **e.extra}, 409)
+    except (ValueError, RuntimeError, subprocess.TimeoutExpired) as e:  # (a FieldError: where, too)
+      self.send_json({"error": str(e), **{k: v for k in ("path", "step") if (v := getattr(e, k, None)) is not None}}, 400)
     except (BrokenPipeError, ConnectionResetError):
       pass
     except Exception as e:

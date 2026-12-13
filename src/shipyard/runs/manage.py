@@ -356,7 +356,7 @@ class Managing:
     """A run back to new, as if never submitted: its directory on the machine, its files copied back, its row in the
     results (and the files kept there) and its state gone. Not while it is under way; the shared directory
     ({shared_dir}, of other runs too) stays. {run, study, trial, error: its directory on the machine not removed}."""
-    r = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),))
+    r = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),), f"No run {run_id}")
     if r["state"] in UNDER_WAY:
       raise ValueError(f"run {run_id} is {r['state']}: cancel it first")
     s = self.study(r["study"])

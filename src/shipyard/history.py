@@ -373,13 +373,13 @@ class History:
     """{versions: [{n, at, origin, how, note, as_name, files [names], changes [lines: from the one before]}], newest
     first}. What is there now is kept first if the history does not have it yet."""
     if kind not in KINDS:
-      raise NotFound(kind)
+      raise NotFound(f"No such kind: {kind} (machines, codes, studies)")
     there = "~" not in name and self.history_now(kind, name) is not None
     if there:
       self.history_sync(kind, name)
     rows = self.q("SELECT * FROM versions WHERE kind=? AND name=? ORDER BY n", (kind, name))
     if not rows:
-      raise NotFound(f"{kind[:-1]} {name}")
+      raise NotFound(f"No {kind[:-1]} {name}")
     out, prev, prev_name = [], {}, None
     for v in rows:
       files = self.history_files(v)
@@ -395,7 +395,7 @@ class History:
   def history_version(self, kind, name, n) -> dict:
     rows = self.q("SELECT * FROM versions WHERE kind=? AND name=? AND n=?", (kind, name, int(n)))
     if not rows:
-      raise NotFound(f"version {n} of {kind[:-1]} {name}")
+      raise NotFound(f"No version {n} of {kind[:-1]} {name}")
     return rows[0]
 
   def history_diff(self, kind, name, n, against="prev") -> dict:

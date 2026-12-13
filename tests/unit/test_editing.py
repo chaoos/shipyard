@@ -15,6 +15,7 @@ from pathlib import Path
 
 from tests.support import GIT_ENV, Sandbox
 
+from shipyard.common import FieldError
 from shipyard.editing import ssh_hosts
 from shipyard.hub import NotFound
 from shipyard.params import instance_dir
@@ -194,8 +195,17 @@ class SaveEntityTest(YardCase):
   def test_unknown_kind_and_missing_entity(self):
     with self.assertRaises(NotFound):
       self.y.save_entity("studies", "demo", form={})
-    with self.assertRaises(NotFound):
+    with self.assertRaises(NotFound) as e:
       self.y.save_entity("machines", "nosuch", form={"root": "/x"})
+    self.assertEqual(str(e.exception), "No machine nosuch")  # (the whole message: the page shows it as it is)
+
+  def test_bad_name_is_a_field_error(self):
+    """A FieldError: still a ValueError (every except ValueError catches it), with the field's path and step."""
+    with self.assertRaises(ValueError) as e:
+      self.y.save_entity("machines", None, form={"root": "/x"}, new_name="a b", create=True)
+    self.assertIsInstance(e.exception, FieldError)
+    self.assertEqual((e.exception.path, e.exception.step), (["name"], "machine"))
+    self.assertIn("use letters, digits, _ and -", str(e.exception))
 
   def test_dotted_keys_in_a_shared_file_are_refused(self):
     self.sb.write("shipyard.toml", 'studies = ["studies/*/study.toml"]\nmachines.dotted = { root = "/x" }\n')

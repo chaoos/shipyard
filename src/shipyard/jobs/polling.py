@@ -146,7 +146,7 @@ class Polling:
     return p or None
 
   def finish(self, m: Machine, build_id, rc):
-    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,), f"No build {build_id}")
     d = shlex.quote(b["jobdir"])
     try:
       out = m.sh(f'cat {d}/phase {d}/configured 2>/dev/null; echo "test_exit=$(cat {d}/test_exit 2>/dev/null)"; '
@@ -208,7 +208,7 @@ class Polling:
   def diagnostics(self, build_id) -> dict | None:
     """The warnings and errors of a finished job (scanned from its log once, then kept), by part of the log;
     new: the warnings of a part that the last successful job before it that ran that part did not have."""
-    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,), f"No build {build_id}")
     if b["state"] in ACTIVE:
       return None
     f = self.logs / f"{build_id}.log"
@@ -241,7 +241,7 @@ class Polling:
             "parts": json.loads(b["diag_parts"] or "{}")}
 
   def cancel(self, build_id):
-    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,), f"No build {build_id}")
     if b["state"] in ("queued", "starting"):
       self.x("UPDATE builds SET state='cancelled', finished=?, error='cancelled' WHERE id=? AND state IN ('queued', 'starting')",
              (time.time(), build_id))
@@ -256,7 +256,7 @@ class Polling:
     """The config.log of a build's configure step (autotools), or of the last one before it that has one (its
     configure skipped: the build directory as that one configured it): {build (whose), text, size, cut (only its
     end: a long one)}; build None: none."""
-    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,), f"No build {build_id}")
     for x in [b] + self.q("SELECT id FROM builds WHERE code=? AND machine=? AND variant=? AND id<? ORDER BY id DESC LIMIT 200",
                           (b["code"], b["machine"], b["variant"], build_id)):
       f = self.logs / f"{x['id']}.config.log"
@@ -268,7 +268,7 @@ class Polling:
   def read_log(self, build_id, offset=0, part=None) -> tuple[str, int, str, int]:
     """(log text from byte offset, at most LOG_CHUNK bytes, the new offset, state, the size of the whole log).
     A running build is read on its machine. part: only that part of a finished job's log (offsets within it)."""
-    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,))
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,), f"No build {build_id}")
     f = self.logs / f"{build_id}.log"
     if part:
       rng = (self.sections_of(b) or {}).get(part)

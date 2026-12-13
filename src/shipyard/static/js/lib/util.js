@@ -103,10 +103,20 @@ export function toast(msg, ms = 3500) {
   const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
   clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', ms);
 }
-export async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+// An error of the API: status (0: no answer), data (its JSON: error, and a FieldError's path, step; a 409's conflict, …)
+export class ApiError extends Error {
+  constructor(msg, status, data) { super(msg); this.name = 'ApiError'; this.status = status; this.data = data || {}; }
+}
+export async function api(path, body, {signal} = {}) {
+  let r;
+  try {
+    r = await fetch(path, body === undefined ? {signal} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal});
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;  // (aborted: as it was)
+    throw new ApiError('No answer from shipyard serve', 0, {});
+  }
   const j = await r.json().catch(() => ({error: `HTTP ${r.status}`}));
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  if (!r.ok) throw new ApiError(j.error || `HTTP ${r.status}`, r.status, j);
   return j;
 }
 export const q = o => new URLSearchParams(o).toString();

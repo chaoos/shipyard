@@ -50,7 +50,7 @@ class Handler(BaseHandler):
     file, not kept)."""
     p = (STATIC_DIR / rel).resolve()
     if not (p.is_relative_to(STATIC_DIR) and p.is_file() and p.suffix in STATIC_TYPES):
-      raise NotFound(f"/static/{version}/{rel}")
+      raise NotFound(f"No such address: /static/{version}/{rel}")
     self.send_path(p, STATIC_TYPES[p.suffix], immutable=version == static_version())
 
   def get_state(self, arg):
@@ -92,7 +92,7 @@ class Handler(BaseHandler):
       self.wfile.flush()
 
   def get_build(self, arg, bid):
-    b = self.hub.one("SELECT * FROM builds WHERE id=?", (int(bid),))
+    b = self.hub.one("SELECT * FROM builds WHERE id=?", (int(bid),), f"No build {bid}")
     b["after"], b["deps"] = json.loads(b["after"] or "[]"), json.loads(b["deps"] or "{}")
     b["settings"] = self.hub.build_settings_view(b)  # (the versions of the code, machine, … it was made from)
     self.send_json(b)

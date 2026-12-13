@@ -70,10 +70,11 @@ class Yard(Editing, Cleanup, Render, Remotes, Status, Jobs, Runs, History, Tunne
     self.changed()
     return cur.lastrowid, cur.rowcount
 
-  def one(self, sql, args=()) -> dict:
+  def one(self, sql, args=(), what="Not found") -> dict:
+    """The first row; none: NotFound(what), a sentence the page shows ('No build 12')."""
     rows = self.q(sql, args)
     if not rows:
-      raise NotFound("not found")
+      raise NotFound(what)
     return rows[0]
 
   def changed(self):

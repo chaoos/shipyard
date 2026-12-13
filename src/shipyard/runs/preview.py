@@ -414,7 +414,7 @@ class Previews:
     stub = type("Stub", (), {"extract": rows, "output_paths": outputs, "hook": staticmethod(lambda *a: None)})()
     with tempfile.TemporaryDirectory() as tmp:
       if run_id:
-        r = self.one("SELECT * FROM runs WHERE id=? AND study IN (?, ?)", (int(run_id), name, name + TRIAL))
+        r = self.one("SELECT * FROM runs WHERE id=? AND study IN (?, ?)", (int(run_id), name, name + TRIAL), f"No run {run_id} of {name}")
         s = self.study(r["study"])
         d = self.local_run_dir(s, r)
         if not d.exists():

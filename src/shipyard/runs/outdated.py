@@ -237,7 +237,7 @@ class Outdated:
   def outdated_detail(self, run_id) -> dict:
     """Why a run is outdated, and of each reason what changed (run_outdated's detail): {run {id, target, slug, rep,
     submitted, settings: the study's version it was made from (history_ref)}, items}."""
-    row = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),))
+    row = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),), f"No run {run_id}")
     s = self.study(row["study"])
     runs, _ = self.runs_of(s)
     inst, gone, e = None, None, None
