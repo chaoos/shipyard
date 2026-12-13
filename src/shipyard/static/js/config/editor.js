@@ -32,7 +32,7 @@ export function renderCfgEditor() {
   if (kind === 'codes' && isNew && !Object.keys(cfgData.machines).length) {  // (as the list's Add: no form, nothing to leave)
     ed.innerHTML = `<div class="editor"><div class="ehead"><div class="row"><h3>${ico('code')}New code</h3></div></div>
       <div class="banner info">A code is built on machines, and there is none yet: <a href="#/config/machines/_new">add one</a> first (one without a host is this computer).</div></div>`;
-    eheadWatch(ed); app.cfgOrig = ''; app.cfgPrefill = null; return;
+    eheadWatch(ed); app.cfgOrig = ''; app.cfgPrefill = null; app.cfgShown = null; return;  // (drawn again: a machine added meanwhile, the form)
   }
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
   if (app.cfgStepOf !== kind + '/' + name) { app.cfgStep = ''; app.cfgStepOf = kind + '/' + name; }

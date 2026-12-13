@@ -990,8 +990,21 @@ class EmptyConfigPageTest(PageTest):
 
   @classmethod
   def prepare(cls, sb):
+    cls.local = (sb.cfg_dir / "machines/local.toml").read_text()
     (sb.cfg_dir / "machines/local.toml").unlink()
     (sb.cfg_dir / "codes/demo.toml").unlink()
+
+  def test_new_code_once_a_machine_is_there(self):
+    """New code with no machine, then one added on disk: the form, not 'there is none yet' as drawn before."""
+    pg = self.open("#/config/codes/_new", wait="#cfg-editor .banner.info")
+    f = self.sb.cfg_dir / "machines/local.toml"
+    try:
+      f.write_text(self.local)
+      expect(pg.locator("#cfg-list a.item[href='#/config/machines/local']")).to_have_count(1, timeout=15000)
+      expect(pg.locator(f'{EDITOR} input[data-f="title"]')).to_be_visible()
+      expect(pg.locator(f"{EDITOR} .banner.info")).to_have_count(0)
+    finally:
+      f.unlink()
 
   def test_first_machine(self):
     pg = self.open("#/config", wait="#v-config:not([hidden])")
