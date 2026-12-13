@@ -84,10 +84,10 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   };
   if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk})) return false;
   logFollow(v);
-  // (a run opened: its detail in sight once it has its height (its output loaded, or failed), the focus on its heading;
-  // a poll's paint keeps it there)
-  const det = $('#run-detail');
-  if (app.runReveal && det && app.runLog != null) {
+  // (a run opened: its detail in sight once it has its height (its output loaded, or failed; a file copied back shown in
+  // place of the log's end: loaded too), the focus on its heading; a poll's paint keeps it there)
+  const det = $('#run-detail'), sk = shownKey(), sf = sk && app.runBr && app.runBr.run === app.runPick && app.runBr.files[sk];
+  if (app.runReveal && det && app.runLog != null && !(sf && sf.busy && brOf(sk).where === 'local')) {
     app.runReveal = false;
     const hdr = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 52;
     reveal(det, {block: det.offsetHeight > innerHeight - hdr - 16 ? 'start' : 'nearest'});

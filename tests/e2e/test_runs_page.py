@@ -259,13 +259,16 @@ class RunsPageTest(Runs, PageTest):
       return !!td && td.contains(document.activeElement); }}""")
 
   def test_open_run_reveals_detail(self):
-    """A run opened: its detail in sight below the header, the focus on its heading, kept over a redraw."""
+    """A run opened: its detail in sight below the header (all of it: it fits; its stdout copied back shown, not only the
+    log's end), the focus on its heading, kept over a redraw."""
     self.viewport = {"width": 1280, "height": 800}
     pg = self.open("#/runs/rp", wait="#run-view td.rc")
     page_modules(pg)
     self.open_run(pg, self.run_id())
-    pg.wait_for_function("""() => { const t = document.querySelector('#run-detail').getBoundingClientRect().top;
-      return t >= document.querySelector('header').offsetHeight && t < 760; }""")
+    expect(pg.locator("#run-detail .row.meta", has_text="copied back")).to_be_visible()
+    self.assertLess(pg.evaluate("document.querySelector('#run-detail').offsetHeight"), 800 - 100)
+    pg.wait_for_function("""() => { const r = document.querySelector('#run-detail').getBoundingClientRect();
+      return r.top >= document.querySelector('header').offsetHeight && r.top < 760 && r.bottom <= innerHeight + 1; }""", timeout=3000)
     self.assertEqual(pg.evaluate("document.activeElement.id"), "run-head")
     pg.evaluate("shipyard.loadRun(true)")
     pg.wait_for_timeout(300)
