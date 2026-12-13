@@ -75,7 +75,7 @@ class StudyFormTest(PageTest):
       [axes]
       cpus_per_task = [1]
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
-    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "gone", "focus1", "focus2", "focus3", "focus4"):
+    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4"):
       sb.add_study(name)
     for name in ("toml", "tomlbad"):
       sb.add_study(name, f"""\
@@ -636,6 +636,36 @@ class StudyFormTest(PageTest):
     self.assertEqual(self.changes(pg), [])
     runs_tab.click()
     expect(runs_tab).to_have_class(ON)
+    self.assertEqual(len(asked), 2, asked)
+
+  def test_leaving_by_a_link_refused_keeps_the_entries(self):
+    """The Builds link with changes not saved, refused: the study's form as it was, the same URL; Back and Forward go
+    where they went (the entry before it, the link's entry after it), not to a copy of the study's."""
+    pg = self.open("#/runs")
+    page_modules(pg)
+    pg.evaluate("location.hash = '#/runs/back'")
+    pg.locator('[data-rtab="settings"]').first.click()
+    pg.wait_for_selector("#study-form .stabs [data-sftab]")
+    self.tab(pg, "varies")
+    self.axis_values(pg).fill("1, 2, 9")
+    asked, answer = [], {"accept": False}
+    pg.on("dialog", lambda d: (asked.append(d.message), d.accept() if answer["accept"] else d.dismiss()))
+    pg.locator("#nav-builds").click()
+    self.sb.wait_for(lambda: asked, 10, every=0.05, msg="a confirmation asked")
+    pg.wait_for_function("() => !shipyard.app.undoing && location.hash === shipyard.app.lastHash")
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/back")
+    expect(pg.locator("#v-run")).to_be_visible()
+    expect(self.axis_values(pg)).to_have_value("1, 2, 9")
+    answer["accept"] = True
+    pg.evaluate("history.back()")
+    pg.wait_for_function("() => location.hash === '#/runs'")
+    expect(pg.locator("#study-form")).to_have_count(0)
+    pg.evaluate("history.forward()")
+    pg.wait_for_function("() => location.hash === '#/runs/back'")
+    pg.wait_for_function("() => location.hash === shipyard.app.lastHash")
+    pg.evaluate("history.forward()")
+    expect(pg.locator("#v-builds")).to_be_visible()
+    self.assertEqual(pg.evaluate("location.hash"), "")
     self.assertEqual(len(asked), 2, asked)
 
   def test_remove_unchanged_job_script_asks_nothing(self):

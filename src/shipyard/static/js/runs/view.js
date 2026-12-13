@@ -6,14 +6,13 @@ import {errHtml, markFields} from '../form/fields.js';
 import {buildInfo, buildKey} from '../form/jobs.js';
 import {startNewStudy} from '../form/model.js';
 import {runPrevBusy, schedulePreview} from '../form/preview.js';
-import {formDirty} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, oldHtml, oldWhy, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
 import {buildT, cT, mT, shownVal, tT} from '../lib/names.js';
 import {findByKey, focusKey, paint} from '../lib/paint.js';
 import {$, ago, api, badge, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
-import {runsNew} from '../nav.js';
+import {canLeave, runsNew} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
 import {movable, valuesText} from './dialogs.js';
@@ -141,9 +140,9 @@ function runInnerHtml() {
 export function wireRunList() {
   $('#run-list').addEventListener('click', ev => {
     if (!ev.target.closest('[data-rnew]')) return;
-    if (formDirty() && !confirm('Discard the changes you have not saved?')) return;
-    startNewStudy(); app.runSel = null; app.runData = null;
-    history.replaceState(null, '', '#/runs'); app.lastHash = location.hash;
+    if (!canLeave()) return;
+    startNewStudy(); app.runSel = null; app.runData = null; app.runPost = null;
+    history.replaceState(history.state, '', '#/runs'); app.lastHash = location.hash;
     renderRun();
   });
 

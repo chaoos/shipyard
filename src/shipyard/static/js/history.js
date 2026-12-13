@@ -4,11 +4,11 @@ import {leaveCfg, renderCfgEditor} from './config/editor.js';
 import {cfgHash} from './config/list.js';
 import {STUDY_DEFAULTS, startNewStudy} from './form/model.js';
 import {schedulePreview} from './form/preview.js';
-import {formDirty} from './form/read.js';
 import {lnOptsHtml, logOpt} from './lib/log.js';
 import {cT, reasonText, tT} from './lib/names.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, ago, api, badge, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
+import {canLeave} from './nav.js';
 import {loadRun, runToml} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
 // The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
@@ -116,10 +116,10 @@ async function vhistRestore(n) {
   if (h.data.deleted) {  // (a removed one: made again, a new one)
     const dl = $('#vhist-dlg');
     if (h.kind === 'studies') {
-      if (formDirty() && !confirm('Discard the changes you have not saved?')) return;
+      if (!canLeave()) return;
       if (dl) dl.close();
       startNewStudy(); app.runForm = Object.assign(STUDY_DEFAULTS(), r.form); app.runFormDirty = true; app.runRestore = n; app.runRestoreOf = h.name;
-      app.runSel = null; app.runData = null; history.replaceState(null, '', '#/runs'); app.lastHash = location.hash;
+      app.runSel = null; app.runData = null; app.runPost = null; history.replaceState(history.state, '', '#/runs'); app.lastHash = location.hash;
       renderRun();
     } else {
       if (!leaveCfg()) return;

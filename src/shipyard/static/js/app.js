@@ -30,6 +30,7 @@ export const app = {
   runPlot: null,  // {name, plots, orig, out, busy, seq, pick: {i, k, li, pi}, cache: [the data of each plot (plotAll)]}
   runVerify: null,  // {name, data: {units, ok}, busy: Set of 'all' or 'TARGET\0INSTANCE', error}
   lastHash: null,  // (location.hash, set once the page has read it)
+  histN: 0, undoing: false,  // (the history entry shown: its state.n; going back to it after a change refused: nav.js)
 
   // --- the form of a study
   runForm: null, runFormFor: undefined, runFormInfo: {}, runFormDirty: false, runFormErr: null,  // (the study's form)

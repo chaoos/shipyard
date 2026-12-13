@@ -6,7 +6,7 @@ import {vhistHtml, vhistLoad} from '../history.js';
 import {titleOf} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, ico, pulse, sortedJson} from '../lib/util.js';
-import {view} from '../nav.js';
+import {canLeave, view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
@@ -14,7 +14,7 @@ import {KINDS, cfgData, cfgHash, cleanAct, cleanLoad, cleanStart, envChecks, loa
 import {FLAGS_HINT, cfgFlowsRender, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
-  if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; return; }
+  if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; app.cfgDirty = false; return; }
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; return; }
   const key = `${kind}/${name}/${app.cfgTab}`;
@@ -231,8 +231,7 @@ function cfgSnap() {
 }
 export const cfgChanged = () => app.cfgDirty && (!!app.cfgRestore || cfgSnap() !== app.cfgOrig);
 export function leaveCfg() {  // (discarded: not asked again, as the hash changes)
-  if (!cfgChanged()) return true;
-  if (!confirm('Discard the changes you have not saved?')) return false;
+  if (!canLeave()) return false;
   app.cfgDirty = false; return true;
 }
 export function wireConfigEditor() {

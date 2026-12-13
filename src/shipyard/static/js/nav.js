@@ -68,7 +68,7 @@ export function setHash() {
   // (code:variant@machine: one reading; a study's build, default[+…]#…: #/build/ID)
   const h = app.sel && app.shownBuild !== null && !/^[\w.\/:-]+$/.test(app.sel.variant) ? `#/build/${app.shownBuild}`
     : app.sel ? `#${app.sel.code}${app.sel.variant !== 'default' ? ':' + app.sel.variant : ''}@${app.sel.machine.replace('%', '%25')}` : ' ';
-  history.replaceState(null, '', h === ' ' ? location.pathname : h);
+  history.replaceState(history.state, '', h === ' ' ? location.pathname : h); app.lastHash = location.hash;  // (the entry's number kept)
 }
 export function fromHash() {
   let h = location.hash.slice(1);
@@ -107,14 +107,34 @@ export function fromHash() {
 
 export let view = 'builds';
 
+// leaving what is shown with changes not saved (the configuration's editor, a study's form or post-processing): asked
+export const dirtyHere = () => (view === 'config' && cfgChanged()) || (view === 'run' && (formDirty() || postDirty()));
+export const canLeave = () => !dirtyHere() || confirm('Discard the changes you have not saved?');
+
+// Back, Forward, a link or a hash typed in. The entries are numbered (state.n): one refused is undone by going back as
+// many (Back by Forward, a hash typed in by Back), the entries as they were
+function onNavigate() {
+  if (app.undoing) {  // (the events of the step refused, then those of the way back: done once there)
+    if (location.hash === app.lastHash) { app.undoing = false; app.histN = history.state?.n ?? app.histN; }
+    return;
+  }
+  if (location.hash === app.lastHash) { app.histN = history.state?.n ?? app.histN; return; }  // (popstate and hashchange of one step)
+  let n = history.state?.n;
+  if (n === undefined) { n = app.histN + 1; history.replaceState({...history.state, n}, ''); }  // (a link, a hash typed in: a new entry)
+  if (!canLeave()) {
+    if (n !== app.histN) { app.undoing = true; history.go(app.histN - n); }
+    return;
+  }
+  app.histN = n; app.lastHash = location.hash; app.cfgDirty = false;  // (discarded: not asked again before it is drawn anew)
+  fromHash();
+  if (view === 'config') { app.cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
+}
+
 export function startNav() {
+  if (history.state?.n === undefined) history.replaceState({n: 0, ...history.state}, '');
+  app.histN = history.state.n;
   fromHash();
   app.lastHash = location.hash;
-  window.addEventListener('hashchange', () => {
-    if (view === 'config' && cfgChanged() && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', app.lastHash); return; }
-    if (view === 'run' && (formDirty() || postDirty()) && !confirm('Discard the changes you have not saved?')) { history.replaceState(null, '', app.lastHash); return; }
-    app.lastHash = location.hash;
-    fromHash();
-    if (view === 'config') { app.cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
-  });
+  window.addEventListener('popstate', onNavigate);
+  window.addEventListener('hashchange', onNavigate);
 }
