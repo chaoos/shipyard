@@ -3,7 +3,7 @@
 // action passes nothing. The counters outside the painted parts (#rchecked, #build-stale, the nav) are set each time.
 import {app} from './app.js';
 import {settle} from './builds/actions.js';
-import {loadCell, pollLog, renderDetail} from './builds/detail.js';
+import {applyReveal, loadCell, pollLog, renderDetail} from './builds/detail.js';
 import {renderConns, renderMatrix} from './builds/matrix.js';
 import {setTitles} from './lib/names.js';
 import {$, api, esc, q} from './lib/util.js';
@@ -32,6 +32,7 @@ export async function refresh(poll = false) {
   if (app.sel && (state.version !== lastVersion || !app.cellData || (failed && failed.status !== 404))) await loadCell({poll});
   else if (app.sel && app.tab === 'log') pollLog();
   lastVersion = state.version;
+  applyReveal();  // (a cell the URL opened: its detail may have come before the matrix)
 }
 // Updates: the server says when something changed (server-sent events, /api/events), and the page then fetches
 // it; a refresh asked for while one is under way runs once after it. Polled as well, slowly (clocks, a clone's

@@ -16,6 +16,7 @@ import {wireHistory, wireOutdatedBadges} from './history.js';
 import {onRetry, wireRetry} from './lib/load.js';
 import {wireLogOptions} from './lib/log.js';
 import {wirePaint} from './lib/paint.js';
+import {wireHeader} from './lib/reveal.js';
 import {wireCopy, wireMdPreview} from './lib/util.js';
 import {wireCombo, wireEditors} from './lib/widgets.js';
 import {startLive, wireLive} from './live.js';
@@ -26,6 +27,7 @@ import {wirePost} from './runs/post.js';
 import {loadRun, wireStudy} from './runs/study.js';
 import {wireRunList} from './runs/view.js';
 import {wireVerify} from './runs/verify.js';
+wireHeader();  // (--hdr: the header's height, kept)
 wireOutdatedBadges();
 wireLogOptions();
 wireNavIcons();

@@ -77,11 +77,12 @@ export function fromHash() {
   try { h = decodeURIComponent(h); } catch (e) { /* (a bare % of M%E typed in) */ }
   const c = h.match(/^\/config(?:\/(machines|codes)(?:\/([\w-]+))?)?$/), rm = h.match(/^\/runs?(?:\/([\w.-]+))?$/), bm = h.match(/^\/build\/(\d+)$/);
   let switched = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
+  app.revealPending = false;  // (a cell's route sets it: brought into sight once drawn)
   if (bm) {  // (one build, e.g. from a study: its cell, that build shown)
     view = 'builds';
     const id = +bm[1];
     api(`/api/build/${id}`).then(b => {
-      app.sel = {code: b.code, machine: b.machine, variant: b.variant}; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = 'log';
+      app.sel = {code: b.code, machine: b.machine, variant: b.variant}; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = 'log'; app.revealPending = true;
       $('#detail').innerHTML = ''; if (state) renderMatrix(); loadCell();
     }).catch(e => toastError(e, `build ${id}: `));
   } else if (rm) {
@@ -99,7 +100,7 @@ export function fromHash() {
     let alts = /^[\w.-]+(:[\w.\/:-]+)?@[\w.%\/:-]+$/.test(h) ? specSplits(h) : [];
     // (an older link code@machine:variant: the reading that is a cell, if the matrix is there yet)
     if (alts.length > 1 && state) alts = alts.filter(([c, m, v]) => state.rows.some(r => r.code === c && r.variant === (v || 'default') && r.cells[m])).concat(alts);
-    if (alts.length) { const [c, m, v] = alts[alts.length > 1 && !state ? 1 : 0]; app.sel = {code: c, machine: m, variant: v || 'default'}; app.shownBuild = null; resetLog(); app.cellData = null; }
+    if (alts.length) { const [c, m, v] = alts[alts.length > 1 && !state ? 1 : 0]; app.sel = {code: c, machine: m, variant: v || 'default'}; app.shownBuild = null; resetLog(); app.cellData = null; app.revealPending = true; }
     hashOpen = alts.length > 1 && !state;  // (read again when the matrix is there)
   }
   $('#v-builds').hidden = view !== 'builds';

@@ -230,7 +230,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .choice input { grid-row: span 2; margin-top: 3px; }
 .choice span { color: var(--muted); font-size: 12px; }
 .choice.on { border-color: var(--accent); }
-.sph { position: sticky; top: 8px; max-height: calc(100vh - 24px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 16px; font-size: 12.5px; }
+.sph { position: sticky; top: calc(var(--hdr, 52px) + 8px); max-height: calc(100vh - var(--hdr, 52px) - 24px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 16px; font-size: 12.5px; }
 .sph h4 { margin: 0 0 4px; font-size: 13.5px; }
 .phg { margin-top: 10px; }
 .phg > b { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }

@@ -7,7 +7,10 @@ import {toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, api, badge, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText} from '../lib/util.js';
 import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
+import {reveal, revealSel} from '../lib/reveal.js';
 import {combo, comboHtml, comboRender} from '../lib/widgets.js';
+import {state} from '../live.js';
+import {view} from '../nav.js';
 import {instancesHtml} from '../runs/study.js';
 import {cellKey, pend, runTests, settle, stage} from './actions.js';
 import {lastDone, matrixCell, remoteDetail, renderMatrix} from './matrix.js';
@@ -175,6 +178,15 @@ export async function loadCell({poll = false} = {}) {
     if (b && b.id !== app.shownBuild) { app.shownBuild = b.id; resetLog(); }
   }
   renderDetail({poll});
+  applyReveal();
+}
+// a cell the URL opened (app.revealPending), once the matrix and its detail are drawn: the cell in the matrix's sight,
+// the detail's top below the header; once
+export function applyReveal() {
+  if (!app.revealPending || view !== 'builds' || !state || !app.sel || !app.cellData || !$('#detail .detail')) return;
+  app.revealPending = false;
+  revealSel();
+  reveal($('#detail'), {block: 'start'});
 }
 
 export function renderDetail({poll = false} = {}) {

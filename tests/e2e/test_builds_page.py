@@ -1,5 +1,5 @@
 """The builds matrix: a cell of code@machine, its Update button, its detail (the log by phase, the stages, the
-history), #/build/ID, and a failing build shown as failed with its error."""
+history), #/build/ID, a failing build shown as failed with its error, and a cell opened brought into sight."""
 
 import json
 import os
@@ -696,6 +696,116 @@ class RenderErrorTest(PageTest):
     up = d.locator('[data-do="update"]')
     expect(up).to_be_disabled()
     expect(up).to_have_attribute("title", c["error"])
+
+
+# the matrix's selected cell in its box's sight (right of the sticky code columns, within the box), and the detail's
+# top in the window's, below the sticky header
+SEL_SHOWN = """() => {
+  const w = document.querySelector('.mwrap'), c = document.querySelector('td.cell.sel'), d = document.querySelector('#detail');
+  if (!c || !d.querySelector('.detail')) return false;
+  const wr = w.getBoundingClientRect(), r = c.getBoundingClientRect(), hdr = document.querySelector('header').offsetHeight;
+  const code = c.parentElement.querySelector('td.code') || document.querySelector('#matrix td.code');
+  const top = d.getBoundingClientRect().top;
+  return r.left >= code.getBoundingClientRect().right - 1 && r.right <= wr.left + w.clientWidth + 1
+    && top >= hdr - 1 && top < innerHeight;
+}"""
+
+
+class RevealTest(PageTest):
+  """demo on seven machines in a small window (the matrix scrolls sideways), demo@m6 built: a cell opened from the URL
+  or from Recent is brought into sight, in the matrix's box and its detail below the header, also when it wraps."""
+  study = False
+  viewport = {"width": 1000, "height": 700}
+  FAR = 'td.cell[data-code="demo"][data-machine="m6%default"]'
+
+  @classmethod
+  def prepare(cls, sb):
+    for i in range(1, 7):
+      sb.write(f"machines/m{i}.toml", f"""\
+        [machines.m{i}]
+        root = "{sb.tmp / f'root-m{i}'}"
+        [machines.m{i}.envs.default]
+        """)
+    sb.write("codes/demo.toml", f"""\
+      [codes.demo]
+      path = "{sb.code}"
+      machines = ["local", "m1", "m2", "m3", "m4", "m5", "m6"]
+      build_system = "cmake"
+      """)
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      cls.b = wait_build(cls.sb, cls.sb.post("/api/build", {"builds": [{"code": "demo", "machine": "m6%default"}]})["ids"][0])
+      assert cls.b["state"] == "done", cls.b
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def assertFarOff(self, pg):
+    """The m6 cell is out of the matrix box's sight as the page opens (else the tests would show nothing)."""
+    expect(pg.locator(self.FAR)).to_have_count(1)
+    self.assertTrue(pg.evaluate(f"""() => {{ const w = document.querySelector('.mwrap');
+      return document.querySelector('{self.FAR}').getBoundingClientRect().left > w.getBoundingClientRect().left + w.clientWidth; }}"""))
+
+  def test_deep_link_reveals_cell(self):
+    pg = self.open("")
+    self.assertFarOff(pg)
+    pg = self.open("#demo@m6%25default")
+    expect(pg.locator(self.FAR)).to_have_class(re.compile(r"\bsel\b"))
+    pg.wait_for_function(SEL_SHOWN)
+    left = pg.evaluate("document.querySelector('.mwrap').scrollLeft")
+    self.assertGreater(left, 0)
+    page_modules(pg)
+    pg.evaluate("shipyard.revealSel()")  # (in sight already: nothing moves)
+    self.assertEqual(pg.evaluate("document.querySelector('.mwrap').scrollLeft"), left)
+
+  def test_build_route_reveals_cell(self):
+    pg = self.open(f"#/build/{self.b['id']}")
+    expect(pg.locator(self.FAR)).to_have_class(re.compile(r"\bsel\b"))
+    pg.wait_for_function(SEL_SHOWN)
+
+  def test_recent_click_scrolls_matrix(self):
+    pg = self.open("")
+    self.assertFarOff(pg)
+    pg.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    pg.locator(f'#recent tr[data-id="{self.b["id"]}"] td').first.click()
+    expect(pg.locator(self.FAR)).to_have_class(re.compile(r"\bsel\b"))
+    pg.wait_for_function(SEL_SHOWN)
+    self.assertGreater(pg.evaluate("document.querySelector('.mwrap').scrollLeft"), 0)
+
+  def test_header_offset_when_it_wraps(self):
+    pg = self.open("")
+    pg.set_viewport_size({"width": 700, "height": 700})
+    pg.wait_for_function("() => document.querySelector('header').offsetHeight > 60")  # (two lines)
+    pg.wait_for_function("() => getComputedStyle(document.documentElement).getPropertyValue('--hdr')"
+                         " === document.querySelector('header').offsetHeight + 'px'")
+    cell(pg).locator(".badge").click()
+    expect(pg.locator("#detail .detail h3")).to_have_accessible_name("demo@local%default")
+    pg.wait_for_function("""() => { const h = document.querySelector('#detail .detail h3').getBoundingClientRect().top;
+      return h >= document.querySelector('header').offsetHeight && h < innerHeight; }""")
+
+  def test_motion_reduced(self):
+    pg = self.open("")
+    page_modules(pg)
+    self.assertEqual(pg.evaluate("shipyard.motion()"), "smooth")
+    pg.emulate_media(reduced_motion="reduce")
+    self.assertEqual(pg.evaluate("shipyard.motion()"), "auto")
+
+  def test_fit_height(self):
+    """fitHeight: the box ends a gap above the first screen's bottom, the page scrolled or not; not below its floor."""
+    pg = self.open("")
+    page_modules(pg)
+    fit = """() => { const w = document.querySelector('.mwrap'); shipyard.fitHeight(w);
+      return [parseFloat(w.style.maxHeight), innerHeight - (w.getBoundingClientRect().top + scrollY) - 16]; }"""
+    got, want = pg.evaluate(fit)
+    self.assertAlmostEqual(got, want, delta=1)
+    pg.evaluate("window.scrollTo(0, 200)")
+    got2, want2 = pg.evaluate(fit)
+    self.assertAlmostEqual(got2, want, delta=1)
+    pg.set_viewport_size({"width": 1000, "height": 400})
+    self.assertEqual(pg.evaluate(fit)[0], 300)
 
 
 if __name__ == "__main__":

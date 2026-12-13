@@ -5,6 +5,7 @@ export const app = {
   logPane: null,  // logPane: the part chosen (null: the current one)
   ansiState: {},  // The state carries over lines and chunks of the same log (ansiState, reset with the log).
   staleShown: [],  // (the stale cells the matrix shows: what its 'Update stale shown' takes)
+  revealPending: false,  // (a cell the URL opened: it and its detail brought into sight once drawn, builds/detail.js)
 
   // --- configuration
   cfgSel: null, cfgTab: 'form', cfgDirty: false, cfgShown: null, cfgOut: '',
