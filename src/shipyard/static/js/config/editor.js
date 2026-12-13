@@ -4,7 +4,7 @@ import {profIsHtml} from '../form/jobs.js';
 import {readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {failedHtml, isFailed} from '../lib/load.js';
-import {titleOf} from '../lib/names.js';
+import {cT, titleOf} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, view} from '../nav.js';
@@ -89,7 +89,7 @@ export function renderCfgEditor() {
         ${kind === 'machines' && !isNew ? '<button data-cfg="test" title="ssh, the root, git and the environment there">Test</button>' : ''}
         ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
         ${kind === 'codes' && app.cfgTab !== 'history' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
-        ${!isNew ? '<button data-cfg="delete">Delete</button>' : ''}
+        ${isNew ? '' : e.named_in && e.named_in.length ? `<button data-cfg="delete" aria-disabled="true" title="named in ${esc(namedIn(e))}: change those first">Delete</button>` : '<button data-cfg="delete">Delete</button>'}
         ${app.cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
     ${file}
     <div class="tabs"><a class="${app.cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${app.cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a>${isNew ? '' : `<a class="${app.cfgTab === 'history' ? 'on' : ''}" data-ctab="history" title="Its versions: each save one, what it changed, restoring one">History</a>`}</div>
@@ -192,6 +192,8 @@ export function gatherForm() {
   }
   return f;
 }
+// where codes name it (Delete is refused): each code by its title and the key there; html: the TOML path its tooltip
+const namedIn = (e, html) => e.named_in.map(r => html ? `<span title="codes.${esc(r.code)}${esc(r.where)}">${esc(cT(r.code))} (${esc(r.where)})</span>` : `${cT(r.code)} (${r.where})`).join(', ');
 function cfgShowOut(html) { app.cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
 
 async function cfgAction(what) {
@@ -208,8 +210,14 @@ async function cfgAction(what) {
       await loadConfig();
       if (r.id !== name) { app.cfgTabNext = app.cfgTab; cfgHash(kind, r.id); }  // (added: its id given; on the tab it was saved from)
     } else if (what === 'delete') {
-      const t = titleOf(kind, name);
-      if (!confirm(`Delete ${kind.slice(0, -1)} ${t}? (Its builds stay on the machines and in the history.)`)) return;
+      const t = titleOf(kind, name), e = cfgData[kind][name];
+      if (e.named_in && e.named_in.length) {  // (refused: not asked first)
+        cfgShowOut(`<div class="err-inline">${esc(t)} is named in ${namedIn(e, true)}: change those first</div>`);
+        toast(`${t} is named in ${namedIn(e)}: change those first`, {kind: 'error'});
+        return;
+      }
+      const runs = e.studies && e.studies.length ? ` Studies ${e.studies.map(s => s.title).join(', ')} run there: they no longer plan without it.` : '';
+      if (!confirm(`Delete ${kind.slice(0, -1)} ${t}? (Its builds stay on the machines and in the history.)${runs}`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
       toast(`Removed ${t} from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; cfgHash(); await loadConfig();
     } else if (what === 'test') {

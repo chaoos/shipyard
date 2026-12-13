@@ -87,6 +87,7 @@ dialog.ask .askopt .meta { display: block; margin-top: 4px; }
 dialog.ask code { word-break: break-all; }
 button.small { padding: 1px 7px; font-size: 12px; }
 button:disabled { opacity: .5; cursor: default; }
+button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 /* a button whose action is under way: it pulses until its effect is seen (and takes no second click) */
 button.busy { animation: skel .6s ease-in-out infinite alternate; cursor: progress; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .hk { color: #c49cff; } :root:not([data-theme="light"]) .hs { color: #7ee2a0; } :root:not([data-theme="light"]) .hv { color: #ffb86b; } :root:not([data-theme="light"]) .hn, :root:not([data-theme="light"]) .ht { color: #8cc2ff; } :root:not([data-theme="light"]) .hb { color: #ff8fc8; } }

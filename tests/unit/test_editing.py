@@ -615,6 +615,27 @@ class DeleteAndViewTest(YardCase):
     self.assertEqual((v["machines"]["spare"]["title"], v["machines"]["spare"]["form"]["title"]), ("Spare box", "Spare box"))
     self.assertEqual(v["titles"]["machines"]["spare"], "Spare box")
     self.assertEqual(self.y.matrix()["titles"], v["titles"])  # (/api/state)
+    # where it is named (Delete: refused, not asked first), and the studies that run there (named in the question)
+    self.assertIn({"code": "demo", "where": ".machines"}, local["named_in"])
+    self.assertEqual(v["machines"]["spare"]["named_in"], [])
+    self.assertEqual([s["id"] for s in local["studies"]], ["demo"])
+    self.assertEqual(v["machines"]["spare"]["studies"], [])
+    self.sb.write("codes/other.toml", f"""\
+      [codes.other]
+      path = "{self.sb.code}"
+      machines = ["local"]
+      needs = ["demo"]
+      [codes.other.on."local%default"]
+      [codes.other.variants.v]
+      machines = ["local%default"]
+      """)
+    self.reload()
+    v = self.y.config_view()
+    self.assertIn({"code": "other", "where": ".needs"}, v["codes"]["demo"]["named_in"])
+    self.assertEqual([r for r in v["machines"]["local"]["named_in"] if r["code"] == "other"],
+                     [{"code": "other", "where": ".machines"}, {"code": "other", "where": ".variants.v.machines"},
+                      {"code": "other", "where": ".on.local%default"}])
+    self.assertIn("codes.other.needs", self.y.references(self.y.config(), "codes", "demo"))
 
   def test_config_view_lists_a_file_removed_on_disk_as_deleted_at_once(self):
     self.assertIn("spare", self.y.config_view()["machines"])

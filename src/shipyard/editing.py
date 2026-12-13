@@ -13,6 +13,7 @@ from .clones import clone_refs
 from .hub import EOF, NotFound
 from .common import HUB_DIR, MARK, FieldError, log
 from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, TYPES, as_lines, elements_of, expand_patterns, text_of
+from .impact import study_targets, studies_on
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
 from .buildsys import RESERVED, SCAN_AGE, SCANNED, SPEC, configured_targets, make_dirs, scan_cmake, scan_project, visible_presets
@@ -35,12 +36,15 @@ class Editing:
     out["deleted"] = self.history_deleted(("machines", "codes"))
     if out["error"]:
       return out
+    st = study_targets(cfg)
     for kind in ("machines", "codes"):
       for name, d in getattr(cfg, kind).items():
         f, alone = cfg.origin[(kind, name)], cfg.alone(kind, name)
         raw = self.entity_now(cfg, kind, name)
         out[kind][name] = {"id": name, "title": cfg.title(kind, name), "form": to_form(kind, d), "file": str(f), "alone": alone,
-                           "raw": raw, "base": text_base(raw)}
+                           "raw": raw, "base": text_base(raw), "named_in": self.named_in(cfg, kind, name)}  # (Delete: refused)
+        if kind == "machines":  # (Delete: they no longer plan without it)
+          out[kind][name]["studies"] = [{"id": n, "title": st[n][2]} for n, _ in studies_on(cfg, name, st)]
         if kind == "codes":
           out[kind][name]["refs"] = clone_refs(d.get("path", ""), kinds=True)  # (for its branch field)
           try:
@@ -56,19 +60,24 @@ class Editing:
     out["standard_build_types"], out["ssh_hosts"] = STANDARD_BUILD_TYPES, ssh_hosts()
     return out
 
-  def references(self, cfg: Config, kind, name) -> list[str]:
+  def named_in(self, cfg: Config, kind, name) -> list[dict]:
+    """Where codes name the machine or code: [{code, where (e.g. .needs, .on.M, .variants.V.machines)}]."""
     out = []
     for c, d in cfg.codes.items():
       layers = [("", d), *[(f".on.{m}", l) for m, l in d.get("on", {}).items()],
                 *[(f".variants.{v}", l) for v, l in d.get("variants", {}).items()]]
       for where, l in layers:
         if kind == "codes" and name in cfg.needs_of(l) and c != name:
-          out.append(f"codes.{c}{where}.needs")
+          out.append({"code": c, "where": f"{where}.needs"})
         if kind == "machines" and any(base_of(m) == name for m in l.get("machines", [])):
-          out.append(f"codes.{c}{where}.machines")
+          out.append({"code": c, "where": f"{where}.machines"})
       if kind == "machines":
-        out += [f"codes.{c}.on.{m}" for m in d.get("on", {}) if base_of(m) == name]
+        out += [{"code": c, "where": f".on.{m}"} for m in d.get("on", {}) if base_of(m) == name]
     return out
+
+  def references(self, cfg: Config, kind, name) -> list[str]:
+    """named_in as TOML paths: codes.C.needs, …."""
+    return [f"codes.{r['code']}{r['where']}" for r in self.named_in(cfg, kind, name)]
 
   def without(self, cfg: Config, kind, name) -> tuple[Path, str | None]:
     """(the file the machine or code is in, its text without it; None: remove the file)."""

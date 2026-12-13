@@ -586,14 +586,42 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(pg).to_have_url(re.compile(r"#/config/machines/doomed$"))
 
   def test_delete_refused_while_a_code_names_it(self):
+    """Delete of a machine a code names: refused at once, not asked first nor sent; the codes named, by title and
+    the key there (the TOML path in its tooltip)."""
     f = self.cfg("machines/local.toml")
     text, versions = f.read_text(), self.history("machines", "local")
     pg = self.edit("#/config/machines/local")
-    self.assertEqual(self.delete(pg).status, 400)
-    self.out_error(pg, "codes.demo.machines")
+    asked, posted = [], []
+    pg.on("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    pg.on("request", lambda r: r.method == "POST" and posted.append(r.url))
+    btn = pg.locator(f'{EDITOR} button[data-cfg="delete"]')
+    expect(btn).to_have_attribute("aria-disabled", "true")
+    expect(btn).to_have_attribute("title", re.compile(r"named in .*demo \(\.machines\)"))
+    btn.click(force=True)  # (aria-disabled: Playwright takes it for disabled; it is clicked as any button)
+    toast = pg.locator('#toasts .toast[role="alert"] .tmsg')
+    expect(toast).to_contain_text(re.compile(r"^local is named in .*demo \(\.machines\).*: change those first"))
+    expect(pg.locator('#cfg-out .err-inline span[title="codes.demo.machines"]')).to_have_text("demo (.machines)")
+    pg.wait_for_timeout(300)  # (a request it made would be under way by now)
+    self.assertEqual(asked, [])
+    self.assertEqual([u for u in posted if u.endswith("/delete")], [])
     self.assertEqual(f.read_text(), text)
     self.assertEqual(self.history("machines", "local"), versions)
     self.assertIn("local", self.sb.get("/api/config")["machines"])
+
+  def test_delete_names_the_studies_that_run_there(self):
+    """Delete of a machine studies run on (no code names it): asked first, the studies named by title."""
+    d = self.sb.studies / "onoutside"
+    d.mkdir()
+    self.addCleanup(lambda: (d / "study.toml").unlink(missing_ok=True) or d.rmdir())
+    (d / "study.toml").write_text('title = "On outside"\ncode = "demo"\ntargets = ["outside%default"]\n')
+    pg = self.edit("#/config/machines/outside")
+    asked = []
+    pg.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    expect(pg.locator(f'{EDITOR} button[data-cfg="delete"]')).not_to_have_attribute("aria-disabled", "true")
+    pg.locator(f'{EDITOR} button[data-cfg="delete"]').click()
+    self.until(pg, lambda: asked, msg="the question")
+    self.assertIn("Studies On outside run there: they no longer plan without it.", asked[0])
+    self.assertTrue(self.cfg("machines/outside.toml").exists())
 
   def test_delete_asks_first(self):
     """Delete: asked first; dismissed, nothing is sent and the code stays."""
