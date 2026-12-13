@@ -1,0 +1,47 @@
+// The editor's draft check: the form or TOML as it is, checked by the server as Save would (/api/config-draft), one
+// call per edit (lib/draft.js); its answer (app.cfgDraftRes) gives the TOML tab's line (#cfg-check), the steps' '!' and
+// the Summary
+import {app} from '../app.js';
+import {drafter} from '../lib/draft.js';
+import {$} from '../lib/util.js';
+import {gatherForm} from './editor.js';
+import {cfgStepMarks, cfgSummary} from './steps.js';
+export const cfgDraft = drafter({
+  url: () => `/api/config-draft/${app.cfgSel.kind}`,
+  body: () => {
+    const s = app.cfgSel;
+    if (!s || !app.cfgShown) return null;  // (no editor drawn)
+    const orig = s.name || '', base = app.cfgBase;
+    if (app.cfgTab === 'toml') { const r = $('#cfg-raw'); return r ? {raw: r.value, orig, base} : null; }
+    return app.cfgTab === 'form' && $('#cfg-editor .editor') ? {form: gatherForm(), orig, base} : null;
+  },
+  apply: (d, sent) => { app.cfgDraftRes = d; cfgDraftApply(d, sent); },
+});
+export function cfgDraftReset() {  // (another editor drawn: nothing of the one before)
+  cfgDraft.cancel(); app.cfgDraftRes = null; app.cfgDraftSteps = new Set();
+}
+// The builds Save would refuse: those that fail with it and did not as saved (another code's too)
+const draftWorse = d => (d.targets || []).filter(t => t.error && t.error !== t.was);
+function cfgDraftApply(d, sent) {
+  if (!app.cfgSel) return;
+  const errs = d.errors || [], worse = d.fail ? [] : draftWorse(d), ok = !d.fail && !errs.length && !worse.length && !d.error;
+  const c = $('#cfg-check');
+  if (c && sent && 'raw' in sent) {
+    c.className = d.fail ? 'meta' : ok ? 'ok' : 'bad';
+    c.textContent = d.fail ? `not checked: ${d.fail}` : ok ? '✓ valid' : errs.length ? '✗ ' + errs[0].msg
+      : worse.length ? `✗ ${worse.length} build${worse.length > 1 ? 's' : ''} would not resolve: ${worse[0].error}` : '✗ ' + d.error;
+    const t = $('#cfg-editor .tabs [data-ctab="toml"]'); if (t) t.classList.toggle('haserr', !d.fail && !ok);
+  }
+  if (sent && !('form' in sent)) return;
+  if (sent && !d.fail) {  // (the steps with what Save refuses: a field's; a build of the code that fails anew: its variant, its machine's block, or Build)
+    const {kind, name} = app.cfgSel, steps = new Set(errs.map(e => e.step).filter(Boolean));
+    const on = [...document.querySelectorAll('#cfg-editor .sub[data-layer=on] [data-key]')].map(e => e.value.trim());
+    for (const t of worse) {
+      if (kind === 'machines') steps.add('builds');
+      else if (t.code === (name || d.id)) steps.add(t.variant !== 'default' ? 'variants' : on.some(m => m === t.machine || m === t.machine.split('%')[0]) ? 'on' : 'build');
+    }
+    app.cfgDraftSteps = steps;
+    cfgStepMarks();
+  }
+  if (app.cfgStep === 'summary') cfgSummary(d);
+}

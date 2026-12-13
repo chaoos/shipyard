@@ -18,6 +18,8 @@ export const app = {
   cfgStep: '', cfgStepOf: '',
   cfgBase: null,  // (the machine's or code's base as shown: Save sends it, a 409 when it changed since)
   cmdData: null,
+  cfgDraftRes: null,  // (the draft check's last answer, of the form or TOML: config/draft.js)
+  cfgDraftSteps: new Set(),  // (the steps with what that answer says Save refuses: their '!')
   envSeq: 0,  // (an environment's build block and its run block share an id: data-envid)
   titles: {machines: {}, codes: {}},  // (the names shown of machines and codes, by id: lib/names.js)
 

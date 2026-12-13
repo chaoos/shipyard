@@ -1,7 +1,7 @@
 """The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
 Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the studies' filter), where a code is built and what its by tables are for (config/where.js), a path shortened
-and a time ago with the time itself (lib/util.js)."""
+and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js)."""
 
 import re
 import unittest
@@ -299,6 +299,73 @@ class AgoTest(unittest.TestCase):
     self.assertEqual(tip, f"{a} ({st})")
     self.assertEqual(a, "3d ago")
     self.assertRegex(st, r"\d\d:\d\d:\d\d")  # (the seconds: a build matched to a Slurm job)
+
+
+# A server for lib/draft.js in node: fetch answers each POST after 30 ms with its body (n: which call), or rejects as
+# aborted; document only hidden or not, its listeners kept (D.shown() calls them)
+DRAFT_ENV = """(() => {
+  const D = globalThis.D = {posts: [], applied: [], listeners: [], fail: false};
+  globalThis.document = {hidden: false, addEventListener: (e, f) => D.listeners.push(f), removeEventListener: (e, f) => { D.listeners = D.listeners.filter(x => x !== f); }};
+  D.shown = () => { document.hidden = false; D.listeners.slice().forEach(f => f()); };
+  globalThis.fetch = (url, o) => new Promise((ok, no) => {
+    const b = JSON.parse(o.body), n = D.posts.push(b);
+    if (D.fail) return no(new TypeError('Failed to fetch'));
+    const t = setTimeout(() => ok({ok: true, status: 200, json: async () => ({n, b})}), 30);
+    o.signal.addEventListener('abort', () => { clearTimeout(t); no(Object.assign(new Error('aborted'), {name: 'AbortError'})); });
+  });
+  D.wait = ms => new Promise(r => setTimeout(r, ms));
+  D.body = {v: 0};
+  D.d = m.drafter({url: () => '/api/x', body: () => D.body, apply: (r, sent) => D.applied.push([r, sent]), ms: 50});
+  return D;
+})()"""
+
+
+class DraftTest(unittest.TestCase):
+  def setUp(self):
+    need_node(self)
+
+  def run_draft(self, steps):
+    return run_js("lib/draft.js", f"(async D => {{ {steps}; return [D.posts, D.applied]; }})({DRAFT_ENV})")
+
+  def test_one_call_per_pause(self):
+    """Ten edits 5 ms apart: one call, with the last body, applied once."""
+    posts, applied = self.run_draft("for (let i = 1; i <= 10; i++) { D.body = {v: i}; D.d.kick(); await D.wait(5); } await D.wait(150)")
+    self.assertEqual(posts, [{"v": 10}])
+    self.assertEqual(applied, [[{"n": 1, "b": {"v": 10}}, {"v": 10}]])
+
+  def test_the_same_body_not_sent_again(self):
+    """Its answer applied again instead; a body on its way not sent twice."""
+    posts, applied = self.run_draft("D.d.now(); D.d.now(); await D.wait(80); D.d.now(); await D.wait(80)")
+    self.assertEqual(posts, [{"v": 0}])
+    self.assertEqual([r["n"] for r, _ in applied], [1, 1])
+
+  def test_an_older_answer_never_applied(self):
+    """A newer body aborts the call on its way: only its answer applied."""
+    posts, applied = self.run_draft("D.d.now(); await D.wait(10); D.body = {v: 1}; D.d.now(); await D.wait(100)")
+    self.assertEqual(posts, [{"v": 0}, {"v": 1}])
+    self.assertEqual(applied, [[{"n": 2, "b": {"v": 1}}, {"v": 1}]])
+
+  def test_cancel(self):
+    """Nothing on its way applied, nothing debounced sent; the same body sent anew after."""
+    posts, applied = self.run_draft("D.d.now(); D.d.cancel(); D.d.kick(); D.d.cancel(); await D.wait(100); D.d.now(); await D.wait(80)")
+    self.assertEqual(posts, [{"v": 0}, {"v": 0}])
+    self.assertEqual([r["n"] for r, _ in applied], [2])
+
+  def test_no_answer_and_problems_of_the_body(self):
+    """No answer: fail, and the same body sent again next time; a body that throws: fail with its message, nothing
+    sent; none (no editor): nothing at all."""
+    posts, applied = self.run_draft("""D.fail = true; await D.d.now(); D.fail = false; await D.d.now(); await D.wait(80);
+      D.body = null; await D.d.now(); D.d = m.drafter({url: () => '/api/x', body: () => { throw new Error('a name twice'); },
+      apply: (r, sent) => D.applied.push([r, sent])}); await D.d.now()""")
+    self.assertEqual(posts, [{"v": 0}, {"v": 0}])
+    self.assertEqual(applied, [[{"fail": "No answer from shipyard serve", "status": 0, "data": {}}, {"v": 0}],
+                               [{"n": 2, "b": {"v": 0}}, {"v": 0}], [{"fail": "a name twice"}, None]])
+
+  def test_not_sent_while_hidden(self):
+    """Sent once the page is shown again."""
+    posts, applied = self.run_draft("document.hidden = true; D.d.kick(); await D.wait(100); D.n = D.posts.length; D.shown(); await D.wait(80); D.posts.unshift(D.n)")
+    self.assertEqual(posts, [0, {"v": 0}])
+    self.assertEqual(len(applied), 1)
 
 
 if __name__ == "__main__":

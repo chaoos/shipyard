@@ -12,17 +12,19 @@ import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} f
 import {canLeave, go, syncRoute, view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
+import {cfgDraft, cfgDraftReset} from './draft.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
-  if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; return; }
-  if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; app.cfgDirty = false; return; }
+  if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
+  if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? '<div class="editor meta">Choose a machine or code, or add one.</div>' : ''; app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
-  if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; app.cfgShown = null; return; }  // (there again: drawn)
+  if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; app.cfgShown = null; cfgDraftReset(); return; }  // (there again: drawn)
   const key = `${kind}/${name}/${app.cfgTab}`;
   if (app.cfgShown === key) return;  // (keeps what is being typed)
+  cfgDraftReset();
   if (app.cfgRestore && (app.cfgRestore.key !== `${kind}/${name || ''}` || app.cfgTab !== 'toml')) app.cfgRestore = null;
   const kept = isNew && app.cfgRestore && (app.cfgRestore.raw.match(new RegExp(`^\\s*\\[${kind}\\.([\\w-]+)`, 'm')) || [])[1];  // (a removed one restored: its own)
   const id = name || kept || (cfgData.next_id || {})[kind] || 'ID', what = kind.slice(0, -1);  // (a new one's: the next number, given when added)
@@ -44,7 +46,8 @@ export function renderCfgEditor() {
     body = `${app.cfgRestore ? `<div class="banner info" style="margin:8px 0">${app.cfgRestore.of ? `Version ${app.cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(app.cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a data-hback>Start empty instead</a>`
       : `Version ${app.cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a>`}</div>` : ''}
       <p class="help">The ${what} as TOML: comments stay. The tables must all be <code>[${kind}.ID…]</code> of this one ${what}. The id (the table's key) is chosen once and never changes; its title can.</p>
-      <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>`;
+      <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>
+      <div id="cfg-check" class="meta" role="status" aria-live="polite">checking…</div>`;
   } else if (kind === 'machines') {
     body = cfgStepsHtml(kind, isNew, {machine: `<div class="fields">
       ${titleFld(kind, id, f.title, isNew)}
@@ -106,7 +109,7 @@ export function renderCfgEditor() {
   app.cfgOrig = cfgSnap(); cfgMarksOrig();
   if (kind === 'codes' && name) bsOffer(name);
   validateCfg(); cfgStepMarks(); cfgMarks(); subSumAll(ed);
-  if (app.cfgStep === 'summary') cfgSummary();
+  if (app.cfgStep === 'summary' && app.cfgTab === 'form') { cfgSummary(); cfgDraft.now(); } else cfgDraft.kick();  // (checked as drawn: the TOML tab's line, the steps' marks)
   if (kind === 'codes' && app.cfgTab === 'form') { cfgFlowsRender(); byMatchAll(); }
   if (withCmd || (kind === 'codes' && app.cfgTab === 'form')) { app.cmdData = null; cfgPhRender(); cmdRefresh(); }
 }

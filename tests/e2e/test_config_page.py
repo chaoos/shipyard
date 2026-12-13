@@ -81,6 +81,15 @@ class ConfigPageTest(ConfigHelpers, PageTest):
       [codes.titledcode.variants.v]
       machines = ["titled"]
       """)
+    # a code with a variant that does not resolve, as saved
+    sb.write("codes/presetcode.toml", f"""\
+      [codes.presetcode]
+      path = "{sb.code}"
+      machines = ["local"]
+      build_system = "cmake"
+      [codes.presetcode.variants.mine.cmake]
+      preset = "nosuch"
+      """)
 
   # the editors as they open
   def test_machine_editor_shows_its_settings(self):
@@ -617,6 +626,53 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertTrue(r["error"].startswith("TOML:"), r["error"])
     self.assertEqual((r["toml"], r["stale_base"]), (None, True))
     self.assertEqual(self.sb.post("/api/config-draft/machines", {"form": {}, "orig": "nosuch"}, ok=False)[0], 404)
+
+  # the draft check: as typed, one call per pause
+  def test_toml_tab_checked_as_typed(self):
+    """The TOML tab says whether its text is valid (its line, '!' on the tab), as typed: nothing saved."""
+    f = self.cfg("codes/demo.toml")
+    text, versions = f.read_text(), self.history("codes", "demo")
+    pg = self.edit("#/config/codes/demo/toml")
+    check, tab = pg.locator("#cfg-check"), pg.locator(f'{EDITOR} .tabs [data-ctab="toml"]')
+    expect(check).to_have_text("✓ valid")
+    pg.locator("#cfg-raw").fill(pg.locator("#cfg-raw").input_value() + "\n[\n")
+    expect(check).to_contain_text("✗", timeout=1500)
+    expect(check).to_contain_text("line")
+    expect(tab).to_have_class(re.compile(r"\bhaserr\b"))
+    pg.locator("#cfg-raw").fill(text)
+    expect(check).to_have_text("✓ valid", timeout=1500)
+    expect(tab).not_to_have_class(re.compile(r"\bhaserr\b"))
+    self.assertEqual((f.read_text(), self.history("codes", "demo")), (text, versions))
+
+  def test_draft_once_per_pause(self):
+    """Ten keystrokes in 300 ms: one draft call or two (the one as drawn), the last with all of them."""
+    pg = self.edit("#/config/codes/demo")
+    pg.wait_for_timeout(800)  # (the draft as drawn: sent)
+    posts = []
+    pg.on("request", lambda r: r.method == "POST" and "/api/config-draft/" in r.url and posts.append(r.post_data_json))
+    self.field(pg, "code", "description").press_sequentially("0123456789", delay=30)
+    pg.wait_for_timeout(1500)
+    self.assertTrue(1 <= len(posts) <= 2, len(posts))
+    self.assertTrue(posts[-1]["form"]["description"].endswith("0123456789"), posts[-1])
+
+  def test_step_marked_by_the_draft(self):
+    """A build that would not resolve with what is typed: '!' on the step (Build: not a variant's, no machine's block)."""
+    pg = self.edit("#/config/codes/demo")
+    build = pg.locator(f'{EDITOR} .csteps [data-cstep="build"]')
+    self.step(pg, "env")
+    env = self.field(pg, "env", "env")
+    env.fill("echo {nosuch}")
+    expect(build).to_have_class(re.compile(r"\bhaserr\b"), timeout=1500)
+    env.fill("")
+    expect(build).not_to_have_class(re.compile(r"\bhaserr\b"), timeout=1500)
+
+  def test_summary_not_ready_with_a_build_that_does_not_resolve(self):
+    """A variant that does not resolve as saved too (Save does not refuse it): not 'Ready'."""
+    pg = self.edit("#/config/codes/presetcode/summary")
+    box = pg.locator("#cfg-summary")
+    expect(box.locator("pre")).to_contain_text("[codes.presetcode]")
+    expect(box.locator(".banner.warn")).to_contain_text("nosuch")
+    expect(box).not_to_contain_text("Ready")
 
   def test_id_shown_read_only(self):
     pg = self.edit("#/config/machines/spare")

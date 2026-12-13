@@ -3,10 +3,11 @@ import {app} from '../app.js';
 import {phChip, step} from '../form/editor.js';
 import {insertPlaceholder} from '../form/jobs.js';
 import {tT} from '../lib/names.js';
-import {$, api, esc, mdBlock, sortedJson} from '../lib/util.js';
+import {$, esc, mdBlock, sortedJson} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {BS, bsMode} from './buildsys.js';
 import {subToggle} from './commands.js';
+import {cfgDraft} from './draft.js';
 import {cfgChanged, gatherForm} from './editor.js';
 import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
 import {cfgData} from './list.js';
@@ -48,7 +49,7 @@ export function cfgGoStep(k, quiet) {
   app.cfgStep = k;
   ed.querySelectorAll('[data-cpanel]').forEach(x => { x.hidden = x.dataset.cpanel !== k; });
   ed.querySelectorAll('.csteps [data-cstep]').forEach(x => x.classList.toggle('on', x.dataset.cstep === k));
-  if (k === 'summary') cfgSummary();
+  if (k === 'summary') { cfgSummary(); cfgDraft.now(); }  // (checking… until the draft check's answer of the form as it is)
   syncRoute();
   if (!quiet) ed.querySelector('.csteps').scrollIntoView({block: 'nearest'});
 }
@@ -74,19 +75,18 @@ export function cfgMarks() {  // (the • of each step that differs from it as s
 }
 let marksTimer = 0;
 const cfgMarksLater = () => { clearTimeout(marksTimer); marksTimer = setTimeout(cfgMarks, 150); };
-export function cfgStepMarks() {  // (a step with something wrong in it: ! on its tab; an environment or variant: open)
+export function cfgStepMarks() {  // (a step with something wrong in it, or that the draft check names: ! on its tab; an environment or variant: open)
   const ed = $('#cfg-editor .editor');
   if (!ed) return;
   if (ed.matches('.is-generated:not(.bh-all)') && ed.querySelector('.fields > .bh.empty .invalid')) { ed.classList.add('bh-all'); bsMode(); }  // (a field written by hand, hidden: shown)
   for (const s of ed.querySelectorAll('.sub.coll.closed')) if (s.querySelector('.invalid, details.bsys.bad')) subToggle(s, true);
   for (const a of ed.querySelectorAll('.csteps [data-cstep]')) {
     const p = ed.querySelector(`[data-cpanel="${a.dataset.cstep}"]`);
-    a.classList.toggle('haserr', !!(p && p.querySelector('.invalid, details.bsys.bad')));
+    a.classList.toggle('haserr', !!(p && p.querySelector('.invalid, details.bsys.bad')) || app.cfgDraftSteps.has(a.dataset.cstep));
   }
 }
-// The Summary: what the form says (step by step), what is missing, and the TOML it is saved as (the server's: and
-// whether the configuration would still be valid with it).
-let cfgSumSeq = 0;
+// The Summary: what the form says (step by step), what is missing, and the TOML it is saved as (the draft check's
+// answer d, config/draft.js: and whether the configuration would still be valid with it; none: checking…).
 const sumVal = (v, lines = 6) => { const t = String(v ?? '').trim(); if (!t) return ''; const ls = t.split('\n');
   return `<code>${esc(ls.slice(0, lines).join('\n'))}</code>${ls.length > lines ? ` <span class="meta">… ${ls.length - lines} more lines</span>` : ''}`; };
 export const isSet = v => Array.isArray(v) ? v.length > 0 : typeof v === 'boolean' ? v : !!(v && String(v).trim());
@@ -111,10 +111,10 @@ function layerSummary(l) {  // (what a layer (by, on, variant, environment) sets
   }
   return out.join('') || '<span class="meta">nothing yet</span>';
 }
-export async function cfgSummary() {
+export function cfgSummary(d = null) {
   const box = $('#cfg-summary');
   if (!box || !app.cfgSel) return;
-  const {kind, name} = app.cfgSel, isNew = !name, seq = ++cfgSumSeq;
+  const {kind, name} = app.cfgSel, isNew = !name;
   let f;
   try { f = gatherForm(); } catch (e) { box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
   const row = (label, st, v) => `<tr><th><a data-cstep="${st}" title="Go to it">${label}</a></th><td>${v || '<span class="meta">—</span>'}</td></tr>`;
@@ -157,20 +157,16 @@ export async function cfgSummary() {
   }
   const head = () => missing.length ? `<div class="banner err">Still missing: ${missing.map(([w, st]) => `<a data-cstep="${st}">${esc(w)}</a>`).join(', ')}</div>` : '';
   const warns = warn.map(([w, st]) => `<div class="banner warn"><a data-cstep="${st}">${esc(w)}</a></div>`).join('');
-  const render = d => {
-    if (seq !== cfgSumSeq || !$('#cfg-summary')) return;
-    const ok = !missing.length && d && !d.error && !d.fail;
-    $('#cfg-summary').innerHTML = head() + (d && (d.error || d.fail) ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
-      + warns + (ok ? `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>` : '')
-      + `<table class="kv">${rows}</table>`
-      + (d && (d.files || []).some(x => x.why) ? `<div class="subhead">${isNew ? 'Add' : 'Save'} also changes</div>`
-        + d.files.filter(x => x.why).map(x => `<div class="meta"><code>${esc(x.file)}</code>: ${esc(x.why)}</div>`).join('') : '')
-      + (d && d.toml ? `<div class="subhead">As TOML <span class="help">what ${isNew ? 'Add' : 'Save'} writes${d.file ? ` into <code>${esc(d.file)}</code>` : ''}${isNew ? '' : ' (without the comments the file has)'}</span></div><pre data-lang="toml">${esc(d.toml)}</pre>`
-        : !d ? '<p class="meta pulse">checking…</p>' : '');
-  };
-  render(null);
-  try { render(await api(`/api/config-draft/${kind}`, {form: f, orig: name || ''})); }
-  catch (e) { render({fail: e.message}); }
+  const still = d && !d.error && !d.fail ? (d.targets || []).filter(t => t.error) : [];  // (builds that fail as saved too: not Ready either)
+  const ok = !missing.length && d && !d.error && !d.fail && !still.length;
+  box.innerHTML = head() + (d && (d.error || d.fail) ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
+    + (still.length ? `<div class="banner warn">${still.length} build${still.length > 1 ? 's' : ''} would not resolve, as saved too: ${esc(still[0].error)}</div>` : '')
+    + warns + (ok ? `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>` : '')
+    + `<table class="kv">${rows}</table>`
+    + (d && (d.files || []).some(x => x.why) ? `<div class="subhead">${isNew ? 'Add' : 'Save'} also changes</div>`
+      + d.files.filter(x => x.why).map(x => `<div class="meta"><code>${esc(x.file)}</code>: ${esc(x.why)}</div>`).join('') : '')
+    + (d && d.toml ? `<div class="subhead">As TOML <span class="help">what ${isNew ? 'Add' : 'Save'} writes${d.file ? ` into <code>${esc(d.file)}</code>` : ''}${isNew ? '' : ' (without the comments the file has)'}</span></div><pre data-lang="toml">${esc(d.toml)}</pre>`
+      : !d ? '<p class="meta pulse">checking…</p>' : '');
 }
 export const FLAGS_HINT = 'KIND = flags, one line per kind (c, cxx, fortran, cuda, hip, ld), for every code built here before its own (a layer of a code drops them with reset): generated build systems put them into <code>-DCMAKE_CXX_FLAGS</code>, make\'s and configure\'s <code>CXXFLAGS=…</code>, meson\'s <code>-Dcpp_args</code>; commands written by hand use <code>{cflags}</code> <code>{cxxflags}</code> <code>{fflags}</code> <code>{cudaflags}</code> <code>{hipflags}</code> <code>{ldflags}</code>. Better than exporting CXXFLAGS in env (which a build system ignores once it is given flags)';
 // The codes form's placeholders, beside it (as a study's): every one a build of it has, with its value in the build
@@ -255,7 +251,7 @@ export function wireSteps() {
     const t = ev.target;
     if (!t.closest || !t.closest('#cfg-editor') || t.closest('#cfg-clean, #cfg-ph, #cmdpanel')) return;
     if (evn !== 'click') cfgStepMarks();
-    cfgMarksLater();
+    cfgMarksLater(); cfgDraft.kick();  // (the form or TOML as it is now, checked once the typing pauses)
   });
 
   document.addEventListener('focusin', ev => {
