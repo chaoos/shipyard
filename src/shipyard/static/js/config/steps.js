@@ -82,7 +82,7 @@ function layerSummary(l) {  // (what a layer (by, on, variant, environment) sets
   for (const [k, v] of Object.entries(l)) {
     if (!isSet(v) || k === 'description') continue;
     if (BS[k]) out.push(`<div><b>${BS[k].label}</b>: ${bsSummary(k, v)}</div>`);
-    else out.push(`<div>${esc(names[k] || k)} ${typeof v === 'boolean' ? '' : sumVal(Array.isArray(v) ? v.join(', ') : v, 3)}</div>`);
+    else out.push(`<div>${esc(names[k] || k)} ${typeof v === 'boolean' ? '' : sumVal(Array.isArray(v) ? (k === 'machines' ? v.map(tT) : v).join(', ') : v, 3)}</div>`);  // (machines by title)
   }
   return out.join('') || '<span class="meta">nothing yet</span>';
 }

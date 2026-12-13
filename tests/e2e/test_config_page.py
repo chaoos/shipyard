@@ -72,6 +72,8 @@ class ConfigPageTest(PageTest):
       build = "make"
       [codes.titledcode.on."titled%default"]
       wrapper = "nice --"
+      [codes.titledcode.variants.v]
+      machines = ["titled"]
       """)
 
   # helpers
@@ -243,8 +245,8 @@ class ConfigPageTest(PageTest):
     expect(boxes.and_(pg.locator('[value="local"]'))).not_to_be_checked()
 
   def test_where_and_on_show_titles(self):
-    """A code's Where checks, its on blocks and its Summary name machines by title; the values, and the file
-    saved, by id."""
+    """A code's Where checks, its on blocks and its Summary (a variant's machines too) name machines by title; the
+    values, and the file saved, by id."""
     f = self.cfg("codes/titledcode.toml")
     pg = self.edit("#/config/codes/titledcode")
     self.step(pg, "where")
@@ -259,11 +261,12 @@ class ConfigPageTest(PageTest):
     expect(pg.locator(f"{EDITOR} #cfg-add-on option[value='titled%default']")).to_have_text("Titled box%default")
     self.step(pg, "summary")
     expect(pg.locator("#cfg-summary")).to_contain_text("Titled box%default")
+    expect(pg.locator("#cfg-summary tr", has_text="variants")).to_contain_text("machines Titled box")  # (a variant's machines too)
     self.step(pg, "env")
     self.field(pg, "env", "wrapper").fill("time --")
     self.save(pg)
     c = tomllib.loads(f.read_text())["codes"]["titledcode"]
-    self.assertEqual((c["machines"], list(c["on"])), (["titled"], ["titled%default"]))
+    self.assertEqual((c["machines"], list(c["on"]), c["variants"]["v"]["machines"]), (["titled"], ["titled%default"], ["titled"]))
     self.assertEqual(c["wrapper"], "time --")
     self.assertIn('machines = ["titled"]', f.read_text())
 
