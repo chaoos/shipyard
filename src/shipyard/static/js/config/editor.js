@@ -281,6 +281,11 @@ export function wireConfigEditor() {
   document.addEventListener('change', ev => {
     if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) app.cfgDirty = true;  // (what to clean up: no setting)
   });
+  // a textarea tabbed to under the editor's sticky head (the scroll to its caret sees no scroll-margin): below it
+  document.addEventListener('focusin', ev => {
+    const t = ev.target, h = t.matches('textarea') && t.closest('#cfg-editor') && !t.closest('#cmdpanel') && $('#cfg-editor .ehead');
+    if (h) requestAnimationFrame(() => { const hb = h.getBoundingClientRect().bottom, r = t.getBoundingClientRect(); if (r.bottom < hb + 24) window.scrollBy(0, r.top - hb - 8); });
+  });
   document.addEventListener('click', ev => {
     const t = ev.target;
     const li = t.closest('#cfg-list a.item[href]');  // (a removed one: its history opened, nothing left; asked as one is restored)

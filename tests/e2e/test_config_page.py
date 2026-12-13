@@ -385,6 +385,32 @@ class ConfigPageTest(ConfigHelpers, PageTest):
       save.click()
     self.assertTrue(resp.value.ok, resp.value.text())
 
+  def test_below_the_head_what_is_gone_to(self):
+    """Scrolled down, the next step (its tabs brought into sight) and each field tabbed to back up: below the
+    editor's sticky head, not under it."""
+    pg = self.edit("#/config/codes/formcode")
+    pg.set_viewport_size({"width": 1280, "height": 600})
+    bottom = lambda sel: pg.evaluate(f"document.querySelector('{sel}').getBoundingClientRect().bottom")
+    head = lambda: bottom("#cfg-editor .ehead")
+    self.step(pg, "env")
+    pg.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    pg.locator(f'{EDITOR} [data-cpanel="env"] button[data-cstep="build"]').click()
+    expect(pg.locator(f'{EDITOR} [data-cpanel="build"]')).to_be_visible()
+    self.until(pg, lambda: pg.evaluate("document.querySelector('#cfg-editor .csteps').getBoundingClientRect().top")
+               >= head() - 1, msg="the steps' tabs below the head")
+    pg.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    pg.locator(f'{EDITOR} [data-cpanel="build"] button[data-cstep]').last.focus()
+    seen = 0
+    for _ in range(40):
+      pg.keyboard.press("Shift+Tab")
+      if pg.evaluate("!document.activeElement.closest('#cfg-editor [data-cpanel]')"):
+        break
+      pg.wait_for_timeout(50)  # (a textarea's: after the frame)
+      seen += 1
+      self.assertGreaterEqual(pg.evaluate("document.activeElement.getBoundingClientRect().top"), head() - 1,
+                              pg.evaluate("document.activeElement.outerHTML.slice(0, 80)"))
+    self.assertGreater(seen, 5)
+
   # the marks of changes not saved
   def visible_marks(self, pg):
     """The steps whose tab is marked changed."""
