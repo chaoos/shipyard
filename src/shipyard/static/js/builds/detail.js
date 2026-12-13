@@ -157,10 +157,27 @@ export function progBar(p) {
 // --- detail of a cell ---------------------------------------------------------------------------------
 // the build a cell opens on: the one running, rather than one that waits; else its newest (a route without a build)
 export const defaultBuild = d => (d && (d.builds.find(x => x.state === 'running' || x.state === 'starting') || d.builds[0])) || null;
+// A cell opened (id: that build of it): its header, its buttons off and 'loading…' at once, then its data. hash: the
+// URL too (a new entry when opened anew); tab: the one it opens on; show: where to bring it into sight (else as a
+// click: a matrix cell was in sight to be clicked, a Recent row's maybe off to the side)
+export async function openCell(next, id = null, {hash = true, tab = 'log', show = null} = {}) {
+  const fresh = !(app.sel && q(app.sel) === q(next)) || !!id;
+  app.sel = next;
+  if (fresh) { app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab; }
+  app.reveal = show || (fresh ? {key: cellKey(next), block: 'nearest', cell: !!id} : null);
+  if (hash) syncRoute({push: fresh});
+  if (state) renderMatrix();
+  if (fresh) renderDetail();
+  await loadCell();
+}
 export async function loadCell({poll = false} = {}) {
   if (!app.sel) return;
   let next;
   const asked = q(app.sel);  // (another cell chosen meanwhile, e.g. #/build/ID: this answer is not its)
+  // (its study builds: asked for along with it when the matrix knows it has some; else once it says so, e.g. a
+  // study's build, whose cell is not in the matrix)
+  const insts = () => api('/api/instances?' + asked).catch(() => ({instances: []}));
+  const mc = matrixCell(app.sel), inst = mc && mc.instances ? insts() : null;
   try { next = await api('/api/cell?' + asked); } catch (e) {
     if (!app.sel || q(app.sel) !== asked) return;
     app.cellData = {failed: e, builds: [], cell: null};  // (404: no such cell, nothing built in it either)
@@ -168,9 +185,7 @@ export async function loadCell({poll = false} = {}) {
     applyReveal();
     return;
   }
-  if (next.cell && next.cell.instances) {
-    try { next.instances = (await api('/api/instances?' + asked)).instances; } catch (e) { next.instances = []; }
-  }
+  if (inst || (next.cell && next.cell.instances)) next.instances = (await (inst || insts())).instances;
   if (!app.sel || q(app.sel) !== asked) return;
   const same = app.cellData && $('#detail .detail') && JSON.stringify(next) === JSON.stringify({...app.cellData, full: undefined});
   if (app.cellData && app.cellData.full) next.full = app.cellData.full;

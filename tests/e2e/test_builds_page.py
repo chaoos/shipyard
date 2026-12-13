@@ -118,6 +118,35 @@ class NeverBuiltCellTest(PageTest):
     expect(d.locator('[data-do="update"]')).to_be_enabled()
     self.assertEqual(pg.evaluate("location.hash"), "#demo@local%25default")
 
+  def test_click_shows_header_while_loading(self):
+    """A click answers at once: the header, the buttons off and 'loading…' while /api/cell is under way."""
+    pg = self.open("")
+    held = []
+    pg.route("**/api/cell*", lambda r: held.append(r))
+    cell(pg).locator(".badge").click()
+    d = pg.locator("#detail .detail")
+    expect(d.locator("h3")).to_have_accessible_name("demo@local%default")
+    expect(d.locator(".pulse").first).to_contain_text("loading…")
+    expect(d.locator('[data-do="update"]')).to_be_disabled()
+    expect(d).not_to_contain_text("Never built.")
+    self.assertTrue(held)
+    for r in held:
+      r.continue_()
+    pg.unroute("**/api/cell*")  # (a request held meanwhile: let through)
+    expect(d).to_contain_text("Never built.")
+    expect(d.locator('[data-do="update"]')).to_be_enabled()
+
+  def test_click_asks_no_instances_of_a_cell_without(self):
+    """The cell has no study builds (the matrix says so): no /api/instances along with /api/cell."""
+    pg = self.open("")
+    asked = []
+    pg.on("request", lambda r: asked.append(urllib.parse.urlparse(r.url).path))
+    with pg.expect_response(lambda r: "/api/cell?" in r.url):
+      cell(pg).locator(".badge").click()
+    expect(pg.locator("#detail .detail")).to_contain_text("Never built.")
+    self.assertIn("/api/cell", asked)
+    self.assertNotIn("/api/instances", asked)
+
   def test_cell_hash_opens_detail_and_close_clears_it(self):
     pg = self.open("#demo@local%25default")
     d = pg.locator("#detail .detail")
@@ -306,6 +335,7 @@ class FinishedBuildsTest(PageTest):
     expect(cell(pg)).to_have_class(re.compile(r"\bsel\b"))
     log = pg.locator("#logpre")
     expect(pane(pg, "install")).to_have_class(ON)  # (finished: the last part it ran)
+    self.assertEqual(pg.evaluate("location.hash"), f"#/build/{bid}")  # (not its cell's route: that opens on another)
     want = {"prep": f"[shipyard] update {bid}: demo@local%default:default, {self.d1['sha'][:10]}",
             "configure": "[shipyard] configure (first time in this build directory)",
             "build": "Built target demo",

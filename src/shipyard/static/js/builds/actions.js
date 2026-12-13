@@ -2,10 +2,10 @@
 import {app} from '../app.js';
 import {cT, tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, ACTIVE, KIND, api, esc, pulse, q} from '../lib/util.js';
+import {$, ACTIVE, KIND, api, esc, pulse} from '../lib/util.js';
 import {refresh, state} from '../live.js';
 import {syncRoute, view} from '../nav.js';
-import {loadCell, logPhase, renderDetail, resetLog, targetText, testText} from './detail.js';
+import {loadCell, logPhase, openCell, renderDetail, resetLog, targetText, testText} from './detail.js';
 import {markUnread, mv, renderMatrix, renderPop, saveMv} from './matrix.js';
 // --- actions ------------------------------------------------------------------------------------------
 // Actions under way: the button that started one pulses and takes no second click, and the buttons it
@@ -106,17 +106,7 @@ export function wireActions() {
       return build([{code: td.dataset.code, machine: td.dataset.machine, variant: td.dataset.variant}], 'cell');
     }
     const cell = t.closest('td.cell, .recent tr[data-id]');
-    if (cell) {
-      const next = {code: cell.dataset.code, machine: cell.dataset.machine, variant: cell.dataset.variant};
-      const same = app.sel && q(app.sel) === q(next);
-      app.sel = next;
-      const id = cell.dataset.id ? +cell.dataset.id : null;
-      if (!same || id) { app.shownBuild = id; resetLog(); app.cellData = null; app.tab = 'log'; $('#detail').innerHTML = ''; }
-      // (its detail into sight once drawn; a matrix cell was in sight to be clicked, a Recent row's maybe off to the side)
-      app.reveal = !same || id ? {key: cellKey(next), block: 'nearest', cell: !!id} : null;
-      syncRoute({push: !same || !!id}); renderMatrix(); await loadCell();  // (opened: a new entry)
-      return;
-    }
+    if (cell) return openCell({code: cell.dataset.code, machine: cell.dataset.machine, variant: cell.dataset.variant}, cell.dataset.id ? +cell.dataset.id : null);
     const hb = t.closest('.hist [data-b]');
     if (hb) { app.shownBuild = +hb.dataset.b; resetLog(); app.tab = 'log'; renderDetail(); return syncRoute({push: true}); }  // (another build: #/build/ID, or the cell's own for the one it opens on)
     const tb = t.closest('[data-tab]');

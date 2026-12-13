@@ -1,7 +1,7 @@
 // The header and the hash: the views' tabs and what they say is going on, which view and what in it the URL names
 import {app} from './app.js';
 import {cellKey} from './builds/actions.js';
-import {defaultBuild, loadCell, renderDetail, resetLog} from './builds/detail.js';
+import {defaultBuild, openCell, renderDetail, resetLog} from './builds/detail.js';
 import {BAD_STATES, isNew, lastDone, mv, renderMatrix, setFilter, stCount, syncSeen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
 import {cleanLoad, loadConfig} from './config/list.js';
@@ -120,19 +120,17 @@ function applyBuilds(r) {
     app.tab = tab; want();
     if (d) renderDetail();
   };
-  const open = (next, id, tab) => {  // (another cell: loaded)
+  const open = (next, id, tab) => {  // (another cell: its header and 'loading…' at once, then loaded)
     app.sel = next; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab; want();
-    $('#detail').innerHTML = '';
+    renderDetail();
   };
   if (r.build !== null) {  // (one build, e.g. from a study: its cell, that build shown)
     const id = r.build, d = app.cellData;
     if (app.sel && d && !d.failed && d.builds.some(b => b.id === id)) return shown(id, r.tab);
     api(`/api/build/${id}`).then(b => {
       if (view !== 'builds' || parseRoute(location.hash).build !== id) return;  // (gone elsewhere meanwhile)
-      const next = {code: b.code, machine: b.machine, variant: b.variant};
-      if (app.sel && q(app.sel) === q(next)) { app.shownBuild = id; resetLog(); app.tab = r.tab; want(); } else open(next, id, r.tab);
-      if (state) renderMatrix();
-      loadCell();
+      const next = {code: b.code, machine: b.machine, variant: b.variant};  // (the URL kept: a cell's route would not name it)
+      openCell(next, id, {hash: false, tab: r.tab, show: {key: cellKey(next), block: 'start', cell: true}});
     }).catch(e => toastError(e, `build ${id}: `));
   } else if (r.cell) {
     let alts = r.alts;
