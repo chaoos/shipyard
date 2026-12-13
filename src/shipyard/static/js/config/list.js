@@ -5,6 +5,7 @@ import {deletedHtml} from '../history.js';
 import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
+import {listReveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ago, api, closeBtn, esc, fmtMem, ico, mdLine, nfmt, setHome, shortPath} from '../lib/util.js';
 import {go, view} from '../nav.js';
@@ -24,6 +25,7 @@ export async function loadConfig(poll = false) {  // (poll: from a poll or an ev
   renderCfgList(poll); renderCfgEditor();
 }
 
+let listKey = null;  // (the one chosen when the list was last brought to it: another chosen, the list is again)
 function renderCfgList(poll) {
   const d = cfgData;
   if (isFailed(d)) { $('#cfg-banner').innerHTML = ''; return paint($('#cfg-list'), failedHtml(d.failed, 'config'), {poll, again: () => renderCfgList()}); }
@@ -42,6 +44,8 @@ function renderCfgList(poll) {
     ${deletedHtml(d.deleted)}
     <div class="sep"></div>
     <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History.</div>`, {poll, again: () => renderCfgList()});
+  const list = $('#cfg-list'), key = app.cfgSel && app.cfgSel.name ? `${app.cfgSel.kind}/${app.cfgSel.name}` : null;
+  if (key !== listKey && list.offsetParent) { listKey = key; listReveal(list); }
 }
 
 // A machine or code renamed by hand, as it seems (removed and another added with the same settings): its builds and

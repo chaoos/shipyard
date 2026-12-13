@@ -9,6 +9,7 @@ import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
 import {isFailed} from './lib/load.js';
+import {reveal} from './lib/reveal.js';
 import {formatRoute, parseRoute} from './lib/route.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, api, ico, q} from './lib/util.js';
@@ -149,6 +150,7 @@ function applyRuns(r) {
   if (r.study !== app.runSel || (r.isNew && !app.runNew)) {
     app.runSel = r.study; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runPick = null; runPoints.clear(); app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
     if (r.isNew) { startNewStudy(); app.runPost = null; }
+    app.runListReveal = true;
     return true;
   }
   return false;
@@ -179,13 +181,13 @@ function applyRoute(r, {load = true} = {}) {
   if (r.view === 'unknown') { toast(`No such page: #${r.raw}`, {kind: 'error'}); return go({view: 'builds'}, {push: false, load}); }
   if (r.view === 'runid') return applyRunId(r);
   app.runIdWait = null;
-  let switched = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
+  let switched = false, another = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
   app.reveal = null;  // (a cell's route sets it: brought into sight once drawn)
   hashOpen = false;
   if (r.view === 'builds') { view = 'builds'; applyBuilds(r); }
   else if (r.view === 'runs') {
     view = 'run';
-    switched = applyRuns(r);
+    switched = another = applyRuns(r);
     app.runNew = r.isNew;
     if (r.study) {
       if (trialFromRoute(r.trial, r.kept) && !switched) { trialReset(); switched = true; }
@@ -202,6 +204,9 @@ function applyRoute(r, {load = true} = {}) {
   showView();
   if (view === 'builds') $('#nav-builds').setAttribute('href', formatRoute(r));
   if (switched && runList && !isFailed(runList)) renderRun();
+  // (another study, its top scrolled away above: brought in under the header, not left off-screen)
+  if (another && $('#run-view').getBoundingClientRect().top < (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 52))
+    reveal($('#run-view'), {block: 'start'});
   if (view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name) cleanLoad(app.cfgSel.name);  // (back: its clean-up as it is now)
   if (state) renderNav(); else pageTitle();
   if (!load) return;

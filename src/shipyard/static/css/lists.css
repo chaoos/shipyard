@@ -31,7 +31,10 @@ nav a .nact:empty { display: none; }
 .donechip { background: var(--ok-bg); color: var(--ok); }
 nav a:hover { text-decoration: none; background: var(--code); }
 .cfg-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
-@media (max-width: 800px) { .cfg-grid { grid-template-columns: minmax(0, 1fr); } }
+/* the studies and the configuration's list stay in view, scrolled on their own (lib/reveal.js: listReveal) */
+.cfg-grid > .list { position: sticky; top: calc(var(--hdr, 52px) + 8px); max-height: calc(100vh - var(--hdr, 52px) - 24px); overflow-y: auto; overscroll-behavior: contain; }
+/* (narrow: stacked, a short box above what is shown, not sticking) */
+@media (max-width: 800px) { .cfg-grid { grid-template-columns: minmax(0, 1fr); } .cfg-grid > .list { position: static; max-height: 35vh; } }
 .list { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
 .list h4 { margin: 4px 4px 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; display: flex; align-items: center; }
 .list h4 button { margin-left: auto; text-transform: none; letter-spacing: 0; }

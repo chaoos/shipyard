@@ -38,6 +38,23 @@ export function revealSel() {
     wrap.scrollTop += top - stickyH - Math.max(0, (wrap.clientHeight - stickyH - r.height) / 2);
 }
 
+// el into the sight of box, which scrolls on its own (only box, never the page): below its sticky head (top: its height)
+function revealIn(box, el, {top = 0} = {}) {
+  if (!box || !el) return;
+  const br = box.getBoundingClientRect(), er = el.getBoundingClientRect();
+  if (er.top < br.top + top) box.scrollTop -= br.top + top - er.top + 8;
+  else if (er.bottom > br.bottom) box.scrollTop += er.bottom - br.bottom + 8;
+}
+// A list's item chosen (a.item.on) into its box's sight: in a narrow window (the list a short box above what is shown) a
+// third down it, else the nearest
+export function listReveal(list, {top = 0} = {}) {
+  const on = list && list.querySelector('a.item.on');
+  if (!on) return;
+  if (matchMedia('(max-width: 800px)').matches)
+    list.scrollTop += on.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;  // (rects: .list is not positioned)
+  else revealIn(list, on, {top});
+}
+
 // el's max-height: down to the first screen's bottom (gap above it) from where el starts with the page at its top
 export function fitHeight(el, {floor = 300, gap = 16} = {}) {
   if (!el) return;

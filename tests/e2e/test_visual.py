@@ -1,10 +1,11 @@
 """How the page looks where it is easy to get wrong: paths shortened where they would be cut off (~ for the home
-directory, '…/' and the last two parts of a long one; the full path in a title)."""
+directory, '…/' and the last two parts of a long one; the full path in a title); a narrow window's list of studies (a
+short box above the study, the study chosen in its sight)."""
 
 import shutil
 import unittest
 
-from tests.e2e.base import PageTest
+from tests.e2e.base import PageTest, expect
 
 
 class PathsTest(PageTest):
@@ -46,6 +47,40 @@ class PathsTest(PageTest):
     got = {t: text for t, text, _ in self.metas(pg, "#matrix td.code .meta[title]")}
     self.assertEqual(got.get(self.paths["demo2"]), "…/x/demo")
     self.assertEqual(got.get(self.paths["demo3"]), "~/src/demo")
+
+
+class NarrowListTest(PageTest):
+  """30 studies more than demo: a long list."""
+
+  @classmethod
+  def prepare(cls, sb):
+    for i in range(1, 31):
+      sb.add_study(f"s{i:02}")
+
+  def at(self, w, h, hash_):
+    self.viewport = {"width": w, "height": h}
+    return self.open(hash_, wait="#run-list a.item.on")
+
+  def rect(self, pg, sel):
+    return pg.eval_on_selector(sel, "e => { const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right}; }")
+
+  def test_narrow_list(self):
+    pg = self.at(800, 900, "#/runs/demo")
+    self.assertLessEqual(pg.eval_on_selector("#run-list", "e => e.clientHeight"), 0.35 * 900 + 1)
+    self.assertLess(self.rect(pg, "#run-view")["top"], 450)
+    pg = self.at(800, 900, "#/runs/s30")
+    on, box = self.rect(pg, "#run-list a.item.on"), self.rect(pg, "#run-list")
+    self.assertGreaterEqual(on["top"], box["top"])
+    self.assertLessEqual(on["bottom"], box["bottom"])
+    pg.evaluate("location.hash = '#/runs/s02'")  # (another, out of the box's sight: the box scrolled to it, not the page)
+    expect(pg.locator("#run-view h3")).to_have_text("s02")
+    on, box = self.rect(pg, "#run-list a.item.on"), self.rect(pg, "#run-list")
+    self.assertTrue(box["top"] <= on["top"] and on["bottom"] <= box["bottom"], (on, box))
+    self.assertEqual(pg.evaluate("scrollY"), 0)
+
+  def test_wide_two_columns(self):
+    pg = self.at(1280, 900, "#/runs/demo")
+    self.assertGreaterEqual(self.rect(pg, "#run-view")["left"], self.rect(pg, "#run-list")["right"])
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """The Runs view: switching study (the list's highlight and the new study loading at once; a late answer of the study
-left dropped); the points chosen (a box ticks all repeats of its point, tick-all, shift-click ranges, clear)."""
+left dropped); the list of studies in view (sticky, its own scroll, the study chosen in its sight; narrow: a short box
+above the study); the points chosen (a box ticks all repeats of its point, tick-all, shift-click ranges, clear)."""
 
 import unittest
 
@@ -89,6 +90,69 @@ class StudySwitchTest(PageTest):
     pg.locator("#run-view [data-run=poll]").click()
     pg.wait_for_timeout(500)
     self.assertEqual(sent, [])
+
+
+class RunsListTest(PageTest):
+  """25 studies more: the list longer than the window, so it scrolls on its own."""
+
+  @classmethod
+  def prepare(cls, sb):
+    for i in range(1, 26):
+      sb.add_study(f"list-{i:02}")
+
+  def at(self, w, h, hash_):
+    self.viewport = {"width": w, "height": h}
+    return self.open(hash_, wait="#run-list a.item.on")
+
+  def rect(self, pg, sel):
+    return pg.eval_on_selector(sel, "e => { const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height}; }")
+
+  def inside(self, pg, sel, box_sel):
+    r, b = self.rect(pg, sel), self.rect(pg, box_sel)
+    head = pg.locator(f"{box_sel} .lhead")
+    top = self.rect(pg, f"{box_sel} .lhead")["bottom"] if head.count() else b["top"]  # (below the sticky head: R-05)
+    self.assertGreaterEqual(r["top"], top - 1, f"{sel} above {box_sel}'s sight")
+    self.assertLessEqual(r["bottom"], b["bottom"] + 1, f"{sel} below {box_sel}'s sight")
+
+  def test_pick_low_study_scrolls_in(self):
+    pg = self.at(1400, 800, "#/runs/list-01")
+    pg.eval_on_selector("#run-list", "el => { el.scrollTop = el.scrollHeight; }")
+    pg.locator('#run-list a.item[href="#/runs/list-25"]').click()
+    pg.wait_for_function("() => location.hash === '#/runs/list-25'")
+    expect(pg.locator("#run-view h3")).to_have_text("list-25")
+    pg.wait_for_timeout(600)  # (a smooth scroll)
+    top = self.rect(pg, "#run-view")["top"]
+    self.assertTrue(0 <= top < 200, top)
+    self.assertTrue(pg.evaluate("scrollY + innerHeight <= document.documentElement.scrollHeight + 1"), "a blank area below the page")
+
+  def test_reveal_when_page_scrolled(self):
+    pg = self.at(760, 700, "#/runs/list-01")
+    pg.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+    pg.evaluate("location.hash = '#/runs/list-02'")
+    expect(pg.locator("#run-view h3")).to_have_text("list-02")
+    pg.wait_for_function("() => { const t = document.querySelector('#run-view').getBoundingClientRect().top; return t >= 0 && t < 700; }", timeout=2000)
+
+  def test_list_is_sticky_and_scrolls(self):
+    pg = self.at(1400, 800, "#/runs/list-01")
+    self.assertEqual(pg.eval_on_selector("#run-list", "e => getComputedStyle(e).position"), "sticky")
+    self.assertTrue(pg.eval_on_selector("#run-list", "e => e.scrollHeight > e.clientHeight"), "the list does not scroll")
+    self.assertLessEqual(self.rect(pg, "#run-list")["bottom"], 800)
+    pg.mouse.move(800, 400)
+    pg.mouse.wheel(0, 400)  # (the page scrolled: the list stays where it is)
+    pg.wait_for_timeout(300)
+    top = self.rect(pg, "#run-list")["top"]
+    self.assertGreaterEqual(top, pg.evaluate("document.querySelector('header').offsetHeight"))
+
+  def test_deep_link_reveals_item(self):
+    pg = self.at(1400, 600, "#/runs/list-25")
+    self.inside(pg, "#run-list a.item.on", "#run-list")
+    self.assertEqual(pg.locator("#run-list a.item.on").get_attribute("href"), "#/runs/list-25")
+
+  def test_narrow_stacks_capped(self):
+    pg = self.at(760, 900, "#/runs/list-01")
+    self.assertEqual(pg.eval_on_selector("#run-list", "e => getComputedStyle(e).position"), "static")
+    self.assertLessEqual(self.rect(pg, "#run-list")["height"], 0.35 * 900 + 2)
+    self.assertLess(self.rect(pg, "#run-view")["top"], 900)
 
 
 class RunsPageTest(Runs, PageTest):

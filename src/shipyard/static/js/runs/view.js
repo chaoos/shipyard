@@ -12,6 +12,7 @@ import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.j
 import {buildT, cT, mT, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint} from '../lib/paint.js';
+import {listReveal} from '../lib/reveal.js';
 import {formatRoute} from '../lib/route.js';
 import {$, ago, api, badge, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
@@ -58,6 +59,11 @@ export function renderRunList({poll = false} = {}) {
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc((st.codes || [st.code]).map(cT).join(', '))} · ${esc(st.targets.map(tT).join(', '))}`}</span>
     ${st.counts && Object.keys(st.counts).length || st.done ? `<span class="meta">${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, '', st.outdated)}</span>` : ''}
     ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')}${deletedHtml(runMeta.deleted)}`, {poll, again: () => renderRunList()});
+  const list = $('#run-list');  // (the study chosen, in the list's sight: once the list is there and shown)
+  if (app.runListReveal && Array.isArray(runList) && list.offsetParent) {
+    app.runListReveal = false;
+    listReveal(list, {top: (list.querySelector('.lhead') || {}).offsetHeight || 0});
+  }
 }
 // The study drawn anew (paint: the tables and logs stay where they were scrolled to, one at its end follows it; the
 // field in focus keeps it, its caret and selection; caretEnd: the caret at its end, a click's being on the copy gone).
