@@ -359,6 +359,10 @@ class CliTitlesTest(unittest.TestCase):
     r = self.sb.cli("show", "demo@nosuch", check=False)
     self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
     self.assertIn("known: Box (local), Box%default (local%default)", r.stderr)
+    r = self.sb.cli("show", "demo@Box%nosuch", check=False)  # (the machine's title is taken: no hint that it is one)
+    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+    self.assertIn("No machine 'Box%nosuch' (known: Box (local), Box%default (local%default))", r.stderr)
+    self.assertNotIn("title of", r.stderr)
 
   def test_a_build_by_title(self):
     with self.sb.patched_env():

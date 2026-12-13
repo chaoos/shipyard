@@ -194,13 +194,12 @@ class Requesting:
     its title."""
     cfg = self.config()
     code, machine, variant = parse_spec(spec, cfg)
-    for part, kind, known, resolve in ((code, "codes", cfg.codes, lambda x: cfg.resolve("codes", x)),
-                                       (machine, "machines", [*cfg.machines, *cfg.targets], cfg.resolve_target)):
-      if part and part not in known:
-        try:
-          resolve(part)  # (it raises: what there is, by title and id)
-        except ValueError as e:
-          raise ValueError(f"{e}{cfg.unknown(kind, part)}") from None
+    # (a part parse_spec left as written names nothing: these raise, with what there is by title and id; no
+    # cfg.unknown: a title is taken here, so it would only mislead, e.g. on Alps%nosuchenv)
+    if code and code not in cfg.codes:
+      cfg.resolve("codes", code)
+    if machine and machine not in cfg.machines and machine not in cfg.targets:
+      cfg.resolve_target(machine)
     if code and variant and variant not in cfg.variants(code):
       raise ValueError(f"{cfg.title('codes', code)} has no variant {variant!r} (variants: {', '.join(cfg.variants(code))})")
     out = [(c, m, variant or "default") for c in ([code] if code else cfg.codes) if (variant or "default") in cfg.variants(c)
