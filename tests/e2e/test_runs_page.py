@@ -2,6 +2,7 @@
 left dropped); the list of studies in view (sticky, its own scroll, the study chosen in its sight; narrow: a short box
 above the study); the points chosen (a box ticks all repeats of its point, tick-all, shift-click ranges, clear)."""
 
+import json
 import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules
@@ -147,6 +148,20 @@ class RunsListTest(PageTest):
     pg = self.at(1400, 600, "#/runs/list-25")
     self.inside(pg, "#run-list a.item.on", "#run-list")
     self.assertEqual(pg.locator("#run-list a.item.on").get_attribute("href"), "#/runs/list-25")
+
+  def test_listed_later_revealed(self):
+    """A study not in the list asked for before (made, restored since): brought into sight once a later one lists it."""
+    def without(route):  # (the first list: list-25 not there yet)
+      r = route.fetch()
+      d = r.json()
+      d["studies"] = [s for s in d["studies"] if s["name"] != "list-25"]
+      route.fulfill(response=r, body=json.dumps(d))
+    self.viewport = {"width": 1400, "height": 600}
+    pg = self.open("#/runs/list-01", wait="#run-list a.item.on", setup=lambda pg: pg.route("**/api/studies", without))
+    pg.unroute("**/api/studies")
+    pg.evaluate("location.hash = '#/runs/list-25'")
+    pg.wait_for_selector('#run-list a.item.on[href="#/runs/list-25"]')
+    self.inside(pg, "#run-list a.item.on", "#run-list")
 
   def test_narrow_stacks_capped(self):
     pg = self.at(760, 900, "#/runs/list-01")

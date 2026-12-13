@@ -59,8 +59,10 @@ export function renderRunList({poll = false} = {}) {
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc((st.codes || [st.code]).map(cT).join(', '))} · ${esc(st.targets.map(tT).join(', '))}`}</span>
     ${st.counts && Object.keys(st.counts).length || st.done ? `<span class="meta">${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, '', st.outdated)}</span>` : ''}
     ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')}${deletedHtml(runMeta.deleted)}`, {poll, again: () => renderRunList()});
-  const list = $('#run-list');  // (the study chosen, in the list's sight: once the list is there and shown)
-  if (app.runListReveal && Array.isArray(runList) && list.offsetParent) {
+  // (the study chosen, in the list's sight: once it is listed and shown; one not in the list asked for before, e.g.
+  // made or restored since: when a later one lists it)
+  const list = $('#run-list');
+  if (app.runListReveal && list.querySelector('a.item.on') && list.offsetParent) {
     app.runListReveal = false;
     listReveal(list, {top: (list.querySelector('.lhead') || {}).offsetHeight || 0});
   }
