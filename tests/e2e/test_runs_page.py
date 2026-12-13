@@ -148,6 +148,16 @@ class RunsPageTest(Runs, PageTest):
     expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(6)
     self.assertEqual(self.chosen(pg), ["n=2", "n=3", "n=4"])
 
+  def test_range_starts_in_this_study(self):
+    pg = self.open("#/runs/rp", wait="#run-view input[data-ptsel]")
+    self.box(pg, "n=1").click()
+    pg.evaluate("location.hash = '#/runs/demo'")
+    boxes = pg.locator('#run-view input[data-ptsel="n=2"]')
+    expect(boxes).to_have_count(1)
+    boxes.click(modifiers=["Shift"])  # (the first click here: no range from rp's n=1)
+    expect(pg.locator("#run-view .tabs")).to_contain_text("1 point chosen")
+    self.assertEqual(self.chosen(pg), ["n=2"])
+
   def test_plot_click_does_not_choose(self):
     pg = self.open("#/runs/rp", wait="#run-view input[data-ptsel]")
     page_modules(pg)
