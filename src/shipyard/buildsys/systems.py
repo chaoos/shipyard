@@ -3,7 +3,7 @@
 from __future__ import annotations
 import re
 
-from .cmake import NAME_TMPL, SCANNED, dq, expand_name
+from .cmake import NAME_TMPL, SCAN_AGE, SCANNED, dq, expand_name
 
 # ---- make, autotools, meson: the same idea as cmake, one table per layer ([codes.C.make], [… .autotools], [… .meson])
 # maps: merged per name (the later layer wins; unset = [...] removes a name from any of them); lists: appended (reset);
@@ -467,7 +467,7 @@ def scan_meson(path, given: dict) -> dict:
 SCANS = {"make": scan_make, "autotools": scan_autotools, "meson": scan_meson}
 
 
-def scan_project(system: str, path, given: dict, max_age=60) -> dict:
+def scan_project(system: str, path, given: dict, max_age=SCAN_AGE) -> dict:
   """SCANS[system] of a code's clone (kept max_age seconds)."""
   import json
   import time

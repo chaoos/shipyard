@@ -17,6 +17,7 @@ from unittest import mock
 
 from tests.support import GIT_ENV, Sandbox
 
+from shipyard.buildsys import SCAN_AGE, SCANNED
 from shipyard.common import FieldError
 from shipyard.editing import ssh_hosts
 from shipyard.forms import to_form
@@ -532,6 +533,25 @@ class ConfigDraftTest(YardCase):
     with mock.patch.object(self.y, "render", counted):
       self.y.config_draft("codes", "demo", form=self.demo())
     self.assertEqual(calls.count(True), 4)
+
+  def test_a_clone_scanned_anew_is_rendered_anew(self):
+    """The saved configuration is not kept past a scan of the clone: a preset gone from it is not the draft's fault."""
+    presets = self.sb.code / "CMakePresets.json"
+
+    def commit(ps):
+      presets.write_text(json.dumps({"version": 3, "configurePresets": ps}))
+      for args in (["add", "-A"], ["commit", "-qm", "presets"]):
+        subprocess.run(["git", "-C", str(self.sb.code), *args], check=True, capture_output=True, env={**os.environ, **GIT_ENV})
+      for k, (t, scan) in list(SCANNED.items()):  # (as a minute later: scanned anew)
+        SCANNED[k] = (t - SCAN_AGE, scan)
+    commit([{"name": "p1", "generator": "Ninja"}])
+    self.y.save_entity("codes", "demo", form=self.demo(variants={"mine": {"cmake": {"preset": "p1"}}}))
+    self.assertIsNone(self.y.config_draft("codes", "demo", form=self.demo())["error"])
+    commit([])
+    r = self.y.config_draft("codes", "demo", form=self.demo())
+    self.assertEqual((r["error"], self.target(r, "local%gnu", "mine")["was"] is not None), (None, True))
+    form = to_form("machines", self.y.config().machines["local"])
+    self.y.save_entity("machines", "local", form={**form, "jobs": "3"})  # (demo:mine fails as it did: not refused)
 
 
 class DeleteAndViewTest(YardCase):

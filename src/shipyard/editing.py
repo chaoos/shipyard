@@ -5,6 +5,7 @@ import difflib
 import hashlib
 import json
 import re
+import time
 import tomllib
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from .common import HUB_DIR, MARK, FieldError, log
 from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, TYPES, as_lines, elements_of, expand_patterns, text_of
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
-from .buildsys import RESERVED, SPEC, configured_targets, make_dirs, scan_cmake, scan_project, visible_presets
+from .buildsys import RESERVED, SCAN_AGE, SCANNED, SPEC, configured_targets, make_dirs, scan_cmake, scan_project, visible_presets
 from .names import base_of, env_of
 
 
@@ -465,10 +466,12 @@ class Editing:
 
   def render_all(self, cfg: Config) -> dict:
     """{(code, machine, variant): {recipe} or {error}} of every build of a configuration (render: placeholders, layers,
-    the CMake preset). The saved configuration's is kept until it or a machine's root changes. Under self.lock."""
+    the CMake preset). The saved configuration's is kept until it, a machine's root or a scan of a clone (its CMake
+    files, its presets) changes. Under self.lock."""
     roots = tuple((r["key"], r["value"]) for r in self.q("SELECT key, value FROM settings WHERE key LIKE 'root:%' ORDER BY key"))
-    saved, kept = cfg is self._config, self._render_all
-    if saved and kept and kept[0] is cfg and kept[1] == (cfg.mtime, roots):
+    saved, kept, now = cfg is self._config, self._render_all, time.time()
+    if (saved and kept and kept[0] is cfg and kept[1] == (cfg.mtime, roots)
+            and all(SCANNED.get(k, (None,))[0] == t and now - t < SCAN_AGE for k, t in kept[3].items())):
       return kept[2]
     keep, out = self._config, {}
     self._config = cfg  # (render reads the configuration from here)
@@ -482,8 +485,9 @@ class Editing:
               out[(code, m, v)] = {"error": str(e)}
     finally:
       self._config = keep
-    if saved:
-      self._render_all = (cfg, (cfg.mtime, roots), out)
+    if saved:  # (with the scans it read: a draft scanning anew renders the saved one anew too)
+      now = time.time()
+      self._render_all = (cfg, (cfg.mtime, roots), out, {k: t for k, (t, _) in SCANNED.items() if now - t < SCAN_AGE})
     return out
 
   def render_errors(self, cfg: Config) -> dict:

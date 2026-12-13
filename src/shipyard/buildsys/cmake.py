@@ -241,10 +241,11 @@ OPTION = re.compile(r'^\s*(?:option|cmake_dependent_option)\s*\(\s*([A-Za-z_][\w
 CACHE_SET = re.compile(r'^\s*set\s*\(\s*([A-Za-z_][\w.+-]*)\s+("(?:[^"\\]|\\.)*"|[^\s)]*)\s+CACHE\s+(\w+)\s+"((?:[^"\\]|\\.)*)"', re.I | re.M)
 INSTALL = re.compile(r"^\s*install\s*\(", re.I | re.M)
 TESTS = re.compile(r"^\s*(?:enable_testing\s*\(|include\s*\(\s*CTest\s*\)|add_test\s*\()", re.I | re.M)
-SCANNED: dict = {}
+SCANNED: dict = {}  # ({path or key: (when, scan)} of the clones scanned)
+SCAN_AGE = 60  # (seconds a scan is kept)
 
 
-def scan_cmake(path, max_age=60) -> dict:
+def scan_cmake(path, max_age=SCAN_AGE) -> dict:
   """{found, path, files, options [{name, default, help, type, at}], install [file:line], tests [file:line], presets
   {name: {...}} (CMakePresets.json, its configure presets), user_presets [names] (CMakeUserPresets.json: not in a
   checkout), error} of a code's local clone (tracked CMake files; kept max_age seconds)."""
