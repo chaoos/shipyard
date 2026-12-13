@@ -161,6 +161,8 @@ export async function cfgSummary() {
     $('#cfg-summary').innerHTML = head() + (d && (d.error || d.fail) ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
       + warns + (ok ? `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>` : '')
       + `<table class="kv">${rows}</table>`
+      + (d && (d.files || []).some(x => x.why) ? `<div class="subhead">${isNew ? 'Add' : 'Save'} also changes</div>`
+        + d.files.filter(x => x.why).map(x => `<div class="meta"><code>${esc(x.file)}</code>: ${esc(x.why)}</div>`).join('') : '')
       + (d && d.toml ? `<div class="subhead">As TOML <span class="help">what ${isNew ? 'Add' : 'Save'} writes${d.file ? ` into <code>${esc(d.file)}</code>` : ''}${isNew ? '' : ' (without the comments the file has)'}</span></div><pre data-lang="toml">${esc(d.toml)}</pre>`
         : !d ? '<p class="meta pulse">checking…</p>' : '');
   };

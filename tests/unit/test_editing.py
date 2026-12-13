@@ -392,6 +392,132 @@ class RenameTest(YardCase):
     self.assertEqual(self.builds(id=other)[0]["renamed_from"], "demo:default@spare%e1")
 
 
+class EnvRenameTest(YardCase):
+  """An environment renamed: the codes and studies that name it rewritten in the same write (their comments stay), each
+  a version of its own; its runs go along; the draft lists every file and writes nothing."""
+
+  def prepare(self, sb):
+    sb.write("codes/oncode.toml", f"""\
+      # keeps this
+      [codes.oncode]
+      path = "{sb.code}"
+      machines = ["local"]
+      envs = ["default"]  # only this one
+      build_system = "cmake"
+      [codes.oncode.on."local%default"]  # here
+      build_type = "Debug"
+      """)
+
+  def local_gnu(self):
+    form = to_form("machines", self.y.config().machines["local"])
+    form["envs"] = {"gnu": form["envs"]["default"]}
+    return form
+
+  def run_row(self, study, target="local%default", state="completed"):
+    return self.y.x("INSERT INTO runs (study, target, pkey, rep, slug, state) VALUES (?, ?, 'n=1', 1, 'n=1', ?)",
+                    (study, target, state))[0]
+
+  def test_rename_environment_rewrites_codes_and_studies(self):
+    demo, study = self.sb.cfg_dir / "codes" / "demo.toml", self.sb.studies / "demo" / "study.toml"
+    study.write_text(study.read_text().replace('targets = ["local%default"]', 'targets = ["local%default"]  # where'))
+    files = [self.sb.cfg_dir / "codes" / "oncode.toml", study, demo, self.sb.cfg_dir / "machines" / "local.toml"]
+    run, trial = self.run_row("demo"), self.run_row("demo#trial")
+    for d in (self.sb.studies / "demo" / "runs", self.sb.studies / "demo" / "trial" / "runs"):
+      (d / "local@default" / "n=1" / "r1").mkdir(parents=True)
+      (d / "local@default" / "n=1" / "r1" / "stdout").write_text("ok\n")
+    # the draft: every file, with what changes in it; nothing written
+    before = [(f.read_text(), f.stat().st_mtime_ns) for f in files]
+    r = self.y.config_draft("machines", "local", form=self.local_gnu(), renames={"default": "gnu"})
+    self.assertIsNone(r["error"])
+    why = {x["file"]: x.get("why") for x in r["files"]}
+    self.assertEqual(list(why), [str(f) for f in (files[3], files[0], study)])
+    self.assertEqual(why[str(files[0])], "envs, on.local%default → local%gnu")
+    self.assertEqual(why[str(study)], "targets")
+    self.assertIn('-targets = ["local%default"]  # where', r["files"][2]["diff"])
+    self.assertEqual([(f.read_text(), f.stat().st_mtime_ns) for f in files], before)
+    self.assertEqual(self.y.q("SELECT target FROM runs WHERE id=?", (run,))[0]["target"], "local%default")
+    # saved
+    r = self.y.save_entity("machines", "local", form=self.local_gnu(), renames={"default": "gnu"})
+    self.assertEqual(r["moved"], ["environment default → gnu: 0 builds, 2 runs"])
+    self.assertEqual([a["file"] for a in r["also"]], [str(files[0]), str(study)])
+    self.assertEqual(demo.read_text(), before[2][0])  # (machines = ["local"]: the machine itself)
+    text = files[0].read_text()
+    self.assertEqual(tomllib.loads(text)["codes"]["oncode"]["envs"], ["gnu"])
+    self.assertEqual(list(tomllib.loads(text)["codes"]["oncode"]["on"]), ["local%gnu"])
+    for line in ("# keeps this", 'envs = ["gnu"]  # only this one', '[codes.oncode.on."local%gnu"]  # here'):
+      self.assertIn(line, text)
+    self.assertIn('targets = ["local%gnu"]  # where', study.read_text())
+    for kind, name in (("codes", "oncode"), ("studies", "demo")):
+      self.assertEqual(dict(self.versions(kind, name)[-1]),
+                       {"n": 2, "origin": "rename", "note": "environment default of local renamed to gnu"})
+    self.assertEqual(self.versions("codes", "demo")[-1]["origin"], "found")
+    self.assertEqual(self.y.history("codes", "oncode")["versions"][0]["how"], "rename")
+    # its runs: the rows, the directories copied back
+    self.assertEqual([x["target"] for x in self.y.q("SELECT target FROM runs WHERE id IN (?, ?)", (run, trial))], ["local%gnu"] * 2)
+    for d in (self.sb.studies / "demo" / "runs", self.sb.studies / "demo" / "trial" / "runs"):
+      self.assertTrue((d / "local@gnu" / "n=1" / "r1" / "stdout").is_file())
+      self.assertFalse((d / "local@default").exists())
+    self.assertEqual(self.y.study("demo").target_list, ["local%gnu"])
+    self.assertEqual(self.y.config_view()["machines"]["local"]["env_named"],
+                     {"gnu": {"codes": ["oncode"], "studies": [{"id": "demo", "title": "demo"}]}})
+
+  def test_rename_environment_rewrites_codes(self):
+    """spare's e1 → e2: a code with on."spare%e1" and envs = ["e1"] (inline: written anew, without its comments); it has
+    no build command, so its build there fails to resolve, before as after: not refused."""
+    self.sb.write("machines/spare.toml", '[machines.spare]\nroot = "/nowhere/spare"\n[machines.spare.envs.e1]\n')
+    self.sb.write("codes/q.toml", f'# gone\n[codes.q]\npath = "{self.sb.code}"\nenvs = ["e1"]\n'
+                  'on = { "spare%e1" = { build_type = "Debug" } }\n')
+    self.reload()
+    r = self.y.save_entity("machines", "spare", raw='[machines.spare]\nroot = "/nowhere/spare"\n[machines.spare.envs.e2]\n',
+                           renames={"e1": "e2"})
+    self.assertEqual(r["also"], [{"file": str(self.sb.cfg_dir / "codes" / "q.toml"), "kind": "codes", "name": "q", "title": "q",
+                                  "why": "envs, on.spare%e1 → spare%e2 (without its comments)"}])
+    q = self.toml("codes/q.toml")["codes"]["q"]
+    self.assertEqual((q["envs"], q["on"]), (["e2"], {"spare%e2": {"build_type": "Debug"}}))
+
+  def test_rename_refused_when_a_shared_file_cannot_be_rewritten(self):
+    """A code in shipyard.toml beside another, with an inline on table: refused, naming it; nothing written."""
+    self.sb.write("shipyard.toml", f"""\
+      studies = ["studies/*/study.toml"]
+      [codes.a]
+      path = "{self.sb.code}"
+      on = {{ "local%default" = {{ build_type = "Debug" }} }}
+      [codes.b]
+      path = "{self.sb.code}"
+      """)
+    self.reload()
+    files = sorted(self.sb.cfg_dir.rglob("*.toml"))
+    before = [f.read_text() for f in files]
+    with self.assertRaisesRegex(ValueError, r"codes\.a \(.*shipyard\.toml, with others\): its references to local%default"):
+      self.y.save_entity("machines", "local", form=self.local_gnu(), renames={"default": "gnu"})
+    self.assertEqual([f.read_text() for f in files], before)
+    r = self.y.config_draft("machines", "local", form=self.local_gnu(), renames={"default": "gnu"})
+    self.assertIn("codes.a", r["error"])
+
+  def test_rename_refused_while_under_way(self):
+    for state in ("running", "pending"):
+      with self.subTest(state=state):
+        if state == "running":
+          x = self.build_row("demo", "local%default", "default", state="running")
+        else:
+          self.y.x("DELETE FROM builds WHERE id=?", (x,))
+          self.run_row("demo", state="pending")
+        what = "builds" if state == "running" else "runs"
+        with self.assertRaisesRegex(ValueError, f"environment default of local: 1 {what} under way"):
+          self.y.save_entity("machines", "local", form=self.local_gnu(), renames={"default": "gnu"})
+        self.assertEqual(list(self.y.config().machines["local"]["envs"]), ["default"])
+
+  def test_run_already_on_the_new_target_stays(self):
+    a, b = self.run_row("demo"), self.run_row("demo", "local%gnu")
+    runs = {}
+    with self.assertLogs("shipyard", "WARNING") as logs:
+      self.y.rename_machine("local%default", "local%gnu", runs)
+    self.assertEqual(runs, {"moved": 0, "left": 1})
+    self.assertIn(f"run {a} (demo local%default/n=1/r1) stays on local%default", logs.output[0])
+    self.assertEqual([x["target"] for x in self.y.q("SELECT target FROM runs WHERE id IN (?, ?) ORDER BY id", (a, b))],
+                     ["local%default", "local%gnu"])
+
+
 class ConfigDraftTest(YardCase):
   """config_draft: the Summary's reply (each build with the draft and as saved, the stale ones, every file's diff, the
   form of a TOML, the base); it never raises for a problem of the draft, and renders the saved configuration once."""

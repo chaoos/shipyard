@@ -392,7 +392,10 @@ is kept while the page refreshes, and in the browser.
   (now v7)*); a kept trial the study's then (instead of a copy of its study.toml and job scripts;
   older ones keep theirs). A click shows that version against now, *Open in History* goes there.
 - **Renaming** a variant or environment takes its builds along; the next build of a renamed variant
-  starts in the new directories. A code or machine is renamed by its title (its id stays). After
+  starts in the new directories. An environment takes its runs along too, and the codes and studies
+  that name it (`daint%gnu`, `envs = ["gnu"]`) are rewritten in the same Save, their comments kept
+  (the Summary lists every file; not while builds or runs are under way there). A code or machine is
+  renamed by its title (its id stays). After
   renaming by hand in the TOML (a code's or machine's id too, and every file that names it):
   `shipyard renamed quda:old quda:new`, `renamed old new`, `renamed @old @new`,
   `renamed @daint @daint%gnu`.

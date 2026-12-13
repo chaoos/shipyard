@@ -1,6 +1,7 @@
 """Editing the configuration (the page)."""
 
 from __future__ import annotations
+import contextlib
 import difflib
 import hashlib
 import json
@@ -11,16 +12,18 @@ from pathlib import Path
 
 from .clones import clone_refs
 from .hub import EOF, NotFound
-from .common import HUB_DIR, MARK, FieldError, log
+from .common import ACTIVE, HUB_DIR, MARK, FieldError, log
 from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, TYPES, as_lines, elements_of, expand_patterns, text_of
-from .impact import study_targets, studies_on
+from .impact import Impact, study_data, study_targets, studies_on
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
 from .buildsys import RESERVED, SCAN_AGE, SCANNED, SPEC, configured_targets, make_dirs, scan_cmake, scan_project, visible_presets
 from .names import base_of, env_of
+from .runs.helpers import UNDER_WAY
+from .studies import run_dir_name
 
 
-class Editing:
+class Editing(Impact):
   """Yard: editing the configuration."""
 
   # editing the configuration (the page)
@@ -36,7 +39,8 @@ class Editing:
     out["deleted"] = self.history_deleted(("machines", "codes"))
     if out["error"]:
       return out
-    st = study_targets(cfg)
+    sd = study_data(cfg)
+    st = study_targets(cfg, sd)
     for kind in ("machines", "codes"):
       for name, d in getattr(cfg, kind).items():
         f, alone = cfg.origin[(kind, name)], cfg.alone(kind, name)
@@ -45,6 +49,7 @@ class Editing:
                            "raw": raw, "base": text_base(raw), "named_in": self.named_in(cfg, kind, name)}  # (Delete: refused)
         if kind == "machines":  # (Delete: they no longer plan without it)
           out[kind][name]["studies"] = [{"id": n, "title": st[n][2]} for n, _ in studies_on(cfg, name, st)]
+          out[kind][name]["env_named"] = self.env_named(cfg, name, sd)  # (renaming an environment rewrites them)
         if kind == "codes":
           out[kind][name]["refs"] = clone_refs(d.get("path", ""), kinds=True)  # (for its branch field)
           try:
@@ -97,9 +102,10 @@ class Editing:
 
   def entity_plan(self, kind, name, form=None, raw=None, create=False, data=None, renames=None, draft=False) -> dict:
     """What saving a machine or code would write, after every check that comes before writing (its TOML, its id, its
-    title, the file it goes into): {cfg (the configuration now), new (its id), data (its table), text (its TOML),
-    overrides {file: text}, target (its file)}. draft: a title missing or taken is not refused (its Summary says so).
-    Under self.lock."""
+    title, the file it goes into; environments renamed: not while builds or runs are under way there): {cfg (the
+    configuration now), new (its id), data (its table), text (its TOML), overrides {file: text}, target (its file),
+    also [the codes and studies a rename rewrites: rename_overrides]}. draft: a title missing or taken is not refused
+    (its Summary says so). Under self.lock."""
     if kind not in ("machines", "codes"):
       raise NotFound(f"No such kind: {kind} (machines, codes)")
     what = kind[:-1]
@@ -164,7 +170,27 @@ class Editing:
     if target.exists() and target not in overrides and not (not create and target == cfg.origin[(kind, name)]):
       raise ValueError(f"{target} exists already (and is not this {what}'s)")
     overrides[target] = text
-    return {"cfg": cfg, "new": new, "data": data, "text": text, "overrides": overrides, "target": target}
+    also = []
+    if kind == "machines" and not create and renames:
+      was, now = set(cfg.machines[name].get("envs") or {}), set(data.get("envs") or {})
+      self.refuse_under_way(cfg, name, [o for o in renames if o in was or not o])
+      real = {o: n for o, n in renames.items() if o in was and o not in now and n in now and n not in was}
+      also = self.rename_overrides(cfg, name, real, overrides)
+    return {"cfg": cfg, "new": new, "data": data, "text": text, "overrides": overrides, "target": target, "also": also}
+
+  def refuse_under_way(self, cfg: Config, machine, envs):
+    """Environments of the machine are not renamed while builds or runs are under way there ("": the machine's own)."""
+    for e in envs:
+      t = target_of(machine, e)
+      b = self.one(f"SELECT COUNT(*) AS n FROM builds WHERE machine=? AND state IN ({','.join('?' * len(ACTIVE))})",
+                   (t, *ACTIVE))["n"]
+      r = self.one(f"SELECT COUNT(*) AS n FROM runs WHERE target=? AND state IN ({','.join('?' * len(UNDER_WAY))})",
+                   (t, *UNDER_WAY))["n"]
+      if b or r:
+        what = " and ".join(([f"{b} builds"] if b else []) + ([f"{r} runs"] if r else []))
+        where = f"environment {e}" if e else "the builds without environment"
+        raise ValueError(f"{where} of {cfg.title('machines', machine)}: {what} under way there: rename it once they "
+                         "ended (or cancel them)")
 
   def save_entity(self, kind, name, form=None, raw=None, create=False, data=None, renames=None,
                   origin=None, restore=None, restore_of=None) -> dict:
@@ -173,34 +199,46 @@ class Editing:
     with others); the whole configuration is checked before anything is written. Its id never changes (a new one
     from the form: the next number; as TOML: the table's key), its title can. Renaming variants of a code or
     environments of a machine (renames {old: new}; "": the machine without environments) moves their builds
-    (rename_history). What it would write, without writing: config_draft. Each save is a version of it (history):
-    origin (default: TOML or form), restore: the version it restores (restore_of: of a removed one, its history's key:
-    the new one's history goes on from it)."""
+    (rename_history); an environment's runs too, and the codes and studies that name it are rewritten in the same
+    write (rename_overrides), each a version of its own. What it would write, without writing: config_draft. Each
+    save is a version of it (history): origin (default: TOML or form), restore: the version it restores (restore_of:
+    of a removed one, its history's key: the new one's history goes on from it)."""
     with self.lock:
       p = self.entity_plan(kind, name, form=form, raw=raw, create=create, data=data, renames=renames)
       cfg, new, text, overrides, target, what = p["cfg"], p["new"], p["text"], p["overrides"], p["target"], kind[:-1]
       after = Config(cfg.path, overrides)
-      self.check_renders(cfg, after)  # (raises if the configuration would not be valid)
+      self.check_renders(cfg, after, self.was_key(cfg, after, kind, name, renames))  # (raises if it would not be valid)
       if create and restore_of:
         self.history_check_restore_of(kind, restore_of)
       if not create:
         self.history_sync(kind, name)  # (as it was: if the history does not have it yet)
-      with self.history_hold(kind, new):
+      also = [a for a in p["also"] if a["rewritten"]]
+      for a in also:
+        self.history_sync(a["kind"], a["name"])
+      with contextlib.ExitStack() as held:
+        for k, n in [(kind, new), *((a["kind"], a["name"]) for a in also)]:
+          held.enter_context(self.history_hold(k, n))
         self.write_config(overrides)
         if create and restore_of:  # (restored from a removed one: that one's history goes on)
           self.history_rename(kind, restore_of, new)
         notes = [f"restored version {int(restore)}" + (f" of removed {what} {restore_of.split('~')[0]}" if restore_of else "")] if restore else []
         self.history_saved(kind, new, "restore" if restore else "created" if create else origin or ("TOML" if raw is not None else "form"),
                            "; ".join(notes) or None, {"TOML": text})
+        for a in also:
+          self.history_saved(a["kind"], a["name"], "rename", a["note"])
       moved = []
       for o, n in (self.renamed_parts(cfg, after, kind, name, renames) if not create else {}).items():
         if kind == "codes":
           moved.append(f"variant {o} → {n}: {self.rename_history('variants', o, n, code=name)} builds")
           continue
-        k = self.rename_history("machines", target_of(name, o), target_of(name, n))
-        if k:
-          moved.append(f"{'environment ' + o if o else 'builds without environment'} → {n or '(none)'}: {k} builds")
-      return {"name": new, "id": new, "title": after.title(kind, new), "file": str(target), "moved": moved}
+        runs = {}
+        k = self.rename_machine(target_of(name, o), target_of(name, n), runs)
+        if k or runs["moved"] or runs["left"]:
+          left = f" ({runs['left']} stay: {n} has their points already)" if runs["left"] else ""
+          moved.append(f"{'environment ' + o if o else 'builds without environment'} → {n or '(none)'}: {k} builds, "
+                       f"{runs['moved']} runs{left}")
+      return {"name": new, "id": new, "title": after.title(kind, new), "file": str(target), "moved": moved,
+              "also": [{k: a[k] for k in ("file", "kind", "name", "title", "why")} for a in also]}
 
   def renamed_parts(self, cfg: Config, after: Config, kind, name, renames) -> dict:
     """Of renames ({old: new}: variants of code name, environments of machine name, "": its builds without one) those
@@ -214,6 +252,20 @@ class Editing:
       now = {env_of(t) or "" for t in after.target_names(name)}
     return {o: n for o, n in renames.items() if o in was and o not in now and n in now and n not in was}
 
+  def was_key(self, cfg: Config, after: Config, kind, name, renames):
+    """(code, machine, variant) of a build with after -> the same build as saved: of a renamed variant or environment
+    (renamed_parts), the old one."""
+    back = {n: o for o, n in (self.renamed_parts(cfg, after, kind, name, renames) if name else {}).items()}
+
+    def was_key(k):
+      c, m, v = k
+      if kind == "codes" and c == name and v in back:
+        return c, m, back[v]
+      if kind == "machines" and base_of(m) == name and (env_of(m) or "") in back:
+        return c, target_of(name, back[env_of(m) or ""]), v
+      return k
+    return was_key
+
   def config_draft(self, kind, name, form=None, raw=None, renames=None, base=None) -> dict:
     """A machine or code as the page's form (or TOML) has it, checked as Save checks it, nothing written (its
     Summary). It never raises for a problem of the draft (only NotFound). {toml, file, name and id (a new one's: the
@@ -221,7 +273,8 @@ class Editing:
     build Save refuses), targets [{code, machine, variant, error, was, stale, new}] (the builds of the code, or on the
     machine, and any other that fails anew: error with it, was as saved; stale: its recipe changes and it was built;
     new: no such build as saved), dropped and stale [{code, machine, variant}] (no longer built; to build again),
-    files [{file, action (write, create, remove), diff [lines], same (its own file: what it holds stays)}], changed
+    files [{file, action (write, create, remove; unchanged: a note only), diff [lines], same (its own file: what it holds
+    stays), why (a code or study a rename rewrites: what in it)}], changed
     (a file's text changes), base (entity_base now), stale_base (base given, and it changed since), form (of raw)}.
     Renamed variants and environments (renames) count as the same builds."""
     if kind not in ("machines", "codes"):
@@ -254,7 +307,12 @@ class Editing:
              "diff": list(difflib.unified_diff(was.splitlines(), (text or "").splitlines(), lineterm="", n=3))[2:]}
         if f == target:
           x["same"] = bool(name) and same_toml(self.entity_now(cfg, kind, name), text)
+        why = next((a["why"] for a in p["also"] if a["file"] == str(f)), None)
+        if why is not None:
+          x["why"] = why
         out["files"].append(x)
+      out["files"] += [{"file": a["file"], "action": "unchanged", "diff": [], "why": a["why"]}  # (a note only)
+                       for a in p["also"] if not a["rewritten"]]
       out["changed"] = any(x["diff"] for x in out["files"])
       try:
         after = Config(cfg.path, p["overrides"])  # (checked: its form can be made)
@@ -263,17 +321,9 @@ class Editing:
         before, now = self.render_all(cfg), self.render_all(after)
       except Exception as e:  # (any problem of the configuration with it: shown, not raised)
         return refused(e)
+      was_key = self.was_key(cfg, after, kind, name, renames)
       out["error"] = render_problem({k: r["error"] for k, r in before.items() if "error" in r},
-                                    {k: r["error"] for k, r in now.items() if "error" in r})
-      back = {n: o for o, n in (self.renamed_parts(cfg, after, kind, name, renames) if name else {}).items()}
-
-      def was_key(k):  # (the same build as saved: of a renamed variant or environment, the old one)
-        c, m, v = k
-        if kind == "codes" and c == name and v in back:
-          return c, m, back[v]
-        if kind == "machines" and base_of(m) == name and (env_of(m) or "") in back:
-          return c, target_of(name, back[env_of(m) or ""]), v
-        return k
+                                    {k: r["error"] for k, r in now.items() if "error" in r}, was_key)
       mine = (lambda k: k[0] == new) if kind == "codes" else (lambda k: base_of(k[1]) == new)
       as_dict = lambda k: {"code": k[0], "machine": k[1], "variant": k[2]}  # noqa: E731
       seen = set()
@@ -395,21 +445,35 @@ class Editing:
     log.info(f"{kind[:-1]} {old} renamed to {new}" + (f" (of {code})" if code else "") + f": {n} builds moved")
     return n
 
-  def rename_machine(self, old, new) -> int:
+  def rename_machine(self, old, new, runs=None) -> int:
     """A machine renamed (its environments go along: old%E is new%E), or a target moved: M to M%E (a machine
     that now has environments), M%E to M%F, ... A target that changes its environment builds in other
-    directories: its builds are stale until built again (renamed_from says where they were built)."""
-    moves = {}
-    for t in {r["machine"] for r in self.q("SELECT DISTINCT machine FROM builds")} | \
-             {r["machine"] for r in self.q("SELECT DISTINCT machine FROM checks")}:
+    directories: its builds are stale until built again (renamed_from says where they were built). Its runs go along
+    (their rows; here, their directories in each study's runs/, and the results anew; on the machine their directories
+    stay, which the rows name); a run whose point and repeat the new target has already stays. runs: a dict that gets
+    {moved, left}."""
+    moves, seen = {}, set()
+    for table, col in (("builds", "machine"), ("checks", "machine"), ("runs", "target"), ("arrays", "target")):
+      seen |= {r[col] for r in self.q(f"SELECT DISTINCT {col} FROM {table}") if r[col]}
+    for t in seen:
       if "%" in old or "%" in new:
         if t == old:
           moves[t] = new
       elif base_of(t) == old:  # (the machine: and its environments)
         moves[t] = new + t[len(old):]
-    n = 0
+    n, moved, left, keys = 0, 0, 0, {}
     with self.lock:
       for a, b in moves.items():
+        for r in self.q("SELECT DISTINCT study FROM runs WHERE target=?", (a,)):
+          keys.setdefault(r["study"], []).append((a, b))
+        k = self.one("SELECT COUNT(*) AS n FROM runs WHERE target=?", (a,))["n"]
+        self.x("UPDATE OR IGNORE runs SET target=? WHERE target=?", (b, a))
+        for r in self.q("SELECT id, study, slug, rep FROM runs WHERE target=?", (a,)):
+          log.warning(f"run {r['id']} ({r['study']} {a}/{r['slug']}/r{r['rep']}) stays on {a}: {b} has that run already")
+          left += 1
+          k -= 1
+        moved += k
+        self.x("UPDATE arrays SET target=? WHERE target=?", (b, a))
         n += self.one("SELECT COUNT(*) AS n FROM builds WHERE machine=?", (a,))["n"]
         mark = (", renamed_from=COALESCE(renamed_from, code || ':' || variant || '@' || machine)"
                 if env_of(a) != env_of(b) else "")
@@ -417,7 +481,25 @@ class Editing:
         self.x("UPDATE builds SET renamed_from=NULL WHERE renamed_from = code || ':' || variant || '@' || machine")  # (back)
         self.x("DELETE FROM checks WHERE machine=?", (b,))
         self.x("UPDATE checks SET machine=? WHERE machine=?", (b, a))
-    log.info(f"machine {old} renamed to {new}: {n} builds moved")
+    for key, pairs in keys.items():  # (the runs' directories copied back, and the results)
+      try:
+        s = self.study(key)
+      except Exception as e:
+        log.warning(f"study {key}: its runs' directories not moved: {e}")
+        continue
+      for a, b in pairs:
+        src, dst = s.runs_dir / run_dir_name(a), s.runs_dir / run_dir_name(b)
+        if dst.exists() and src.is_dir():
+          log.warning(f"study {key}: {src} stays: {dst} is there already")
+        elif src.is_dir():
+          src.rename(dst)
+      try:
+        self.write_results(s, again=True)
+      except Exception as e:
+        log.warning(f"study {key}: results not rewritten: {e}")
+    if runs is not None:
+      runs.update(moved=moved, left=left)
+    log.info(f"machine {old} renamed to {new}: {n} builds, {moved} runs moved")
     return n
 
   def explain_draft(self, cfg: Config, overrides: dict, code: str, want: dict) -> dict:
@@ -503,9 +585,10 @@ class Editing:
     """{(code, machine, variant): error} of the builds of a configuration that do not resolve."""
     return {k: r["error"] for k, r in self.render_all(cfg).items() if "error" in r}
 
-  def check_renders(self, old: Config, new: Config):
-    """Refuses a change that makes a build fail to resolve (placeholders, layers) that did before."""
-    bad = render_problem(self.render_errors(old), self.render_errors(new))
+  def check_renders(self, old: Config, new: Config, was_key=None):
+    """Refuses a change that makes a build fail to resolve (placeholders, layers) that did before (was_key: of a
+    build with new, the same build with old)."""
+    bad = render_problem(self.render_errors(old), self.render_errors(new), was_key)
     if bad:
       raise ValueError(bad)
 
@@ -670,9 +753,10 @@ rm -rf "$d"
     return out + ("\n\nrequires_env of the codes built here:\n" + "\n".join(lines) if lines else "")
 
 
-def render_problem(before: dict, after: dict) -> str | None:
-  """What check_renders refuses (render_errors before and after): the first error that is new, and how many more."""
-  worse = [e for k, e in after.items() if before.get(k) != e]
+def render_problem(before: dict, after: dict, was_key=None) -> str | None:
+  """What check_renders refuses (render_errors before and after): the first error that is new, and how many more. A
+  build renamed (was_key gives its old key) that failed before: not new (its error names it anew)."""
+  worse = [e for k, e in after.items() if before.get(k) != e and not (was_key and was_key(k) != k and was_key(k) in before)]
   return worse[0] + (f" (and {len(worse) - 1} more)" if len(worse) > 1 else "") if worse else None
 
 

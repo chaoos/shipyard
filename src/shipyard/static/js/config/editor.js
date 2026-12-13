@@ -206,7 +206,9 @@ async function cfgAction(what) {
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
       app.cfgDirty = false; app.cfgShown = null; app.cfgRestore = null;
       const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
-      toast(`Saved ${r.title}: ${r.file}.` + moved, moved ? 8000 : 3000);
+      const some = xs => xs.slice(0, 5).join(', ') + (xs.length > 5 ? ` and ${xs.length - 5} more` : ''), of = k => (r.also || []).filter(a => a.kind === k).map(a => a.title);
+      const also = r.also && r.also.length ? ` Also rewritten: ${[of('codes').length ? 'codes ' + some(of('codes')) : '', of('studies').length ? 'studies ' + some(of('studies')) : ''].filter(Boolean).join('; ')}.` : '';
+      toast(`Saved ${r.title}: ${r.file}.` + moved + also, moved || also ? 8000 : 3000);
       await loadConfig();
       if (r.id !== name) { app.cfgTabNext = app.cfgTab; cfgHash(kind, r.id); }  // (added: its id given; on the tab it was saved from)
     } else if (what === 'delete') {

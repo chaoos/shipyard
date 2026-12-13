@@ -193,7 +193,7 @@ export const variantBlock = (v, l) => `<div class="${subCls('variants', v)}" dat
   <div class="fields">${fld('description', 'description', l.description || '', {hint: 'shown as a tooltip on the variant'})}${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
 // over its builds so far (stale: they were built without it, in other directories).
-export const envBlock = (n, l, adopt, id = ++app.envSeq) => `<div class="${subCls('envs', n)}" data-layer="envs" data-envid="${id}"><div class="row">${subHead(l)}<b>environment</b>${subName(n, 'gnu')} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="meta subsum"></span>
+export const envBlock = (n, l, adopt, id = ++app.envSeq) => `<div class="${subCls('envs', n)}" data-layer="envs" data-envid="${id}"><div class="row">${subHead(l)}<b>environment</b>${subName(n, 'gnu')} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="help envren" hidden></span><span class="meta subsum"></span>
   ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
@@ -202,6 +202,14 @@ export const envBlock = (n, l, adopt, id = ++app.envSeq) => `<div class="${subCl
     ${fld('env', 'env', l.env || '', {area: true, ph: 'module load PrgEnv-gnu', hint: 'shell lines that enter this environment (before those of the codes)'})}
     ${fld('jobs', 'jobs', l.jobs || '', {mono: true, ph: "empty: the machine's"})}
     ${fld('flags', 'flags', l.flags || '', {area: true, lang: 'text', ph: 'cxx = -Wno-error=unused-parameter', hint: "after those of the machine; " + FLAGS_HINT})}</div></div>`;
+// A saved environment renamed: the codes and studies that name it, which Save rewrites
+function envRenameHelp(b) {
+  const inp = b.querySelector('[data-key]'), h = b.querySelector('.envren'), o = inp.dataset.orig, n = inp.value.trim();
+  const e = app.cfgSel && cfgData.machines[app.cfgSel.name], x = o && n && n !== o && e && (e.env_named || {})[o];
+  h.hidden = !x;
+  if (x) h.textContent = 'renaming also rewrites ' + [x.codes.length ? 'codes ' + x.codes.map(cT).join(', ') : '',
+    x.studies.length ? 'studies ' + x.studies.map(s => s.title).join(', ') : ''].filter(Boolean).join('; ') + ' (Summary: what changes)';
+}
 // The same environment in Run environments: how runs start in it ([machines.M.envs.E.run]); its name is the build
 // environment's (renamed, added and removed there)
 export const runEnvBlock = (n, l, id) => `<div class="${subCls('runenvs', n)}" data-layer="runenvs" data-envid="${id}" data-subname="${esc(n)}"><div class="row">${subHead(l)}<b>environment</b>
@@ -302,6 +310,7 @@ export function wireLayers() {
     if (subOpen.has(subKey('runenvs', r.dataset.subname))) { subOpen.delete(subKey('runenvs', r.dataset.subname)); subOpen.add(subKey('runenvs', n)); }
     r.dataset.subname = n;
     r.querySelector('.renvname').innerHTML = n ? esc(n) : '<i class="meta">(no name yet)</i>';
+    envRenameHelp(b);
   });
   document.addEventListener('input', ev => {
     if (ev.target.closest('#cfg-by') && (ev.target.matches('[data-key]') || ev.target.matches('[data-key2]'))) byMatchAll();

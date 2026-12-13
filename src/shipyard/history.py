@@ -30,7 +30,7 @@ KINDS = ("machines", "codes", "studies")
 # origin: how a version came about (shown as such)
 ORIGINS = {"found": "as found", "outside": "changed outside shipyard", "form": "form", "TOML": "TOML",
            "created": "created", "restore": "restored", "build type": "build type", "post-process": "Post-process",
-           "plots": "Plot", "deleted": "deleted"}
+           "plots": "Plot", "deleted": "deleted", "rename": "rename"}
 TOML_KEY = "TOML"  # (a machine's or code's file in a version)
 
 
