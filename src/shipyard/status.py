@@ -172,6 +172,8 @@ class Status:
       "install": "no install step" if not (r and r["install_sh"]) else None if ok or busy else "nothing built",
       "test": "no test step" if not (r and r["test_sh"]) else None if ok or busy or self.built(*key, targets_too=True) else "nothing built",
       "clean": None if busy or last or cfg_state else "nothing to remove", "update": None}
+    if r is None:  # (it cannot be made: Update says why)
+      out["stages"]["update"] = out["error"]
     for k, why in under.items():
       if why and not out["stages"][k]:
         out["stages"][k] = why

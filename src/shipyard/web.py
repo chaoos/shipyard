@@ -112,14 +112,30 @@ class Handler(BaseHandler):
 
   def get_cell(self, arg):
     key = (arg["code"], arg["machine"], arg.get("variant", "default"))
+    cfg = self.hub.config()  # (a broken configuration: a 400)
+    try:
+      cfg.check_cell(*key)
+      gone = None
+    except ValueError as e:  # (no such code, machine or variant, or not built there: its builds only, if any)
+      gone = str(e)
     builds = self.hub.q("SELECT * FROM builds WHERE code=? AND machine=? AND variant=? ORDER BY id DESC LIMIT 30", key)
+
+    def builds_view(rows):
+      return [dict(brief(b), progress=self.hub.progress_of(b), sections=list(self.hub.sections_of(b) or {}),
+                   config_log=(self.hub.logs / f"{b['id']}.config.log").exists())  # (autotools: its configure's)
+              for b in rows]
+    if gone:
+      if not builds:
+        raise NotFound(gone)
+      return self.send_json({"cell": None, "gone": gone, "error": gone, "preview": None, "remote": {"kind": "none"},
+                             "builds": builds_view(builds)})
     try:
       r = self.hub.render(*key, explain=True)
       self.hub.explain_cache(r["explain"], *key)
       preview, error = {k: r[k] for k in ("env_sh", "configure_sh", "build_sh", "install_sh", "test_sh", "test_wrapper",
                                           "wrapper", "needs", "recipe", "requires_env", "build_target", "test_target", "explain",
                                           "targets", "targets_from", "targets_table", "install_target")}, None
-      code = self.hub.config().codes[key[0]]
+      code = cfg.codes[key[0]]
       try:
         found = project_targets(code["path"], r["commands"])
       except Exception as e:
@@ -136,11 +152,7 @@ class Handler(BaseHandler):
       remote = self.hub.remote_info(key[0], key[2], detail=True)
     except Exception as e:
       remote = {"kind": "none", "why": str(e)}
-    self.send_json({"cell": self.hub.cell(*key), "remote": remote,
-                    "builds": [dict(brief(b), progress=self.hub.progress_of(b), sections=list(self.hub.sections_of(b) or {}),
-                                    config_log=(self.hub.logs / f"{b['id']}.config.log").exists())  # (autotools: its configure's)
-                               for b in builds],
-                    "preview": preview, "error": error})
+    self.send_json({"cell": self.hub.cell(*key), "remote": remote, "builds": builds_view(builds), "preview": preview, "error": error})
 
   def post_build(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]

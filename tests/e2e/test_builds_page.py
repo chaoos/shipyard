@@ -1,10 +1,12 @@
 """The builds matrix: a cell of code@machine, its Update button, its detail (the log by phase, the stages, the
 history), #/build/ID, and a failing build shown as failed with its error."""
 
+import json
 import os
 import re
 import signal
 import unittest
+import urllib.error
 import urllib.parse
 from pathlib import Path
 
@@ -46,6 +48,12 @@ def queue(sb, code):
 
 def pane(pg, name):
   return pg.locator(f'#detail .segs [data-pane="{name}"]')
+
+
+def drop_errors(pg, status):
+  """The browser's 'Failed to load resource' lines of this status (the expected ones) out of pg.errors; the rest."""
+  pg.errors[:] = [e for e in pg.errors if not re.fullmatch(rf"console: Failed to load resource: .*\b{status}\b.*", e)]
+  return pg.errors
 
 
 def alive(pid):
@@ -575,6 +583,119 @@ class CancelRunningBuildTest(PageTest):
     expect(btn).to_be_enabled()
     expect(pg.locator("#nav-builds .nact .run")).to_have_count(0)
     expect(pane(pg, "build").locator(".live")).to_have_count(0)
+
+
+class DeadCellTest(PageTest):
+  """A link to a cell that is not there (no such code, no such variant) and was never built: why, and nothing to do."""
+  study = False
+
+  def test_unknown_code_says_so(self):
+    pg = self.open("#nope@local%25default")
+    d = pg.locator("#detail .detail")
+    expect(d.locator(".banner.err")).to_contain_text("No code 'nope'")
+    expect(d).not_to_contain_text("Never built.")
+    up = d.locator('[data-do="update"]')
+    expect(up).to_be_disabled()
+    self.assertIn("No code 'nope'", up.get_attribute("title"))
+    expect(d.locator(".tabs")).to_have_count(0)
+    self.assertEqual(drop_errors(pg, 404), [])  # (the 404 of /api/cell: expected)
+
+  def test_unknown_variant_says_so(self):
+    pg = self.open("#demo:zzz@local%25default")
+    d = pg.locator("#detail .detail")
+    expect(d.locator(".banner.err")).to_contain_text("demo has no variant 'zzz'")
+    acts = d.locator("[data-do]:not([data-do=close])")
+    self.assertGreater(acts.count(), 0)
+    for i in range(acts.count()):
+      expect(acts.nth(i)).to_be_disabled()
+    expect(d.locator('[data-do="close"]')).to_be_enabled()
+    self.assertEqual(drop_errors(pg, 404), [])
+
+  def test_api_answers_404(self):
+    with self.assertRaises(urllib.error.HTTPError) as e:
+      self.sb.get("/api/cell?code=nope&machine=local%25default")
+    self.assertEqual(e.exception.code, 404)
+    err = json.loads(e.exception.read())["error"]
+    self.assertTrue(err.startswith("No code 'nope'"), err)  # (not a KeyError, not a 500)
+
+
+class GoneWithHistoryTest(PageTest):
+  """A cell whose code was removed after a build of it: its history stays readable, it says why, nothing to do."""
+  study = False
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      sb = cls.sb
+      cls.bid = wait_build(sb, queue(sb, "demo"))["id"]
+      (sb.cfg_dir / "codes/demo.toml").unlink()
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def test_api_keeps_its_builds(self):
+    r = self.sb.get("/api/cell?code=demo&machine=local%25default")
+    self.assertTrue(r["gone"].startswith("No code 'demo'"), r["gone"])
+    self.assertIsNone(r["cell"])
+    self.assertEqual([b["id"] for b in r["builds"]], [self.bid])
+
+  def test_page_shows_gone_with_history(self):
+    pg = self.open("#demo@local%25default")
+    d = pg.locator("#detail .detail")
+    expect(d.locator(".badge.s-gone")).to_have_text("gone")
+    expect(d.locator(".banner.err").first).to_contain_text("No code 'demo'")
+    expect(d.locator(f'.hist [data-b="{self.bid}"]')).to_have_count(1)
+    expect(d.locator('[data-do="update"]')).to_be_disabled()
+
+
+class FailedLoadTest(PageTest):
+  """The cell's detail could not be loaded (a 500): it says so, with Try again; not 'Never built.'."""
+  study = False
+
+  def test_failed_load_then_try_again(self):
+    pg = self.open("")
+    expect(cell(pg).locator(".badge")).to_have_text("never built")
+    pg.route("**/api/cell*", lambda r: r.fulfill(status=500, content_type="application/json", body='{"error": "boom"}'))
+    cell(pg).locator(".badge").click()
+    d = pg.locator("#detail .detail")
+    expect(d.locator(".banner.err")).to_contain_text("Could not load it: boom")
+    again = d.locator('[data-do="reload"]')
+    expect(again).to_have_text("Try again")
+    expect(d).not_to_contain_text("Never built.")
+    expect(d.locator('[data-do="update"]')).to_be_disabled()
+    pg.unroute("**/api/cell*")
+    again.click()
+    expect(d).to_contain_text("Never built.")
+    expect(d.locator('[data-do="update"]')).to_be_enabled()
+    self.assertEqual(drop_errors(pg, 500), [])
+
+
+class RenderErrorTest(PageTest):
+  """A code whose build cannot be made (its render fails): Update says why and is disabled, in the cell and the detail."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    git_code(sb, "hides", {"CMakeLists.txt": "project(hides NONE)\n"})
+    with open(sb.cfg_dir / "codes/hides.toml", "a") as f:
+      f.write("[codes.hides.vars]\nprefix = \"x\"\n")
+
+  def test_update_disabled_with_why(self):
+    c = self.sb.get("/api/state")["rows"]
+    c = next(r for r in c if r["code"] == "hides")["cells"]["local%default"]
+    self.assertTrue(c["error"])
+    self.assertEqual(c["stages"]["update"], c["error"])
+    pg = self.open("")
+    btn = cell(pg, "hides").locator("button[data-build]")
+    expect(btn).to_be_disabled()
+    expect(btn).to_have_attribute("title", c["error"])
+    cell(pg, "hides").locator(".badge").click()
+    d = pg.locator("#detail .detail")
+    expect(d.locator(".cellerr").first).to_contain_text(c["error"])
+    up = d.locator('[data-do="update"]')
+    expect(up).to_be_disabled()
+    expect(up).to_have_attribute("title", c["error"])
 
 
 if __name__ == "__main__":

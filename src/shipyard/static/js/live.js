@@ -28,7 +28,8 @@ export async function refresh(poll = false) {
   if (view !== 'builds') return;
   renderMatrix({poll});  // (and Recent)
   if (settled && app.sel && app.cellData) renderDetail({poll});
-  if (app.sel && (state.version !== lastVersion || !app.cellData)) await loadCell({poll});
+  const failed = app.cellData && app.cellData.failed;  // (not loaded: again, till it is; a 404 not)
+  if (app.sel && (state.version !== lastVersion || !app.cellData || (failed && failed.status !== 404))) await loadCell({poll});
   else if (app.sel && app.tab === 'log') pollLog();
   lastVersion = state.version;
 }

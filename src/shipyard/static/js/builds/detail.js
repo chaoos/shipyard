@@ -155,7 +155,12 @@ export async function loadCell({poll = false} = {}) {
   if (!app.sel) return;
   let next;
   const asked = q(app.sel);  // (another cell chosen meanwhile, e.g. #/build/ID: this answer is not its)
-  try { next = await api('/api/cell?' + asked); } catch (e) { next = {error: e.message, builds: [], cell: null}; }
+  try { next = await api('/api/cell?' + asked); } catch (e) {
+    if (!app.sel || q(app.sel) !== asked) return;
+    app.cellData = {failed: e, builds: [], cell: null};  // (404: no such cell, nothing built in it either)
+    renderDetail({poll});
+    return;
+  }
   if (next.cell && next.cell.instances) {
     try { next.instances = (await api('/api/instances?' + asked)).instances; } catch (e) { next.instances = []; }
   }
@@ -174,7 +179,12 @@ export async function loadCell({poll = false} = {}) {
 
 export function renderDetail({poll = false} = {}) {
   if (!app.sel) { paint($('#detail'), ''); return; }
-  const d = app.cellData || {builds: []}, c = d.cell;
+  // loading; failed: could not load it (404: no such cell, and no builds); gone: what it was asked for is not in the
+  // configuration (its builds are shown); dead: either, why nothing can be done with it
+  const loading = !app.cellData, failed = app.cellData && app.cellData.failed;
+  const gone = (app.cellData && app.cellData.gone) || (failed && failed.status === 404 ? failed.message : null);
+  const dead = gone || (failed ? 'not loaded: ' + failed.message : null);
+  const d = app.cellData && !failed ? app.cellData : {builds: []}, c = d.cell;
   const b = d.builds.find(x => x.id === app.shownBuild);
   // the build whose warnings and errors count: for a test run (nothing compiled) the build it tested
   const wb = b && b.kind === 'test' && b.tests_of
@@ -185,11 +195,12 @@ export function renderDetail({poll = false} = {}) {
   const ck = cellKey(app.sel), pb = pend.get('build:' + ck);
   const bbtn = (name, cls, title, label, why) => `<button class="${cls}${pb && pb.btn === name ? ' busy' : ''}" data-do="${name}"
     title="${esc(why || title)}${active.length && !why ? ' (queued after the jobs before it)' : ''}" ${pb || why ? 'disabled' : ''}>${label}</button>`;
-  const why = k => c && c.stages ? c.stages[k] : 'loading';
+  const why = k => dead || (c && c.stages ? c.stages[k] : 'loading');
   const pane = paneNow();
   const keepScroll = $('#logpre') && app.tab === 'log' && shownPane === pane ? $('#logpre').scrollTop : null;
   let body = '';
-  if (app.tab === 'log' && b && logLoading) {
+  if (loading) body = '<p class="meta pulse">loading…</p>';
+  else if (app.tab === 'log' && b && logLoading) {
     const where = b.state === 'running' ? ` from ${esc(tT(app.sel.machine))}` : '';
     const prog = logLoading.size ? ` · ${fmtBytes(logOffset)} of ${fmtBytes(logLoading.size)}` : '';
     body = `<div class="segs loading">${PANES.map(([, l]) => `<a class="empty">${l}</a>`).join('')}</div>
@@ -261,17 +272,19 @@ export function renderDetail({poll = false} = {}) {
     + (d.full && b && d.full.id === b.id && (d.full.settings || []).length
     ? `<div class="meta" title="The settings (configuration) it was made from: each a version in its history">made from ${d.full.settings.map(s => versionRef(s, `${{code: 'code', machine: 'machine', needs: 'needs'}[s.role]} ${s.title || s.shown}`)).join(', ')}</div>` : '');
   const wrote = paint($('#detail'), `<div class="detail">
-    <div class="row"><h3>${ico('code', 'code')}${nameHtml('codes', app.sel.code)}<span class="dsep">@</span>${ico(app.sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${targetHtml(app.sel.machine)}${app.sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(app.sel.variant)}` : ''}</h3>${c ? buildBadge(c.state, app.sel.code, app.sel.machine, app.sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
+    <div class="row"><h3>${ico('code', 'code')}${nameHtml('codes', app.sel.code)}<span class="dsep">@</span>${ico(app.sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${targetHtml(app.sel.machine)}${app.sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(app.sel.variant)}` : ''}</h3>${gone ? '<span class="badge s-gone">gone</span>' : c ? buildBadge(c.state, app.sel.code, app.sel.machine, app.sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(ago(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
-        ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), stageLabel('update', 'Update'), c && c.stages ? c.stages.update : null)}
+        ${bbtn('update', 'primary', 'Update: ' + (c && c.plan ? c.plan : 'what is needed'), stageLabel('update', 'Update'), dead || (c && c.stages ? c.stages.update : 'loading'))}
         <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', stageLabel('configure', 'Configure', 'configure'), why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', stageLabel('compile', 'Build', 'build'), why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', stageLabel('install', 'Install', 'install'), why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', stageLabel('test', 'Test', 'test'), why('test'))}${bbtn('clean', '', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix too, if you choose", stageLabel('clean', 'Clean'), why('clean'))}</span>
-        <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) ? 'disabled' : ''} title="Compare the environment on the machine now with the one of the last build">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
+        <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) || dead || !c ? 'disabled' : ''} title="${esc(dead || (c ? 'Compare the environment on the machine now with the one of the last build' : 'loading'))}">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
         ${(mc => mc && lastDone(mc) ? `<button data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}
         <button data-do="close">✕</button></span></div>
+    ${gone ? `<div class="banner err">${esc(gone)}</div>` : failed ? `<div class="banner err">Could not load it: ${esc(failed.message)} <button class="small" data-do="reload">Try again</button></div>`
+      : c && c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
     ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
-    ${remoteDetail(d.remote)}
+    ${gone ? '' : remoteDetail(d.remote)}
     ${active.length ? `<div class="queue">jobs: ${active.slice().sort((x, y) => x.id - y.id).map(x => `<span class="kind">${kindOf(x)}</span> ${x.id} (${esc(x.state)})`).join(' → ')}</div>` : ''}
     ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})${b.target ? ` of <b class="mono">${esc(b.target)}</b> only` : ''}` : b.target ? `${KIND[b.kind || 'build']} ${b.id} of <b class="mono">${esc(b.target)}</b> only` : `${kindOf(b)} ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${ago(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean first' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
     ${deps}
@@ -285,13 +298,13 @@ export function renderDetail({poll = false} = {}) {
       <span class="step" style="flex:1;min-width:0">${esc(b.progress.step || '')}</span></div>
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
     ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(tT(app.sel.machine))}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
-    <div class="cols"><div>
+    ${failed ? '' : `<div class="cols"><div>
       <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${app.tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
 </div>
       ${body}</div>
-      <div><div class="tabs"><a class="on">History</a></div><div class="hist">${d.builds.map(x => `<div data-b="${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
+      <div><div class="tabs"><a class="on">History</a></div><div class="hist">${loading ? '<p class="meta pulse">loading…</p>' : d.builds.map(x => `<div data-b="${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
         <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${ago(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
-    </div></div>`, {poll, again: () => renderDetail()});  // (a target being typed: kept, its caret too)
+    </div>`}</div>`, {poll, again: () => renderDetail()});  // (a target being typed: kept, its caret too)
   if (wrote) {
     if (combo) comboRender();  // (an open list stays open)
     const pre = $('#logpre');

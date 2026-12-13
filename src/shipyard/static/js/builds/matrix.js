@@ -142,6 +142,7 @@ export function syncSeen() {
   if (changed) try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
 }
 export const BAD_STATES = ['failed', 'cancelled', 'lost', 'skipped'];
+const noUpdate = c => c.stages && c.stages.update;  // (why it cannot be updated: its render failed)
 const newTip = c => isNew(c) ? ` · new: build ${lastDone(c)} finished since you last looked (click)` : '';
 
 function cellHtml(c, dim) {
@@ -155,7 +156,7 @@ function cellHtml(c, dim) {
   }
   return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}"${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
     <div class="row">${buildBadge(c.state, c.code, c.machine, c.variant, c.reasons)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
-      <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
+      <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : noUpdate(c) ? esc(noUpdate(c)) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || noUpdate(c) || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
     ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
     ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}build ${ok.id} · ${ago(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
     ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${ago(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
@@ -170,7 +171,7 @@ function cellHtml(c, dim) {
 function groupCellHtml(cs, expand) {
   if (!cs.length) return `<td class="na">—</td>`;
   const worst = cs.reduce((a, c) => rank(c) < rank(a) ? c : a, cs[0]);
-  const n = cs.filter(c => c.state === worst.state).length, stale = cs.filter(c => c.state === 'stale');
+  const n = cs.filter(c => c.state === worst.state).length, stale = cs.filter(c => c.state === 'stale' && !noUpdate(c));
   const counts = {};
   for (const c of cs) counts[c.state] = (counts[c.state] || 0) + 1;
   const tip = cs.map(c => `${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} (${cT(c.code)}): ${c.state}`).join('\n');
@@ -284,7 +285,7 @@ export function renderMatrix({poll = false} = {}) {
   paint(t, h + '</tbody>', {poll, again});
   t.classList.toggle('compact', mv.compact);
   t.style.minWidth = mv.compact ? `${(twoCols ? 250 : 200) + 30 * flatCols.length}px` : `${(twoCols ? 340 : 260) + 190 * flatCols.length}px`;
-  app.staleShown = all.filter(c => c.state === 'stale' && (!filtering || pass(c))).map(c => ({code: c.code, machine: c.machine, variant: c.variant}));
+  app.staleShown = all.filter(c => c.state === 'stale' && !noUpdate(c) && (!filtering || pass(c))).map(c => ({code: c.code, machine: c.machine, variant: c.variant}));
   const n = app.staleShown.length;
   $('#rchecked').textContent = remChecking.size ? `checking remotes: ${remCheckTotal - remChecking.size} of ${remCheckTotal}…`
     : s.remotes_checked ? `remotes checked ${ago(s.remotes_checked)}` : '';

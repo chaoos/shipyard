@@ -139,6 +139,7 @@ export function wireActions() {
     const act = t.closest('[data-do]');
     if (act && app.sel) {
       const what = act.dataset.do;
+      if (what === 'reload') { app.cellData = null; renderDetail(); return loadCell(); }  // (Try again: a failed load)
       if (what === 'close' || what === 'unread') { if (what === 'unread') markUnread(app.sel); app.sel = null; app.cellData = null; setHash(); renderDetail(); return renderMatrix(); }
       if (what === 'update') return build([app.sel], what);
       if (what === 'test') return runTests([app.sel]);
