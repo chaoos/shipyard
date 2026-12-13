@@ -6,7 +6,7 @@ import {errHtml, markFields} from '../form/fields.js';
 import {buildInfo, buildKey} from '../form/jobs.js';
 import {startNewStudy} from '../form/model.js';
 import {runPrevBusy, schedulePreview} from '../form/preview.js';
-import {buildBadge, deletedHtml, oldBadge, oldHtml, oldWhy, versionRef} from '../history.js';
+import {buildBadge, deletedHtml, oldBadge, oldHtml, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
 import {buildT, cT, mT, shownVal, tT} from '../lib/names.js';
 import {findByKey, focusKey, paint} from '../lib/paint.js';
@@ -16,8 +16,9 @@ import {canLeave, runsNew} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
 import {movable, valuesText} from './dialogs.js';
+import {RUN_FAILED, oldWhy, outdatedOf} from './facts.js';
 import {postHtml} from './post.js';
-import {DONE_CHIP, RUN_ENDED, RUN_FAILED, UNDER_WAY, WARM_TIP, bOn, bselKey, countChips, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, trialStatesHtml, warmBadge} from './study.js';
+import {DONE_CHIP, RUN_ENDED, UNDER_WAY, WARM_TIP, bOn, bselKey, countChips, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, trialStatesHtml, warmBadge} from './study.js';
 import {verifyHtml, verifyTabLabel} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
 export const FILES_TAB = '@files';  // (the tab Files: the browser of the run's files)
@@ -51,7 +52,7 @@ export function renderRun() { renderRunList(); renderRunInnerKeep(); }
 export function renderRunList({poll = false} = {}) {
   paint($('#run-list'), `<h4>${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button></h4>${(runList || []).map(st => `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${sumOf(runsNew(st.name)) ? ' new' : ''}" href="#/runs/${esc(st.name)}" title="${esc(st.dir || st.path || '')}">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : `${esc((st.codes || [st.code]).map(cT).join(', '))} · ${esc(st.targets.map(tT).join(', '))}`}</span>
-    ${st.counts && Object.keys(st.counts).length || st.done ? `<span class="meta">${st.done ? `${DONE_CHIP} ` : ''}${Object.entries(st.counts || {}).map(([k, n]) => `${n} ${esc(k)}`).join(', ')}</span>` : ''}
+    ${st.counts && Object.keys(st.counts).length || st.done ? `<span class="meta">${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, '', st.outdated)}</span>` : ''}
     ${sumOf(runsNew(st.name)) ? `<span class="meta" style="color:var(--fg)">new: ${Object.entries(runsNew(st.name)).map(([k, n]) => `${n} ${esc(k)}`).join(', ')} since you last looked</span>` : ''}</a>`).join('')
     || '<p class="meta" style="padding:0 8px">No studies yet: <b>+ New</b>.</p>'}${deletedHtml(runMeta.deleted)}`, {poll, again: () => renderRunList()});
 }
@@ -106,7 +107,7 @@ function runInnerHtml() {
   else if (app.runTab === 'plot') body = plotTabHtml();
   else body = null;
   return `<div class="detail">
-    <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${(runList || []).some(x => x.name === d.name && x.done) ? DONE_CHIP : ''}${countChips(d.counts, d.trial && d.kept == null ? "all its trial runs: the trial now's, those of the kept trials" : '')}
+    <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${(runList || []).some(x => x.name === d.name && x.done) ? DONE_CHIP : ''}${countChips(d.counts, d.trial && d.kept == null ? "all its trial runs: the trial now's, those of the kept trials" : '', d.outdated)}
       <span style="margin-left:auto" class="row">
         ${targetsOf.length > 1 ? `<label class="meta" title="What Build and Cancel act on: every machine, or one (Run… and Try… ask which)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, tT(t)])].map(([v, l]) => `<option value="${esc(v)}" ${v === app.runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
         ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? (chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`) : building ? 'Builds are under way (tab Builds)' : chosenB.length ? 'The chosen builds are built (or under way)' : 'Everything the runs need is built', !toBuild)}
@@ -206,7 +207,7 @@ function runCell(r, warm) {  // (warm: a warm-up run marked)
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours ? ` · ${fmtH(x.node_hours)} nh` : '')
     : x.state === 'waiting' ? null : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
   const metrics = Object.entries(x.metrics || {}).map(([k, v]) => `${k}=${typeof v === 'number' ? +v.toPrecision(5) : v}`).join(' ');
-  const old = (x.outdated || []).length ? ' ' + oldBadge(x.id, x.outdated) : '';
+  const old = outdatedOf(r).length ? ' ' + oldBadge(x.id, outdatedOf(r)) : '';
   return `<td class="rc${app.runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${badge(x.state)}${warm ? warmBadge(r) : ''}${old}
     ${info === null ? `<span class="why waits">${waitsHtml(x.waits)}</span>` : `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${esc(info)}</span>`}${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }

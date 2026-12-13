@@ -216,6 +216,19 @@ class Planning:
       except Exception as e:
         log.warning(f"study {s.key}: results not rewritten: {e}")
 
+  def plan_rows(self, s: Study, plan=None, rows=None, fps=None) -> tuple[list, list]:
+    """A real study's runs as its plan has them (real_plan, fill: those kept and those Run would submit): (entries,
+    gone: the rows of the runs it no longer has). Each entry's run: its row's state and why it is outdated (None: a
+    new one), as count_runs takes them. plan: runs_of's; rows: the study's runs (default: all). Changes nothing."""
+    if plan is None:
+      plan, _ = self.runs_of(s)
+    if rows is None:
+      rows = self.q("SELECT * FROM runs WHERE study=?", (s.key,))
+    entries, gone = self.real_plan(s, plan, rows, "fill", fps=fps)
+    for e in entries:
+      e["run"] = {"state": e["row"]["state"], "outdated": e["outdated"]} if e["row"] is not None else None
+    return entries, gone
+
   def study_plan(self, name, trial=False) -> dict:
     """What the study is, and what submitting it would do: its runs (with their state so far), the builds they need,
     node-hours per machine, problems. Submits nothing. trial: its trial runs (only those tried; points: every point)."""
@@ -230,7 +243,7 @@ class Planning:
     if s.trial:  # (a run per repeat of each point: as tried)
       runs, gone_rows = [dict(r, warm=r["rep"] <= s.warmup, row=rows.get((r["target"], r["point"]["key"], r["rep"]))) for r in plan], None
     else:  # (the runs kept, and those Run would submit: each point up to its repeats of current runs)
-      runs, gone_rows = self.real_plan(s, plan, list(rows.values()), "fill", fps=fps)
+      runs, gone_rows = self.plan_rows(s, plan, list(rows.values()), fps)
     for k, r in rows.items():  # (a run that failed before shipyard said why: from what was copied back, once)
       if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"] and self.local_run_dir(s, r).is_dir():
         why = failure_reason(self.local_run_dir(s, r), r["exit_code"])
@@ -365,6 +378,7 @@ class Planning:
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
     trials = self.trial_states(self.study(name), plan)
+    tally = self.count_runs(out_runs, gone, *(gone + self.kept_rows(s) if s.trial and s.kept is None else []))  # (trial: all its trial runs)
     return {"name": s.name, "trial": s.trial, "kept": s.kept, "kept_trials": self.kept_trials(self.study(name)) if s.trial else [],
             "kept_info": ({k: v for k, v in (self.kept_info(s, s.kept) or {}).items() if k != "files"} if s.kept is not None else None),
             "trial_runs": sum(x["runs"] for x in trials.values()), "trials": trials,
@@ -383,7 +397,7 @@ class Planning:
             "runs": out_runs, "gone": gone, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),
-            "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])), "counts": self.counts(out_runs, *(gone + self.kept_rows(s) if s.trial and s.kept is None else [])),  # (trial: all its trial runs)
+            "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])), **tally,
             "units": column_units([*s.extract, *s.derive_cols]), "split": split_names([*s.extract, *s.derive_cols])}
 
   @staticmethod
@@ -404,6 +418,12 @@ class Planning:
     for r in [*runs, *more]:
       out[(r["run"] or {}).get("state") or ("problem" if r["problem"] else "new")] += 1
     return dict(out)
+
+  @staticmethod
+  def count_runs(runs, gone, *more) -> dict:
+    """The runs of a study in brief, as the list of studies and its header show them: counts (by state: runs and
+    more), outdated (of runs, those not as they would run now; and those gone: of a point the study no longer has)."""
+    return {"counts": Planning.counts(runs, *more), "outdated": sum(1 for r in runs if r["run"] and r["run"].get("outdated")) + len(gone)}
 
   def kept_rows(self, s: Study) -> list:
     """The runs of the study's kept trials, as counts() takes them."""

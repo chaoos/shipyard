@@ -145,6 +145,20 @@ class Sandbox:
       """))
     return d
 
+  @staticmethod
+  def add_run(y, study: str, slug: str, state="completed") -> int:
+    """A run of the study's point slug (repeat 1) in the Yard y's state, as it would be submitted now (its
+    fingerprint the one now): its id. Changing the job script after makes it outdated."""
+    s = y.study(study)
+    r = next(x for x in y.runs_of(s)[0] if x["point"]["slug"] == slug)
+    point, fps = json.dumps(r["point"]["values"]), {}
+    y.run_outdated(s, {"run_env": '{"fp": {"script": ""}}', "variant": r["instance"], "builds": None, "build": None, "target": r["target"],
+                       "slug": slug, "rep": 1, "study": s.key, "point": point, "points": None}, r["instance"], None, fps)
+    fp = fps[(r["target"], slug, 1)]
+    assert fp, f"{study} {slug}: no fingerprint now"
+    return y.x("INSERT INTO runs (study, target, pkey, rep, slug, point, variant, state, run_env, finished) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 1)",
+               (s.key, r["target"], r["point"]["key"], slug, point, r["instance"], state, json.dumps({"fp": fp})))[0]
+
   # running shipyard
   def env(self, **extra) -> dict:
     """The environment for shipyard in this sandbox: its HOME, the fake Slurm first in PATH."""

@@ -4,7 +4,8 @@ import {oldBadge} from '../history.js';
 import {buildT, mT, shownVal, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {api, badge, esc, fmtBytes, fmtH, fmtWhen, valText} from '../lib/util.js';
-import {RUN_FAILED, TRIAL_OK, UNDER_WAY, manyReps, runIn, runPoints, warmBadge} from './study.js';
+import {RUN_FAILED, isOutdated, oldWhy, outdatedOf} from './facts.js';
+import {TRIAL_OK, UNDER_WAY, manyReps, runIn, runPoints, warmBadge} from './study.js';
 import {copyingBack} from './view.js';
 // --- trial runs (Try) and the real runs: the dialogs ---------------------------------------------------------------
 // Try: the points, the machines and the repeats, asked each time (nothing chosen beforehand): null, or {points, on,
@@ -108,17 +109,17 @@ export const movable = d => [...(d.runs || []), ...(d.gone || [])].filter(r => r
 export function askMoveRuns(d) {
   return new Promise(res => {
     const toReal = !!d.trial, runs = movable(d).sort((a, b) => a.target.localeCompare(b.target) || a.slug.localeCompare(b.slug) || a.rep - b.rep);
-    const KINDS = [['completed', 'completed', r => r.run.state === 'completed'], ['current', 'completed and not outdated', r => r.run.state === 'completed' && !(r.outdated || []).length],
+    const KINDS = [['completed', 'completed', r => r.run.state === 'completed'], ['current', 'completed and not outdated', r => r.run.state === 'completed' && !oldWhy(r).length],
       ['failed', 'failed', r => RUN_FAILED.includes(r.run.state)], ['all', 'all', () => true]];
     const dl = document.createElement('dialog');
     dl.className = 'ask wide';
-    dl.innerHTML = `<form method="dialog"><h4>${toReal ? `Make trial runs of ${esc(d.title || d.name)}${d.kept ? ` (kept trial ${esc(d.kept)})` : ''} real runs` : `Make real runs of ${esc(d.title || d.name)} trial runs`}</h4>
+    dl.innerHTML = `<form method="dialog"><h4>${toReal ? `${esc(d.title || d.name)}${d.kept ? ` (kept trial ${esc(d.kept)})` : ''}: trial runs → real runs` : `${esc(d.title || d.name)}: real runs → trial runs`}</h4>
       <p class="meta">${toReal ? `Each ticked one becomes a real run: the next repeat of its point there, in the results (outdated ones: only with <i>outdated</i> ticked there), and <b>Run…</b> counts it. ${d.kept ? `Its files copied back move along; its directory on the machine is the trial's now and stays.` : `Its directory on the machine and its files copied back move along.`} It keeps its state, values, log and warm-up flag; it is a trial run no more.`
         : `Each ticked one becomes a trial run of the trial now: the first repeat of its point free there, out of the study's results. Its directory on the machine and its files copied back move along; it keeps its state, values, log and warm-up flag. A point then short of its runs: <b>Run…</b> runs it anew.`}</p>
       <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => `<a href="#" data-mkind="${k}">${l} (${runs.filter(f).length})</a>`).join(' · ')} · <a href="#" data-mkind="none">none</a></div>
       <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>rep</th><th>state</th></tr>
-      ${runs.map(r => `<tr><td><input type="checkbox" data-mid="${r.run.id}" ${toReal && runIn(r) && r.run.state === 'completed' && !(r.outdated || []).length ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} points)</span>` : ''}${r.gone ? ` <span class="meta" title="${esc(r.gone)}">(no longer in the study)</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
-        <td>${badge(r.run.state)}${(r.outdated || []).length ? ' ' + oldBadge(r.run.id, r.outdated) : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table></div>
+      ${runs.map(r => `<tr><td><input type="checkbox" data-mid="${r.run.id}" ${toReal && runIn(r) && r.run.state === 'completed' && !oldWhy(r).length ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} points)</span>` : ''}${r.gone ? ` <span class="meta" title="${esc(r.gone)}">(no longer in the study)</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
+        <td>${badge(r.run.state)}${oldWhy(r).length ? ' ' + oldBadge(r.run.id, oldWhy(r)) : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="meta">none</td></tr>'}</table></div>
       <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-msum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary" data-mgo disabled></button></div></form>`;
     const chosen = () => [...dl.querySelectorAll('[data-mid]:checked')].map(x => +x.dataset.mid);
     const upd = () => {
@@ -155,7 +156,7 @@ export function askDeleteRuns(d) {
       const kb = sel.reduce((a, r) => a + (r.kb || 0), 0), rk = sel.reduce((a, r) => a + (r.remote_kb || 0), 0);
       dl.querySelector('[data-dsum]').textContent = sel.length ? `${sel.length} run${sel.length > 1 ? 's' : ''}: ${kbText(kb) || '0'} here, ${kbText(rk) || '0'} on the machines` : 'tick the runs to delete';
     };
-    const KINDS = [['outdated', 'outdated', r => r.outdated.length], ['failed', 'failed', r => RUN_FAILED.includes(r.state)], ['warm', 'warm-up', r => r.warm], ['all', 'all', () => true]];
+    const KINDS = [['outdated', 'outdated', isOutdated], ['failed', 'failed', r => RUN_FAILED.includes(r.state)], ['warm', 'warm-up', r => r.warm], ['all', 'all', () => true]];
     dl.addEventListener('change', upd);
     dl.addEventListener('click', ev => {
       const k = ev.target.closest('[data-dkind]');
@@ -177,8 +178,8 @@ export function askDeleteRuns(d) {
         ${(o.machines || []).map(m => `<div class="banner warn" style="margin:4px 0">${esc(tT(m.machine))}: ${esc(m.error)}</div>`).join('')}
         <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => (n => `<a href="#" data-dkind="${k}">${l} (${n})</a>`)(runs.filter(f).length)).join(' · ')} · <a href="#" data-dkind="none">none</a></div>
         <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>rep</th><th>state</th><th class="num">here</th><th class="num">there</th></tr>
-        ${runs.map(r => `<tr><td><input type="checkbox" data-did="${r.id}" ${r.outdated.length ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} point${r.npoints > 1 ? 's' : ''})</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
-          <td>${badge(r.state)}${r.outdated.length ? ' ' + oldBadge(r.id, r.outdated) : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
+        ${runs.map(r => `<tr><td><input type="checkbox" data-did="${r.id}" ${isOutdated(r) ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} point${r.npoints > 1 ? 's' : ''})</span>` : ''}</td><td data-sort="${r.rep}">${r.rep}${r.warm ? warmBadge(r) : ''}</td>
+          <td>${badge(r.state)}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
       upd();
     }).catch(e => { const box = dl.querySelector('[data-dlist]'); if (box) box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
   });

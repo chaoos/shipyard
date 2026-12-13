@@ -8,6 +8,7 @@ import {toast} from '../lib/toast.js';
 import {$, ago, api, badge, cls, esc, fmtWhen, ico} from '../lib/util.js';
 import {refreshSoon} from '../live.js';
 import {view} from '../nav.js';
+import {RUN_FAILED, countEntries} from './facts.js';
 import {brRefresh, loadRunLog, renderRunInnerKeep, renderRunList} from './view.js';
 import {loadVerify} from './verify.js';
 // a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
@@ -66,7 +67,6 @@ export const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!app.ru
 export const bOn = b => !app.runOn || b.target === app.runOn;  // (a build shown in the tab Builds, and that Build may act on)
 export const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
 export const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
-export const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
 export const RUN_ENDED = ['completed', ...RUN_FAILED];  // (ended: the values it has are data, a run that failed too)
 export const JOB_WIDE = ['elapsed_s', 'node_hours'];  // (a run's own: of completed runs only)
 export function instancesHtml(list) {
@@ -84,10 +84,11 @@ export function trialStatesHtml(d) {  // (each machine: how its trial runs went,
 }
 // a study with all the data it asks for (the server's study_done): marked so in the list and its header
 export const DONE_CHIP = '<span class="badge donechip" title="All the data the study asks for: each point of each machine has its repeats (but the warm-up ones) of completed runs that are not outdated">✓ done</span>';
-export function countChips(counts, title) {
-  const order = ['running', 'pending', 'submitting', 'waiting', 'completed', ...RUN_FAILED, 'problem', 'new'];
-  return `<span class="chips counts"${title ? ` title="${esc(title)}"` : ''}>${Object.entries(counts || {}).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
-    .map(([k, n]) => `<span class="badge ${cls(k)}">${n} ${esc(k)}</span>`).join('')}</span>`;
+// a study's runs by state (the server's count_runs: the list and the header the same), its outdated ones after completed
+export function countChips(counts, title, outdated = 0) {
+  return `<span class="chips counts"${title ? ` title="${esc(title)}"` : ''}>${countEntries({...counts, ...(outdated > 0 ? {outdated} : {})})
+    .map(([k, n]) => k === 'outdated' ? `<span class="badge s-stale" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has)">${n} outdated</span>`
+      : `<span class="badge ${cls(k)}">${n} ${esc(k)}</span>`).join('')}</span>`;
 }
 let runLater = null;
 export async function loadRun(now) {

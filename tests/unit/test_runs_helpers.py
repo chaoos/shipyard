@@ -1,6 +1,7 @@
 """Runs: snapshots of builds (made once in a directory of their own, moved in whole, one maker at a time), the
 programs a job script runs (missing_programs), what a submission is doing (submit_step), which of its runs are still
-its own (still_submitting) and the files of a run made or changed here (mark_made_here)."""
+its own (still_submitting), the files of a run made or changed here (mark_made_here) and a study's runs counted the same
+in the list of studies and its plan (study_summary, count_runs)."""
 
 import contextlib
 import json
@@ -626,6 +627,54 @@ class MarkMadeHereTest(unittest.TestCase):
     self.file("here")
     marks = self.mark(None, [{"name": "gone", "dir": False}, {"name": "here", "dir": False}])
     self.assertEqual(marks, {"gone": None, "here": "made"})
+
+
+class StudyCountsTest(unittest.TestCase):
+  """The list of studies and a study's plan count its runs the same (plan_rows, count_runs): the same counts, the
+  same outdated ones; the list's kept until something changes."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+    cls.stack = contextlib.ExitStack()
+    cls.stack.enter_context(cls.sb.patched_env())
+    cls.y = cls.sb.yard()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    cls.stack.close()
+    cls.sb.close()
+
+  def add_run(self, slug):
+    self.sb.add_run(self.y, "demo", slug)
+
+  def test_list_and_plan_agree(self):
+    self.add_run("n=1")
+    job = self.sb.studies / "demo" / "job.sh"
+    job.write_text(job.read_text() + "echo changed\n")  # (n=1's run: outdated)
+    self.add_run("n=2")
+    plan = self.y.study_plan("demo")
+    self.assertEqual(sorted(len(r["run"]["outdated"]) > 0 for r in plan["runs"] if r["run"]), [False, True])
+    st = next(x for x in self.y.study_list() if x["name"] == "demo")
+    self.assertEqual(st["counts"], plan["counts"])
+    self.assertEqual(plan["counts"], {"completed": 2, "new": 1})  # (n=1 again: Run would fill it)
+    self.assertEqual(st["outdated"], 1)
+    self.assertEqual(plan["outdated"], 1)
+    self.assertFalse(st["done"])  # (n=1 short of a current run)
+    calls, real_plan = [], self.y.real_plan
+    self.y.real_plan = lambda *a, **k: calls.append(1) or real_plan(*a, **k)
+    try:
+      self.assertEqual(next(x for x in self.y.study_list() if x["name"] == "demo"), st)
+      self.assertEqual(calls, [], "worked out again with nothing changed")
+    finally:
+      del self.y.real_plan
+
+  def test_count_runs(self):
+    from shipyard.runs import Runs
+    runs = [{"run": {"state": "completed", "outdated": ["x"]}, "problem": None}, {"run": {"state": "completed", "outdated": []}, "problem": None},
+            {"run": None, "problem": None}, {"run": None, "problem": "no build"}]
+    self.assertEqual(Runs.count_runs(runs, [{"id": 9}]), {"counts": {"completed": 2, "new": 1, "problem": 1}, "outdated": 2})
 
 
 if __name__ == "__main__":

@@ -763,6 +763,43 @@ class StudyFormTest(PageTest):
     self.assertTrue((self.sb.studies / "demo" / "study.toml").exists())  # (only it)
 
 
+class StudyRunCountsTest(PageTest):
+  """Two completed runs of demo, n=1's outdated (the job script changed since): the list of studies and the study's
+  header count them the same, the outdated one apart; Make trial runs… ticks by kind as its table marks them."""
+
+  @classmethod
+  def prepare(cls, sb):
+    with sb.patched_env():
+      y = sb.yard()
+      sb.add_run(y, "demo", "n=1")
+      job = sb.studies / "demo" / "job.sh"
+      job.write_text(job.read_text() + "echo changed\n")
+      sb.add_run(y, "demo", "n=2")
+      y.db.close()
+
+  def test_list_and_header_agree(self):
+    pg = self.open("#/runs/demo")
+    head = pg.locator("#run-view .detail .row:has(h3) .chips.counts .badge")
+    expect(head).to_have_text(["2 completed", "1 outdated", "1 new"])
+    expect(pg.locator('#run-list a[href="#/runs/demo"] .chips.counts .badge')).to_have_text(["2 completed", "1 outdated", "1 new"])
+    expect(head.nth(1)).to_have_class(re.compile(r"\bs-stale\b"))
+
+  def test_move_dialog_counts_as_it_marks(self):
+    pg = self.open("#/runs/demo")
+    pg.locator('button[data-run="move"]').click()
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator("h4")).to_have_text("demo: real runs → trial runs")
+    rows = dl.locator("tr:has([data-mid])")
+    expect(rows).to_have_count(2)
+    current = rows.filter(has=pg.locator(".s-completed")).filter(has_not=pg.locator(".oldb"))
+    expect(dl.locator('[data-mkind="current"]')).to_have_text(f"completed and not outdated ({current.count()})")
+    self.assertEqual(current.count(), 1)
+    dl.locator('[data-mkind="current"]').click()
+    self.assertEqual(rows.locator("[data-mid]").evaluate_all("xs => xs.map(x => x.checked)"), [False, True])  # (n=1: outdated)
+    dl.locator('button[value="no"]').click()
+    expect(dl).to_have_count(0)
+
+
 class StudyFormTitlesTest(PageTest):
   """The machine local titled Box, the code demo titled 'Demo app': the studies, a study's header, its runs and the
   form show the titles; the study.toml keeps the ids."""

@@ -13,8 +13,9 @@ import {$, api} from '../lib/util.js';
 import {plotDirty} from '../plot/data.js';
 import {loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {askBuildCommits, askDeleteRuns, askDeleteTrials, askMoveRuns, askRun, askTry, movedPins, valuesText} from './dialogs.js';
+import {RUN_FAILED} from './facts.js';
 import {loadPost, loadPostPreview, postDirty, scheduleOutMatches, schedulePostPreview} from './post.js';
-import {RUN_FAILED, bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runIn, runKept, runMeta, runPoints, setTrial, studyTitle} from './study.js';
+import {bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runIn, runKept, runMeta, runPoints, setTrial, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brState, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the

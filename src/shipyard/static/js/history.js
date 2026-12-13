@@ -11,9 +11,6 @@ import {$, ago, api, badge, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.j
 import {canLeave} from './nav.js';
 import {loadRun, runToml} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
-// The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
-// study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
-export const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...(r.run.outdated || []), ...(r.run.points && (r.run.subs_gone || []).includes(r.slug) ? ['no longer one of the study\'s points'] : [])];
 // the outdated badge of a run: click, what changed (openOutdated; before the run's own click: its output)
 export function wireOutdatedBadges() {
   document.addEventListener('click', ev => {

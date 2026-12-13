@@ -1,0 +1,12 @@
+// What a run is, read one way everywhere: whether it is outdated, its state's place among the counts (pure: no imports)
+export const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
+// why a run is not as it would run now: of a run of the plan (r.run.outdated) or of /runs and /process (r.outdated)
+export const outdatedOf = x => (x && x.run && x.run.outdated) || (x && x.outdated) || [];
+export const isOutdated = x => outdatedOf(x).length > 0;
+// The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
+// study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
+export const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...outdatedOf(r), ...(r.run.points && (r.run.subs_gone || []).includes(r.slug) ? ['no longer one of the study\'s points'] : [])];
+// the order of a study's counts (the list and its header): under way, ended, then those not run yet
+const COUNT_ORDER = ['running', 'pending', 'submitting', 'waiting', 'completed', 'outdated', ...RUN_FAILED, 'problem', 'new'];
+const countRank = k => COUNT_ORDER.includes(k) ? COUNT_ORDER.indexOf(k) : COUNT_ORDER.length;  // (a state it does not know: last)
+export const countEntries = counts => Object.entries(counts || {}).sort((a, b) => countRank(a[0]) - countRank(b[0]));

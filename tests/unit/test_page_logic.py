@@ -1,5 +1,5 @@
 """The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
-Builds filter (lib/filter.js)."""
+Builds filter (lib/filter.js), a run's facts (runs/facts.js: outdated, the order of the counts)."""
 
 import unittest
 
@@ -104,6 +104,29 @@ class FilterTest(unittest.TestCase):
     for q in ("quda@daint%cray", "quda:debug@mi300", "quda@daint:release"):
       with self.subTest(q=q):
         self.assertFalse(self.ok(q, c))
+
+
+class RunFactsTest(unittest.TestCase):
+  def setUp(self):
+    need_node(self)
+
+  def test_outdated_of_either_shape(self):
+    """A run of the plan (its run's outdated) and one of /runs (its own)."""
+    self.assertEqual(run_js("runs/facts.js", "m.outdatedOf({run: {outdated: ['a']}})"), ["a"])
+    self.assertEqual(run_js("runs/facts.js", "m.outdatedOf({outdated: ['b'], run: {}})"), ["b"])
+    self.assertEqual(run_js("runs/facts.js", "[m.outdatedOf({}), m.outdatedOf(null), m.isOutdated({outdated: []}), m.isOutdated({run: {outdated: ['c']}})]"),
+                     [[], [], False, True])
+
+  def test_old_why(self):
+    """As the Results table reads it: a run the study no longer has, or one of its points, outdated too."""
+    got = run_js("runs/facts.js", """[m.oldWhy({run: {outdated: ['x']}, outdated: null}), m.oldWhy({gone: 'g', run: {state: 'completed'}}),
+      m.oldWhy({slug: 'n=1', run: {points: [{}], subs_gone: ['n=1']}}), m.oldWhy({run: null})]""")
+    self.assertEqual(got, [["x"], ["g"], ["no longer one of the study's points"], []])
+
+  def test_count_entries(self):
+    self.assertEqual(run_js("runs/facts.js", "m.countEntries({new: 1, completed: 2, failed: 1}).map(([k]) => k)"), ["completed", "failed", "new"])
+    self.assertEqual(run_js("runs/facts.js", "m.countEntries({odd: 1, new: 1, outdated: 1, running: 1}).map(([k]) => k)"),
+                     ["running", "outdated", "new", "odd"])
 
 
 if __name__ == "__main__":

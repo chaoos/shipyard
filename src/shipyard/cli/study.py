@@ -36,7 +36,8 @@ def cmd_study_list(y: Yard, args):
     if s["error"]:
       print(paint(f"{s['name']}: {s['error']}", "failed"))
       continue
-    counts = ", ".join(rpaint(f"{n} {k}", k) for k, n in sorted(s["counts"].items())) or "not submitted"
+    counts = (", ".join(rpaint(f"{n} {k}", k) for k, n in sorted(s["counts"].items()))  # (none submitted: only new ones, or problems)
+              if set(s["counts"]) - {"new", "problem"} else "not submitted")
     print(f"{s['name']:<20} " + (f"{s['title']}: " if s["title"] != s["name"] else "") + f"{label(titles, 'codes', s['code'])} on "
           f"{', '.join(label(titles, 'targets', t) for t in s['targets'])}: {counts}"
           + (f", {s['node_hours']:.1f} node-hours" if s["node_hours"] else "") + (f"  — {first_line(s['description'])}" if s["description"] else ""))

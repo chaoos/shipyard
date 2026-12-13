@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {cT, tT} from '../lib/names.js';
 import {esc} from '../lib/util.js';
+import {isOutdated} from '../runs/facts.js';
 import {ppPost, ppSelected, splitNames, unitsText} from '../runs/post.js';
 import {JOB_WIDE, RUN_ENDED, repsDirty, repsOk, repsText} from '../runs/study.js';
 import {plotLabelY, unitOf, withUnit} from './svg.js';
@@ -117,7 +118,7 @@ export const plotRunFields = runs => RUN_FIELDS.filter(k => new Set(runs.map(r =
 export function plotRuns() {
   const o = app.runPlot && app.runPlot.out;
   if (!o || !o.runs || !app.runPost || !app.runPost.form) return [];
-  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r, o.warmup) && (app.runOld || !(r.outdated || []).length) && (s => s.only && !s.left)(ppSelected(app.runPost.form, r.name)));
+  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r, o.warmup) && (app.runOld || !isOutdated(r)) && (s => s.only && !s.left)(ppSelected(app.runPost.form, r.name)));
 }
 export function plotFields(runs) {  // ({values: of the points, numbers: what can be plotted})
   const vals = new Set(), nums = new Set();

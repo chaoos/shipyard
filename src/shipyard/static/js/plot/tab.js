@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {oldHtml} from '../history.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, badge, esc, itemsHtml} from '../lib/util.js';
+import {isOutdated} from '../runs/facts.js';
 import {loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText, trialArg} from '../runs/study.js';
 import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotRuns, plotShown} from './data.js';
@@ -38,7 +39,7 @@ export function plotTabHtml() {
     <button data-plrevert ${dirty ? '' : 'disabled'}>Revert</button>
     <span class="meta">${dirty ? 'not saved yet: saving writes the plots into study.toml' : app.runPlot.plots.length ? 'as saved' : ''}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
-    ${oldHtml(o && (o.runs || []).filter(r => (r.outdated || []).length).length)}${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
+    ${oldHtml(o && (o.runs || []).filter(isOutdated).length)}${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
     <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: the completed runs in the results${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
   if (!o) return head + `<p class="meta${app.runPlot.busy ? ' pulse' : ''}" style="padding:8px">${app.runPlot.busy ? 'taking the values from the runs…' : ''}</p>`;
   if (o.error) return head + `<div class="banner err" style="margin-top:8px">${esc(o.error)}</div>`;

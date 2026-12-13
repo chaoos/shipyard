@@ -384,6 +384,43 @@ class DeletedListTest(PageTest):
     expect(d.locator("a.item")).to_contain_text("gone1")
 
 
+class MoveDialogTest(PageTest):
+  """Make trial runs… / Make real runs…: outdated read as the Results table reads it (the run's own reasons, a run the
+  study no longer has), and a heading that reads one way."""
+  RUNS = """{name: 's', title: 's', runs: [
+    {target: 'local%default', slug: 'n=1', rep: 1, run: {id: 1, state: 'completed', outdated: ['built anew']}, outdated: null},
+    {target: 'local%default', slug: 'n=2', rep: 1, run: {id: 2, state: 'completed', outdated: null}}],
+    gone: [{target: 'local%default', slug: 'n=9', rep: 1, gone: 'no longer one of the points', run: {id: 3, state: 'completed'}}]}"""
+
+  def ask(self, trial):
+    pg = self.open("#/runs")
+    page_modules(pg)
+    pg.evaluate(f"() => {{ shipyard.askMoveRuns({{...{self.RUNS}, trial: {'true' if trial else 'false'}}}); }}")  # (not awaited: the dialog stays)
+    dl = pg.locator("dialog.ask")
+    expect(dl).to_be_visible()
+    return pg, dl
+
+  def ticked(self, dl):
+    return dl.locator("[data-mid]").evaluate_all("xs => xs.filter(x => x.checked).map(x => +x.dataset.mid)")
+
+  def test_move_dialog_reads_outdated_of_the_run(self):
+    pg, dl = self.ask(False)
+    expect(dl.locator("h4")).to_have_text("s: real runs → trial runs")
+    expect(dl.locator('[data-mkind="current"]')).to_have_text("completed and not outdated (1)")
+    for i, old in ((1, 1), (2, 0), (3, 1)):
+      expect(dl.locator(f'tr:has([data-mid="{i}"]) .oldb')).to_have_count(old)
+    self.assertEqual(self.ticked(dl), [])  # (real runs to trial runs: none ticked first)
+    dl.locator('button[value="no"]').click()
+    expect(dl).to_have_count(0)
+
+  def test_move_dialog_of_a_trial(self):
+    pg, dl = self.ask(True)
+    expect(dl.locator("h4")).to_have_text("s: trial runs → real runs")
+    self.assertEqual(self.ticked(dl), [2])  # (completed and not outdated)
+    dl.locator('button[value="no"]').click()
+    expect(dl).to_have_count(0)
+
+
 class TryPageTest(TryMixin, PageTest):
   """The run view's Trials: Try… (its dialog), the run's cell, its Files tab; Cancel of a pending trial run."""
   name = "tpage"
