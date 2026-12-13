@@ -1,6 +1,5 @@
 // A study's form: its defaults, its values renamed, the example job script, the help on placeholders and uses
 import {app} from '../app.js';
-import {inOrder} from '../lib/names.js';
 import {esc, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
 import {formCheckReset} from './check.js';
@@ -9,8 +8,8 @@ import {runPrevBusy} from './preview.js';
 // --- the form of a study: everything it is (the page writes its study.toml, job script, files and hooks) ---------
 export let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
-export const STUDY_DEFAULTS = () => {
-  const f = {name: '', title: '', description: '', code: (inOrder(runMeta.codes, (runMeta.order || {}).codes)[0] || [''])[0], variants: ['default'], targets: [],
+export const STUDY_DEFAULTS = () => {  // (the code: the only one; of several, none chosen until one is ticked)
+  const f = {name: '', title: '', description: '', code: (cs => cs.length === 1 ? cs[0] : '')(Object.keys(runMeta.codes)), variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', warmup: '', shared: {scope: 'point', per_build: true}, launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '', tasks: '',
     scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', command: '', setup: '', runs: 'first'}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
@@ -78,7 +77,7 @@ export function scriptTemplate(f, unit = f && f.one_script && formUnits(f).lengt
   const args = [...(flags ? ['{args}'] : []), ...named.map(a => a.name.trim()).filter(n => !used.has(n)).map(n => `--${n} {${n}}`), ...((f.files || []).length ? [f.files[0].name] : [])];
   const prog = prefix => `{launcher} ${(f.profile || {}).tool ? '{profile} ' : ''}${prefix}/bin/PROGRAM${args.length ? ' ' + args.join(' ') : ''} > out.txt`;
   const codes = unit ? unitCodes(unit) : formCodes(f);
-  if (!(unit && unit.group !== undefined) && codes.length === 1 && !dims.some(d => d.one)) {  // (one code, a run per point: no blocks)
+  if (!(unit && unit.group !== undefined) && codes.length <= 1 && !dims.some(d => d.one)) {  // (one code (or none chosen yet), a run per point: no blocks)
     L.push("# the environment: the build's env.sh and the run settings (machine, environment, code, study)", '{env}', '');
     L.push("# runs in the run's own directory: its files are there", prog('{prefix}'));
     return L.join('\n') + '\n';

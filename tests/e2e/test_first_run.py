@@ -1,5 +1,6 @@
 """The first run: Builds with no machine or no code says what to add first (#mfirst: a machine, then a code), in place
-of a filter, chips and a table of nothing; Recent hidden while there are no builds; Check remotes off."""
+of a filter, chips and a table of nothing; Recent hidden while there are no builds; Check remotes off. Runs says the
+same in place of 'Choose a study' and of + New's form."""
 
 import unittest
 
@@ -28,6 +29,32 @@ class EmptyConfigTest(PageTest):
     expect(pg.locator("#check-remotes")).to_be_disabled()
     expect(pg.locator("#build-stale")).to_be_disabled()
     expect(pg.locator("#matrix")).not_to_contain_text("configured yet")  # (the old row: gone)
+
+  def test_runs_says_what_first(self):
+    """Runs: no study and nothing to make one of: the steps (a machine, a code) in place of 'Choose a study'; + New the
+    same, no form (no preview asked for); a link of it leaves at once (nothing to discard)."""
+    pg = self.open("#/runs", wait="#v-run:not([hidden])")
+    view = pg.locator("#run-view")
+    expect(pg.locator("#run-items")).to_have_text("No studies yet.")
+    expect(view.locator("a[href='#/config/machines/_new']")).to_be_visible()
+    expect(view.locator("a[href='#/config/codes/_new']")).to_be_visible()
+    expect(view.locator("li.done")).to_have_count(0)
+    expect(view).not_to_contain_text("Choose a study")
+    sent, dialogs = [], []
+    pg.on("request", lambda r: "/api/studies/preview" in r.url and sent.append(r.url))
+    pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+    pg.locator("#run-list [data-rnew]").click()
+    expect(view.locator("h3")).to_contain_text("New study")
+    expect(view.locator("a[href='#/config/machines/_new']")).to_be_visible()
+    expect(view.locator("a[href='#/config/codes/_new']")).to_be_visible()
+    expect(pg.locator("#study-form")).to_have_count(0)
+    expect(pg.locator("#rglob")).to_have_count(0)
+    pg.wait_for_timeout(300)
+    self.assertEqual(sent, [])
+    view.locator("a[href='#/config/codes/_new']").click()
+    pg.wait_for_function("() => location.hash === '#/config/codes/_new'")
+    expect(pg.locator("#v-config")).to_be_visible()
+    self.assertEqual(dialogs, [])
 
   def test_runs_and_config_open(self):
     """The other views with nothing configured: no errors of the page (tearDown)."""

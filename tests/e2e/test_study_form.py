@@ -1128,5 +1128,38 @@ class StudyFormTitlesTest(PageTest):
       expect(pv.locator("table.xtab b", has_text=name).first).to_be_visible()
 
 
+class TwoCodesTest(PageTest):
+  """Two codes (demo, other): + New chooses none (not the first by name); Summary says a code is missing, the machines
+  row to choose one first, no preview asked for; demo ticked: the example job script of one code."""
+  study = False
+  tab = StudyFormTest.tab
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.write("codes/other.toml", (sb.cfg_dir / "codes/demo.toml").read_text().replace("[codes.demo]", "[codes.other]"))
+
+  def test_no_code_chosen(self):
+    sent = []
+    pg = self.open("#/runs", wait="#v-run:not([hidden])")
+    pg.on("request", lambda r: "/api/studies/preview" in r.url and sent.append(r.url))
+    pg.errors = NoRefusals(pg.errors)  # (/api/studies/builds of Summary and Job script: refused while no machine is ticked)
+    pg.locator("#run-list [data-rnew]").click()
+    form = pg.locator("#study-form")
+    expect(form.locator('[data-sl="codes"]')).to_have_count(2)
+    expect(form.locator('[data-sl="codes"]:checked')).to_have_count(0)
+    expect(form.locator('[data-sfpanel="where"]')).to_contain_text("choose a code first")
+    self.tab(pg, "summary")
+    expect(form.locator('[data-sfpanel="summary"] .banner.err')).to_contain_text("a code")
+    self.tab(pg, "preview")
+    expect(pg.locator("#sf-preview")).to_contain_text("Shown as soon as the form gives a run")
+    pg.wait_for_timeout(300)
+    self.assertEqual(sent, [])
+    self.tab(pg, "where")
+    form.locator('[data-sl="codes"][value="demo"]').check()
+    expect(form.locator('[data-sl="targets"][value="local%default"]')).to_be_visible()
+    self.tab(pg, "script")
+    expect(pg.locator('[data-sfpanel="script"] textarea[data-s="script"]')).to_have_value(re.compile(r"\{env\}[\s\S]*\{launcher\} \{prefix\}/bin/PROGRAM"))
+
+
 if __name__ == "__main__":
   unittest.main()

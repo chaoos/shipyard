@@ -379,5 +379,49 @@ class RunsPageTest(Runs, PageTest):
     self.assertEqual(pg.evaluate("document.activeElement.id"), "run-head")
 
 
+class RunsFirstRunTest(PageTest):
+  """Runs with no study: a machine and a code are there (nothing built: Run… builds what it needs), the usual text and
+  + New's form; no code: what comes first, with links, and + New says that too (no form that cannot work)."""
+  study = False
+
+  def test_a_machine_and_code_no_study(self):
+    pg = self.open("#/runs", wait="#v-run:not([hidden])")
+    expect(pg.locator("#run-items")).to_contain_text("No studies yet: + New")
+    expect(pg.locator("#run-view")).to_contain_text("Choose a study")
+    expect(pg.locator("#run-view .firstrun")).to_have_count(0)
+    pg.locator("#run-list [data-rnew]").click()
+    expect(pg.locator("#study-form")).to_have_count(1)
+
+  def test_b_no_code(self):
+    sb, demo = self.sb, self.sb.cfg_dir / "codes/demo.toml"
+    text = demo.read_text()
+    self.addCleanup(demo.write_text, text)
+    demo.unlink()
+    pg = self.open("#/runs", wait="#v-run:not([hidden])")
+    view = pg.locator("#run-view")
+    expect(view.locator(".firstrun")).to_contain_text("A study runs a code")
+    expect(view.locator("a[href='#/config/codes/_new']")).to_be_visible()
+    expect(view.locator("a[href='#/config/machines/_new']")).to_have_count(0)  # (the machine is there)
+    expect(view.locator("li.done")).to_contain_text("✓ a machine")
+    expect(pg.locator("#run-items")).to_have_text("No studies yet.")
+    rnew = pg.locator("#run-list [data-rnew]")
+    expect(rnew).to_have_attribute("title", re.compile("add a machine and a code first"))
+    sent = []
+    pg.on("request", lambda r: "/api/studies/preview" in r.url and sent.append(r.url))
+    rnew.click()
+    expect(view.locator("h3")).to_contain_text("New study")
+    expect(view.locator(".firstrun a[href='#/config/codes/_new']")).to_be_visible()
+    expect(view.locator("a[href='#/config/machines/_new']")).to_have_count(0)
+    expect(view.locator("[data-rnew-cancel]")).to_be_visible()
+    expect(pg.locator("#study-form")).to_have_count(0)
+    expect(pg.locator("#rglob")).to_have_count(0)
+    pg.wait_for_timeout(300)  # (a preview would be asked for 50 ms after the form)
+    self.assertEqual(sent, [])
+    # its ✕: back to the steps
+    view.locator("[data-rnew-cancel]").click()
+    expect(view.locator("h3")).to_have_count(0)
+    expect(view.locator(".firstrun")).to_be_visible()
+
+
 if __name__ == "__main__":
   unittest.main()

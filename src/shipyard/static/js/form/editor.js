@@ -1,10 +1,12 @@
 // The study form's HTML: its steps and tabs, the placeholders' chips and where they flow
 import {app} from '../app.js';
 import {cT, inOrder, mT, tT} from '../lib/names.js';
+import {formatRoute} from '../lib/route.js';
 import {closeBtn, esc, ico, pathCopy} from '../lib/util.js';
 import {comboHtml, langOf} from '../lib/widgets.js';
 import {loadOutMatches, outMatchHead, outMatchHtml, scriptOutPaths} from '../runs/post.js';
-import {conflictBox, restoreBanner, runMeta, runToml, studyHistHtml, studyTomlHtml, studyTomlSeg} from '../runs/study.js';
+import {conflictBox, restoreBanner, runList, runMeta, runToml, studyHistHtml, studyTomlHtml, studyTomlSeg} from '../runs/study.js';
+import {prereqHtml} from '../runs/view.js';
 import {ONE_TIP, axisValues, buildIds, codeSelHtml, curUnit, errHtml, formCodes, formUnits, pointCount, rangeNoteHtml, runGroupsHtml, scalingBad, scalingBadText, scriptCodesHtml, sfld, sselect, tasksHint, unitCodes, zipOf} from './fields.js';
 import {PROFILERS, buildTargetHtml, buildsHtml, jobAddHtml, jobCardsHtml, jobCaret, jobIsOpen, jobPickHtml, jobProfiles, jobsOf, profCommand, profWarnHtml, profileHtml, progsHtml, runBuildsIntro, runShared, sharedHtml} from './jobs.js';
 import {PH_HELP, USE_KIND, USE_KINDS, callPreviewHtml, srcCheckHtml, useDefault, useNames} from './model.js';
@@ -13,13 +15,23 @@ import {computedValHtml, outFileSelect, outName, placeholdersHtml, pointsHtml, p
 import {FORM_TAB, formChanges, formDirty, matchHtml, readStudyForm} from './read.js';
 import {addRefValue, summaryHtml, usePatchLinesHtml, useWarnHtml} from './summary.js';
 export const step = (n, title, help, body, extra = '') => `<section class="step"><h4><span class="num">${n}</span>${title}${extra}</h4>${help ? `<div class="help">${help}</div>` : ''}${body}</section>`;
+// the machines row with none to tick: no code chosen; the codes chosen built on no machine (Configuration: theirs); or
+// not in the variants chosen
+function noTargetsHtml(fc, codes) {
+  if (!fc.length) return '<span class="cellerr">choose a code first</span>';
+  if (fc.some(x => Object.values((codes[x] || {}).variants || {}).some(ts => ts.length))) return '<span class="cellerr">built nowhere: choose a variant</span>';
+  return `<span class="cellerr">built on no machine</span><span class="meta">: ${fc.length > 1 ? 'their' : 'its'} machines in Configuration → ${fc.map(x => `<a href="${esc(formatRoute({view: 'config', kind: 'codes', name: x}))}">${esc(cT(x))}</a>`).join(', ')}</span>`;
+}
 export function studyEditorHtml(isNew) {
   const f = app.runForm, L = runMeta.locations || [], codes = runMeta.codes || {};
   if (!f) return app.runFormInfo.loadError ? `<div class="banner err">${esc(app.runFormInfo.loadError)}</div>` : '<p class="meta pulse">loading…</p>';
   if (!isNew && runToml && runToml.hist && runToml.name === app.runSel) return studyHistHtml();
   if (!isNew && runToml && runToml.on && runToml.name === app.runSel) return studyTomlHtml();
   const close = isNew ? closeBtn('data-rnew-cancel', 'Close without creating', '') : '';
-  if (isNew && !L.length) return `<div class="editor"><div class="row"><h3>${ico('study')}New study</h3><span style="margin-left:auto">${close}</span></div>
+  const head = `<div class="row"><h3>${ico('study')}New study</h3><span style="margin-left:auto">${close}</span></div>`;
+  const first = isNew && Array.isArray(runList) ? prereqHtml(runMeta, head) : '';  // (no machine or no code: what first, no form)
+  if (first) return first;
+  if (isNew && !L.length) return `<div class="editor">${head}
     <p>First, where studies go: a directory with one directory per study.</p>
     <div class="fields"><label>directory</label><div><input type="text" id="rglob" value="~/studies/*/study.toml" spellcheck="false">
       <div class="hint">* is the study's id (a number: 1, 2, …). Kept in the configuration (${esc(runMeta.config_path || 'shipyard.toml')}).</div></div></div>
@@ -158,7 +170,7 @@ export function studyEditorHtml(isNew) {
         : sfld('variants', '', '', {html: checks('variants', vs.map(v => [v, esc(v), chosen.includes(v)])) || '<span class="meta">none</span>', hint: 'which builds of it (several: each is compared)'})}
       ${buildIds(f).length > 1 ? sfld('run group', '', '', {html: runGroupsHtml(f),
           hint: 'builds with the same number share a run: one job, one job script that runs each (<code>{CODE.env}</code>, <code>{CODE.prefix}</code> of each code; several builds of a code: a <code># shipyard: for CODE</code> block, once per build), a point of each in the results. –: a run of its own (tab Job script: one job script for all, each code’s lines in a <code># shipyard: for CODE</code> block, or a job script each)'}) : ''}
-      ${sfld('machines', '', '', {html: checks('targets', tItems) || '<span class="cellerr">built nowhere: choose a variant</span>', hint: 'where it runs (where the chosen variants are built)'})}
+      ${sfld('machines', '', '', {html: checks('targets', tItems) || noTargetsHtml(fc, codes), hint: 'where it runs (where the chosen variants are built)'})}
       ${sfld('commit', '', '', {html: sselect('commit', f.commit, [['pin', 'the commit when first submitted (later changes of the code do not change the study)'], ['follow', 'whatever the code is when a run is submitted']])})}
     </div>
     <details style="margin-top:14px"${f.hooks || f.array_limit || f.launcher ? ' open' : ''}><summary class="meta">Advanced: how the runs are launched, hooks</summary><div class="fields">

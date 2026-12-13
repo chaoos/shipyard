@@ -10,7 +10,7 @@ import {runPrevBusy, schedulePreview} from '../form/preview.js';
 import {updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, oldHtml, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
-import {buildT, cT, mT, shownVal, tT} from '../lib/names.js';
+import {buildT, cT, mT, nameHtml, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint} from '../lib/paint.js';
 import {listReveal, reveal} from '../lib/reveal.js';
@@ -54,8 +54,24 @@ export async function loadRunLog() {
   } catch (e) { app.runLog = {error: e.message}; }
 }
 export function renderRun() { renderRunList(); renderRunInnerKeep(); }
+// What comes before a study (meta: runMeta): a machine and a code, the steps with links; '' when both are there (a
+// configuration that does not read: its error). head: html above them (the New study's heading)
+export function prereqHtml(meta, head = '') {
+  if (meta.config_error) return `<div class="detail firstrun">${head}<div class="banner err">The configuration does not read: ${esc(meta.config_error)}</div><p class="meta"><a href="#/config">Configuration</a></p></div>`;
+  const ms = Object.keys(meta.machines || {}), cs = Object.keys(meta.codes || {});
+  if (ms.length && cs.length) return '';
+  const links = (kind, ids) => ids.map(id => `<a href="${esc(formatRoute({view: 'config', kind, name: id}))}">${nameHtml(kind, id)}</a>`).join(', ');
+  const step = (ids, kind, what, add) => `<li${ids.length ? ' class="done"' : ''}>${ids.length ? '✓ ' : ''}${what} — ${ids.length ? links(kind, ids) : `<a href="${formatRoute({view: 'config', kind, isNew: true})}">${add}</a>`}</li>`;
+  return `<div class="detail firstrun">${head}<p>A study runs a code configured here, on a machine. First:</p><ol>`
+    + step(ms, 'machines', 'a machine: where it runs (this computer, or a host over ssh)', '+ machine')
+    + step(cs, 'codes', 'a code: a git clone and how to build it', '+ code')
+    + '</ol><p class="meta">then <b>+ New</b>. Run… builds what the runs need.</p></div>';
+}
+const prereqNow = () => Array.isArray(runList) ? prereqHtml(runMeta) : '';  // (the studies in: runMeta is the configuration's)
 export function renderRunList({poll = false} = {}) {
-  const ph = placeholder(runList, {isEmpty: l => !l.length, empty: 'No studies yet: <b>+ New</b>.', retry: 'studies'});  // (loading, failed, none)
+  const ph = placeholder(runList, {isEmpty: l => !l.length, empty: prereqNow() ? 'No studies yet.' : 'No studies yet: <b>+ New</b>.', retry: 'studies'});  // (loading, failed, none; none and nothing to make one of: the panel says what first)
+  const rn = $('#run-list [data-rnew]');
+  if (rn) rn.title = Array.isArray(runList) && !Object.keys(runMeta.codes || {}).length ? 'A study runs a code shipyard builds: add a machine and a code first (Configuration)' : 'Create a study: a directory with a study.toml';
   const q = app.runQ, shown = ph ? [] : runList.filter(st => st.name === app.runSel || studyMatch(st, q, {cT, tT}));  // (the open one stays listed)
   const none = q.trim() && !shown.some(st => st.name !== app.runSel) ? `<p class="meta" style="padding:0 8px">No study matches “${esc(q)}”</p>` : '';
   paint($('#run-items'), `${ph ?? shown.map(runItemHtml).join('') + none}${deletedHtml((runMeta.deleted || []).filter(x => studyMatch(x, q)), {kind: false})}`,
@@ -116,6 +132,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
 function runInnerHtml() {
   if (app.runIdWait !== null) return `<div class="detail">${loadingHtml(`run ${app.runIdWait}`)}</div>`;
   if (app.runNew) return studyEditorHtml(true);
+  if (!app.runSel && Array.isArray(runList) && !runList.length && prereqNow()) return prereqNow();
   if (!app.runSel) return `<div class="detail"><p class="meta">Choose a study, or make one with <b>+ New</b>: a program, where it runs, what varies from run to run (e.g. a strong or weak scaling), the job script and files of a run, and what to take from its output.</p></div>`;
   const d = app.runData;
   if (!d) {  // (loading: its title from the list, no buttons; the studies could not be: nor the study)
