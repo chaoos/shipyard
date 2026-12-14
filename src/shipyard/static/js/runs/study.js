@@ -11,7 +11,8 @@ import {isFailed} from '../lib/load.js';
 import {toast} from '../lib/toast.js';
 import {$, MEANWHILE, agoT, api, badge, cls, conflictHtml, esc, fmtWhen, ico} from '../lib/util.js';
 import {connLost, outage, refreshSoon} from '../live.js';
-import {go, view} from '../nav.js';
+import {dirtyHere, go, view} from '../nav.js';
+import {plotDirty} from '../plot/data.js';
 import {RUN_FAILED, countEntries, runStateLabel} from './facts.js';
 import {brRefresh, loadRunLog, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
 import {loadVerify} from './verify.js';
@@ -120,7 +121,7 @@ export async function loadRun(now) {
   clearTimeout(runLater);
   runAt = Date.now();
   // (another study chosen while this one loads: its answers dropped, nothing drawn; the loadRun of the switch draws it)
-  const want = app.runSel, moved = () => app.runSel !== want;
+  const want = app.runSel, moved = () => app.runSel !== want, wasFailed = isFailed(app.runData);
   try {
     const st = await api('/api/studies');
     runList = st.studies; runMeta = st; setTitles(st.titles);
@@ -167,7 +168,10 @@ export async function loadRun(now) {
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = app.runData && app.runData.runs && [...app.runData.runs, ...(app.runData.gone || [])].some(r => r.run && r.run.state === 'running');
   renderRunList({poll: !now});  // (now: asked for, not a poll's)
-  const form = app.runNew || (app.runSel && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error)));  // (the form, Post-process, Plot: only when asked)
+  // (a failure drawn in place of the form, Post-process or Plot, as the poll found it, and they again once it is over:
+  // unless changes not saved are there)
+  const failing = (wasFailed || isFailed(app.runData)) && !dirtyHere() && !plotDirty();
+  const form = app.runNew || (app.runSel && !failing && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error)));  // (the form, Post-process, Plot: only when asked)
   if (!now && !reload && (form || typing || (key === app.runShown && !running))) return;
   app.runShown = key;
   renderRunInnerKeep({poll: !now});

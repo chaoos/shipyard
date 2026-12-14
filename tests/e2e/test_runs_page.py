@@ -288,6 +288,17 @@ class RunsListTest(PageTest):
     expect(pg.locator("#vhist-dlg h4")).to_contain_text("gone1")
     self.not_found(pg)
 
+  def test_gone_while_on_settings(self):
+    """A study removed while its form is open (nothing changed in it): a poll says so; back again: its form."""
+    pg = self.open("#/runs/list-24/settings", wait="#study-form")
+    pg.route("**/api/study/list-24*", lambda r: r.fulfill(status=404, content_type="application/json", body=json.dumps({"error": "Not found: No study 'list-24'"})))
+    pg.route("**/api/studies", lambda r: (lambda a: r.fulfill(response=a, body=json.dumps({**a.json(), "studies": [s for s in a.json()["studies"] if s["name"] != "list-24"]})))(r.fetch()))
+    expect(pg.locator("#run-view")).to_contain_text("No study list-24 here", timeout=15000)
+    pg.unroute("**/api/study/list-24*")
+    pg.unroute("**/api/studies")
+    expect(pg.locator("#study-form")).to_have_count(1, timeout=15000)
+    self.assertGreaterEqual(self.not_found(pg), 1)
+
   def test_filter_box_stays_when_list_scrolls(self):
     pg = self.at(1400, 600, "#/runs/list-01")
     pg.eval_on_selector("#run-list", "e => { e.scrollTop = e.scrollHeight; }")
