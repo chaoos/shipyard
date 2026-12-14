@@ -5,7 +5,7 @@ import {app} from '../app.js';
 import {$} from '../lib/util.js';
 import {subToggle} from './commands.js';
 import {cfgData} from './list.js';
-import {countProblem, envNameProblem, titleProblem, varsProblems} from './rules.js';
+import {countProblem, envNameProblem, fieldMessage, titleProblem, varsProblems} from './rules.js';
 // where a field's messages go: after it (an editor, a combo box: after its frame; a block's name: after the block's line)
 const anchor = el => el.matches('[data-key], [data-key2]') ? el.closest('.row') : el.closest('.ced, .combo') || el;
 function marksOf(el) {
@@ -64,9 +64,6 @@ function fieldAt(ed, path) {
   const el = block && own(block, k);
   return el && el.type !== 'hidden' ? el : null;
 }
-// the server's message at its field: without the machine or code (and block) it names ('machines.local flags, line 1:
-// …': 'flags, line 1: …')
-const PREFIX = /^(machines|codes)\.[\w-]+(\.(envs|on|variants)\.[^\s:]+|\.by\.[^\s:.]+\.[^\s:]+|\.title)?(:\s*|\s+)/;
 // A server's error (an ApiError: data.path) marked at its field, its block opened: the field, or null (none there);
 // draft: of the draft check (its next answer takes it away)
 export function markCfgErrors(err, draft = false) {
@@ -74,7 +71,7 @@ export function markCfgErrors(err, draft = false) {
   const el = ed && Array.isArray(path) && path.length ? fieldAt(ed, path) : null;
   if (!el) return null;
   for (let s = el.closest('.sub.coll.closed'); s; s = s.parentElement.closest('.sub.coll.closed')) subToggle(s, true);
-  if (!marksOf(el).some(m => m.classList.contains('cli'))) setMark(el, 'srv', String(err.message || '').replace(PREFIX, ''), {draft});  // (the page's own said it)
+  if (!marksOf(el).some(m => m.classList.contains('cli'))) setMark(el, 'srv', fieldMessage(err.message), {draft});  // (the page's own said it)
   return el;
 }
 // the server's marks gone: of a field typed in (el), or the draft check's (no error now)

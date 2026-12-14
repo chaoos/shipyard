@@ -1,5 +1,6 @@
 // The configuration editor's own checks of a value as it is typed, in the server's words (forms.py, names.py, the
-// title's rule of editing.py): each the problem, null if none. No imports: node tests them (tests/unit/test_page_logic.py)
+// title's rule of editing.py): each the problem, null if none; and the server's message as its field shows it. No
+// imports: node tests them (tests/unit/test_page_logic.py)
 
 // How many [ ] and { } are open at the end of text, outside of strings and # comments (forms.bracket_depth)
 function bracketDepth(text) {
@@ -52,3 +53,6 @@ export function titleProblem(text, kind, id, titles, isNew) {
 const VARIANT_RULE = 'letters, digits, _, -, . and : (not first), parts separated by /';
 const VARIANT_RE = /^[\p{L}\p{N}_-][\p{L}\p{N}_.:-]*(?:\/[\p{L}\p{N}_-][\p{L}\p{N}_.:-]*)*$/u;
 export const envNameProblem = text => { const t = String(text || '').trim(); return !t ? 'a name: ' + VARIANT_RULE : VARIANT_RE.test(t) ? null : VARIANT_RULE; };
+// a server's message at its field: without the machine or code (and block) it names ('machines.local flags, line 1:
+// …': 'flags, line 1: …'); a block's name has no spaces, but may have : and / (gnu:12, a100/st26)
+export const fieldMessage = msg => String(msg || '').replace(/^(machines|codes)\.[\w-]+(\.(envs|on|variants)\.\S+|\.by\.[^\s.]+\.\S+|\.title)?(:\s*|\s+)/, '');

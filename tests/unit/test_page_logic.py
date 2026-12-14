@@ -4,6 +4,7 @@ counts, the outdated runs counted, the studies' filter), a study's counts as chi
 and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js), where a problem is in the study's
 form (form/spots.js), the configuration editor's checks as typed (config/rules.js)."""
 
+import json
 import re
 import unittest
 
@@ -356,7 +357,7 @@ class RulesTest(unittest.TestCase):
     return run_js("config/rules.js", expr)
 
   def test_imports_without_a_dom(self):
-    self.assertEqual(self.js("Object.keys(m).sort()"), ["countProblem", "envNameProblem", "titleProblem", "varsProblems"])
+    self.assertEqual(self.js("Object.keys(m).sort()"), ["countProblem", "envNameProblem", "fieldMessage", "titleProblem", "varsProblems"])
 
   def test_vars(self):
     """Every problem with its line, as forms.parse_vars says it; a list over several lines is one entry (its brackets
@@ -389,6 +390,20 @@ class RulesTest(unittest.TestCase):
     self.assertEqual(self.js("['/x', ':x', 'a b', 'gnu/12', 'gnu:12', 'default', 'é'].map(m.envNameProblem)"),
                      [rule, rule, rule, None, None, None, None])
     self.assertEqual(self.js("m.envNameProblem('')"), "a name: " + rule)
+
+  def test_field_message(self):
+    """The server's message at its field: without the machine or code and the block it names (whose name may have :
+    and /), the rest as it is."""
+    msgs = ["machines.local flags, line 1: KIND = -flag", "machines.beverin.envs.mi300/gnu-25.07:v12 flags, line 1: KIND",
+            "machines.m.envs.e run: runs at once: a number, 1 or more", "codes.m.variants.gnu:12: build only these targets: b!",
+            "codes.m.on.jureca%a100/st:v1 vars, line 1: expected name = value", "codes.m.by.gpu.nvidia: tunnel: all",
+            "machines.m: max_builds must be a number of builds (1 or more)", 'machines.3.title: "x" is the id of machine x',
+            "a title: the name shown (the id is given: 1)"]
+    self.assertEqual(self.js(f"{json.dumps(msgs)}.map(m.fieldMessage)"),
+                     ["flags, line 1: KIND = -flag", "flags, line 1: KIND", "run: runs at once: a number, 1 or more",
+                      "build only these targets: b!", "vars, line 1: expected name = value", "tunnel: all",
+                      "max_builds must be a number of builds (1 or more)", '"x" is the id of machine x',
+                      "a title: the name shown (the id is given: 1)"])
 
 
 class PathTest(unittest.TestCase):
