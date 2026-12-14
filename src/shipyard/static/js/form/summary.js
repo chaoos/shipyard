@@ -7,8 +7,9 @@ import {runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {formCheckOf} from './check.js';
 import {TAB_NAME} from './editor.js';
-import {axisValues, errHtml, pointCount, probHtml, scalingBad, splitVals} from './fields.js';
+import {axisValues, errHtml, probHtml, scalingBad, splitVals} from './fields.js';
 import {jobMachines, jobsOf, onScriptWide, profOf} from './jobs.js';
+import {countHtml, programSpots} from './marks.js';
 import {USE_KIND, useNames, useText} from './model.js';
 import {ptAdded, ptMark} from './patch.js';
 import {runPrevBusy, schedulePreview} from './preview.js';
@@ -154,10 +155,11 @@ export function summaryHtml(f = readStudyForm()) {
     if (j.profile.tool && !(j.script || '').includes('{profile}')) missing.push(['script', `{profile} in ${w} (where the profiler goes)`]);
     if (j.profile.tool === 'custom' && !(j.profile.command || '').trim()) missing.push(['script', `the profiler's command of ${w}`]);
   });
+  for (const sp of programSpots(f)) missing.push(['script', `the program to run (PROGRAM in ${sp.label}, line ${sp.line})`, sp]);
   for (const [k, P] of Object.entries(app.runProf)) if (P.out && P.out.results && P.out.results.some(r => !r.ok)) missing.push(['script', `${P.out.tool} on ${P.out.results.filter(r => !r.ok).map(r => tT(r.target)).join(', ')}`]);
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
   const ck = formCheckOf(), ckErrs = ck ? ck.errors || [] : [];  // (what Save would refuse: form/check.js)
-  const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w]) => `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
+  const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w, sp]) => sp ? `<a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there">${esc(w)}</a>` : `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
     : ckErrs.length ? `<div class="banner err">${itemsHtml(ckErrs, e => e.tab ? `${esc(e.msg)} <a class="errgo" data-sftab="${e.tab}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>` : errHtml(e.msg), 6)}</div>`
     : probs.length ? `<div class="banner err">${itemsHtml(probs, probHtml, 6)}</div>`
     : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${app.runTest ? ` · Slurm test: ${esc(app.runTest.ok ? 'accepted' : app.runTest.ok === false ? 'refused' : app.runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
@@ -174,7 +176,7 @@ export function summaryHtml(f = readStudyForm()) {
     ${row('scaling', 'varies', esc(scalingText(n.scaling)))}
     ${row('other values', 'varies', n.axes.length ? n.axes.map(a => `<code>${esc(axisText(a))}</code>`).join('<br>') : none)}
     ${row('used as', 'varies', n.uses.length ? n.uses.map(u => `<code>${esc(useText(u))}</code>${USE_KIND[u.as] && USE_KIND[u.as][1] === 'build' ? ' <span class="pill build">a build per value</span>' : ''}`).join('<br>') : '<span class="meta">only as placeholders</span>')}
-    ${row('runs', 'varies', pointCount(f) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
+    ${row('runs', 'varies', countHtml(f, ['varies', 'repeats']) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
     ${row('builds', 'build', (o => !o || o.error || !o.builds ? '<span class="meta">see <a data-sftab="build">Build</a></span>' : (bs => `${bs.filter(b => b.state === 'up to date').length} of ${bs.length} built` + [['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed']].map(([s, l]) => (k => k ? `, ${k} ${l}` : '')(bs.filter(b => b.state === s).length)).join('') + (app.runBuilds.sent !== JSON.stringify(f) ? ' <span class="meta">(before your last changes)</span>' : ''))(o.builds))(app.runBuilds.out))}
     ${row(jobsOf(n).length ? `job script 1` : 'job script', 'script', `${jobsOf(n).length ? `for ${jobMachines(n, 0).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ` : ''}${sb.length ? sb.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>'}<div>${res}</div>`)}
     ${n.profile.tool ? row(jobsOf(n).length ? 'profiling 1' : 'profiling', 'script', `<code>${esc(profText(n.profile))}</code>${profOf(0).out && profOf(0).out.results ? ' · ' + profOf(0).out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(tT(r.target))}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}

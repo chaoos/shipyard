@@ -5,6 +5,7 @@ import {toast} from '../lib/toast.js';
 import {$, esc, mdHtml} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {plotDirty} from '../plot/data.js';
+import {showScriptUnit} from '../runs/events.js';
 import {loadPost, postDirty} from '../runs/post.js';
 import {loadStudyForm, runToml} from '../runs/study.js';
 import {renderRun} from '../runs/view.js';
@@ -64,6 +65,7 @@ export async function errGo(sp) {  // (Settings, the form, the field: the line o
     runToml.on = false; runToml.hist = false; app.runFormDirty = false; app.runFormErr = null;
     renderRun();
   }
+  if (sp.unit && app.runForm && sp.unit !== curUnit(app.runForm).key) showScriptUnit(sp.unit);  // (another job script: shown first)
   await new Promise(r => setTimeout(r, 30));  // (the code editors set up first: they move their textarea)
   const at = errField(sp);
   if (!at) return toast(sp.ph ? `{${sp.ph}} is not in the study's settings: it is in the configuration (the machine's or the code's run settings)` : 'Not found in the study\'s settings', 7000);
@@ -103,7 +105,7 @@ export const sselect = (key, value, opts) => `<select data-s="${key}">${opts.map
 // values as typed (as the server's parse_list): separated by commas or new lines (else spaces); start:stop:step (or
 // start:stop) its whole numbers, stop included (4:16:4: 4, 8, 12, 16); one in quotes as it is
 const RANGE_RE = /^\s*(-?\d+)\s*:\s*(-?\d+)\s*(?::\s*(-?\d+)\s*)?$/;
-function rangeVals(x) {  // (null: not a range; {error}: one that gives no values)
+export function rangeVals(x) {  // (null: not a range; {error}: one that gives no values)
   const m = RANGE_RE.exec(x);
   if (!m) return null;
   const a = +m[1], b = +m[2], k = m[3] !== undefined ? +m[3] : 1;
@@ -113,7 +115,7 @@ function rangeVals(x) {  // (null: not a range; {error}: one that gives no value
   if (n > 10000) return {error: `${x.trim()}: ${n} values (at most 10000)`};
   return Array.from({length: n}, (_, i) => String(a + i * k));
 }
-const splitRaw = t => (/[,\n]/.test(t || '') ? String(t).split(/[,\n]+/) : String(t || '').trim().split(/\s+/)).filter(x => x.trim());
+export const splitRaw = t => (/[,\n]/.test(t || '') ? String(t).split(/[,\n]+/) : String(t || '').trim().split(/\s+/)).filter(x => x.trim());
 export const splitVals = t => splitRaw(t).flatMap(x => { const r = rangeVals(x); return r && !r.error ? r : [x]; });
 export const axisValues = a => splitVals(a.values);
 // under a value's field: what its ranges give (4:16:4 = 4, 8, 12, 16), or what is wrong with one
@@ -129,7 +131,7 @@ export function rangeNoteHtml(t) {
 const NUM_RE = '\\d+(?:\\.\\d*)?(?:e[+-]?\\d+)?';
 export const scalingBad = (text, k) => splitVals(text).map(x => x.trim()).filter(x =>
   !(k === 'counts' ? /^0*[1-9]\d*(?:\s*x\s*0*[1-9]\d*)*$/i : new RegExp(`^${NUM_RE}(?:\\s*x\\s*${NUM_RE})*$`, 'i')).test(x));
-export const scalingBadText = (bad, k) => bad.length ? `${bad.map(x => `<code>${esc(x)}</code>`).join(', ')}: ${k === 'counts' ? 'not a whole number (4) or a grid (2x2x1)' : 'not a number or a grid (256x256x256)'}${bad.some(x => /^x|x$|xx/i.test(x)) ? ' (an x too many)' : ''}` : '';
+export const scalingBadText = (bad, k, code = x => `<code>${esc(x)}</code>`) => bad.length ? `${bad.map(code).join(', ')}: ${k === 'counts' ? 'not a whole number (4) or a grid (2x2x1)' : 'not a number or a grid (256x256x256)'}${bad.some(x => /^x|x$|xx/i.test(x)) ? ' (an x too many)' : ''}` : '';
 export function markScaling(inp) {  // (the field red, and what does not read below it)
   const k = inp.dataset.s.split('.')[1], bad = scalingBad(inp.value, k), m = inp.closest('.vrow') && inp.closest('.vrow').querySelector(`[data-scbad="${k}"]`);
   inp.classList.toggle('invalid', bad.length > 0);

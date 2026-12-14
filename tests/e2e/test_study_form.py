@@ -6,6 +6,7 @@ import tomllib
 import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules
+from tests.support import DEMO_JOB
 
 ON = re.compile(r"\bon\b")
 HASERR = re.compile(r"\bhaserr\b")
@@ -78,8 +79,22 @@ class StudyFormTest(PageTest):
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
     for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo", "stale", "live"):
       sb.add_study(name)
-    for name in ("ckfiles", "ckfast", "ckleave", "mark1", "mark2", "mark3", "mark4", "mark5"):
+    for name in ("ckfiles", "ckfast", "ckleave", "mark1", "mark2", "mark3", "mark4", "mark5", "count1", "count2"):
       sb.add_study(name)
+    sb.add_study("count3", """\
+      name = "count3"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [axes]
+      n = [1, 2, 5]
+      L = [12]
+
+      [computed]
+      loc = "L / n"
+      """, DEMO_JOB.replace("--n {n}", "--n {n} --loc {loc}"))
+    sb.add_study("progc", script=DEMO_JOB.replace("{env}", "{env}\n# e.g. {launcher} {prefix}/bin/PROGRAM"))
     sb.add_study("scal", """\
       name = "scal"
       code = "demo"
@@ -506,6 +521,82 @@ class StudyFormTest(PageTest):
     expect(ced).to_have_css("border-top-color", pg.evaluate("getComputedStyle(document.querySelector('.fielderr')).color"))
     expect(pg.locator("#study-form [data-fmark]")).to_contain_text("{nodse}")
     expect(pg.locator('#study-form .stabs [data-sftab="script"]')).to_have_class(HASERR)
+
+  # the count of runs
+  def test_count_line_dash_on_bad_values(self):
+    """Values 1:10:0 (a step of 0): no count of runs, '–' and why; put right, the count is back."""
+    pg = self.settings("count1", "varies")
+    self.refusals_expected(pg)
+    count = pg.locator("#sf-count")
+    expect(count).to_contain_text("2 points")
+    self.axis_values(pg).fill("1:10:0")
+    expect(count).to_contain_text("–")
+    expect(count).to_contain_text("a step of 0")
+    self.assertNotIn("runs</b>", count.inner_html())
+    self.axis_values(pg).fill("1, 2")
+    expect(count).to_contain_text("2 points")
+    expect(count).not_to_contain_text("–")
+    page_modules(pg)
+    self.assertEqual(pg.evaluate("""[{repeats: '0'}, {repeats: ' 3 ', warmup: 'x'}, {axes: [{name: 'n', values: ''}]}, {axes: [{name: '', values: '1:2:0'}]},
+      {scaling: {kind: 'strong', over: 'nodes', counts: '1, 2xx2', size: '8'}}, {repeats: '', warmup: '', axes: [{name: 'n', values: '4:16:4'}]}].map(shipyard.countBlock)"""),
+      ["repeats: a number (1 or more)", "warm-up repeats: a number below the repeats (3)", "n: its values", "", "2xx2: not a whole number (4) or a grid (2x2x1) (an x too many)", ""])
+
+  def test_count_line_dash_on_bad_repeats(self):
+    """Repeats -3: no count on Repeats nor in the Summary, '–' and why; repeats 2: the count is back."""
+    pg = self.settings("count2", "repeats")
+    self.refusals_expected(pg)
+    field, count = pg.locator('#study-form [data-s="repeats"]'), pg.locator("#sf-rcount")
+    field.fill("-3")
+    expect(count).to_contain_text("–")
+    expect(count).to_contain_text("repeats")
+    self.tab(pg, "summary")
+    expect(pg.locator('[data-sfpanel="summary"] tr', has=pg.locator('th a[data-sftab="varies"]', has_text="runs"))).to_contain_text("–")
+    self.tab(pg, "repeats")
+    field.fill("2")
+    expect(count).to_contain_text("= 4 runs")
+    self.assertIn("= <b>4 runs</b>", count.inner_html())
+
+  def test_count_kept_with_a_problem_of_one_point(self):
+    """A computed value that does not divide for one point (n = 5): a problem of that run only, the count stays."""
+    pg = self.settings("count3", "varies")
+    page_modules(pg)
+    pg.wait_for_function("() => (shipyard.app.runPrev && shipyard.app.runPrev.runs || []).some(r => (r.problem || '').includes('does not divide'))")
+    expect(pg.locator('#study-form [data-srow="computed"] [data-r="expr"]')).to_have_class(FERR)  # (marked, not blocking)
+    expect(pg.locator("#sf-count")).to_contain_text("3 points")
+    expect(pg.locator("#sf-count")).not_to_contain_text("–")
+
+  # PROGRAM of the example
+  def test_new_study_program_is_missing(self):
+    """A new study's example job script runs PROGRAM: 'Still missing' names it, the Job script tab '!'; its link
+    selects it; put right, both go."""
+    pg = self.open("#/runs")
+    self.refusals_expected(pg)  # (the preview of the form before a machine is ticked: no runs)
+    pg.locator("#run-list [data-rnew]").click()
+    form = pg.locator("#study-form")
+    expect(form.locator("h3")).to_contain_text("New study")
+    self.tab(pg, "summary")
+    banner = pg.locator('[data-sfpanel="summary"] .banner.err')
+    expect(banner).to_contain_text("PROGRAM")
+    tab = form.locator('.stabs [data-sftab="script"]')
+    expect(tab).to_have_class(HASERR)
+    banner.locator("a.errgo", has_text="PROGRAM").click()
+    expect(tab).to_have_class(ON)
+    script = form.locator('textarea[data-s="script"]')
+    expect(script).to_be_focused()
+    self.assertIn("PROGRAM", script.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)"))
+    script.evaluate("e => { e.value = e.value.replace('PROGRAM', 'demo'); e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    expect(tab).not_to_have_class(HASERR)
+    self.tab(pg, "summary")
+    expect(pg.locator('[data-sfpanel="summary"]')).not_to_contain_text("PROGRAM")
+
+  def test_program_in_a_comment_is_not_missing(self):
+    """PROGRAM only in a comment of the job script: not missing, no '!' on the Job script tab."""
+    pg = self.settings("progc", "summary")
+    page_modules(pg)
+    self.assertIn("bin/PROGRAM", pg.evaluate("shipyard.readStudyForm().script"))
+    expect(pg.locator('[data-sfpanel="summary"] table.kv').first).to_be_visible()
+    expect(pg.locator('[data-sfpanel="summary"]')).not_to_contain_text("PROGRAM")
+    expect(pg.locator('#study-form .stabs [data-sftab="script"]')).not_to_have_class(HASERR)
 
   # the draft check (/api/studies/check)
   def checked(self, pg):

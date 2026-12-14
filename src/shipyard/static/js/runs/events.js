@@ -1,8 +1,9 @@
 // The study view's handlers, kept whole: input, focus, change and click (the runs' actions and the form's)
 import {app} from '../app.js';
 import {formCheck} from '../form/check.js';
-import {curUnit, errGo, formUnits, markScaling, pointCount} from '../form/fields.js';
+import {curUnit, errGo, formUnits, markScaling} from '../form/fields.js';
 import {PROFILERS, autoPrograms, buildKey, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, lookPrograms, profCheck, saveStudy, sharedLoad} from '../form/jobs.js';
+import {paintCounts} from '../form/marks.js';
 import {callPreviewHtml, exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
 import {loadPreview, schedulePreview, showFormTab, sourcePreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
 import {formChanges, formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
@@ -24,6 +25,13 @@ import {loadVerify, verifyGate} from './verify.js';
 // focus kept there, so what is typed next goes in; or after 0 ms, the focus going nowhere. Read from app.runForm
 // meanwhile, which has the change (readStudyForm draws it first).
 function deferRender() { clearTimeout(app.sfPending); app.sfPending = setTimeout(flushRender, 0); }
+// Several job scripts (a code's builds that run alone, a run group): this one's shown
+export function showScriptUnit(key) {
+  app.runForm = readStudyForm(); app.sfScriptCode = key;
+  app.runProgs.build = null; app.runProgs.out = null; app.runProgs.key = null;
+  app.runForm.script = (app.runForm.scripts || {})[key] ?? app.runForm.script;
+  renderRunInnerKeep(); autoPrograms(); return schedulePreview(100);
+}
 export function flushRender(opts = {}) {
   clearTimeout(app.sfPending); app.sfPending = null;
   renderRunInnerKeep(opts); schedulePreview(100);
@@ -60,7 +68,7 @@ export function wireRunView() {
     if (ev.target.dataset.s === 'build_target' || ev.target.dataset.btcode) {  // (other targets: other builds, their state)
       clearTimeout(app.runBuilds.timer); app.runBuilds.timer = setTimeout(() => { if ($('#study-form') && app.runFormTab === 'build') loadBuilds(); }, 700); }
     app.runFormDirty = true;  // (the head follows: updateFormTabs)
-    for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
+    paintCounts();
     const up = ev.target.closest('[data-upatches]');
     if (up) up.querySelector('summary').textContent = [...up.querySelectorAll('[data-upatch]:checked')].map(x => x.value).join(', ') || 'choose…';
     const mv = ev.target.closest('[data-mvals]');
@@ -149,7 +157,7 @@ export function wireRunView() {
         if (untouched && app.runForm.script === app.runForm._tmpl) app.runForm.script = app.runForm._tmpl = scriptTemplate(app.runForm);
         return deferRender();
       }
-      for (const id of ['#sf-count', '#sf-rcount']) { const c = $(id); if (c) c.innerHTML = pointCount(readStudyForm()); }
+      paintCounts();
       updateFormTabs(); formCheck.kick();
       return schedulePreview();
     }
@@ -242,8 +250,8 @@ export function wireRunView() {
     const scd = t.closest('[data-sfscode], [data-sfscopy]');
     if (scd && $('#study-form')) {  // (several codes: another code's job script, or a copy of it in the one shown)
       app.runForm = readStudyForm();
-      if (scd.dataset.sfscode !== undefined) { app.sfScriptCode = scd.dataset.sfscode; app.runProgs.build = null; app.runProgs.out = null; app.runProgs.key = null; app.runForm.script = (app.runForm.scripts || {})[app.sfScriptCode] ?? app.runForm.script; }
-      else { app.runForm.script = (app.runForm.scripts || {})[scd.dataset.sfscopy] ?? app.runForm.script; if (app.runForm.scripts) app.runForm.scripts[curUnit(app.runForm).key] = app.runForm.script; }
+      if (scd.dataset.sfscode !== undefined) return showScriptUnit(scd.dataset.sfscode);
+      app.runForm.script = (app.runForm.scripts || {})[scd.dataset.sfscopy] ?? app.runForm.script; if (app.runForm.scripts) app.runForm.scripts[curUnit(app.runForm).key] = app.runForm.script;
       renderRunInnerKeep(); autoPrograms(); return schedulePreview(100);
     }
     if (t.closest('[data-sprogs]')) return lookPrograms();
