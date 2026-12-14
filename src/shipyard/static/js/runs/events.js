@@ -374,7 +374,8 @@ export function wireRunView() {
       if (app.runTab === 'plot') loadPlotData();
       return;
     }
-    const rc = t.closest('[data-rid]');
+    const rc = t.closest('[data-rid]'), ln = t.closest('a[href]:not(.rclink)');
+    if (rc && ln && rc.contains(ln)) return;  // (a link in a run's cell, to its build: it goes there, the run not opened)
     if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; app.runReveal = true; syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }
     const bw = t.closest('[data-brwhere]');
     if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }

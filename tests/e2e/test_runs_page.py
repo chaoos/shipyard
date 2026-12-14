@@ -2,7 +2,8 @@
 left dropped); the list of studies in view (sticky, its own scroll, the study chosen in its sight; narrow: a short box
 above the study; the filter, two lines a study, the deleted ones readable); the points chosen (a box ticks all
 repeats of its point, tick-all, shift-click ranges, clear); the counts of the list and the header the same; the
-outdated runs counted as runs, their tick per study; a run's detail: when it ran, its values."""
+outdated runs counted as runs, their tick per study; a run's detail: when it ran, its values; a run that never ran
+(its build failed): its build a link, no output asked for."""
 
 import json
 import re
@@ -522,6 +523,47 @@ class RunsPageTest(Runs, PageTest):
     self.assertIn("finished:", meta.locator("span[title*='finished:']").get_attribute("title"))
     expect(pg.locator("#run-detail .runvals")).to_contain_text("time = 0.5")
     self.assertIn("time = 0.5", pg.locator(f'#run-view td.rc[data-rid="{rid}"] .why.mono').get_attribute("title"))
+
+  def test_never_ran(self):
+    """A run whose build failed (no job, no directory): its build a link in the cell, its detail says it never ran (no
+    output, files or directory, nothing asked for); the link goes to the build without opening the run."""
+    rid = self.run_id()
+
+    def plan(route):  # (the study's plan only: its run of n=1 rep 1 as one that never ran)
+      d = route.fetch().json()
+      for r in d["runs"]:
+        if r["run"] and r["run"]["id"] == rid:
+          r["run"].update(state="failed", error="build 7 of demo@local%default failed: exit code 1", run_dir=None, job=None)
+      route.fulfill(json=d)
+    pg = self.open("#/runs/rp", wait="#run-view td.rc", setup=lambda p: p.route(re.compile(r"/api/study/rp(\?|$)"), plan))
+    page_modules(pg)
+    logs = []
+    pg.on("request", lambda r: f"/api/run/{rid}/log" in r.url and logs.append(r.url))
+    td = pg.locator(f'#run-view td.rc[data-rid="{rid}"]')
+    link = td.locator("a[href='#/build/7']")
+    expect(link).to_have_count(1)
+    td.locator(".badge").first.click()
+    det = pg.locator("#run-detail")
+    expect(det).to_contain_text("It never ran")
+    expect(det.locator("[data-logtab]")).to_have_count(0)
+    self.assertNotIn(" · default", det.inner_text())
+    expect(det.locator(".banner.err a[href='#/build/7']")).to_have_count(1)
+    self.assertEqual(logs, [])
+    pg.locator('#run-detail [data-run="closelog"]').click()
+    expect(det).to_have_count(0)
+    pg.evaluate("document.addEventListener('click', () => { window.pickAtClick = shipyard.app.runPick; })")  # (after the page's own)
+    link.click()
+    pg.wait_for_function("location.hash === '#/build/7'")
+    self.assertIsNone(pg.evaluate("window.pickAtClick"))
+    pg.errors = [e for e in pg.errors if "404" not in e]  # (no build 7 here)
+
+  def test_log_tabs_still_work(self):
+    """A log tab (a link in the detail, not in a cell): still switches the tab."""
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    self.open_run(pg, self.run_id("n=3"))
+    tab = pg.locator("#run-detail [data-logtab='stderr']")
+    tab.click()
+    expect(tab).to_have_class(re.compile(r"\bon\b"))
 
   def test_route_reveals_run(self):
     """A run's route (a link, back): its detail in sight and focused, as when clicked."""

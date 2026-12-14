@@ -235,6 +235,19 @@ class RunFactsTest(unittest.TestCase):
       m.studyMatch({st}, 'kokkos'), m.studyMatch({{name: 'x', code: 'demo'}}, 'dem'), m.studyMatch({{name: 'x', title: 'x'}}, 'y')]""")
     self.assertEqual(got, [True, False, True, False])
 
+  def test_never_ran(self):
+    """A failed run without a job or a directory never ran (its build failed); one that ran, or did not fail: did."""
+    got = run_js("runs/facts.js", """[m.neverRan({state: 'failed', run_dir: null, job: null}), m.neverRan({state: 'failed', run_dir: '/x', job: '5'}),
+      m.neverRan({state: 'completed', run_dir: null, job: null}), m.neverRan(null)]""")
+    self.assertEqual(got, [True, False, False, False])
+
+  def test_build_links(self):
+    """'build N' in an escaped text: a link to that build in Builds; other words as they were."""
+    got = run_js("runs/facts.js", "m.buildLinks('build 242 of demo@x failed')")
+    self.assertIn('href="#/build/242"', got)
+    self.assertTrue(got.endswith('</a> of demo@x failed'), got)
+    self.assertEqual(run_js("runs/facts.js", "m.buildLinks('rebuild 3, builds 4')"), 'rebuild 3, builds 4')
+
 
 class CountChipsTest(unittest.TestCase):
   """A study's counts as the list and its header show them: one order, the outdated and gone runs apart, the kept

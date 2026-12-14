@@ -1,5 +1,9 @@
 // What a run is, read one way everywhere: whether it is outdated, its state's place among the counts; the studies' filter (pure: no imports)
 export const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
+// a run that never ran (its build failed: no job, no directory on the machine): nothing to look at there
+export const neverRan = x => !!x && !x.run_dir && !x.job && RUN_FAILED.includes(x.state);
+// 'build N' in a text already escaped: a link to that build in Builds (its log)
+export const buildLinks = html => html.replace(/\bbuild (\d+)\b/g, '<a href="#/build/$1" title="Build $1 in the Builds view: its log">build $1</a>');
 // why a run is not as it would run now: of a run of the plan (r.run.outdated) or of /runs and /process (r.outdated)
 export const outdatedOf = x => (x && x.run && x.run.outdated) || (x && x.outdated) || [];
 export const isOutdated = x => outdatedOf(x).length > 0;
