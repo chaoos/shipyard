@@ -5,6 +5,7 @@ import json
 import re
 import tomllib
 
+from .common import FieldError
 from .config import BY_DEFAULT, BY_UNSET, TARGET_NAME, TUNNEL_HOST, as_lines
 from .names import VARIANT_RE, VARIANT_RULE
 
@@ -179,8 +180,9 @@ def bracket_depth(text: str) -> int:
   return depth
 
 
-def parse_vars(text: str, where: str) -> dict:
-  """name = value lines; a value is TOML ("text", 42, true, a list over several lines) or else plain text."""
+def parse_vars(text: str, where: str, path=None) -> dict:
+  """name = value lines; a value is TOML ("text", 42, true, a list over several lines) or else plain text. A bad
+  one: a FieldError at path (the form's keys down to the field)."""
   out, first, entries, cur = {}, {}, [], None
   for n, line in enumerate((text or "").splitlines(), 1):
     if cur and bracket_depth(cur[1]) > 0:  # (a list or table that goes on)
@@ -196,12 +198,12 @@ def parse_vars(text: str, where: str) -> dict:
     entries.append(cur)
   for n, line in entries:
     if "=" not in line:
-      raise ValueError(f"{where}, line {n}: expected name = value")
+      raise FieldError(f"{where}, line {n}: expected name = value", path)
     k, v = (x.strip() for x in line.split("=", 1))
     if not re.fullmatch(r"[A-Za-z_]\w*", k):
-      raise ValueError(f"{where}, line {n}: {k!r} is no name (letters, digits, _)")
+      raise FieldError(f"{where}, line {n}: {k!r} is no name (letters, digits, _)", path)
     if k in first:
-      raise ValueError(f"{where}, line {n}: {k} again (first on line {first[k]})")
+      raise FieldError(f"{where}, line {n}: {k} again (first on line {first[k]})", path)
     first[k] = n
     try:
       out[k] = tomllib.loads(f"x = {v}")["x"]  # a TOML value: "text", 42, true, ["a", "b"]
@@ -209,7 +211,7 @@ def parse_vars(text: str, where: str) -> dict:
         out[k] = v  # (a date or time: the text as it is)
     except tomllib.TOMLDecodeError as e:
       if v.startswith(("[", "{")) or "\n" in v:
-        raise ValueError(f"{where}, line {n} ({k}): {e}") from None
+        raise FieldError(f"{where}, line {n} ({k}): {e}", path) from None
       out[k] = v  # else the text as it is
   return out
 
@@ -239,8 +241,8 @@ def run_form(r: dict) -> dict:
           "run_parallel": str(r.get("parallel", "")), "run_vars": vars_text(r.get("vars", {}))}
 
 
-def run_from_form(f: dict, where: str) -> dict:
-  """The run table of the form's fields run_* (empty ones left out)."""
+def run_from_form(f: dict, where: str, path=()) -> dict:
+  """The run table of the form's fields run_* (empty ones left out); a bad one: a FieldError at [*path, its key]."""
   t = lambda k: str(f.get(k) or "").strip("\n").rstrip()  # noqa: E731
   out = {}
   if t("run_env").strip():
@@ -254,7 +256,7 @@ def run_from_form(f: dict, where: str) -> dict:
     if not x:
       continue
     if not x.startswith(("-", "{")):  # ({gpu_opts}: a placeholder)
-      raise ValueError(f"{where} run: sbatch options, line {i}: {x!r} is no option (--name=value, -p name)")
+      raise FieldError(f"{where} run: sbatch options, line {i}: {x!r} is no option (--name=value, -p name)", [*path, "run_sbatch"])
     sb.append(x)
   if sb:
     out["sbatch"] = sb
@@ -262,17 +264,17 @@ def run_from_form(f: dict, where: str) -> dict:
   if req:
     bad = [x for x in req if not re.fullmatch(r"[A-Za-z_]\w*", x)]
     if bad:
-      raise ValueError(f"{where} run: requires_run_env: {', '.join(bad)} is no name of an environment variable")
+      raise FieldError(f"{where} run: requires_run_env: {', '.join(bad)} is no name of an environment variable", [*path, "run_requires_run_env"])
     out["requires_run_env"] = list(dict.fromkeys(req))
   if t("run_launcher").strip():
     if t("run_launcher").strip() not in ("slurm", "shell"):
-      raise ValueError(f"{where} run: scheduler is slurm or none")
+      raise FieldError(f"{where} run: scheduler is slurm or none", [*path, "run_launcher"])
     out["scheduler"] = "none" if t("run_launcher").strip() == "shell" else "slurm"
   if t("run_parallel").strip():
     if not t("run_parallel").strip().isdigit() or int(t("run_parallel")) < 1:
-      raise ValueError(f"{where} run: runs at once: a number, 1 or more")
+      raise FieldError(f"{where} run: runs at once: a number, 1 or more", [*path, "run_parallel"])
     out["parallel"] = int(t("run_parallel"))
-  v = parse_vars(f.get("run_vars", ""), f"{where} run vars")
+  v = parse_vars(f.get("run_vars", ""), f"{where} run vars", [*path, "run_vars"])
   if v:
     out["vars"] = v
   return out
@@ -284,8 +286,9 @@ def flags_text(t: dict) -> str:
   return "\n".join(f"{k} = {' '.join(shlex.quote(x) for x in v)}" for k, v in (t or {}).items())
 
 
-def parse_flags(text: str, where: str) -> dict:
-  """The form's flags lines (KIND = -flag -flag …; KIND c, cxx, fortran, cuda, hip, ld) as a flags table."""
+def parse_flags(text: str, where: str, path=None) -> dict:
+  """The form's flags lines (KIND = -flag -flag …; KIND c, cxx, fortran, cuda, hip, ld) as a flags table; a bad
+  line: a FieldError at path."""
   import shlex
   from .buildsys import MACHINE_FLAGS
   out = {}
@@ -294,7 +297,7 @@ def parse_flags(text: str, where: str) -> dict:
       continue
     m = re.match(r"^\s*([A-Za-z]+)\s*=\s*(.*)$", line)
     if not m or m[1] not in MACHINE_FLAGS:
-      raise ValueError(f"{where} flags, line {i}: KIND = -flag -flag …, KIND one of {', '.join(MACHINE_FLAGS)}")
+      raise FieldError(f"{where} flags, line {i}: KIND = -flag -flag …, KIND one of {', '.join(MACHINE_FLAGS)}", path)
     rest = m[2].strip()
     try:
       if rest.startswith("[") and rest.endswith("]"):  # (as a list: ["-a", "-b"], or [-a, -b])
@@ -307,7 +310,7 @@ def parse_flags(text: str, where: str) -> dict:
       else:
         xs = shlex.split(rest)
     except ValueError as e:
-      raise ValueError(f"{where} flags, line {i}: {e}") from None
+      raise FieldError(f"{where} flags, line {i}: {e}", path) from None
     out[m[1]] = out.get(m[1], []) + xs
   return {k: v for k, v in out.items() if v}
 
@@ -397,12 +400,43 @@ def to_form(kind: str, d: dict) -> dict:
   return out
 
 
+# The editor's step of a field of a machine's or code's form (a FieldError's path): its tab, marked '!'
+MACHINE_STEP = {"title": "machine", "description": "machine", "host": "machine", "root": "machine"}
+CODE_STEP = {"title": "code", "description": "code", "path": "code", "branch": "code", "current": "code", "build_system": "code",
+             "machines": "where", "envs": "where", "env": "env", "wrapper": "env", "vars": "env", "needs": "env",
+             "requires_env": "env", "tunnel": "tunnel"}
+
+
+def form_step(kind: str, path: list) -> str | None:
+  if not path:
+    return None
+  k = str(path[-1])
+  if kind == "machines":
+    if path[0] == "envs":
+      return "runenvs" if k.startswith("run_") else "envs"
+    return "run" if k.startswith("run_") else MACHINE_STEP.get(k, "builds")
+  if path[0] in ("on", "variants", "by"):
+    return path[0]
+  return "run" if k.startswith("run_") else CODE_STEP.get(k, "build")
+
+
 def from_form(kind: str, f: dict, name: str) -> dict:
-  """The table of a machine or code from the page's form (empty fields left out)."""
+  """The table of a machine or code from the page's form (empty fields left out). A bad value: a FieldError at its
+  field (path: [key], [envs, E, key], [on, M, key], [variants, V, key], [by, VAR, VALUE, key]; a block's name: key
+  name) and its step."""
+  try:
+    return entity_from_form(kind, f, name)
+  except FieldError as e:
+    if e.step is None:
+      e.step = form_step(kind, e.path)
+    raise
+
+
+def entity_from_form(kind: str, f: dict, name: str) -> dict:
   def text(k, src=None):
     return str((src if src is not None else f).get(k) or "").strip("\n").rstrip()  # (an empty layer: nothing of the form's)
 
-  def layer(l, where):
+  def layer(l, where, p):
     out = {}
     if text("env", l).strip():
       out["env"] = text("env", l).strip("\n")
@@ -420,12 +454,12 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     elif tg:
       bad = [x for x in tg if not re.fullmatch(TARGET_NAME, x)]
       if bad:
-        raise ValueError(f"{where}: build only these targets: {', '.join(bad)} is no target name (letters, digits and . _ + / : -; * alone: all of them)")
+        raise FieldError(f"{where}: build only these targets: {', '.join(bad)} is no target name (letters, digits and . _ + / : -; * alone: all of them)", [*p, "targets"])
       out["targets"] = list(dict.fromkeys(tg))
     if "build_target" in out and "{build_target}" not in out["build_target"]:
-      raise ValueError(f"{where}: build target: {{build_target}} where the targets go (e.g. make -j {{jobs}} {{build_target}})")
+      raise FieldError(f"{where}: build target: {{build_target}} where the targets go (e.g. make -j {{jobs}} {{build_target}})", [*p, "build_target"])
     if "test_target" in out and "{test_target}" not in out["test_target"]:
-      raise ValueError(f"{where}: test target: {{test_target}} where the test goes (e.g. ctest --test-dir {{build}} -R {{test_target}})")
+      raise FieldError(f"{where}: test target: {{test_target}} where the test goes (e.g. ctest --test-dir {{build}} -R {{test_target}})", [*p, "test_target"])
     if text("test_wrapper", l).strip():
       out["test_wrapper"] = text("test_wrapper", l).strip()
     if l.get("test_on_build"):
@@ -435,7 +469,10 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     if text("needs", l).strip():
       out["needs"] = parse_needs(l["needs"])
     if text("tunnel", l).strip():
-      out["tunnel"] = parse_tunnel(text("tunnel", l), where)
+      try:
+        out["tunnel"] = parse_tunnel(text("tunnel", l), where)
+      except ValueError as e:
+        raise FieldError(str(e), [*p, "tunnel"]) from None
     if text("build_type", l).strip():
       out["build_type"] = text("build_type", l).strip()
     for sysk in ("cmake", "make", "autotools", "meson"):  # (the page's fields of a build system, as JSON)
@@ -443,16 +480,16 @@ def from_form(kind: str, f: dict, name: str) -> dict:
         try:
           cm = json.loads(text(sysk, l))
         except ValueError:
-          raise ValueError(f"{where}: {sysk}: not a table") from None
+          raise FieldError(f"{where}: {sysk}: not a table", [*p, sysk]) from None
         if cm:
           out[sysk] = cm
     req = [x for x in re.split(r"[,\s]+", text("requires_env", l)) if x]
     if req:
       bad = [x for x in req if not re.fullmatch(r"[A-Za-z_]\w*", x)]
       if bad:
-        raise ValueError(f"{where} requires_env: {', '.join(bad)} is no name of an environment variable")
+        raise FieldError(f"{where} requires_env: {', '.join(bad)} is no name of an environment variable", [*p, "requires_env"])
       out["requires_env"] = list(dict.fromkeys(req))
-    v = parse_vars(l.get("vars", ""), f"{where} vars")
+    v = parse_vars(l.get("vars", ""), f"{where} vars", [*p, "vars"])
     if v:
       out["vars"] = v
     return out
@@ -466,25 +503,25 @@ def from_form(kind: str, f: dict, name: str) -> dict:
       out["jobs"] = int(text("jobs")) if is_number(text("jobs")) else text("jobs").strip()
     if text("max_builds").strip():
       if not is_number(text("max_builds")) or int(text("max_builds")) < 1:
-        raise ValueError(f"{where}: max_builds must be a number of builds (1 or more)")
+        raise FieldError(f"{where}: max_builds must be a number of builds (1 or more)", ["max_builds"])
       out["max_builds"] = int(text("max_builds"))
-    v = parse_vars(f.get("vars", ""), f"{where} vars")
+    v = parse_vars(f.get("vars", ""), f"{where} vars", ["vars"])
     if v:
       out["vars"] = v
-    fl = parse_flags(f.get("flags", ""), where)
+    fl = parse_flags(f.get("flags", ""), where, ["flags"])
     if fl:
       out["flags"] = fl
     if "run_env" in f:  # (a form without them: kept as they were, save_entity)
-      r = run_from_form(f, where)
+      r = run_from_form(f, where, [])
       if r:
         out["run"] = r
     envs = {}
     for e, l in (f.get("envs") or {}).items():
       e = str(e).strip()
       if not VARIANT_RE.fullmatch(e):
-        raise ValueError(f"{where}: environment name {e!r}: {VARIANT_RULE}")
+        raise FieldError(f"{where}: environment name {e!r}: {VARIANT_RULE}", ["envs", e, "name"])
       if e in envs:
-        raise ValueError(f"{where}: environment {e} twice")
+        raise FieldError(f"{where}: environment {e} twice", ["envs", e, "name"])
       el = {}
       for k in ("description", "wrapper"):
         if text(k, l).strip():
@@ -493,14 +530,14 @@ def from_form(kind: str, f: dict, name: str) -> dict:
         el["env"] = text("env", l).strip("\n")
       if text("jobs", l).strip():
         el["jobs"] = int(text("jobs", l)) if is_number(text("jobs", l)) else text("jobs", l).strip()
-      ev = parse_vars(l.get("vars", ""), f"{where}.envs.{e} vars")
+      ev = parse_vars(l.get("vars", ""), f"{where}.envs.{e} vars", ["envs", e, "vars"])
       if ev:
         el["vars"] = ev
-      efl = parse_flags(l.get("flags", ""), f"{where}.envs.{e}")
+      efl = parse_flags(l.get("flags", ""), f"{where}.envs.{e}", ["envs", e, "flags"])
       if efl:
         el["flags"] = efl
       if "run_env" in l:
-        r = run_from_form(l, f"{where}.envs.{e}")
+        r = run_from_form(l, f"{where}.envs.{e}", ["envs", e])
         if r:
           el["run"] = r
       envs[e] = el
@@ -521,33 +558,33 @@ def from_form(kind: str, f: dict, name: str) -> dict:
     out["machines"] = list(f["machines"])
   if f.get("envs"):  # (none: all of them)
     out["envs"] = list(f["envs"])
-  out.update(layer(f, where))
+  out.update(layer(f, where, []))
   tt = [x.strip() for x in text("test_targets").splitlines() if x.strip()]
   if tt:  # (the tests offered to run alone: names or regexes, one per line)
     out["test_targets"] = list(dict.fromkeys(tt))
   if "run_env" in f:
-    r = run_from_form(f, where)
+    r = run_from_form(f, where, [])
     if r:
       out["run"] = r
   by = {}
   for var, t in (f.get("by") or {}).items():
     if not re.fullmatch(r"[A-Za-z_]\w*", var or ""):
-      raise ValueError(f"{where}: by {var!r}: the name of a machine var (letters, digits, _)")
+      raise FieldError(f"{where}: by {var!r}: the name of a machine var (letters, digits, _)", ["by", var, next(iter(t or {}), ""), "name"])
     for val, l in t.items():
       if not str(val).strip():
-        raise ValueError(f"{where}: by {var}: a value (or {BY_UNSET}: not set, or {BY_DEFAULT}: the others) for each table")
-      by.setdefault(var, {})[str(val).strip()] = layer(l, f"{where}.by.{var}.{val}")  # (an empty one counts: it matches)
+        raise FieldError(f"{where}: by {var}: a value (or {BY_UNSET}: not set, or {BY_DEFAULT}: the others) for each table", ["by", var, val, "name"])
+      by.setdefault(var, {})[str(val).strip()] = layer(l, f"{where}.by.{var}.{val}", ["by", var, val])  # (an empty one counts: it matches)
   if by:
     out["by"] = by
-  on = {m: layer(l, f"{where}.on.{m}") for m, l in (f.get("on") or {}).items()}
+  on = {m: layer(l, f"{where}.on.{m}", ["on", m]) for m, l in (f.get("on") or {}).items()}
   on = {m: l for m, l in on.items() if l}
   if on:
     out["on"] = on
   variants = {}
   for v, l in (f.get("variants") or {}).items():
     if not VARIANT_RE.fullmatch(v or ""):
-      raise ValueError(f"{where}: variant name {v!r}: use {VARIANT_RULE}")
-    variants[v] = layer(l, f"{where}.variants.{v}")
+      raise FieldError(f"{where}: variant name {v!r}: use {VARIANT_RULE}", ["variants", v, "name"])
+    variants[v] = layer(l, f"{where}.variants.{v}", ["variants", v])
     if l.get("machines"):
       variants[v]["machines"] = list(l["machines"])
     if l.get("envs"):

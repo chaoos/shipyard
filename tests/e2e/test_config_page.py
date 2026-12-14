@@ -252,6 +252,89 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(t).to_have_count(1)
     expect(t).to_contain_text("tomlcode")
 
+  def test_bad_values_are_marked_at_the_field(self):
+    """Values the page checks as typed (a title that is another's id, max_builds, an environment's vars and name): each
+    field red with its message under it, its step '!', a block with one open; nothing saved. Put right, the marks go."""
+    f = self.cfg("machines/local.toml")
+    text = f.read_text()
+    pg = self.edit("#/config/machines/local")
+    saves = []
+    pg.on("request", lambda r: r.method == "POST" and r.url.endswith("/api/config/machines/local") and saves.append(r.url))
+    tab = lambda s: pg.locator(f'{EDITOR} .csteps [data-cstep="{s}"]')  # noqa: E731
+    bad = re.compile(r"\bhaserr\b")
+    title = self.field(pg, "machine", "title")
+    title.fill("spare")
+    expect(title).to_have_class(re.compile(r"\binvalid\b"))
+    expect(pg.locator(f'{EDITOR} [data-cpanel="machine"] .verr.cli')).to_have_text("\"spare\" is the id of machine spare (titles are unique, and no other's id)")
+    expect(tab("machine")).to_have_class(bad)
+    self.step(pg, "builds")
+    mb = self.field(pg, "builds", "max_builds")
+    mb.fill("-3")
+    expect(mb).to_have_class(re.compile(r"\binvalid\b"))
+    expect(tab("builds")).to_have_class(bad)
+    pg.wait_for_timeout(1000)  # (the draft check's answer, which says it too: not said twice)
+    expect(pg.locator(f'{EDITOR} [data-cpanel="builds"] .verr')).to_have_text(["a number, 1 or more"])
+    self.step(pg, "envs")
+    block = pg.locator('#cfg-envs .sub[data-layer="envs"]').first
+    expect(block).to_have_class(re.compile(r"\bclosed\b"))
+    pg.evaluate("""() => { const t = document.querySelector('#cfg-envs .sub [data-f="vars"]');
+      t.value = 'this is not a var'; t.dispatchEvent(new Event('input', {bubbles: true})); }""")  # (closed: typed in as a script would)
+    expect(tab("envs")).to_have_class(bad)
+    expect(block).not_to_have_class(re.compile(r"\bclosed\b"))
+    expect(block.locator(".verr.cli")).to_have_text("line 1: expected name = value")
+    name = block.locator("[data-key]")
+    name.fill("/x")
+    expect(name).to_have_class(re.compile(r"\binvalid\b"))
+    expect(block.locator(":scope > .verr.cli")).to_contain_text("letters, digits")
+    name.fill("default")
+    expect(name).not_to_have_class(re.compile(r"\binvalid\b"))
+    block.locator('[data-f="vars"]').fill("a = 1")
+    expect(tab("envs")).not_to_have_class(bad)
+    self.step(pg, "builds")
+    mb.fill("")
+    expect(tab("builds")).not_to_have_class(bad)
+    expect(tab("machine")).to_have_class(bad)
+    pg.wait_for_timeout(800)  # (the draft check's answers in)
+    self.assertEqual((saves, f.read_text()), ([], text))
+    self.drop_failed_requests(pg, r"/api/config(-draft)?/")
+
+  def test_server_error_goes_to_its_field(self):
+    """A value only the server refuses (a flags line): Save's error at its field, on its step (shown), the cursor in
+    it, the message without the machine it names; typed in, it goes."""
+    pg = self.edit("#/config/machines/spare")
+    self.step(pg, "builds")
+    fl = self.field(pg, "builds", "flags")
+    fl.fill("zz = -O3")
+    self.step(pg, "machine")
+    self.save_refused(pg, "flags, line 1")
+    expect(pg.locator(f'{EDITOR} [data-cpanel="builds"]')).to_be_visible()
+    expect(fl).to_have_class(re.compile(r"\binvalid\b"))
+    expect(fl).to_be_focused()
+    msg = pg.locator(f'{EDITOR} [data-cpanel="builds"] .verr.srv')
+    expect(msg).to_contain_text("flags, line 1: KIND = -flag")
+    self.assertFalse(msg.text_content().startswith("machines."), msg.text_content())
+    expect(pg.locator(f'{EDITOR} .csteps [data-cstep="builds"]')).to_have_class(re.compile(r"\bhaserr\b"))
+    fl.fill("cxx = -O3")
+    expect(fl).not_to_have_class(re.compile(r"\binvalid\b"))
+    expect(msg).to_have_count(0)
+    self.drop_failed_requests(pg, r"/api/config(-draft)?/")
+
+  def test_draft_error_at_its_field(self):
+    """A value only the server refuses, in a run environment: the draft check's error at its field as typed, its block
+    opened, its step '!'; put right, gone."""
+    pg = self.edit("#/config/machines/spare/runenvs")
+    block = pg.locator('#cfg-runenvs .sub[data-layer="runenvs"]').first
+    block.locator(".subtog").click()
+    sb = block.locator('[data-f="run_sbatch"]')
+    sb.fill("account=x")
+    msg = block.locator(".verr.srv")
+    expect(msg).to_contain_text("run: sbatch options, line 1: 'account=x' is no option", timeout=3000)
+    expect(sb).to_have_class(re.compile(r"\binvalid\b"))
+    expect(pg.locator(f'{EDITOR} .csteps [data-cstep="runenvs"]')).to_have_class(re.compile(r"\bhaserr\b"))
+    sb.fill("--account=x")
+    expect(msg).to_have_count(0, timeout=3000)
+    expect(pg.locator(f'{EDITOR} .csteps [data-cstep="runenvs"]')).not_to_have_class(re.compile(r"\bhaserr\b"), timeout=3000)
+
   def test_leaving_changes_not_saved_asks_first(self):
     """Another one chosen with changes not saved: asked first; dismissed, the changes stay; accepted, they are gone
     (nothing written)."""

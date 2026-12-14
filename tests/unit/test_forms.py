@@ -528,6 +528,58 @@ class MachineFormTest(TempConfig, unittest.TestCase):
           self.assertIn(frag, str(e.exception))
 
 
+class FieldErrorTest(unittest.TestCase):
+  """A bad value of a form: a FieldError at its field (path: the form's keys down to it) and step, the message as it
+  was."""
+
+  def error(self, kind, f):
+    with self.assertRaises(FieldError) as e:
+      from_form(kind, f, "m")
+    return e.exception
+
+  def test_paths(self):
+    cases = [  # (kind, form, path, step, message)
+      ("machines", {"max_builds": "-3"}, ["max_builds"], "builds", "machines.m: max_builds must be a number of builds (1 or more)"),
+      ("machines", {"envs": {"gnu": {"vars": "not a var"}}}, ["envs", "gnu", "vars"], "envs", "machines.m.envs.gnu vars, line 1: expected name = value"),
+      ("machines", {"envs": {"gnu": {"run_env": "", "run_parallel": "many"}}}, ["envs", "gnu", "run_parallel"], "runenvs",
+       "machines.m.envs.gnu run: runs at once: a number, 1 or more"),
+      ("machines", {"vars": "CC = a\nCC = b"}, ["vars"], "builds", "machines.m vars, line 2: CC again (first on line 1)"),
+      ("machines", {"flags": "zz = -O3"}, ["flags"], "builds", "machines.m flags, line 1: KIND = -flag -flag …"),
+      ("machines", {"run_env": "", "run_sbatch": "account=x"}, ["run_sbatch"], "run", "machines.m run: sbatch options, line 1: 'account=x' is no option"),
+      ("machines", {"envs": {"e": {"flags": "go = -O2"}}}, ["envs", "e", "flags"], "envs", "machines.m.envs.e flags, line 1"),
+      ("machines", {"envs": {"/x": {}}}, ["envs", "/x", "name"], "envs", "machines.m: environment name '/x'"),
+      ("codes", {"variants": {"debug": {"targets": "a b!"}}}, ["variants", "debug", "targets"], "variants",
+       "codes.m.variants.debug: build only these targets: b! is no target name"),
+      ("codes", {"variants": {"/x": {}}}, ["variants", "/x", "name"], "variants", "codes.m: variant name '/x'"),
+      ("codes", {"on": {"local": {"vars": "x"}}}, ["on", "local", "vars"], "on", "codes.m.on.local vars, line 1"),
+      ("codes", {"by": {"gpu": {"nvidia": {"tunnel": "all x"}}}}, ["by", "gpu", "nvidia", "tunnel"], "by", "codes.m.by.gpu.nvidia: tunnel: all"),
+      ("codes", {"by": {"1x": {"a": {}}}}, ["by", "1x", "a", "name"], "by", "codes.m: by '1x'"),
+      ("codes", {"build_target": "make"}, ["build_target"], "build", "codes.m: build target: {build_target}"),
+      ("codes", {"requires_env": "A-B"}, ["requires_env"], "env", "codes.m requires_env: A-B"),
+      ("codes", {"run_env": "", "run_launcher": "pbs"}, ["run_launcher"], "run", "codes.m run: scheduler is slurm or none"),
+    ]
+    for kind, f, path, step, msg in cases:
+      with self.subTest(f=f):
+        e = self.error(kind, f)
+        self.assertEqual((e.path, e.step), (path, step))
+        self.assertTrue(str(e).startswith(msg), str(e))
+
+  def test_parts_alone(self):
+    """parse_vars, parse_flags, run_from_form: a FieldError at the path given (none: still one, without a path)."""
+    with self.assertRaises(FieldError) as e:
+      parse_vars("a = 1\nthis is not", "w", ["envs", "e", "vars"])
+    self.assertEqual(e.exception.path, ["envs", "e", "vars"])
+    with self.assertRaises(FieldError) as e:
+      parse_vars("x", "w")
+    self.assertIsNone(e.exception.path)
+    with self.assertRaises(FieldError) as e:
+      parse_flags("cxx = '-O3", "w", ["flags"])
+    self.assertEqual(e.exception.path, ["flags"])
+    with self.assertRaises(FieldError) as e:
+      run_from_form({"run_vars": "1 = 2"}, "w", ["envs", "e"])
+    self.assertEqual(e.exception.path, ["envs", "e", "run_vars"])
+
+
 class CodeFormTest(TempConfig, unittest.TestCase):
   def test_round_trip(self):
     f = to_form("codes", CODE)

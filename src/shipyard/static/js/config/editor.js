@@ -11,11 +11,12 @@ import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, go, syncRoute, view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
+import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
-import {FLAGS_HINT, cfgFlowsRender, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
+import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
@@ -144,11 +145,17 @@ function prefill(ed, p) {
   app.cfgDirty = true;
 }
 
-// A build type that no command uses: the configure fields get a red border and say so (as you type).
-// Used: {build_type} or {cmake_build_type} in configure, build or a var (of any layer of the code).
+// The form's values checked as typed (config/check.js), then, of a code, a build type that no command uses: the
+// configure fields get a red border and say so. Used: {build_type} or {cmake_build_type} in configure, build or a var
+// (of any layer of the code). The steps with a field marked: '!'
 function validateCfg() {
   const ed = $('#cfg-editor .editor');
-  if (!ed || !app.cfgSel || app.cfgSel.kind !== 'codes' || app.cfgTab !== 'form') return;
+  if (!ed || !app.cfgSel || app.cfgTab !== 'form') return;
+  checkCfgFields(ed);
+  if (app.cfgSel.kind === 'codes') buildTypeCheck(ed);
+  cfgStepMarks();
+}
+function buildTypeCheck(ed) {
   const fields = [...ed.querySelectorAll('[data-f]')];
   const bsys = fields.find(e => e.dataset.f === 'build_system' && !e.closest('.sub'));
   const val = f => fields.filter(e => e.dataset.f === f).map(e => e.value || '').join('\n');
@@ -160,13 +167,7 @@ function validateCfg() {
     const top = !c.closest('.sub');
     // (one with text, or the code's that runs: under a generated build system an empty one is the generated, which has {cmake_build_type})
     const on = bad && (!!c.value.trim() || (top && (!bsys || bsys.value === 'custom')));
-    c.classList.toggle('invalid', !!on);
-    let msg = c.parentElement.querySelector('.verr');
-    if (on && !msg) { msg = document.createElement('div'); msg.className = 'verr'; c.after(msg); }
-    if (msg) {
-      if (on) msg.innerHTML = `build_type ${esc(set.join(', '))} is set, but no command uses it: add <code>{cmake_build_type}</code> (or <code>-DCMAKE_BUILD_TYPE={build_type}</code>)`;
-      else msg.remove();
-    }
+    setMark(c, 'bt', on ? `build_type ${esc(set.join(', '))} is set, but no command uses it: add <code>{cmake_build_type}</code> (or <code>-DCMAKE_BUILD_TYPE={build_type}</code>)` : null, {html: true});
   }
 }
 
@@ -273,7 +274,11 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
     const err = `<div class="err-inline">${esc(e.message)}</div>`;
     if (what === 'test') return cfgShowOut(err, '#cfg-test');
     if (what === 'save' && e.status === 409) { cfgShowOut(conflictHtml(CHANGED)); reveal('#cfg-out'); return; }  // (nothing written)
-    cfgShowOut(err); toastError(e, what === 'save' ? 'Not saved: ' : 'Not deleted: '); reveal('#cfg-out');  // (an error toast: until closed)
+    cfgShowOut(err); toastError(e, what === 'save' ? 'Not saved: ' : 'Not deleted: ');  // (an error toast: until closed)
+    const el = what === 'save' && markCfgErrors(e);  // (a value's: at its field, on its step, the cursor in it)
+    if (!el) { reveal('#cfg-out'); return; }
+    const p = el.closest('[data-cpanel]'); if (p) cfgGoStep(p.dataset.cpanel, true);
+    cfgStepMarks(); el.focus({preventScroll: true}); reveal(el);
   }
 }
 
@@ -339,6 +344,8 @@ async function cfgSwitchTab(to) {
 export function wireConfigEditor() {
   document.addEventListener('input', ev => {
     if (!ev.target.closest('#cfg-editor')) return;
+    if (ev.target.matches('[data-f=title]')) ev.target.dataset.typed = '';  // (a new one's: needed from now on)
+    dropSrvMarks(ev.target);  // (the server's word on it: no longer of what is there)
     validateCfg();
     const n = ev.target.matches('[data-f=title]') && ev.target.parentElement.querySelector('[data-clinote]');
     if (n) n.innerHTML = cliNote(ev.target.value.trim(), n.dataset.clinote);

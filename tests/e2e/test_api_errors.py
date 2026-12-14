@@ -62,6 +62,10 @@ class ApiErrorsTest(ServerTest):
     status, body = fetch(self.url + "/api/config/machines", {"raw": "x = ["})  # (a plain ValueError: no path)
     self.assertEqual(status, 400)
     self.assertEqual(set(body), {"error"})
+    status, body = fetch(self.url + "/api/config/machines", {"form": {"title": "x", "max_builds": "0"}})  # (a value of the form)
+    self.assertEqual((status, body["path"], body["step"]), (400, ["max_builds"], "builds"))
+    status, body = fetch(self.url + "/api/config-draft/machines", {"form": {"title": "x", "max_builds": "0"}})  # (the draft: said, no 400)
+    self.assertEqual((status, [(e["path"], e["step"]) for e in body["errors"]]), (200, [(["max_builds"], "builds")]))
 
 
 class StaleBaseTest(ServerTest):

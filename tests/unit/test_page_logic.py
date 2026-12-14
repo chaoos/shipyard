@@ -2,7 +2,7 @@
 Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the outdated runs counted, the studies' filter), a study's counts as chips (runs/chips.js), where a code is built and what its by tables are for (config/where.js), a path shortened
 and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js), where a problem is in the study's
-form (form/spots.js)."""
+form (form/spots.js), the configuration editor's checks as typed (config/rules.js)."""
 
 import re
 import unittest
@@ -344,6 +344,51 @@ class WhereTest(unittest.TestCase):
       m.byMatches(ms, {every}, 'gpu', 'nvidia', new Set()), m.byMatches(ms, m.codeTargets(ms, {BYCODE}), 'gpu', 'unset', new Set())]""")
     self.assertEqual(got, [["gpun%default", "gpun%cuda", "plain%default"], ["gpun%default", "gpun%cuda"], ["gpun%default", "gpun%cuda"],
                            ["plain%default"], ["gpun%default", "gpun%cuda"], []])
+
+
+class RulesTest(unittest.TestCase):
+  """The configuration editor's own checks as typed (config/rules.js), in the server's words."""
+
+  def setUp(self):
+    need_node(self)
+
+  def js(self, expr):
+    return run_js("config/rules.js", expr)
+
+  def test_imports_without_a_dom(self):
+    self.assertEqual(self.js("Object.keys(m).sort()"), ["countProblem", "envNameProblem", "titleProblem", "varsProblems"])
+
+  def test_vars(self):
+    """Every problem with its line, as forms.parse_vars says it; a list over several lines is one entry (its brackets
+    in strings and comments not counted)."""
+    self.assertEqual(self.js(r"m.varsProblems('a = 1\nthis is not\nb = [1,\n2]\na = 3')"),
+                     [{"line": 2, "msg": "expected name = value"}, {"line": 5, "msg": "a again (first on line 1)"}])
+    self.assertEqual(self.js(r"""m.varsProblems('# a comment\n\nl = [\n  "]",  # ]\n  2,\n]\n1x = 2\nx = "a # b"')"""),
+                     [{"line": 7, "msg": "'1x' is no name (letters, digits, _)"}])
+    self.assertEqual(self.js("[m.varsProblems(''), m.varsProblems(undefined)]"), [[], []])
+
+  def test_count(self):
+    self.assertEqual(self.js("[m.countProblem('-3'), m.countProblem('many'), m.countProblem('0'), m.countProblem(''), m.countProblem(' 2 ')]"),
+                     ["a number, 1 or more"] * 3 + [None, None])
+
+  def test_title(self):
+    """One line of at most 80; not another's id nor another's title (without case); a new one needs one; its own id
+    or title is fine; spaces are."""
+    titles = "{local: 'local', spare: 'spare', '3': 'Titled box'}"
+    got = self.js(f"""[m.titleProblem('jureca booster', 'machines', 'local', {titles}), m.titleProblem('Spare', 'machines', 'local', {titles}),
+      m.titleProblem('titled BOX', 'machines', 'local', {titles}), m.titleProblem('Titled box', 'machines', '3', {titles}),
+      m.titleProblem('local', 'machines', 'local', {titles}), m.titleProblem('', 'machines', 'local', {titles}),
+      m.titleProblem(' ', 'codes', '4', {{}}, true), m.titleProblem('x'.repeat(81), 'codes', '4', {{}})]""")
+    self.assertEqual(got, [None, "\"Spare\" is the id of machine spare (titles are unique, and no other's id)",
+                           '"titled BOX" is also the title of machine 3 (titles are unique)', None, None, None,
+                           "a title: the name shown (the id is given: 4)", "one line of text, at most 80 characters"])
+
+  def test_environment_name(self):
+    """names.VARIANT_RE, in VARIANT_RULE's words."""
+    rule = "letters, digits, _, -, . and : (not first), parts separated by /"
+    self.assertEqual(self.js("['/x', ':x', 'a b', 'gnu/12', 'gnu:12', 'default', 'é'].map(m.envNameProblem)"),
+                     [rule, rule, rule, None, None, None, None])
+    self.assertEqual(self.js("m.envNameProblem('')"), "a name: " + rule)
 
 
 class PathTest(unittest.TestCase):

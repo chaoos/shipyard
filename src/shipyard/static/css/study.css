@@ -22,12 +22,14 @@
 .editor > .meta code, .ehead > .meta code { overflow-wrap: anywhere; }
 .err-inline { color: var(--err); white-space: pre-wrap; margin-top: 10px; }
 textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
+.ced:has(> .ced-in > textarea.invalid) { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }  /* (an editor: its frame) */
 .lf { display: contents; }
 .lf.off { display: none; }
 .editor.bt-sys .lfadd > a.bt-gen { display: none; }
 .lfadd { grid-column: 1 / -1; display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 12.5px; }
 .lfadd a[hidden], .lfadd a.hide { display: none; }
-.fields .verr { color: var(--err); font-size: 12px; margin-top: 3px; }
+.fields .verr, .sub > .verr { color: var(--err); font-size: 12px; margin-top: 3px; }
+.sub > .verr { margin: 0 0 6px 22px; }  /* (a block's name: under its line) */
 .s-completed { background: var(--ok-bg); color: var(--ok); }
 .s-pending { background: var(--info-bg); color: var(--info); }
 .s-waiting, .s-submitting, .s-new { background: var(--none-bg); color: var(--none); }

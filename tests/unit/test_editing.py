@@ -255,6 +255,23 @@ class SaveEntityTest(YardCase):
     self.assertIsInstance(e.exception, FieldError)
     self.assertEqual((e.exception.path, e.exception.step), (["title"], "code"))
     self.assertIn("is the id of code demo", str(e.exception))
+    with self.assertRaises(FieldError) as e:  # (a machine's: on the step Machine)
+      self.y.save_entity("machines", None, form={"title": "local", "root": "/x"}, create=True)
+    self.assertEqual((e.exception.path, e.exception.step), (["title"], "machine"))
+
+  def test_bad_value_is_a_field_error(self):
+    """A value of the form Save refuses: its field's path and step, in Save's error and in the draft's."""
+    form = {**self.y.config_view()["machines"]["local"]["form"], "max_builds": "0"}
+    with self.assertRaises(FieldError) as e:
+      self.y.save_entity("machines", "local", form=form)
+    self.assertEqual((e.exception.path, e.exception.step), (["max_builds"], "builds"))
+    r = self.y.config_draft("machines", "local", form=form)
+    self.assertEqual([(x["path"], x["step"]) for x in r["errors"]], [(["max_builds"], "builds")])
+    self.assertIn("max_builds", r["error"])
+    form["envs"] = {**form["envs"], "default": {**form["envs"]["default"], "run_env": "", "run_parallel": "0"}}
+    form["max_builds"] = ""
+    r = self.y.config_draft("machines", "local", form=form)
+    self.assertEqual([(x["path"], x["step"]) for x in r["errors"]], [(["envs", "default", "run_parallel"], "runenvs")])
 
   def test_needs_by_title_saved_as_id(self):
     """needs typed in the form by a code's title (or its id in other case): saved as its id, in every layer; as TOML not."""

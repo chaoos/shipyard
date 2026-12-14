@@ -1,9 +1,10 @@
 // The editor's draft check: the form or TOML as it is, checked by the server as Save would (/api/config-draft), one
-// call per edit (lib/draft.js); its answer (app.cfgDraftRes) gives the TOML tab's line (#cfg-check), the steps' '!' and
-// the Summary
+// call per edit (lib/draft.js); its answer (app.cfgDraftRes) gives the TOML tab's line (#cfg-check), the steps' '!', a
+// value's error at its field (config/check.js) and the Summary
 import {app} from '../app.js';
 import {drafter} from '../lib/draft.js';
 import {$} from '../lib/util.js';
+import {dropSrvMarks, markCfgErrors} from './check.js';
 import {gatherForm} from './editor.js';
 import {cfgStepMarks, cfgSummary} from './steps.js';
 export const cfgDraftUrl = () => `/api/config-draft/${app.cfgSel.kind}`;
@@ -39,6 +40,9 @@ function cfgDraftApply(d, sent) {
   if (sent && !('form' in sent)) return;
   if (sent && !d.fail) {  // (the steps with what Save refuses: a field's; a build of the code that fails anew: its variant, its machine's block, or Build)
     const {kind, name} = app.cfgSel, steps = new Set(errs.map(e => e.step).filter(Boolean));
+    const at = errs.find(e => e.path);  // (a value's: at its field, until the next answer)
+    dropSrvMarks();
+    if (at) markCfgErrors({message: at.msg, data: {path: at.path}}, true);
     const on = [...document.querySelectorAll('#cfg-editor .sub[data-layer=on] [data-key]')].map(e => e.value.trim());
     for (const t of worse) {
       if (kind === 'machines') steps.add('builds');
