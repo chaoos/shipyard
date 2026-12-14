@@ -236,7 +236,6 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(got, [True, False, True, False])
 
 
-
 class CountChipsTest(unittest.TestCase):
   """A study's counts as the list and its header show them: one order, the outdated and gone runs apart, the kept
   trials' runs in one chip."""
@@ -268,6 +267,14 @@ class CountChipsTest(unittest.TestCase):
 
   def test_gone(self):
     self.assertIn("1 no longer in the study", self.chips("{gone: 1}"))
+
+  def test_outdated_of_a_trial(self):
+    """A trial's outdated runs are in its results all the same: its chip does not say they are left out."""
+    self.assertIn("not in results.csv", self.chips("{outdated: 1}"))
+    got = self.chips("{outdated: 1}, {trial: true}")
+    self.assertIn("1 outdated", got)
+    self.assertNotIn("not in results.csv", got)
+    self.assertIn("in the trial's results all the same", got.replace("&#39;", "'"))
 
   def test_small(self):
     self.assertIn('class="chips counts small"', self.chips("{new: 1}, {small: true}"))
