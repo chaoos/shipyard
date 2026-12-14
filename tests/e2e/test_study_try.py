@@ -168,7 +168,7 @@ class TryApiTest(TryMixin, ServerTest):
       self.assertIn(f, e)
       self.assertFalse(e[f]["dir"])
     self.assertEqual(e["out.txt"]["size"], 2)
-    self.assertNotIn("job.sh", e, "not collected: only on the machine")
+    self.assertIn("job.sh", e, "copied back with the run")
     self.assertFalse([x for x in d["entries"] if "here" in x], "nothing made here yet")
 
   def test_ls_on_the_machine(self):
@@ -179,7 +179,7 @@ class TryApiTest(TryMixin, ServerTest):
     e = {x["name"]: x for x in d["entries"]}
     self.assertIs(e["out.txt"]["local"], True)
     self.assertIs(e["stdout"]["local"], True)
-    self.assertIs(e["job.sh"]["local"], False)
+    self.assertIs(e["job.sh"]["local"], True)
 
   def test_ls_search_below(self):
     """q with deep: the names below the directory with q in them."""
@@ -207,10 +207,19 @@ class TryApiTest(TryMixin, ServerTest):
       with self.subTest(path=path), self.assertRaises(Exception) as e:
         self.sb.get(path)
       self.assertEqual(getattr(e.exception, "code", None), 400, path)
-    for path in (f"/api/run/{rid}/file?where=local&path=nothing.txt", f"/api/run/{rid}/download?path=job.sh"):
+    for path in (f"/api/run/{rid}/file?where=local&path=nothing.txt", f"/api/run/{rid}/download?path=shipyard.started"):
       with self.subTest(path=path), self.assertRaises(Exception) as e:
         self.sb.get(path)
       self.assertEqual(getattr(e.exception, "code", None), 404, path)
+
+  def test_job_script_copied_back(self):
+    """Its job.sh copied back (the log says so: script local), not one of the files it wrote; shipyard's own counted."""
+    rid = self.tr["id"]
+    log = self.sb.get(f"/api/run/{rid}/log")
+    self.assertEqual(log["script"], "local")
+    self.assertIn("job.sh", self.entries(where="local"))
+    self.assertNotIn("job.sh", [f["name"] for f in log["files"]])
+    self.assertGreaterEqual(log["more"]["own"], 3)
 
   def test_made_here_and_changed_here(self):
     """A file written here after the copy back: made here; a directory with only such files: made here; a file

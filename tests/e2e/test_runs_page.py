@@ -3,7 +3,8 @@ left dropped); the list of studies in view (sticky, its own scroll, the study ch
 above the study; the filter, two lines a study, the deleted ones readable); the points chosen (a box ticks all
 repeats of its point, tick-all, shift-click ranges, clear); the counts of the list and the header the same; the
 outdated runs counted as runs, their tick per study; a run's detail: when it ran, its values; a run that never ran
-(its build failed): its build a link, no output asked for."""
+(its build failed): its build a link, no output asked for; a completed run with nothing on stdout opens on its output
+file; its job.sh a tab."""
 
 import json
 import re
@@ -69,6 +70,33 @@ RPOLD_JOB = """\
 echo m={m}
 {launcher} {prefix}/bin/demo --n {n}
 # shipyard: end
+"""
+
+# rpout: its values from an output file (bench.log), nothing on stdout
+RPOUT = f"""\
+  name = "rpout"
+  code = "demo"
+  targets = ["{TARGET}"]
+  script = "job.sh"
+
+  [axes]
+  n = [1, 2]
+
+  [[output]]
+  name = "bench"
+  path = "bench.log"
+
+  [[extract]]
+  name = "time"
+  file = "bench"
+  regex = 'time: ([0-9.]+)'
+  """
+RPOUT_JOB = """\
+#!/bin/bash
+#SBATCH --nodes=1
+#SBATCH --time=00:05:00
+{env}
+{launcher} {prefix}/bin/demo --n {n} > bench.log
 """
 
 
@@ -345,19 +373,21 @@ class RunsListTest(PageTest):
 
 
 class RunsPageTest(Runs, PageTest):
-  """The Runs view of rp, its 12 runs completed; of rpold, its 2 runs completed and outdated since."""
+  """The Runs view of rp, its 12 runs completed; of rpold, its 2 runs completed and outdated since; of rpout, its 2
+  runs completed."""
 
   @classmethod
   def prepare(cls, sb):
     sb.add_study("rp", RP)
     sb.add_study("rpold", RPOLD, RPOLD_JOB)
+    sb.add_study("rpout", RPOUT, RPOUT_JOB)
 
   @classmethod
   def setUpClass(cls):
     super().setUpClass()
     try:
       cls.build_demo()
-      for name, n in (("rp", 12), ("rpold", 2)):
+      for name, n in (("rp", 12), ("rpold", 2), ("rpout", 2)):
         cls.sb.post(f"/api/study/{name}/submit", {"mode": "fill", "on": [TARGET]})
         cls.sb.wait_for(lambda name=name, n=n: (rs := [r for r in cls.sb.get(f"/api/study/{name}")["runs"] if r["run"]]) and len(rs) == n
                         and all(r["run"]["state"] == "completed" and not r["run"]["copying"] for r in rs),
@@ -469,8 +499,8 @@ class RunsPageTest(Runs, PageTest):
     pg = self.open("#/runs/rpold/plot", wait="#run-view .plotcard")
     expect(pg.locator("#run-view .plotcard")).to_contain_text("No current runs: the 2 there are outdated")
 
-  def run_id(self, slug="n=1", rep=1):
-    return next(r["run"]["id"] for r in self.sb.get("/api/study/rp")["runs"] if r["slug"] == slug and r["rep"] == rep)
+  def run_id(self, slug="n=1", rep=1, study="rp"):
+    return next(r["run"]["id"] for r in self.sb.get(f"/api/study/{study}")["runs"] if r["slug"] == slug and r["rep"] == rep)
 
   def open_run(self, pg, rid):
     """A click on the run's cell: its detail with its output."""
@@ -563,6 +593,46 @@ class RunsPageTest(Runs, PageTest):
     self.open_run(pg, self.run_id("n=3"))
     tab = pg.locator("#run-detail [data-logtab='stderr']")
     tab.click()
+    expect(tab).to_have_class(re.compile(r"\bon\b"))
+
+  def test_output_file_first(self):
+    """A completed run with nothing on stdout: opened on the output file its values came from, once (stdout picked
+    after: it stays)."""
+    pg = self.open("#/runs/rpout", wait="#run-view td.rc")
+    page_modules(pg)
+    rid = self.run_id(study="rpout")
+    pg.locator(f'#run-view td.rc[data-rid="{rid}"]').click()
+    tab = pg.locator("#run-detail [data-logtab='@b:local:bench.log']")
+    expect(tab).to_have_class(re.compile(r"\bon\b"))
+    expect(pg.locator(f"#run-detail pre[data-keep='log:{rid}:@b:local:bench.log']")).to_contain_text("time:")
+    out = pg.locator("#run-detail [data-logtab='stdout']")
+    out.click()
+    expect(out).to_have_class(re.compile(r"\bon\b"))
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(500)
+    expect(out).to_have_class(re.compile(r"\bon\b"))
+    expect(tab).not_to_have_class(re.compile(r"\bon\b"))
+
+  def test_job_script_tab(self):
+    """Its job.sh a tab (copied back), and the one tab of it when opened from Files too; job.sh in its source line
+    opens it."""
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    rid = self.run_id("n=4")
+    self.open_run(pg, rid)
+    tab = pg.locator("#run-detail .tabs [data-logtab='@b:local:job.sh']")
+    expect(tab).to_have_count(1)
+    self.assertIn("copied back", tab.get_attribute("title"))
+    tab.click()
+    expect(tab).to_have_class(re.compile(r"\bon\b"))
+    expect(pg.locator(f"#run-detail pre[data-keep='log:{rid}:@b:local:job.sh']")).to_contain_text("/bin/demo --n")
+    files = pg.locator("#run-detail [data-logtab='@files']")
+    self.assertRegex(files.get_attribute("title"), r"\(\d+: \d+ it wrote, \d+ shipyard's: stdout, stderr, job.sh, shipyard\.\*\)")
+    files.click()
+    pg.locator("#br-table tr[data-bropen='job.sh']").click()
+    expect(tab).to_have_class(re.compile(r"\bon\b"))
+    expect(tab).to_have_count(1)
+    pg.locator("#run-detail [data-logtab='stdout']").click()
+    pg.locator("#run-detail .runsrc a[data-logtab='@b:local:job.sh']").click()
     expect(tab).to_have_class(re.compile(r"\bon\b"))
 
   def test_route_reveals_run(self):

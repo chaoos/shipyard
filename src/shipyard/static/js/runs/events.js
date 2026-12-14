@@ -18,7 +18,7 @@ import {askBuildCommits, askDeleteRuns, askDeleteTrials, askMoveRuns, askRun, as
 import {RUN_FAILED} from './facts.js';
 import {loadPost, loadPostPreview, postDirty, scheduleOutMatches, schedulePostPreview} from './post.js';
 import {bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runIn, runKept, runMeta, runPoints, setTrial, studyTitle, trialReset} from './study.js';
-import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brState, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
+import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
 // focus kept there, so what is typed next goes in; or after 0 ms, the focus going nowhere. Read from app.runForm
@@ -397,6 +397,7 @@ export function wireRunView() {
     if (lt) {
       ev.preventDefault(); app.runLogTab = lt.dataset.logtab; renderRun();
       if (app.runLogTab === FILES_TAB && !brState().data) { await brList(); renderRun(); }
+      else if (brOf(app.runLogTab) && !brState().files[app.runLogTab]) { await brLoadFile(app.runLogTab); renderRun(); }  // (job.sh: loaded once opened)
       else if (logFileQ(app.runLogTab) && app.runLog && app.runLog.file !== app.runLogTab) { await loadRunLog(); renderRun(); }
       return;
     }

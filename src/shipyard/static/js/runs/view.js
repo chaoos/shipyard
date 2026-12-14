@@ -29,9 +29,9 @@ import {verifyHtml, verifyTabLabel} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
 export const FILES_TAB = '@files';  // (the tab Files: the browser of the run's files)
 export const logFileQ = f => f && f !== 'stdout' && f !== 'stderr' && f !== FILES_TAB && !brOf(f) ? `?file=${encodeURIComponent(f)}` : '';
-function runLogTabOf(x, L) {  // (the tabs: stdout, stderr, the files opened from Files, Files)
+function runLogTabOf(x, L) {  // (the tabs: stdout, stderr, job.sh, the files opened from Files, Files)
   if (app.runLogTab === 'stdout' || app.runLogTab === 'stderr' || app.runLogTab === FILES_TAB) return app.runLogTab;
-  if (brOf(app.runLogTab) && app.runBr && app.runBr.run === app.runPick && app.runBr.tabs.includes(app.runLogTab)) return app.runLogTab;
+  if (brOf(app.runLogTab) && app.runBr && app.runBr.run === app.runPick && (app.runBr.tabs.includes(app.runLogTab) || app.runLogTab === scriptKey(L))) return app.runLogTab;
   const failed = RUN_FAILED.includes(x.state);
   return failed && L.stderr ? 'stderr' : !L.stdout && L.stderr ? 'stderr' : 'stdout';
 }
@@ -49,6 +49,15 @@ export async function loadRunLog() {
     if (m && !B.auto && (L.files || []).some(f => f.name === m[1])) {
       B.auto = true;
       const k = brKey('local', m[1]);
+      if (!B.tabs.includes(k)) B.tabs.push(k);
+      app.runLogTab = k;
+      await brLoadFile(k);
+    }
+    // (a completed run with nothing on stdout: the output file its values came from, once, as from Files)
+    const f = r && r.run.state === 'completed' && !L.stdout && !B.auto && (L.files || []).find(e => e.output);
+    if (f) {
+      B.auto = true;
+      const k = brKey(L.more && L.more.where === 'copied back' ? 'local' : 'machine', f.name);
       if (!B.tabs.includes(k)) B.tabs.push(k);
       app.runLogTab = k;
       await brLoadFile(k);
@@ -374,31 +383,33 @@ function runLogHtml(d) {
     ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true)}${x.reason ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}
     ${x.state === 'submitting' ? `<div class="banner info pulse" style="margin:6px 0">Submitting: <span${submitTick(x)}>${esc(submitStep(x))}</span></div>` : ''}
     ${x.run_dir ? `<div class="meta mono">${esc(x.run_dir)}${r.instance ? ' · ' + esc(r.instance.includes('|') ? r.instance.split('|').map(buildT).join('|') : r.instance) : ''}</div>` : ''}
-    ${never ? '' : runSourceHtml(r, L.source)}
+    ${never ? '' : runSourceHtml(r, L.source, L)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${buildLinks(esc(x.error)).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
     ${RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}
     ${never ? '<p class="meta">It never ran: nothing on the machine.</p>' : L.error ? `<div class="banner err">${esc(L.error)}</div>` : app.runLog ? runLogFilesHtml(x, L) : '<p class="meta pulse">loading…</p>'}</div>`;
 }
 // what to source on the machine for a run's environment as its job had it (in a shell of one's own: a login node or
 // an allocation); a uenv it ran in: started first
-function runSourceHtml(r, src) {
+function runSourceHtml(r, src, L) {
   if (!src || !src.lines) return '';
   const text = src.lines.join('\n'), m = esc(mT(String(r.target || '').split(/[%@]/)[0]));
   return `<div class="runsrc" style="margin-top:6px"><div class="meta">Its environment, as its job had it before the launch: source it on ${m} (a login node, or your own allocation; it runs nothing)</div>
     ${src.uenv ? `<div class="row" style="margin:3px 0"><span class="meta">1. it ran in a uenv: start it first</span> <code>${esc(src.uenv)}</code> <button class="small" data-copy="${esc(src.uenv)}" title="Copy: run it first (it opens a shell in the uenv)">Copy</button></div>` : ''}
     <div class="row" style="margin:3px 0;align-items:flex-start">${src.uenv ? '<span class="meta">2.</span> ' : ''}<pre class="log" data-lang="sh" data-bare style="margin:0;padding:4px 8px;flex:1;white-space:pre-wrap;word-break:break-all">${esc(text)}</pre><button class="small" data-copy="${esc(text)}" title="Copy, to paste into your shell on ${m}">Copy</button></div>
     ${src.shared_dir ? `<div class="meta">its shared directory (<code>{shared_dir}</code>, <code>$SHIPYARD_SHARED_DIR</code>): ${pathCopy(src.shared_dir, 'the shared directory')}</div>` : ''}
-    <div class="meta">then e.g. <code>ldd</code> the program; <code>$SHIPYARD_LAUNCH</code> is what the job ran in its directory (<code>bash job.sh</code>: the launch is in its <code>job.sh</code>)</div></div>`;
+    <div class="meta">then e.g. <code>ldd</code> the program; <code>$SHIPYARD_LAUNCH</code> is what the job ran in its directory (<code>bash job.sh</code>: the launch is in its ${scriptKey(L) ? `<a href="#" data-logtab="${esc(scriptKey(L))}">job.sh</a>` : '<code>job.sh</code>'})</div></div>`;
 }
 // A run's files, browsed (below its tabs): one directory at a time, copied back, on the machine or its shared
 // directory; a file opened is a tab of its own (@b:WHERE:PATH): its end (or its start) in the log view, below
 const BR_WHERE = {local: 'copied back', machine: 'on the machine', shared: 'shared directory'};
 const BR_WHY = {local: 'the files copied back (here)', machine: "the run's directory on the machine (all it wrote, also what was not copied back)", shared: 'its shared directory on the machine ({shared_dir}: shared with other runs of the study, never copied back)'};
 export const brKey = (w, p) => `@b:${w}:${p}`;
-const brOf = k => { const m = /^@b:(\w+):([\s\S]*)$/.exec(k || ''); return m ? {where: m[1], path: m[2]} : null; };
+export const brOf = k => { const m = /^@b:(\w+):([\s\S]*)$/.exec(k || ''); return m ? {where: m[1], path: m[2]} : null; };
 // the tabs stdout and stderr: shortcuts to the file of that name in Files (copied back, or on the machine while it is
 // not: as the log has it), with all it has there; none (null) while the run has no directory yet
 export const isStd = t => t === 'stdout' || t === 'stderr';
+// its job.sh: a tab of its own (copied back, or on the machine); null: neither (a kept trial's not copied back)
+const scriptKey = L => L && L.script ? brKey(L.script, 'job.sh') : null;
 export const stdKey = (L, t) => isStd(t) && L && L.more ? brKey(L.more.where === 'copied back' ? 'local' : 'machine', t) : null;
 export const shownKey = () => { const r = runById(app.runData, app.runPick), t = r && app.runLog ? runLogTabOf(r.run, app.runLog) : app.runLogTab; return brOf(t) ? t : stdKey(app.runLog, t); };
 export function brState() {
@@ -486,13 +497,13 @@ function stdView(tab, L) {
 function runLogFilesHtml(x, L) {
   const tab = runLogTabOf(x, L), files = L.files || [], m = RUN_FAILED.includes(x.state) && /\(in (.+)\)$/.exec(x.error || '');
   const text = tab === 'stdout' || tab === 'stderr' ? L[tab] : L.file === tab ? L.text : null, B = brState();
-  const nAll = files.length + ((L.more || {}).over || 0) + ((L.more || {}).other || 0);
+  const own = (L.more || {}).own || 0, nAll = files.length + ((L.more || {}).over || 0) + ((L.more || {}).other || 0) + own, sk = scriptKey(L);
   const reasonIn = k => m && brOf(k) && brOf(k).where === 'local' && brOf(k).path === m[1];  // (where the reason it failed is)
   const tabA = (name, label, title, pre = '') => `<a href="#" class="${name === tab ? 'on' : ''}${reasonIn(name) ? ' bad' : ''}" data-logtab="${esc(name)}" title="${esc(title)}">${pre}${esc(label)}</a>`;
-  return `<div class="tabs" style="flex-wrap:wrap">${tabA('stdout', 'stdout' + (L.stdout ? '' : ' (empty)'), "the run's standard output")}${tabA('stderr', 'stderr' + (L.stderr ? '' : ' (empty)'), "the run's standard error")}
-      ${B.tabs.map(k => { const o = brOf(k);
+  return `<div class="tabs" style="flex-wrap:wrap">${tabA('stdout', 'stdout' + (L.stdout ? '' : ' (empty)'), "the run's standard output")}${tabA('stderr', 'stderr' + (L.stderr ? '' : ' (empty)'), "the run's standard error")}${sk ? tabA(sk, 'job.sh', `the job script it ran (its job.sh${L.script === 'local' ? ', copied back)' : ', on the machine)'}`) : ''}
+      ${B.tabs.filter(k => k !== sk).map(k => { const o = brOf(k);
           return tabA(k, o.path, `${o.path}: ${BR_WHY[o.where]}${reasonIn(k) ? ': where the reason it failed is' : ''}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])) + `<span class="brx" data-brclose="${esc(k)}" title="Close this tab">✕</span>`; }).join('')}
-      ${tabA(FILES_TAB, `Files${nAll ? ` (${nAll})` : ''}`, "Browse the run's files: copied back, in its directory on the machine, its shared directory; a file opened is a tab of its own")}</div>
+      ${tabA(FILES_TAB, `Files${nAll ? ` (${nAll})` : ''}`, `Browse the run's files${own ? ` (${nAll}: ${nAll - own} it wrote, ${own} shipyard's: stdout, stderr, job.sh, shipyard.*)` : ''}: copied back, in its directory on the machine, its shared directory; a file opened is a tab of its own`)}</div>
     ${!files.length && RUN_FAILED.concat(['completed']).includes(x.state) && !copyingBack(x) ? `<p class="meta">No other files${x.state === 'completed' || RUN_FAILED.includes(x.state) ? ' copied back: the study\'s collect names the files to copy back; the others stay in its directory on the machine' : ''}.</p>` : ''}
     ${tab === FILES_TAB ? brPanelHtml(x) : brOf(tab) ? brFileHtml(tab) : stdView(tab, L) || (text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>')}`;
 }

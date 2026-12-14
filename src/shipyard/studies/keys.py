@@ -111,7 +111,7 @@ OWN_OPTIONS = {"--array", "--output", "--error", "--job-name", "--chdir", "--com
 SHORT_OPTIONS = {"-N": "--nodes", "-n": "--ntasks", "-t": "--time", "-c": "--cpus-per-task", "-p": "--partition",
                  "-A": "--account", "-o": "--output", "-e": "--error", "-J": "--job-name", "-a": "--array", "-D": "--chdir",
                  "-G": "--gpus", "-q": "--qos", "-C": "--constraint", "-W": "--wait", "-w": "--nodelist", "-x": "--exclude"}
-ALWAYS_COLLECT = ["stdout", "stderr", "shipyard-run.txt", "shipyard.exit", CAPTURES]
+ALWAYS_COLLECT = ["stdout", "stderr", "shipyard-run.txt", "shipyard.exit", CAPTURES, RUN_SCRIPT]  # (job.sh: what it ran, kept with it)
 # {env} in the job script: the environment of the run (the build's env.sh, the run settings of machine, environment,
 # codes and study, the variables they must set), on a line of its own, before the first launch; the environment's name
 # (MACHINE%ENV: ENV) is {env_name} there (in the configuration's texts it stays {env})

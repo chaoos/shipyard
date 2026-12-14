@@ -1,7 +1,8 @@
 """Runs: snapshots of builds (made once in a directory of their own, moved in whole, one maker at a time), the
 programs a job script runs (missing_programs), what a submission is doing (submit_step), which of its runs are still
-its own (still_submitting), the files of a run made or changed here (mark_made_here) and a study's runs counted the same
-in the list of studies and its plan (study_summary, counts)."""
+its own (still_submitting), the files of a run made or changed here (mark_made_here), a run's job.sh copied back with it
+(collect_run, run_files_log) and a study's runs counted the same in the list of studies and its plan (study_summary,
+counts)."""
 
 import contextlib
 import json
@@ -627,6 +628,56 @@ class MarkMadeHereTest(unittest.TestCase):
     self.file("here")
     marks = self.mark(None, [{"name": "gone", "dir": False}, {"name": "here", "dir": False}])
     self.assertEqual(marks, {"gone": None, "here": "made"})
+
+
+class CollectRunTest(unittest.TestCase):
+  """collect_run copies a run's job.sh back with it (not shipyard's other files); run_files_log says where it is
+  (script) and counts shipyard's own files apart."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+    cls.stack = contextlib.ExitStack()
+    cls.stack.enter_context(cls.sb.patched_env())
+    cls.y = cls.sb.yard()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    cls.stack.close()
+    cls.sb.close()
+
+  def run_dir(self, name):
+    d = self.sb.tmp / "rundirs" / name
+    d.mkdir(parents=True)
+    for f, text in (("job.sh", "#!/bin/bash\ndemo --n 1\n"), ("stdout", "time: 0.5\n"), ("stderr", ""), ("shipyard.exit", "0 1\n"),
+                    ("shipyard.started", "1\n"), ("out.txt", "1\n")):
+      (d / f).write_text(text)
+    return d
+
+  def add(self, study, slug, run_dir):
+    rid = self.y.x("INSERT INTO runs (study, target, pkey, rep, slug, state, run_dir) VALUES (?, 'local%default', ?, 1, ?, 'completed', ?)",
+                   (study, slug, slug, str(run_dir)))[0]
+    return self.y.one("SELECT * FROM runs WHERE id=?", (rid,))
+
+  def test_job_script_copied_back(self):
+    r = self.add("demo", "n=1", self.run_dir("a"))
+    local = self.y.collect_run(self.y.machine("local%default"), self.y.study("demo"), r)
+    self.assertEqual(sorted(p.name for p in local.iterdir()), ["job.sh", "shipyard.exit", "stderr", "stdout"])
+    self.assertEqual((local / "job.sh").read_text(), "#!/bin/bash\ndemo --n 1\n")
+    log = self.y.run_files_log(r["id"])
+    self.assertEqual(log["script"], "local")
+    self.assertEqual(log["more"]["own"], 4)
+    self.assertEqual(log["files"], [], "job.sh: not a file it wrote")
+
+  def test_job_script_on_the_machine(self):
+    """Not copied back (a run copied back before it was): on the machine; a kept trial's: neither (its directory there
+    is the trial's now)."""
+    r = self.add("demo", "n=2", self.run_dir("b"))
+    self.assertEqual(self.y.run_files_log(r["id"])["script"], "machine")
+    kept = self.add("demo#kept:1", "n=2", self.run_dir("c"))
+    self.assertIsNone(self.y.run_files_log(kept["id"])["script"])
+    self.assertIsNone(self.y.run_files_log(self.add("demo", "n=3", "")["id"])["script"])
 
 
 class StudyCountsTest(unittest.TestCase):
