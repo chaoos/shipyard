@@ -129,7 +129,7 @@ async function vhistRestore(n) {
   }
   if (h.kind === 'studies') {
     if (app.runSel !== h.name || !runToml) return;
-    app.runRestore = n; runToml.hist = false; app.runFormErr = null;
+    app.runRestore = n; runToml.hist = false; runToml.fromForm = false; app.runFormErr = null;
     if (r.toml_only) { runToml.on = true; runToml.text = r.raw; app.runFormDirty = runToml.text !== runToml.orig; }
     else { runToml.on = false; app.runForm = r.form; app.runFormDirty = true; }
     renderRunInnerKeep();

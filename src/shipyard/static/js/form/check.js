@@ -39,9 +39,18 @@ function tomlCheckState() {
   const e = (d.errors || [])[0];
   return e ? ['bad', '✗ ' + e.msg] : ['ok', '✓ valid'];
 }
-export const tomlCheckHtml = () => { const [c, t] = tomlCheckState(); return `<div id="study-check" class="${c}" role="status" aria-live="polite">${esc(t)}</div>`; };
+// (an error of a line of it: '→ line N' selects that line)
+const tomlCheckInner = (c, t) => { const m = c === 'bad' && /\bline (\d+)/.exec(t); return esc(t) + (m ? ` <a data-stomlline="${m[1]}" title="Select it in the TOML">→ line ${m[1]}</a>` : ''); };
+export const tomlCheckHtml = () => { const [c, t] = tomlCheckState(); return `<div id="study-check" data-stomlcheck class="${c}" role="status" aria-live="polite" data-t="${esc(c + ' ' + t)}">${tomlCheckInner(c, t)}</div>`; };
 export function tomlCheckPaint() {
   const [c, t] = tomlCheckState(), e = $('#study-check');
-  if (e) { e.className = c; e.textContent = t; }
+  if (e && e.dataset.t !== c + ' ' + t) { e.className = c; e.dataset.t = c + ' ' + t; e.innerHTML = tomlCheckInner(c, t); }  // (as it was: not said again)
   const tab = document.querySelector('#study-toml [data-stoml="toml"]'); if (tab) tab.classList.toggle('haserr', c === 'bad');
+}
+export function tomlLineGo(n) {  // (line n of the TOML selected, in sight)
+  const ta = $('#study-raw'); if (!ta) return;
+  const ls = ta.value.split('\n'), a = ls.slice(0, n - 1).reduce((x, l) => x + l.length + 1, 0), b = a + (ls[n - 1] || '').length;
+  const box = ta.closest('.ced') || ta, line = box !== ta ? box.querySelector(`.ced-hl .l[data-n="${n}"]`) : null;
+  ta.focus({preventScroll: true}); ta.setSelectionRange(Math.min(a, ta.value.length), Math.min(b, ta.value.length));
+  (line || box).scrollIntoView({block: 'center'});
 }

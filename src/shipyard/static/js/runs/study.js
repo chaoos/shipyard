@@ -1,11 +1,12 @@
 // A study: its repeats and warm-up runs, trials, loading it and its form, its study.toml as text
 import {app} from '../app.js';
-import {formCheck, formCheckReset, tomlCheckHtml} from '../form/check.js';
+import {formCheck, formCheckReset, tomlCheckHtml, tomlLineGo} from '../form/check.js';
 import {NOT_SAVED} from '../form/editor.js';
 import {errHtml} from '../form/fields.js';
 import {saveStudy, studySaveFailed} from '../form/jobs.js';
 import {resetKnown} from '../form/phcheck.js';
-import {formDirty} from '../form/read.js';
+import {schedulePreview} from '../form/preview.js';
+import {formChanges, formDirty, readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {buildT, setTitles, tT} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
@@ -187,7 +188,8 @@ export async function loadStudyForm() {
 }
 export const studyTitle = () => (app.runData && app.runData.name === app.runSel && app.runData.title) || app.runSel;  // (the name shown; runSel: its id)
 // The study's study.toml as text (Settings → TOML, as a code's or a machine's): comments stay; saved as typed, checked
-// as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file)}
+// as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file), fromForm
+// (text: the form's changes, as TOML)}
 export let runToml = null;
 export const studyTomlSeg = mode => `<span class="segs" style="margin:0 0 0 10px"><a class="${mode === 'form' ? 'on' : ''}" data-stoml="form" title="${app.runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${mode === 'toml' ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a><a class="${mode === 'history' ? 'on' : ''}" data-stoml="history" title="Its versions: each save one, what it changed, restoring one">History</a></span>`;
 export const restoreBanner = () => !app.runRestore ? '' : app.runRestoreOf ? `<div class="banner info" style="margin-top:8px">Version ${app.runRestore} of the removed study ${esc(app.runRestoreOf.split('~')[0])}, not saved: creating it makes it again, a new study (its history goes on; its id the next one).</div>`
@@ -219,6 +221,7 @@ export function studyTomlHtml() {
       <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
         <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div>
     ${restoreBanner()}${conflictBox()}
+    ${T.fromForm && dirty ? '<div class="banner info" style="margin-top:8px">The form\'s changes, as TOML: the file\'s comments are not in it. <b>Revert</b>: the file as it is.</div>' : ''}
     ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}
     ${err ? `<div class="banner err" style="margin-top:8px">${esc(err)}<br>It does not read as TOML, so the form cannot show it: put it right here.</div>` : ''}
     <p class="help">The study's <code>${esc(app.runFormInfo.path || 'study.toml')}</code> as it is in the file: its comments stay (the form's Save writes it anew, without them). <b>Save</b> checks it as a whole first, as the form's (nothing is written if it is wrong), then takes the values anew from the runs' files. Its id <code>${esc(app.runSel)}</code> stays (the name shown: <code>title = "…"</code>); the job script and the files it names are files of their own, next to it.</p>
@@ -239,22 +242,53 @@ async function saveStudyToml(btn, force = false) {  // (force: Save mine anyway)
     return loadRun(true);
   } catch (e) { studySaveFailed(e, '#study-toml', btn); }
 }
+// The changes not saved, from the form into the TOML (to 'toml') or from the TOML into the form ('form'), as the server
+// reads them (/api/studies/check): 'done'. What does not go across is asked first: 'discard' (yes), 'stay' (no)
+async function carryOver(to) {
+  const T = runToml, want = app.runSel, toToml = to === 'toml';
+  const body = toToml ? {name: want, location: app.runLoc, form: $('#study-form') ? readStudyForm() : app.runForm, base: app.runFormInfo.base} : {name: want, raw: T.text};
+  let r;
+  try { r = await api('/api/studies/check', body); } catch (e) { r = {errors: [{msg: e.message}]}; }
+  if (app.runSel !== want || runToml !== T) return 'stay';  // (another study meanwhile)
+  const e = (r.errors || [])[0], ask = q => confirm(q) ? 'discard' : 'stay';
+  if (toToml) {
+    const toml = (app.runFormInfo.path || 'study.toml').split('/').pop(), other = [...new Set((r.files || []).map(x => x.file).filter(f => f !== toml))];
+    if (e) return ask(`The form does not give a study.toml (${e.msg}): the TOML is the file as saved. Discard the changes?`);
+    if (other.length) return ask(`The form also changes ${other.join(', ')}, which the TOML does not hold: Save the form first. Discard the changes?`);
+    T.on = true; T.text = r.toml; T.fromForm = true;  // (orig: still the file)
+  } else {
+    if (e) return ask(`The TOML does not read (${e.msg}). Discard the changes?`);
+    if (!formChanges(r.form).length) return ask('The TOML\'s changes are not values (comments, layout): the form does not hold them. Discard them?');
+    T.on = false; app.runForm = r.form; app.runPrev = null;  // (runFormOrig: still the study as saved)
+  }
+  app.runFormDirty = true; app.runFormErr = null;
+  return 'done';
+}
+let carrying = false;  // (a switch on its way: the clicks meanwhile not)
 export function wireStudy() {
   $('#run-view').addEventListener('input', ev => { if (ev.target.id === 'study-raw' && runToml) { runToml.text = ev.target.value; studyTomlMark(); formCheck.kick(); } });
   $('#run-view').addEventListener('click', async ev => {
     const t = ev.target, sw = t.closest('[data-stoml]');
     if (sw && runToml) {
       const mode = sw.dataset.stoml, cur = runToml.hist ? 'history' : runToml.on ? 'toml' : 'form';
-      if (mode === cur) return;
+      if (mode === cur || carrying) return;
       if (mode === 'form' && app.runFormInfo.toml_error) return toast('The file does not read as TOML: put it right first (Save), then the form shows it', 6000);
-      if (formDirty() && !confirm(cur === 'form' ? (mode === 'toml' ? 'The form has changes not saved: the TOML is the file as saved. Discard them?' : 'The form has changes not saved. Discard them?') : 'The TOML has changes not saved. Discard them?')) return;
+      if (formDirty() && cur !== 'history' && mode !== 'history') {  // (form ↔ TOML: the changes go along)
+        carrying = true;
+        let how;
+        try { how = await carryOver(mode); } finally { carrying = false; }
+        if (how === 'stay') return;
+        if (how === 'done') { renderRunInnerKeep(); if (mode === 'form') schedulePreview(50); return; }
+      } else if (formDirty() && !confirm(cur === 'form' ? 'The form has changes not saved. Discard them?' : 'The TOML has changes not saved. Discard them?')) return;
       runToml.on = mode === 'toml'; app.runFormDirty = false; app.runFormErr = null;
       await loadStudyForm();  // (as in the file now: the form, its TOML)
       runToml.hist = mode === 'history';
       if (runToml.hist) vhistLoad('studies', app.runSel);
       return renderRunInnerKeep();
     }
-    if (t.closest('[data-stomlrevert]') && runToml) { runToml.text = runToml.orig; app.runFormErr = null; app.runFormDirty = false; app.runRestore = null; return renderRunInnerKeep(); }
+    const ln = t.closest('[data-stomlline]');
+    if (ln) return tomlLineGo(+ln.dataset.stomlline);
+    if (t.closest('[data-stomlrevert]') && runToml) { runToml.text = runToml.orig; runToml.fromForm = false; app.runFormErr = null; app.runFormDirty = false; app.runRestore = null; return renderRunInnerKeep(); }
     const sv = t.closest('[data-stomlsave]');
     if (sv && runToml) return saveStudyToml(sv);
     const cf = t.closest('[data-conflict]');

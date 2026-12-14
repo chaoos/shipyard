@@ -111,7 +111,7 @@ class StudyFormTest(PageTest):
       [axes]
       n = [1, 2]
       """)
-    for name in ("toml", "tomlbad", "tomlck"):
+    for name in ("toml", "tomlbad", "tomlck", "tomlln", "carry1", "carry2", "carry3"):
       sb.add_study(name, f"""\
         # a comment the TOML tab keeps
         name = "{name}"
@@ -823,6 +823,84 @@ class StudyFormTest(PageTest):
     expect(pg.locator("#study-toml [data-stomlsave]")).to_be_disabled()
     expect(pg.locator("#study-toml > .banner.err")).to_have_count(0)
     self.assertEqual(f.read_text(), before)
+
+  def test_toml_checked_as_typed(self):
+    """A line that does not read: the TOML's check line names it, with '→ line N' that selects that line; '!' on the
+    tab; nothing saved; Revert clears it."""
+    f = self.sb.studies / "tomlln" / "study.toml"
+    before = f.read_text()
+    pg = self.settings("tomlln")
+    pg.locator('#study-form [data-stoml="toml"]').click()
+    raw, line = pg.locator("#study-raw"), pg.locator("[data-stomlcheck]")
+    seg = pg.locator('#study-toml [data-stoml="toml"]')
+    raw.fill(before + "\n[axes\n")
+    expect(line).to_contain_text("line", timeout=1500)
+    expect(seg).to_have_class(HASERR)
+    go = line.locator("[data-stomlline]")
+    n = int(go.get_attribute("data-stomlline"))
+    go.click()
+    self.assertEqual(pg.evaluate("(() => { const t = document.querySelector('#study-raw'); return [document.activeElement === t, t.value.slice(t.selectionStart, t.selectionEnd)]; })()"),
+                     [True, (before + "\n[axes\n").split("\n")[n - 1]])
+    self.assertEqual(f.read_text(), before)
+    pg.locator("#study-toml [data-stomlrevert]").click()
+    expect(line).to_have_text("✓ valid")
+    expect(seg).not_to_have_class(HASERR)
+    self.assertEqual(f.read_text(), before)
+
+  def test_form_to_toml_keeps_the_edit(self):
+    """Form → TOML with a change not saved: nothing asked, the TOML is the form's (said so); saved, the file has it."""
+    pg = self.settings("carry1", "repeats")
+    asked = []
+    pg.on("dialog", lambda dl: (asked.append(dl.message), dl.dismiss()))
+    pg.locator('#study-form [data-s="repeats"]').fill("3")
+    pg.locator('#study-form [data-stoml="toml"]').click()
+    raw = pg.locator("#study-raw")
+    expect(raw).to_have_value(re.compile(r"^repeats = 3$", re.M))
+    expect(pg.locator("#study-toml > .banner.info")).to_contain_text("The form's changes, as TOML")
+    save = pg.locator("#study-toml [data-stomlsave]")
+    expect(save).to_be_enabled()
+    self.assertEqual(asked, [])
+    self.assertNotIn("repeats", self.toml("carry1"))
+    save.click()
+    self.sb.wait_for(lambda: self.toml("carry1").get("repeats") == 3, 20, msg="repeats saved")
+    self.assertEqual(self.toml("carry1")["axes"]["n"], [1, 2])
+    self.assertEqual(asked, [])
+
+  def test_toml_to_form_keeps_the_edit(self):
+    """TOML → Form with a change not saved: nothing asked, the form has it (a change of the form, not saved)."""
+    f = self.sb.studies / "carry2" / "study.toml"
+    before = f.read_text()
+    pg = self.settings("carry2")
+    asked = []
+    pg.on("dialog", lambda dl: (asked.append(dl.message), dl.dismiss()))
+    pg.locator('#study-form [data-stoml="toml"]').click()
+    raw = pg.locator("#study-raw")
+    expect(raw).to_be_visible()
+    raw.fill(before.replace("n = [1, 2]", "n = [1, 2, 3]"))
+    pg.locator('#study-toml [data-stoml="form"]').click()
+    pg.wait_for_selector("#study-form .stabs [data-sftab]")
+    self.tab(pg, "varies")
+    self.assertEqual(re.split(r"[,\s]+", self.axis_values(pg).input_value().strip()), ["1", "2", "3"])
+    self.assertEqual(self.changes(pg), ["axes"])
+    expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("• not saved")
+    self.assertEqual(asked, [])
+    self.assertEqual(f.read_text(), before)
+
+  def test_form_to_toml_with_script_change_asks(self):
+    """Form → TOML with the job script changed: asked first, naming it (the TOML does not hold it); no: the form
+    stays, the change in it."""
+    pg = self.settings("carry3", "script")
+    script = pg.locator('#study-form textarea[data-s="script"]')
+    script.fill(script.input_value() + "echo carried\n")
+    with pg.expect_event("dialog") as asked:  # (asked once the server has said what the form changes)
+      pg.locator('#study-form [data-stoml="toml"]').click()
+    dl = asked.value
+    self.assertIn("job.sh", dl.message)
+    dl.dismiss()
+    expect(pg.locator("#study-form")).to_be_visible()
+    expect(pg.locator("#study-raw")).to_have_count(0)
+    self.assertIn("echo carried", pg.locator('#study-form textarea[data-s="script"]').input_value())
+    self.assertEqual(self.changes(pg), ["script"])
 
   # a new study
   def test_new_study_from_the_page(self):
