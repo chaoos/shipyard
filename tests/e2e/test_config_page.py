@@ -625,6 +625,63 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertEqual(self.visible_marks(pg), [])
     self.assertFalse(pg.locator("#cfg-unsaved").is_visible())
 
+  def test_copy_environment(self):
+    """Copy of an environment: a new one below it, default-copy (then default-copy2), open, its name focused and
+    selected, with the settings as typed and its run block; saved: both environments, nothing renamed."""
+    pg = self.edit("#/config/machines/outside")
+    self.step(pg, "envs")
+    envs = pg.locator('#cfg-envs .sub[data-layer="envs"]')
+    src = envs.filter(has=pg.locator('[data-key][data-orig="default"]'))
+    src.locator(".subtog").click()
+    src.locator('[data-f="env"]').fill("module load x")
+    src.locator("[data-cfg-copy]").click()
+    expect(envs).to_have_count(2)
+    cp = envs.nth(1)
+    name = cp.locator("[data-key]")
+    expect(name).to_have_value("default-copy")
+    expect(name).to_be_focused()
+    self.assertEqual(name.evaluate("e => [e.selectionStart, e.selectionEnd]"), [0, len("default-copy")])
+    expect(cp).not_to_have_class(re.compile(r"\bclosed\b"))
+    expect(cp.locator('[data-f="env"]')).to_have_value("module load x")
+    expect(pg.locator('#cfg-runenvs .sub[data-layer="runenvs"][data-subname="default-copy"]')).to_have_count(1)
+    src.locator("[data-cfg-copy]").click()
+    expect(envs).to_have_count(3)
+    expect(envs.nth(1).locator("[data-key]")).to_have_value("default-copy2")
+    expect(pg.locator('#cfg-runenvs .sub[data-layer="runenvs"]')).to_have_count(3)
+    reply = self.save(pg)
+    self.assertEqual(reply["moved"], [])
+    saved = tomllib.loads(self.cfg("machines/outside.toml").read_text())["machines"]["outside"]["envs"]
+    self.assertEqual(sorted(saved), ["default", "default-copy", "default-copy2"])
+    self.assertEqual({k: e.get("env") for k, e in saved.items()}, dict.fromkeys(saved, "module load x"))
+    self.drop_failed_requests(pg, r"/api/config-draft/")
+    self.assertNoPageErrors(pg)
+
+  def test_environment_fields_in_order(self):
+    """An environment's fields: env lines first; its long hints (build vars, flags, run vars) folded under a short
+    one; the machine's Build settings and Runs keep them whole."""
+    pg = self.edit("#/config/machines/spare")
+    self.step(pg, "envs")
+    b = pg.locator('#cfg-envs .sub[data-layer="envs"]').first
+    b.locator(".subtog").click()
+    self.assertEqual([x.strip() for x in b.locator(":scope > .fields > label").all_text_contents()],
+                     ["description", "env", "wrapper", "build vars", "jobs", "flags"])
+    for key in ("vars", "flags"):
+      h = b.locator(f'div:has([data-f="{key}"]) > details.hint')
+      expect(h).to_have_count(1)
+      self.assertFalse(h.evaluate("e => e.open"), key)
+    expect(b.locator('div:has([data-f="vars"]) > details.hint > summary')).to_contain_text("{name}")
+    b.locator('div:has([data-f="vars"]) > details.hint > summary').click()
+    expect(b.locator('div:has([data-f="vars"]) > details.hint')).to_contain_text("Build vars: your own placeholders")
+    self.step(pg, "runenvs")
+    r = pg.locator('#cfg-runenvs .sub[data-layer="runenvs"]').first
+    r.locator(".subtog").click()
+    expect(r.locator('div:has([data-f="run_vars"]) > details.hint > summary')).to_be_visible()
+    self.step(pg, "builds")
+    expect(pg.locator(f'{EDITOR} [data-cpanel="builds"] div:has([data-f="vars"]) > div.hint').first).to_contain_text("Build vars: your own placeholders")
+    self.step(pg, "run")
+    expect(pg.locator(f'{EDITOR} [data-cpanel="run"] div:has([data-f="run_vars"]) > div.hint').first).to_contain_text("Run vars: your own placeholders")
+    self.assertNoPageErrors(pg)
+
   def test_unsaved_marks_of_build_system_settings(self):
     """A code with CMake settings, each step opened: no mark; an option added: Build marked; the options as they were:
     no mark (the settings' JSON, written anew in the order of the fields, is no change)."""

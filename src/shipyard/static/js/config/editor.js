@@ -12,11 +12,11 @@ import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} f
 import {canLeave, go, syncRoute, view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
-import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
+import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
-import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
+import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
 import {staleNote} from './summary.js';
 import {cfgTest} from './test.js';
 export function renderCfgEditor() {
@@ -414,6 +414,19 @@ export function wireConfigEditor() {
       const nw = document.querySelector('#cfg-editor .sub.coll:last-child:has([data-key][data-orig=""])'); if (nw) nw.querySelector('[data-key]').focus();
       bsMode(); if (app.cfgSel && app.cfgSel.kind === 'codes') bsOffer(app.cfgSel.name);
       validateCfg(); byMatchAll();
+      return;
+    }
+    const cp = t.closest('[data-cfg-copy]');
+    if (cp) {  // (an environment: a new one with its settings, and its run settings, below it)
+      const s = cp.closest('.sub[data-layer=envs]'), rb = document.querySelector(`#cfg-runenvs .sub[data-envid="${s.dataset.envid}"]`);
+      const n = s.querySelector('[data-key]').value.trim(), names = new Set([...document.querySelectorAll('#cfg-envs .sub[data-layer=envs] [data-key]')].map(e => e.value.trim()));
+      let name = `${n}-copy`; for (let i = 2; names.has(name); i++) name = `${n}-copy${i}`;
+      const l = {...gatherLayer(s), ...(rb ? gatherLayer(rb) : {})}, id = ++app.envSeq;
+      s.insertAdjacentHTML('afterend', envBlock(name, l, false, id, true));
+      if (rb) { rb.insertAdjacentHTML('afterend', runEnvBlock(name, l, id)); subSumAll(rb.parentNode); }  // (its line, closed)
+      const nb = s.nextElementSibling, k = nb.querySelector('[data-key]');
+      subToggle(nb, true); k.focus(); k.select();
+      app.cfgDirty = true; bsMode(); validateCfg(); cfgStepMarks(); cfgMarksLater();
       return;
     }
     const rm = t.closest('[data-cfg-rm]');

@@ -79,7 +79,7 @@ export function cfgMarks() {  // (the • of each step that differs from it as s
   cfgTestMark();
 }
 let marksTimer = 0;
-const cfgMarksLater = () => { clearTimeout(marksTimer); marksTimer = setTimeout(cfgMarks, 150); };
+export const cfgMarksLater = () => { clearTimeout(marksTimer); marksTimer = setTimeout(cfgMarks, 150); };
 export function cfgStepMarks() {  // (a step with something wrong in it, or that the draft check names: ! on its tab, its title the first message; an environment or variant: open)
   const ed = $('#cfg-editor .editor');
   if (!ed) return;

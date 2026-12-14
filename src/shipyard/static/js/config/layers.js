@@ -17,7 +17,8 @@ export function fld(label, key, value, o = {}) {
     : o.html ? o.html
     : o.combo ? comboHtml(`cfg-${key}-${++comboSeq}`, value ?? '', o.combo, o.ph || '', !!o.multi, {attrs: `data-f="${key}"`, full: true, cls: o.mono ? 'mono' : ''})
     : `<input type="text" data-f="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}>`;
-  return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
+  const hint = o.more ? `<details class="hint"><summary>${o.hint}</summary>${o.more}</details>` : o.hint ? `<div class="hint">${o.hint}</div>` : '';  // (more: a long hint, folded)
+  return `<label>${label}</label><div>${input}${hint}</div>`;
 }
 
 // In the tables of a machine, a property or a variant only the settings they have are shown, with links to
@@ -186,22 +187,23 @@ function bsSetsOf(sys, json) {  // (CMake (options, compilers): the build system
 export const subSumAll = root => root.querySelectorAll('.sub.coll').forEach(s => {  // (from the fields as they are)
   const e = s.querySelector(':scope > .row .subsum'); if (e) e.textContent = subSumOf(gatherLayer(s), s.dataset.layer);
 });
-const subName = (n, ph) => `<input type="text" data-key data-orig="${esc(n)}" value="${esc(n)}" size="${Math.max(14, n.length + 1)}" class="subname" placeholder="${ph}"`;
+const subName = (n, ph, orig = n) => `<input type="text" data-key data-orig="${esc(orig)}" value="${esc(n)}" size="${Math.max(14, n.length + 1)}" class="subname" placeholder="${ph}"`;
 const subHead = l => `<a class="subtog" data-subtog title="open / close">▸</a>`;
 export const variantBlock = (v, l) => `<div class="${subCls('variants', v)}" data-layer="variants"><div class="row">${subHead(l)}<b>variant</b>${subName(v, 'debug')} title="letters, digits, _, -, ., : and / (e.g. feature/x)"><span class="meta subsum"></span>
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '', {hint: 'shown as a tooltip on the variant'})}${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
-// over its builds so far (stale: they were built without it, in other directories).
-export const envBlock = (n, l, adopt, id = ++app.envSeq) => `<div class="${subCls('envs', n)}" data-layer="envs" data-envid="${id}"><div class="row">${subHead(l)}<b>environment</b>${subName(n, 'gnu')} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="help envren" hidden></span><span class="meta subsum"></span>
+// over its builds so far (stale: they were built without it, in other directories). fresh: a new one (a copy), not
+// a rename of n.
+export const envBlock = (n, l, adopt, id = ++app.envSeq, fresh = false) => `<div class="${subCls('envs', n)}" data-layer="envs" data-envid="${id}"><div class="row">${subHead(l)}<b>environment</b>${subName(n, 'gnu', fresh ? '' : n)} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="help envren" hidden></span><span class="meta subsum"></span>
   ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
-  <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
+  <span style="margin-left:auto"><button class="small" data-cfg-copy title="a new environment with these settings">Copy</button> <button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
-    ${fld('build vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: BUILD_VARS_HINT + " With the machine's (these win); a code can override them, and choose its settings by them (By property)"})}
-    ${fld('wrapper', 'wrapper', l.wrapper || '', {mono: true, ph: "empty: the machine's", hint: "instead of the machine's wrapper"})}
     ${fld('env', 'env', l.env || '', {area: true, ph: 'module load PrgEnv-gnu', hint: 'shell lines that enter this environment (before those of the codes)'})}
+    ${fld('wrapper', 'wrapper', l.wrapper || '', {mono: true, ph: "empty: the machine's", hint: "instead of the machine's wrapper"})}
+    ${fld('build vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: BUILD_VARS_SHORT, more: BUILD_VARS_HINT + ' A code can override them, and choose its settings by them (By property).'})}
     ${fld('jobs', 'jobs', l.jobs || '', {mono: true, ph: "empty: the machine's"})}
-    ${fld('flags', 'flags', l.flags || '', {area: true, lang: 'text', ph: 'cxx = -Wno-error=unused-parameter', hint: "after those of the machine; " + FLAGS_HINT})}</div></div>`;
+    ${fld('flags', 'flags', l.flags || '', {area: true, lang: 'text', ph: 'cxx = -Wno-error=unused-parameter', hint: FLAGS_SHORT, more: FLAGS_HINT})}</div></div>`;
 // A saved environment renamed: the codes and studies that name it, which Save rewrites
 function envRenameHelp(b) {
   const inp = b.querySelector('[data-key]'), h = b.querySelector('.envren'), o = inp.dataset.orig, n = inp.value.trim();
@@ -214,7 +216,7 @@ function envRenameHelp(b) {
 // environment's (renamed, added and removed there)
 export const runEnvBlock = (n, l, id) => `<div class="${subCls('runenvs', n)}" data-layer="runenvs" data-envid="${id}" data-subname="${esc(n)}"><div class="row">${subHead(l)}<b>environment</b>
   <span class="mono renvname">${n ? esc(n) : '<i class="meta">(no name yet)</i>'}</span><span class="meta subsum"></span></div>
-  <div class="fields">${runFields(l, 'of the machine (Runs)')}</div></div>`;
+  <div class="fields">${runFields(l, 'of the machine (Runs)', true)}</div></div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
 // default: for the others). The machines' vars from their forms (name = value lines), for suggestions.
 function byMatchText(v, val, {targets, siblings}) {  // (targets: those the code is built on)
@@ -266,8 +268,14 @@ const RUN_VARS_HINT = 'Run vars: your own placeholders for running only. <code>n
   + 'in a study\'s job script, its input files and the run settings (launcher, run env, rank wrapper, sbatch options), not in the build: changing one rebuilds nothing. '
   + 'The value may use the build\'s placeholders (<code>{prefix}</code>, a build var) and the run\'s (<code>{run_dir}</code>, <code>{study_dir}</code>, a value of the study). '
   + 'Machine → environment → code: the more specific wins; over a build var of the same name. In the study\'s placeholders list: under Run vars, with where each comes from.';
+// (an environment's: the short hints, the long ones folded)
+const BUILD_VARS_SHORT = '<code>name = value</code> lines, used as <code>{name}</code>; over the machine\'s (these win)';
+const FLAGS_SHORT = 'KIND = flags, one line per kind (c, cxx, fortran, cuda, hip, ld); after the machine\'s';
+const RUN_VARS_SHORT = '<code>name = value</code> lines, used as <code>{name}</code> in running only, not in the build; over the machine\'s (these win)';
 // How the binaries run (studies): [... .run], layered machine → environment → codes it needs → code → study.
-export const runFields = (l, what) => fld('run vars', 'run_vars', l.run_vars || '', {area: true, ph: 'ranks_per_gpu = 1\ninput_dir = {root}/inputs', hint: RUN_VARS_HINT + (what ? ` (these over those ${what})` : '')})
+// short: the run vars' hint folded (an environment's)
+export const runFields = (l, what, short) => fld('run vars', 'run_vars', l.run_vars || '', {area: true, ph: 'ranks_per_gpu = 1\ninput_dir = {root}/inputs',
+  ...short ? {hint: RUN_VARS_SHORT, more: RUN_VARS_HINT} : {hint: RUN_VARS_HINT + (what ? ` (these over those ${what})` : '')}})
   + fld('scheduler', 'run_launcher', '', {html: `<select data-f="run_launcher">${[['', what ? 'as set before (default: Slurm)' : 'Slurm (default)'], ['slurm', 'Slurm job arrays'], ['shell', 'none: one run after another (a workstation)']].map(([v, n]) => `<option value="${v}" ${v === (l.run_launcher || '') ? 'selected' : ''}>${n}</option>`).join('')}</select>`, hint: 'how the runs are queued; how each is started is the launcher below'})
   + fld('launcher', 'run_srun', l.run_srun || '', {mono: true, ph: what ? 'as set before (default: srun with Slurm, none without)' : 'srun with Slurm, none without', hint: 'the launch command, {launcher} in the job script (the most specific one wins): e.g. <code>srun --cpu-bind=cores</code>, or <code>mpirun -n {ntasks}</code> ({nodes}, {ntasks}: of the job script\'s #SBATCH lines)'})
   + fld('run env', 'run_env', l.run_env || '', {area: true, ph: 'export MPICH_GPU_SUPPORT_ENABLED=1', hint: `shell lines before each run (after env.sh of the build${what ? ', and those ' + what : ''})`})
