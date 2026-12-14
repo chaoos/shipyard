@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from ..common import POLL_SECONDS
 from ..names import base_of
 from ..studies import TRIAL
-from .text import first_line, paint, rpaint, run_text, plan_factors, print_runs, label, spec_text
+from .text import COUNT_LABEL, count_entries, first_line, paint, rpaint, run_text, plan_factors, print_runs, label, spec_text
 from .builds import follow, start_engine, run_jobs, waits_for
 
 if TYPE_CHECKING:
@@ -36,7 +36,7 @@ def cmd_study_list(y: Yard, args):
     if s["error"]:
       print(paint(f"{s['name']}: {s['error']}", "failed"))
       continue
-    counts = (", ".join(rpaint(f"{n} {k}", k) for k, n in sorted(s["counts"].items()))  # (none submitted: only new ones, or problems)
+    counts = (", ".join(rpaint(f"{n} {COUNT_LABEL.get(k, k)}", k) for k, n in count_entries(s["counts"]))  # (none submitted: only new ones, or problems)
               if set(s["counts"]) - {"new", "problem"} else "not submitted")
     print(f"{s['name']:<20} " + (f"{s['title']}: " if s["title"] != s["name"] else "") + f"{label(titles, 'codes', s['code'])} on "
           f"{', '.join(label(titles, 'targets', t) for t in s['targets'])}: {counts}"

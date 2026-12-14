@@ -20,10 +20,11 @@ import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
+import {DONE_CHIP, countChips} from './chips.js';
 import {movable, valuesText} from './dialogs.js';
-import {RUN_FAILED, oldWhy, outdatedOf, runStateLabel, studyMatch} from './facts.js';
+import {RUN_FAILED, oldRunCount, oldWhy, outdatedOf, runStateLabel, studyMatch} from './facts.js';
 import {postHtml} from './post.js';
-import {DONE_CHIP, RUN_ENDED, UNDER_WAY, WARM_TIP, bOn, bselKey, countChips, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, trialOn, trialStatesHtml, warmBadge} from './study.js';
+import {RUN_ENDED, UNDER_WAY, WARM_TIP, bOn, bselKey, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, trialOn, trialStatesHtml, warmBadge} from './study.js';
 import {verifyHtml, verifyTabLabel} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
 export const FILES_TAB = '@files';  // (the tab Files: the browser of the run's files)
@@ -89,12 +90,12 @@ export function renderRunList({poll = false} = {}) {
 function runItemHtml(st) {
   const codes = (st.codes || [st.code]).filter(Boolean).map(cT), targets = (st.targets || []).map(tT), nw = runsNew(st.name);
   const machines = new Set((st.targets || []).map(t => t.split('%')[0])).size;
-  const ran = Object.keys(st.counts || {}).some(k => k !== 'new') || st.outdated > 0;  // (not only runs to run)
+  const ran = Object.keys(st.counts || {}).some(k => k !== 'new');  // (not only runs to run)
   const newText = sumOf(nw) ? `new: ${Object.entries(nw).map(([k, n]) => `${n} ${k}`).join(', ')} since you last looked` : '';
   const tip = [st.title || st.name, st.title && st.title !== st.name ? st.name : '', ...st.error ? [] : [`codes: ${codes.join(', ')}`, `machines: ${targets.join(', ')}`],
     newText, st.dir || st.path || ''].filter(Boolean).join('\n');
   return `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${newText ? ' new' : ''}" href="${esc(formatRoute({view: 'runs', study: st.name, trial: trialOn(st.name)}))}" title="${esc(tip)}"><span class="ttl">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}</span>
-    <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : ran || st.done ? `${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, '', st.outdated)}`
+    <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : ran || st.done ? `${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, {small: true})}`
       : `${esc(codes.join(', '))} · ${machines} machine${machines > 1 ? 's' : ''}`}</span></a>`;
 }
 // The study drawn anew (paint: the tables and logs stay where they were scrolled to, one at its end follows it; the
@@ -172,7 +173,7 @@ function runInnerHtml() {
   else if (app.runTab === 'plot') body = plotTabHtml();
   else body = null;
   return `<div class="detail">
-    <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${!isFailed(runList) && (runList || []).some(x => x.name === d.name && x.done) ? DONE_CHIP : ''}${countChips(d.counts, d.trial && d.kept == null ? "all its trial runs: the trial now's, those of the kept trials" : '', d.outdated)}
+    <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${!isFailed(runList) && (runList || []).some(x => x.name === d.name && x.done) ? DONE_CHIP : ''}${countChips(d.counts, {kept: d.trial && d.kept == null ? d.kept_counts : null})}
       <span style="margin-left:auto" class="row">
         ${targetsOf.length > 1 ? `<label class="meta" title="What Build and Cancel act on: every machine, or one (Run… and Try… ask which)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, tT(t)])].map(([v, l]) => `<option value="${esc(v)}" ${v === app.runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
         ${btn('build', toBuild ? `Build ${toBuild}` : building ? `Building ${building}` : 'Built', toBuild ? (chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`) : building ? 'Builds are under way (tab Builds)' : chosenB.length ? 'The chosen builds are built (or under way)' : 'Everything the runs need is built', !toBuild)}
@@ -313,7 +314,7 @@ export function targetFilter(attr, counts, cur, label) {
 // complete with what they have (their state beside the repeat); a value missing: -
 function resultsTable(d) {
   const ended = [...d.runs, ...(d.gone || [])].flatMap(pointsOf).filter(r => r.run && RUN_ENDED.includes(r.run.state)), warmup = hasWarm(d);
-  const nOld = d.trial ? 0 : ended.filter(r => oldWhy(r).length).length;  // (real runs not as they would run now: unless ticked, not)
+  const nOld = d.trial ? 0 : oldRunCount(ended, oldWhy);  // (real runs not as they would run now, each once: unless ticked, not)
   const all = d.trial || app.runOld ? ended : ended.filter(r => !oldWhy(r).length);
   const inRes = all.filter(r => r.in !== false && repsOk(r, warmup)), out = all.filter(r => r.in === false).length;
   const counts = {};
@@ -321,7 +322,7 @@ function resultsTable(d) {
   const on = counts[app.runResTarget] ? app.runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
   const dl = (d.downloads || []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}${d.kept ? `?trial=kept:${d.kept}` : d.trial ? '?trial=1' : ''}" download><button class="small" tabindex="-1">Download ${n}</button></a>`).join(' ');
   const head = `<div class="row" style="margin:8px 0">${dl || '<span class="meta">no results.csv yet</span>'}<span style="margin-left:auto" class="row">${oldHtml(nOld)}${warmup ? repsHtml(warmup) : ''}</span>${out ? `<span class="meta">${out} completed run${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
-  if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : 'Every completed run is left out (Post-process → Runs).') : nOld ? 'No current completed runs: those there are outdated (tick them above).' : 'No completed runs yet.'}</p>`;
+  if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : 'Every completed run is left out (Post-process → Runs).') : nOld ? `No current completed runs: the ${nOld} there ${nOld > 1 ? 'are' : 'is'} outdated (tick “${nOld} outdated run${nOld > 1 ? 's' : ''}”).` : 'No completed runs yet.'}</p>`;
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>

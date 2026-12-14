@@ -1,6 +1,6 @@
 """The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
 Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
-counts, the studies' filter), where a code is built and what its by tables are for (config/where.js), a path shortened
+counts, the outdated runs counted, the studies' filter), a study's counts as chips (runs/chips.js), where a code is built and what its by tables are for (config/where.js), a path shortened
 and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js)."""
 
 import re
@@ -218,6 +218,13 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(run_js("runs/facts.js", "m.countEntries({odd: 1, new: 1, outdated: 1, running: 1}).map(([k]) => k)"),
                      ["running", "outdated", "new", "odd"])
 
+  def test_old_run_count(self):
+    """Runs, not rows: a run of several points once; either shape (process rows: id; the plan's: run.id)."""
+    self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([{id: 1, outdated: ['x']}, {id: 1, outdated: ['x']}, {id: 2, outdated: []}])"), 1)
+    self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([{run: {id: 5, outdated: ['y']}}])"), 1)
+    self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([{run: {id: 6}, gone: 'no longer a point'}], r => r.gone ? [r.gone] : [])"), 1)
+    self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([])"), 0)
+
   def test_study_match(self):
     """The studies' filter: each word in the name, title, codes or machines (any case); none typed: all."""
     st = "{name: 'sweep', title: 'CG sweep', codes: ['quda'], targets: ['daint%gnu']}"
@@ -227,6 +234,44 @@ class RunFactsTest(unittest.TestCase):
     got = run_js("runs/facts.js", f"""[m.studyMatch({st}, 'kokkos alps', {{cT: c => 'Kokkos', tT: t => 'Alps%gnu'}}),
       m.studyMatch({st}, 'kokkos'), m.studyMatch({{name: 'x', code: 'demo'}}, 'dem'), m.studyMatch({{name: 'x', title: 'x'}}, 'y')]""")
     self.assertEqual(got, [True, False, True, False])
+
+
+
+class CountChipsTest(unittest.TestCase):
+  """A study's counts as the list and its header show them: one order, the outdated and gone runs apart, the kept
+  trials' runs in one chip."""
+
+  def setUp(self):
+    need_node(self)
+
+  def chips(self, args):
+    return run_js("runs/chips.js", f"m.countChips({args})")
+
+  def test_imports_without_a_dom(self):
+    self.assertIn("✓ done", run_js("runs/chips.js", "m.DONE_CHIP"))
+
+  def test_order(self):
+    got = self.chips("{failed: 1, completed: 2}")
+    self.assertLess(got.index("2 completed"), got.index("1 failed"))
+
+  def test_outdated_apart_none_of_0(self):
+    got = self.chips("{completed: 0, outdated: 4, new: 4}")
+    self.assertIn("4 outdated", got)
+    self.assertIn("4 to run", got)
+    self.assertNotIn("completed", re.sub(r'title="[^"]*"', "", got))
+    self.assertLess(got.index("4 outdated"), got.index("4 to run"))
+
+  def test_kept(self):
+    got = self.chips("{completed: 1}, {kept: {completed: 3, failed: 1}}")
+    self.assertRegex(got, r'<span class="badge keptchip" title="[^"]*3 completed, 1 failed[^"]*">\+4 kept</span>')
+    self.assertNotIn("kept", self.chips("{completed: 1}, {kept: {}}"))
+
+  def test_gone(self):
+    self.assertIn("1 no longer in the study", self.chips("{gone: 1}"))
+
+  def test_small(self):
+    self.assertIn('class="chips counts small"', self.chips("{new: 1}, {small: true}"))
+    self.assertIn('class="chips counts"', self.chips("{new: 1}"))
 
 
 # machines as /api/config gives them (their forms): gpua and gpun with a var gpu, plain without, bare without environments

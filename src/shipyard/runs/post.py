@@ -57,7 +57,7 @@ class PostProcessing:
     rows = [dict(x, local=str(self.local_run_dir(s, r)), warm=is_warm(r), outdated=why(x)) for r in self.q(
       f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (s.key, *FINAL))
       for x in point_rows(r)]  # (a run of several points: a row per point)
-    n_old, warm_any = sum(1 for r in rows if r["outdated"]), any(r["warm"] for r in rows)
+    n_old, warm_any = len({r["id"] for r in rows if r["outdated"]}), any(r["warm"] for r in rows)  # (runs: not a row per point)
     if not outdated:
       rows = [r for r in rows if not r["outdated"]]
     if reps in ("warmup", "both") and any(r["warm"] for r in rows):  # (the warm-up runs too, or only: combined like the others)

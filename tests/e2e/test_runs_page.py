@@ -1,7 +1,8 @@
 """The Runs view: switching study (the list's highlight and the new study loading at once; a late answer of the study
 left dropped); the list of studies in view (sticky, its own scroll, the study chosen in its sight; narrow: a short box
 above the study; the filter, two lines a study, the deleted ones readable); the points chosen (a box ticks all
-repeats of its point, tick-all, shift-click ranges, clear)."""
+repeats of its point, tick-all, shift-click ranges, clear); the counts of the list and the header the same; the
+outdated runs counted as runs, their tick per study."""
 
 import json
 import re
@@ -35,6 +36,39 @@ RP = f"""\
   x = "n"
   y = ["time"]
   """
+
+
+# rpold: 2 runs of 3 points each (m in one run), then its job script changed (a comment line): both outdated
+RPOLD = f"""\
+  name = "rpold"
+  code = "demo"
+  targets = ["{TARGET}"]
+  script = "job.sh"
+  one_run = ["m"]
+
+  [axes]
+  n = [1, 2]
+  m = [1, 2, 3]
+
+  [[extract]]
+  name = "time"
+  regex = 'time: ([0-9.]+)'
+
+  [[plot]]
+  name = "time"
+  x = "n"
+  y = ["time"]
+  """
+RPOLD_JOB = """\
+#!/bin/bash
+#SBATCH --nodes=1
+#SBATCH --time=00:05:00
+{env}
+# shipyard: for m
+echo m={m}
+{launcher} {prefix}/bin/demo --n {n}
+# shipyard: end
+"""
 
 
 class StudySwitchTest(PageTest):
@@ -310,21 +344,25 @@ class RunsListTest(PageTest):
 
 
 class RunsPageTest(Runs, PageTest):
-  """The Runs view of rp, its 12 runs completed."""
+  """The Runs view of rp, its 12 runs completed; of rpold, its 2 runs completed and outdated since."""
 
   @classmethod
   def prepare(cls, sb):
     sb.add_study("rp", RP)
+    sb.add_study("rpold", RPOLD, RPOLD_JOB)
 
   @classmethod
   def setUpClass(cls):
     super().setUpClass()
     try:
       cls.build_demo()
-      cls.sb.post("/api/study/rp/submit", {"mode": "fill", "on": [TARGET]})
-      cls.sb.wait_for(lambda: (rs := cls.sb.get("/api/study/rp")["runs"]) and len(rs) == 12
-                      and all(r["run"] and r["run"]["state"] == "completed" and not r["run"]["copying"] for r in rs),
-                      300, every=0.5, msg="rp: 12 runs completed")
+      for name, n in (("rp", 12), ("rpold", 2)):
+        cls.sb.post(f"/api/study/{name}/submit", {"mode": "fill", "on": [TARGET]})
+        cls.sb.wait_for(lambda name=name, n=n: (rs := [r for r in cls.sb.get(f"/api/study/{name}")["runs"] if r["run"]]) and len(rs) == n
+                        and all(r["run"]["state"] == "completed" and not r["run"]["copying"] for r in rs),
+                        300, every=0.5, msg=f"{name}: {n} runs completed")
+      job = cls.sb.studies / "rpold" / "job.sh"
+      job.write_text(job.read_text() + "# changed\n")  # (rpold's runs: outdated)
     except BaseException:
       cls.tearDownClass()
       raise
@@ -384,6 +422,51 @@ class RunsPageTest(Runs, PageTest):
     pt.click(force=True)  # (a transparent circle over the point)
     expect(pg.locator("#run-view .plotpick")).to_be_visible()
     self.assertEqual(pg.evaluate("shipyard.runPoints.size"), 0)
+
+  def test_list_and_header_agree(self):
+    """The list's counts and the header's: the same chips in the same order; rpold's runs outdated, not completed."""
+    for name in ("rp", "rpold"):
+      with self.subTest(study=name):
+        pg = self.open(f"#/runs/{name}", wait="#run-view .detail .chips.counts .badge")
+        head = pg.locator("#run-view .detail .row:has(h3) .chips.counts .badge")
+        item = pg.locator("#run-list .item.on .chips.counts .badge")
+        expect(item.first).to_be_attached()
+        self.assertEqual(item.all_inner_texts(), head.all_inner_texts())
+        if name == "rpold":
+          self.assertIn("2 outdated", head.all_inner_texts())
+          self.assertFalse([x for x in head.all_inner_texts() if "completed" in x])
+
+  def old_label(self, pg, tab):
+    pg.locator(f'#run-view [data-rtab="{tab}"]').click()
+    return pg.locator("#run-view label:has([data-runold])")
+
+  def test_outdated_counts_runs(self):
+    """Runs, not points: rpold's 2 runs of 3 points each are 2 outdated runs in Results, Plot and Post-process."""
+    pg = self.open("#/runs/rpold", wait="#run-view td.rc")
+    for tab in ("process", "results", "plot"):  # (Post-process first: after Plot, its live part waits for Refresh)
+      with self.subTest(tab=tab):
+        expect(self.old_label(pg, tab)).to_have_text(re.compile(r"^\s*2 outdated runs\s*$"))
+    got = self.sb.post("/api/study/rpold/process", {"post": {"extract": [], "derive": [], "combine": ""}, "outdated": False})
+    self.assertEqual(got["outdated"], 2)
+
+  def test_outdated_tick_per_study(self):
+    """Ticked in one study, not in the next one opened."""
+    pg = self.open("#/runs/rpold", wait="#run-view td.rc")
+    page_modules(pg)
+    box = self.old_label(pg, "results").locator("[data-runold]")
+    box.check()
+    expect(pg.locator("#run-view table.runs td.num").first).to_be_visible()  # (the outdated runs shown)
+    self.assertTrue(pg.evaluate("shipyard.app.runOld"))
+    pg.evaluate("location.hash = '#/runs/rp/results'")
+    expect(pg.locator("#run-view .detail h3")).to_contain_text("rp")
+    expect(pg.locator("#run-view table.runs td.num").first).to_be_visible()
+    for b in pg.locator("#run-view [data-runold]").all():
+      self.assertFalse(b.is_checked())
+    self.assertFalse(pg.evaluate("shipyard.app.runOld"))
+
+  def test_plot_empty_points_to_tick(self):
+    pg = self.open("#/runs/rpold/plot", wait="#run-view .plotcard")
+    expect(pg.locator("#run-view .plotcard")).to_contain_text("No current runs: the 2 there are outdated")
 
   def run_id(self, slug="n=1", rep=1):
     return next(r["run"]["id"] for r in self.sb.get("/api/study/rp")["runs"] if r["slug"] == slug and r["rep"] == rep)

@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {cT, tT} from '../lib/names.js';
 import {esc} from '../lib/util.js';
-import {isOutdated} from '../runs/facts.js';
+import {isOutdated, oldRunCount} from '../runs/facts.js';
 import {ppPost, ppSelected, splitNames, unitsText} from '../runs/post.js';
 import {JOB_WIDE, RUN_ENDED, repsDirty, repsOk, repsText} from '../runs/study.js';
 import {plotLabelY, unitOf, withUnit} from './svg.js';
@@ -151,7 +151,12 @@ export function plotData(p) {
   const runs = all.filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
   const axes = ((app.runPlot.out || {}).axes || []).concat(plotRunFields(all));
   const out = {lines: [], warn: [], mixed: [], cat: false, cats: []};
-  if (!all.length) { out.none = `No ended runs in the results yet${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}.`; return out; }
+  if (!all.length) {  // (none: those there outdated, unless ticked; or none ended yet)
+    const n = app.runOld ? 0 : oldRunCount((app.runPlot.out || {}).runs || []);
+    out.none = n ? `No current runs: the ${n} there ${n > 1 ? 'are' : 'is'} outdated (tick “${n} outdated run${n > 1 ? 's' : ''}” to plot them).`
+      : `No ended runs in the results yet${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}.`;
+    return out;
+  }
   if (!runs.length) { out.none = 'No run has the values chosen under “fixed”.'; return out; }
   const xs = runs.map(r => plotField(r, p.x)).filter(v => v !== undefined && v !== null);
   out.cat = xs.some(v => !plotNum(v));

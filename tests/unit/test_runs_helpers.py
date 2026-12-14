@@ -1,7 +1,7 @@
 """Runs: snapshots of builds (made once in a directory of their own, moved in whole, one maker at a time), the
 programs a job script runs (missing_programs), what a submission is doing (submit_step), which of its runs are still
 its own (still_submitting), the files of a run made or changed here (mark_made_here) and a study's runs counted the same
-in the list of studies and its plan (study_summary, count_runs)."""
+in the list of studies and its plan (study_summary, counts)."""
 
 import contextlib
 import json
@@ -630,8 +630,8 @@ class MarkMadeHereTest(unittest.TestCase):
 
 
 class StudyCountsTest(unittest.TestCase):
-  """The list of studies and a study's plan count its runs the same (plan_rows, count_runs): the same counts, the
-  same outdated ones; the list's kept until something changes."""
+  """The list of studies and a study's plan count its runs the same (plan_rows, counts): the same counts, the
+  outdated ones apart from completed, those gone apart too; the list's kept until something changes."""
 
   @classmethod
   def setUpClass(cls):
@@ -658,9 +658,7 @@ class StudyCountsTest(unittest.TestCase):
     self.assertEqual(sorted(len(r["run"]["outdated"]) > 0 for r in plan["runs"] if r["run"]), [False, True])
     st = next(x for x in self.y.study_list() if x["name"] == "demo")
     self.assertEqual(st["counts"], plan["counts"])
-    self.assertEqual(plan["counts"], {"completed": 2, "new": 1})  # (n=1 again: Run would fill it)
-    self.assertEqual(st["outdated"], 1)
-    self.assertEqual(plan["outdated"], 1)
+    self.assertEqual(plan["counts"], {"completed": 1, "outdated": 1, "new": 1})  # (n=1 again: Run would fill it)
     self.assertFalse(st["done"])  # (n=1 short of a current run)
     calls, real_plan = [], self.y.real_plan
     self.y.real_plan = lambda *a, **k: calls.append(1) or real_plan(*a, **k)
@@ -670,11 +668,14 @@ class StudyCountsTest(unittest.TestCase):
     finally:
       del self.y.real_plan
 
-  def test_count_runs(self):
+  def test_counts(self):
+    """A completed run outdated under outdated only, one gone under gone only."""
     from shipyard.runs import Runs
     runs = [{"run": {"state": "completed", "outdated": ["x"]}, "problem": None}, {"run": {"state": "completed", "outdated": []}, "problem": None},
-            {"run": None, "problem": None}, {"run": None, "problem": "no build"}]
-    self.assertEqual(Runs.count_runs(runs, [{"id": 9}]), {"counts": {"completed": 2, "new": 1, "problem": 1}, "outdated": 2})
+            {"run": None, "problem": None}]
+    self.assertEqual(Runs.counts(runs, gone=[{"run": {"state": "completed"}, "problem": None}]), {"outdated": 1, "completed": 1, "new": 1, "gone": 1})
+    self.assertEqual(Runs.counts([{"run": {"state": "failed", "outdated": ["x"]}, "problem": None}, {"run": None, "problem": "no build"}]),
+                     {"failed": 1, "problem": 1})  # (failed: as it is)
 
 
 

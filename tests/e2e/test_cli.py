@@ -658,6 +658,18 @@ class CliStudyTest(unittest.TestCase):
     rows = list(csv.DictReader(io.StringIO(path.read_text())))
     self.assertEqual(rows, [])
 
+  def test_list_counts_in_order(self):
+    """As the page has them: under way, ended (completed first), then those to run; not by name."""
+    self.sb.add_study("lorder")
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      try:
+        self.sb.add_run(y, "lorder", "n=1")
+        self.sb.add_run(y, "lorder", "n=2", state="cancelled")
+      finally:
+        y.db.close()
+    self.assertRegex(self.sb.cli("study", "list").stdout, r"(?m)^lorder\s+demo on local%default: 1 completed, 1 cancelled, 1 to run\b")
+
   def test_results_trial(self):
     r = self.sb.cli("study", "results", "demo", "--trial")
     first, _, table = r.stdout.partition("\n")

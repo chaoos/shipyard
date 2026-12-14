@@ -10,6 +10,7 @@ from collections import defaultdict
 from ..common import BAD
 from ..logs import tests_text
 from ..names import base_of, on_branch
+from ..studies.keys import FAILED
 
 
 # --- Command line ---------------------------------------------------------------------------------------
@@ -243,7 +244,15 @@ def explain_text(x: dict, only=None) -> str:
 
 RUN_COLORS = {"completed": "32", "waiting": "36", "submitting": "36", "pending": "36", "running": "35", "new": "90",
               "problem": "31", "failed": "31", "timeout": "31", "oom": "31", "node_fail": "31", "lost": "31",
-              "cancelled": "90", "preempted": "33"}
+              "cancelled": "90", "preempted": "33", "outdated": "33", "gone": "90"}
+# the order of a study's counts (as the page has them): under way, ended, then those not run yet, those it no longer has
+COUNT_ORDER = ("running", "pending", "submitting", "waiting", "completed", "outdated", *FAILED, "problem", "new", "gone")
+COUNT_LABEL = {"new": "to run", "gone": "no longer in the study"}
+
+
+def count_entries(counts) -> list:
+  """A study's counts in COUNT_ORDER (a state it does not know: last)."""
+  return sorted(counts.items(), key=lambda kv: COUNT_ORDER.index(kv[0]) if kv[0] in COUNT_ORDER else len(COUNT_ORDER))
 
 
 def rpaint(text, state):

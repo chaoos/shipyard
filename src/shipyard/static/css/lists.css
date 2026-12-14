@@ -50,8 +50,8 @@ nav a:hover { text-decoration: none; background: var(--code); }
 .list .sep { height: 12px; }
 .list a.item .ttl { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list a.item .ttl .meta { display: inline; }  /* (a study's name beside its title) */
-.list a.item .chips.counts { flex-wrap: nowrap; gap: 4px; }  /* (a study's counts: one line, cut at its end) */
-.list a.item .chips.counts .badge { padding: 1px 6px; }
+.list a.item .chips.counts { flex-wrap: nowrap; }  /* (a study's counts: one line, cut at its end) */
+.list a.item .donechip { font-size: 11px; padding: 0 5px; line-height: 16px; }  /* (as its counts: .chips.counts.small) */
 /* the studies' head (its title, + New, the filter) stays put as the list scrolls under it (-10px: the list's padding) */
 #run-list .lhead { position: sticky; top: -10px; margin: -10px -10px 0; padding: 10px 10px 4px; background: var(--panel); z-index: 1; border-radius: 10px 10px 0 0; }
 #run-q { width: 100%; margin: 0 0 2px; font: inherit; font-size: 12.5px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); }

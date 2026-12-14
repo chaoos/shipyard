@@ -137,6 +137,7 @@ class TryApiTest(TryMixin, ServerTest):
     self.assertEqual([(r["slug"], r["run"]["state"]) for r in p["runs"]], [("n=1", "completed")])
     self.assertEqual(p["trial_runs"], 1)
     self.assertEqual(p["counts"], {"completed": 1})
+    self.assertNotIn("kept_counts", p, "no kept trials")
     self.assertIsNone(self.trial_run("n=2"))
 
   def test_trial_results_apart_from_the_study(self):
@@ -269,6 +270,26 @@ class TryApiTest(TryMixin, ServerTest):
     self.assertEqual(self.trial_run("n=1")["state"], "completed")
 
 
+class TryKeptCountsTest(TryMixin, ServerTest):
+  """n=1 tried, then tried again (the first trial kept): the trial now counts its own runs, its kept trials' apart."""
+  name = "tkept"
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study(cls.name, try_study(cls.name))
+
+  def test_kept_counts_apart(self):
+    for i in (1, 2):  # (the second: another attempt of the same run, the first kept)
+      self.assertEqual(self.submit_try("n=1")["runs"], 1)
+      x = self.wait_state("n=1", ("completed", "failed", "cancelled", "lost"), also=lambda x, i=i: x["attempt"] == i)
+      self.assertEqual(x["state"], "completed", self.sb.server_log()[-3000:])
+    p = self.plan()
+    self.assertEqual([k["k"] for k in p["kept_trials"]], [1])
+    self.assertEqual(p["counts"], {"completed": 1})
+    self.assertEqual(p["kept_counts"], {"completed": 1})
+    self.assertNotIn("kept_counts", self.plan(trial="kept:1"), "a kept trial: its own runs only")
+
+
 class TryCancelTest(TryMixin, ServerTest):
   """A trial run kept pending (the fake Slurm's pend), cancelled, then tried again."""
   name = "tcan"
@@ -320,7 +341,8 @@ class TryCancelTest(TryMixin, ServerTest):
     self.assertIsNone(y["error"])
     p = self.plan()
     self.assertEqual([(r["slug"], r["run"]["state"]) for r in p["runs"]], [("n=2", "completed")])
-    self.assertEqual(p["counts"], {"completed": 1, "cancelled": 1}, "all its trial runs: the kept one too")
+    self.assertEqual(p["counts"], {"completed": 1})
+    self.assertEqual(p["kept_counts"], {"cancelled": 1}, "the kept trial's runs: apart")
     self.assertEqual([k["k"] for k in p["kept_trials"]], [1], "the trial as it was (the cancelled run) kept first")
     kept = self.plan(trial="kept:1")
     self.assertEqual([(r["slug"], r["run"]["state"]) for r in kept["runs"] if r["run"]], [("n=2", "cancelled")])
