@@ -10,7 +10,7 @@ import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, go, syncRoute, view} from '../nav.js';
-import {BS, bsMode, bsOffer} from './buildsys.js';
+import {BS, bsDetect, bsMode, bsOfferNow} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
@@ -126,7 +126,7 @@ export function renderCfgEditor() {
   if (app.cfgRestore || carry) app.cfgDirty = true;
   bsMode();
   app.cfgOrig = cfgSnap(); cfgMarksOrig();
-  if (kind === 'codes' && name) bsOffer(name);
+  if (kind === 'codes' && (name || f.path)) bsOfferNow();
   validateCfg(); cfgStepMarks(); cfgMarks(); subSumAll(ed);
   if (app.cfgStep === 'summary' && app.cfgTab === 'form') cfgSummary();
   cfgDraft.now();  // (checked as drawn, at once: the TOML tab's line, the steps' marks, the builds that would fail)
@@ -341,9 +341,24 @@ async function cfgSwitchTab(to) {
   } else app.cfgCarry = {key, from, form: d.form, renames: was && was.renames || null, ...restore};
   go1();
 }
+// A code's path as typed (a new code, or its path changed): there, a git clone? Under it a warning, or nothing; a new
+// code's build system as its files say (bsDetect); what the build system's fields offer, of that clone
+let pathTimer = 0, pathSeq = 0;
+async function pathCheck(inp) {
+  const n = ++pathSeq, s = app.cfgSel, p = inp.value.trim();
+  let c = null;
+  if (p) { try { c = await api(`/api/path-check?path=${encodeURIComponent(p)}`); } catch (e) { return; } }
+  if (n !== pathSeq || app.cfgSel !== s || !inp.isConnected) return;
+  let w = inp.parentElement.querySelector(':scope > .vwarn');
+  if (!w) { inp.insertAdjacentHTML('afterend', '<div class="vwarn"></div>'); w = inp.nextElementSibling; }
+  w.textContent = !c ? '' : !c.dir ? 'not a directory here' : !c.git ? 'not a git clone (no .git)' : ''; w.hidden = !w.textContent;
+  if (!s.name) bsDetect(c);
+  bsOfferNow();
+}
 export function wireConfigEditor() {
   document.addEventListener('input', ev => {
     if (!ev.target.closest('#cfg-editor')) return;
+    if (ev.target.matches('input[data-f=path]') && app.cfgSel && app.cfgSel.kind === 'codes') { const t = ev.target; clearTimeout(pathTimer); pathTimer = setTimeout(() => pathCheck(t), 400); }
     if (ev.target.matches('[data-f=title]')) ev.target.dataset.typed = '';  // (a new one's: needed from now on)
     dropSrvMarks(ev.target);  // (the server's word on it: no longer of what is there)
     validateCfg();
@@ -413,7 +428,7 @@ export function wireConfigEditor() {
         const rb = $('#cfg-runenvs'); if (rb) { rb.querySelector('.renvnone').before(document.createRange().createContextualFragment(runEnvBlock('', {}, id))); rb.querySelector('.renvnone').hidden = true; }
       } else $('#cfg-variants').insertAdjacentHTML('beforeend', variantBlock('', {...EMPTY_LAYER, machines: []}));
       const nw = document.querySelector('#cfg-editor .sub.coll:last-child:has([data-key][data-orig=""])'); if (nw) nw.querySelector('[data-key]').focus();
-      bsMode(); if (app.cfgSel && app.cfgSel.kind === 'codes') bsOffer(app.cfgSel.name);
+      bsMode(); bsOfferNow();
       validateCfg(); byMatchAll();
       return;
     }

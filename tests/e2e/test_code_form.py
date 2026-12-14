@@ -267,6 +267,41 @@ class CodeFormTest(ConfigHelpers, PageTest):
     expect(row).not_to_contain_text("stale")
     self.assertNoPageErrors(pg)
 
+  def test_new_code_detects_and_checks(self):
+    """A new code: the file it goes into is the next id's, whatever its title; its path checked as typed: the build
+    system its clone has (CMake, its presets counted) chosen, what its options offer of that clone; a path not there:
+    a warning under it and in the Summary (Add not refused)."""
+    n = self.sb.get("/api/config")["next_id"]["codes"]
+    pg = self.edit("#/config/codes/_new")
+    line = pg.locator(f"{EDITOR} .ehead .meta", has_text="goes into")
+    self.field(pg, "code", "title").fill("zz")
+    expect(line).to_have_text(re.compile(rf"codes/{re.escape(n)}\.toml$"))
+    bsys = self.field(pg, "build", "build_system")
+    self.assertEqual(bsys.input_value(), "custom")
+    path = self.field(pg, "code", "path")
+    path.fill(str(self.sb.tmp / "pc"))
+    expect(bsys).to_have_value("cmake")
+    note = pg.locator(f'{EDITOR} [data-cpanel="build"] .vdetect')
+    expect(note).to_contain_text("detected: CMake")
+    expect(note).to_contain_text("1 preset")
+    expect(pg.locator(f'{EDITOR} [data-cpanel="code"] .vwarn')).to_be_hidden()
+    expect(pg.locator('#bs-cmake-options option[value="PC_FAST"]')).to_have_count(1)
+    path.fill("/nonexistent/x")
+    warn = pg.locator(f'{EDITOR} [data-cpanel="code"] .vwarn')
+    expect(warn).to_have_text("not a directory here")
+    expect(bsys).to_have_value("custom")  # (no longer detected: back to custom, as it was)
+    self.step(pg, "summary")
+    expect(pg.locator("#cfg-summary .banner.warn", has_text="path: /nonexistent/x is not a directory here")).to_have_count(1)
+    expect(line).to_have_text(re.compile(rf"codes/{re.escape(n)}\.toml$"))
+    # a build system chosen is never changed
+    self.step(pg, "build")
+    bsys.select_option("make")
+    self.step(pg, "code")
+    path.fill(str(self.sb.tmp / "pc"))
+    expect(warn).to_be_hidden()
+    self.assertEqual(bsys.input_value(), "make")
+    self.assertNoPageErrors(pg)
+
   def test_save_says_which_builds_go_stale(self):
     pg = self.edit("#/config/codes/savedcode")
     self.amd_option(pg, "A = 3")

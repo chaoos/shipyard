@@ -201,7 +201,7 @@ function bsSync(det) {  // the fields → the hidden JSON; errors under them
   det.classList.toggle('bad', errs.length > 0);
 }
 function bsDirInfo(b) {  // (what the clone's Makefile in a directory has: its targets to add, its variables offered)
-  const d = cmProject[app.cfgSel && app.cfgSel.name + ':make'] || {}, name = b.querySelector('[data-dirname]').value.trim().replace(/\/+$/, '');
+  const d = cmProject[cmKey('make')] || {}, name = b.querySelector('[data-dirname]').value.trim().replace(/\/+$/, '');
   const m = (d.dirs || []).find(x => x.name === name), info = b.querySelector('.bs-dirinfo');
   const i = (d.dirs || []).indexOf(m);
   for (const inp of b.querySelectorAll('input.bs-add')) {
@@ -221,14 +221,18 @@ export function bsAddDir(det) {  // (a Makefile: a block with its directory to n
 }
 // What the fields offer: the names the project declares (CMake options, a Makefile's variables, configure's --enable
 // and --with, meson's options) and, for CMake, those in the caches of its builds and its presets (/api/project-names).
+// Kept per code and build system; a code not saved yet: per the path typed (its clone's).
 let cmProject = {};
-export async function bsOffer(code) {
-  if (!code) return;
-  const sel = $('#cfg-editor .editor select[data-f=build_system]'), system = sel ? sel.value : '', key = code + ':' + system;
+const pathNow = () => { const p = $('#cfg-editor .editor input[data-f=path]'); return p ? p.value.trim() : ''; };
+const cmKey = (sys, code = app.cfgSel && app.cfgSel.name, path = pathNow()) => (code || 'path:' + path) + ':' + sys;
+export const bsOfferNow = () => app.cfgSel && app.cfgSel.kind === 'codes' && bsOffer({code: app.cfgSel.name, path: pathNow()});
+async function bsOffer({code, path}) {
+  if (!code && !path) return;
+  const sel = $('#cfg-editor .editor select[data-f=build_system]'), system = sel ? sel.value : '', key = cmKey(system, code, path);
   if (system === 'custom') return;
   const fill = d => {
     const ed = $('#cfg-editor .editor');
-    if (!ed || !app.cfgSel || app.cfgSel.name !== code) return;
+    if (!ed || !app.cfgSel || app.cfgSel.kind !== 'codes' || cmKey(system) !== key) return;  // (another code, path or system meanwhile)
     let dl = $('#bs-lists');
     if (!dl) { ed.insertAdjacentHTML('beforeend', '<div id="bs-lists" hidden></div>'); dl = $('#bs-lists'); }
     dl.innerHTML = Object.entries(d.maps || {}).map(([k, xs]) => `<datalist id="bs-${esc(d.system)}-${esc(k)}">${xs.map(o => `<option value="${esc(o.name)}">${esc((o.help || '').slice(0, 90))}${o.type ? ` — ${esc(o.type)} ${esc(o.default ?? '')}` : ''}${o.src ? ` (${esc(o.src)})` : ''}</option>`).join('')}</datalist>`).join('')
@@ -243,11 +247,27 @@ export async function bsOffer(code) {
     }
   };
   if (cmProject[key]) return fill(cmProject[key]);
-  try { cmProject[key] = await api(`/api/project-names?code=${encodeURIComponent(code)}&system=${encodeURIComponent(system)}`); fill(cmProject[key]); } catch (e) { /* (no suggestions) */ }
+  const of = code ? `code=${encodeURIComponent(code)}` : `path=${encodeURIComponent(path)}`;
+  try { cmProject[key] = await api(`/api/project-names?${of}&system=${encodeURIComponent(system)}`); fill(cmProject[key]); } catch (e) { /* (no suggestions) */ }
+}
+// A new code's build system as the files of its clone say (the path checked: config/editor.js), while it is the
+// untouched custom or the one detected before (one the user chose stays); under it, why
+let bsAuto = false;
+export function bsDetect(c) {
+  const sel = $('#cfg-editor .editor select[data-f=build_system]');
+  if (!sel || 'chosen' in sel.dataset || !['custom', sel.dataset.detected].includes(sel.value)) return;
+  const sys = c && BS[c.system] ? c.system : 'custom';
+  let note = sel.parentElement.querySelector(':scope > .vdetect');
+  if (!note) { sel.insertAdjacentHTML('afterend', '<div class="hint vdetect"></div>'); note = sel.nextElementSibling; }
+  note.textContent = sys === 'custom' ? '' : `detected: ${BS[sys].label} (${c.why})`; note.hidden = sys === 'custom';
+  sel.dataset.detected = sys;
+  if (sel.value === sys) return;
+  sel.value = sys; bsAuto = true;  // (as if chosen: its fields, what they offer, the draft check)
+  try { sel.dispatchEvent(new Event('change', {bubbles: true})); } finally { bsAuto = false; }
 }
 function bsAddName(inp) {
   const name = inp.value.trim(), det = inp.closest('details.bsys'), k = inp.dataset.add;
-  const d = cmProject[app.cfgSel && app.cfgSel.name + ':' + det.dataset.sys] || {};
+  const d = cmProject[cmKey(det.dataset.sys)] || {};
   if (!name) return;
   const o = ((d.maps || {})[k] || []).find(x => x.name === name);
   const scope = inp.closest('.bs-dir');
@@ -339,7 +359,10 @@ export function wireBuildSys() {
     if (ev.target.matches('[data-dirname]')) bsDirInfo(ev.target.closest('.bs-dir'));
     const det = ev.target.closest('details.bsys');
     if (det && !ev.target.matches('input[type=hidden]')) bsSync(det);
-    if (ev.target.matches('select[data-f=build_system]')) { bsMode(); if (app.cfgSel && app.cfgSel.kind === 'codes') bsOffer(app.cfgSel.name); }
+    if (ev.target.matches('select[data-f=build_system]')) {
+      if (!bsAuto) { ev.target.dataset.chosen = ''; const n = ev.target.parentElement.querySelector(':scope > .vdetect'); if (n) n.hidden = true; }  // (the user's: never detected again)
+      bsMode(); bsOfferNow();
+    }
   });
 
   document.addEventListener('click', ev => {

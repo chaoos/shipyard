@@ -169,6 +169,7 @@ export function cfgSummary(d = null) {
       + row('variants', 'variants', Object.entries(f.variants || {}).map(([v, l]) => `<div><b>${esc(v)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary({...l, description: ''})}</div>`).join(''))
       + row('running studies', 'run', run || '<span class="meta">as for the machine</span>');
   }
+  for (const w of d && !d.fail ? d.warnings || [] : []) warn.push([w, 'code']);  // (the draft's: a path that is no clone here)
   const impact = buildsImpact(d, kind, name || (d && d.id));
   if (impact) rows += kind === 'codes' ? row('builds', 'where', impact) : row('builds there', 'envs', impact);
   const head = () => missing.length ? `<div class="banner err">Still missing: ${missing.map(([w, st]) => `<a data-cstep="${st}">${esc(w)}</a>`).join(', ')}</div>` : '';

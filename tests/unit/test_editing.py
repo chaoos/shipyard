@@ -660,6 +660,29 @@ class ConfigDraftTest(YardCase):
     self.assertEqual({(t["code"], t["machine"]) for t in r["targets"]}, {(n, "local%default"), (n, "local%gnu")})
     self.assertFalse(f.exists())
 
+  def test_a_path_that_is_no_clone_is_a_warning(self):
+    """A new code whose path is not there: a warning (not refused: the clone may come later); a clone's: none."""
+    r = self.y.config_draft("codes", None, form={"title": "Far", "path": "/nonexistent/x", "build_system": "cmake"})
+    self.assertIsNone(r["error"])
+    self.assertEqual(r["warnings"], ["path: /nonexistent/x is not a directory here"])
+    self.assertEqual(self.y.config_draft("codes", "demo", form=self.demo())["warnings"], [])
+    plain = self.sb.tmp / "plain"
+    plain.mkdir()
+    r = self.y.config_draft("codes", "demo", form=self.demo(path=str(plain)))
+    self.assertEqual(r["warnings"], [f"path: {plain} is not a git clone (no .git)"])
+
+  def test_project_names_of_a_path(self):
+    """What the form offers for a code not saved yet: of the clone at the path typed."""
+    pc = self.sb.tmp / "pc"
+    pc.mkdir()
+    (pc / "CMakeLists.txt").write_text('project(pc)\noption(PC_FAST "fast" OFF)\n')
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "pc"]):
+      subprocess.run(["git", "-C", str(pc), *args], check=True, capture_output=True, env={**os.environ, **GIT_ENV})
+    r = self.y.project_names(path=str(pc), system="cmake")
+    self.assertEqual((r["system"], r["found"]), ("cmake", True))
+    self.assertIn("PC_FAST", [o["name"] for o in r["maps"]["options"]])
+    self.assertEqual(self.y.project_names("nosuch", "cmake", str(pc))["maps"]["options"][0]["name"], "PC_FAST")  # (not saved: its path's)
+
   def test_raw_gives_its_form(self):
     raw = f'[codes.demo]\npath = "{self.sb.code}"  # the clone\nmachines = ["local"]\nbuild = "make"\n'
     r = self.y.config_draft("codes", "demo", raw=raw)

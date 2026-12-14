@@ -13,8 +13,9 @@ from __future__ import annotations
 from .cmake import (cache_bool, cache_compare, CACHE_SET, check_cmake, cmake_commands, CMAKE_KEYS, COMPILERS, configure_presets, decided_by,
                     dq, expand_name, FLAGS, INSTALL, LISTS, merge_cmake, NAME, NAME_TMPL, OPTION, option_text, parse_cache, PH, RESERVED,
                     resolve_preset, scan_cmake, SCAN_AGE, SCANNED, TESTS, visible_presets)
-from .systems import (AC_ARG, check_system, configured_targets, MAKE_ASSIGN, make_commands, MAKE_COPIES, make_declared_targets,
-                      MAKE_DIR_KEYS, make_dirs, merge_make_dirs, merge_system, MESON_BUILD_TYPES, MESON_OPT, scan_autotools, scan_make,
-                      scan_meson, scan_project, SCANS, SPEC, system_commands, value_word, wrapped)
+from .systems import (AC_ARG, check_system, configured_targets, DETECT, MAKE_ASSIGN, make_commands, MAKE_COPIES,
+                      make_declared_targets, MAKE_DIR_KEYS, make_dirs, merge_make_dirs, merge_system, MESON_BUILD_TYPES, MESON_OPT,
+                      path_check, path_problem, scan_autotools, scan_make, scan_meson, scan_project, SCANS, SPEC, system_commands,
+                      value_word, wrapped)
 from .flags import (ASSIGN, check_flags, COMPILER_VARS, env_notes, FLAG_PLACEHOLDERS, FLAG_VARS, FLAGS_INTO, MACHINE_FLAGS,
                     machine_flags_table, READ_ALWAYS, RUNS)

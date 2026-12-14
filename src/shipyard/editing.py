@@ -19,7 +19,8 @@ from .impact import Impact, env_changes, removed_refs, study_data, study_targets
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .history import TOML_KEY, toml_changes
 from .logs import STANDARD_BUILD_TYPES, project_build_types
-from .buildsys import RESERVED, SCAN_AGE, SCANNED, SPEC, configured_targets, make_dirs, scan_cmake, scan_project, visible_presets
+from .buildsys import (RESERVED, SCAN_AGE, SCANNED, SPEC, configured_targets, make_dirs, path_problem, scan_cmake, scan_project,
+                       visible_presets)
 from .names import base_of, env_of
 from .runs.helpers import UNDER_WAY
 from .studies import run_dir_name
@@ -319,12 +320,13 @@ class Editing(Impact):
     files [{file, action (write, create, remove; unchanged: a note only), diff [lines], same (its own file: what it holds
     stays), why (a code or study a rename rewrites: what in it)}], changed
     (a file's text changes), base (entity_base now), stale_base (base given, and it changed since), form (of raw),
-    notes [{msg, step, level}] (a machine's: what else saving it does, machine_notes)}.
+    notes [{msg, step, level}] (a machine's: what else saving it does, machine_notes), warnings [a code's path that is
+    no git clone here: path_problem; Save does not refuse it]}.
     Renamed variants and environments (renames) count as the same builds; restore_of: as Save's."""
     if kind not in ("machines", "codes"):
       raise NotFound(f"No such kind: {kind} (machines, codes)")
     out = {"toml": None, "file": None, "name": None, "id": None, "errors": [], "error": None, "targets": [], "dropped": [],
-           "stale": [], "files": [], "changed": False, "base": None, "stale_base": False, "notes": []}
+           "stale": [], "files": [], "changed": False, "base": None, "stale_base": False, "notes": [], "warnings": []}
 
     def refused(e):
       out["errors"].append({"msg": str(e), "path": getattr(e, "path", None), "step": getattr(e, "step", None)})
@@ -345,6 +347,8 @@ class Editing(Impact):
         return refused(e)
       new, target = p["new"], p["target"]
       out.update(toml=p["text"], file=str(target), name=new, id=new, notes=p["notes"])
+      w = kind == "codes" and isinstance(p["data"], dict) and path_problem(p["data"].get("path"))
+      out["warnings"] = [w] if w else []  # (not refused: the clone may come later)
       for f, text in sorted(p["overrides"].items(), key=lambda x: x[0] != target):  # (its own file first)
         was = f.read_text() if f.exists() else ""
         x = {"file": str(f), "action": "remove" if text is None else "write" if f.exists() else "create",
@@ -587,17 +591,18 @@ class Editing(Impact):
     finally:
       self._config = keep
 
-  def project_names(self, code, system=None) -> dict:
+  def project_names(self, code=None, system=None, path=None) -> dict:
     """What the form's build-system fields offer for a code: {system, maps: {field: [{name, help, default, type, src}]}};
     cmake: the options its clone declares and those in CMake's caches of its builds (not advanced ones), its configure
     presets; make: the variables its Makefiles assign (?= ones also for the environment); autotools: configure's
-    --enable and --with; meson: its options."""
-    c = self.config().codes[code]
+    --enable and --with; meson: its options. A code not saved (code None, or not there): of its clone at path."""
+    codes = self.config().codes
+    c = codes[code] if code in codes else {"path": path or ""}
     system = system or c.get("build_system") or "custom"
     if system == "cmake":
       sc = scan_cmake(c.get("path", ""))
       opts = {o["name"]: dict(o, src=o["at"]) for o in sc["options"]}
-      for row in self.q("SELECT machine, variant, entries FROM cmake_cache WHERE code=? ORDER BY at DESC", (code,)):
+      for row in self.q("SELECT machine, variant, entries FROM cmake_cache WHERE code=? ORDER BY at DESC", (code,)) if code in codes else []:
         for e in json.loads(row["entries"]):
           if (not e["advanced"] and e["type"] not in ("UNINITIALIZED", "INTERNAL") and e["name"] not in opts
                   and e["name"] not in RESERVED and e["name"] != "CMAKE_INSTALL_PREFIX"):

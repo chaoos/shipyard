@@ -8,7 +8,7 @@ import re
 import time
 from pathlib import Path
 
-from .buildsys import configured_targets
+from .buildsys import configured_targets, path_check
 from .clones import clone_refs
 from .hub import BaseHandler, NotFound, body_etag
 from .logs import project_targets
@@ -220,8 +220,11 @@ class Handler(BaseHandler):
     r = self.hub.read_cmake_cache(arg["code"], arg["machine"], arg.get("variant", "default"))
     self.send_json({"at": r["at"], "build": r["build"], "entries": len(r["entries"])})
 
-  def get_project_names(self, arg):
-    self.send_json(self.hub.project_names(arg["code"], arg.get("system")))
+  def get_project_names(self, arg):  # (a code not saved yet: of its path)
+    self.send_json(self.hub.project_names(arg.get("code") or None, arg.get("system"), arg.get("path")))
+
+  def get_path_check(self, arg):  # (a code's path on this computer: there, a clone, its build system; reads only)
+    self.send_json(path_check(arg.get("path", "")))
 
   def post_config_explain(self, arg):
     """How the commands of a build of a code would come about with the form (or TOML) as it is, not saved."""
@@ -547,6 +550,7 @@ Handler.ROUTES = [
   ("POST", r"/api/config/explain", Handler.post_config_explain),
   ("POST", r"/api/cmake-cache", Handler.post_cmake_cache),
   ("GET", r"/api/project-names", Handler.get_project_names),
+  ("GET", r"/api/path-check", Handler.get_path_check),
   ("POST", r"/api/config-draft/(machines|codes)", Handler.post_config_draft),
   ("POST", r"/api/config/(machines|codes)", Handler.post_config_create),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),

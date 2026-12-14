@@ -3,7 +3,7 @@
 from __future__ import annotations
 import re
 
-from .cmake import NAME_TMPL, SCAN_AGE, SCANNED, dq, expand_name
+from .cmake import NAME_TMPL, SCAN_AGE, SCANNED, dq, expand_name, scan_cmake, visible_presets
 
 # ---- make, autotools, meson: the same idea as cmake, one table per layer ([codes.C.make], [… .autotools], [… .meson])
 # maps: merged per name (the later layer wins; unset = [...] removes a name from any of them); lists: appended (reset);
@@ -478,3 +478,37 @@ def scan_project(system: str, path, given: dict, max_age=SCAN_AGE) -> dict:
   out = SCANS[system](path, given)
   SCANNED[key] = (time.time(), out)
   return out
+
+
+DETECT = [("cmake", ["CMakeLists.txt"]), ("meson", ["meson.build"]), ("autotools", ["configure.ac", "configure"]),
+          ("make", ["GNUmakefile", "makefile", "Makefile"])]  # (the first whose file is there)
+
+
+def path_check(path) -> dict:
+  """What a code's path is on this computer: {path (expanded), shown (as given: ~ kept), exists, dir, git (a .git
+  there), system (the build system its files say: cmake, meson, autotools, make; None), why (the file, and a CMake
+  project's presets: 'CMakeLists.txt, 2 presets')}. Reads only."""
+  from pathlib import Path
+  shown = str(path or "").strip()
+  root = Path(shown).expanduser() if shown else None
+  out = {"path": str(root) if root else "", "shown": shown, "exists": bool(root and root.exists()), "dir": bool(root and root.is_dir()),
+         "git": False, "system": None, "why": None}
+  if not out["dir"]:
+    return out
+  out["git"] = (root / ".git").exists()
+  for system, files in DETECT:
+    f = next((n for n in files if (root / n).is_file()), None)
+    if f:
+      n = len(visible_presets(scan_cmake(root)["presets"])) if system == "cmake" else 0
+      out["system"], out["why"] = system, f + (f", {n} preset{'s' if n != 1 else ''}" if n else "")
+      break
+  return out
+
+
+def path_problem(path) -> str | None:
+  """What is wrong with a code's path here, as a warning (None: a git clone, or no path)."""
+  c = path_check(path)
+  if not c["shown"]:
+    return None
+  return (f"path: {c['shown']} is not a directory here" if not c["dir"]
+          else None if c["git"] else f"path: {c['shown']} is not a git clone (no .git)")

@@ -1021,6 +1021,34 @@ class ScanProjectTest(unittest.TestCase):
     self.assertIs(bs.scan_project("make", t.root, {}), top)  # (kept)
     self.assertTrue(bs.scan_project("make", t.root, {}, max_age=0)["defaults"]["install"][0])
 
+  def test_path_check(self):
+    """What a code's path is here: there, a git clone, the build system its files say (CMake: with its presets)."""
+    presets = {"version": 3, "configurePresets": [{"name": "base", "hidden": True}, {"name": "dev", "inherits": "base"},
+                                                  {"name": "rel", "inherits": "base"}]}
+    t = Tree(self, {"CMakeLists.txt": "project(p)\n", "CMakePresets.json": json.dumps(presets)}, git=True)
+    c = bs.path_check(t.root)
+    self.assertEqual((c["exists"], c["dir"], c["git"], c["system"]), (True, True, True, "cmake"))
+    self.assertEqual(c["why"], "CMakeLists.txt, 2 presets")
+    self.assertIsNone(bs.path_problem(t.root))
+    for files, system, why in (({"meson.build": "project('p')\n"}, "meson", "meson.build"), ({"configure.ac": "AC_INIT\n"}, "autotools", "configure.ac"),
+                               ({"configure.ac": "AC_INIT\n", "Makefile": "all:\n"}, "autotools", "configure.ac"), ({"Makefile": "all:\n"}, "make", "Makefile"),
+                               ({"CMakeLists.txt": "project(p)\n"}, "cmake", "CMakeLists.txt")):
+      with self.subTest(files=list(files)):
+        c = bs.path_check(Tree(self, files).root)
+        self.assertEqual((c["system"], c["why"], c["git"]), (system, why, False))
+    empty = Tree(self, {}).root
+    c = bs.path_check(empty)
+    self.assertEqual((c["exists"], c["dir"], c["git"], c["system"], c["why"]), (True, True, False, None, None))
+    self.assertEqual(bs.path_problem(empty), f"path: {empty} is not a git clone (no .git)")
+    gone = bs.path_check(empty / "nosuch")
+    self.assertEqual((gone["exists"], gone["dir"], gone["system"]), (False, False, None))
+    self.assertEqual(bs.path_problem(empty / "nosuch"), f"path: {empty / 'nosuch'} is not a directory here")
+    self.assertEqual((bs.path_check("")["exists"], bs.path_problem("")), (False, None))
+    with mock.patch.dict(os.environ, {"HOME": str(empty)}):  # (~ expanded, and kept as given for display)
+      c = bs.path_check("~/x")
+      self.assertEqual((c["path"], c["shown"], c["exists"]), (str(empty / "x"), "~/x", False))
+      self.assertEqual(bs.path_problem("~/x"), "path: ~/x is not a directory here")
+
 
 # ---- the environment of a build ---------------------------------------------------------------------------------------
 
