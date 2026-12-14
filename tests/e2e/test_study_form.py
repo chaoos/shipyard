@@ -1285,6 +1285,43 @@ class StudyFormTest(PageTest):
     expect(pg.locator('textarea[data-s="script"]')).to_have_value(before + "{n}")
     expect(pg.locator("#toasts")).not_to_contain_text("copied")
 
+  # long help, folded
+  def test_job_script_help_folded(self):
+    """The Job script's help: its first sentence, the rest folded (more…), so the editor starts high up; opened, it
+    stays open (another tab and back, the page loaded again: kept in this browser)."""
+    pg = self.settings("demo", "script")
+    panel = pg.locator('[data-sfpanel="script"]')
+    help_ = panel.locator(".step > .help")
+    expect(help_).to_contain_text("The script of one run")
+    expect(help_.locator("ul")).to_be_hidden()
+    self.assertLess(help_.bounding_box()["height"], 90)
+    self.assertLess(panel.locator('.ced:has(textarea[data-s="script"])').bounding_box()["y"], 560)
+    panel.locator('details[data-help="script"] > summary').click()
+    expect(help_.locator("ul")).to_be_visible()
+    pg.wait_for_function("() => (localStorage.getItem('shipyard.helpOpen') || '').includes('script')")
+    self.tab(pg, "repeats")
+    self.tab(pg, "script")
+    expect(panel.locator('details[data-help="script"]')).to_have_attribute("open", "")
+    pg.reload()
+    pg.wait_for_selector("html[data-ready]", state="attached")
+    if not pg.locator("#study-form").count():
+      pg.locator('[data-rtab="settings"]').first.click()
+    pg.wait_for_selector("#study-form .stabs [data-sftab]")
+    self.tab(pg, "script")
+    expect(pg.locator('[data-sfpanel="script"] .step > .help ul')).to_be_visible()
+    self.assertEqual(pg.evaluate("JSON.parse(localStorage.getItem('shipyard.helpOpen'))"), ["script"])
+
+  def test_placeholder_chips_before_syntax(self):
+    """The Placeholders panel: its chips first, then the syntax notes, folded."""
+    pg = self.settings("demo", "script")
+    expect(pg.locator("#sf-ph .phc").first).to_be_visible()
+    syntax = pg.locator('#sf-ph details[data-help="ph"]')
+    expect(syntax).to_have_count(1)
+    self.assertTrue(pg.evaluate("""() => { const c = document.querySelector('#sf-ph .phc'), d = document.querySelector('#sf-ph details[data-help="ph"]');
+      return !!(c.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING); }"""))
+    self.assertIsNone(syntax.get_attribute("open"))
+    expect(syntax.locator("ul")).to_be_hidden()
+
   def test_summary_changes_name_every_change(self):
     """Summary → Changes: a label and readable text for a computed value, tasks per run and the shared directory."""
     pg = self.settings("sumch", "varies")

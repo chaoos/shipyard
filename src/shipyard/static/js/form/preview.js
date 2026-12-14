@@ -4,7 +4,7 @@ import {keepOpen, xcol} from '../config/explain.js';
 import {textView} from '../lib/log.js';
 import {cT, tT} from '../lib/names.js';
 import {$, api, esc, fmtH, ico, itemsHtml, valText} from '../lib/util.js';
-import {langOf} from '../lib/widgets.js';
+import {helpFold, langOf} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {loadOutMatches} from '../runs/post.js';
 import {phCatalog, phFrom} from './editor.js';
@@ -58,8 +58,8 @@ function phEach(name) {
 export function placeholdersHtml(f = app.runForm) {
   const p = app.runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script and the files. Click one to write it where the cursor is; the number is the tab that defines it.
-    <ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{nodes_grid[0] * node_ranks[0]}</code>, <code>{size[3] / nodes_grid[3]}</code>, <code>{max(nodes, 2)}</code>: arithmetic of values and their parts (<code>+ - * / // % **</code>, <code>( )</code>, prod, sum, min, max, round …), worked out for each run; grids part by part (<code>{nodes_grid * node_ranks}</code>: <code>1x1x2x2 * 1x2x2x2</code> = <code>1x2x4x4</code>). To name one: a computed value (What varies)</li><li><code>{sbatch:cpus_per_task}</code>: an sbatch option the configuration sets (of the machine, its environment or the code: under Machine), also in arithmetic: <code>{min(ntasks, sbatch:ntasks_per_node)}</code></li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>
     ${has ? `Values: of ${esc(p.pick.slug)} on ${esc(tT(p.pick.target))}.` : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
+  const syntax = `<div class="help" style="margin-top:10px">${helpFold('ph', '', `<ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{nodes_grid[0] * node_ranks[0]}</code>, <code>{size[3] / nodes_grid[3]}</code>, <code>{max(nodes, 2)}</code>: arithmetic of values and their parts (<code>+ - * / // % **</code>, <code>( )</code>, prod, sum, min, max, round …), worked out for each run; grids part by part (<code>{nodes_grid * node_ranks}</code>: <code>1x1x2x2 * 1x2x2x2</code> = <code>1x2x4x4</code>). To name one: a computed value (What varies)</li><li><code>{sbatch:cpus_per_task}</code>: an sbatch option the configuration sets (of the machine, its environment or the code: under Machine), also in arithmetic: <code>{min(ntasks, sbatch:ntasks_per_node)}</code></li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>`, 'syntax: <code>{NAME[0]}</code>, arithmetic, <code>{{NAME}}</code>')}</div>`;  // (after the chips: what you look for first)
   return head + PH_GROUPS.map(([g, title]) => {
     const items = cat.filter(x => x.group === g);
     if (!items.length) return '';
@@ -68,7 +68,7 @@ export function placeholdersHtml(f = app.runForm) {
     const parts = x => { const gs = vs(x).map(v => GRID.test(v) ? v.split('x') : null); return gs.length && gs.every(g => g && g.length === gs[0].length) ? gs[0].map((_, i) => gs.map(g => g[i]).join(' ')) : []; };
     return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc${x.where ? ' withsrc' : ''}" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] || [...(f.axes || []), ...(f.computed || [])].find(a => a.name.trim() === x.name && a.about) ? (PH_HELP[x.name] || [...(f.axes || []), ...(f.computed || [])].find(a => a.name.trim() === x.name && a.about).about) + '\n' : '') + (x.where ? (g === 'computed' ? `computed: ${x.name} ${x.where}, for each run\n` : `${g === 'runvars' ? 'a run var' : g === 'machine' ? `the sbatch option --${x.name.slice(7).replaceAll('_', '-')}` : 'a build var'} of ${x.where}\n`) : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span>${x.where ? `<span class="phwhere">${g === 'computed' ? '' : 'from '}${esc(x.where)}</span>` : ''}</div>${phEach(x.name)}`
       + parts(x).map((v, i) => `<div class="phc part" data-ph="${esc(x.name)}[${i}]" title="part ${i + 1} of ${esc(x.name)} (counted from 0)${vs(x).length > 1 ? `: of each of its values (in one run: in a # shipyard: for ${esc(x.name)} block, that value's)` : ''}">${phFrom(x.from)}<code>{${esc(x.name)}[${i}]}</code><span class="mono">${esc(v)}</span></div>`).join('')).join('')}</div>`;
-  }).join('');
+  }).join('') + syntax;
 }
 export function previewHtml() {
   const p = app.runPrev;

@@ -361,3 +361,18 @@ export function wireEditors() {
     ta.dispatchEvent(new Event('input', {bubbles: true}));
   });
 }
+// Long help: its first sentence (lead), the rest folded (more…); the ones opened stay open (key, in this browser)
+const HELP_KEY = 'shipyard.helpOpen';
+function helpOpen() { try { return new Set(JSON.parse(localStorage.getItem(HELP_KEY) || '[]')); } catch { return new Set(); } }
+export const helpFold = (key, lead, more, summary = 'more…') =>
+  `${lead}${more ? ` <details class="more" data-help="${key}"${helpOpen().has(key) ? ' open' : ''}><summary>${summary}</summary>${more}</details>` : ''}`;
+export function wireHelpFold() {
+  document.addEventListener('toggle', e => {  // (toggle does not bubble: caught on the way down)
+    const d = e.target;
+    if (!d.matches || !d.matches('details[data-help]')) return;
+    const open = helpOpen(), k = d.dataset.help;
+    if (d.open === open.has(k)) return;
+    if (d.open) open.add(k); else open.delete(k);
+    try { localStorage.setItem(HELP_KEY, JSON.stringify([...open])); } catch { }
+  }, true);
+}

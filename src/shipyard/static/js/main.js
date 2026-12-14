@@ -21,7 +21,7 @@ import {wireLogOptions} from './lib/log.js';
 import {wirePaint} from './lib/paint.js';
 import {wireHeader} from './lib/reveal.js';
 import {$, wireCopy, wireMdPreview} from './lib/util.js';
-import {wireCombo, wireEditors} from './lib/widgets.js';
+import {wireCombo, wireEditors, wireHelpFold} from './lib/widgets.js';
 import {refresh, startLive, wireLive} from './live.js';
 import {startNav, view, wireNavIcons} from './nav.js';
 import {wirePlot} from './plot/tab.js';
@@ -54,6 +54,7 @@ wireFormFocus();
 wireTargetFields();
 wireActions();
 wireEditors();
+wireHelpFold();  // (long help: what is open, kept)
 wirePhMarks();  // (the job script's editor: its placeholders no run has marked)
 wireExplain();
 wireCommands();
