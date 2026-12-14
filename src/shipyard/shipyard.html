@@ -596,6 +596,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .s-completed { background: var(--ok-bg); color: var(--ok); }
 .s-pending { background: var(--info-bg); color: var(--info); }
 .s-waiting, .s-submitting, .s-new { background: var(--none-bg); color: var(--none); }
+.s-verified { background: var(--ok-bg); color: var(--ok); } .s-outdated, .s-not-verified { background: var(--warn-bg); color: var(--warn); }  /* (tab Verify) */
 .s-timeout, .s-oom, .s-node_fail, .s-preempted, .s-problem { background: var(--err-bg); color: var(--err); }
 .runs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .runs th, .runs td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
@@ -4351,6 +4352,7 @@ async function loadRun(now) {
       }
     }
     if (runSel && (runTab === 'settings' || (runData && runData.error)) && runFormFor !== runSel) await loadStudyForm();
+    if (runSel && runTab === 'verify') await loadVerify(false);  // (built since, the job script changed: outdated)
     $('#run-banner').innerHTML = '';
   } catch (e) {
     $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
@@ -4359,7 +4361,7 @@ async function loadRun(now) {
   if (runPick && runTab === 'runs' && runBr && runBr.run === runPick) await brRefresh();
   // a refresh redraws the study only when something changed (or runs are running: their times), and never the
   // form of a new study or while one is in a text field, a list or the editor
-  const ae = document.activeElement, key = JSON.stringify([runList, runData, runLog]);
+  const ae = document.activeElement, key = JSON.stringify([runList, runData, runLog, runVerify]);
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = runData && runData.runs && [...runData.runs, ...(runData.gone || [])].some(r => r.run && r.run.state === 'running');
   renderRunList();
@@ -5135,6 +5137,7 @@ function renderRunInner(v) {
     return `<tr><td>${b.state === 'error' ? '' : `<input type="checkbox" data-bsel="${esc(bselKey(b))}" ${runBuildSel.has(bselKey(b)) ? 'checked' : ''} title="Build: only the builds ticked here${needsBuild(b) ? '' : ` (this one is ${esc(b.state)}: Build leaves it)`}">`}</td>${multiB ? `<td class="mono">${esc(b.code || d.code)}</td>` : ''}<td>${esc(b.target)}</td><td class="mono">${esc(b.params)}</td><td>${buildBadge(b.state, b.code || d.code, b.target, b.variant, b.reasons)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
       <td>${id ? `<a href="#/build/${id}" title="Build ${id} in the Builds view: its log, scripts and diagnostics">build ${id} →</a>` : ''}</td></tr>`;
   }).join('') || `<tr><td colspan="${multiB ? 7 : 6}" class="meta">none</td></tr>`}</table>`)((d.codes || []).length > 1);
+  else if (runTab === 'verify') body = verifyHtml(d);
   else if (runTab === 'results') body = resultsTable(d);
   else if (runTab === 'process') body = postHtml();
   else if (runTab === 'plot') body = plotTabHtml();
@@ -5165,12 +5168,115 @@ function renderRunInner(v) {
       ${d.kept_info && d.kept_info.version && d.versions && d.versions.ids[d.kept_info.version] ? `<div style="margin-top:4px">Its settings then: ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[d.kept_info.version], now: d.versions.now}, 'study')}</div>` : ''}
       ${d.kept_info && d.kept_info.study ? `<details style="margin-top:4px"><summary>the study.toml then</summary><pre class="log" data-lang="toml" style="max-height:40vh;overflow:auto;white-space:pre-wrap">${esc(d.kept_info.study)}</pre></details>` : ''}</div>`
       : trial ? `<div class="banner trial">Trials: the tabs show and act on the trial runs, their Post-process, Plot and Results as for real runs (results in <code>trial/results/</code>, never in the study's). Trying runs again keeps the trial as it was first (a kept trial, chosen beside <i>Trials</i>); Delete trial data… removes them.${d.values_tried ? `<div style="margin-top:4px">The trial now is of these values only (Try…): <span class="mono">${esc(valuesText(d.values_tried))}</span></div>` : ''}</div>` : ''}
-    <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
+    <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['verify', verifyTabLabel()], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
       ${runPoints.size ? `<span class="meta" style="margin-left:auto">${runPoints.size} point(s) chosen: the buttons act on them · <a data-run="clearpts">all</a></span>` : ''}
       ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a data-run="clearbuilds">all</a></span>` : ''}</div>
     ${body === null ? studyEditorHtml(false) : runTab === 'process' ? `<div id="pp">${body}</div>` : runTab === 'plot' ? `<div id="pl">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
     ${runPick && runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
 }
+// --- the study's Verify tab: its job scripts on the machines, with what is built: on a login node, in the run's
+// uenv, the run environment loaded, each program launched found and ldd run on it (every library found?);
+// remembered per machine and build until the job script, environment or build changes. Run…, Try… and Run again
+// ask first while a machine is not verified (verifyGate) ---------------------------------------------------------
+let runVerify = null;  // {name, data: {units, ok}, busy: Set of 'all' or 'TARGET\0INSTANCE', error}
+const VERIFY_TIP = {verified: 'verified: the environment loads, the programs are there, ldd finds every library',
+  failed: 'the last check failed (below)', outdated: 'verified, but the job script, the environment or the build changed since: verify again',
+  'not verified': 'never verified on this machine (with this build)'};
+async function loadVerify(render = true) {
+  const name = runSel;
+  try {
+    const data = await api(`/api/study/${encodeURIComponent(name)}/verify`);
+    if (runSel !== name) return;
+    const was = runVerify && runVerify.name === name && runVerify.data ? runVerify.data.units : [];  // (why the last Verify could not check: kept)
+    data.units.forEach(u => { const w = was.find(x => x.target === u.target && x.instance === u.instance); if (w && w.error && w.at === u.at) u.error = w.error; });
+    runVerify = {name, data, busy: runVerify && runVerify.name === name ? runVerify.busy : new Set(), error: null};
+  } catch (e) { runVerify = {name, data: null, busy: new Set(), error: e.message}; }
+  if (render) renderRun();
+}
+function verifyTabLabel() {
+  const v = runVerify && runVerify.name === runSel && runVerify.data;
+  const bad = v ? v.units.filter(u => u.state !== 'verified').length : 0;
+  return v && v.units.length ? (bad ? `Verify <span class="badge s-not-verified" title="${bad} not verified (or changed since)">${bad}</span>` : 'Verify ✓') : 'Verify';
+}
+async function doVerify(units) {  // (units: [[target, instance]]; none: all)
+  const name = runSel, key = units && units.length === 1 ? units[0].join('\u0000') : 'all';
+  if (!runVerify || runVerify.name !== name) runVerify = {name, data: null, busy: new Set(), error: null};
+  runVerify.busy.add(key); renderRun();
+  try {
+    const data = await api(`/api/study/${encodeURIComponent(name)}/verify`, units ? {units} : {});
+    if (runVerify.name === name) runVerify.data = data;
+    const off = data.units.filter(u => u.error);
+    toast(off.length ? off.map(u => `${u.target}: ${u.error}`).join('; ') : data.ok ? 'Verified on every machine' : `${data.units.filter(u => u.state !== 'verified').length} not verified: see the tab Verify`, data.ok && !off.length ? 3000 : 8000);
+  } catch (e) { toast(e.message, 8000); }
+  finally { if (runVerify.name === name) runVerify.busy.delete(key); if (runSel === name) renderRun(); }
+}
+function verifyResultHtml(r) {
+  if (!r) return '';
+  const pre = (t, open) => t ? `<pre class="log" style="max-height:30vh;overflow:auto;white-space:pre-wrap;margin:4px 0">${esc(t)}</pre>` : '';
+  const env = r.env || {};
+  return `${r.error ? `<div class="cellerr">${esc(r.error)}</div>` : ''}
+    ${r.env ? `<div>${env.ok ? '✓ the run environment loads' : `<span class="cellerr">✗ the run environment: ${env.unset && env.unset.length ? `not set: ${esc(env.unset.join(', '))} (requires_run_env)` : 'it failed'}</span>`}${r.uenv ? ` <span class="meta">(in <code>${esc(r.uenv)}</code>)</span>` : ''}</div>
+      ${env.text && !env.ok ? pre(env.text) : env.text ? `<details><summary class="meta">what loading it printed</summary>${pre(env.text)}</details>` : ''}` : ''}
+    ${(r.programs || []).map(p => `<div style="margin-top:4px">${p.ok ? '✓' : p.ok === null ? '–' : '<span class="cellerr">✗</span>'} <span class="mono">${esc(p.path || p.word)}</span>
+      ${p.why ? `<span class="${p.ok === null ? 'meta' : 'cellerr'}">${esc(p.why)}</span>` : ''}${p.static ? ' <span class="meta">(static, or not a dynamic executable: no libraries to find)</span>' : ''}
+      ${(p.missing || []).length ? `<div class="cellerr">not found: ${(p.missing).map(x => `<code>${esc(x)}</code>`).join(', ')}</div>` : ''}
+      ${(p.node_only || []).length ? `<div class="meta" title="the GPU driver, the network library …: often only on the compute nodes, not on the login node where this ran">not found on the login node (often only on compute nodes): ${p.node_only.map(x => `<code>${esc(x)}</code>`).join(', ')}</div>` : ''}
+      ${p.error ? `<div class="cellerr">${esc(p.error)}</div>` : ''}
+      ${p.ldd ? `<details><summary class="meta">ldd</summary>${pre(p.ldd)}</details>` : ''}</div>`).join('')}`;
+}
+function verifyHtml(d) {
+  const v = runVerify && runVerify.name === runSel ? runVerify : null;
+  if (!v) { loadVerify(); return '<div class="meta">…</div>'; }
+  if (v.error) return `<div class="banner err">${esc(v.error)}</div>`;
+  if (!v.data) return '<div class="meta">…</div>';
+  const us = v.data.units, multi = (d.codes || []).length > 1;
+  const busyAll = v.busy.has('all');
+  return `<div class="row" style="margin-bottom:8px"><span class="meta">Each machine's job script, with what is built: on a login node${us.some(u => u.result && u.result.uenv) ? ' (in the run\'s uenv)' : ''}, the build's env.sh and the run environment are loaded,
+      the variables it must set checked, each program it launches (the word after <code>{launcher}</code>, or a line beginning with <code>{prefix}/…</code>) found and <code>ldd</code> run on it.
+      Remembered until the job script, the environment or the build changes; Run… and Try… ask first while a machine is not verified.</span>
+    <button data-verify="all" class="primary${busyAll ? ' busy' : ''}" style="margin-left:auto" ${busyAll || !us.length ? 'disabled' : ''} title="Verify on every machine (with what is built there)">Verify${us.length > 1 ? ` all ${us.length}` : ''}</button></div>
+    <table class="runs"><tr><th>target</th>${multi ? '<th>code</th>' : ''}<th>build</th><th>programs</th><th>state</th><th>checked</th><th></th></tr>
+    ${us.map((u, i) => {
+      const key = u.target + '\u0000' + u.instance, busy = busyAll || v.busy.has(key);
+      return `<tr><td>${esc(u.target)}</td>${multi ? `<td class="mono">${esc(u.code || '')}</td>` : ''}<td class="mono">${esc(u.instance)}${u.not_built.length ? ` <span class="meta" title="Build it first (tab Builds): nothing to verify before">(not built)</span>` : ''}</td>
+        <td class="mono">${u.programs.map(p => `<span title="the job script, line ${p.line}${p.why ? ': ' + esc(p.why) : ''}">${esc(p.word)}</span>`).join('<br>') || `<span class="cellerr">${esc(u.problem || 'none found')}</span>`}</td>
+        <td><span class="badge ${cls(u.state)}" title="${esc(VERIFY_TIP[u.state] || '')}">${esc(u.state)}</span></td><td class="meta">${u.at ? esc(fmtWhen(u.at)) : ''}</td>
+        <td><button class="small${busy ? ' busy' : ''}" data-verify="${i}" ${busy ? 'disabled' : ''} title="Verify on ${esc(u.target)} only">Verify</button></td></tr>
+        ${u.error ? `<tr><td></td><td colspan="${multi ? 6 : 5}" class="cellerr">${esc(u.error)}${u.at ? ' <span class="meta">(the state shown: of the last check)</span>' : ''}</td></tr>` : ''}
+        ${u.result && u.state !== 'verified' || u.result && u.result.programs && u.result.programs.some(p => (p.node_only || []).length) ? `<tr><td></td><td colspan="${multi ? 6 : 5}">${verifyResultHtml(u.result)}</td></tr>`
+          : u.result ? `<tr><td></td><td colspan="${multi ? 6 : 5}"><details><summary class="meta">what was checked</summary>${verifyResultHtml(u.result)}</details></td></tr>` : ''}`;
+    }).join('') || `<tr><td colspan="${multi ? 7 : 6}" class="meta">no runs to verify (none without problems)</td></tr>`}</table>`;
+}
+async function verifyGate(on) {  // (before runs go in: true to go on; the machines not verified: ask)
+  let st;
+  try { st = await api(`/api/study/${encodeURIComponent(runSel)}/verify` + (on && on.length ? '?on=' + encodeURIComponent(on.join(',')) : '')); }
+  catch (e) { return true; }  // (no answer: no reason to stop)
+  const bad = st.units.filter(u => u.state !== 'verified');
+  if (!bad.length) return true;
+  const go = await new Promise(res => {
+    const dl = document.createElement('dialog');
+    dl.className = 'ask';
+    dl.innerHTML = `<form method="dialog"><h4>Not verified</h4>
+      <p>The job script is not verified on ${bad.length === 1 ? 'this machine' : `these ${bad.length}`} (tab Verify: the run environment loads, the programs are there, <code>ldd</code> finds their libraries):</p>
+      <ul>${bad.map(u => `<li><b>${esc(u.target)}</b> <span class="mono">${esc(u.instance)}</span>: <span class="badge ${cls(u.state)}">${esc(u.state)}</span>${u.not_built.length ? ' <span class="meta">(not built yet: it is built first; verify once it is)</span>' : ''}</li>`).join('')}</ul>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="anyway">Run anyway</button><button value="verify" class="primary">Verify first</button></div></form>`;
+    dl.addEventListener('close', () => { res(dl.returnValue); dl.remove(); });
+    document.body.append(dl);
+    dl.showModal();
+  });
+  if (go === 'verify') {
+    runTab = 'verify';
+    const units = bad.filter(u => !u.not_built.length).map(u => [u.target, u.instance]);
+    if (units.length) doVerify(units); else loadVerify();
+  }
+  return go === 'anyway';
+}
+$('#run-view').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-verify]');
+  if (!b) return;
+  const u = b.dataset.verify === 'all' ? null : ((runVerify && runVerify.data && runVerify.data.units) || [])[+b.dataset.verify];  // (by its row: a key with \u0000 does not survive an attribute)
+  if (b.dataset.verify === 'all' || u) doVerify(u ? [[u.target, u.instance]] : null);
+});
 // --- the study's Post-process tab: values taken from the runs' copied-back files, derived columns, repeats combined;
 // tried live on the finished runs while it is edited, saved into study.toml (results.csv anew) --------
 let runPost = null;  // {name, form: {extract, derive, combine}, orig, outputs, out, busy, run, file, timer, seq, error}
@@ -9088,6 +9194,7 @@ $('#run-view').addEventListener('click', async ev => {
     if (runTab === 'process' && (!runPost || runPost.name !== runSel)) { renderRun(); return loadPost(); }
     if (runTab === 'plot') { if (!runPost || runPost.name !== runSel || !runPlot) { runPost = null; renderRun(); return loadPost(); } renderRun(); return loadPlotData(); }
     if (runTab === 'runs' && runPick) { renderRun(); await loadRunLog(); }  // (the run opened there: as it is now)
+    if (runTab === 'verify') { renderRun(); return loadVerify(); }
     return renderRun();
   }
   if (t.closest('[data-rnew-cancel]')) {
@@ -9316,7 +9423,7 @@ $('#run-view').addEventListener('click', async ev => {
     const d = runData, news = d.runs.filter(r => !r.run && !r.problem);
     const needed = new Set(d.runs.filter(r => r.instance && !r.problem).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
     const c = await askRun(d, news.length ? 'fill' : 'more', d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length);
-    if (!c) return;
+    if (!c || !(await verifyGate(c.on))) return;
     runBusy.add(act); renderRun();
     try {
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: c.mode, repin: c.repin, points: c.points, on: c.on, batch: c.batch});
@@ -9350,7 +9457,7 @@ $('#run-view').addEventListener('click', async ev => {
   }
   if (act === 'try') {
     const x = await askTry(runData);
-    if (!x) return;
+    if (!x || !(await verifyGate(x.on))) return;
     runBusy.add(act); renderRun();
     try {
       const r = await api(`/api/study/${encodeURIComponent(runSel)}/submit`, {mode: 'try', trial: {repeats: x.repeats, warmup: x.warmup, values: x.values}, points: x.points, on: x.on, ...(x.runs ? {runs: x.runs} : {})});
@@ -9419,6 +9526,7 @@ $('#run-view').addEventListener('click', async ev => {
     finally { runBusy.delete(act); await loadRun(true); }
     return;
   }
+  if ((act === 'again' || act === 'again1') && !(await verifyGate(act === 'again1' ? [one.target] : on))) return;
   const repin = act === 'build' && runData && movedPins(runData).length ? await askBuildCommits(runData) : [];
   if (!repin) return;
   runBusy.add(act); renderRun();

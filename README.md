@@ -27,6 +27,7 @@ shipyard explain kronos@daint       # how each command came about: layers, flags
 shipyard remote -v                 # new commits on the remotes? not pushed, uncommitted (--fetch)
 shipyard study plan strong-daint   # a study: its runs, the builds they need, node-hours, problems
 shipyard study try strong-daint --point nodes=1 --on daint --repeats 1  # trial runs first (study trials --delete)
+shipyard study verify strong-daint # its job scripts on the machines: run env loads, programs there, ldd finds their libraries
 shipyard study submit strong-daint # builds what is missing, then submits the job arrays (--again, --point)
 shipyard study status strong-daint # where each run is (pending, running, failed …); results: the table
 shipyard serve                     # the same as a page: http://localhost:8766/?token=…
@@ -952,6 +953,18 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   next). Without options each point up to the study's repeats of current runs;
   `--again` a batch more of each (*Run…* below); `--repin` takes the clone's commit
   as it is now (all the study's pins; the runs of the older ones are then outdated).
+- **Verify** (the study's tab between *Builds* and *Post-process*; `shipyard study verify NAME [--on M]`,
+  `--show` only shows it): each machine's job script, once what it runs is built, checked on the machine without
+  running it. On a login node, in the run's uenv (`#SBATCH --uenv`, `--view`): the build's env.sh and the run
+  environment are loaded, the variables of `requires_run_env` checked, each program the job script launches (the
+  word after `{launcher}`, its options skipped; or a line beginning with `{prefix}/…`, `{CODE.prefix}/…`,
+  `{build}/…`) found and `ldd` run on it: a library *not found* (or a `version … not found`) fails it. Libraries
+  often only on compute nodes (`libcuda`, `libnvidia-*`, `libcxi`, `libpmi`) are noted, not failed. A program
+  given by a path relative to the run directory, or by a value of the point that varies within a run, is not
+  checked (said why). What was verified is remembered per machine and build, until the job script, the
+  environment, the uenv or the build changes (*outdated*). **Run…**, **Try…** and *Run again* ask first while a
+  machine they run on is not verified: *Verify first* (the tab, verifying), *Run anyway* or *Cancel*;
+  `study submit` and `study try` print a notice (and go on).
 - **Trials first:** to check that a study runs and its values come back before it runs as a whole
   (e.g. overnight): *Trials* (next to *Real runs*, above the tabs) → **Try…** asks each time, nothing chosen
   beforehand, for the points, the machines and the repeats (and warm-up repeats) of trial runs, with how many runs

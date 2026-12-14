@@ -368,6 +368,7 @@ class Catalog:
       self.x("DELETE FROM arrays WHERE study IN (?, ?) OR id IN (SELECT array FROM runs WHERE study IN (?, ?))", (name, name + TRIAL) * 2)
       self.x("DELETE FROM runs WHERE study IN (?, ?) OR substr(study, 1, ?)=?", (name, name + TRIAL, len(name + KEPT), name + KEPT))
       self.x("DELETE FROM settings WHERE key=?", (f"trial:{name}",))
+      self.x("DELETE FROM verifications WHERE study=?", (name,))  # (tab Verify: what it verified)
       self.x("DELETE FROM studies WHERE name=?", (name,))
       self.history_sync("studies", name)
     with self.history_hold("studies", name):

@@ -59,6 +59,7 @@ def cmd_study_submit(y: Yard, args):
   if batch and not args.again:
     raise SystemExit("--runs and --warmup: with --again")
   r = y.submit_study(args.study, mode, repin=args.repin, only=args.point or None, on=args.on or None, batch=batch)
+  verify_notice(y, args.study, args.on or None)
   return wait_submitted(y, args, r, args.study)
 
 
@@ -72,7 +73,47 @@ def cmd_study_try(y: Yard, args):
     values.setdefault(n.strip(), []).extend(v.strip() for v in vs.split(",") if v.strip())
   r = y.submit_study(args.study, "try", repin=args.repin, only=args.point, on=args.on,
                      trial={"repeats": args.repeats, "warmup": args.warmup, "values": values or None})
+  verify_notice(y, args.study, args.on)
   return wait_submitted(y, args, r, args.study + TRIAL, "trial ")
+
+
+def verify_notice(y: Yard, name, on):
+  """Runs submitted: a notice if their machines are not verified (study verify); they went in anyway."""
+  note = y.verify_notice(name, on)
+  if note:
+    print(paint(note, "stale"), file=sys.stderr)
+
+
+def cmd_study_verify(y: Yard, args):
+  """Verify the job scripts on the machines: the run environment loads, the programs launched are there, ldd finds
+  every library they need (on a login node, in the run's uenv)."""
+  st = y.verify_study(args.study, args.on or None) if not args.show else y.verify_state(args.study, args.on or None)
+  for u in st["units"]:
+    res = u["result"] or {}
+    print(f"{paint(u['state'], {'verified': 'done', 'failed': 'failed'}.get(u['state'], 'stale')):<24} {u['target']}  {u['instance']}"
+          + (f"  ({u['problem']})" if u["problem"] else ""))
+    if u.get("error"):  # (this time: e.g. not connected; the state is the last check's)
+      print(paint(f"    {u['error']}", "failed"))
+    if res.get("error"):
+      print(paint(f"    {res['error']}", "failed"))
+    env = res.get("env") or {}
+    if env and not env.get("ok"):
+      print(paint("    the run environment: " + (f"not set: {', '.join(env['unset'])}" if env.get("unset") else "it failed"), "failed"))
+      for line in (env.get("text") or "").splitlines()[-10:]:
+        print(f"      {line}")
+    for p in res.get("programs") or []:
+      mark = "ok" if p.get("ok") else "?" if p.get("ok") is None else "FAILED"
+      print(f"    {mark:<7}{p.get('path') or p['word']}" + (f"  {p['why']}" if p.get("why") else "")
+            + (" (static)" if p.get("static") else ""))
+      for lib in p.get("missing") or []:
+        print(paint(f"             not found: {lib}", "failed"))
+      for lib in p.get("node_only") or []:
+        print(paint(f"             not found here: {lib} (often only on compute nodes)", "stale"))
+      if p.get("error"):
+        print(paint(f"             {p['error']}", "failed"))
+  if not st["units"]:
+    print("nothing to verify (no runs without problems)")
+  return 0 if st["ok"] else 1
 
 
 def wait_submitted(y: Yard, args, r, key, what=""):
@@ -250,6 +291,13 @@ def add_study_parser(sub):
   q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
   q.set_defaults(fn=cmd_study_try)
+  q = ss.add_parser("verify", help="Verify its job scripts on the machines (with what is built): on a login node, in "
+                    "the run's uenv, the run environment is loaded, the programs launched found and ldd run on them (every "
+                    "library found?). submit and try notice machines not verified (or changed since).")
+  q.add_argument("study")
+  q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (several: repeat).")
+  q.add_argument("--show", action="store_true", help="Only show what is verified (asks the machines nothing).")
+  q.set_defaults(fn=cmd_study_verify)
   q = ss.add_parser("trials", help="Its trial data: the trial runs, their files here and their directories on the machines, "
                     "and its kept trials (the trial as it was before a Try replaced some of its runs), with sizes; --delete "
                     "removes all of it.")

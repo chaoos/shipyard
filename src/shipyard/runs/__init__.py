@@ -16,7 +16,8 @@ from .collect import Collecting
 from .post import PostProcessing
 from .manage import Managing
 from .browse import Browsing
+from .verify import Verifying
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, Planning, Submitting, Collecting, PostProcessing, Managing, Browsing):
+class Runs(Catalog, Previews, Resolving, Outdated, Planning, Submitting, Collecting, PostProcessing, Managing, Browsing, Verifying):
   """Yard: studies."""

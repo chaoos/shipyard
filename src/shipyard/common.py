@@ -78,6 +78,10 @@ CREATE TABLE IF NOT EXISTS versions (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, at REAL, origin TEXT, note TEXT,
   as_name TEXT, files TEXT, UNIQUE (kind, name, n));
 CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, text TEXT);
+-- a study's job script verified on a machine (runs/verify.py): per target and build (unit: the run's instance);
+-- fingerprint: of what the check depended on (programs, env.sh, run environment, uenv, builds); result: JSON
+CREATE TABLE IF NOT EXISTS verifications (
+  study TEXT, target TEXT, unit TEXT, fingerprint TEXT, ok INTEGER, at REAL, result TEXT, PRIMARY KEY (study, target, unit));
 CREATE TABLE IF NOT EXISTS arrays (
   id INTEGER PRIMARY KEY, study TEXT, target TEXT, variant TEXT, build INTEGER, launcher TEXT, job TEXT, jobdir TEXT,
   script TEXT, submitted REAL);

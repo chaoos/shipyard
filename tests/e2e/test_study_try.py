@@ -389,8 +389,8 @@ class TryPageTest(TryMixin, PageTest):
     return pg.locator(f'td.rc[data-rid="{run_id}"]')
 
   def test_a_try_dialog(self):
-    """Try… asks for the points, machines and repeats (Try disabled until they are chosen); the run it submits
-    shows in its cell, completed with its value."""
+    """Try… asks for the points, machines and repeats (Try disabled until they are chosen), then (not verified
+    there) whether to run anyway; the run it submits shows in its cell, completed with its value."""
     pg = self.open_trials()
     pg.locator('button[data-run="try"]').click()
     dl = pg.locator("dialog.ask")
@@ -406,6 +406,9 @@ class TryPageTest(TryMixin, PageTest):
     expect(dl.locator("[data-tsum]")).to_contain_text("1 trial run")
     expect(go).to_be_enabled()
     go.click()
+    gate = pg.locator("dialog.ask", has_text="Not verified")  # (never verified there: Verify first, or Run anyway)
+    expect(gate).to_contain_text(TARGET)
+    gate.locator('button[value="anyway"]').click()
     expect(dl).to_have_count(0)
     x = self.sb.wait_for(lambda: self.trial_run("n=1"), 30, msg="the Try's run")
     self.assertIsNone(self.trial_run("n=2"), "only the point ticked")

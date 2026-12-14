@@ -323,6 +323,13 @@ class Handler(BaseHandler):
                                          arg.get("runs") or None, arg.get("on") or None, arg.get("trial") or None,
                                          arg.get("batch") or None))
 
+  def get_study_verify(self, arg, name):  # (tab Verify: what is verified where; asks the machines nothing)
+    on = arg.get("on")
+    self.send_json(self.hub.verify_state(name, [x for x in on.split(",") if x] if isinstance(on, str) else on or None))
+
+  def post_study_verify(self, arg, name):  # (verify the job scripts on the machines: env, programs, ldd)
+    self.send_json(self.hub.verify_study(name, arg.get("on") or None, [list(x) for x in arg.get("units") or []] or None))
+
   def post_study_build_runs(self, arg, name):
     self.send_json(self.hub.build_runs(name, repin_arg(arg.get("repin")), arg.get("points") or None, arg.get("on") or None,
                                        [list(x) for x in arg.get("builds") or []] or None))
@@ -446,6 +453,8 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/move", Handler.post_study_move),
   ("POST", r"/api/study/([\w.-]+)/cancel", Handler.post_study_cancel),
   ("POST", r"/api/study/([\w.-]+)/build", Handler.post_study_build_runs),
+  ("GET", r"/api/study/([\w.-]+)/verify", Handler.get_study_verify),
+  ("POST", r"/api/study/([\w.-]+)/verify", Handler.post_study_verify),
   ("POST", r"/api/study/([\w.-]+)/process", Handler.post_study_process),
   ("POST", r"/api/study/([\w.-]+)/outputs", Handler.post_study_outputs),
   ("GET", r"/api/study/([\w.-]+)/captured", Handler.get_study_captured),
