@@ -32,13 +32,15 @@ export function cfgDraftReset() {  // (another editor drawn: nothing of the one 
 export const draftFailing = d => d && !d.fail ? (d.targets || []).filter(t => t.error) : [];
 export const draftWorse = d => d.error ? (d.targets || []).filter(t => t.error && t.error !== t.was) : [];
 // the code form's step of a build's error of code (its TOML path's: not another code's, nor a machine's); none: of
-// its variant, its machine's block, or Build
+// its variant, its machine's block, or the step of the field it names ('CODE@M%E:V env: …': Environment; else Build)
 export function errStep(msg, code, t = null) {
   const p = pathOf(msg);
   if (p) return p.split('.')[1] === code ? stepOfPath(p) : null;
   if (!t) return null;
   const on = [...document.querySelectorAll('#cfg-editor .sub[data-layer=on] [data-key]')].map(e => e.value.trim());
-  return t.variant !== 'default' ? 'variants' : on.some(m => m === t.machine || m === t.machine.split('%')[0]) ? 'on' : 'build';
+  const f = (/^[^\s@]+@\S+ (\w+): /.exec(msg) || [])[1];
+  return t.variant !== 'default' ? 'variants' : on.some(m => m === t.machine || m === t.machine.split('%')[0]) ? 'on'
+    : f ? stepOfPath(`codes.${code}.${f}`) : 'build';
 }
 function cfgDraftApply(d, sent) {
   if (!app.cfgSel) return;

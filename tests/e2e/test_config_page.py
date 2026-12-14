@@ -739,15 +739,23 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertTrue(posts[-1]["form"]["description"].endswith("0123456789"), posts[-1])
 
   def test_step_marked_by_the_draft(self):
-    """A build that would not resolve with what is typed: '!' on the step (Build: not a variant's, no machine's block)."""
+    """A build that would not resolve with what is typed: '!' on the step of the field its error names (env:
+    Environment; not a variant's, no machine's block), not on Build; the Summary's red banner goes there."""
     pg = self.edit("#/config/codes/demo")
-    build = pg.locator(f'{EDITOR} .csteps [data-cstep="build"]')
+    env_step, build = (pg.locator(f'{EDITOR} .csteps [data-cstep="{s}"]') for s in ("env", "build"))
     self.step(pg, "env")
     env = self.field(pg, "env", "env")
     env.fill("echo {nosuch}")
-    expect(build).to_have_class(re.compile(r"\bhaserr\b"), timeout=1500)
+    expect(env_step).to_have_class(re.compile(r"\bhaserr\b"), timeout=1500)
+    expect(build).not_to_have_class(re.compile(r"\bhaserr\b"))
+    self.step(pg, "summary")
+    banner = pg.locator("#cfg-summary .banner.err", has_text="would fail")
+    expect(banner).to_contain_text("env: unknown placeholder {nosuch}")
+    expect(banner.locator("[data-cstep]")).to_have_text("Environment")
+    banner.locator("[data-cstep]").click()
+    expect(env).to_be_visible()
     env.fill("")
-    expect(build).not_to_have_class(re.compile(r"\bhaserr\b"), timeout=1500)
+    expect(env_step).not_to_have_class(re.compile(r"\bhaserr\b"), timeout=1500)
 
   def test_summary_not_ready_with_a_build_that_does_not_resolve(self):
     """A variant that does not resolve as saved too (Save does not refuse it): not 'Ready'."""
