@@ -43,9 +43,10 @@ export function buildsImpact(d, kind, me) {
   if (!of.length && !gone.length && !stale.length) return '';
   const own = kind === 'codes' ? stale.filter(mine) : stale, other = kind === 'codes' ? stale.filter(t => !mine(t)) : [];
   const codes = new Set(stale.map(t => t.code)).size;
-  return `<div>${!own.length ? `none of its ${nOf(of.length, 'build')} becomes stale`
-    : kind === 'codes' ? `stale with it: ${own.length} of ${of.length} — ${cellLinks(own, false)}`
-    : `stale with it: ${nOf(own.length, 'build')} of ${nOf(codes, 'code')} — ${cellLinks(own, true)}`}</div>`
+  return (!own.length && fresh.length === of.length ? ''  // (all new, or none left: none was there to go stale)
+    : `<div>${!own.length ? `none of its ${nOf(of.length, 'build')} becomes stale`
+      : kind === 'codes' ? `stale with it: ${own.length} of ${of.length} — ${cellLinks(own, false)}`
+      : `stale with it: ${nOf(own.length, 'build')} of ${nOf(codes, 'code')} — ${cellLinks(own, true)}`}</div>`)
     + (other.length ? `<div>stale with it, of other codes: ${cellLinks(other, true)}</div>` : '')
     + (fresh.length ? `<div>new: ${cellLinks(fresh, kind !== 'codes', false)}</div>` : '')
     + (gone.length ? `<div>no longer built: ${cellLinks(gone, kind !== 'codes')}</div>` : '');

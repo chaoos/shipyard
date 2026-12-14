@@ -202,6 +202,16 @@ class CodeFormTest(ConfigHelpers, PageTest):
     expect(pg.locator(f'{EDITOR} .ehead button[data-cfg="save"]')).to_be_enabled()
     self.assertNoPageErrors(pg)
 
+  def test_summary_of_a_new_code(self):
+    """A new code's builds are all new: none 'becomes stale'."""
+    pg = self.edit("#/config/codes/_new")
+    self.field(pg, "code", "path").fill(str(self.sb.code))
+    self.step(pg, "summary")
+    row = self.builds_row(pg)
+    expect(row).to_contain_text("new: gpua%default")
+    expect(row).not_to_contain_text("stale")
+    self.assertNoPageErrors(pg)
+
   def test_save_says_which_builds_go_stale(self):
     pg = self.edit("#/config/codes/savedcode")
     self.amd_option(pg, "A = 3")
