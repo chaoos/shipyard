@@ -285,6 +285,14 @@ class VarsTest(unittest.TestCase):
         self.assertIn("machines.m vars", str(e.exception))
         self.assertIn(f"line {line}", str(e.exception))
 
+  def test_repeated_name_refused(self):
+    with self.assertRaises(ValueError) as e:
+      parse_vars("CC = gcc\nCC = clang", "machines.x vars")
+    self.assertIn("machines.x vars, line 2: CC again (first on line 1)", str(e.exception))
+    with self.assertRaises(ValueError) as e:  # (a list over several lines: the repeat's own line)
+      parse_vars('l = [\n  "a",\n  "b",\n]\nx = 1\nl = 2', "w")
+    self.assertIn("line 6: l again (first on line 1)", str(e.exception))
+
   def test_vars_text_reads_back(self):
     vals = {"a": "true", "b": "42", "c": "[a", "d": "{root}/x", "e": " padded", "f": "a=b", "g": "x # y",
             "h": 'with "quotes"', "i": "multi\nline", "j": "", "k": ["x" * 30, "y" * 30, "z" * 30], "l": 1.5,
@@ -377,6 +385,17 @@ class RunFormTest(unittest.TestCase):
   def test_normalised(self):
     got = run_from_form({"run_sbatch": "  --a=1 \n\n--b", "run_requires_run_env": "A, B A\nC", "run_parallel": " 2 "}, "w")
     self.assertEqual(got, {"sbatch": ["--a=1", "--b"], "requires_run_env": ["A", "B", "C"], "parallel": 2})
+
+  def test_sbatch_lines(self):
+    got = run_from_form({"run_sbatch": "#SBATCH -p normal\n--account=x\n{opts}"}, "m")
+    self.assertEqual(got["sbatch"], ["-p normal", "--account=x", "{opts}"])
+    self.assertEqual(run_from_form({"run_sbatch": "  #SBATCH   --qos=a \n#SBATCH\n"}, "m")["sbatch"], ["--qos=a"])
+    for text, line in (("account=x", 1), ("\n-p a\n# comment", 3), ("#SBATCH time=1", 1)):
+      with self.subTest(text=text):
+        with self.assertRaises(ValueError) as e:
+          run_from_form({"run_sbatch": text}, "m")
+        self.assertIn(f"m run: sbatch options, line {line}:", str(e.exception))
+        self.assertIn("is no option", str(e.exception))
 
   def test_errors(self):
     for f, what in (({"run_launcher": "pbs"}, "scheduler"), ({"run_parallel": "0"}, "runs at once"),

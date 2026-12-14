@@ -181,7 +181,7 @@ def bracket_depth(text: str) -> int:
 
 def parse_vars(text: str, where: str) -> dict:
   """name = value lines; a value is TOML ("text", 42, true, a list over several lines) or else plain text."""
-  out, entries, cur = {}, [], None
+  out, first, entries, cur = {}, {}, [], None
   for n, line in enumerate((text or "").splitlines(), 1):
     if cur and bracket_depth(cur[1]) > 0:  # (a list or table that goes on)
       cur[1] += "\n" + line
@@ -200,6 +200,9 @@ def parse_vars(text: str, where: str) -> dict:
     k, v = (x.strip() for x in line.split("=", 1))
     if not re.fullmatch(r"[A-Za-z_]\w*", k):
       raise ValueError(f"{where}, line {n}: {k!r} is no name (letters, digits, _)")
+    if k in first:
+      raise ValueError(f"{where}, line {n}: {k} again (first on line {first[k]})")
+    first[k] = n
     try:
       out[k] = tomllib.loads(f"x = {v}")["x"]  # a TOML value: "text", 42, true, ["a", "b"]
       if not isinstance(out[k], (str, bool, int, float, list, dict)):
@@ -245,7 +248,14 @@ def run_from_form(f: dict, where: str) -> dict:
   for k, key in (("srun", "launch"), ("rank_wrapper", "rank_wrapper")):  # (written by their new names: launch, scheduler)
     if t(f"run_{k}").strip():
       out[key] = t(f"run_{k}").strip()
-  sb = [x.strip() for x in t("run_sbatch").splitlines() if x.strip()]
+  sb = []
+  for i, x in enumerate(str(f.get("run_sbatch") or "").splitlines(), 1):  # (line i as the field shows it)
+    x = re.sub(r"^#SBATCH\s*", "", x.strip()).strip()  # (as in a job script)
+    if not x:
+      continue
+    if not x.startswith(("-", "{")):  # ({gpu_opts}: a placeholder)
+      raise ValueError(f"{where} run: sbatch options, line {i}: {x!r} is no option (--name=value, -p name)")
+    sb.append(x)
   if sb:
     out["sbatch"] = sb
   req = [x for x in re.split(r"[,\s]+", t("run_requires_run_env")) if x]
