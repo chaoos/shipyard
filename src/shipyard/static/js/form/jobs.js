@@ -11,6 +11,7 @@ import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {buildIds, curUnit, errHtml, formCodes, sfld, sselect, tasksHint} from './fields.js';
 import {USE_KIND} from './model.js';
+import {phBadText} from './phcheck.js';
 import {readStudyForm} from './read.js';
 import {summaryHtml} from './summary.js';
 // --- only some targets of the code built (build_target): its build target command, {build_target} the targets
@@ -75,7 +76,8 @@ export function jobToggle(k, open) {  // (without drawing the form anew: its fie
 export function jobCardsHtml(f) {  // (the job scripts of some machines: [[job]], each its script, tasks and profiling)
   const cards = jobsOf(f).map((j, i) => { const k = i + 1;
     return `<div class="jcard" data-jcard="${k}"><div class="row jhead">${jobCaret(f, k)}<b class="jtitle" data-jtoggle="${k}">Job script ${k + 1}</b>${jobPickHtml(f, k)}<button class="small" data-jdel="${k}" style="margin-left:auto" title="Its machines take job script 1 again">✕ Remove</button></div>
-      <div class="jbody" data-jbody="${k}" ${jobIsOpen(f, k) ? '' : 'hidden'}><textarea data-j="script" data-lang="sh" class="mono" rows="${Math.max(8, Math.min(30, (j.script || '').split('\n').length + 2))}" spellcheck="false">${esc(j.script || '')}</textarea>
+      <div class="jbody" data-jbody="${k}" ${jobIsOpen(f, k) ? '' : 'hidden'}><textarea data-j="script" data-lang="sh" data-hlmark="study" class="mono" rows="${Math.max(8, Math.min(30, (j.script || '').split('\n').length + 2))}" spellcheck="false">${esc(j.script || '')}</textarea>
+      <div class="fielderr" data-phbad>${esc(phBadText(j.script))}</div>
       <div class="fields" style="margin-top:8px"><label>tasks per run</label><div><input type="text" data-j="tasks" class="mono" value="${esc(j.tasks || '')}" spellcheck="false" placeholder="${esc(tasksHint(f))}"><div class="hint">as in job script 1, for these machines</div></div></div>
       ${profileHtml(f, k)}</div></div>`; }).join('');
   return cards;

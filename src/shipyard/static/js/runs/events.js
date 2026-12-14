@@ -5,6 +5,7 @@ import {curUnit, errGo, formUnits, markScaling} from '../form/fields.js';
 import {PROFILERS, autoPrograms, buildKey, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, lookPrograms, profCheck, saveStudy, sharedLoad} from '../form/jobs.js';
 import {paintCounts} from '../form/marks.js';
 import {callPreviewHtml, exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
+import {paintPhBad} from '../form/phcheck.js';
 import {loadPreview, schedulePreview, showFormTab, sourcePreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
 import {formChanges, formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
 import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
@@ -12,6 +13,7 @@ import {mT, tT} from '../lib/names.js';
 import {isTextEntry} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api} from '../lib/util.js';
+import {cedPaint} from '../lib/widgets.js';
 import {go, syncRoute, view} from '../nav.js';
 import {plotDirty} from '../plot/data.js';
 import {loadPlotData, rerenderPlot} from '../plot/tab.js';
@@ -65,6 +67,11 @@ export function wireRunView() {
     if (!ev.target.closest('#study-form') || !app.runForm) return;  // (the form loading anew: drawn again once loaded)
     if (/^scaling\.(counts|size)$/.test(ev.target.dataset.s || '')) markScaling(ev.target);
     if (ev.target.closest('[data-srow="outputs"]')) scheduleOutMatches();
+    if (ev.target.matches('textarea[data-s="script"], textarea[data-j="script"]')) paintPhBad(ev.target.closest('.jbody'));  // (its placeholders no run has)
+    if (ev.target.matches('[data-srow="files"] [data-r="fill"]')) {  // (filled in: its placeholders marked too)
+      const ta = ev.target.closest('[data-srow]').querySelector('textarea.ced-ta[data-r="text"]');
+      if (ta) { if (ev.target.checked) ta.dataset.hlmark = 'study'; else delete ta.dataset.hlmark; cedPaint(ta); }
+    }
     if (ev.target.dataset.s === 'build_target' || ev.target.dataset.btcode) {  // (other targets: other builds, their state)
       clearTimeout(app.runBuilds.timer); app.runBuilds.timer = setTimeout(() => { if ($('#study-form') && app.runFormTab === 'build') loadBuilds(); }, 700); }
     app.runFormDirty = true;  // (the head follows: updateFormTabs)

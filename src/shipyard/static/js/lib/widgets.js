@@ -122,7 +122,7 @@ const HL_RULES = {  // [class, sticky regex, where: 'line' (at a line's start), 
   toml: [['hc', /#[^\n]*/y], ['ht', /[ \t]*\[\[?[^\]\n]*\]\]?/y, 'line'], ['hk', /[ \t]*[A-Za-z0-9_.\-"]+(?=[ \t]*=)/y, 'line'],
          ['hs', /"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'[^'\n]*'?/y], ['hp', HL_PH], ['w', /[A-Za-z_]\w*/y, 'word'], ['hn', /[-+]?\d[\d_]*(?:\.\d*)?(?:[eE][-+]?\d+)?/y, 'word']],
   text: [['hc', /[ \t]*[#!][^\n]*/y, 'line'], ['hp', HL_PH], ['hv', /\$\{[^}\n]*\}|\$[A-Za-z_]\w*/y], ['hn', /[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/y, 'word']]};
-function hlTokens(text, lang) {  // [[class or '', text]]
+export function hlTokens(text, lang) {  // [[class or '', text]]
   const rules = HL_RULES[lang] || HL_RULES.text, out = [];
   let i = 0, plain = '';
   const flush = () => { if (plain) out.push(['', plain]); plain = ''; };
@@ -150,10 +150,12 @@ function hlTokens(text, lang) {  // [[class or '', text]]
   return out;
 }
 HL_RULES.dqin = [['hv', /\$\{[^}\n]*\}?|\$[A-Za-z_]\w*|\$[0-9@#?*$!-]/y], ['hp', HL_PH]];
-function hlLines(text, lang) {  // the HTML of a text's lines (one .l each, with its number)
+// the HTML of a text's lines (one .l each, with its number); mark(cls, text): a class more for a token, or ''
+function hlLines(text, lang, mark = null) {
   const lines = [['']];
   let cur = lines[0];
-  for (const [cls, t] of hlTokens(String(text ?? ''), lang)) {
+  for (const [c0, t] of hlTokens(String(text ?? ''), lang)) {
+    const cls = [c0, mark ? mark(c0, t) : ''].filter(Boolean).join(' ');
     t.split('\n').forEach((part, k) => {
       if (k) { cur = ['']; lines.push(cur); }
       if (part) cur[0] += cls ? `<span class="${cls}">${esc(part)}</span>` : esc(part);
@@ -161,6 +163,10 @@ function hlLines(text, lang) {  // the HTML of a text's lines (one .l each, with
   }
   return lines.map((l, i) => `<span class="l" data-n="${i + 1}">${l[0] || ''}</span>`).join('');
 }
+// The marks of an editor's tokens by its data-hlmark (name → mark(cls, text)); an editor drawn again with them
+export const hlMarks = {};
+export const cedPaint = ta => { ta.previousElementSibling.innerHTML = hlLines(ta.value, ta.dataset.lang, hlMarks[ta.dataset.hlmark] || null); };
+export function cedRepaint(root) { for (const ta of root.querySelectorAll('textarea.ced-ta[data-hlmark]')) cedPaint(ta); }
 export const langOf = name => /\.py$/.test(name || '') ? 'py' : /\.(sh|bash|sbatch)$/.test(name || '') ? 'sh' : /\.toml$/.test(name || '') ? 'toml' : 'text';
 // An editor enlarged (or made smaller) by its corner, as a textarea: its height kept, by which field it is, while
 // the page is open (a form drawn again: as it was)
@@ -183,7 +189,7 @@ export function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data
     w.className = 'ced'; inner.className = 'ced-in'; hl.className = 'ced-hl'; hl.setAttribute('aria-hidden', 'true');
     ta.classList.add('ced-ta'); ta.setAttribute('wrap', 'soft'); if (!ta.title) ta.title = 'Tab indents; Esc then Tab leaves';
     ta.replaceWith(w); w.append(inner); inner.append(hl, ta);
-    hl.innerHTML = hlLines(ta.value, ta.dataset.lang);
+    cedPaint(ta);
     const h = cedSizes.get(cedKey(ta));
     if (h) { w.classList.add('sized'); w.style.height = h; }
     cedObserver.observe(w);
@@ -335,7 +341,7 @@ export function wireEditors() {
   });
   for (const ev of ['input', 'change']) document.addEventListener(ev, e => {
     const ta = e.target;
-    if (ta.classList && ta.classList.contains('ced-ta')) ta.previousElementSibling.innerHTML = hlLines(ta.value, ta.dataset.lang);
+    if (ta.classList && ta.classList.contains('ced-ta')) cedPaint(ta);
   });
   document.addEventListener('keydown', e => {  // (Tab in an editor: two spaces, not the next field; after Escape: the next field)
     const ta = e.target;

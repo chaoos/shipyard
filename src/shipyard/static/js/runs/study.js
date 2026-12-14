@@ -4,6 +4,7 @@ import {formCheck, formCheckReset, tomlCheckHtml} from '../form/check.js';
 import {NOT_SAVED} from '../form/editor.js';
 import {errHtml} from '../form/fields.js';
 import {saveStudy, studySaveFailed} from '../form/jobs.js';
+import {resetKnown} from '../form/phcheck.js';
 import {formDirty} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {buildT, setTitles, tT} from '../lib/names.js';
@@ -173,7 +174,7 @@ export async function loadStudyForm() {
   app.runPrev = null; app.runPrevPick = null; app.runTest = null;
   app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
   const tomlOn = !!(runToml && runToml.on && runToml.name === app.runSel);
-  runToml = null; formCheckReset();
+  runToml = null; formCheckReset(); resetKnown();
   const want = app.runSel;
   try {
     const r = await api(`/api/study/${encodeURIComponent(want)}/form`);

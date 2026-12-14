@@ -94,6 +94,7 @@ class StudyFormTest(PageTest):
       [computed]
       loc = "L / n"
       """, DEMO_JOB.replace("--n {n}", "--n {n} --loc {loc}"))
+    sb.add_study("phbad")
     sb.add_study("progc", script=DEMO_JOB.replace("{env}", "{env}\n# e.g. {launcher} {prefix}/bin/PROGRAM"))
     sb.add_study("scal", """\
       name = "scal"
@@ -597,6 +598,63 @@ class StudyFormTest(PageTest):
     expect(pg.locator('[data-sfpanel="summary"] table.kv').first).to_be_visible()
     expect(pg.locator('[data-sfpanel="summary"]')).not_to_contain_text("PROGRAM")
     expect(pg.locator('#study-form .stabs [data-sftab="script"]')).not_to_have_class(HASERR)
+
+  # placeholders no run has, marked in the job script's editor
+  def test_unknown_placeholder_marked_in_editor(self):
+    """Once the preview has said which placeholders there are: one it does not know is red in the editor (also after
+    the preview refuses it) and listed under it; a known one and a value renamed are not."""
+    pg = self.settings("phbad", "script")
+    self.refusals_expected(pg)  # (the preview of a script with {nodse}: refused)
+    page_modules(pg)
+    expect(pg.locator("#sf-ph")).to_contain_text("Values: of")
+    hl = pg.locator('.ced:has(textarea[data-s="script"]) .ced-hl')
+    expect(hl.locator(".hp").first).to_be_visible()
+    expect(hl.locator(".phbad")).to_have_count(0)  # (the saved script: no false alarms)
+    line = pg.locator('[data-sfpanel="script"] [data-phbad]')
+    expect(line).to_have_text("")
+    script = pg.locator('textarea[data-s="script"]')
+    script.fill(script.input_value() + "echo {nodse} {n}\n")
+    expect(hl.locator(".phbad", has_text="{nodse}")).to_have_count(1)
+    expect(line).to_have_text("unknown: {nodse}")
+    pg.wait_for_function("() => /unknown placeholder \\{nodse\\}/.test((shipyard.app.runPrev || {}).error || '')")
+    expect(hl.locator(".phbad", has_text="{nodse}")).to_have_count(1)  # (the preview refused it: still marked)
+    expect(hl.locator(".phbad", has_text="{n}")).to_have_count(0)
+    expect(line).to_contain_text("{nodse}")
+    self.assertEqual(pg.evaluate("shipyard.unknownIn('{nodse} {n} {{x}} {n * 2} PROGRAM # {foo}')"), ["{nodse}", "PROGRAM"])
+    self.tab(pg, "varies")
+    name = pg.locator('[data-srow="axes"] [data-r="name"]').first
+    name.fill("m")
+    name.blur()
+    self.tab(pg, "script")
+    expect(script).to_have_value(re.compile(r"\{m\}"))
+    expect(hl.locator(".hp", has_text="{m}").first).to_be_visible()
+    expect(hl.locator(".phbad", has_text="{m}")).to_have_count(0)
+    expect(hl.locator(".phbad", has_text="{nodse}")).to_have_count(1)
+
+  def test_no_marks_before_a_preview(self):
+    """A new study: no editor red before a preview has answered (PROGRAM neither); once one has, PROGRAM is."""
+    held, hold = [], [True]
+    pg = self.open("#/runs")
+    pg.route("**/api/studies/preview", lambda r: held.append(r) if hold[0] else r.continue_())
+    pg.locator("#run-list [data-rnew]").click()
+    form = pg.locator("#study-form")
+    expect(form.locator("h3")).to_contain_text("New study")
+    form.locator('[data-sl="targets"][value="local%default"]').check()
+    for _ in range(100):  # (the preview asked for, not answered)
+      if held:
+        break
+      pg.wait_for_timeout(50)
+    self.assertTrue(held)
+    self.tab(pg, "script")
+    hl = form.locator('.ced:has(textarea[data-s="script"]) .ced-hl')
+    expect(hl).to_contain_text("PROGRAM")
+    expect(hl.locator(".phbad")).to_have_count(0)
+    hold[0] = False
+    for r in held:
+      r.continue_()
+    expect(pg.locator("#sf-ph")).to_contain_text("Values: of")
+    expect(hl.locator(".phbad")).to_have_text(["PROGRAM"])
+    expect(form.locator("[data-phbad]")).to_have_text("")  # (PROGRAM: said by its mark)
 
   # the draft check (/api/studies/check)
   def checked(self, pg):

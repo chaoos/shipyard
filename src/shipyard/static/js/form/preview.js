@@ -13,6 +13,7 @@ import {autoPrograms, loadBuilds, profWarnHtml} from './jobs.js';
 import {markFields} from './marks.js';
 import {PH_GROUPS, PH_HELP, callPreviewHtml, runTry, srcCheckHtml} from './model.js';
 import {loadPatchFiles} from './patch.js';
+import {phRepaint, setKnown} from './phcheck.js';
 import {readStudyForm} from './read.js';
 import {summaryHtml} from './summary.js';
 export let runPrevBusy = false;
@@ -314,6 +315,7 @@ export async function loadPreview() {
   try { app.runPrev = await api('/api/studies/preview', body); }
   catch (e) { app.runPrev = {error: e.message, runs: []}; }
   runPrevBusy = false;
+  if ((app.runNew ? null : app.runSel) === body.name && $('#study-form')) { setKnown(readStudyForm(), app.runPrev); phRepaint($('#study-form')); }  // (what is known now: the editors marked again; not of another study)
   if (JSON.stringify({name: app.runNew ? null : app.runSel, location: app.runLoc, form: readStudyForm(), pick: app.runPrevPick}) !== sent) return schedulePreview(300);
   updatePreviewParts();
 }

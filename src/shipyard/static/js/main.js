@@ -11,6 +11,7 @@ import {wireLayers} from './config/layers.js';
 import {loadConfig} from './config/list.js';
 import {wireSteps} from './config/steps.js';
 import {wirePatch} from './form/patch.js';
+import {wirePhMarks} from './form/phcheck.js';
 import {wireJobView, wireRanges} from './form/preview.js';
 import {wireMatchFields} from './form/read.js';
 import {wireHistory, wireOutdatedBadges} from './history.js';
@@ -53,6 +54,7 @@ wireFormFocus();
 wireTargetFields();
 wireActions();
 wireEditors();
+wirePhMarks();  // (the job script's editor: its placeholders no run has marked)
 wireExplain();
 wireCommands();
 wireBuildSys();
