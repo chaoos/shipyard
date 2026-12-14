@@ -170,6 +170,7 @@ export function cfgSummary(d = null) {
   const generic = d && (d.fail || (d.error && ((d.errors || []).length || !worse.size)));  // (what the builds' banners do not say)
   box.innerHTML = head() + (generic ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
     + failBanners(fails, worse, (d && d.targets || []).length, kind, name || (d && d.id), isNew)
+    + (d && !d.fail ? d.notes || [] : []).map(n => `<div class="banner ${n.level === 'err' ? 'err' : n.level}"><a data-cstep="${esc(n.step)}">${esc(n.msg)}</a></div>`).join('')  // (a machine's: what else Save does)
     + warns + (works && !fails.length ? nothingChanged(d) ? nothingHtml(d, isNew) : `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>`
       : works ? `<div class="banner info">✓ ${isNew ? 'Add' : 'Save'} works, but ${fails.length > 1 ? fails.length + ' builds fail' : '1 build fails'} (above).</div>` : '')
     + (files ? files + `<div class="subhead">The ${kind === 'machines' ? 'machine' : 'code'}</div>` : '')

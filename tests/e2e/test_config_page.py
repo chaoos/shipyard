@@ -88,6 +88,28 @@ class ConfigPageTest(ConfigHelpers, PageTest):
       root = "{sb.tmp / 'sumbox-root'}"
       [machines.sumbox.envs.default]
       """)
+    # a machine of two environments, a code built on it, a study that runs on one of them (removing it: the Summary says so)
+    sb.write("machines/twoenv.toml", f"""\
+      [machines.twoenv]
+      root = "{sb.tmp / 'twoenv-root'}"
+      [machines.twoenv.envs.default]
+      [machines.twoenv.envs.two]
+      """)
+    sb.write("codes/twoenvcode.toml", f"""\
+      [codes.twoenvcode]
+      path = "{sb.code}"
+      machines = ["twoenv"]
+      build_system = "cmake"
+      """)
+    sb.add_study("twoenvstudy", """\
+      name = "twoenvstudy"
+      code = "twoenvcode"
+      targets = ["twoenv%two"]
+      script = "job.sh"
+
+      [axes]
+      n = [1]
+      """)
     # a code with a variant that does not resolve, as saved
     sb.write("codes/presetcode.toml", f"""\
       [codes.presetcode]
@@ -772,6 +794,24 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(box.locator(".banner.warn")).to_contain_text("nosuch")
     expect(box.locator(".banner.warn")).to_contain_text("already so before this change")
     expect(box).not_to_contain_text("Ready")
+
+  def test_summary_says_what_removing_an_environment_does(self):
+    """An environment removed in the form: the Summary names the study that runs there (a warning, its link to Build
+    environments); nothing is written."""
+    f = self.cfg("machines/twoenv.toml")
+    was = f.read_text()
+    pg = self.edit("#/config/machines/twoenv")
+    self.step(pg, "envs")
+    pg.locator('#cfg-envs .sub[data-layer="envs"]', has=pg.locator('[data-key][data-orig="two"]')).locator("[data-cfg-rm]").click()
+    expect(pg.locator('#cfg-envs .sub[data-layer="envs"]')).to_have_count(1)
+    self.step(pg, "summary")
+    warn = pg.locator("#cfg-summary .banner.warn", has_text="twoenvstudy")
+    expect(warn).to_have_text("study twoenvstudy runs on twoenv%two: it no longer plans without it")
+    warn.locator("a[data-cstep]").click()
+    expect(pg.locator(f'{EDITOR} [data-cpanel="envs"]')).to_be_visible()
+    self.assertEqual(f.read_text(), was)
+    self.drop_failed_requests(pg, r"/api/config-draft/")
+    self.assertNoPageErrors(pg)
 
   def test_summary_shows_what_save_changes(self):
     """Untouched: 'Nothing changed' in place of Ready; another description: Ready, and its line in the diff of its

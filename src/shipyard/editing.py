@@ -15,7 +15,7 @@ from .clones import clone_refs
 from .hub import EOF, Conflict, NotFound
 from .common import ACTIVE, HUB_DIR, MARK, FieldError, log
 from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, TYPES, as_lines, elements_of, expand_patterns, text_of
-from .impact import Impact, study_data, study_targets, studies_on
+from .impact import Impact, env_changes, removed_refs, study_data, study_targets, studies_on
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .history import TOML_KEY, toml_changes
 from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
@@ -135,7 +135,8 @@ class Editing(Impact):
     """What saving a machine or code would write, after every check that comes before writing (its TOML, its id, its
     title, the file it goes into; environments renamed: not while builds or runs are under way there): {cfg (the
     configuration now), new (its id), data (its table), text (its TOML), overrides {file: text}, target (its file),
-    also [the codes and studies a rename rewrites: rename_overrides]}. draft: a title missing or taken is not refused
+    also [the codes and studies a rename rewrites: rename_overrides], notes [a machine's: machine_notes]}; a code that
+    names an environment removed: refused (removed_refs). draft: a title missing or taken is not refused
     (its Summary says so). restore_of: a removed one made again from the form keeps its id (kept_id). Under self.lock."""
     if kind not in ("machines", "codes"):
       raise NotFound(f"No such kind: {kind} (machines, codes)")
@@ -201,13 +202,21 @@ class Editing(Impact):
     if target.exists() and target not in overrides and not (not create and target == cfg.origin[(kind, name)]):
       raise ValueError(f"{target} exists already (and is not this {what}'s)")
     overrides[target] = text
-    also = []
-    if kind == "machines" and not create and renames:
-      was, now = set(cfg.machines[name].get("envs") or {}), set(data.get("envs") or {})
-      self.refuse_under_way(cfg, name, [o for o in renames if o in was or not o])
-      real = {o: n for o, n in renames.items() if o in was and o not in now and n in now and n not in was}
-      also = self.rename_overrides(cfg, name, real, overrides)
-    return {"cfg": cfg, "new": new, "data": data, "text": text, "overrides": overrides, "target": target, "also": also}
+    also, notes = [], []
+    if kind == "machines" and isinstance(data, dict):
+      if not create:
+        real, gone = env_changes(cfg, data, name, renames)
+        if renames:
+          was = set(cfg.machines[name].get("envs") or {})
+          self.refuse_under_way(cfg, name, [o for o in renames if o in was or not o])
+          also = self.rename_overrides(cfg, name, real, overrides)
+        refs = removed_refs(cfg, data, name, renames)
+        if refs:  # (all of them, not only the first one Config's check finds)
+          gone = [f"{name}%{e}" for e in gone]
+          raise ValueError(f"{', '.join(gone)} {'is' if len(gone) == 1 else 'are'} named in {', '.join(refs)}: change those first")
+      notes = self.machine_notes(cfg, data, new, renames, create)
+    return {"cfg": cfg, "new": new, "data": data, "text": text, "overrides": overrides, "target": target, "also": also,
+            "notes": notes}
 
   def refuse_under_way(self, cfg: Config, machine, envs):
     """Environments of the machine are not renamed while builds or runs are under way there ("": the machine's own)."""
@@ -309,12 +318,13 @@ class Editing(Impact):
     it was built; new: no such build as saved), dropped and stale [{code, machine, variant}] (no longer built; to build again),
     files [{file, action (write, create, remove; unchanged: a note only), diff [lines], same (its own file: what it holds
     stays), why (a code or study a rename rewrites: what in it)}], changed
-    (a file's text changes), base (entity_base now), stale_base (base given, and it changed since), form (of raw)}.
+    (a file's text changes), base (entity_base now), stale_base (base given, and it changed since), form (of raw),
+    notes [{msg, step, level}] (a machine's: what else saving it does, machine_notes)}.
     Renamed variants and environments (renames) count as the same builds; restore_of: as Save's."""
     if kind not in ("machines", "codes"):
       raise NotFound(f"No such kind: {kind} (machines, codes)")
     out = {"toml": None, "file": None, "name": None, "id": None, "errors": [], "error": None, "targets": [], "dropped": [],
-           "stale": [], "files": [], "changed": False, "base": None, "stale_base": False}
+           "stale": [], "files": [], "changed": False, "base": None, "stale_base": False, "notes": []}
 
     def refused(e):
       out["errors"].append({"msg": str(e), "path": getattr(e, "path", None), "step": getattr(e, "step", None)})
@@ -334,7 +344,7 @@ class Editing(Impact):
       except ValueError as e:
         return refused(e)
       new, target = p["new"], p["target"]
-      out.update(toml=p["text"], file=str(target), name=new, id=new)
+      out.update(toml=p["text"], file=str(target), name=new, id=new, notes=p["notes"])
       for f, text in sorted(p["overrides"].items(), key=lambda x: x[0] != target):  # (its own file first)
         was = f.read_text() if f.exists() else ""
         x = {"file": str(f), "action": "remove" if text is None else "write" if f.exists() else "create",

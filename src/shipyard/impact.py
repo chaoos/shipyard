@@ -5,10 +5,11 @@ import copy
 import difflib
 import json
 import re
+import shutil
 import tomllib
 from pathlib import Path
 
-from .config import Config
+from .config import Config, run_table
 from .forms import entity_toml
 from .names import base_of
 from .studies import study_files
@@ -372,8 +373,83 @@ def study_why(d: dict, new: dict, tmap: dict) -> str:
   return ", ".join(out)
 
 
+def env_changes(cfg: Config, new_data: dict, machine, renames) -> tuple[dict, list[str]]:
+  """Of the machine's environments with new_data (its table as saved; renames {o: n}): those renamed ({o: n}: o gone,
+  n new) and those removed (gone, not renamed)."""
+  was = (cfg.machines.get(machine) or {}).get("envs") or {}
+  now = new_data.get("envs") if isinstance(new_data.get("envs"), dict) else {}
+  real = {o: n for o, n in (renames or {}).items() if o in was and o not in now and n in now and n not in was}
+  return real, [e for e in was if e not in now and e not in real]
+
+
+def removed_refs(cfg: Config, new_data: dict, machine, renames) -> list[str]:
+  """Where codes name an environment of the machine that new_data removes (TOML paths): an on key M%E, a machines
+  list with M%E; an envs list with E when no machine has E any more (the others, and new_data)."""
+  _, gone = env_changes(cfg, new_data, machine, renames)
+  if not gone:
+    return []
+  targets = {f"{machine}%{e}" for e in gone}
+  have = {e for m, d in cfg.machines.items() if m != machine for e in (d.get("envs") or {})} | set(new_data.get("envs") or {})
+  lost, out = {e for e in gone if e not in have}, []
+  for c, d in cfg.codes.items():
+    on = d.get("on") if isinstance(d.get("on"), dict) else {}
+    variants = d.get("variants") if isinstance(d.get("variants"), dict) else {}
+    for where, l in [(f"codes.{c}", d), *[(f"codes.{c}.on.{m}", l) for m, l in on.items()],
+                     *[(f"codes.{c}.variants.{v}", l) for v, l in variants.items()]]:
+      if not isinstance(l, dict):
+        continue
+      out += [f"{where}.machines"] if _strs(l.get("machines")) and targets & set(l["machines"]) else []
+      out += [f"{where}.envs"] if _strs(l.get("envs")) and lost & set(l["envs"]) else []
+    out += [f"codes.{c}.on.{m}" for m in on if m in targets]
+  return out
+
+
+def _n(k, one, more) -> str:
+  return f"{k} {one if k == 1 else more}"
+
+
 class Impact:
   """Yard (through Editing): what saving a machine changes besides its file."""
+
+  def machine_notes(self, cfg: Config, new_data: dict, name, renames, create) -> list[dict]:
+    """What the Summary says besides the files of saving the machine (new_data: its table as saved; renames {o: n}):
+    [{msg, step, level (info, warn, err)}]: the builds of an environment renamed (they move along) or removed (no
+    longer shown), the studies that run on one removed; no sbatch here while it runs with Slurm."""
+    out, title = [], new_data.get("title") if isinstance(new_data.get("title"), str) and new_data["title"] else cfg.title("machines", name)
+
+    def note(msg, step, level="info"):
+      out.append({"msg": msg, "step": step, "level": level})
+
+    def built(t):
+      return self.one("SELECT COUNT(*) AS n FROM builds WHERE machine=?", (t,))["n"]
+    if not create:
+      real, gone = env_changes(cfg, new_data, name, renames)
+      now = new_data.get("envs") if isinstance(new_data.get("envs"), dict) else {}
+      adopt = (renames or {}).get("")
+      if adopt and name in cfg.no_envs and adopt in now:  # (its builds without environment: into this one)
+        real = {"": adopt, **real}
+      for o, n in real.items():
+        k = built(f"{name}%{o}" if o else name)
+        if k:
+          note(f"{'environment ' + o if o else 'the builds without environment'} → {n}: {_n(k, 'build moves', 'builds move')} along "
+               "(stale until built again in it)", "envs")
+      st = study_targets(cfg) if gone else {}
+      for e in gone:
+        k = built(f"{name}%{e}")
+        if k:
+          note(f"environment {e} removed: its {_n(k, 'build is', 'builds are')} no longer shown (kept in the history)", "envs")
+        on = [t for _, where, t in st.values() if f"{name}%{e}" in where]
+        if on:
+          one = len(on) == 1
+          note(f"{'study' if one else 'studies'} {', '.join(on)} {'runs' if one else 'run'} on {title}%{e}: "
+               f"{'it no longer plans' if one else 'they no longer plan'} without it", "envs", "warn")
+    envs = new_data.get("envs") if isinstance(new_data.get("envs"), dict) else {}
+    if not str(new_data.get("host") or "").strip() and shutil.which("sbatch") is None:
+      sched = lambda l, d: run_table(l["run"]).get("launcher") or d if isinstance(l, dict) and isinstance(l.get("run"), dict) else d  # noqa: E731
+      mine = sched(new_data, "slurm")
+      if any(sched(l, mine) == "slurm" for l in envs.values()):
+        note("no sbatch on this computer: runs need scheduler none (Runs)", "run", "warn")
+    return out
 
   def rename_overrides(self, cfg: Config, machine, renames, overrides: dict) -> list[dict]:
     """Environments of the machine renamed (renames {o: n}: those that happen): the codes and studies that name them
