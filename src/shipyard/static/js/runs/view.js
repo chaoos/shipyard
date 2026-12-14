@@ -14,7 +14,7 @@ import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.j
 import {buildT, cT, mT, nameHtml, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint} from '../lib/paint.js';
-import {listReveal, reveal} from '../lib/reveal.js';
+import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
 import {formatRoute} from '../lib/route.js';
 import {$, ago, agoT, api, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
@@ -109,6 +109,7 @@ function runItemHtml(st) {
     <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : ran || st.done ? `${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, {small: true})}`
       : `${esc(codes.join(', '))} · ${machines} machine${machines > 1 ? 's' : ''}`}</span></a>`;
 }
+const sheadWatch = headWatcher();  // (the study's sticky head, as drawn)
 // The study drawn anew (paint: the tables and logs stay where they were scrolled to, one at its end follows it; the
 // field in focus keeps it, its caret and selection; caretEnd: the caret at its end, a click's being on the copy gone).
 // A poll's waits while the user types or selects there; the user's own action always draws it.
@@ -125,6 +126,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
     if (f && lk.a != null && f !== document.activeElement) try { f.setSelectionRange(lk.a, lk.b, lk.dir || 'none'); } catch { }
   };
   if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk})) return false;
+  sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
   logFollow(v);
   // (a run opened: its detail in sight once it has its height (its output loaded, or failed; a file copied back shown in
   // place of the log's end: loaded too), the focus on its heading; a poll's paint keeps it there)

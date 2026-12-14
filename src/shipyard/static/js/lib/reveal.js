@@ -9,6 +9,24 @@ export function wireHeader() {
   new ResizeObserver(set).observe(h);
 }
 
+// A sticky head's height as --ehead on its box (what sticks or is scrolled to below it: clear of it): a watch of the
+// head given, as drawn (none: --ehead gone)
+export function headWatcher() {
+  let obs = null, seen = null;
+  return (box, head) => {
+    if (head && head === seen) return;
+    if (obs) { obs.disconnect(); obs = null; }
+    seen = head;
+    if (!head) { box.style.removeProperty('--ehead'); return; }
+    obs = new ResizeObserver(() => box.style.setProperty('--ehead', head.offsetHeight + 'px'));
+    obs.observe(head);
+  };
+}
+// a textarea t focused under the sticky head h (the scroll to its caret sees no scroll-margin): below it
+export function belowHead(t, h) {
+  requestAnimationFrame(() => { const hb = h.getBoundingClientRect().bottom, r = t.getBoundingClientRect(); if (r.bottom < hb + 24) window.scrollBy(0, r.top - hb - 8); });
+}
+
 // el (or a selector) scrolled into the page's sight; focus: focused too (made focusable if it is not)
 export function reveal(el, {block = 'nearest', focus = false} = {}) {
   if (typeof el === 'string') el = document.querySelector(el);

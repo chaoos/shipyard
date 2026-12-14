@@ -1,18 +1,19 @@
-// Build targets, job scripts, profiling, shared dirs; the study's builds and programs; saving the study
+// Build targets, job scripts, profiling, shared dirs; the study's builds and programs; saving the study (Ctrl/Cmd+S too)
 import {app} from '../app.js';
 import {progText, warnChip} from '../builds/detail.js';
 import {buildBadge} from '../history.js';
+import {shortcut} from '../lib/keys.js';
 import {buildT, cT, reasonText, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {$, CHANGED, agoT, api, esc, fmtBytes, itemsHtml} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
-import {go} from '../nav.js';
+import {go, view} from '../nav.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {buildIds, curUnit, errHtml, formCodes, sfld, sselect, tasksHint} from './fields.js';
 import {USE_KIND} from './model.js';
 import {phBadText} from './phcheck.js';
-import {readStudyForm} from './read.js';
+import {formDirty, readStudyForm} from './read.js';
 import {summaryHtml} from './summary.js';
 // --- only some targets of the code built (build_target): its build target command, {build_target} the targets
 // "List of targets to build": a field (a combo of the targets found) per code of the study
@@ -298,4 +299,15 @@ export function studySaveFailed(e, sel, btn) {
   if (e.status === 409) { app.runConflict = CHANGED; app.runFormErr = null; } else app.runFormErr = e.message;
   if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
   renderRunInnerKeep(); const ed = $(sel); if (ed) ed.scrollIntoView({block: 'start'});
+}
+// Ctrl/Cmd+S: the TOML's Save (nothing changed: nothing); the form's only with changes (or new), so a habitual one
+// never writes an unchanged study.toml anew without its comments (as a click: busy, its errors in sight)
+export function wireFormKeys() {  // (after wireShortcuts; the patch editor's own first)
+  shortcut('Mod+s', () => view === 'run' && !!$('#study-form > .shead [data-ssave], #study-toml [data-stomlsave]') && document.activeElement.id !== 'pt-text', () => {
+    const t = $('#study-toml [data-stomlsave]');
+    if (t) { if (!t.disabled) t.click(); return; }
+    const b = $('#study-form > .shead [data-ssave]');
+    if (b.disabled) return;  // (saving)
+    if (app.runNew || formDirty()) b.click(); else toast('Nothing to save');
+  });
 }

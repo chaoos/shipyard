@@ -10,6 +10,7 @@ import {formChanges, formDirty, readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {buildT, setTitles, tT} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
+import {belowHead} from '../lib/reveal.js';
 import {toast} from '../lib/toast.js';
 import {$, MEANWHILE, agoT, api, badge, conflictHtml, esc, fmtWhen, ico} from '../lib/util.js';
 import {connLost, outage, refreshSoon} from '../live.js';
@@ -217,9 +218,9 @@ export function studyHistHtml() {
 export function studyTomlHtml() {
   const T = runToml, dirty = T.text !== T.orig, err = app.runFormInfo.toml_error;
   return `<div class="editor" id="study-toml" style="margin-top:8px">
-    <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('toml')}<span class="unsaved" data-stomlstate>${dirty ? NOT_SAVED : ''}</span>
+    <div class="shead"><div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('toml')}<span class="unsaved" data-stomlstate>${dirty ? NOT_SAVED : ''}</span>
       <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
-        <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div>
+        <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div></div>
     ${restoreBanner()}${conflictBox()}
     ${T.fromForm && dirty ? '<div class="banner info" style="margin-top:8px">The form\'s changes, as TOML: the file\'s comments are not in it. <b>Revert</b>: the file as it is.</div>' : ''}
     ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}
@@ -266,6 +267,10 @@ async function carryOver(to) {
 }
 let carrying = false;  // (a switch on its way: the clicks meanwhile not)
 export function wireStudy() {
+  $('#run-view').addEventListener('focusin', ev => {  // (a textarea tabbed to under the study's sticky head: below it)
+    const t = ev.target, h = t.matches('textarea') && $('#run-view .shead');
+    if (h) belowHead(t, h);
+  });
   $('#run-view').addEventListener('input', ev => { if (ev.target.id === 'study-raw' && runToml) { runToml.text = ev.target.value; studyTomlMark(); formCheck.kick(); } });
   $('#run-view').addEventListener('click', async ev => {
     const t = ev.target, sw = t.closest('[data-stoml]');

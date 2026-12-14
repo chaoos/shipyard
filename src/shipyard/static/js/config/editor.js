@@ -6,7 +6,7 @@ import {vhistHtml, vhistLoad} from '../history.js';
 import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, titleOf} from '../lib/names.js';
 import {parseRoute} from '../lib/route.js';
-import {reveal} from '../lib/reveal.js';
+import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, go, syncRoute, view} from '../nav.js';
@@ -222,14 +222,7 @@ export function gatherForm() {
 const namedIn = (e, html) => e.named_in.map(r => html ? `<span title="codes.${esc(r.code)}${esc(r.where)}">${esc(cT(r.code))} (${esc(r.where)})</span>` : `${cT(r.code)} (${r.where})`).join(', ');
 // the head (title, buttons, file line, what Save or Delete said) sticks below the page's header: its height, --ehead,
 // keeps the Placeholders aside clear of it
-let eheadObs = null;
-function eheadWatch(ed) {
-  if (eheadObs) { eheadObs.disconnect(); eheadObs = null; }
-  const h = ed.querySelector('.ehead');
-  if (!h) { ed.style.removeProperty('--ehead'); return; }
-  eheadObs = new ResizeObserver(() => ed.style.setProperty('--ehead', h.offsetHeight + 'px'));
-  eheadObs.observe(h);
-}
+const eheadAt = headWatcher(), eheadWatch = ed => eheadAt(ed, ed.querySelector('.ehead'));
 // what Save and Delete say: in the head (#cfg-out), in sight; Test's output below the form (#cfg-test)
 function cfgShowOut(html, sel = '#cfg-out') { if (sel === '#cfg-out') app.cfgOut = html; const o = $(sel); if (o) o.innerHTML = html; }
 
@@ -320,7 +313,7 @@ export function wireConfigEditor() {
   // a textarea tabbed to under the editor's sticky head (the scroll to its caret sees no scroll-margin): below it
   document.addEventListener('focusin', ev => {
     const t = ev.target, h = t.matches('textarea') && t.closest('#cfg-editor') && !t.closest('#cmdpanel') && $('#cfg-editor .ehead');
-    if (h) requestAnimationFrame(() => { const hb = h.getBoundingClientRect().bottom, r = t.getBoundingClientRect(); if (r.bottom < hb + 24) window.scrollBy(0, r.top - hb - 8); });
+    if (h) belowHead(t, h);
   });
   document.addEventListener('click', ev => {
     const t = ev.target;

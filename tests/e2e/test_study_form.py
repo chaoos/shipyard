@@ -111,7 +111,7 @@ class StudyFormTest(PageTest):
       [axes]
       n = [1, 2]
       """)
-    for name in ("toml", "tomlbad", "tomlck", "tomlln", "carry1", "carry2", "carry3"):
+    for name in ("toml", "tomlbad", "tomlck", "tomlln", "carry1", "carry2", "carry3", "keys1", "keys2", "keys3"):
       sb.add_study(name, f"""\
         # a comment the TOML tab keeps
         name = "{name}"
@@ -909,6 +909,71 @@ class StudyFormTest(PageTest):
     expect(pg.locator("#study-raw")).to_have_count(0)
     self.assertIn("echo carried", pg.locator('#study-form textarea[data-s="script"]').input_value())
     self.assertEqual(self.changes(pg), ["script"])
+
+  # Ctrl/Cmd+S, the head in view
+  def test_ctrl_s_saves_the_form(self):
+    """Ctrl+S in a field changed: the form saved (not the browser's Save page), nothing changed after it."""
+    pg = self.settings("keys1", "repeats")
+    downloads = []
+    pg.on("download", lambda d: downloads.append(d))
+    reps = pg.locator('[data-sfpanel="repeats"] [data-s="repeats"]')
+    reps.fill("4")
+    expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("• not saved")
+    reps.press("Control+s")
+    self.sb.wait_for(lambda: self.toml("keys1").get("repeats") == 4, 20, msg="study.toml with repeats = 4")
+    self.wait_saved(pg, "f.repeats == 4")
+    expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("")
+    self.assertEqual(downloads, [])
+
+  def test_ctrl_s_on_unchanged_form_writes_nothing(self):
+    """Ctrl+S with nothing changed: 'Nothing to save', study.toml not written anew (its comments kept)."""
+    f = self.sb.studies / "keys2" / "study.toml"
+    pg = self.settings("keys2")
+    text, mtime = f.read_text(), f.stat().st_mtime_ns
+    pg.keyboard.press("Control+s")
+    expect(pg.locator("#toasts .toast .tmsg")).to_have_text("Nothing to save")
+    pg.wait_for_timeout(500)
+    self.assertEqual(f.read_text(), text)
+    self.assertEqual(f.stat().st_mtime_ns, mtime)
+    self.assertIn("# a comment the TOML tab keeps", text)
+
+  def test_ctrl_s_saves_the_toml(self):
+    """Ctrl+S in the TOML tab: the file is the text typed (its comment kept); with nothing changed, nothing."""
+    f = self.sb.studies / "keys3" / "study.toml"
+    pg = self.settings("keys3")
+    pg.locator('#study-form [data-stoml="toml"]').click()
+    raw = pg.locator("#study-raw")
+    expect(raw).to_be_visible()
+    text = raw.input_value().replace("n = [1, 2]", "n = [4, 6]")
+    raw.fill(text)
+    raw.press("Control+s")
+    self.sb.wait_for(lambda: f.read_text() == text, 20, msg="study.toml as typed")
+    self.assertIn("# a comment the TOML tab keeps", f.read_text())
+    page_modules(pg)
+    pg.wait_for_function("() => shipyard.runToml && shipyard.runToml.orig.includes('n = [4, 6]')")
+    expect(pg.locator("#study-toml [data-stomlsave]")).to_be_disabled()
+    mtime = f.stat().st_mtime_ns
+    pg.locator("#study-raw").press("Control+s")
+    pg.wait_for_timeout(500)
+    self.assertEqual(f.stat().st_mtime_ns, mtime)
+
+  def test_head_stays_in_view(self):
+    """Scrolled to the end of a long job script: the head's Save and the step tabs stay below the page's header; the
+    Placeholders beside the form stick below them."""
+    pg = self.settings("demo", "script")
+    pg.locator('[data-sfpanel="script"] textarea[data-s="script"]').evaluate(
+      "e => { e.value += '\\n' + Array.from({length: 80}, (_, i) => `echo ${i}`).join('\\n'); e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    pg.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    hdr = pg.locator("header").bounding_box()
+    bottom = hdr["y"] + hdr["height"]
+    pg.wait_for_function(f"() => document.querySelector('#study-form .sgrid').getBoundingClientRect().top < {bottom} - 150")  # (past it)
+    for el in (pg.locator("#study-form [data-sfacts] [data-ssave]"), pg.locator('#study-form .stabs [data-sftab="script"]')):
+      box = el.bounding_box()
+      self.assertGreaterEqual(box["y"], bottom - 1)
+      self.assertLessEqual(box["y"] + box["height"], self.viewport["height"])
+    # (the Placeholders stick below it: --ehead, its height)
+    pg.wait_for_function("""() => { const h = document.querySelector('#study-form > .shead');
+      return h.offsetHeight > 40 && parseFloat(getComputedStyle(document.querySelector('#sf-ph')).getPropertyValue('--ehead')) === h.offsetHeight; }""")
 
   # a new study
   def test_new_study_from_the_page(self):

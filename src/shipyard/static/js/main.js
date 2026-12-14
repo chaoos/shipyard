@@ -10,6 +10,7 @@ import {wireExplain} from './config/explain.js';
 import {wireLayers} from './config/layers.js';
 import {loadConfig} from './config/list.js';
 import {wireSteps} from './config/steps.js';
+import {wireFormKeys} from './form/jobs.js';
 import {wirePatch} from './form/patch.js';
 import {wirePhMarks} from './form/phcheck.js';
 import {wireJobView, wireRanges} from './form/preview.js';
@@ -44,6 +45,7 @@ shortcut('/', () => view === 'builds' && !typing(), () => { $('#mq').focus(); $(
 shortcut('/', () => view === 'run' && !typing(), () => $('#run-q').focus());
 shortcut('Mod+s', () => view === 'config' && app.cfgTab !== 'history' && !!$('#cfg-editor .editor [data-cfg=save]'),
   () => $('#cfg-editor .editor [data-cfg=save]').click());  // (as a click: busy, its errors in sight)
+wireFormKeys();  // (Mod+s: the study form's Save, the TOML's)
 // Escape: the topmost panel closed (not in a code editor: Escape then Tab leaves it), the focus back where it came from
 shortcut('Escape', () => view === 'config' && !inEditor() && !!$('#cmdpanel'), () => {
   closeCmd(); const b = $('#cfg-editor [data-cmd-open]'); if (b) b.focus({preventScroll: true}); });

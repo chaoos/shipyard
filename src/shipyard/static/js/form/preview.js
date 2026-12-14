@@ -226,7 +226,8 @@ export function showFormTab(k) {  // (only shows another part of the form: the f
   if (['build', 'script', 'summary'].includes(app.runFormTab) && !app.runBuilds.busy && (!app.runBuilds.out || app.runBuilds.sent !== JSON.stringify(readStudyForm()) || app.runFormTab === 'build')) loadBuilds();
   else if (app.runFormTab === 'script') autoPrograms();
   syncRoute();
-  $('#study-form .stabs').scrollIntoView({block: 'nearest'});
+  const g = $('#study-form .sgrid'), h = $('#study-form > .shead');  // (the tab's top, under the sticky head: in sight)
+  if (g.getBoundingClientRect().top < h.getBoundingClientRect().bottom) g.scrollIntoView({block: 'start'});
 }
 function srcPrevHtml() {
   const o = app.runSrc.out, stale = o && app.runSrc.sent !== srcPrevKey();
