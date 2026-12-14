@@ -69,13 +69,14 @@ export const envsOf = m => Object.keys(((cfgData.machines[m] || {}).form || {}).
 export const targetsOf = m => envsOf(m).length ? envsOf(m).map(e => `${m}%${e}`) : [m];
 export const machineIds = () => inOrder(cfgData.machines, cfgData.order.machines).map(([m]) => m);  // (in the configuration's order)
 const allEnvs = () => [...new Set(machineIds().flatMap(envsOf))];
-// machines (all its environments) and single environments of them (M%E); by title, the values ids
+// machines (all its environments) and single environments of them (M%E), a row each; by title, the values ids
 export const machineChecks = (key, chosen) => `<div class="checks" data-f="${key}" data-multi>${machineIds().map(m =>
-  `<label><input type="checkbox" value="${esc(m)}" ${(chosen || []).includes(m) ? 'checked' : ''}>${nameHtml('machines', m)}</label>`
-  + (envsOf(m).length ? `<span class="envs" title="only this environment of ${esc(mT(m))}">${envsOf(m).map(e => `<label><input type="checkbox" value="${esc(m + '%' + e)}" ${(chosen || []).includes(m + '%' + e) ? 'checked' : ''}>%${esc(e)}</label>`).join('')}</span>` : '')).join('')}</div>`;
-// the environments a code (variant) is built in, on the machines that have them; none checked: all
-export const envChecks = (chosen, inherit) => allEnvs().length ? fld('environments', 'envs', '', {html: `<div class="checks" data-f="envs" data-multi>${allEnvs().map(e =>
-  `<label><input type="checkbox" value="${esc(e)}" ${(chosen || []).includes(e) ? 'checked' : ''}>${esc(e)}</label>`).join('')}</div>`,
+  `<div class="mrow"><label><input type="checkbox" value="${esc(m)}" ${(chosen || []).includes(m) ? 'checked' : ''}>${nameHtml('machines', m)}</label>`
+  + (envsOf(m).length ? `<span class="envs" title="only this environment of ${esc(mT(m))}">${envsOf(m).map(e => `<label><input type="checkbox" value="${esc(m + '%' + e)}" ${(chosen || []).includes(m + '%' + e) ? 'checked' : ''}>%${esc(e)}</label>`).join('')}</span>` : '') + '</div>').join('')}</div>`;
+// the environments a code (variant) is built in, on the machines that have them; none checked: all (folded unless
+// some are checked: the checks by machine above say the same, one machine at a time)
+export const envChecks = (chosen, inherit) => allEnvs().length ? fld('environments', 'envs', '', {html: `<details class="envnames"${(chosen || []).length ? ' open' : ''}><summary>by environment name, on every machine that has it</summary><div class="checks" data-f="envs" data-multi>${allEnvs().map(e =>
+  `<label title="${esc(e)}: ${esc(machineIds().filter(m => envsOf(m).includes(e)).map(mT).join(', '))}"><input type="checkbox" value="${esc(e)}" ${(chosen || []).includes(e) ? 'checked' : ''}>${esc(e)}</label>`).join('')}</div></details>`,
   hint: `on machines with environments, built in these; none checked: ${inherit ? 'as for the code' : 'in all of them'}`}) : '';
 
 // --- a machine's clean-up (Clean up…): on the server, in the background; shown as it is whenever the machine is, its

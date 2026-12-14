@@ -311,7 +311,7 @@ class WhereTest(unittest.TestCase):
     return run_js("config/where.js", f"(ms => {expr})({MACHINES})")
 
   def test_imports_without_a_dom(self):
-    self.assertEqual(run_js("config/where.js", "Object.keys(m).sort()"), ["byMatches", "codeTargets", "targetVars", "targetsOfMachine", "whereTargets"])
+    self.assertEqual(run_js("config/where.js", "Object.keys(m).sort()"), ["byMatches", "codeBuilds", "codeTargets", "targetVars", "targetsOfMachine", "whereTargets"])
 
   def test_targets_of_a_machine(self):
     """Each environment; none: nothing is built there (not the machine itself)."""
@@ -335,6 +335,12 @@ class WhereTest(unittest.TestCase):
     self.assertEqual(self.js(f"m.codeTargets(ms, {BYCODE})"), ["gpua%default", "gpun%default", "gpun%cuda"])
     self.assertEqual(self.js("m.codeTargets(ms, {machines: ['gpun'], variants: {v: {machines: ['plain', 'gpua']}, w: {machines: []}}})"),
                      ["gpua%default", "gpun%default", "gpun%cuda", "plain%default"])
+
+  def test_code_builds(self):
+    """Its builds: the default variant's and each variant's (on the same target too), as the Summary counts them."""
+    self.assertEqual(self.js(f"m.codeBuilds(ms, {BYCODE})"), 3)
+    self.assertEqual(self.js("m.codeBuilds(ms, {machines: ['gpun'], variants: {v: {machines: ['plain', 'gpua']}, w: {machines: []}}})"), 2 + 2 + 2)
+    self.assertEqual(self.js("m.codeBuilds(ms, {machines: ['bare']})"), 0)
 
   def test_by_matches(self):
     """unset: without the var; default: the others (not one another table of the var is for); a value: those with it;

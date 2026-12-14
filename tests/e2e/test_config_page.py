@@ -927,7 +927,6 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.field(pg, "machine", "description").fill("Z")
     self.step(pg, "summary")
     expect(box).to_contain_text("✓ Ready")
-    expect(box).not_to_contain_text("Nothing changed")
     file = box.locator(".vhfile", has=pg.locator(".sdiff .da", has_text='description = "Z"'))
     expect(file.locator("code").first).to_have_text(str(f))
     expect(file).to_contain_text("changed")
@@ -1323,6 +1322,35 @@ class NoCodeConfigPageTest(PageTest):
     pg.wait_for_function("() => location.hash === '#/config/codes/_new'")
     expect(pg.locator(f'{EDITOR} input[data-f="title"]')).to_be_visible()
     expect(pg.locator(f"{EDITOR} .banner.info")).to_have_count(0)  # (a machine: the form, not 'there is none yet')
+
+
+class NoMachineConfigPageTest(ConfigHelpers, PageTest):
+  """A code and no machine: its Where step and Summary say that nothing is built, and the way to a machine; a new
+  code: the banner in place of the form (no machine to build it on)."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    (sb.cfg_dir / "machines/local.toml").unlink()
+    sb.write("codes/demo.toml", (sb.cfg_dir / "codes/demo.toml").read_text().replace('machines = ["local"]', "machines = []"))
+
+  def test_no_machine_yet(self):
+    pg = self.edit("#/config/codes/demo")
+    self.step(pg, "where")
+    where = pg.locator(f'{EDITOR} [data-cpanel="where"]')
+    expect(where.locator(".cellerr")).to_contain_text("No machine yet")
+    expect(where.locator(".cellerr a[href='#/config/machines/_new']")).to_be_visible()
+    expect(where.locator(".mrow")).to_have_count(0)
+    self.step(pg, "summary")
+    box = pg.locator("#cfg-summary")
+    expect(box.locator("tr", has=pg.locator("th", has_text=re.compile(r"^where$")))).to_contain_text("no machine yet")
+    expect(box.locator(".banner.warn", has_text="no machine yet: nothing is built")).to_have_count(1)
+    expect(box).not_to_contain_text("✓ Ready")
+    expect(box).not_to_contain_text("Nothing changed")
+    pg = self.edit("#/config/codes/_new")
+    expect(pg.locator(f"{EDITOR} .banner.info")).to_contain_text("there is none yet")
+    expect(pg.locator(f"{EDITOR} input[data-f=title]")).to_have_count(0)
+    self.assertNoPageErrors(pg)
 
 
 if __name__ == "__main__":

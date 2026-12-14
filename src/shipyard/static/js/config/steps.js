@@ -12,9 +12,10 @@ import {cfgDraft, draftFailing, draftWorse, errStep} from './draft.js';
 import {cfgChanged, gatherForm} from './editor.js';
 import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
 import {cfgData} from './list.js';
-import {buildsImpact, nothingChanged, nothingHtml, saveFilesHtml} from './summary.js';
+import {buildsImpact, nOf, nothingChanged, nothingHtml, saveFilesHtml} from './summary.js';
 import {cfgTestMark} from './test.js';
 import {pathOf} from './tomlpath.js';
+import {codeBuilds} from './where.js';
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
 // page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
 const CFG_STEPS = isNew => ({
@@ -129,7 +130,7 @@ export function cfgSummary(d = null) {
   const missing = [], warn = [];
   if (isNew && !isSet(f.title)) missing.push(['a title', kind === 'machines' ? 'machine' : 'code']);
   const id = name || (cfgData.next_id || {})[kind] || 'ID', titleRow = st => row('title', st, isSet(f.title) ? sumVal(f.title) : `<span class="meta">none: its id, ${esc(id)}</span>`);
-  let rows = '';
+  let rows = '', nowhere = false;  // (a code built nowhere: not Ready)
   const run = Object.keys(RUN_NAMES).filter(k => isSet(f[k])).map(k => `<div>${RUN_NAMES[k]} ${sumVal(f[k], 3)}</div>`).join('');
   if (kind === 'machines') {
     const envs = Object.entries(f.envs || {});
@@ -145,10 +146,15 @@ export function cfgSummary(d = null) {
     const sys = f.build_system || 'custom', gen = sys !== 'custom';
     const hand = BH_KEYS.filter(k => isSet(f[k]));
     if (!gen && !isSet(f.build)) warn.push(['no build command (custom): a build does nothing', 'build']);
+    const nMs = Object.keys(cfgData.machines).length, nBs = codeBuilds(cfgData.machines, f);
+    if (!nMs) warn.push(['no machine yet: nothing is built', 'where']);
+    else if (!nBs) warn.push(['built nowhere: none of the machines checked has an environment', 'where']);
+    nowhere = !nBs;
     rows = titleRow('code') + (isSet(f.description) ? row('description', 'code', mdBlock(f.description)) : '')
       + row('path', 'code', sumVal(f.path))
       + row('commit', 'code', f.current ? 'the current state of the clone (uncommitted changes too)' : isSet(f.branch) ? `the commit of ${sumVal(f.branch)}` : 'what is checked out')
-      + row('where', 'where', (isSet(f.machines) ? f.machines.map(t => esc(tT(t))).join(', ') : 'every machine') + (isSet(f.envs) ? ` <span class="meta">in</span> ${f.envs.map(esc).join(', ')}` : ''))
+      + row('where', 'where', !nMs ? 'no machine yet' : (isSet(f.machines) ? f.machines.map(t => esc(tT(t))).join(', ') : 'every machine') + (isSet(f.envs) ? ` <span class="meta">in</span> ${f.envs.map(esc).join(', ')}` : '')
+        + ` <span class="meta">(${isSet(f.machines) ? '' : nOf(nMs, 'machine') + ', '}${nOf(nBs, 'build')})</span>`)
       + row('environment', 'env', CODE_ENV_KEYS.filter(k => isSet(f[k])).map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])} ${sumVal(f[k], 4)}</div>`).join(''))
       + row('build system', 'build', `<b>${esc(gen ? BS[sys].label : 'custom')}</b>${gen && isSet(f[sys]) ? ': ' + bsSummary(sys, f[sys]) : gen ? ' <span class="meta">(as the project has it)</span>' : ''}${isSet(f.build_type) ? `<div>build type ${sumVal(f.build_type)}</div>` : ''}`)
       + row(gen ? 'by hand' : 'commands', 'build', hand.map(k => `<div>${esc(Object.fromEntries(LAYER_FIELDS)[k])}${gen ? ' <span class="meta">(replaces the generated one)</span>' : ''} ${sumVal(f[k], 4)}</div>`).join('') || (gen ? '<span class="meta">none: all generated</span>' : ''))
@@ -173,7 +179,7 @@ export function cfgSummary(d = null) {
   box.innerHTML = head() + (generic ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
     + failBanners(fails, worse, (d && d.targets || []).length, kind, name || (d && d.id), isNew)
     + (d && !d.fail ? d.notes || [] : []).map(n => `<div class="banner ${n.level === 'err' ? 'err' : n.level}"><a data-cstep="${esc(n.step)}">${esc(n.msg)}</a></div>`).join('')  // (a machine's: what else Save does)
-    + warns + (works && !fails.length ? nothingChanged(d) ? nothingHtml(d, isNew) : `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>`
+    + warns + (works && !fails.length ? nothingChanged(d) ? nothingHtml(d, isNew) : nowhere ? '' : `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>`
       : works ? `<div class="banner info">✓ ${isNew ? 'Add' : 'Save'} works, but ${fails.length > 1 ? fails.length + ' builds fail' : '1 build fails'} (above).</div>` : '')
     + (files ? files + `<div class="subhead">The ${kind === 'machines' ? 'machine' : 'code'}</div>` : '')
     + `<table class="kv">${rows}</table>`

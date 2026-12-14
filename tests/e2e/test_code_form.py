@@ -21,9 +21,9 @@ class CodeFormTest(ConfigHelpers, PageTest):
 
   @classmethod
   def prepare(cls, sb):
-    # gpua and gpun set a var gpu (gpun in two environments), plain does not
+    # gpua and gpun set a var gpu (gpun in two environments), plain does not; bare has no environment (nothing built)
     for name, head, envs in (("gpua", 'vars = { gpu = "amd" }\n', ["default"]), ("gpun", 'vars = { gpu = "nvidia" }\n', ["default", "cuda"]),
-                             ("plain", "", ["default"])):
+                             ("plain", "", ["default"]), ("bare", "", [])):
       sb.write(f"machines/{name}.toml", f'[machines.{name}]\nroot = "{sb.tmp / (name + "-root")}"\n{head}'
                + "".join(f"[machines.{name}.envs.{e}]\n" for e in envs))
     sb.write("codes/bycode.toml", f"""\
@@ -111,6 +111,61 @@ class CodeFormTest(ConfigHelpers, PageTest):
     self.by(pg, 0).locator("[data-key2]").fill("nvidia")
     expect(amd.locator(".cellerr")).to_have_text("no build of it has gpu = nvidia")
     expect(default).to_have_text("for gpua%default, plain%default")
+
+  def test_where_rows_and_count(self):
+    """Where: a row per machine (its environments beside it, no other's), the builds it makes as checked, the
+    environment names folded (each naming the machines that have it); a variant's builds as the code's or its own."""
+    pg = self.edit("#/config/codes/bycode")
+    self.step(pg, "where")
+    boxes = self.field(pg, "where", "machines")
+    rows = boxes.locator(".mrow")
+    self.assertGreater(rows.count(), 0)
+    for i in range(rows.count()):
+      vals = rows.nth(i).locator("input").evaluate_all("xs => xs.map(x => x.value)")
+      machines = [v for v in vals if "%" not in v]
+      self.assertEqual(len(machines), 1, vals)
+      self.assertTrue(all(v.startswith(machines[0] + "%") for v in vals if "%" in v), vals)
+    count = pg.locator("#cfg-wherecount")
+    expect(count).to_have_text(re.compile(r"^builds: 3 — "))
+    self.assertEqual(set(count.inner_text().split(" — ", 1)[1].split(", ")), {"gpua%default", "gpun%default", "gpun%cuda"})
+    names = pg.locator(f'{EDITOR} [data-cpanel="where"] details.envnames')
+    expect(names).not_to_have_attribute("open", "")
+    title = names.locator("label", has=pg.locator('input[value="default"]')).get_attribute("title")
+    for m in ("gpua", "gpun", "plain"):
+      self.assertIn(m, title)
+    self.assertNotIn("gpun", names.locator("label", has=pg.locator('input[value="cuda"]')).get_attribute("title").replace("cuda: gpun", ""))
+    boxes.locator('input[value="gpun"]').uncheck()
+    expect(count).to_have_text("builds: 1 — gpua%default")
+    # a variant: as the code until it has machines of its own
+    self.step(pg, "variants")
+    pg.locator(f'{EDITOR} [data-cfg-add="variants"]').click()
+    v = pg.locator("#cfg-variants .sub[data-layer=variants]").last
+    expect(v.locator(".wherecount")).to_have_text("builds: 1 (as for the code)")
+    v.locator('[data-f="machines"] input[value="gpun%cuda"]').check()
+    expect(v.locator(".wherecount")).to_have_text("builds: 1 — gpun%cuda")
+    self.assertNoPageErrors(pg)
+
+  def test_summary_where_counts(self):
+    pg = self.edit("#/config/codes/bycode")
+    self.step(pg, "summary")
+    where = pg.locator("#cfg-summary tr", has=pg.locator("th", has_text=re.compile(r"^where$")))
+    expect(where).to_contain_text("gpua, gpun (3 builds)")
+    # every machine: how many, and none built (a machine without an environment only)
+    self.step(pg, "where")
+    for m in ("gpua", "gpun"):
+      self.field(pg, "where", "machines").locator(f'input[value="{m}"]').uncheck()
+    self.step(pg, "summary")
+    expect(where).to_contain_text("every machine (5 machines, 5 builds)")  # (local, gpua, gpun twice, plain; not bare)
+    expect(pg.locator("#cfg-summary .banner", has_text="built nowhere")).to_have_count(0)
+    # only a machine without an environment: built nowhere, not Ready
+    self.step(pg, "where")
+    self.field(pg, "where", "machines").locator('input[value="bare"]').check()
+    expect(pg.locator("#cfg-wherecount")).to_have_text("builds: 0 — built nowhere")
+    self.step(pg, "summary")
+    expect(where).to_contain_text("bare (0 builds)")
+    expect(pg.locator("#cfg-summary .banner.warn", has_text="built nowhere: none of the machines checked has an environment")).to_have_count(1)
+    expect(pg.locator("#cfg-summary")).not_to_contain_text("Ready")
+    self.assertNoPageErrors(pg)
 
   def test_build_step_not_flagged_for_a_hidden_field(self):
     """Under a generated build system the code's empty configure is the generated one (it has {cmake_build_type}):

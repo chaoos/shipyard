@@ -191,7 +191,7 @@ const subName = (n, ph, orig = n) => `<input type="text" data-key data-orig="${e
 const subHead = l => `<a class="subtog" data-subtog title="open / close">▸</a>`;
 export const variantBlock = (v, l) => `<div class="${subCls('variants', v)}" data-layer="variants"><div class="row">${subHead(l)}<b>variant</b>${subName(v, 'debug')} title="letters, digits, _, -, ., : and / (e.g. feature/x)"><span class="meta subsum"></span>
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
-  <div class="fields">${fld('description', 'description', l.description || '', {hint: 'shown as a tooltip on the variant'})}${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
+  <div class="fields">${fld('description', 'description', l.description || '', {hint: 'shown as a tooltip on the variant'})}${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}<div class="meta wherecount"></div>${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
 // over its builds so far (stale: they were built without it, in other directories). fresh: a new one (a copy), not
 // a rename of n.
@@ -234,11 +234,25 @@ function whereOfForm() {
     [b.querySelector('[data-key]').value.trim() || `#${i}`, (l => ({machines: l.machines, envs: l.envs}))(gatherLayer(b))]));
   return {machines: w.machines, envs: w.envs, variants};
 }
+// How many builds the Where step makes (#cfg-wherecount) and each variant (.wherecount), which, as the form is
+const inOrd = ts => (ord => ts.sort((a, b) => ord.indexOf(a.split('%')[0]) - ord.indexOf(b.split('%')[0])))(machineIds());
+const countText = ts => ts.length ? `builds: ${ts.length} — ${inOrd(ts).map(t => esc(tT(t))).join(', ')}` : '<span class="cellerr">builds: 0 — built nowhere</span>';
+function whereCountAll() {
+  if (!cfgData) return;
+  const w = whereOfForm(), ms = cfgData.machines, ts = whereTargets(ms, w), el = $('#cfg-wherecount');
+  if (el) el.innerHTML = countText(ts);  // (no machine: not there, the Where step says so)
+  document.querySelectorAll('#cfg-variants .sub[data-layer=variants]').forEach(b => {
+    const l = gatherLayer(b), own = (l.machines || []).length || (l.envs || []).length;
+    b.querySelector('.wherecount').innerHTML = own ? countText(whereTargets(ms, w, l)) : `builds: ${ts.length} (as for the code)`;
+  });
+}
 // Each by table's 'for …': the builds of the code (Where, variants) it applies to, beside the other tables of its var
+// (and the counts of Where and the variants: the same moments)
 export function byMatchAll() {
+  whereCountAll();
   const subs = [...document.querySelectorAll('#cfg-by .sub[data-layer=by]')];
   if (!subs.length || !cfgData) return;
-  const ord = machineIds(), targets = codeTargets(cfgData.machines, whereOfForm()).sort((a, b) => ord.indexOf(a.split('%')[0]) - ord.indexOf(b.split('%')[0]));
+  const targets = inOrd(codeTargets(cfgData.machines, whereOfForm()));
   const kv = b => [b.querySelector('[data-key]').value.trim(), b.querySelector('[data-key2]').value.trim()];
   for (const b of subs) {
     const [v, val] = kv(b), siblings = new Set(subs.filter(o => o !== b && kv(o)[0] === v).map(o => kv(o)[1]));

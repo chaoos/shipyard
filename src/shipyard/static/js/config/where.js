@@ -26,6 +26,8 @@ export function whereTargets(machines, where, variant = null) {
 // f: {machines, envs, variants: {name: {machines, envs}}}: the targets of the code and of each variant, once each
 export const codeTargets = (machines, f) => (all => Object.keys(machines).flatMap(m => targetsOfMachine(machines, m)).filter(t => all.has(t)))(
   new Set([f, ...Object.values(f.variants || {})].flatMap(v => whereTargets(machines, f, v === f ? null : v))));
+// f as above: its builds (code:variant@target), the default variant's and each variant's
+export const codeBuilds = (machines, f) => [f, ...Object.values(f.variants || {})].reduce((n, v) => n + whereTargets(machines, f, v === f ? null : v).length, 0);
 // the targets a by table (v = val) is for: unset, those without the var; default, those no other table of v
 // (siblings: their values) is for; else those with the value
 export function byMatches(machines, targets, v, val, siblings) {

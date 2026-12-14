@@ -33,7 +33,7 @@ export function saveFilesHtml(d, isNew) {
 const buildLabel = (t, code) => code ? `${cT(t.code)}${t.variant !== 'default' ? ':' + t.variant : ''} on ${tT(t.machine)}` : `${tT(t.machine)}${t.variant !== 'default' ? ':' + t.variant : ''}`;
 const cellLinks = (ts, code, link = true) => ts.slice(0, 6).map(t => link ? `<a href="${esc(cellHash(t))}" title="its builds">${esc(buildLabel(t, code))}</a>` : esc(buildLabel(t, code))).join(', ')
   + (ts.length > 6 ? `, … ${ts.length - 6} more` : '');
-const nOf = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
+export const nOf = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
 // The Summary's builds row: which go stale with it (built, their recipe changes), new, no longer built ('' while it
 // is not known: refused before the builds)
 export function buildsImpact(d, kind, me) {

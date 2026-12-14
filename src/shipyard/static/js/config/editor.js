@@ -87,9 +87,10 @@ export function renderCfgEditor() {
       ${fld('description', 'description', f.description, {md: true, hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
       ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone the code comes from'})}
       ${sourceFields(f, false)}</div>`,
-      where: `<div class="fields">
+      where: Object.keys(cfgData.machines).length ? `<div class="fields">
       ${fld('machines', 'machines', '', {html: machineChecks('machines', f.machines), hint: 'where it is built (a machine: in each of its environments; M%E: in that one only); none checked: everywhere'})}
-      ${envChecks(f.envs, false)}</div>`,
+      ${envChecks(f.envs, false)}<div class="meta wherecount" id="cfg-wherecount"></div></div>`
+        : `<p class="cellerr">No machine yet: <a href="#/config/machines/_new">add one</a> first; until then nothing is built.</p>${machineChecks('machines', f.machines)}`,
       env: `<div class="fields">${lf.env}</div>`,
       build: `<div class="fields">${lf.build}</div>`,
       tunnel: TUNNEL_HELP + `<div class="fields">${lf.tunnel}</div>`,

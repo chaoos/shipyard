@@ -96,6 +96,11 @@ input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; f
 .checks label { padding: 0; display: inline-flex; gap: 5px; align-items: center; }
 .checks .envs { display: inline-flex; gap: 4px 10px; padding-left: 4px; border-left: 2px solid var(--line); margin-right: 6px; }
 .checks .envs label { color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+.checks .mrow { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }  /* (a machine and its environments: a row each) */
+.checks .mrow > label:first-child { min-width: 14ch; }
+.checks .mrow .envs { flex-wrap: wrap; min-width: 0; } .checks .mrow .envs label { white-space: nowrap; }  /* (long names: whole, the row wraps) */
+details.envnames > summary { color: var(--muted); font-size: 12px; cursor: pointer; padding-top: 5px; }
+.fields > .wherecount { grid-column: 2; } @media (max-width: 700px) { .fields > .wherecount { grid-column: auto; } }
 #matrix th.mgroup { text-align: center; border-bottom: 1px solid var(--line); }
 #matrix th.mgroup, #matrix th.collapsed { border-left: 1px solid var(--line); }
 #matrix .tw { display: inline-block; width: 14px; color: var(--muted); cursor: pointer; user-select: none; }
