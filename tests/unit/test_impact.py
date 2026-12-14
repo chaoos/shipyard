@@ -219,6 +219,14 @@ class MachineNotesTest(YardCase):
     self.reload()
     self.assertEqual(removed_refs(self.y.config(), data, "spare", None), ["codes.mcode.machines", "codes.oncode.on.spare%e1"])
 
+  def test_envs_not_tables(self):
+    """envs not tables (a list of them, a number): neither notes nor a refusal of the codes, the check says what is
+    wrong (not a TypeError)."""
+    for envs in ('[[machines.spare.envs]]\nenv = "a"\n', 'envs = 5\n'):
+      r = self.y.config_draft("machines", "spare", raw=f'[machines.spare]\nroot = "/nowhere/spare"\n{envs}')
+      self.assertIn("machines.spare.envs", r["error"])
+      self.assertEqual(r["notes"], [])
+
   def test_no_sbatch_here(self):
     cfg, warn = self.y.config(), {"msg": "no sbatch on this computer: runs need scheduler none (Runs)", "step": "run", "level": "warn"}
     new = {"root": "/nowhere/new", "envs": {"default": {}}}

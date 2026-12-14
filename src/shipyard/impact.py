@@ -375,9 +375,11 @@ def study_why(d: dict, new: dict, tmap: dict) -> str:
 
 def env_changes(cfg: Config, new_data: dict, machine, renames) -> tuple[dict, list[str]]:
   """Of the machine's environments with new_data (its table as saved; renames {o: n}): those renamed ({o: n}: o gone,
-  n new) and those removed (gone, not renamed)."""
+  n new) and those removed (gone, not renamed). envs not tables: none (Config's check says what is wrong)."""
   was = (cfg.machines.get(machine) or {}).get("envs") or {}
-  now = new_data.get("envs") if isinstance(new_data.get("envs"), dict) else {}
+  now = new_data.get("envs") or {}
+  if not isinstance(now, dict):
+    return {}, []
   real = {o: n for o, n in (renames or {}).items() if o in was and o not in now and n in now and n not in was}
   return real, [e for e in was if e not in now and e not in real]
 
