@@ -131,6 +131,11 @@ details.bsys[open] > summary::before, details.bs-shared[open] > summary::before 
 .orphans { border-collapse: collapse; margin: 8px 0; font-size: 13px; width: auto; }
 .orphans td { padding: 4px 8px; vertical-align: top; border-bottom: 1px solid var(--line); }
 .orphans td.num { text-align: right; white-space: nowrap; }
+.mtest { border-collapse: collapse; margin: 6px 0; font-size: 13px; width: auto; }  /* (a machine's Test: each environment) */
+.mtest th { text-align: left; font-weight: 550; color: var(--muted); font-size: 12px; padding: 3px 8px; border-bottom: 1px solid var(--line); }
+.mtest td { padding: 4px 8px; vertical-align: top; border-bottom: 1px solid var(--line); }
+.mtreq { margin: 4px 0 8px; padding-left: 18px; font-size: 13px; }
+.mtest .good, .mtreq .good { color: var(--ok); } .mtest .bad, .mtreq .bad { color: var(--err); }
 .btrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
 .btrow #bt-target, .btrow #ts-target { width: 240px; font-family: var(--mono, monospace); }
 /* combo: a text field with a list of suggestions that filters as one types (any text is fine too) */

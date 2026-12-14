@@ -448,14 +448,57 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(self.field(pg, "machine", "root")).to_have_value("/elsewhere")
 
   def test_machine_test_runs_there(self):
-    """Test (a machine without host: here): its root, git, each environment; below the form, not in the editor's
+    """Test (a machine without host: here): its root, git, each environment (✓); below the form, not in the editor's
     sticky head."""
     pg = self.edit("#/config/machines/local")
     pg.locator(f'{EDITOR} button[data-cfg="test"]').click()
-    out = pg.locator("#cfg-test pre")
-    expect(out).to_contain_text(f"root: {self.sb.root}", timeout=60000)
+    expect(pg.locator('#cfg-test .mtest tr[data-env="default"]')).to_contain_text("✓", timeout=60000)
+    out = pg.locator("#cfg-test details pre")
+    expect(out).to_contain_text(f"root: {self.sb.root}")
     expect(out).to_contain_text("git version")
+    expect(pg.locator("#cfg-test")).not_to_contain_text("as edited")
     self.assertLess(pg.locator(f"{EDITOR} .ehead").bounding_box()["height"], 200)
+
+  def test_test_uses_the_form_as_edited(self):
+    """Test of the machine as the form has it, not saved: an environment that does not load ✗ (why), ticking while
+    it runs; the file as it was."""
+    f = self.cfg("machines/local.toml")
+    before = f.read_text()
+    pg = self.edit("#/config/machines/local")
+    pg.evaluate("""() => { const t = document.querySelector('#cfg-envs .sub[data-layer="envs"] [data-f="env"]');
+      t.value = 'return 3'; t.dispatchEvent(new Event('input', {bubbles: true})); }""")
+    test = pg.locator(f'{EDITOR} .ehead button[data-cfg="test"]')
+    expect(test).to_have_attribute("title", re.compile(r"as edited \(not saved\)"))
+    pg.evaluate("""() => { window.__outs = []; const o = document.querySelector('#cfg-test');
+      new MutationObserver(() => window.__outs.push(o.textContent)).observe(o, {childList: true, subtree: true, characterData: true}); }""")
+    test.click()
+    row = pg.locator('#cfg-test .mtest tr[data-env="default"]')
+    expect(row).to_contain_text("✗", timeout=60000)
+    expect(row).to_contain_text("loading failed")
+    expect(pg.locator("#cfg-test")).to_contain_text("as edited, not saved")
+    self.assertEqual(f.read_text(), before)
+    self.assertTrue(any("Testing…" in o for o in pg.evaluate("window.__outs")))
+    pg.once("dialog", lambda d: d.accept())  # (Discard the changes?)
+    pg.locator('#cfg-list a.item[href="#/config/codes/demo"]').click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("demo")
+
+  def test_new_machine_test_once_titled(self):
+    """A new machine: Test once it has a title, of the form as it is; nothing written (not its id taken either)."""
+    nid = self.sb.get("/api/config")["next_id"]["machines"]
+    pg = self.edit("#/config/machines/_new")
+    test = pg.locator(f'{EDITOR} .ehead button[data-cfg="test"]')
+    expect(test).to_be_hidden()
+    self.field(pg, "machine", "title").fill("probe")
+    self.field(pg, "machine", "root").fill(str(self.sb.tmp / "probe-root"))
+    expect(test).to_be_visible()
+    test.click()
+    expect(pg.locator('#cfg-test .mtest tr[data-env="default"]')).to_contain_text("✓", timeout=60000)
+    expect(pg.locator("#cfg-test")).to_contain_text("as edited, not saved")
+    self.assertFalse(self.cfg(f"machines/{nid}.toml").exists())
+    self.assertEqual(self.sb.get("/api/config")["next_id"]["machines"], nid)
+    pg.once("dialog", lambda d: d.accept())  # (Discard the changes?)
+    pg.locator('#cfg-list a.item[href="#/config/codes/demo"]').click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("demo")
 
   # Save and what it said in reach: the editor's head sticks below the page's header
   def head_bottom(self, pg):

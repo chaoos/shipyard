@@ -18,6 +18,7 @@ import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, byMatchAll, envBlock
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
 import {staleNote} from './summary.js';
+import {cfgTest} from './test.js';
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
@@ -103,7 +104,7 @@ export function renderCfgEditor() {
       <span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(id)}${isNew ? ' when added' : ''}</span>${isNew ? '' : `<button class="small" data-copy="${esc(name)}" title="Copy the id">Copy</button>`}
       <span class="chg unsaved" id="cfg-unsaved" hidden title="the form or TOML differs from the saved one">• not saved</span>
       <span style="margin-left:auto" class="row">
-        ${kind === 'machines' && !isNew ? '<button data-cfg="test" title="ssh, the root, git and the environment there">Test</button>' : ''}
+        ${kind === 'machines' ? '<button data-cfg="test">Test</button>' : ''}
         ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
         ${kind === 'codes' && app.cfgTab !== 'history' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
         ${isNew ? '' : e.named_in && e.named_in.length ? `<button data-cfg="delete" aria-disabled="true" title="named in ${esc(namedIn(e))}: change those first">Delete</button>` : '<button data-cfg="delete">Delete</button>'}
@@ -236,8 +237,8 @@ const namedIn = (e, html) => e.named_in.map(r => html ? `<span title="codes.${es
 // the head (title, buttons, file line, what Save or Delete said) sticks below the page's header: its height, --ehead,
 // keeps the Placeholders aside clear of it
 const eheadAt = headWatcher(), eheadWatch = ed => eheadAt(ed, ed.querySelector('.ehead'));
-// what Save and Delete say: in the head (#cfg-out), in sight; Test's output below the form (#cfg-test)
-function cfgShowOut(html, sel = '#cfg-out') { if (sel === '#cfg-out') app.cfgOut = html; const o = $(sel); if (o) o.innerHTML = html; }
+// what Save and Delete say: in the head (#cfg-out), in sight (Test's, below the form: config/test.js)
+function cfgShowOut(html) { app.cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
 
 async function cfgAction(what, force = false) {  // (force: Save mine anyway, over a change since it was opened)
   const {kind, name} = app.cfgSel;
@@ -268,14 +269,9 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       if (!confirm(`Delete ${kind.slice(0, -1)} ${t}? (Its builds stay on the machines and in the history.)${runs}`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
       toast(`Removed ${t} from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; app.cfgCarry = null; go({view: 'config'}, {push: false});
-    } else if (what === 'test') {
-      cfgShowOut('<p class="meta">Testing…</p>', '#cfg-test');
-      const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
-      cfgShowOut(`<p class="help">ssh, the root, git and the environment (with the machine's env and wrapper; each of its environments):</p><pre>${esc(r.output)}</pre>`, '#cfg-test');
-    }
+    } else if (what === 'test') await cfgTest();  // (its errors: its own, below the form)
   } catch (e) {
     const err = `<div class="err-inline">${esc(e.message)}</div>`;
-    if (what === 'test') return cfgShowOut(err, '#cfg-test');
     if (what === 'save' && e.status === 409) { cfgShowOut(conflictHtml(CHANGED)); reveal('#cfg-out'); return; }  // (nothing written)
     cfgShowOut(err); toastError(e, what === 'save' ? 'Not saved: ' : 'Not deleted: ');  // (an error toast: until closed)
     const el = what === 'save' && markCfgErrors(e);  // (a value's: at its field, on its step, the cursor in it)

@@ -13,6 +13,7 @@ import {cfgChanged, gatherForm} from './editor.js';
 import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
 import {cfgData} from './list.js';
 import {buildsImpact, nothingChanged, nothingHtml, saveFilesHtml} from './summary.js';
+import {cfgTestMark} from './test.js';
 import {pathOf} from './tomlpath.js';
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
 // page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
@@ -75,6 +76,7 @@ export function cfgMarks() {  // (the • of each step that differs from it as s
     c.hidden = !(app.cfgSel && app.cfgSel.name) || !p || panelSnap(p) === app.cfgPanelOrig.get(k);
   }
   const u = $('#cfg-unsaved'); if (u) u.hidden = !cfgChanged();
+  cfgTestMark();
 }
 let marksTimer = 0;
 const cfgMarksLater = () => { clearTimeout(marksTimer); marksTimer = setTimeout(cfgMarks, 150); };
@@ -278,7 +280,7 @@ export function wireSteps() {
   });
   for (const evn of ['input', 'change', 'click']) document.addEventListener(evn, ev => {  // (a click: a block added or removed, a build system's setting)
     const t = ev.target;
-    if (!t.closest || !t.closest('#cfg-editor') || t.closest('#cfg-clean, #cfg-ph, #cmdpanel')) return;
+    if (!t.closest || !t.closest('#cfg-editor') || t.closest('#cfg-clean, #cfg-test, #cfg-ph, #cmdpanel')) return;
     if (evn !== 'click') cfgStepMarks();
     cfgMarksLater(); cfgDraft.kick();  // (the form or TOML as it is now, checked once the typing pauses)
   });

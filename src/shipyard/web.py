@@ -250,8 +250,9 @@ class Handler(BaseHandler):
   def get_history_restore(self, arg, kind, name, n):
     self.send_json(self.hub.history_restore(kind, name, int(n)))
 
-  def post_machine_test(self, arg, name):
-    self.send_json({"output": self.hub.test_machine(name)})
+  def post_machine_test(self, arg, name):  # (the form or TOML as edited, not saved: a new one's, _new)
+    self.send_json(self.hub.test_machine(None if name == "_new" else name, form=arg.get("form"), raw=arg.get("raw"),
+                                         renames=arg.get("renames") or (arg.get("form") or {}).get("renames")))
 
   def post_orphans(self, arg, name):  # (the clean-up: in the background; its state, as get_cleanup)
     self.send_json(self.hub.cleanup_look(name, int(arg.get("days", 30))))

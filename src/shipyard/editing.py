@@ -12,13 +12,13 @@ import tomllib
 from pathlib import Path
 
 from .clones import clone_refs
-from .hub import EOF, Conflict, NotFound
-from .common import ACTIVE, HUB_DIR, MARK, FieldError, log
-from .config import BY_DEFAULT, BY_UNSET, Config, PLACEHOLDER, TYPES, as_lines, elements_of, expand_patterns, text_of
+from .hub import Conflict, NotFound
+from .common import ACTIVE, HUB_DIR, FieldError, log
+from .config import BY_DEFAULT, BY_UNSET, Config, TYPES
 from .impact import Impact, env_changes, removed_refs, study_data, study_targets, studies_on
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .history import TOML_KEY, toml_changes
-from .logs import FINGERPRINT, STANDARD_BUILD_TYPES, fingerprint_sh, project_build_types
+from .logs import STANDARD_BUILD_TYPES, project_build_types
 from .buildsys import RESERVED, SCAN_AGE, SCANNED, SPEC, configured_targets, make_dirs, scan_cmake, scan_project, visible_presets
 from .names import base_of, env_of
 from .runs.helpers import UNDER_WAY
@@ -755,64 +755,6 @@ class Editing(Impact):
     self._config = None
     self.snapshots.clear()
     self.changed()
-
-  def test_machine(self, name) -> str:
-    """Whether shipyard can work there: ssh, the root, git, and the environment (with its wrapper)."""
-    cfg = self.config()
-    m = self.machine(name)
-    root = m.resolve_root()
-    self.set_setting(f"root:{m.name}:{m.root_expr}", root)
-    targets = cfg.target_names(m.name)  # (each environment of it: loaded, and what it has)
-    blocks = []
-    for t in targets:
-      mc = cfg.targets[t]
-      values = {**{k: text_of(v) for k, v in mc.get("vars", {}).items()}, "root": root, "machine": m.name, "env": env_of(t) or ""}
-      lists = {k: elements_of(v) for k, v in mc.get("vars", {}).items()}
-      env = PLACEHOLDER.sub(lambda x: values.get(x[1], x[0]), expand_patterns("\n".join(as_lines(mc.get("env"))), lists, t))
-      wrapper = text_of(mc.get("wrapper", ""))
-      blocks.append(("" if not env_of(t) else f'echo; echo "--- environment {env_of(t)}"\n') + f'''d=$(mktemp -d)
-cat > "$d/env.sh" <<'{EOF}'
-{env}
-{EOF}
-cat > "$d/fp.sh" <<'{EOF}'
-source "$1" > /dev/null 2>&1 || echo "env: loading failed (exit code $?)"
-{FINGERPRINT}{EOF}
-{wrapper} bash -l "$d/fp.sh" "$d/env.sh" 2>&1 < /dev/null | grep -v '^env '
-rm -rf "$d"
-''')
-    out = m.sh(f'''echo "root: {root}"
-echo "git: $(git --version 2>&1)"
-''' + "".join(blocks), timeout=180 * len(blocks)).decode("utf-8", "replace").strip()
-    # the environment variables the codes built here require (with the environment of each)
-    parts, lines = [], []
-    for code in cfg.codes:
-      for v, t in [(v, t) for v in cfg.variants(code) for t in cfg.machines_of(code, v) if t in targets]:
-        at = f"@{t}" if env_of(t) else ""
-        try:
-          r = self.render(code, t, v, root)
-        except ValueError as e:
-          lines.append(f"{code}{at}:{v}: {e}")
-          continue
-        if r["requires_env"]:
-          parts.append((f"{code}{at}:{v}", f'''d=$(mktemp -d)
-cat > "$d/env.sh" <<'{EOF}'
-{r["env_sh"]}{EOF}
-cat > "$d/fp.sh" <<'{EOF}'
-{fingerprint_sh(r["requires_env"])}{EOF}
-echo "{MARK} {code}{at}:{v}"
-{r["wrapper"]} bash -l "$d/fp.sh" "$d/env.sh" 2> /dev/null < /dev/null | grep -E '^(required|missing) '
-rm -rf "$d"
-'''))
-    if parts:
-      res = m.sh("\n".join(p for _, p in parts), timeout=60 + 60 * len(parts)).decode("utf-8", "replace")
-      for chunk in res.split(MARK + " ")[1:]:
-        what, _, body = chunk.partition("\n")
-        missing = [l.split()[1] for l in body.splitlines() if l.startswith("missing ")]
-        lines.append(f"{what}: " + (f"NOT SET: {', '.join(missing)}" if missing else "required variables set"))
-        lines += ["  " + l.split(" ", 1)[1] for l in body.splitlines() if l.startswith("required ")]
-    if not targets:
-      out += f"\n\n{m.name} has no environment yet: nothing is built there until it has one (with the env lines that load it)"
-    return out + ("\n\nrequires_env of the codes built here:\n" + "\n".join(lines) if lines else "")
 
 
 def render_problem(before: dict, after: dict, was_key=None) -> str | None:

@@ -18,7 +18,7 @@ MAIN = "main.js"  # (the module index.html loads: it wires the page up)
 GLOBALS = frozenset({
   "AbortController", "Array", "Blob", "Boolean", "CSS", "Date", "Error", "Event", "EventSource", "Image", "Infinity", "Int32Array", "Intl",
   "JSON", "Map", "Math", "MutationObserver", "Number", "Object", "Promise", "RegExp", "ResizeObserver", "Set", "String",
-  "URL", "URLSearchParams", "clearTimeout", "confirm", "decodeURIComponent", "document", "encodeURIComponent", "fetch",
+  "URL", "URLSearchParams", "clearInterval", "clearTimeout", "confirm", "decodeURIComponent", "document", "encodeURIComponent", "fetch",
   "getComputedStyle", "history", "innerHeight", "innerWidth", "isFinite", "isNaN", "localStorage", "location",
   "matchMedia", "navigator", "parseFloat", "parseInt", "queueMicrotask", "requestAnimationFrame", "sessionStorage",
   "setInterval", "setTimeout", "undefined", "WeakMap", "WeakSet", "window"})

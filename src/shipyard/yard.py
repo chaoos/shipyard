@@ -15,6 +15,7 @@ from .config import Config
 from .editing import Editing
 from .jobs import Jobs
 from .machines import Machine
+from .machinetest import MachineTest
 from .names import base_of
 from .params import base_variant, split_instance
 from .remotes import Remotes
@@ -25,7 +26,7 @@ from .status import Status
 from .tunnel import Tunnels
 
 
-class Yard(Editing, Cleanup, Render, Remotes, Status, Jobs, Runs, History, Tunnels):
+class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Tunnels):
   def __init__(self, state_dir: Path, config_path: Path):
     self.dir, self.config_path = state_dir, config_path
     self.logs = state_dir / "logs"
