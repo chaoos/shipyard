@@ -4,6 +4,7 @@ import {tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {$, api, closeBtn, esc} from '../lib/util.js';
 import {bsMode} from './buildsys.js';
+import {draftFailing} from './draft.js';
 import {gatherForm, gatherLayer} from './editor.js';
 import {explainHtml} from './explain.js';
 import {EMPTY_LAYER, onBlock, subKey, subOpen, subSumOf} from './layers.js';
@@ -30,6 +31,18 @@ export function cmdPanelRender() {
   b.innerHTML = (d.error ? `<div class="err-inline">${esc(d.error)}</div>` : '')
     + (d.explain ? explainHtml(d.explain, {code: app.cfgSel && app.cfgSel.name || '', form: app.cfgTab === 'form', target: d.machine}) : '');
   b.scrollTop = keep;
+  cmdTargetsMark();
+}
+// The builds to choose from (Commands', the placeholders'): ' ✗' after one that fails in the last draft check, its
+// message as its title
+export function cmdTargetsMark() {
+  const d = app.cfgDraftRes, me = app.cfgSel && (app.cfgSel.name || (d && d.id));
+  const bad = new Map(draftFailing(d).filter(t => t.code === me).map(t => [JSON.stringify([t.machine, t.variant]), t.error]));
+  for (const o of document.querySelectorAll('#cmd-target option, #cph-target option')) {
+    if (o.dataset.l === undefined) o.dataset.l = o.textContent;
+    const e = bad.get(o.value);
+    o.textContent = o.dataset.l + (e ? ' ✗' : ''); o.title = e || '';
+  }
 }
 export async function cmdRefresh() {
   if (!app.cfgSel || app.cfgSel.kind !== 'codes' || app.cfgTab === 'history' || !($('#cmdpanel') || $('#cfg-ph'))) return;  // (Commands, or the placeholders' values)

@@ -2,7 +2,7 @@
 Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the outdated runs counted, the studies' filter), a study's counts as chips (runs/chips.js), where a code is built and what its by tables are for (config/where.js), a path shortened
 and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js), where a problem is in the study's
-form (form/spots.js), the configuration editor's checks as typed (config/rules.js)."""
+form (form/spots.js), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js)."""
 
 import json
 import re
@@ -404,6 +404,33 @@ class RulesTest(unittest.TestCase):
                       "build only these targets: b!", "vars, line 1: expected name = value", "tunnel: all",
                       "max_builds must be a number of builds (1 or more)", '"x" is the id of machine x',
                       "a title: the name shown (the id is given: 1)"])
+
+
+class TomlPathTest(unittest.TestCase):
+  """The code form's step of a server's error (config/tomlpath.js): by the TOML path it starts with."""
+
+  def setUp(self):
+    need_node(self)
+
+  def js(self, expr):
+    return run_js("config/tomlpath.js", expr)
+
+  def test_imports_without_a_dom(self):
+    self.assertEqual(self.js("Object.keys(m).sort()"), ["pathOf", "stepOfPath"])
+
+  def test_step_of_path(self):
+    paths = ["codes.demo.variants.mine.cmake.preset", "codes.x.cmake.options", "codes.x.by.gpu.amd.env", "codes.x.path",
+             "machines.daint.vars", "codes.x.machines", "codes.x.vars", "codes.x.tunnel", "codes.x.on.daint%gnu.env", "codes.x.run",
+             "codes.x", "", None]
+    self.assertEqual(self.js(f"{json.dumps(paths)}.map(p => m.stepOfPath(p))"),
+                     ["variants", "build", "by", "code", None, "where", "env", "tunnel", "on", "run", "code", None, None])
+
+  def test_path_of(self):
+    """The leading dotted path before the first ':' (a variant's name with ':' cuts it early, its step still right)."""
+    msgs = ["codes.a.b: msg", "no path here", "codes.demo.variants.mine.cmake.preset: mine: only in CMakeUserPresets.json",
+            "codes.m.variants.gnu:12: build only these targets: b!", "TOML: Expected '=' (line 3)", "x: y", ""]
+    self.assertEqual(self.js(f"{json.dumps(msgs)}.map(m.pathOf)"),
+                     ["codes.a.b", None, "codes.demo.variants.mine.cmake.preset", "codes.m.variants.gnu", None, None, None])
 
 
 class PathTest(unittest.TestCase):

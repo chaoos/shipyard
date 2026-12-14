@@ -125,7 +125,8 @@ export function renderCfgEditor() {
   app.cfgOrig = cfgSnap(); cfgMarksOrig();
   if (kind === 'codes' && name) bsOffer(name);
   validateCfg(); cfgStepMarks(); cfgMarks(); subSumAll(ed);
-  if (app.cfgStep === 'summary' && app.cfgTab === 'form') { cfgSummary(); cfgDraft.now(); } else cfgDraft.kick();  // (checked as drawn: the TOML tab's line, the steps' marks)
+  if (app.cfgStep === 'summary' && app.cfgTab === 'form') cfgSummary();
+  cfgDraft.now();  // (checked as drawn, at once: the TOML tab's line, the steps' marks, the builds that would fail)
   if (kind === 'codes' && app.cfgTab === 'form') { cfgFlowsRender(); byMatchAll(); }
   if (withCmd || (kind === 'codes' && app.cfgTab === 'form')) { app.cmdData = null; cfgPhRender(); cmdRefresh(); }
   const p = app.cfgPrefill; app.cfgPrefill = null;

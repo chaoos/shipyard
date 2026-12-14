@@ -5,8 +5,10 @@ import {app} from '../app.js';
 import {drafter} from '../lib/draft.js';
 import {$} from '../lib/util.js';
 import {dropSrvMarks, markCfgErrors} from './check.js';
+import {cmdTargetsMark} from './commands.js';
 import {gatherForm} from './editor.js';
 import {cfgStepMarks, cfgSummary} from './steps.js';
+import {pathOf, stepOfPath} from './tomlpath.js';
 export const cfgDraftUrl = () => `/api/config-draft/${app.cfgSel.kind}`;
 // The form or TOML shown, as sent (null: no editor drawn); the TOML carried from the form: its renames; the form of a
 // removed one made again: restore_of (its id stays)
@@ -22,11 +24,22 @@ export const cfgDraft = drafter({
   apply: (d, sent) => { app.cfgDraftRes = d; cfgDraftApply(d, sent); },
 });
 export function cfgDraftReset() {  // (another editor drawn: nothing of the one before)
-  cfgDraft.cancel(); app.cfgDraftRes = null; app.cfgDraftSteps = new Set();
+  cfgDraft.cancel(); app.cfgDraftRes = null; app.cfgDraftSteps = new Map();
 }
-// The builds Save would refuse: those that fail with it and did not as saved (another code's too); none when Save
-// refuses none (d.error: a variant renamed that failed before names itself anew, and is not refused)
-const draftWorse = d => d.error ? (d.targets || []).filter(t => t.error && t.error !== t.was) : [];
+// The builds that would fail with it (as saved too, or anew); of them those Save would refuse: that fail with it and did
+// not as saved (another code's too); none when Save refuses none (d.error: a variant renamed that failed before names
+// itself anew, and is not refused)
+export const draftFailing = d => d && !d.fail ? (d.targets || []).filter(t => t.error) : [];
+export const draftWorse = d => d.error ? (d.targets || []).filter(t => t.error && t.error !== t.was) : [];
+// the code form's step of a build's error of code (its TOML path's: not another code's, nor a machine's); none: of
+// its variant, its machine's block, or Build
+export function errStep(msg, code, t = null) {
+  const p = pathOf(msg);
+  if (p) return p.split('.')[1] === code ? stepOfPath(p) : null;
+  if (!t) return null;
+  const on = [...document.querySelectorAll('#cfg-editor .sub[data-layer=on] [data-key]')].map(e => e.value.trim());
+  return t.variant !== 'default' ? 'variants' : on.some(m => m === t.machine || m === t.machine.split('%')[0]) ? 'on' : 'build';
+}
 function cfgDraftApply(d, sent) {
   if (!app.cfgSel) return;
   const errs = d.errors || [], worse = d.fail ? [] : draftWorse(d), ok = !d.fail && !errs.length && !worse.length && !d.error;
@@ -37,16 +50,19 @@ function cfgDraftApply(d, sent) {
       : worse.length ? `✗ ${worse.length} build${worse.length > 1 ? 's' : ''} would not resolve: ${worse[0].error}` : '✗ ' + d.error;
     const t = $('#cfg-editor .tabs [data-ctab="toml"]'); if (t) t.classList.toggle('haserr', !d.fail && !ok);
   }
+  cmdTargetsMark();
   if (sent && !('form' in sent)) return;
-  if (sent && !d.fail) {  // (the steps with what Save refuses: a field's; a build of the code that fails anew: its variant, its machine's block, or Build)
-    const {kind, name} = app.cfgSel, steps = new Set(errs.map(e => e.step).filter(Boolean));
+  if (sent && !d.fail) {  // (the steps with what Save refuses: a field's; a machine's: a build that fails anew; a code's: every build of it that would fail, at its step)
+    const {kind, name} = app.cfgSel, steps = new Map(), put = (st, msg) => { if (st && !steps.has(st)) steps.set(st, msg); };
+    for (const e of errs) put(e.step, e.msg);
     const at = errs.find(e => e.path);  // (a value's: at its field, until the next answer)
     dropSrvMarks();
     if (at) markCfgErrors({message: at.msg, data: {path: at.path}}, true);
-    const on = [...document.querySelectorAll('#cfg-editor .sub[data-layer=on] [data-key]')].map(e => e.value.trim());
-    for (const t of worse) {
-      if (kind === 'machines') steps.add('builds');
-      else if (t.code === (name || d.id)) steps.add(t.variant !== 'default' ? 'variants' : on.some(m => m === t.machine || m === t.machine.split('%')[0]) ? 'on' : 'build');
+    if (kind === 'machines') for (const t of worse) put('builds', t.error);
+    else {
+      const me = name || d.id;
+      for (const t of draftFailing(d)) if (t.code === me) put(errStep(t.error, me, t), t.error);
+      if (d.error) put(errStep(d.error, me), d.error);
     }
     app.cfgDraftSteps = steps;
     cfgStepMarks();

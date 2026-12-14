@@ -2,15 +2,17 @@
 import {app} from '../app.js';
 import {phChip, step} from '../form/editor.js';
 import {insertPlaceholder} from '../form/jobs.js';
-import {tT} from '../lib/names.js';
+import {cT, mT, tT} from '../lib/names.js';
+import {cellHash, formatRoute} from '../lib/route.js';
 import {$, esc, mdBlock, sortedJson} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {BS, bsMode} from './buildsys.js';
-import {subToggle} from './commands.js';
-import {cfgDraft} from './draft.js';
+import {cmdTargetsMark, subToggle} from './commands.js';
+import {cfgDraft, draftFailing, draftWorse, errStep} from './draft.js';
 import {cfgChanged, gatherForm} from './editor.js';
 import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
 import {cfgData} from './list.js';
+import {pathOf} from './tomlpath.js';
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
 // page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
 const CFG_STEPS = isNew => ({
@@ -75,14 +77,17 @@ export function cfgMarks() {  // (the • of each step that differs from it as s
 }
 let marksTimer = 0;
 const cfgMarksLater = () => { clearTimeout(marksTimer); marksTimer = setTimeout(cfgMarks, 150); };
-export function cfgStepMarks() {  // (a step with something wrong in it, or that the draft check names: ! on its tab; an environment or variant: open)
+export function cfgStepMarks() {  // (a step with something wrong in it, or that the draft check names: ! on its tab, its title the first message; an environment or variant: open)
   const ed = $('#cfg-editor .editor');
   if (!ed) return;
   if (ed.matches('.is-generated:not(.bh-all)') && ed.querySelector('.fields > .bh.empty .invalid')) { ed.classList.add('bh-all'); bsMode(); }  // (a field written by hand, hidden: shown)
   for (const s of ed.querySelectorAll('.sub.coll.closed')) if (s.querySelector('.invalid, details.bsys.bad')) subToggle(s, true);
   for (const a of ed.querySelectorAll('.csteps [data-cstep]')) {
-    const p = ed.querySelector(`[data-cpanel="${a.dataset.cstep}"]`);
-    a.classList.toggle('haserr', !!(p && p.querySelector('.invalid, details.bsys.bad')) || app.cfgDraftSteps.has(a.dataset.cstep));
+    const k = a.dataset.cstep, p = ed.querySelector(`[data-cpanel="${k}"]`), bad = !!(p && p.querySelector('.invalid, details.bsys.bad'));
+    if (a.dataset.t0 === undefined) a.dataset.t0 = a.title;
+    const msg = app.cfgDraftSteps.get(k) || (bad && ((p.querySelector('.verr') || {}).textContent || '').trim());
+    a.classList.toggle('haserr', bad || app.cfgDraftSteps.has(k));
+    a.title = msg ? `${a.dataset.t0}\n${msg}` : a.dataset.t0;
   }
 }
 // The Summary: what the form says (step by step), what is missing, and the TOML it is saved as (the draft check's
@@ -157,16 +162,36 @@ export function cfgSummary(d = null) {
   }
   const head = () => missing.length ? `<div class="banner err">Still missing: ${missing.map(([w, st]) => `<a data-cstep="${st}">${esc(w)}</a>`).join(', ')}</div>` : '';
   const warns = warn.map(([w, st]) => `<div class="banner warn"><a data-cstep="${st}">${esc(w)}</a></div>`).join('');
-  const still = d && !d.error && !d.fail ? (d.targets || []).filter(t => t.error) : [];  // (builds that fail as saved too: not Ready either)
-  const ok = !missing.length && d && !d.error && !d.fail && !still.length;
-  box.innerHTML = head() + (d && (d.error || d.fail) ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
-    + (still.length ? `<div class="banner warn">${still.length} build${still.length > 1 ? 's' : ''} would not resolve, as saved too: ${esc(still[0].error)}</div>` : '')
-    + warns + (ok ? `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>` : '')
+  const fails = draftFailing(d), worse = new Set(d && !d.fail ? draftWorse(d) : []), works = !missing.length && d && !d.error && !d.fail;
+  const generic = d && (d.fail || (d.error && ((d.errors || []).length || !worse.size)));  // (what the builds' banners do not say)
+  box.innerHTML = head() + (generic ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
+    + failBanners(fails, worse, (d && d.targets || []).length, kind, name || (d && d.id), isNew)
+    + warns + (works && !fails.length ? `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>`
+      : works ? `<div class="banner info">✓ ${isNew ? 'Add' : 'Save'} works, but ${fails.length > 1 ? fails.length + ' builds fail' : '1 build fails'} (above).</div>` : '')
     + `<table class="kv">${rows}</table>`
     + (d && (d.files || []).some(x => x.why) ? `<div class="subhead">${isNew ? 'Add' : 'Save'} also changes</div>`
       + d.files.filter(x => x.why).map(x => `<div class="meta"><code>${esc(x.file)}</code>: ${esc(x.why)}</div>`).join('') : '')
     + (d && d.toml ? `<div class="subhead">As TOML <span class="help">what ${isNew ? 'Add' : 'Save'} writes${d.file ? ` into <code>${esc(d.file)}</code>` : ''}${isNew ? '' : ' (without the comments the file has)'}</span></div><pre data-lang="toml">${esc(d.toml)}</pre>`
       : !d ? '<p class="meta pulse">checking…</p>' : '');
+}
+// The builds that would fail with it, one banner per message: each build (its cell's link, if it is there as saved),
+// the message, where it is (the step of its TOML path; another code's or a machine's: that one); red: Save refuses it
+// (it fails anew), else 'already so before this change'. A message that starts with its build (CODE@M%E:VARIANT): without
+function failBanners(fails, worse, of, kind, me, isNew) {
+  const groups = new Map(), msgOf = t => { const b = `${t.code}@${t.machine}:${t.variant} `; return t.error.startsWith(b) ? t.error.slice(b.length) : t.error; };
+  for (const t of fails) { const k = (worse.has(t) ? 'err ' : 'warn ') + msgOf(t); groups.has(k) ? groups.get(k).push(t) : groups.set(k, [t]); }
+  const S = Object.fromEntries(CFG_STEPS(isNew)[kind].map(x => [x[0], x[1]]));
+  const one = t => { const l = esc(`${cT(t.code)}${t.variant !== 'default' ? ':' + t.variant : ''} on ${tT(t.machine)}`);
+    return t.new ? l : `<a href="${esc(cellHash(t))}" title="its builds">${l}</a>`; };
+  const where = t => {
+    const p = (pathOf(t.error) || '').split('.'), go = (k, n) => `<a href="${esc(formatRoute({view: 'config', kind: k, name: n}))}">${k === 'codes' ? 'code ' + esc(cT(n)) : 'machine ' + esc(mT(n))}</a>`;
+    const st = kind === 'codes' ? errStep(t.error, me, t) : p[0] === 'machines' && p[1] === me ? (p[2] === 'envs' ? 'envs' : 'builds') : null;
+    if (st) return `<a data-cstep="${st}" title="Go to it">${esc(S[st] || st)}</a>`;
+    return p[0] === 'machines' || p[0] === 'codes' ? go(p[0], p[1]) : kind === 'machines' ? go('codes', t.code) : '';
+  };
+  return [...groups].map(([k, ts]) => { const old = k.startsWith('warn');
+    return `<div class="banner ${old ? 'warn' : 'err'}">${ts.length} of ${of} build${of > 1 ? 's' : ''} would fail: ${ts.slice(0, 6).map(one).join(', ')}${ts.length > 6 ? `, … ${ts.length - 6} more` : ''}: ${esc(msgOf(ts[0]))}${where(ts[0]) ? ' — ' + where(ts[0]) : ''}${old ? '; already so before this change' : ''}</div>`;
+  }).join('');
 }
 export const FLAGS_HINT = 'KIND = flags, one line per kind (c, cxx, fortran, cuda, hip, ld), for every code built here before its own (a layer of a code drops them with reset): generated build systems put them into <code>-DCMAKE_CXX_FLAGS</code>, make\'s and configure\'s <code>CXXFLAGS=…</code>, meson\'s <code>-Dcpp_args</code>; commands written by hand use <code>{cflags}</code> <code>{cxxflags}</code> <code>{fflags}</code> <code>{cudaflags}</code> <code>{hipflags}</code> <code>{ldflags}</code>. Better than exporting CXXFLAGS in env (which a build system ignores once it is given flags)';
 // The codes form's placeholders, beside it (as a study's): every one a build of it has, with its value in the build
@@ -218,7 +243,7 @@ function cphVarWhere(x) {
   const m = /^var \S+ of (.*?)(?: \(([^()]*)\))?$/.exec(x.source || '');
   return m ? 'from ' + m[1] : '';
 }
-export function cfgPhRender() { const e = $('#cfg-ph'); if (e) e.innerHTML = cfgPhHtml(); cfgFlowsRender(); }
+export function cfgPhRender() { const e = $('#cfg-ph'); if (e) e.innerHTML = cfgPhHtml(); cfgFlowsRender(); cmdTargetsMark(); }
 // what a step defines and what it can use (its vars and needs as typed: a code's title as its id, as saved)
 const needId = x => !x || (cfgData && x in cfgData.codes) ? x : (Object.entries((app.titles || {}).codes || {}).find(([, t]) => t.toLowerCase() === x.toLowerCase()) || [x])[0];
 const varNamesOf = text => (text || '').split('\n').map(l => (l.match(/^\s*([A-Za-z_][\w-]*)\s*=/) || [])[1]).filter(Boolean);
