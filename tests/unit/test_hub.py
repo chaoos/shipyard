@@ -1,9 +1,12 @@
 """The web server's answers (hub.py): which Accept-Encoding takes gzip, which If-None-Match names an ETag."""
 
+import io
+import tempfile
 import unittest
+from pathlib import Path
 
 from tests import support  # noqa: F401  (puts src/ on sys.path)
-from shipyard.hub import accepts_gzip, etag_matches, zippable
+from shipyard.hub import BaseHandler, accepts_gzip, etag_matches, zippable
 
 
 class GzipTest(unittest.TestCase):
@@ -36,6 +39,29 @@ class EtagTest(unittest.TestCase):
     self.assertTrue(etag_matches('*', '"a"'))
     self.assertFalse(etag_matches(None, '"a"'))
     self.assertFalse(etag_matches("", '"a"'))
+
+
+class SendPathTest(unittest.TestCase):
+  """A file sent as it is: its length, and nothing written when it cannot be read (the connection is kept)."""
+
+  def handler(self):
+    h = BaseHandler.__new__(BaseHandler)
+    h.request_version, h.requestline, h.command, h.close_connection, h.wfile = "HTTP/1.1", "GET /x HTTP/1.1", "GET", False, io.BytesIO()
+    return h
+
+  def test_send_path(self):
+    with tempfile.TemporaryDirectory() as d:
+      f = Path(d) / "a.txt"
+      f.write_bytes(b"hello")
+      h = self.handler()
+      h.send_path(f, "text/plain")
+      head, body = h.wfile.getvalue().split(b"\r\n\r\n", 1)
+      self.assertIn(b"Content-Length: 5", head)
+      self.assertEqual((body, h.close_connection), (b"hello", False))
+      h = self.handler()
+      with self.assertRaises(OSError):  # (a directory: no headers sent before the error)
+        h.send_path(Path(d), "text/plain")
+      self.assertEqual(h.wfile.getvalue(), b"")
 
 
 if __name__ == "__main__":

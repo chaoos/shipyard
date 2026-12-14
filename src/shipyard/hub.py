@@ -368,17 +368,18 @@ class BaseHandler(BaseHTTPRequestHandler):
     self.wfile.write(data)
 
   def send_path(self, path, ctype, name=None, immutable=False, attachment=False):
-    name, size = name or Path(path).name, os.path.getsize(path)
-    self.send_response(200)
-    self.send_header("Content-Type", ctype)
-    self.send_header("Content-Length", str(size))
-    ascii_name = re.sub(r'[^\w.+-]', "_", name)
-    self.send_header("Content-Disposition", f'{"attachment" if attachment else "inline"}; filename="{ascii_name}"; '
-                                            f"filename*=UTF-8''{quote(name)}")
-    # A versioned URL (?v=mtime&s=size) never changes: the browser keeps it.
-    self.send_header("Cache-Control", "max-age=31536000, immutable" if immutable else "no-cache")
-    self.end_headers()
-    with open(path, "rb") as f:  # (the length sent, no more: a file still written to must not spill into the next answer)
+    with open(path, "rb") as f:  # (before the headers: a file gone meanwhile is an error, not half an answer)
+      name, size = name or Path(path).name, os.fstat(f.fileno()).st_size
+      self.send_response(200)
+      self.send_header("Content-Type", ctype)
+      self.send_header("Content-Length", str(size))
+      ascii_name = re.sub(r'[^\w.+-]', "_", name)
+      self.send_header("Content-Disposition", f'{"attachment" if attachment else "inline"}; filename="{ascii_name}"; '
+                                              f"filename*=UTF-8''{quote(name)}")
+      # A versioned URL (?v=mtime&s=size) never changes: the browser keeps it.
+      self.send_header("Cache-Control", "max-age=31536000, immutable" if immutable else "no-cache")
+      self.end_headers()
+      # The length sent, no more: a file still written to must not spill into the next answer.
       while size and (chunk := f.read(min(size, 1 << 20))):
         self.wfile.write(chunk)
         size -= len(chunk)
