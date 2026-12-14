@@ -927,6 +927,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.field(pg, "machine", "description").fill("Z")
     self.step(pg, "summary")
     expect(box).to_contain_text("✓ Ready")
+    expect(box).not_to_contain_text("Nothing changed")
     file = box.locator(".vhfile", has=pg.locator(".sdiff .da", has_text='description = "Z"'))
     expect(file.locator("code").first).to_have_text(str(f))
     expect(file).to_contain_text("changed")
