@@ -2,7 +2,7 @@
 // and listed under the job script; PROGRAM of the example too. Known once a preview has answered: its placeholders
 // (it failed: those of the last that did not, an unknown one being why it fails) and the form's own names (a value
 // added or renamed since); none before, so an editor is never red before the server has said what there is
-import {cedRepaint, hlMarks, hlTokens} from '../lib/widgets.js';
+import {cedRepaint, hlMarks, hlPieces} from '../lib/widgets.js';
 import {phCatalog} from './editor.js';
 import {buildIds, formCodes} from './fields.js';
 import {PH_HELP} from './model.js';
@@ -20,11 +20,14 @@ export function setKnown(f, p) {  // (after each preview)
   const builds = [...formCodes(f), ...buildIds(f)].flatMap(c => ['env', 'prefix', 'build', 'src', 'variant'].map(k => `${c}.${k}`));
   known = new Set([...base, ...phCatalog(f).map(x => x.name), ...Object.keys(PH_HELP), ...builds, ...RUN_OWN, ...blocks].filter(Boolean));
 }
-// The names a placeholder uses: {name}, {name[0]}, {code.prefix}, {code:variant.env}; of {a[0] * b}, each value
-// (not a function, not after a dot). Its index: checked by the server
-const PLAIN = /^((?:[A-Za-z_][\w-]*|\d+):[\w-]+\.\w+|(?:(?:[A-Za-z_]\w*|\d+)\.)?[A-Za-z_]\w*)(?:\[\d+\])?$/;
-const phNames = t => (x => (m => m ? [m[1]] : [...x.matchAll(/(?<![\w.])[A-Za-z_]\w*(?!\w|\s*\()/g)].map(y => y[0]))(PLAIN.exec(x)))(t.slice(1, -1));
-const asWritten = n => (c => /^\d+$/.test(c) && ![...known].some(k => k.startsWith(c + '.') || k.startsWith(c + ':')))(n.split(/[.:]/)[0]);  // ({0.real}: no code 0, left as it is)
+// The names a placeholder uses: {name}, {name[0]}, {code.prefix}, {code:variant.env}, {sbatch:option}; of {a[0] * b}, each value
+// (not a function, not after a dot), none when it has no value known and no [i] (as the server: {x-y} of a text, as
+// written). Its index: checked by the server
+const PLAIN = /^((?:[A-Za-z_][\w-]*|\d+):[\w-]+\.\w+|(?:(?:[A-Za-z_]\w*|\d+)\.|sbatch:)?[A-Za-z_]\w*)(?:\[\d+\])?$/;
+const phExprNames = x => (ns => /\[\d+\]/.test(x) || ns.some(n => known.has(n)) ? ns : [])([...x.matchAll(/(?<![\w.:])(?:sbatch:)?[A-Za-z_]\w*(?![\w:]|\s*\()/g)].map(y => y[0]));
+const phNames = t => (x => (m => m ? [m[1]] : phExprNames(x))(PLAIN.exec(x)))(t.slice(1, -1));
+// (an sbatch option: each machine sets its own, the list is of the run previewed: red only once the server refuses it)
+const asWritten = n => n.startsWith('sbatch:') || (c => /^\d+$/.test(c) && ![...known].some(k => k.startsWith(c + '.') || k.startsWith(c + ':')))(n.split(/[.:]/)[0]);  // ({0.real}: no code 0, left as it is)
 function phMark(cls, t) {
   if (!known) return '';
   if (!cls) return t === 'PROGRAM' ? 'phbad' : '';
@@ -32,7 +35,7 @@ function phMark(cls, t) {
   return phNames(t).some(n => n === badNamed || (!known.has(n) && !asWritten(n))) ? 'phbad' : '';
 }
 export function wirePhMarks() { hlMarks.study = phMark; }
-export const unknownIn = text => [...new Set(hlTokens(String(text || ''), 'sh').filter(([c, t]) => phMark(c, t)).map(x => x[1]))];
+export const unknownIn = text => [...new Set(hlPieces(String(text || ''), 'sh').filter(([, t, as]) => phMark(as, t)).map(x => x[1]))];
 // The line under a job script (PROGRAM: said by its mark, form/marks.js)
 export const phBadText = text => (xs => xs.length ? `unknown: ${xs.join(', ')}` : '')(unknownIn(text).filter(x => x !== 'PROGRAM'));
 export function paintPhBad(root) {

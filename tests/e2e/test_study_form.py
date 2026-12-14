@@ -434,15 +434,19 @@ class StudyFormTest(PageTest):
     chip = group.locator('[data-ph="sbatch:cpus_per_task"]')
     expect(chip).to_contain_text("{sbatch:cpus_per_task}8from environment big of machine local")
     expect(group.locator('[data-ph="sbatch:ntasks_per_node"]')).to_contain_text("4")
-    f = pg.evaluate("(() => { const f = readStudyForm(); renameValue(f, 'cpus_per_task', 'threads'); return f.script; })()")
+    page_modules(pg)
+    hl = pg.locator("#study-form .ced-hl")
+    expect(hl.locator(".phbad")).to_have_count(0)
+    f = pg.evaluate("(() => { const f = shipyard.readStudyForm(); shipyard.renameValue(f, 'cpus_per_task', 'threads'); return f.script; })()")
     self.assertIn("{threads} {sbatch:cpus_per_task * 2}", f)
-    expect(pg.locator("#study-form .ced-hl .hp", has_text="sbatch:cpus_per_task * 2")).to_have_count(1)  # (highlighted whole)
+    expect(hl.locator(".hp", has_text="sbatch:cpus_per_task * 2")).to_have_count(1)  # (highlighted whole)
     script = pg.locator('#study-form [data-s="script"]')
     script.focus()
     script.evaluate("e => e.setSelectionRange(e.value.length, e.value.length)")
     chip.click()
     self.assertTrue(script.input_value().endswith("{sbatch:cpus_per_task}"))
     script.fill(script.input_value().replace("{sbatch:cpus_per_task * 2}", "{sbatch:qos}"))
+    expect(hl.locator(".phbad")).to_have_text(["{sbatch:qos}"])  # (the preview refused it; the option set there is not marked)
     self.tab(pg, "preview")
     expect(pg.locator("#sf-preview")).to_contain_text("no --qos with a value")
 
@@ -620,7 +624,8 @@ class StudyFormTest(PageTest):
     expect(hl.locator(".phbad", has_text="{nodse}")).to_have_count(1)  # (the preview refused it: still marked)
     expect(hl.locator(".phbad", has_text="{n}")).to_have_count(0)
     expect(line).to_contain_text("{nodse}")
-    self.assertEqual(pg.evaluate("shipyard.unknownIn('{nodse} {n} {{x}} {n * 2} PROGRAM # {foo}')"), ["{nodse}", "PROGRAM"])
+    self.assertEqual(pg.evaluate("""shipyard.unknownIn("{nodse} {n} {{x}} {n * 2} {zz - yy} ${HOME} '{sq}' PROGRAM # {foo}")"""),
+                     ["{nodse}", "{sq}", "PROGRAM", "{foo}"])  # (in a comment, a string: filled all the same; {zz - yy}: as written)
     self.tab(pg, "varies")
     name = pg.locator('[data-srow="axes"] [data-r="name"]').first
     name.fill("m")
@@ -630,6 +635,10 @@ class StudyFormTest(PageTest):
     expect(hl.locator(".hp", has_text="{m}").first).to_be_visible()
     expect(hl.locator(".phbad", has_text="{m}")).to_have_count(0)
     expect(hl.locator(".phbad", has_text="{nodse}")).to_have_count(1)
+    script.fill(script.input_value() + "# was {nodze}\necho {zz - yy}\n")
+    expect(hl.locator(".hc .phbad, .hc.phbad", has_text="{nodze}")).to_have_count(1)
+    expect(hl.locator(".phbad", has_text="{zz - yy}")).to_have_count(0)
+    expect(line).to_have_text("unknown: {nodse}, {nodze}")
 
   def test_no_marks_before_a_preview(self):
     """A new study: no editor red before a preview has answered (PROGRAM neither); once one has, PROGRAM is."""

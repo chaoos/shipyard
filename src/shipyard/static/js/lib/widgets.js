@@ -122,7 +122,7 @@ const HL_RULES = {  // [class, sticky regex, where: 'line' (at a line's start), 
   toml: [['hc', /#[^\n]*/y], ['ht', /[ \t]*\[\[?[^\]\n]*\]\]?/y, 'line'], ['hk', /[ \t]*[A-Za-z0-9_.\-"]+(?=[ \t]*=)/y, 'line'],
          ['hs', /"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'[^'\n]*'?/y], ['hp', HL_PH], ['w', /[A-Za-z_]\w*/y, 'word'], ['hn', /[-+]?\d[\d_]*(?:\.\d*)?(?:[eE][-+]?\d+)?/y, 'word']],
   text: [['hc', /[ \t]*[#!][^\n]*/y, 'line'], ['hp', HL_PH], ['hv', /\$\{[^}\n]*\}|\$[A-Za-z_]\w*/y], ['hn', /[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/y, 'word']]};
-export function hlTokens(text, lang) {  // [[class or '', text]]
+function hlTokens(text, lang) {  // [[class or '', text]]
   const rules = HL_RULES[lang] || HL_RULES.text, out = [];
   let i = 0, plain = '';
   const flush = () => { if (plain) out.push(['', plain]); plain = ''; };
@@ -150,12 +150,16 @@ export function hlTokens(text, lang) {  // [[class or '', text]]
   return out;
 }
 HL_RULES.dqin = [['hv', /\$\{[^}\n]*\}?|\$[A-Za-z_]\w*|\$[0-9@#?*$!-]/y], ['hp', HL_PH]];
-// the HTML of a text's lines (one .l each, with its number); mark(cls, text): a class more for a token, or ''
+// [[class, text, as]]: the tokens, a placeholder in a comment or a string a piece of its own as 'hp' (filled all the same)
+const PH_IN = new RegExp(`((?<!\\$)${HL_PH.source})`);
+export const hlPieces = (text, lang) => hlTokens(text, lang).flatMap(([c, t]) => /^h[csb]$/.test(c)
+  ? t.split(PH_IN).map((x, k) => [c, x, k % 2 ? 'hp' : c]).filter(x => x[1]) : [[c, t, c]]);
+// the HTML of a text's lines (one .l each, with its number); mark(as, text): a class more for a piece, or ''
 function hlLines(text, lang, mark = null) {
   const lines = [['']];
   let cur = lines[0];
-  for (const [c0, t] of hlTokens(String(text ?? ''), lang)) {
-    const cls = [c0, mark ? mark(c0, t) : ''].filter(Boolean).join(' ');
+  for (const [c0, t, as] of mark ? hlPieces(String(text ?? ''), lang) : hlTokens(String(text ?? ''), lang)) {
+    const cls = [c0, mark ? mark(as, t) : ''].filter(Boolean).join(' ');
     t.split('\n').forEach((part, k) => {
       if (k) { cur = ['']; lines.push(cur); }
       if (part) cur[0] += cls ? `<span class="${cls}">${esc(part)}</span>` : esc(part);
