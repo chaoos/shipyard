@@ -414,6 +414,7 @@ class ErrSpotTest(unittest.TestCase):
                      [{"css": '[data-s="repeats"]'}, {"css": '[data-s="warmup"]'}, {"css": '[data-s="scaling.over"]'}])
     self.assertEqual(self.spots("the job script, line 3: {nn}: unknown placeholder {nn}"), [{"css": '[data-s="script"]', "line": 3}])
     self.assertEqual(self.spots("no runs yet", "x: unknown placeholder {x}"), [None, {}])  # (the field with {x})
+    self.assertEqual(self.spots('on.a"b env: a line'), [{"css": '[data-srow="on"][data-key="a\\"b"] [data-r="env"]'}])  # (no CSS.escape: no DOM)
 
 
 # A server for lib/draft.js in node: fetch answers each POST after 30 ms with its body (n: which call), or rejects as

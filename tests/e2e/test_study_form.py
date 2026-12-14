@@ -78,7 +78,7 @@ class StudyFormTest(PageTest):
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
     for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo", "stale", "live"):
       sb.add_study(name)
-    for name in ("ckfiles", "ckfast", "ckleave", "mark1", "mark2", "mark3"):
+    for name in ("ckfiles", "ckfast", "ckleave", "mark1", "mark2", "mark3", "mark4", "mark5"):
       sb.add_study(name)
     sb.add_study("scal", """\
       name = "scal"
@@ -481,6 +481,31 @@ class StudyFormTest(PageTest):
     expect(rows.nth(0).locator('[data-r="name"]')).to_have_class(FERR)
     expect(pg.locator("#study-form [data-fmark]", has_text="twice").first).to_be_visible()
     expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).to_have_class(HASERR)
+
+  def test_mark_under_its_field(self):
+    """An output file without a path: the message under the path field (its row wraps), not beside it."""
+    pg = self.settings("mark4", "outputs")
+    self.refusals_expected(pg)
+    pg.locator('[data-sadd="outputs"]').click()
+    row = pg.locator('#study-form [data-srow="outputs"]').last
+    row.locator('[data-r="name"]').fill("times")
+    path = row.locator('[data-r="path"]')
+    expect(path).to_have_class(FERR)
+    box = row.locator("[data-fmark]")
+    expect(box).to_contain_text("its path")
+    self.assertGreaterEqual(box.bounding_box()["y"], path.bounding_box()["y"] + path.bounding_box()["height"] - 1)
+
+  def test_job_script_mark_red(self):
+    """A problem of the job script: the editor's frame red, the message under it, the tab '!'."""
+    pg = self.settings("mark5", "script")
+    self.refusals_expected(pg)
+    script = pg.locator('#study-form textarea[data-s="script"]')
+    script.evaluate("e => { e.value += '\\necho {nodse}\\n'; e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    expect(script).to_have_class(FERR)
+    ced = pg.locator('#study-form .ced:has(textarea[data-s="script"])')
+    expect(ced).to_have_css("border-top-color", pg.evaluate("getComputedStyle(document.querySelector('.fielderr')).color"))
+    expect(pg.locator("#study-form [data-fmark]")).to_contain_text("{nodse}")
+    expect(pg.locator('#study-form .stabs [data-sftab="script"]')).to_have_class(HASERR)
 
   # the draft check (/api/studies/check)
   def checked(self, pg):

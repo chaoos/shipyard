@@ -183,7 +183,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .kv th a { cursor: pointer; }
 .kv td code { white-space: pre-wrap; }
 .sdiff { max-height: 40vh; margin: 4px 0; }
-#study-form :has(> [data-ckerr]) { flex-wrap: wrap; } [data-ckerr] { flex-basis: 100%; }  /* (the draft check's message under its field) */
+#study-form :has(> [data-fmark]) { flex-wrap: wrap; } [data-fmark] { flex-basis: 100%; }  /* (a field's problem under it) */
 #study-toml .segs a.on.haserr::after { color: inherit; }  /* (the TOML tab chosen: its "!" readable) */
 .ckfile { margin: 2px 0; } .ckfile > summary { cursor: pointer; }  /* (the Summary: a file Save changes, its diff folded) */
 .da { color: var(--ok); } .dr { color: var(--err); } .dc { color: var(--warn); } .dl { color: var(--muted); } .dh { font-weight: 600; }
