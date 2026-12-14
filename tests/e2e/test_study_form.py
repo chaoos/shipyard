@@ -78,7 +78,7 @@ class StudyFormTest(PageTest):
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
     for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo", "stale", "live"):
       sb.add_study(name)
-    for name in ("ckfiles", "ckfast", "ckleave"):
+    for name in ("ckfiles", "ckfast", "ckleave", "mark1", "mark2", "mark3"):
       sb.add_study(name)
     sb.add_study("scal", """\
       name = "scal"
@@ -430,6 +430,58 @@ class StudyFormTest(PageTest):
     self.tab(pg, "preview")
     expect(pg.locator("#sf-preview")).to_contain_text("no --qos with a value")
 
+  def test_bad_value_name_marks_row_and_tab(self):
+    """A value's name the server refuses: its field marked (ferr, aria-invalid), the message across its row, its tab
+    '!'; put right, the marks go."""
+    pg = self.settings("mark1", "varies")
+    self.refusals_expected(pg)
+    row = pg.locator('#study-form [data-srow="axes"]').first
+    name, tab = row.locator('[data-r="name"]'), pg.locator('#study-form .stabs [data-sftab="varies"]')
+    name.fill("1 bad-name")
+    name.blur()
+    name = row.locator('[data-r="name"]')  # (the form drawn anew)
+    expect(name).to_have_class(FERR)
+    expect(name).to_have_attribute("aria-invalid", "true")
+    box = row.locator("[data-fmark]")
+    expect(box).to_contain_text("a name")
+    expect(name).to_have_attribute("aria-describedby", box.get_attribute("id"))
+    expect(tab).to_have_class(HASERR)
+    name.fill("n")
+    name.blur()
+    expect(row.locator('[data-r="name"]')).not_to_have_class(FERR)
+    expect(row.locator('[data-r="name"]')).not_to_have_attribute("aria-invalid", "true")
+    expect(tab).not_to_have_class(HASERR)
+    expect(pg.locator("#study-form [data-fmark]")).to_have_count(0)
+
+  def test_bad_repeats_marks_field_and_tab(self):
+    """Repeats '-3': the field and the Repeats tab marked, the message under the field (marksOn: of that tab); put
+    right, the marks go."""
+    pg = self.settings("mark2", "repeats")
+    self.refusals_expected(pg)
+    field, tab = pg.locator('#study-form [data-s="repeats"]'), pg.locator('#study-form .stabs [data-sftab="repeats"]')
+    field.fill("-3")
+    expect(field).to_have_class(FERR)
+    expect(tab).to_have_class(HASERR)
+    expect(pg.locator("#study-form [data-fmark]")).to_have_text("⚠ repeats: a number (1 or more)")
+    page_modules(pg)
+    self.assertEqual(pg.evaluate("[shipyard.marksOn(['repeats']), shipyard.marksOn(['varies'])]"), ["repeats: a number (1 or more)", ""])
+    field.fill("2")
+    expect(field).not_to_have_class(FERR)
+    expect(tab).not_to_have_class(HASERR)
+    expect(pg.locator("#study-form [data-fmark]")).to_have_count(0)
+
+  def test_duplicate_value_name_marks_it(self):
+    """A second value named n as well: the first row named n is marked on its name, a message says 'twice'."""
+    pg = self.settings("mark3", "varies")
+    self.refusals_expected(pg)
+    pg.locator('#study-form [data-sadd="axes"]').click()
+    rows = pg.locator('#study-form [data-srow="axes"]')
+    expect(rows).to_have_count(2)
+    self.fill_axis(pg, rows.nth(1), "n", "5")
+    expect(rows.nth(0).locator('[data-r="name"]')).to_have_class(FERR)
+    expect(pg.locator("#study-form [data-fmark]", has_text="twice").first).to_be_visible()
+    expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).to_have_class(HASERR)
+
   # the draft check (/api/studies/check)
   def checked(self, pg):
     """Until the draft check has answered the form as it is now."""
@@ -460,11 +512,11 @@ class StudyFormTest(PageTest):
     vals = self.axis_values(pg)
     vals.fill("")
     expect(vals).to_have_attribute("aria-invalid", "true")
-    expect(pg.locator("#study-form [data-ckerr]")).to_have_text("⚠ n: its values")
+    expect(pg.locator("#study-form [data-fmark]")).to_have_text("⚠ n: its values")
     expect(tab).to_have_class(HASERR)
     vals.fill("1, 2")
     expect(vals).not_to_have_attribute("aria-invalid", "true")
-    expect(pg.locator("#study-form [data-ckerr]")).to_have_count(0)
+    expect(pg.locator("#study-form [data-fmark]")).to_have_count(0)
     expect(tab).not_to_have_class(HASERR)
 
   def test_check_once_per_pause(self):

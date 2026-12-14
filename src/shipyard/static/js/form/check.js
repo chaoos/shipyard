@@ -5,7 +5,7 @@ import {app} from '../app.js';
 import {drafter} from '../lib/draft.js';
 import {$, esc} from '../lib/util.js';
 import {runToml} from '../runs/study.js';
-import {markFields} from './fields.js';
+import {markFields} from './marks.js';
 import {readStudyForm, updateFormTabs} from './read.js';
 import {ckFilesHtml} from './summary.js';
 const tomlOn = () => !!(runToml && runToml.on && !runToml.hist && runToml.name === app.runSel);
@@ -44,28 +44,4 @@ export function tomlCheckPaint() {
   const [c, t] = tomlCheckState(), e = $('#study-check');
   if (e) { e.className = c; e.textContent = t; }
   const tab = document.querySelector('#study-toml [data-stoml="toml"]'); if (tab) tab.classList.toggle('haserr', c === 'bad');
-}
-// The field of an error's path (the form's keys down to it: ['scaling', 'counts'], ['axes', 2, 'values'], ['jobs', 0,
-// 'script']): {el, tab}; {tab} when only its tab is known
-const ROWS = ['axes', 'computed', 'files', 'uses', 'outputs'];
-function fieldOfPath(root, path, tab) {
-  if (!Array.isArray(path) || !path.length) return {tab};
-  const [k, i, f] = path;
-  let el = null;
-  if (ROWS.includes(k) && Number.isInteger(i)) {
-    const row = root.querySelectorAll(`[data-srow="${k}"]`)[i];
-    el = row && ((f && row.querySelector(`[data-r="${f}"]`)) || row.querySelector('input[type=text], textarea'));
-  } else if (k === 'jobs' && Number.isInteger(i)) {
-    el = root.querySelector(`[data-jcard="${i + 1}"] [data-j="${f}"]`);
-  } else if (k === 'scripts') {
-    el = (e => e && (!e.dataset.unit || e.dataset.unit === i) ? e : null)(root.querySelector('[data-s="script"]'));
-  } else if (path.every(x => typeof x === 'string')) {
-    el = root.querySelector(`[data-s="${CSS.escape(path.join('.'))}"]`);
-  }
-  return {el, tab: tab || (el && (el.closest('[data-sfpanel]') || {dataset: {}}).dataset.sfpanel)};
-}
-// The marks of the last answer: [{el, tab, msg}] (blocking: Save would refuse them)
-export function checkMarks(root) {
-  const d = formCheckOf();
-  return d ? (d.errors || []).map(e => ({...fieldOfPath(root, e.path, e.tab), msg: e.msg})) : [];
 }

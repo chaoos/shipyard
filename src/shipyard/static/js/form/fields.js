@@ -1,4 +1,4 @@
-// The form's fields: their problems marked, values and ranges, scaling, the codes, units and groups of runs
+// The form's fields: where their problems are, values and ranges, scaling, the codes, units and groups of runs
 import {app} from '../app.js';
 import {buildT, cT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
@@ -8,10 +8,10 @@ import {plotDirty} from '../plot/data.js';
 import {loadPost, postDirty} from '../runs/post.js';
 import {loadStudyForm, runToml} from '../runs/study.js';
 import {renderRun} from '../runs/view.js';
-import {checkMarks} from './check.js';
 import {jobToggle} from './jobs.js';
 import {showFormTab} from './preview.js';
 import {formDirty} from './read.js';
+import {errSpot} from './spots.js';
 export function sfld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
   const input = o.html !== undefined ? o.html : o.md ? `<textarea data-s="${key}" class="mdta" data-md rows="${Math.max(3, Math.min(16, String(value || '').split('\n').length + 1))}" spellcheck="true"${ph}>${esc(value)}</textarea><div class="mdprev md">${mdHtml(value)}</div>`
@@ -19,41 +19,23 @@ export function sfld(label, key, value, o = {}) {
     : `<input type="text" data-s="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}${o.list ? ` list="${o.list}"` : ''}>`;
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
 }
-// The fields a problem names (*tasks per run*): a link to it, and the field marked while the preview has the problem
+// The fields a problem names (*tasks per run*): a link to it (the field marked: form/marks.js)
 const FIELD_LINKS = {'tasks per run': ['script', 'tasks']};
 export const probHtml = text => esc(text).replace(/\*([^*]+)\*/g, (m, n) => FIELD_LINKS[n] ? `<a data-sffield="${FIELD_LINKS[n][1]}" data-sftab="${FIELD_LINKS[n][0]}" title="Go to the field">${n}</a>` : m);
-// Where a problem is in the study's form, from its text: the job script (a line of it), a machine's sbatch options or env
-// lines, an output file, a computed value, an input file, a value's use, a patch, and the field with an unknown
-// {placeholder} (where the text names no field, or within the one it names). {css | row, name, key, field; line; ph
-// (the placeholder's name), bare (it is a name in an expression), tab (only the tab), label}; null: none
-function errSpot(msg) {
-  const s = String(msg || ''), ph = (s.match(/unknown placeholder \{([^}\[\s]+)/) || [])[1] || null;
-  let m, at = null;
-  if (/\*tasks per run\*/.test(s)) at = {css: '[data-s="tasks"]', label: 'tasks per run'};
-  else if (/\{shared_dir\}: the repeats of a point share it/.test(s)) at = {css: '[data-s="warmup"]', label: 'warm-up repeats'};
-  else if (/\{shared_dir\}: \[shared\] scope/.test(s)) at = {css: '[data-s="shared.scope"]', label: 'shared directory'};
-  else if ((m = s.match(/(?:^|: )([^\s:]+) is taken from (\S+), which/))) at = {pp: m[1], ppfile: m[2], label: `value ${m[1]} (Post-process)`};
-  else if ((m = s.match(/job script(?:, line (\d+))?/))) at = {css: '[data-s="script"]', line: m[1] ? +m[1] : null, label: 'job script' + (m[1] ? `, line ${m[1]}` : '')};
-  else if ((m = s.match(/\bon\.(\S+?) (env|sbatch)\b/))) at = {css: `[data-srow="on"][data-key="${CSS.escape(m[1])}"] [data-r="${m[2]}"]`, label: `${m[2] === 'env' ? 'env lines' : 'sbatch options'} on ${m[1]}`};
-  else if ((m = s.match(/output file ([^\s:]+)/))) at = {row: 'outputs', name: m[1], field: 'path', label: `output file ${m[1]}`};
-  else if ((m = s.match(/computed value ([^\s:=]+)/))) at = {row: 'computed', name: m[1], field: 'expr', bare: true, label: `computed value ${m[1]}`};
-  else if ((m = s.match(/(?:^|: )file ([^\s:]+)/))) at = {row: 'files', name: m[1], field: 'text', label: `input file ${m[1]}`};
-  else if ((m = s.match(/(?:^|: )(\w+) used as /))) at = {row: 'uses', key: 'value', name: m[1], field: 'text', label: `${m[1]} used as …`};
-  else if ((m = s.match(/patch of ([^\s:]+)/))) at = {tab: 'patch', label: `patch of ${m[1]}`};
-  if (!at && !ph) return null;
-  return {...(at || {label: `the field with {${ph}}`}), ph};
-}
-// The field of a spot in the form shown, and what to select in it: {el, a, b (the line, the placeholder in it), tab}
-function errField(sp) {
+// The field of a spot (form/spots.js) in the form shown, and what to select in it: {el, a, b (the line, the placeholder
+// in it), tab}
+export function errField(sp) {
   const form = $('#study-form');
   if (!form) return null;
   const re = sp.ph ? new RegExp(sp.bare ? `\\b${sp.ph.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b` : `\\{${sp.ph.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\[[^\\]]*\\])?\\}`) : null;
   let el = null;
   if (sp.css) el = form.querySelector(sp.css);
   else if (sp.row) {
-    const r = [...form.querySelectorAll(`[data-srow="${sp.row}"]`)].find(x => ((x.querySelector(`[data-r="${sp.key || 'name'}"]`) || {}).value || '').trim() === sp.name);
+    const rows = [...form.querySelectorAll(`[data-srow="${sp.row}"]`)], nameOf = x => ((x.querySelector(`[data-r="${sp.key || 'name'}"]`) || {}).value || '').trim();
+    const r = (sp.names || [sp.name]).map(n => rows.find(x => nameOf(x) === n)).find(Boolean);
     el = r && (r.querySelector(`[data-r="${sp.field}"]`) || r.querySelector(`[data-r="${sp.key || 'name'}"]`));
   }
+  if (!el && sp.or && (!sp.or.over || ((form.querySelector('[data-s="scaling.over"]') || {}).value || '').trim() === sp.or.over)) return errField(sp.or);
   if ((!el || (re && !sp.line && !re.test(el.value || ''))) && re && !sp.bare) {  // (named nowhere, or not in the field named: the field that has it)
     el = [...form.querySelectorAll('textarea, input[type=text]')].find(e => re.test(e.value)) || el;
   }
@@ -66,7 +48,7 @@ function errField(sp) {
   return {el, a, b, tab: (el.closest('[data-sfpanel]') || {dataset: {}}).dataset.sfpanel};
 }
 // A problem's text, with a link to where it is in the form (errSpot)
-export const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp ? ` <a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: ${sp.pp ? 'Post-process' : 'Settings'}, the field">→ ${esc(sp.label)}</a>` : ''); };
+export const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp && !sp.soft ? ` <a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: ${sp.pp ? 'Post-process' : 'Settings'}, the field">→ ${esc(sp.label)}</a>` : ''); };
 export async function errGo(sp) {  // (Settings, the form, the field: the line or the placeholder selected)
   if (sp.pp) return ppGo(sp.pp, sp.ppfile);
   if (app.runTab !== 'settings' && !(app.runData && app.runData.error)) {
@@ -114,43 +96,6 @@ async function ppGo(name, file) {  // (Post-process, the value taken of this nam
   el.focus({preventScroll: true}); if (el.select) el.select();
   row.scrollIntoView({block: 'center'});
   row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
-}
-function fieldProblems() {  // ({field: the first problem naming it} of the preview)
-  const p = app.runPrev, out = {};
-  if (!p) return out;
-  for (const x of [p.error, ...(p.problems || []), ...(p.runs || []).map(r => r.problem)]) {
-    if (!x) continue;
-    for (const [n, [, key]] of Object.entries(FIELD_LINKS)) if (x.includes(`*${n}*`) && !out[key]) out[key] = x;
-  }
-  return out;
-}
-// The fields marked: those the preview's problems name (FIELD_LINKS), and those the draft check's errors name (form/
-// check.js: the message under the field); their tabs get '!'
-export function markFields() {
-  const root = $('#study-form');
-  if (!root) return;
-  for (const e of root.querySelectorAll('[data-ckerr]')) e.remove();
-  for (const e of root.querySelectorAll('[data-ckmark]')) { e.removeAttribute('data-ckmark'); e.classList.remove('ferr'); e.setAttribute('aria-invalid', 'false'); }
-  const probs = fieldProblems(), tabs = new Set();
-  for (const [, [tab, key]] of Object.entries(FIELD_LINKS)) {
-    const el = root.querySelector(`[data-s="${key}"]`), msg = probs[key];
-    if (el) { el.classList.toggle('ferr', !!msg); el.setAttribute('aria-invalid', msg ? 'true' : 'false'); }
-    const box = root.querySelector(`[data-ferr="${key}"]`);
-    if (box) box.innerHTML = msg ? '⚠ ' + esc(msg.replace(/\*([^*]+)\*/g, '$1')) : '';
-    if (msg) tabs.add(tab);
-  }
-  for (const m of checkMarks(root)) {
-    if (m.tab) tabs.add(m.tab);
-    if (!m.el || m.el.dataset.ckmark !== undefined) continue;  // (one message a field)
-    const shown = m.el.classList.contains('ferr');  // (the preview's problem: its message is there)
-    m.el.classList.add('ferr'); m.el.setAttribute('aria-invalid', 'true'); m.el.dataset.ckmark = '';
-    const at = m.el.closest('.ced') || m.el, near = at.nextElementSibling;
-    if (shown || (near && near.matches('.err-inline') && near.textContent.trim())) continue;  // (said there: the client's own check)
-    const box = document.createElement('div');
-    box.className = 'fielderr'; box.dataset.ckerr = ''; box.textContent = '⚠ ' + m.msg;
-    at.after(box);
-  }
-  for (const tb of root.querySelectorAll('.stabs [data-sftab]')) tb.classList.toggle('haserr', tabs.has(tb.dataset.sftab));
 }
 // what tasks per run could be: one per GPU of the scaling, else from the #SBATCH lines
 export const tasksHint = f => { const o = ((f.scaling || {}).over || '').trim(); return o && o !== 'nodes' && o !== 'ntasks' ? `{${o}}  (empty: from the #SBATCH lines)` : 'empty: from the #SBATCH lines'; };

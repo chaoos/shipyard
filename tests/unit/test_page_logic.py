@@ -1,7 +1,8 @@
 """The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
 Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the outdated runs counted, the studies' filter), a study's counts as chips (runs/chips.js), where a code is built and what its by tables are for (config/where.js), a path shortened
-and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js)."""
+and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js), where a problem is in the study's
+form (form/spots.js)."""
 
 import re
 import unittest
@@ -383,6 +384,36 @@ class AgoTest(unittest.TestCase):
     self.assertEqual(tip, f"{a} ({st})")
     self.assertEqual(a, "3d ago")
     self.assertRegex(st, r"\d\d:\d\d:\d\d")  # (the seconds: a build matched to a Slurm job)
+
+
+class ErrSpotTest(unittest.TestCase):
+  """The field of a problem, from the server's messages (the form's, and the study's with 'STUDY: ' before them)."""
+  def setUp(self):
+    need_node(self)
+
+  def spots(self, *msgs):
+    keys = ["css", "row", "name", "field", "line", "soft"]
+    return [None if sp is None else {k: sp[k] for k in keys if k in sp} for sp in run_js("form/spots.js", f"{list(msgs)!r}.map(m.errSpot)")]
+
+  def test_imports_without_a_dom(self):
+    self.assertEqual(run_js("form/spots.js", "Object.keys(m)"), ["errSpot"])
+
+  def test_err_spot_reads_the_servers_messages(self):
+    name, values = (lambda n: {"row": "axes", "name": n, "field": "name"}), (lambda n: {"row": "axes", "name": n, "field": "values"})
+    self.assertEqual(self.spots("'1 bad-name': a name (letters, digits, _; not first a digit)",
+                                "sweep: value '1x': a name (letters, digits, _; not first a digit)"), [name("1 bad-name"), name("1x")])
+    self.assertEqual(self.spots("n twice", "n twice (a value and a computed value)", "sweep: n twice"), [name("n")] * 3)
+    self.assertEqual(run_js("form/spots.js", "m.errSpot('n twice (a value and a computed value)').or"), {"row": "computed", "name": "n", "field": "name"})
+    self.assertEqual(self.spots("lattice = '1..4': not a number or a grid"), [values("lattice")])
+    self.assertEqual(run_js("form/spots.js", "m.errSpot(\"lattice = '1..4': not a number or a grid\").or"), {"css": '[data-s="scaling.counts"]', "over": "lattice"})
+    self.assertEqual(self.spots("n: 1:10:0: a step of 0 (start:stop:step)", "n: its values", "n: 1:20000: 20000 values (at most 10000)"),
+                     [{**values("n"), "soft": True}] * 3)
+    self.assertEqual(run_js("form/spots.js", "m.errSpot('sweep: n: its values').names"), ["sweep", "n"])  # (the first value row there)
+    self.assertEqual(self.spots("repeats: a number (1 or more)", "warm-up repeats: a number below the repeats (2): those run first, the others after them",
+                                "scaling: 'x y': a name (letters, digits, _), e.g. nodes"),
+                     [{"css": '[data-s="repeats"]'}, {"css": '[data-s="warmup"]'}, {"css": '[data-s="scaling.over"]'}])
+    self.assertEqual(self.spots("the job script, line 3: {nn}: unknown placeholder {nn}"), [{"css": '[data-s="script"]', "line": 3}])
+    self.assertEqual(self.spots("no runs yet", "x: unknown placeholder {x}"), [None, {}])  # (the field with {x})
 
 
 # A server for lib/draft.js in node: fetch answers each POST after 30 ms with its body (n: which call), or rejects as
