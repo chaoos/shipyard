@@ -81,6 +81,7 @@ class VerifyPageTest(PageTest):
     pg.locator('[data-rtab="verify"]').click()
     row = pg.locator("table.runs tr", has_text="local%default").first
     expect(row.locator(".badge")).to_have_text("not verified")
+    self.assertIsNone(self.sb.get("/api/study/vpage/verify")["units"][0]["offline"])  # (this machine: never disconnected)
     expect(row).to_contain_text("{prefix}/bin/demo")
 
     pg.locator('[data-rtab="runs"]').click()  # (Run…: not verified, asks; Verify first: the tab, verified)
@@ -96,6 +97,12 @@ class VerifyPageTest(PageTest):
     row.locator('button[data-verify="0"]').click()  # (the row's own Verify)
     self.sb.wait_for(lambda: self.sb.get("/api/study/vpage/verify")["units"][0]["at"] > at, 60, msg="verified again by the row's button")
     expect(row.locator(".badge")).to_have_text("verified")
+    row.locator('[data-vshow="0"]').click()  # (the state: all of the check, in a modal)
+    dl = pg.locator("dialog.ask", has_text="What ran")
+    expect(dl).to_contain_text("ldd ")
+    expect(dl).to_contain_text("libc.so")
+    dl.locator('button[value="close"]').click()
+    expect(dl).to_have_count(0)
     self.assertEqual(self.sb.get("/api/study/vpage")["counts"], {"new": 2}, "nothing submitted")
 
 

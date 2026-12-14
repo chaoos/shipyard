@@ -76,5 +76,17 @@ class NotConnectedTest(unittest.TestCase):
     self.assertIsNone(Verifying.not_connected(None, self.machine(local=True, disconnected=True)))
 
 
+class OfflineTest(unittest.TestCase):
+  """The state column's disconnected: from the page's connections (no ssh)."""
+
+  def test_offline_of(self):
+    conns = {"daint": {"state": "error", "error": "Permission denied (publickey)", "hint": "ssh … daint", "host": "daint"},
+             "gpu7": {"state": "open", "error": "", "hint": "", "host": "gpu7"}}
+    self.assertEqual(Verifying.offline_of(conns, "daint%gnu"),
+                     {"state": "error", "error": "Permission denied (publickey)", "hint": "ssh … daint", "host": "daint"})
+    self.assertIsNone(Verifying.offline_of(conns, "gpu7%default"))
+    self.assertIsNone(Verifying.offline_of(conns, "local%default"))  # (this machine: always there)
+
+
 if __name__ == "__main__":
   unittest.main()

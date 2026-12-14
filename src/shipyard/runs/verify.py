@@ -154,7 +154,7 @@ class Verifying:
     failed, outdated, not verified, not built), at, result, programs, problem}], ok: all verified}."""
     s = self.study(split_key(name)[0])
     rows = {(r["target"], r["unit"]): r for r in self.q("SELECT * FROM verifications WHERE study=?", (s.name,))}
-    units = []
+    conns, units = self.connections(), []  # (as the page's connections have them, at most 5 s old: no ssh here)
     for u in self.verify_units(s, on):
       r = rows.get((u["target"], u["instance"]))
       res = json.loads(r["result"]) if r and r["result"] else None
@@ -163,6 +163,7 @@ class Verifying:
                else "verified" if r["ok"] else "failed")
       units.append({"target": u["target"], "instance": u["instance"], "slug": u["slug"], "code": u["code"], "state": state,
                     "at": r["at"] if r else None, "result": res, "problem": u["problem"], "not_built": unbuilt, "error": None,
+                    "offline": self.offline_of(conns, u["target"]),
                     "programs": [{k: p[k] for k in ("line", "word", "why")} for p in u["programs"]]})
     return {"study": s.name, "units": units, "ok": all(x["state"] == "verified" for x in units)}
 
@@ -200,10 +201,22 @@ class Verifying:
       self.x("INSERT INTO verifications (study, target, unit, fingerprint, ok, at, result) VALUES (?, ?, ?, ?, ?, ?, ?) "
              "ON CONFLICT(study, target, unit) DO UPDATE SET fingerprint=excluded.fingerprint, ok=excluded.ok, at=excluded.at, "
              "result=excluded.result", (s.name, u["target"], u["instance"], u["fingerprint"], int(res["ok"]), time.time(), json.dumps(res)))
+    self.conn_cache = (0.0, {})  # (connections as they are now)
     st = self.verify_state(s.name, on)
     for x in st["units"]:
       x["error"] = errors.get((x["target"], x["instance"]))
+      if x["error"] and not x["offline"]:
+        x["offline"] = {"state": "closed", "error": x["error"], "hint": "", "host": None}
     return st
+
+  @staticmethod
+  def offline_of(conns: dict, target: str) -> dict | None:
+    """The machine of target not connected (connections(): no entry, this machine): {state (disconnected, closed,
+    error), error (ssh's), hint (how to connect it)}; None: connected."""
+    c = conns.get(target.split("%")[0])
+    if not c or c["state"] == "open":
+      return None
+    return {"state": c["state"], "error": c.get("error") or c.get("poll_error") or "", "hint": c.get("hint", ""), "host": c.get("host")}
 
   def not_connected(self, m) -> str | None:
     """Why shipyard cannot reach the machine now (None: it can): disconnected, or its shared connection not open."""
@@ -256,7 +269,11 @@ cat > "$d/check.sh" <<'{EOF}'
 cd "$d" && {wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1; rm -rf "$d"
 """
     unchecked = [p for p in u["programs"] if not p["path"]]
-    return {"target": u["target"], "script": script, "programs": progs, "unchecked": unchecked, "wrap": wrap}
+    shown = [f"# on a login node of {u['target'].split('%')[0]}" + (f", in the run's uenv: {wrap} bash -l" if wrap else ": bash -l"),
+             "# 1. the build's env.sh", fix(rr["env_sh"]).rstrip(), "# 2. the run environment", *map(fix, rr["run_env"])]
+    shown += ["# 3. the variables it must set (requires_run_env)", *[f'[ -n "${{{v}+x}}" ]' for v in rr["requires_run_env"]]] if rr["requires_run_env"] else []
+    shown += ["# 4. each program launched: found, and its libraries"] + [x for p in progs for x in (f"command -v {p['path']}", f"ldd {p['path']}")]
+    return {"target": u["target"], "script": script, "programs": progs, "unchecked": unchecked, "wrap": wrap, "commands": "\n".join(shown)}
 
   def verify_run(self, target, script) -> str | Exception:
     """What the check printed on the machine (an exception: it could not run)."""
@@ -269,7 +286,7 @@ cd "$d" && {wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1; rm -rf "$d"
   def verify_result(text, prep: dict) -> dict:
     """The check of one machine and build from what it printed: {ok, env: {ok, text, unset}, programs: [{word,
     path, found, ldd, ok, missing, node_only, static, error, why}], uenv, error}."""
-    out = {"ok": False, "env": None, "programs": [], "uenv": prep["wrap"], "error": None}
+    out = {"ok": False, "env": None, "programs": [], "uenv": prep["wrap"], "error": None, "commands": prep["commands"]}
     if isinstance(text, Exception):
       out["error"] = str(text)
       return out

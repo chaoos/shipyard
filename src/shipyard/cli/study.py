@@ -89,11 +89,14 @@ def cmd_study_verify(y: Yard, args):
   every library they need (on a login node, in the run's uenv)."""
   st = y.verify_study(args.study, args.on or None) if not args.show else y.verify_state(args.study, args.on or None)
   for u in st["units"]:
-    res = u["result"] or {}
-    print(f"{paint(u['state'], {'verified': 'done', 'failed': 'failed'}.get(u['state'], 'stale')):<24} {u['target']}  {u['instance']}"
-          + (f"  ({u['problem']})" if u["problem"] else ""))
-    if u.get("error"):  # (this time: e.g. not connected; the state is the last check's)
-      print(paint(f"    {u['error']}", "failed"))
+    res, off = u["result"] or {}, u.get("offline")
+    st = "disconnected" if off else u["state"]
+    print(f"{paint(st, {'verified': 'done', 'failed': 'failed', 'disconnected': 'failed'}.get(st, 'stale')):<24} {u['target']}  {u['instance']}"
+          + (f"  ({u['problem']})" if u["problem"] else "") + (f"  (the last check: {u['state']})" if off and u["at"] else ""))
+    if off:  # (nothing checked there: why, how to connect it)
+      print(paint(f"    {u.get('error') or off.get('error') or 'not connected'}", "failed"))
+      print(f"    connect it: shipyard connect {u['target'].split('%')[0]}")
+      continue
     if res.get("error"):
       print(paint(f"    {res['error']}", "failed"))
     env = res.get("env") or {}
