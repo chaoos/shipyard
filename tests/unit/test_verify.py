@@ -88,5 +88,43 @@ class OfflineTest(unittest.TestCase):
     self.assertIsNone(Verifying.offline_of(conns, "local%default"))  # (this machine: always there)
 
 
+class ResultTest(unittest.TestCase):
+  """verify_result: what the check printed on the machine."""
+  PREP = {"wrap": None, "commands": "…", "programs": [{"word": "{prefix}/bin/x", "path": "/r/bin/x"}], "unchecked": [],
+          "launcher": "mpirun", "slurm": True}
+  OK = "@@env\n@@env-ok\n@@launcher /usr/bin/mpirun\n@@prog 0\n@@path /r/bin/x\n\tlibc.so.6 => /lib/libc.so.6\n@@rc 0\n"
+  ACCEPT = "@@sbatch\nsbatch: Job 1 to start at 2026-12-14T10:00:00 using 1 processors\n@@sbatch-rc 0\n"
+
+  def test_all_ok(self):
+    r = Verifying.verify_result(self.OK + self.ACCEPT, self.PREP)
+    self.assertTrue(r["ok"], r)
+    self.assertEqual(r["launcher"], {"command": "mpirun", "path": "/usr/bin/mpirun", "ok": True})
+    self.assertEqual(r["slurm"]["summary"], "Slurm accepts it; it would start at 2026-12-14 10:00:00")
+
+  def test_launcher_not_found(self):
+    r = Verifying.verify_result(self.OK.replace("@@launcher /usr/bin/mpirun", "@@nolauncher mpirun") + self.ACCEPT, self.PREP)
+    self.assertFalse(r["ok"])
+    self.assertIs(r["launcher"]["ok"], False)
+
+  def test_slurm_rejects(self):
+    r = Verifying.verify_result(self.OK + "@@sbatch\nsbatch: error: Invalid qos specification\n@@sbatch-rc 1\n", self.PREP)
+    self.assertFalse(r["ok"])
+    self.assertEqual(r["slurm"]["summary"], "Slurm rejects it")
+    self.assertIn("Invalid qos", r["slurm"]["text"])
+
+  def test_shell_launcher_no_slurm(self):
+    r = Verifying.verify_result(self.OK, {**self.PREP, "slurm": False})
+    self.assertTrue(r["ok"])
+    self.assertIsNone(r["slurm"])
+
+  def test_environment_changed_a_warning(self):
+    env = [{"build": "x:default", "id": 3, "diff": ["module cray-mpich: 8.1.28 -> 8.1.30"], "missing": [], "error": None},
+           {"build": "y:default", "id": 4, "diff": [], "missing": [], "error": None}]
+    r = Verifying.verify_result(self.OK + self.ACCEPT, self.PREP, env)
+    self.assertTrue(r["ok"])
+    self.assertEqual([e["build"] for e in r["changed"]], ["x:default"])
+    self.assertEqual(r["warnings"], 1)
+
+
 if __name__ == "__main__":
   unittest.main()

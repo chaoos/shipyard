@@ -44,6 +44,23 @@ class VerifyTest(ServerTest):
     self.assertTrue(p["path"].endswith("/bin/demo"), p)
     self.assertIn("libc.so", p["ldd"])
     self.assertEqual(p["missing"], [])
+    res = u["result"]
+    self.assertTrue(res["launcher"]["ok"] and res["launcher"]["path"].endswith("/srun"), res["launcher"])
+    self.assertTrue(res["slurm"]["ok"], res["slurm"])
+    self.assertIn("would start at", res["slurm"]["summary"])
+    self.assertEqual((res["changed"], res["warnings"]), ([], 0))  # (the environment as it was built)
+    self.assertIn("sbatch --test-only job.sh", res["commands"])
+
+    (self.sb.slurm / "reject").write_text("Invalid account or account/partition combination specified")
+    try:  # (Slurm rejects the job array: failed, with its message)
+      u, _ = self.verify()
+      self.assertEqual(u["state"], "failed", u)
+      self.assertFalse(u["result"]["slurm"]["ok"])
+      self.assertIn("Invalid account", u["result"]["slurm"]["text"])
+    finally:
+      (self.sb.slurm / "reject").unlink()
+    u, _ = self.verify()
+    self.assertEqual(u["state"], "verified", u)
 
     job = self.sb.studies / "demo" / "job.sh"
     job.write_text(DEMO_JOB.replace("{prefix}/bin/demo", "{prefix}/bin/nothere"))

@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 from ..hub import EOF
-from ..studies import split_key, uenv_run, SKIP_LINE, script_header_end
+from ..studies import split_key, uenv_run, SKIP_LINE, script_header_end, job_script
 from .helpers import cells_of, view_of, on_target
 
 if TYPE_CHECKING:
@@ -108,13 +108,17 @@ class Verifying:
     instance, unit, run, rr, programs, builds: {cell: build id or None}, fingerprint, problem}]."""
     runs, _ = self.runs_of(s)
     out, seen = [], set()
+    count = {}  # (the runs of each unit: its job array's size, for sbatch --test-only)
+    for run in runs:
+      if not run["problem"] and run["instance"]:
+        count[(run["target"], run["instance"])] = count.get((run["target"], run["instance"]), 0) + 1
     for run in runs:
       key = (run["target"], run["instance"])
       if run["problem"] or not run["instance"] or key in seen or not on_target(run["target"], on):
         continue
       seen.add(key)
       u = {"target": run["target"], "instance": run["instance"], "slug": run["point"]["slug"], "code": run.get("code"),
-           "programs": [], "builds": {}, "problem": None, "rr": None}
+           "programs": [], "builds": {}, "problem": None, "rr": None, "ntasks": count[key], "view": None, "launch": None}
       out.append(u)
       try:
         for c, t, i in cells_of(run["code"], run["target"], run["instance"]):
@@ -123,6 +127,8 @@ class Verifying:
         rr = self.resolve_run(s, run, ROOT, None)
         u["rr"] = rr
         vs = view_of(s, run)
+        u["view"] = vs
+        u["launch"] = str(rr["values"].get("launcher") or "").strip() or None  # ({launcher}: srun, mpirun -n {ntasks} …)
         progs = []
         for p in launched_programs(vs.script_text):
           try:
@@ -145,7 +151,8 @@ class Verifying:
       fp = {"programs": [p["path"] or p["word"] for p in u["programs"]], "builds": u["builds"], "problem": u["problem"]}
       if u["rr"]:
         rr = u["rr"]
-        fp.update(env_sh=rr["env_sh"], run_env=rr["run_env"], req=rr["requires_run_env"], uenv=uenv_run(rr["sbatch"]))
+        fp.update(env_sh=rr["env_sh"], run_env=rr["run_env"], req=rr["requires_run_env"], uenv=uenv_run(rr["sbatch"]),
+                  sbatch=rr["sbatch"], launcher=rr["launcher"], launch=u["launch"])
       u["fingerprint"] = hashlib.sha256(json.dumps(fp, sort_keys=True, default=str).encode()).hexdigest()[:20]
     return out
 
@@ -190,14 +197,17 @@ class Verifying:
     conn = {}
     preps = [self.verify_prep(u, conn) for u in todo]
     checks = list(dict.fromkeys((p["target"], p["script"]) for p in preps if "script" in p))
+    cells = list(dict.fromkeys(k for p in preps if "script" in p for k in p["cells"]))  # (each build once: shipyard check)
     with ThreadPoolExecutor(max_workers=8) as pool:
+      envs = pool.map(self.verify_env, cells)
       ran = dict(zip(checks, pool.map(lambda k: self.verify_run(*k), checks)))
+      envs = dict(zip(cells, envs))
     errors = {}
     for u, p in zip(todo, preps):
       if p.get("offline"):
         errors[(u["target"], u["instance"])] = p["offline"]
         continue
-      res = p["result"] if "result" in p else self.verify_result(ran[(p["target"], p["script"])], p)
+      res = p["result"] if "result" in p else self.verify_result(ran[(p["target"], p["script"])], p, [envs[k] for k in p["cells"]])
       self.x("INSERT INTO verifications (study, target, unit, fingerprint, ok, at, result) VALUES (?, ?, ?, ?, ?, ?, ?) "
              "ON CONFLICT(study, target, unit) DO UPDATE SET fingerprint=excluded.fingerprint, ok=excluded.ok, at=excluded.at, "
              "result=excluded.result", (s.name, u["target"], u["instance"], u["fingerprint"], int(res["ok"]), time.time(), json.dumps(res)))
@@ -252,6 +262,9 @@ class Verifying:
     wrap = uenv_run(rr["sbatch"])
     lines = ["echo '@@env'", fix(rr["env_sh"]), *map(fix, rr["run_env"]), "echo '@@env-ok'"]
     lines += [f'[ -n "${{{v}+x}}" ] || echo "@@unset {v}"' for v in rr["requires_run_env"]]
+    launcher = words_of(u["launch"])[0] if u["launch"] else None  # (the launch command's program: srun, mpirun …)
+    if launcher:
+      lines += [f"l={fix(launcher)}", 'p=$(command -v -- "$l" 2>/dev/null) && echo "@@launcher $p" || echo "@@nolauncher $l"']
     progs = []  # (each program once: the same one launched several times, or by two words, is checked once)
     for p in u["programs"]:
       if p["path"] and not any(fix(p["path"]) == x["path"] for x in progs):
@@ -262,18 +275,47 @@ class Verifying:
                 'if [ -z "$p" ]; then if [ -e "$b" ]; then echo "@@notexec $b"; else echo "@@missing $b"; fi; '
                 'else echo "@@path $p"; ldd "$p" 2>&1; echo "@@rc $?"; fi']
     body = "\n".join(lines)
+    slurm = rr["launcher"] == "slurm"
+    if slurm:  # (sbatch --test-only of the job array as submitted: Slurm accepts its options? nothing runs)
+      a = {"id": "N", "jobdir": f"{root}/studies/{u['view'].name}/jobs/aN", "ntasks": u["ntasks"], "target": u["target"],
+           "sbatch": [fix(o) for o in rr["sbatch"]], "env_sh": f"{root}/snapshots/b…/env.sh",
+           "requires_run_env": rr["requires_run_env"], "launcher": "slurm"}
+      array = fix(job_script(u["view"], a))
+    test = (f"""cat > "$d/job.sh" <<'{EOF}'
+{array}
+{EOF}
+echo '@@sbatch'; (cd "$d" && sbatch --test-only job.sh 2>&1); echo "@@sbatch-rc $?"
+""" if slurm else "")
     script = f"""d=$(mktemp -d) || exit 0
 cat > "$d/check.sh" <<'{EOF}'
 {body}
 {EOF}
-cd "$d" && {wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1; rm -rf "$d"
+(cd "$d" && {wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1)
+{test}rm -rf "$d"
 """
     unchecked = [p for p in u["programs"] if not p["path"]]
     shown = [f"# on a login node of {u['target'].split('%')[0]}" + (f", in the run's uenv: {wrap} bash -l" if wrap else ": bash -l"),
              "# 1. the build's env.sh", fix(rr["env_sh"]).rstrip(), "# 2. the run environment", *map(fix, rr["run_env"])]
     shown += ["# 3. the variables it must set (requires_run_env)", *[f'[ -n "${{{v}+x}}" ]' for v in rr["requires_run_env"]]] if rr["requires_run_env"] else []
-    shown += ["# 4. each program launched: found, and its libraries"] + [x for p in progs for x in (f"command -v {p['path']}", f"ldd {p['path']}")]
-    return {"target": u["target"], "script": script, "programs": progs, "unchecked": unchecked, "wrap": wrap, "commands": "\n".join(shown)}
+    shown += ["# 4. the launcher", f"command -v {fix(launcher)}"] if launcher else []
+    shown += ["# 5. each program launched: found, and its libraries"] + [x for p in progs for x in (f"command -v {p['path']}", f"ldd {p['path']}")]
+    shown += ["# 6. outside the uenv, in a temporary directory: the job array's script (the Settings' Array script), not submitted",
+              "sbatch --test-only job.sh"] if slurm else []
+    shown += ["# 7. for each build: the environment now, against the one it was built with (shipyard check)"]
+    return {"target": u["target"], "script": script, "programs": progs, "unchecked": unchecked, "wrap": wrap, "commands": "\n".join(shown),
+            "launcher": launcher, "slurm": slurm, "cells": [k for k in cells_of(u["code"], u["target"], u["instance"])]}
+
+  def verify_env(self, cell) -> dict:
+    """A build's environment now against the one it was built with (shipyard check): {build (CODE:VARIANT), id,
+    diff: [changes], missing: [requires_env not set], error}."""
+    code, machine, variant = cell
+    out = {"build": f"{code}:{variant}", "id": None, "diff": [], "missing": [], "error": None}
+    try:
+      r = self.check(code, machine, variant)
+      out.update(id=r["build"], diff=r["diff"], missing=r["missing"])
+    except Exception as e:
+      out["error"] = str(e)
+    return out
 
   def verify_run(self, target, script) -> str | Exception:
     """What the check printed on the machine (an exception: it could not run)."""
@@ -283,14 +325,19 @@ cd "$d" && {wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1; rm -rf "$d"
       return e
 
   @staticmethod
-  def verify_result(text, prep: dict) -> dict:
+  def verify_result(text, prep: dict, envs=()) -> dict:
     """The check of one machine and build from what it printed: {ok, env: {ok, text, unset}, programs: [{word,
-    path, found, ldd, ok, missing, node_only, static, error, why}], uenv, error}."""
-    out = {"ok": False, "env": None, "programs": [], "uenv": prep["wrap"], "error": None, "commands": prep["commands"]}
+    path, found, ldd, ok, missing, node_only, static, error, why}], launcher: {command, path, ok} (None: none),
+    slurm: {ok, text} (sbatch --test-only; None: the shell launcher), changed: [verify_env of each build: its
+    environment since it was built, a warning], warnings (how many), uenv, error}."""
+    out = {"ok": False, "env": None, "programs": [], "uenv": prep["wrap"], "error": None, "commands": prep["commands"],
+           "launcher": None, "slurm": None, "changed": [e for e in envs if e["diff"] or e["missing"] or e["error"]], "warnings": 0}
     if isinstance(text, Exception):
       out["error"] = str(text)
       return out
-    env_lines, cur, env_ok, unset, section = [], None, False, [], None
+    env_lines, cur, env_ok, unset, section, sb, sb_rc = [], None, False, [], None, [], None
+    if prep["launcher"]:
+      out["launcher"] = {"command": prep["launcher"], "path": None, "ok": None}
     per = {k: {"word": p["word"], "path": None, "found": False, "ldd": "", "why": None} for k, p in enumerate(prep["programs"])}
     for line in text.splitlines():
       if line == "@@env":
@@ -299,6 +346,16 @@ cd "$d" && {wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1; rm -rf "$d"
         env_ok, section = True, None
       elif line.startswith("@@unset "):
         unset.append(line[8:])
+      elif line.startswith("@@launcher ") and out["launcher"]:
+        out["launcher"].update(path=line[11:], ok=True)
+      elif line.startswith("@@nolauncher ") and out["launcher"]:
+        out["launcher"]["ok"] = False
+      elif line == "@@sbatch":
+        cur, section = None, "sbatch"
+      elif line.startswith("@@sbatch-rc "):
+        sb_rc, section = int(line[12:] or 1), None
+      elif section == "sbatch":
+        sb.append(line)
       elif line.startswith("@@prog "):
         cur, section = per[int(line[7:])], "prog"
       elif cur is not None and line.startswith("@@missing "):
@@ -322,5 +379,13 @@ cd "$d" && {wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1; rm -rf "$d"
       out["programs"].append(p)
     out["programs"] += [{"word": p["word"], "path": None, "found": False, "ok": None, "why": f"not checked: {p['why']}",
                          "missing": [], "node_only": []} for p in prep["unchecked"]]
-    out["ok"] = out["env"]["ok"] and bool(per) and all(p["ok"] for p in out["programs"] if p["ok"] is not None)
+    if prep["slurm"]:
+      sbt = "\n".join(sb).strip()
+      when = re.search(r"to start at (\S+)", sbt)
+      out["slurm"] = {"ok": sb_rc == 0, "text": sbt[-3000:] or "no answer",
+                      "summary": (f"Slurm accepts it; it would start at {when[1].replace('T', ' ')}" if sb_rc == 0 and when else
+                                  "Slurm accepts it" if sb_rc == 0 else "Slurm rejects it")}
+    out["warnings"] = len(out["changed"]) + sum(1 for p in out["programs"] if p.get("node_only"))
+    out["ok"] = (out["env"]["ok"] and bool(per) and all(p["ok"] for p in out["programs"] if p["ok"] is not None)
+                 and (out["launcher"] or {}).get("ok") is not False and (out["slurm"] or {}).get("ok") is not False)
     return out

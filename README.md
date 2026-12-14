@@ -959,10 +959,15 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   environment are loaded, the variables of `requires_run_env` checked, each program the job script launches (the
   word after `{launcher}`, its options skipped; or a line beginning with `{prefix}/…`, `{CODE.prefix}/…`,
   `{build}/…`) found and `ldd` run on it: a library *not found* (or a `version … not found`) fails it. Libraries
-  often only on compute nodes (`libcuda`, `libnvidia-*`, `libcxi`, `libpmi`) are noted, not failed. A program
+  often only on compute nodes (`libcuda`, `libnvidia-*`, `libcxi`, `libpmi`) are noted, not failed. Also the
+  launcher (the first word of `{launcher}`: `srun`, `mpirun` …) must be found there, and Slurm is asked whether
+  it accepts the job array (`sbatch --test-only` of the array's script, outside the uenv; nothing is submitted;
+  the shell launcher: not asked). Each build's environment is compared with the one it was built with
+  (`shipyard check`): a change is a warning (⚠). The state is a badge (checking …, verified, failed, outdated,
+  not verified, disconnected: the machine not connected); clicking it shows all of the check. A program
   given by a path relative to the run directory, or by a value of the point that varies within a run, is not
   checked (said why). What was verified is remembered per machine and build, until the job script, the
-  environment, the uenv or the build changes (*outdated*). **Run…**, **Try…** and *Run again* ask first while a
+  environment, the uenv, the `#SBATCH` options, the launcher or the build changes (*outdated*). **Run…**, **Try…** and *Run again* ask first while a
   machine they run on is not verified: *Verify first* (the tab, verifying), *Run anyway* or *Cancel*;
   `study submit` and `study try` print a notice (and go on).
 - **Trials first:** to check that a study runs and its values come back before it runs as a whole

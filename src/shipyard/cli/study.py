@@ -104,6 +104,22 @@ def cmd_study_verify(y: Yard, args):
       print(paint("    the run environment: " + (f"not set: {', '.join(env['unset'])}" if env.get("unset") else "it failed"), "failed"))
       for line in (env.get("text") or "").splitlines()[-10:]:
         print(f"      {line}")
+    lw = res.get("launcher")
+    if lw:
+      print(f"    {'ok' if lw['ok'] else '?' if lw['ok'] is None else 'FAILED':<7}launcher {lw['command']}"
+            + (f"  {lw['path']}" if lw.get("path") else "  not found in the run environment" if lw["ok"] is False else ""))
+    sl = res.get("slurm")
+    if sl:
+      print(f"    {'ok' if sl['ok'] else 'FAILED':<7}sbatch --test-only: {sl['summary']}")
+      if not sl["ok"]:
+        for line in sl["text"].splitlines()[-6:]:
+          print(paint(f"             {line}", "failed"))
+    for e in res.get("changed") or []:
+      print(paint(f"    warn   {e['build']}: " + (e["error"] or f"the environment changed since build {e['id']}"), "stale"))
+      for line in (e.get("diff") or [])[:12]:
+        print(f"             {line}")
+      if e.get("missing"):
+        print(paint(f"             not set: {', '.join(e['missing'])} (requires_env)", "failed"))
     for p in res.get("programs") or []:
       mark = "ok" if p.get("ok") else "?" if p.get("ok") is None else "FAILED"
       print(f"    {mark:<7}{p.get('path') or p['word']}" + (f"  {p['why']}" if p.get("why") else "")
