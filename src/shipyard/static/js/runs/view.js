@@ -15,7 +15,7 @@ import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint} from '../lib/paint.js';
 import {listReveal, reveal} from '../lib/reveal.js';
 import {formatRoute} from '../lib/route.js';
-import {$, agoT, api, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
+import {$, ago, agoT, api, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
@@ -292,10 +292,11 @@ function runCell(r, warm) {  // (warm: a warm-up run marked)
     : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours ? ` · ${fmtH(x.node_hours)} nh` : '')
     : x.state === 'waiting' ? null : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
-  const metrics = Object.entries(x.metrics || {}).map(([k, v]) => `${k}=${typeof v === 'number' ? +v.toPrecision(5) : v}`).join(' ');
+  const mv = Object.entries(x.metrics || {}).map(([k, v]) => [k, typeof v === 'number' ? +v.toPrecision(5) : v]);
+  const metrics = mv.map(([k, v]) => `${k}=${v}`).join(' ');
   const old = outdatedOf(r).length ? ' ' + oldBadge(x.id, outdatedOf(r)) : '';
   return `<td class="rc${app.runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${runBadge(x.state)}${warm ? warmBadge(r) : ''}${old}
-    ${info === null ? `<span class="why waits">${waitsHtml(x.waits)}</span>` : `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${esc(info)}</span>`}${metrics ? `<span class="why mono">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
+    ${info === null ? `<span class="why waits">${waitsHtml(x.waits)}</span>` : `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${esc(info)}</span>`}${metrics ? `<span class="why mono" title="${esc(mv.map(([k, v]) => `${k} = ${v}`).join('\n'))}">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
 // the tabs Runs and Builds: their machine select is the study's "on" (what the actions act on: they show that)
 function onFilter(items, what) {
@@ -338,6 +339,18 @@ function missingWhy(r, m) {
   const pr = (r.run.problems || []).find(x => String(x).startsWith(m + ':'));
   return pr ? String(pr) : r.run.state !== 'completed' ? `no ${m}: the run ${r.run.state}` : `no ${m}`;
 }
+// when a run ran, by its state (ended, started, submitted, queued): [text, title with all its times]
+function runWhen(x) {
+  const t = RUN_ENDED.includes(x.state) ? ['ended', x.finished] : x.state === 'running' ? ['started', x.started]
+    : ['pending', 'submitting'].includes(x.state) ? ['submitted', x.submitted] : x.state === 'waiting' ? ['queued', x.queued] : ['', null];
+  return [t[1] ? `${t[0]} ${ago(t[1])}` : '', ['queued', 'submitted', 'started', 'finished'].filter(k => x[k]).map(k => `${k}: ${fmtWhen(x[k])}`).join('\n')];
+}
+// a run's values in its detail (several points in one run: theirs are in Results)
+function runValsHtml(x) {
+  if (x.points) return x.points.some(p => Object.keys(p.metrics || {}).length) ? `<div class="meta runvals">values: of its ${x.points.length} points (Results)</div>` : '';
+  const es = Object.entries(x.metrics || {});
+  return es.length ? `<div class="meta runvals">values: ${es.map(([k, v]) => `${esc(colName(k))} = ${typeof v === 'number' ? +v.toPrecision(5) : esc(v)}${unitOf(k) ? ' ' + esc(unitOf(k)) : ''}`).join(' · ')}</div>` : '';
+}
 // A run of the plan as the rows of the results: itself, or (values in one run) one per point, with its values and metrics
 const pointsOf = r => r.run && r.run.points ? r.run.points.map(p => ({...r, slug: p.slug, values: {...r.values, ...p.values, ...(p.computed || {})}, in: p.in,
   run: {...r.run, metrics: p.metrics || {}, problems: p.problems || []}})) : [r];
@@ -348,12 +361,13 @@ function runLogHtml(d) {
   if (!r) return '';
   const x = r.run, L = app.runLog || {};
   return `<div id="run-detail" style="margin-top:12px"><div class="row"><b id="run-head" tabindex="-1">${esc(tT(r.target))} · ${esc(r.slug)}${manyReps(d) ? ' · rep ' + r.rep : ''}</b>${warmBadge(r)}${runBadge(x.state)}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}
-      <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}</span>
+      <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}${(([t, tip]) => t ? ` · <span title="${esc(tip)}">${t}</span>` : '')(runWhen(x))}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone && d.kept ? '' : r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : d.kept ? `<button class="small" data-run="again1" title="Try this run again as a trial run of the trial now: with the study as it is now (the trial now is kept first, if it replaces a run of it)">Try again</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? `Cancel this ${d.trial ? 'trial ' : ''}run (scancel; the shell launcher: skips it)` : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : d.trial ? 'Submit this trial run again: the new run replaces its data (the files copied back, its values in the results)' : 'Run it once more: a new run of its point (of its points the study has), the next repeat; this one stays as it ran'}">${d.trial ? 'Try again' : 'Run again'}</button>`}
         <button class="small" data-run="move1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : d.trial ? `Make it a real run: the next repeat of its point in the real runs, in the results; ${d.kept ? 'its files copied back move along (its directory on the machine is the trial\'s now)' : 'its directory on the machine and its files copied back move along'} (asks first)` : 'Make it a trial run of the trial now: out of the results, the first repeat of its point free in the trial; its directory on the machine and its files copied back move along (asks first)'}">${d.trial ? 'Make real run' : 'Make trial run'}</button>
         <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : d.kept ? `Delete this run from kept trial ${d.kept}: its files copied back here and its values (the trial now and the other kept trials keep theirs)` : d.trial ? 'Delete the trial data of this run: its directory on the machine, its files copied back, its row in the trial results and its state (asks first); the point is new again in the trials' : 'Delete this run: its directory on the machine, its files copied back, its row in the results and its state go (asks first); the other runs of its point stay'}">${d.trial ? 'Delete trial data' : 'Delete'}</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}
         ${closeBtn('data-run="closelog"', 'Close the run', 'small', 'Close (Esc)')}</span></div>
+    ${runValsHtml(x)}
     ${copyingBack(x) ? `<div class="banner info" style="margin:6px 0">It ended ${agoT(x.finished || x.copying)}: its files are being copied back (since ${fmtSecs(Date.now() / 1000 - x.copying)}), its values taken then. Until they are here: as they are on the machine.</div>` : ''}
     ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files${d.trial ? ', its values in the trial results' : ''}) until ${d.trial ? 'Delete trial data' : 'Delete'}; it cannot be ${d.trial ? 'tried' : 'run'} again as it is.</div>` : ''}
     ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true)}${x.reason ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}

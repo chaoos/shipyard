@@ -2,7 +2,7 @@
 left dropped); the list of studies in view (sticky, its own scroll, the study chosen in its sight; narrow: a short box
 above the study; the filter, two lines a study, the deleted ones readable); the points chosen (a box ticks all
 repeats of its point, tick-all, shift-click ranges, clear); the counts of the list and the header the same; the
-outdated runs counted as runs, their tick per study."""
+outdated runs counted as runs, their tick per study; a run's detail: when it ran, its values."""
 
 import json
 import re
@@ -511,6 +511,17 @@ class RunsPageTest(Runs, PageTest):
     expect(pg.locator("#run-detail")).to_have_count(0)
     self.assertTrue(self.focus_in_cell(pg, rid))
     self.assertNotIn("/run/", pg.evaluate("location.hash"))
+
+  def test_detail_when_and_values(self):
+    """A run's detail: when it ended (its times in the title), the values it gave; the cell's values in a title too."""
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    rid = self.run_id()
+    self.open_run(pg, rid)
+    meta = pg.locator("#run-detail > .row > span.meta").first
+    expect(meta).to_contain_text("ended")
+    self.assertIn("finished:", meta.locator("span[title*='finished:']").get_attribute("title"))
+    expect(pg.locator("#run-detail .runvals")).to_contain_text("time = 0.5")
+    self.assertIn("time = 0.5", pg.locator(f'#run-view td.rc[data-rid="{rid}"] .why.mono').get_attribute("title"))
 
   def test_route_reveals_run(self):
     """A run's route (a link, back): its detail in sight and focused, as when clicked."""

@@ -264,3 +264,4 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 @media (prefers-reduced-motion: no-preference) { .toast { animation: toastin .15s ease-out; } }
 @keyframes toastin { from { opacity: 0; transform: translateY(6px); } }
 .firstrun ol { margin: 6px 0 6px 18px; } .firstrun li.done { color: var(--muted); } .firstrun > p:first-child { margin-top: 0; } .firstrun li a { white-space: nowrap; }
+.runvals { margin: 2px 0; overflow-wrap: anywhere; }
