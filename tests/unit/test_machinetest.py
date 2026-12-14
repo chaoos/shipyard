@@ -41,3 +41,20 @@ class MachineTestTest(YardCase):
     with self.assertRaises(FieldError) as c:
       self.y.test_machine(None, form={"title": "local", "envs": {"default": {}}})
     self.assertEqual(c.exception.path, ["title"])
+
+  def test_wrapper_missing(self):
+    """An environment whose wrapper does not run: ✗ (no fingerprint), with what it said."""
+    form = to_form("machines", self.y.config().machines["local"])
+    form["envs"]["default"]["wrapper"] = "no-such-wrapper --"
+    e = self.y.test_machine("local", form=form)["envs"][0]
+    self.assertFalse(e["ok"])
+    self.assertIn("did not run", e["problem"])
+    self.assertIn("no-such-wrapper", e["problem"])
+
+  def test_no_environment(self):
+    """A machine without environments: ssh, the root and git (not a timeout of 0 s), and that it has none."""
+    r = self.y.test_machine(None, raw='[machines.noenv]\ntitle = "No env"\n')
+    self.assertEqual(r["envs"], [])
+    self.assertIn("git version", r["output"])
+    self.assertIn("has no environment yet", r["output"])
+    self.assertFalse((self.sb.cfg_dir / "machines/noenv.toml").exists())

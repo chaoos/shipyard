@@ -50,12 +50,15 @@ rm -rf "$d"
 ''')
     res = m.sh(f'''echo "root: {root}"
 echo "git: $(git --version 2>&1)"
-''' + "".join(blocks), timeout=180 * len(blocks)).decode("utf-8", "replace").strip()
+''' + "".join(blocks), timeout=60 + 180 * len(blocks)).decode("utf-8", "replace").strip()  # (60: none, still ssh, root and git)
     head, *chunks = res.split(MARK + " env ")
     out, envs = head.strip(), []
     for chunk in chunks:  # (each environment's: the line that says it did not load, if it did not)
       e, _, body = chunk.partition("\n")
-      bad = next((l.strip() for l in body.splitlines() if l.startswith("env: loading failed")), None)
+      lines = [l.strip() for l in body.splitlines() if l.strip()]
+      bad = next((l for l in lines if l.startswith("env: loading failed")), None)
+      if not bad and not any(l.startswith("host ") for l in lines):  # (no fingerprint: it did not run, its wrapper, say)
+        bad = "did not run" + (f": {lines[-1]}" if lines else "")
       envs.append({"env": e, "ok": not bad, "problem": bad})
       out += f"\n\n--- environment {e}\n" + body.strip()
     if not targets:
