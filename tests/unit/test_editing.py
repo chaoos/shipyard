@@ -621,11 +621,23 @@ class ConfigDraftTest(YardCase):
     r = self.y.config_draft("codes", "demo", form=self.demo(cmake={"options": {"FAST": "ON"}}))
     self.assertEqual(r["stale"], [{"code": "demo", "machine": "local%gnu", "variant": "default"}])  # (not local%default: never built)
     self.assertEqual((self.target(r, "local%gnu")["stale"], self.target(r, "local%default")["stale"]), (True, False))
+    self.assertEqual((self.target(r, "local%gnu")["changes"], self.target(r, "local%default")["changes"]), (True, True))
+    self.assertFalse(self.y.config_draft("codes", "demo", form=self.demo())["targets"][0]["changes"])
     self.assertTrue(r["changed"])
     f = r["files"][0]
     self.assertEqual((f["action"], f["same"]), ("write", False))
     self.assertEqual([x for x in f["diff"] if x.startswith("+cmake")], ['+cmake = { options = { FAST = "ON" } }'])
     self.assertEqual(f["diff"][0][:3], "@@ ")  # (the lines from the first hunk on: as history_diff's)
+
+  def test_a_machine_as_it_is_is_the_same(self):
+    """A machine's form as it is: its file the same (its layout aside); with another description: not, and the line
+    in its diff."""
+    form = to_form("machines", self.y.config().machines["local"])
+    own = self.y.config_draft("machines", "local", form=form)["files"][0]
+    self.assertEqual((own["file"], own["same"]), (str(self.sb.cfg_dir / "machines" / "local.toml"), True))
+    own = self.y.config_draft("machines", "local", form=dict(form, description="Z"))["files"][0]
+    self.assertFalse(own["same"])
+    self.assertIn('+description = "Z"', own["diff"])
 
   def test_bad_toml_is_said_not_raised(self):
     r = self.y.config_draft("codes", "demo", raw="[codes.demo")

@@ -1,9 +1,11 @@
 """The form of a code (#/config/codes/ID) against machines with vars and several environments: what its by tables
 are for (the builds of the code, as its Where step and variants are now), which steps are flagged, the builds that
-would fail (Summary, steps, the builds to choose from)."""
+would fail (Summary, steps, the builds to choose from); what Save changes (its diff, the builds that go stale, 'Nothing
+changed')."""
 
 import json
 import re
+import time
 import unittest
 
 from tests.e2e.base import PageTest, expect
@@ -61,6 +63,28 @@ class CodeFormTest(ConfigHelpers, PageTest):
       [codes.presetcode.variants.mine.cmake]
       preset = "mine"
       """)
+
+    # written by hand (not in the form's layout), built on gpua: an option of the amd block makes that build stale
+    for code in ("stalecode", "savedcode"):
+      sb.write(f"codes/{code}.toml", f"""\
+        # by hand
+        [codes.{code}]
+        build_system = "cmake"  # (before path: not the form's order)
+        path = "{sb.code}"
+        machines = ["gpua", "gpun"]
+        [codes.{code}.by.gpu.amd.cmake]
+        options = {{ A = "1" }}
+        [codes.{code}.by.gpu.default.cmake]
+        options = {{ B = "1" }}
+        """)
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        for code in ("stalecode", "savedcode"):
+          y.x("INSERT INTO builds (code, machine, variant, state, kind, queued, finished) VALUES (?, ?, ?, ?, ?, ?, ?)",
+              (code, "gpua%default", "default", "done", "build", time.time() - 5, time.time()))
+      finally:
+        y.db.close()
 
   @staticmethod
   def by(pg, i):
@@ -120,6 +144,71 @@ class CodeFormTest(ConfigHelpers, PageTest):
     expect(pg.locator('#cph-target option[value=\'["gpua%default","default"]\']')).to_have_text("gpua%default")
     banner.locator("[data-cstep]").click()
     expect(pg.locator(f'{EDITOR} [data-cpanel="variants"]')).to_be_visible()
+    self.assertNoPageErrors(pg)
+
+  def amd_option(self, pg, value):
+    """The amd block's CMake options (by gpu = amd) set to value."""
+    self.step(pg, "by")
+    amd = self.by(pg, 0)
+    if "closed" in (amd.get_attribute("class") or ""):
+      amd.locator(":scope > .row").click()
+    bs = amd.locator('details.bsys[data-sys="cmake"]')
+    if bs.get_attribute("open") is None:
+      bs.locator("summary").first.click()
+    bs.locator('textarea[data-c="options"]').fill(value)
+
+  def builds_row(self, pg):
+    return pg.locator("#cfg-summary tr", has=pg.locator("th", has_text=re.compile(r"^builds$")))
+
+  def test_summary_shows_what_changes(self):
+    """An option of the amd block changed: the Summary shows the line in the file's diff, the build it makes stale (a
+    link to its cell); Commands says it of the build it shows."""
+    pg = self.edit("#/config/codes/stalecode")
+    self.amd_option(pg, "A = 2")
+    self.step(pg, "summary")
+    box = pg.locator("#cfg-summary")
+    expect(box.locator(".subhead", has_text="What Save changes")).to_have_count(1)
+    f = box.locator(".vhfile", has_text="codes/stalecode.toml")
+    expect(f).to_contain_text("changed")
+    expect(f.locator(".sdiff .da", has_text=re.compile(r'\bA = "?2'))).to_have_count(1)
+    row = self.builds_row(pg)
+    expect(row).to_contain_text("stale with it: 1 of 3 — gpua%default")
+    expect(row.locator("a", has_text="gpua%default")).to_have_attribute("href", "#stalecode@gpua%25default")
+    expect(box).to_contain_text("✓ Ready")
+    expect(box).not_to_contain_text("Nothing changed")
+    pg.locator(f"{EDITOR} [data-cmd-open]").click()
+    pg.locator("#cmd-target").select_option('["gpua%default","default"]')
+    expect(pg.locator("#cmd-change")).to_have_text("· stale with this change")
+    pg.locator("#cmd-target").select_option('["gpun%default","default"]')
+    expect(pg.locator("#cmd-change")).to_have_text("· unchanged")
+    self.assertNoPageErrors(pg)
+
+  def test_summary_no_changes(self):
+    """Untouched, its file not in the form's layout: 'Nothing changed' (in place of Ready), the layout's diff folded,
+    no build stale, Save there."""
+    pg = self.edit("#/config/codes/stalecode")
+    self.step(pg, "summary")
+    box = pg.locator("#cfg-summary")
+    expect(box.locator(".banner.info")).to_have_text("Nothing changed since it was saved: Save writes it again (in the form's "
+                                                     "layout, without the comments of the file).")
+    expect(box).not_to_contain_text("✓ Ready")
+    f = box.locator(".vhfile", has_text="codes/stalecode.toml")
+    expect(f).to_contain_text("the same values")
+    fold = f.locator("details")
+    expect(fold.locator("summary")).to_have_text("layout only, its comments go")
+    expect(fold).not_to_have_attribute("open", "")
+    expect(fold.locator(".sdiff .dr", has_text="# by hand")).to_be_hidden()
+    expect(self.builds_row(pg)).to_contain_text("none of its 3 builds becomes stale")
+    expect(pg.locator(f'{EDITOR} .ehead button[data-cfg="save"]')).to_be_enabled()
+    self.assertNoPageErrors(pg)
+
+  def test_save_says_which_builds_go_stale(self):
+    pg = self.edit("#/config/codes/savedcode")
+    self.amd_option(pg, "A = 3")
+    self.step(pg, "summary")
+    expect(self.builds_row(pg)).to_contain_text("stale with it: 1 of 3")
+    self.save(pg)
+    expect(pg.locator("#toasts .toast").last).to_contain_text("1 build stale: savedcode on gpua%default.")
     self.assertNoPageErrors(pg)
 
 

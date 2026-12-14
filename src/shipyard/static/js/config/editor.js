@@ -17,6 +17,7 @@ import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
+import {staleNote} from './summary.js';
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
@@ -247,12 +248,13 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       if (app.cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: r0.n || c.restore || null, restore_of: r0.of || c.restore_of || null, renames: c.renames || null};
       else body = {form: gatherForm(), restore: c.restore || null, restore_of: c.restore_of || null};
       if (name) Object.assign(body, {base: app.cfgBase, force});
+      const l = cfgDraft.last, stale = l && JSON.stringify(l.body) === JSON.stringify(cfgDraftBody()) ? staleNote(l.result) : '';  // (the draft of what is saved)
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
       app.cfgDirty = false; app.cfgShown = null; app.cfgRestore = null; app.cfgCarry = null;
       const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
       const some = xs => xs.slice(0, 5).join(', ') + (xs.length > 5 ? ` and ${xs.length - 5} more` : ''), of = k => (r.also || []).filter(a => a.kind === k).map(a => a.title);
       const also = r.also && r.also.length ? ` Also rewritten: ${[of('codes').length ? 'codes ' + some(of('codes')) : '', of('studies').length ? 'studies ' + some(of('studies')) : ''].filter(Boolean).join('; ')}.` : '';
-      toast(`Saved ${r.title}: ${r.file}.` + moved + also, moved || also ? 8000 : 3000);
+      toast(`Saved ${r.title}: ${r.file}.` + stale + moved + also, moved || also ? 8000 : stale ? 6000 : 3000);
       await loadConfig();
       if (r.id !== name) go({view: 'config', kind, name: r.id, tab: app.cfgTab}, {push: false});  // (added: its id given, in place of the new one; on the tab it was saved from)
     } else if (what === 'delete') {

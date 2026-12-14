@@ -12,6 +12,7 @@ import {cfgDraft, draftFailing, draftWorse, errStep} from './draft.js';
 import {cfgChanged, gatherForm} from './editor.js';
 import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
 import {cfgData} from './list.js';
+import {buildsImpact, nothingChanged, nothingHtml, saveFilesHtml} from './summary.js';
 import {pathOf} from './tomlpath.js';
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
 // page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
@@ -160,17 +161,19 @@ export function cfgSummary(d = null) {
       + row('variants', 'variants', Object.entries(f.variants || {}).map(([v, l]) => `<div><b>${esc(v)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary({...l, description: ''})}</div>`).join(''))
       + row('running studies', 'run', run || '<span class="meta">as for the machine</span>');
   }
+  const impact = buildsImpact(d, kind, name || (d && d.id));
+  if (impact) rows += kind === 'codes' ? row('builds', 'where', impact) : row('builds there', 'envs', impact);
   const head = () => missing.length ? `<div class="banner err">Still missing: ${missing.map(([w, st]) => `<a data-cstep="${st}">${esc(w)}</a>`).join(', ')}</div>` : '';
   const warns = warn.map(([w, st]) => `<div class="banner warn"><a data-cstep="${st}">${esc(w)}</a></div>`).join('');
   const fails = draftFailing(d), worse = new Set(d && !d.fail ? draftWorse(d) : []), works = !missing.length && d && !d.error && !d.fail;
+  const files = saveFilesHtml(d, isNew);
   const generic = d && (d.fail || (d.error && ((d.errors || []).length || !worse.size)));  // (what the builds' banners do not say)
   box.innerHTML = head() + (generic ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
     + failBanners(fails, worse, (d && d.targets || []).length, kind, name || (d && d.id), isNew)
-    + warns + (works && !fails.length ? `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>`
+    + warns + (works && !fails.length ? nothingChanged(d) ? nothingHtml(d, isNew) : `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>`
       : works ? `<div class="banner info">✓ ${isNew ? 'Add' : 'Save'} works, but ${fails.length > 1 ? fails.length + ' builds fail' : '1 build fails'} (above).</div>` : '')
+    + (files ? files + `<div class="subhead">The ${kind === 'machines' ? 'machine' : 'code'}</div>` : '')
     + `<table class="kv">${rows}</table>`
-    + (d && (d.files || []).some(x => x.why) ? `<div class="subhead">${isNew ? 'Add' : 'Save'} also changes</div>`
-      + d.files.filter(x => x.why).map(x => `<div class="meta"><code>${esc(x.file)}</code>: ${esc(x.why)}</div>`).join('') : '')
     + (d && d.toml ? `<div class="subhead">As TOML <span class="help">what ${isNew ? 'Add' : 'Save'} writes${d.file ? ` into <code>${esc(d.file)}</code>` : ''}${isNew ? '' : ' (without the comments the file has)'}</span></div><pre data-lang="toml">${esc(d.toml)}</pre>`
       : !d ? '<p class="meta pulse">checking…</p>' : '');
 }

@@ -54,9 +54,13 @@ class EnvRenameTest(ConfigHelpers, PageTest):
     block.locator("[data-key]").fill("gnu")
     self.step(pg, "summary")
     box = pg.locator("#cfg-summary")
-    expect(box.locator(".subhead", has_text="Save also changes")).to_have_count(1)
-    expect(box.locator(".meta", has_text=str(code))).to_have_text(f"{code}: machines")
-    expect(box.locator(".meta", has_text=str(study))).to_have_text(f"{study}: targets")
+    expect(box.locator(".subhead", has_text="What Save changes")).to_have_count(1)
+    files = box.locator(".vhfile")
+    expect(files.nth(0).locator("code").first).to_have_text(str(self.cfg("machines/named.toml")))  # (its own first)
+    for i, f, why, line in ((1, code, "machines", '+machines = ["named%gnu"]  # only there'), (2, study, "targets", '+targets = ["named%gnu"]  # there')):
+      expect(files.nth(i).locator("code").first).to_have_text(str(f))
+      expect(files.nth(i).locator(".meta").first).to_have_text(f"changed: {why}")
+      expect(files.nth(i).locator(".sdiff .da > span:last-child")).to_have_text([line])
     r = self.save(pg)
     self.assertEqual(r["also"], [
       {"file": str(code), "kind": "codes", "name": "namedcode", "title": "Named code", "why": "machines"},

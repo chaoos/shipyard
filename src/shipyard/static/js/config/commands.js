@@ -9,6 +9,7 @@ import {gatherForm, gatherLayer} from './editor.js';
 import {explainHtml} from './explain.js';
 import {EMPTY_LAYER, onBlock, subKey, subOpen, subSumOf} from './layers.js';
 import {cfgFlowsRender, cfgGoStep, cfgPhRender} from './steps.js';
+import {buildChange} from './summary.js';
 // The code form's command panel: how the commands of one of its builds come about with the form as it is (not
 // saved), updated as you type.
 export let cmdOpen = false;
@@ -16,7 +17,7 @@ let cmdWant = {machine: null, variant: null}, cmdTimer = null, cmdSeq = 0;
 export function cmdPanelHtml() {
   return `<div id="cmdpanel"><div class="row"><b>Commands</b><select id="cmd-target" title="the build shown">${(app.cmdData && app.cmdData.targets || []).map(([m, v]) =>
       `<option value="${esc(JSON.stringify([m, v]))}" ${app.cmdData.machine === m && app.cmdData.variant === v ? 'selected' : ''}>${esc(tT(m))}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>
-    <span class="meta" id="cmd-state"></span><span style="margin-left:auto">${closeBtn('data-cmd-close', 'Close', 'small', 'Close (Esc)')}</span></div>
+    <span class="meta" id="cmd-state"></span><span class="meta" id="cmd-change"></span><span style="margin-left:auto">${closeBtn('data-cmd-close', 'Close', 'small', 'Close (Esc)')}</span></div>
     <p class="help">With the settings as they are in the form, not saved yet: how the commands of this build come about.</p>
     <div id="cmd-body"><p class="meta">Loading…</p></div></div>`;
 }
@@ -34,9 +35,11 @@ export function cmdPanelRender() {
   cmdTargetsMark();
 }
 // The builds to choose from (Commands', the placeholders'): ' ✗' after one that fails in the last draft check, its
-// message as its title
+// message as its title; beside the one Commands shows: whether it goes stale with it
 export function cmdTargetsMark() {
   const d = app.cfgDraftRes, me = app.cfgSel && (app.cfgSel.name || (d && d.id));
+  const ch = $('#cmd-change');
+  if (ch) [ch.textContent, ch.title] = app.cmdData ? buildChange(d, me, app.cmdData.machine, app.cmdData.variant) : ['', ''];
   const bad = new Map(draftFailing(d).filter(t => t.code === me).map(t => [JSON.stringify([t.machine, t.variant]), t.error]));
   for (const o of document.querySelectorAll('#cmd-target option, #cph-target option')) {
     if (o.dataset.l === undefined) o.dataset.l = o.textContent;

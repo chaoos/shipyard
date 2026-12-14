@@ -81,6 +81,13 @@ class ConfigPageTest(ConfigHelpers, PageTest):
       [codes.titledcode.variants.v]
       machines = ["titled"]
       """)
+    # a machine written by hand (jobs before root: not the form's order), for the Summary of what Save changes only
+    sb.write("machines/sumbox.toml", f"""\
+      [machines.sumbox]
+      jobs = 1
+      root = "{sb.tmp / 'sumbox-root'}"
+      [machines.sumbox.envs.default]
+      """)
     # a code with a variant that does not resolve, as saved
     sb.write("codes/presetcode.toml", f"""\
       [codes.presetcode]
@@ -626,7 +633,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.field(pg, "machine", "title").fill("newbox")
     self.field(pg, "machine", "root").fill(str(root))
     self.step(pg, "summary")
-    expect(pg.locator("#cfg-summary pre")).to_contain_text(re.compile(rf'\[machines\.{n}\]\s*title = "newbox"'))
+    expect(pg.locator("#cfg-summary pre[data-lang=toml]")).to_contain_text(re.compile(rf'\[machines\.{n}\]\s*title = "newbox"'))
     expect(pg.locator("#cfg-summary")).to_contain_text("Ready")
     self.assertFalse(f.exists())  # (the Summary writes nothing)
     r = self.save(pg)
@@ -761,10 +768,37 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     """A variant that does not resolve as saved too (Save does not refuse it): not 'Ready'."""
     pg = self.edit("#/config/codes/presetcode/summary")
     box = pg.locator("#cfg-summary")
-    expect(box.locator("pre")).to_contain_text("[codes.presetcode]")
+    expect(box.locator("pre[data-lang=toml]")).to_contain_text("[codes.presetcode]")
     expect(box.locator(".banner.warn")).to_contain_text("nosuch")
     expect(box.locator(".banner.warn")).to_contain_text("already so before this change")
     expect(box).not_to_contain_text("Ready")
+
+  def test_summary_shows_what_save_changes(self):
+    """Untouched: 'Nothing changed' in place of Ready; another description: Ready, and its line in the diff of its
+    file; a code's build type likewise (nothing saved)."""
+    f = self.cfg("machines/sumbox.toml")
+    was = f.read_text()
+    pg = self.edit("#/config/machines/sumbox/summary")
+    box = pg.locator("#cfg-summary")
+    expect(box.locator(".banner.info")).to_have_text("Nothing changed since it was saved: Save writes it again (in the form's layout).")
+    expect(box).not_to_contain_text("✓ Ready")
+    expect(box.locator(".vhfile", has_text=str(f))).to_contain_text("the same values")
+    self.step(pg, "machine")
+    self.field(pg, "machine", "description").fill("Z")
+    self.step(pg, "summary")
+    expect(box).to_contain_text("✓ Ready")
+    expect(box).not_to_contain_text("Nothing changed")
+    file = box.locator(".vhfile", has=pg.locator(".sdiff .da", has_text='description = "Z"'))
+    expect(file.locator("code").first).to_have_text(str(f))
+    expect(file).to_contain_text("changed")
+    expect(box.locator("tr", has_text="builds there")).to_have_count(0)  # (no code builds there)
+    pg = self.edit("#/config/codes/formcode")
+    self.step(pg, "build")
+    self.field(pg, "build", "build_type").fill("RelWithDebInfo")
+    self.step(pg, "summary")
+    expect(pg.locator("#cfg-summary .sdiff .da", has_text='build_type = "RelWithDebInfo"')).to_have_count(1)
+    self.assertNotIn("RelWithDebInfo", self.cfg("codes/formcode.toml").read_text())
+    self.assertEqual(f.read_text(), was)
 
   def test_renamed_variant_failing_as_before_not_refused(self):
     """A variant renamed that does not resolve as saved either (its error names it anew): Save does not refuse it, the

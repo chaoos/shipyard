@@ -304,9 +304,9 @@ class Editing(Impact):
     """A machine or code as the page's form (or TOML) has it, checked as Save checks it, nothing written (its
     Summary). It never raises for a problem of the draft (only NotFound). {toml, file, name and id (a new one's: the
     next number), errors [{msg, path, step}] (what Save refuses before the builds), error (the first, or the first
-    build Save refuses), targets [{code, machine, variant, error, was, stale, new}] (the builds of the code, or on the
-    machine, and any other that fails anew: error with it, was as saved; stale: its recipe changes and it was built;
-    new: no such build as saved), dropped and stale [{code, machine, variant}] (no longer built; to build again),
+    build Save refuses), targets [{code, machine, variant, error, was, stale, changes, new}] (the builds of the code, or
+    on the machine, and any other that fails anew: error with it, was as saved; changes: its recipe changes; stale: and
+    it was built; new: no such build as saved), dropped and stale [{code, machine, variant}] (no longer built; to build again),
     files [{file, action (write, create, remove; unchanged: a note only), diff [lines], same (its own file: what it holds
     stays), why (a code or study a rename rewrites: what in it)}], changed
     (a file's text changes), base (entity_base now), stale_base (base given, and it changed since), form (of raw)}.
@@ -365,11 +365,13 @@ class Editing(Impact):
         o = was_key(k)
         seen.add(o)
         w = before.get(o)
-        stale = bool(w and "recipe" in w and "recipe" in r and w["recipe"] != r["recipe"] and self.last(*o) is not None)
+        changes = bool(w and "recipe" in w and "recipe" in r and w["recipe"] != r["recipe"])
+        stale = changes and self.last(*o) is not None
         if stale:
           out["stale"].append(as_dict(k))
         if mine(k) or (r.get("error") and r.get("error") != (w or {}).get("error")):
-          out["targets"].append(dict(as_dict(k), error=r.get("error"), was=(w or {}).get("error"), stale=stale, new=w is None))
+          out["targets"].append(dict(as_dict(k), error=r.get("error"), was=(w or {}).get("error"), stale=stale, changes=changes,
+                                     new=w is None))
       out["dropped"] = [as_dict(k) for k in before if k not in seen and (k[0] == name if kind == "codes" else base_of(k[1]) == name)]
       return out
 
