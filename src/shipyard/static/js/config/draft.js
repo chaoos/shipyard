@@ -6,15 +6,16 @@ import {drafter} from '../lib/draft.js';
 import {$} from '../lib/util.js';
 import {gatherForm} from './editor.js';
 import {cfgStepMarks, cfgSummary} from './steps.js';
+export const cfgDraftUrl = () => `/api/config-draft/${app.cfgSel.kind}`;
+export function cfgDraftBody() {  // (the form or TOML shown, as sent; null: no editor drawn. The TOML carried from the form: its renames)
+  const s = app.cfgSel;
+  if (!s || !app.cfgShown) return null;
+  const orig = s.name || '', base = app.cfgBase, c = app.cfgCarry;
+  if (app.cfgTab === 'toml') { const r = $('#cfg-raw'); return r ? {raw: r.value, orig, base, ...(c && c.renames ? {renames: c.renames} : {})} : null; }
+  return app.cfgTab === 'form' && $('#cfg-editor .editor') ? {form: gatherForm(), orig, base} : null;
+}
 export const cfgDraft = drafter({
-  url: () => `/api/config-draft/${app.cfgSel.kind}`,
-  body: () => {
-    const s = app.cfgSel;
-    if (!s || !app.cfgShown) return null;  // (no editor drawn)
-    const orig = s.name || '', base = app.cfgBase;
-    if (app.cfgTab === 'toml') { const r = $('#cfg-raw'); return r ? {raw: r.value, orig, base} : null; }
-    return app.cfgTab === 'form' && $('#cfg-editor .editor') ? {form: gatherForm(), orig, base} : null;
-  },
+  url: cfgDraftUrl, body: cfgDraftBody,
   apply: (d, sent) => { app.cfgDraftRes = d; cfgDraftApply(d, sent); },
 });
 export function cfgDraftReset() {  // (another editor drawn: nothing of the one before)

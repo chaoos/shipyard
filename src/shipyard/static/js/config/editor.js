@@ -12,7 +12,7 @@ import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} f
 import {canLeave, go, syncRoute, view} from '../nav.js';
 import {BS, bsMode, bsOffer} from './buildsys.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh} from './commands.js';
-import {cfgDraft, cfgDraftReset} from './draft.js';
+import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgMarks, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
@@ -26,6 +26,9 @@ export function renderCfgEditor() {
   if (app.cfgShown === key) return;  // (keeps what is being typed)
   cfgDraftReset();
   if (app.cfgRestore && (app.cfgRestore.key !== `${kind}/${name || ''}` || app.cfgTab !== 'toml')) app.cfgRestore = null;
+  const cc = app.cfgCarry;  // (the other tab's changes: on the tab they were carried to only)
+  if (cc && (cc.key !== `${kind}/${name || ''}` || app.cfgTab !== (cc.from === 'form' ? 'toml' : 'form'))) app.cfgCarry = null;
+  const carry = app.cfgCarry;
   const kept = isNew && app.cfgRestore && (app.cfgRestore.raw.match(new RegExp(`^\\s*\\[${kind}\\.([\\w-]+)`, 'm')) || [])[1];  // (a removed one restored: its own)
   const id = name || kept || (cfgData.next_id || {})[kind] || 'ID', what = kind.slice(0, -1);  // (a new one's: the next number, given when added)
   app.cfgShown = key; app.cfgBase = e ? e.base : null; app.cfgDirty = false; app.cfgOut = '';
@@ -36,20 +39,22 @@ export function renderCfgEditor() {
   }
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
   if (app.cfgStepOf !== kind + '/' + name) { app.cfgStep = ''; app.cfgStepOf = kind + '/' + name; }
-  const f = e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
+  const f = carry ? carry.form : e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
     : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
   const file = e ? (e.alone ? `<div class="meta">file <code>${esc(e.file)}</code></div>`
     : `<div class="meta">defined in <code>${esc(e.file)}</code> with others: saving moves it into <code>${esc(cfgData.dir)}/${kind}/${esc(name)}.toml</code> (the rest of that file stays as it is)</div>`)
     : `<div class="meta">goes into <code>${esc(cfgData.dir)}/${kind}/${esc(id)}.toml</code></div>`;
+  const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
   let body;
   if (app.cfgTab === 'history') {
     body = `<p class="help">Each save of the ${kind.slice(0, -1)} is a version (from the form, the TOML, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the TOML tab, not saved: <b>Save</b> there makes it the current one (checked as a whole first).</p>
       <div class="vhist">${vhistHtml(kind, name)}</div>`;
   } else if (app.cfgTab === 'toml') {
-    const raw = app.cfgRestore ? app.cfgRestore.raw : e ? e.raw : (kind === 'machines' ? `[machines.${id}]\ntitle = ""         # the name shown\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.${id}.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n`
+    const raw = app.cfgRestore ? app.cfgRestore.raw : carry ? carry.raw : e ? e.raw : (kind === 'machines' ? `[machines.${id}]\ntitle = ""         # the name shown\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.${id}.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n`
       : `[codes.${id}]\ntitle = ""  # the name shown\npath = ""   # the local clone, e.g. ~/projects/quda\nbuild = \'\'\'\n\n\'\'\'\n`);
     body = `${app.cfgRestore ? `<div class="banner info" style="margin:8px 0">${app.cfgRestore.of ? `Version ${app.cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(app.cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a data-hback>Start empty instead</a>`
       : `Version ${app.cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a>`}</div>` : ''}
+      ${carry ? `<div class="banner info" style="margin:8px 0">From the form, not saved${comments ? ': the file\'s comments are not in it' : ''}. <a data-hback>The TOML as saved</a></div>` : ''}
       <p class="help">The ${what} as TOML: comments stay. The tables must all be <code>[${kind}.ID…]</code> of this one ${what}. The id (the table's key) is chosen once and never changes; its title can.</p>
       <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>
       <div id="cfg-check" class="meta" role="status" aria-live="polite">checking…</div>`;
@@ -89,7 +94,6 @@ export function renderCfgEditor() {
       variants: `<div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>`,
       run: `<div class="fields">${runFields(f, 'of the machine and environment')}</div>`});
   }
-  const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
   const withCmd = cmdOpen && kind === 'codes' && app.cfgTab !== 'history';  // (kept open: back on the form, there again)
   ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
     <div class="ehead"><div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(e.title || name)}</h3>
@@ -104,12 +108,17 @@ export function renderCfgEditor() {
     ${file}<div id="cfg-out" role="alert"></div></div>
     <div class="tabs"><a class="${app.cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${app.cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a>${isNew ? '' : `<a class="${app.cfgTab === 'history' ? 'on' : ''}" data-ctab="history" title="Its versions: each save one, what it changed, restoring one">History</a>`}</div>
     ${app.cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
+    ${app.cfgTab === 'form' && carry ? `<div class="banner info" style="margin:8px 0">From the TOML, not saved. <a data-hback>The form as saved</a></div>` : ''}
     ${kind === 'codes' && app.cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
     <div id="cfg-clean"></div><div id="cfg-test"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
   eheadWatch(ed);
   ed.querySelectorAll('.fields').forEach(syncSource);
+  if (carry && carry.renames && app.cfgTab === 'form') {  // (renamed in the form before: still renamed, its builds go along)
+    const back = Object.fromEntries(Object.entries(carry.renames).map(([o, n]) => [n, o]));
+    ed.querySelectorAll('.sub[data-layer=envs] [data-key], .sub[data-layer=variants] [data-key]').forEach(k => { if (k.value in back && back[k.value]) k.dataset.orig = back[k.value]; });
+  }
   if (app.cfgTab === 'history') vhistLoad(kind, name);
-  if (app.cfgRestore) app.cfgDirty = true;
+  if (app.cfgRestore || carry) app.cfgDirty = true;
   bsMode();
   app.cfgOrig = cfgSnap(); cfgMarksOrig();
   if (kind === 'codes' && name) bsOffer(name);
@@ -231,11 +240,12 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
   try {
     if (what === 'save') {
       let body;
-      if (app.cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: app.cfgRestore ? app.cfgRestore.n : null, restore_of: app.cfgRestore ? app.cfgRestore.of : null};
-      else body = {form: gatherForm()};
+      const r0 = app.cfgRestore || {}, c = app.cfgCarry || {};  // (carried: the version it was restored from, the renames of the form)
+      if (app.cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: r0.n || c.restore || null, restore_of: r0.of || c.restore_of || null, renames: c.renames || null};
+      else body = {form: gatherForm(), restore: c.restore || null, restore_of: c.restore_of || null};
       if (name) Object.assign(body, {base: app.cfgBase, force});
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
-      app.cfgDirty = false; app.cfgShown = null; app.cfgRestore = null;
+      app.cfgDirty = false; app.cfgShown = null; app.cfgRestore = null; app.cfgCarry = null;
       const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
       const some = xs => xs.slice(0, 5).join(', ') + (xs.length > 5 ? ` and ${xs.length - 5} more` : ''), of = k => (r.also || []).filter(a => a.kind === k).map(a => a.title);
       const also = r.also && r.also.length ? ` Also rewritten: ${[of('codes').length ? 'codes ' + some(of('codes')) : '', of('studies').length ? 'studies ' + some(of('studies')) : ''].filter(Boolean).join('; ')}.` : '';
@@ -252,7 +262,7 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       const runs = e.studies && e.studies.length ? ` Studies ${e.studies.map(s => s.title).join(', ')} run there: they no longer plan without it.` : '';
       if (!confirm(`Delete ${kind.slice(0, -1)} ${t}? (Its builds stay on the machines and in the history.)${runs}`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
-      toast(`Removed ${t} from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; go({view: 'config'}, {push: false});
+      toast(`Removed ${t} from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; app.cfgCarry = null; go({view: 'config'}, {push: false});
     } else if (what === 'test') {
       cfgShowOut('<p class="meta">Testing…</p>', '#cfg-test');
       const r = await api(`/api/machine/${encodeURIComponent(name)}/test`, {});
@@ -275,7 +285,7 @@ function cfgSnap() {
     : v && typeof v === 'object' && !Array.isArray(v) ? bs(v) : v]));                                                    // settings: JSON, their order as touched)
   try { return sortedJson(bs(gatherForm())); } catch (e) { return 'error: ' + e.message; }
 }
-export const cfgChanged = () => app.cfgDirty && (!!app.cfgRestore || cfgSnap() !== app.cfgOrig);
+export const cfgChanged = () => app.cfgDirty && (!!app.cfgRestore || !!app.cfgCarry || cfgSnap() !== app.cfgOrig);
 // The configuration changed on disk or in another page (live.js): the lists anew, and the machine or code shown anew
 // when it changed and nothing was changed in the editor; else, changed in it, nothing anew: a banner (Save would overwrite it)
 export async function cfgLive() {
@@ -290,6 +300,40 @@ export async function cfgLive() {
 export function leaveCfg() {  // (discarded: not asked again, as the hash changes)
   if (!canLeave()) return false;
   app.cfgDirty = false; return true;
+}
+// Form ↔ TOML with changes not saved: they go along (app.cfgCarry), as the server reads them (the draft check's): the
+// form's as the TOML its Save would write, the TOML's as its form. What does not go across: said, and asked whether to
+// discard it (no: it stays as it is). History: asked, as leaving
+let cfgCarrying = false;  // (a switch on its way: the clicks meanwhile not)
+async function cfgSwitchTab(to) {
+  const from = app.cfgTab, s = app.cfgSel;
+  if (to === from || cfgCarrying || !s) return;
+  const go1 = () => { app.cfgTab = to; app.cfgShown = null; renderCfgEditor(); syncRoute(); };
+  if (to === 'history' || from === 'history' || !cfgChanged()) { if (leaveCfg()) { app.cfgCarry = null; go1(); } return; }
+  const {kind, name} = s, e = name ? cfgData[kind][name] : null, was = app.cfgCarry;
+  const restore = app.cfgRestore ? {restore: app.cfgRestore.n, restore_of: app.cfgRestore.of || null}
+    : was ? {restore: was.restore, restore_of: was.restore_of} : {restore: null, restore_of: null};
+  let d, body;
+  cfgCarrying = true;
+  try {
+    body = cfgDraftBody();
+    const l = cfgDraft.last;
+    d = l && l.key === cfgDraftUrl() + ' ' + JSON.stringify(body) ? l.result : await api(cfgDraftUrl(), body);
+    if (from === 'form' ? d.toml == null : !d.form) throw new Error(d.error || 'not read');
+  } catch (err) {
+    if (app.cfgSel !== s || app.cfgTab !== from) return;  // (another one meanwhile)
+    toastError(err, 'Not carried over: ');
+    if (leaveCfg()) { app.cfgRestore = null; app.cfgCarry = null; go1(); }  // (the saved one; no: as typed)
+    return;
+  } finally { cfgCarrying = false; }
+  if (app.cfgSel !== s || app.cfgTab !== from) return;
+  const key = `${kind}/${name || ''}`;
+  if (from === 'form') app.cfgCarry = {key, from, raw: d.toml, renames: body.form.renames || null, ...restore};
+  else if (e && sortedJson(d.form) === sortedJson(e.form)) {  // (the values as saved: the form as it is)
+    if ($('#cfg-raw').value !== app.cfgOrig && !confirm('The TOML\'s changes are not values (comments, layout): the form does not hold them. Discard them?')) return;
+    app.cfgRestore = null; app.cfgCarry = null;
+  } else app.cfgCarry = {key, from, form: d.form, renames: was && was.renames || null, ...restore};
+  go1();
 }
 export function wireConfigEditor() {
   document.addEventListener('input', ev => {
@@ -321,7 +365,7 @@ export function wireConfigEditor() {
     const lr = li && parseRoute(li.getAttribute('href')), s = app.cfgSel;
     if (lr && s && lr.kind === s.kind && lr.name === s.name) {  // (the one shown: discarded, as it is again)
       ev.preventDefault();
-      if (cfgChanged() && leaveCfg()) { app.cfgShown = null; renderCfgEditor(); }
+      if (cfgChanged() && leaveCfg()) { app.cfgCarry = null; app.cfgShown = null; renderCfgEditor(); }
       return;
     }
     if (li && !leaveCfg()) { ev.preventDefault(); return; }
@@ -336,10 +380,10 @@ export function wireConfigEditor() {
     const n = t.closest('[data-cfg-new]');
     if (n) { if (leaveCfg()) { app.cfgShown = null; go({view: 'config', kind: n.dataset.cfgNew, isNew: true}); } return; }
     const ct = t.closest('[data-ctab]');
-    if (ct) { if (ct.dataset.ctab !== app.cfgTab && leaveCfg()) { app.cfgTab = ct.dataset.ctab; renderCfgEditor(); syncRoute(); } return; }
-    if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { app.cfgRestore = null; app.cfgShown = null; renderCfgEditor(); } return; }
+    if (ct) { cfgSwitchTab(ct.dataset.ctab); return; }
+    if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { app.cfgRestore = null; app.cfgCarry = null; app.cfgShown = null; renderCfgEditor(); } return; }
     const cf = t.closest('#cfg-editor [data-conflict]');
-    if (cf && cf.dataset.conflict === 'load') { if (leaveCfg()) { app.cfgRestore = null; app.cfgShown = null; loadConfig(); } return; }
+    if (cf && cf.dataset.conflict === 'load') { if (leaveCfg()) { app.cfgRestore = null; app.cfgCarry = null; app.cfgShown = null; loadConfig(); } return; }
     if (cf) { if (!cf.classList.contains('busy')) { pulse(cf, true); cfgAction('save', true).finally(() => pulse(cf, false)); } return; }
     const c = t.closest('[data-cfg]');
     if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(app.cfgSel.name); return; }  // (in the background: cleanLoad follows it)

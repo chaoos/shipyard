@@ -15,6 +15,10 @@ export const app = {
   cfgOrig: '',  // (the machine's or code's form or TOML as shown: cfgChanged compares with it)
   cfgPanelOrig: new Map(),  // (each step's values as shown: its tab's mark, config/steps.js)
   cfgRestore: null,  // (a version loaded into the TOML tab, not saved: {key KIND/NAME, n, raw})
+  // The changes not saved of the other tab, carried over (config/editor.js cfgSwitchTab): {key KIND/NAME, from 'form'
+  // (raw: the TOML the form gives) or 'toml' (form: the form the TOML gives), renames (of the form: the builds go
+  // along), restore, restore_of (a version restored before)}; on the tab they were carried to only
+  cfgCarry: null,
   cfgStep: '', cfgStepOf: '',
   cfgBase: null,  // (the machine's or code's base as shown: Save sends it, a 409 when it changed since)
   cmdData: null,

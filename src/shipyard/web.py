@@ -210,9 +210,9 @@ class Handler(BaseHandler):
     self.send_json(self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), create=True,
                                         restore=arg.get("restore") or None, restore_of=arg.get("restore_of") or None))
 
-  def post_config_save(self, arg, kind, name):
+  def post_config_save(self, arg, kind, name):  # (renames: of the form, or of the form carried into the TOML)
     self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"),
-                                        renames=(arg.get("form") or {}).get("renames"), restore=arg.get("restore") or None,
+                                        renames=arg.get("renames") or (arg.get("form") or {}).get("renames"), restore=arg.get("restore") or None,
                                         base=arg.get("base") or None, force=bool(arg.get("force"))))
 
   def post_cmake_cache(self, arg):
@@ -231,7 +231,7 @@ class Handler(BaseHandler):
   def post_config_draft(self, arg, kind):
     """The form (or TOML) as Save would check and write it, nothing written: the Summary (config_draft)."""
     self.send_json(self.hub.config_draft(kind, arg.get("orig") or None, form=arg.get("form"), raw=arg.get("raw"),
-                                         renames=(arg.get("form") or {}).get("renames"), base=arg.get("base")))
+                                         renames=arg.get("renames") or (arg.get("form") or {}).get("renames"), base=arg.get("base")))
 
   def post_config_delete(self, arg, kind, name):
     self.send_json(self.hub.delete_entity(kind, name))

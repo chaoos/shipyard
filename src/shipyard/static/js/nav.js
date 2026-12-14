@@ -207,7 +207,7 @@ function applyRoute(r, {load = true} = {}) {
   } else {
     view = 'config';
     app.cfgSel = r.kind && (r.name || r.isNew) ? {kind: r.kind, name: r.name} : null;
-    app.cfgTab = r.tab;
+    app.cfgTab = r.tab; app.cfgCarry = null;  // (what was carried over: discarded, as leaving)
     if (app.cfgSel) { app.cfgStep = r.step || ''; app.cfgStepOf = r.kind + '/' + r.name; }  // ('': its first)
   }
   showView();

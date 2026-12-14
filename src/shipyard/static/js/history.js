@@ -121,7 +121,7 @@ async function vhistRestore(n) {
     } else {
       if (!leaveCfg()) return;
       if (dl) dl.close();
-      app.cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.title || h.data.shown}; app.cfgShown = null; app.cfgDirty = false;
+      app.cfgRestore = {key: `${h.kind}/`, n, raw: r.raw, of: h.name, shown: h.data.title || h.data.shown}; app.cfgCarry = null; app.cfgShown = null; app.cfgDirty = false;
       const s = app.cfgSel;
       if (view === 'config' && s && s.kind === h.kind && !s.name) { app.cfgTab = 'toml'; renderCfgEditor(); syncRoute(); } else go({view: 'config', kind: h.kind, isNew: true, tab: 'toml'});
     }
