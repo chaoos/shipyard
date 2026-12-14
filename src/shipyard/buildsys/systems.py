@@ -488,9 +488,10 @@ def path_check(path) -> dict:
   """What a code's path is on this computer: {path (expanded), shown (as given: ~ kept), exists, dir, git (a .git
   there), system (the build system its files say: cmake, meson, autotools, make; None), why (the file, and a CMake
   project's presets: 'CMakeLists.txt, 2 presets')}. Reads only."""
+  import os
   from pathlib import Path
   shown = str(path or "").strip()
-  root = Path(shown).expanduser() if shown else None
+  root = Path(os.path.expanduser(shown)) if shown else None  # (~nosuchuser stays as typed: not there)
   out = {"path": str(root) if root else "", "shown": shown, "exists": bool(root and root.exists()), "dir": bool(root and root.is_dir()),
          "git": False, "system": None, "why": None}
   if not out["dir"]:

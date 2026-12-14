@@ -231,8 +231,8 @@ async function bsOffer({code, path}) {
   const sel = $('#cfg-editor .editor select[data-f=build_system]'), system = sel ? sel.value : '', key = cmKey(system, code, path);
   if (system === 'custom') return;
   const fill = d => {
-    const ed = $('#cfg-editor .editor');
-    if (!ed || !app.cfgSel || app.cfgSel.kind !== 'codes' || cmKey(system) !== key) return;  // (another code, path or system meanwhile)
+    const ed = $('#cfg-editor .editor'), now = ed && ed.querySelector('select[data-f=build_system]');
+    if (!ed || !app.cfgSel || app.cfgSel.kind !== 'codes' || cmKey(now ? now.value : '') !== key) return;  // (another code, path or system meanwhile)
     let dl = $('#bs-lists');
     if (!dl) { ed.insertAdjacentHTML('beforeend', '<div id="bs-lists" hidden></div>'); dl = $('#bs-lists'); }
     dl.innerHTML = Object.entries(d.maps || {}).map(([k, xs]) => `<datalist id="bs-${esc(d.system)}-${esc(k)}">${xs.map(o => `<option value="${esc(o.name)}">${esc((o.help || '').slice(0, 90))}${o.type ? ` — ${esc(o.type)} ${esc(o.default ?? '')}` : ''}${o.src ? ` (${esc(o.src)})` : ''}</option>`).join('')}</datalist>`).join('')

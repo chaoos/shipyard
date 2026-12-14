@@ -1048,6 +1048,7 @@ class ScanProjectTest(unittest.TestCase):
       c = bs.path_check("~/x")
       self.assertEqual((c["path"], c["shown"], c["exists"]), (str(empty / "x"), "~/x", False))
       self.assertEqual(bs.path_problem("~/x"), "path: ~/x is not a directory here")
+    self.assertEqual(bs.path_problem("~nosuchuser9/x"), "path: ~nosuchuser9/x is not a directory here")  # (no such home: not there)
 
 
 # ---- the environment of a build ---------------------------------------------------------------------------------------

@@ -126,7 +126,7 @@ export function renderCfgEditor() {
   if (app.cfgRestore || carry) app.cfgDirty = true;
   bsMode();
   app.cfgOrig = cfgSnap(); cfgMarksOrig();
-  if (kind === 'codes' && (name || f.path)) bsOfferNow();
+  if (kind === 'codes' && (name || f && f.path)) bsOfferNow();  // (the TOML tab's carry has no form)
   validateCfg(); cfgStepMarks(); cfgMarks(); subSumAll(ed);
   if (app.cfgStep === 'summary' && app.cfgTab === 'form') cfgSummary();
   cfgDraft.now();  // (checked as drawn, at once: the TOML tab's line, the steps' marks, the builds that would fail)

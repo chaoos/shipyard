@@ -300,6 +300,8 @@ class CodeFormTest(ConfigHelpers, PageTest):
     path.fill(str(self.sb.tmp / "pc"))
     expect(warn).to_be_hidden()
     self.assertEqual(bsys.input_value(), "make")
+    self.tab(pg, "toml")  # (with what was typed: the TOML of it)
+    expect(pg.locator("#cfg-raw")).to_have_value(re.compile(r'build_system = "make"'))
     self.assertNoPageErrors(pg)
 
   def test_save_says_which_builds_go_stale(self):
