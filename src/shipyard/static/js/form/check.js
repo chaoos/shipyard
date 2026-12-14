@@ -39,8 +39,8 @@ function tomlCheckState() {
   const e = (d.errors || [])[0];
   return e ? ['bad', '✗ ' + e.msg] : ['ok', '✓ valid'];
 }
-// (an error of a line of it: '→ line N' selects that line)
-const tomlCheckInner = (c, t) => { const m = c === 'bad' && /\bline (\d+)/.exec(t); return esc(t) + (m ? ` <a data-stomlline="${m[1]}" title="Select it in the TOML">→ line ${m[1]}</a>` : ''); };
+// (an error of a line of it, as TOML reads it: '→ line N' selects that line; not one of the job script's)
+const tomlCheckInner = (c, t) => { const m = c === 'bad' && /\(at line (\d+)/.exec(t); return esc(t) + (m ? ` <a data-stomlline="${m[1]}" title="Select it in the TOML">→ line ${m[1]}</a>` : ''); };
 export const tomlCheckHtml = () => { const [c, t] = tomlCheckState(); return `<div id="study-check" data-stomlcheck class="${c}" role="status" aria-live="polite" data-t="${esc(c + ' ' + t)}">${tomlCheckInner(c, t)}</div>`; };
 export function tomlCheckPaint() {
   const [c, t] = tomlCheckState(), e = $('#study-check');

@@ -846,6 +846,14 @@ class StudyFormTest(PageTest):
     expect(line).to_have_text("✓ valid")
     expect(seg).not_to_have_class(HASERR)
     self.assertEqual(f.read_text(), before)
+    # a line of the job script (as the server says it): no '→ line N' into the TOML
+    page_modules(pg)
+    pg.evaluate("""() => { const a = shipyard.app;
+      a.formCheckRes = {errors: [{msg: "tomlln: the job script, line 3: # shipyard: end without a # shipyard: for before it"}]};
+      a.formCheckSent = {name: 'tomlln', raw: document.querySelector('#study-raw').value}; shipyard.tomlCheckPaint(); }""")
+    expect(line).to_contain_text("the job script, line 3")
+    expect(line.locator("[data-stomlline]")).to_have_count(0)
+    expect(seg).to_have_class(HASERR)
 
   def test_form_to_toml_keeps_the_edit(self):
     """Form → TOML with a change not saved: nothing asked, the TOML is the form's (said so); saved, the file has it."""
