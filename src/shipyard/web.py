@@ -231,7 +231,8 @@ class Handler(BaseHandler):
   def post_config_draft(self, arg, kind):
     """The form (or TOML) as Save would check and write it, nothing written: the Summary (config_draft)."""
     self.send_json(self.hub.config_draft(kind, arg.get("orig") or None, form=arg.get("form"), raw=arg.get("raw"),
-                                         renames=arg.get("renames") or (arg.get("form") or {}).get("renames"), base=arg.get("base")))
+                                         renames=arg.get("renames") or (arg.get("form") or {}).get("renames"), base=arg.get("base"),
+                                         restore_of=arg.get("restore_of") or None))
 
   def post_config_delete(self, arg, kind, name):
     self.send_json(self.hub.delete_entity(kind, name))

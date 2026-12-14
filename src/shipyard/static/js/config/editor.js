@@ -29,7 +29,8 @@ export function renderCfgEditor() {
   const cc = app.cfgCarry;  // (the other tab's changes: on the tab they were carried to only)
   if (cc && (cc.key !== `${kind}/${name || ''}` || app.cfgTab !== (cc.from === 'form' ? 'toml' : 'form'))) app.cfgCarry = null;
   const carry = app.cfgCarry;
-  const kept = isNew && app.cfgRestore && (app.cfgRestore.raw.match(new RegExp(`^\\s*\\[${kind}\\.([\\w-]+)`, 'm')) || [])[1];  // (a removed one restored: its own)
+  const kept = isNew && (app.cfgRestore ? (app.cfgRestore.raw.match(new RegExp(`^\\s*\\[${kind}\\.([\\w-]+)`, 'm')) || [])[1]
+    : carry && carry.restore_of && carry.restore_of.split('~')[0]);  // (a removed one restored: its own; in the form too, the server's kept_id)
   const id = name || kept || (cfgData.next_id || {})[kind] || 'ID', what = kind.slice(0, -1);  // (a new one's: the next number, given when added)
   app.cfgShown = key; app.cfgBase = e ? e.base : null; app.cfgDirty = false; app.cfgOut = '';
   if (kind === 'codes' && isNew && !Object.keys(cfgData.machines).length) {  // (as the list's Add: no form, nothing to leave)

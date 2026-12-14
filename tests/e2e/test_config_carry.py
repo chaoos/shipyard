@@ -24,6 +24,12 @@ class CarryTest(ConfigHelpers, PageTest):
         jobs = 1
         [machines.{name}.envs.default]
         """)
+    sb.write("machines/gonebox.toml", f"""\
+      [machines.gonebox]
+      title = "Gone box"
+      root = "{sb.tmp / 'gonebox-root'}"
+      [machines.gonebox.envs.default]
+      """)
     sb.write("machines/renbox.toml", f"""\
       [machines.renbox]
       root = "{sb.tmp / 'renbox-root'}"
@@ -193,6 +199,30 @@ class CarryTest(ConfigHelpers, PageTest):
     self.assertEqual(req.value.post_data_json["renames"], {"e1": "e2"})
     self.assertEqual(r["moved"], ["environment e1 → e2: 1 builds, 0 runs"])
     self.assertEqual(list(tomllib.loads(f.read_text())["machines"]["renbox"]["envs"]), ["e2"])
+    self.assertEqual(asked, [])
+
+  def test_removed_one_restored_keeps_its_id_from_the_form(self):
+    """A removed machine's version restored into the TOML, carried into the form and changed there, then Add: its own
+    id again (its builds and history go by it), not the next number."""
+    pg = self.edit("#/config/machines/gonebox")
+    self.assertTrue(self.delete(pg).ok)
+    asked = self.dialogs(pg)
+    pg.locator("#cfg-list details.cfgdel summary").click()
+    pg.locator('#cfg-list [data-hdel="machines"][data-hkey="gonebox"]').click()
+    pg.locator('#vhist-dlg button[data-hrestore="1"]').click()
+    expect(pg.locator(f"{EDITOR} .idchip")).to_have_text("id gonebox when added")
+    self.tab(pg, "form")
+    expect(pg.locator(f"{EDITOR} .banner.info")).to_contain_text("From the TOML, not saved.")
+    expect(pg.locator(f"{EDITOR} .idchip")).to_have_text("id gonebox when added")
+    self.field(pg, "machine", "description").fill("Back again")
+    self.tab(pg, "toml")  # (and there: its table)
+    expect(pg.locator("#cfg-raw")).to_have_value(re.compile(r"^\[machines\.gonebox\]"))
+    self.tab(pg, "form")
+    r = self.save(pg)
+    self.assertEqual(r["name"], "gonebox")
+    d = tomllib.loads(self.cfg("machines/gonebox.toml").read_text())["machines"]["gonebox"]
+    self.assertEqual((d["title"], d["description"]), ("Gone box", "Back again"))
+    self.assertEqual([v["origin"] for v in self.history("machines", "gonebox")][:2], ["restore", "deleted"])  # (its history goes on)
     self.assertEqual(asked, [])
 
 

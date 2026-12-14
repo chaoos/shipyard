@@ -427,6 +427,23 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual(v[-1]["note"], "restored version 1 of removed code extra")
     self.assertEqual(self.y.history_deleted(("codes",)), [])
 
+  def test_restore_of_a_removed_code_from_the_form_keeps_its_id(self):
+    """Its TOML carried into the form (the page), then Add: its own id again, not the next number; taken: the next."""
+    self.create_extra()
+    self.y.delete_entity("codes", "extra")
+    raw = self.y.history_restore("codes", "extra", 1)["raw"]
+    form = {**self.y.config_draft("codes", None, raw=raw)["form"], "title": "Extra"}  # (the form asks for one)
+    d = self.y.config_draft("codes", None, form=form, restore_of="extra")
+    self.assertEqual(d["name"], "extra")
+    self.assertIn("[codes.extra]", d["toml"])
+    self.assertNotEqual(self.y.config_draft("codes", None, form=form)["name"], "extra")  # (a new one: the next number)
+    r = self.y.save_entity("codes", None, form=form, create=True, restore=1, restore_of="extra")
+    self.assertEqual(r["name"], "extra")
+    self.assertEqual([x["origin"] for x in self.versions("codes", "extra")], ["created", "deleted", "restore"])
+    self.y.delete_entity("codes", "extra")
+    self.y.save_entity("codes", None, raw=EXTRA.format(path=self.sb.code).replace("[codes.extra]", '[codes.other]\ntitle = "extra"'), create=True)
+    self.assertNotEqual(self.y.config_draft("codes", None, form=form, restore_of="extra")["name"], "extra")
+
   # diffs
   def test_diff_against_prev_number_and_now(self):
     self.y.config()

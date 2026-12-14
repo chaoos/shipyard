@@ -130,12 +130,13 @@ class Editing(Impact):
                        "inline table?): move it into a file of its own by hand")
     return f, rest
 
-  def entity_plan(self, kind, name, form=None, raw=None, create=False, data=None, renames=None, draft=False) -> dict:
+  def entity_plan(self, kind, name, form=None, raw=None, create=False, data=None, renames=None, draft=False,
+                  restore_of=None) -> dict:
     """What saving a machine or code would write, after every check that comes before writing (its TOML, its id, its
     title, the file it goes into; environments renamed: not while builds or runs are under way there): {cfg (the
     configuration now), new (its id), data (its table), text (its TOML), overrides {file: text}, target (its file),
     also [the codes and studies a rename rewrites: rename_overrides]}. draft: a title missing or taken is not refused
-    (its Summary says so). Under self.lock."""
+    (its Summary says so). restore_of: a removed one made again from the form keeps its id (kept_id). Under self.lock."""
     if kind not in ("machines", "codes"):
       raise NotFound(f"No such kind: {kind} (machines, codes)")
     what = kind[:-1]
@@ -163,7 +164,7 @@ class Editing(Impact):
       if j:
         raise ValueError(f"{new} is the title of {what} {j}: choose another id")
     else:
-      new = self.new_entity_id(kind, cfg) if create else name
+      new = (self.kept_id(kind, cfg, restore_of) or self.new_entity_id(kind, cfg)) if create else name
       if data is None:
         form = form or {}
         data = from_form(kind, form, new)
@@ -227,7 +228,7 @@ class Editing(Impact):
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<id>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written. Its id never changes (a new one
-    from the form: the next number; as TOML: the table's key), its title can. Renaming variants of a code or
+    from the form: the next number, a removed one made again its own; as TOML: the table's key), its title can. Renaming variants of a code or
     environments of a machine (renames {old: new}; "": the machine without environments) moves their builds
     (rename_history); an environment's runs too, and the codes and studies that name it are rewritten in the same
     write (rename_overrides), each a version of its own. What it would write, without writing: config_draft. Each
@@ -237,7 +238,7 @@ class Editing(Impact):
     with self.lock:
       if not create and base and not force:
         self.check_base(kind, name, base)
-      p = self.entity_plan(kind, name, form=form, raw=raw, create=create, data=data, renames=renames)
+      p = self.entity_plan(kind, name, form=form, raw=raw, create=create, data=data, renames=renames, restore_of=restore_of)
       cfg, new, text, overrides, target, what = p["cfg"], p["new"], p["text"], p["overrides"], p["target"], kind[:-1]
       after = Config(cfg.path, overrides)
       self.check_renders(cfg, after, self.was_key(cfg, after, kind, name, renames))  # (raises if it would not be valid)
@@ -299,7 +300,7 @@ class Editing(Impact):
       return k
     return was_key
 
-  def config_draft(self, kind, name, form=None, raw=None, renames=None, base=None) -> dict:
+  def config_draft(self, kind, name, form=None, raw=None, renames=None, base=None, restore_of=None) -> dict:
     """A machine or code as the page's form (or TOML) has it, checked as Save checks it, nothing written (its
     Summary). It never raises for a problem of the draft (only NotFound). {toml, file, name and id (a new one's: the
     next number), errors [{msg, path, step}] (what Save refuses before the builds), error (the first, or the first
@@ -309,7 +310,7 @@ class Editing(Impact):
     files [{file, action (write, create, remove; unchanged: a note only), diff [lines], same (its own file: what it holds
     stays), why (a code or study a rename rewrites: what in it)}], changed
     (a file's text changes), base (entity_base now), stale_base (base given, and it changed since), form (of raw)}.
-    Renamed variants and environments (renames) count as the same builds."""
+    Renamed variants and environments (renames) count as the same builds; restore_of: as Save's."""
     if kind not in ("machines", "codes"):
       raise NotFound(f"No such kind: {kind} (machines, codes)")
     out = {"toml": None, "file": None, "name": None, "id": None, "errors": [], "error": None, "targets": [], "dropped": [],
@@ -329,7 +330,7 @@ class Editing(Impact):
       out["base"] = self.entity_base(cfg, kind, name) if name else None
       out["stale_base"] = bool(base) and base != out["base"]
       try:
-        p = self.entity_plan(kind, name, form=form, raw=raw, create=not name, renames=renames, draft=True)
+        p = self.entity_plan(kind, name, form=form, raw=raw, create=not name, renames=renames, draft=True, restore_of=restore_of)
       except ValueError as e:
         return refused(e)
       new, target = p["new"], p["target"]
@@ -411,6 +412,15 @@ class Editing(Impact):
     if j is not None:
       return f'{kind}.{id}.title: "{title}" is also the title of {kind[:-1]} {j} (titles are unique)'
     return None
+
+  @staticmethod
+  def kept_id(kind, cfg: Config, restore_of) -> str | None:
+    """Of a removed one made again (restore_of: its history's key), its own id, as its TOML keeps it: while no other
+    has it (id, file, title); else None (the next number)."""
+    i = (restore_of or "").split("~")[0]
+    if not re.fullmatch(r"[\w-]+", i) or (kind, i) in cfg.origin or (cfg.dir / kind / f"{i}.toml").exists():
+      return None
+    return None if any((cfg.explicit_title(kind, j) or "").casefold() == i.casefold() for j in getattr(cfg, kind)) else i
 
   def new_entity_id(self, kind, cfg: Config) -> str:
     """The id of a new machine or code: the next number not taken, never one used before. Taken: the ids, the files

@@ -7,12 +7,14 @@ import {$} from '../lib/util.js';
 import {gatherForm} from './editor.js';
 import {cfgStepMarks, cfgSummary} from './steps.js';
 export const cfgDraftUrl = () => `/api/config-draft/${app.cfgSel.kind}`;
-export function cfgDraftBody() {  // (the form or TOML shown, as sent; null: no editor drawn. The TOML carried from the form: its renames)
+// The form or TOML shown, as sent (null: no editor drawn); the TOML carried from the form: its renames; the form of a
+// removed one made again: restore_of (its id stays)
+export function cfgDraftBody() {
   const s = app.cfgSel;
   if (!s || !app.cfgShown) return null;
   const orig = s.name || '', base = app.cfgBase, c = app.cfgCarry;
   if (app.cfgTab === 'toml') { const r = $('#cfg-raw'); return r ? {raw: r.value, orig, base, ...(c && c.renames ? {renames: c.renames} : {})} : null; }
-  return app.cfgTab === 'form' && $('#cfg-editor .editor') ? {form: gatherForm(), orig, base} : null;
+  return app.cfgTab === 'form' && $('#cfg-editor .editor') ? {form: gatherForm(), orig, base, ...(!orig && c && c.restore_of ? {restore_of: c.restore_of} : {})} : null;
 }
 export const cfgDraft = drafter({
   url: cfgDraftUrl, body: cfgDraftBody,
