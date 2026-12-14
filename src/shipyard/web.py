@@ -1,6 +1,7 @@
 """The web server."""
 
 from __future__ import annotations
+import gzip
 import json
 import mimetypes
 import re
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from .buildsys import configured_targets
 from .clones import clone_refs
-from .hub import BaseHandler, NotFound
+from .hub import BaseHandler, NotFound, body_etag
 from .logs import project_targets
 from .common import ICONS, INDEX_FILE, STATIC_DIR, static_version
 from .status import brief
@@ -31,6 +32,17 @@ def repin_arg(x):
 
 # Module scripts need a JavaScript type (not mimetypes' guess)
 STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+_STATIC: dict = {}  # {path: (mtime_ns, size, data, gzipped)}: the page files, read again when one changes
+
+
+def static_file(p: Path) -> tuple[bytes, bytes]:
+  """A page file and its gzip."""
+  st = p.stat()
+  got = _STATIC.get(p)
+  if not got or got[:2] != (st.st_mtime_ns, st.st_size):
+    data = p.read_bytes()
+    _STATIC[p] = got = st.st_mtime_ns, st.st_size, data, gzip.compress(data, 6)
+  return got[2], got[3]
 
 
 class Handler(BaseHandler):
@@ -44,7 +56,8 @@ class Handler(BaseHandler):
     preload = "\n".join(f'<link rel="modulepreload" href="/static/{v}/js/{p.relative_to(js).as_posix()}">'
                         for p in sorted(js.rglob("*.js")))
     page = INDEX_FILE.read_text(encoding="utf-8").replace("{{v}}", v).replace("{{preload}}", preload)
-    self.send_data(page.encode(), "text/html; charset=utf-8")
+    data = page.encode()
+    self.send_body(data, "text/html; charset=utf-8", "no-cache", etag=body_etag(data))
 
   def get_static(self, arg, version, rel):
     """A page file (JavaScript or CSS); kept by the browser when its version is today's (an old one gets today's
@@ -52,7 +65,9 @@ class Handler(BaseHandler):
     p = (STATIC_DIR / rel).resolve()
     if not (p.is_relative_to(STATIC_DIR) and p.is_file() and p.suffix in STATIC_TYPES):
       raise NotFound(f"No such address: /static/{version}/{rel}")
-    self.send_path(p, STATIC_TYPES[p.suffix], immutable=version == static_version())
+    data, gz = static_file(p)  # (no ETag: today's version is kept, an old one is asked for only by an old tab)
+    kept = version == static_version()
+    self.send_body(data, STATIC_TYPES[p.suffix], "max-age=31536000, immutable" if kept else "no-cache", gz=gz)
 
   def get_state(self, arg):
     y = self.hub

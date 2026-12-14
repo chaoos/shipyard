@@ -1,21 +1,28 @@
 """The page's files under /static/<version>/: linked from / with today's version, their types, kept by the browser
-only for today's version, nothing else served from there; public (no token), unlike the API."""
+only for today's version, nothing else served from there; public (no token), unlike the API. Gzip (not of the
+events), ETag and 304 for / and JSON, connections kept (HTTP/1.1)."""
 
+import gzip
+import http.client
+import json
 import re
+import socket
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
-from tests.e2e.base import ServerTest
+from tests.e2e.base import SRC, ServerTest
 from shipyard.web import Handler
 
 
-def fetch(url):
-  """(status, headers, body) of a GET, also for an HTTP error."""
+def fetch(url, **headers):
+  """(status, headers, body) of a GET, also for an HTTP error (a 304 too). headers: Accept_Encoding="gzip"."""
+  req = urllib.request.Request(url, headers={k.replace("_", "-"): v for k, v in headers.items()})
   try:
-    with urllib.request.urlopen(url, timeout=30) as r:
+    with urllib.request.urlopen(req, timeout=30) as r:
       return r.status, r.headers, r.read()
   except urllib.error.HTTPError as e:
     return e.code, e.headers, e.read()
@@ -68,6 +75,88 @@ class StaticTest(ServerTest):
       with self.subTest(path=path):
         status, _, _ = fetch(f"{self.url}/static/{v}/{path}")
         self.assertEqual(status, 404)
+
+
+  def test_gzip(self):
+    v = self.version()
+    for path in ("/api/state", f"/static/{v}/js/main.js", f"/static/{v}/css/base.css", "/"):
+      with self.subTest(path=path):
+        status, headers, body = fetch(self.url + path, Accept_Encoding="gzip, deflate, br")
+        self.assertEqual((status, headers["Content-Encoding"]), (200, "gzip"))
+        self.assertIn("Accept-Encoding", headers["Vary"])
+        self.assertEqual(int(headers["Content-Length"]), len(body))
+        status, plain_headers, plain = fetch(self.url + path)
+        self.assertIsNone(plain_headers["Content-Encoding"])
+        if path == "/api/state":
+          self.assertIn("version", json.loads(gzip.decompress(body)))
+        else:
+          self.assertEqual(gzip.decompress(body), plain)
+        if path.endswith("main.js"):
+          self.assertEqual(plain, (SRC / "shipyard/static/js/main.js").read_bytes())
+          self.assertIsNone(headers["ETag"])  # (today's version is kept: no need to ask again)
+    self.assertIsNone(fetch(self.url + "/api/state", Accept_Encoding="br")[1]["Content-Encoding"])
+    self.assertIsNone(fetch(self.url + "/api/state", Accept_Encoding="gzip;q=0")[1]["Content-Encoding"])
+    self.assertEqual(self.sb.get("/api/state")["config_path"], str(self.sb.config))  # (without gzip as before)
+
+  def test_events_not_gzipped(self):
+    req = urllib.request.Request(self.url + "/api/events", headers={"Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+      self.assertEqual(r.headers["Content-Type"], "text/event-stream")
+      self.assertIsNone(r.headers["Content-Encoding"])
+      self.assertTrue(r.readline().startswith(b"data: "))
+
+  def test_etag(self):
+    for path in ("/", "/api/config"):
+      with self.subTest(path=path):
+        status, headers, _ = fetch(self.url + path)
+        tag = headers["ETag"]
+        self.assertTrue(status == 200 and tag and not tag.endswith('-gz"'), tag)
+        self.assertEqual(fetch(self.url + path)[1]["ETag"], tag)  # (nothing changed: the same)
+        status, headers, body = fetch(self.url + path, If_None_Match=tag)
+        self.assertEqual((status, body, headers["ETag"]), (304, b"", tag))
+        self.assertIsNotNone(headers["Cache-Control"])
+        status, headers, body = fetch(self.url + path, Accept_Encoding="gzip")
+        zipped = headers["ETag"]
+        self.assertEqual(zipped, tag[:-1] + '-gz"')
+        self.assertEqual(fetch(self.url + path, If_None_Match=zipped)[0], 304)  # (either encoding)
+        self.assertEqual(fetch(self.url + path, If_None_Match=zipped, Accept_Encoding="gzip")[0], 304)
+        self.assertEqual(fetch(self.url + path, If_None_Match='"other"')[0], 200)
+    self.assertIsNone(fetch(self.url + "/static/old/js/main.js")[1]["ETag"])
+
+  def test_keep_alive(self):
+    c = http.client.HTTPConnection("127.0.0.1", int(self.url.rsplit(":", 1)[1]), timeout=30)
+    try:
+      c.request("GET", "/api/state")
+      r = c.getresponse()
+      self.assertEqual((r.status, r.version), (200, 11))
+      r.read()
+      sock = c.sock
+      c.request("GET", "/static/v/js/main.js")
+      r = c.getresponse()
+      r.read()
+      self.assertEqual(r.status, 200)
+      self.assertIs(c.sock, sock)  # (the same connection)
+      start = time.monotonic()
+      for _ in range(20):  # (no wait for an ACK between headers and body: Nagle off, else ~40 ms each)
+        c.request("GET", "/static/v/js/main.js")
+        c.getresponse().read()
+      self.assertLess(time.monotonic() - start, 0.4)
+      self.assertIs(c.sock, sock)
+    finally:
+      c.close()
+
+  def test_unread_post_body_closes(self):
+    """A post answered without reading its body (not JSON) closes the connection: its body is no next request."""
+    inner = b"GET /api/state HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    port = int(self.url.rsplit(":", 1)[1])
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+      s.sendall(b"POST /api/build HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\n"
+                b"Content-Length: %d\r\n\r\n" % len(inner) + inner)
+      got = b""
+      while chunk := s.recv(65536):  # (until the server closes: a timeout fails)
+        got += chunk
+    self.assertTrue(got.startswith(b"HTTP/1.1 415 "), got[:100])
+    self.assertEqual(got.count(b"HTTP/1.1 "), 1)
 
 
 class StaticPublicTest(unittest.TestCase):

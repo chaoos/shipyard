@@ -8,6 +8,8 @@ all hubs use, so a host connected once (by hand for a password or MFA: MASTER_HI
 """
 
 from __future__ import annotations
+import gzip
+import hashlib
 import hmac
 import json
 import logging
@@ -16,7 +18,6 @@ import re
 import secrets
 import selectors
 import shlex
-import shutil
 import subprocess
 import tempfile
 import time
@@ -284,10 +285,47 @@ button { background: var(--accent); border-color: var(--accent); color: #fff; cu
 <button>Open</button></form></body></html>"""
 
 
+# Types worth compressing (not text/event-stream: written as it comes, never gzipped)
+ZIPPABLE = ("application/json", "application/javascript", "image/svg+xml")
+
+
+def zippable(ctype: str) -> bool:
+  t = ctype.split(";")[0].strip().lower()
+  return (t.startswith("text/") and t != "text/event-stream") or t in ZIPPABLE
+
+
+def accepts_gzip(header: str | None) -> bool:
+  """Whether an Accept-Encoding takes gzip ('gzip, br', 'gzip;q=0.5'; not 'gzip;q=0')."""
+  for part in (header or "").split(","):
+    coding, *params = (x.strip() for x in part.split(";"))
+    if coding.lower() != "gzip":
+      continue
+    q = next((x.split("=", 1)[1] for x in params if x.lower().startswith("q=")), "1")
+    try:
+      return float(q) > 0
+    except ValueError:
+      return False
+  return False
+
+
+def etag_matches(if_none_match: str | None, etag: str) -> bool:
+  """Whether an If-None-Match names etag, in either encoding (its '-gz' one too): '*' names any."""
+  plain = lambda t: t.strip().removeprefix("W/").replace('-gz"', '"')
+  return any(t.strip() == "*" or plain(t) == plain(etag) for t in (if_none_match or "").split(",") if t.strip())
+
+
+def body_etag(data: bytes) -> str:
+  return '"' + hashlib.sha1(data).hexdigest()[:16] + '"'
+
+
 class BaseHandler(BaseHTTPRequestHandler):
   """Routes (ROUTES: [(method, regex, function(handler, arg, *groups))]), the access token, and
-  the protections of a server that runs commands: Host header, JSON posts only."""
+  the protections of a server that runs commands: Host header, JSON posts only. HTTP/1.1: a connection kept
+  for the next request (the page's files: one ssh -L channel, not one each)."""
 
+  protocol_version = "HTTP/1.1"
+  timeout = 300  # (s: an idle connection closed)
+  disable_nagle_algorithm = True  # (else the body, written after the headers, waits ~40 ms for their ACK)
   ROUTES: list = []
   PUBLIC: list = []  # routes like ROUTES (GET only) answered without the token: files of the page, no data in them
   ICONS: dict = {}  # {"svg"|"png": (path, content type)}
@@ -302,34 +340,50 @@ class BaseHandler(BaseHTTPRequestHandler):
 
   def send_json(self, obj, code=200):
     data = json.dumps(obj).encode()
-    self.send_response(code)
-    self.send_header("Content-Type", "application/json")
-    self.send_header("Content-Length", str(len(data)))
-    self.send_header("Cache-Control", "no-store")
-    self.end_headers()
-    self.wfile.write(data)
+    etag = body_etag(data) if code == 200 and self.command == "GET" else None
+    self.send_body(data, "application/json", "no-store", etag=etag, code=code)
 
-  def send_data(self, data: bytes, ctype, cache="no-cache"):
-    self.send_response(200)
-    self.send_header("Content-Type", ctype)
-    self.send_header("Content-Length", str(len(data)))
+  def send_body(self, data: bytes, ctype, cache, etag=None, gz=None, code=200):
+    """An answer in memory: gzipped (gz if given) when its type compresses, it is over 1 KB and the browser takes
+    gzip; with an etag, 304 without a body to a request that has it already (in either encoding)."""
+    vary = zippable(ctype)
+    zipped = vary and len(data) > 1024 and accepts_gzip(self.headers.get("Accept-Encoding"))
+    tag = etag and (etag[:-1] + '-gz"' if zipped else etag)
+    if etag and etag_matches(self.headers.get("If-None-Match"), etag):
+      code, data = 304, b""
+    elif zipped:
+      data = gz if gz is not None else gzip.compress(data, 6)
+    self.send_response(code)
+    if code != 304:
+      self.send_header("Content-Type", ctype)
+      self.send_header("Content-Length", str(len(data)))
+      if zipped:
+        self.send_header("Content-Encoding", "gzip")
     self.send_header("Cache-Control", cache)
+    if vary:
+      self.send_header("Vary", "Accept-Encoding")
+    if tag:
+      self.send_header("ETag", tag)
     self.end_headers()
     self.wfile.write(data)
 
   def send_path(self, path, ctype, name=None, immutable=False, attachment=False):
-    name = name or Path(path).name
+    name, size = name or Path(path).name, os.path.getsize(path)
     self.send_response(200)
     self.send_header("Content-Type", ctype)
-    self.send_header("Content-Length", str(os.path.getsize(path)))
+    self.send_header("Content-Length", str(size))
     ascii_name = re.sub(r'[^\w.+-]', "_", name)
     self.send_header("Content-Disposition", f'{"attachment" if attachment else "inline"}; filename="{ascii_name}"; '
                                             f"filename*=UTF-8''{quote(name)}")
     # A versioned URL (?v=mtime&s=size) never changes: the browser keeps it.
     self.send_header("Cache-Control", "max-age=31536000, immutable" if immutable else "no-cache")
     self.end_headers()
-    with open(path, "rb") as f:
-      shutil.copyfileobj(f, self.wfile)
+    with open(path, "rb") as f:  # (the length sent, no more: a file still written to must not spill into the next answer)
+      while size and (chunk := f.read(min(size, 1 << 20))):
+        self.wfile.write(chunk)
+        size -= len(chunk)
+    if size:
+      self.close_connection = True  # (it shrank: the end of the answer is where the connection ends)
 
   def host_ok(self) -> bool:
     # Against DNS rebinding: a page elsewhere must not drive this server, which runs commands.
@@ -381,6 +435,9 @@ class BaseHandler(BaseHTTPRequestHandler):
 
   def dispatch(self, method):
     url = urlparse(self.path)
+    keep = self.close_connection
+    if method == "POST":
+      self.close_connection = True  # (until its body is read: what is left of it is no next request)
     try:
       if not self.host_ok():
         return self.send_json({"error": "Forbidden host"}, 403)
@@ -398,7 +455,9 @@ class BaseHandler(BaseHTTPRequestHandler):
         # A JSON content type cannot be sent cross-origin without a preflight, which we never allow.
         if "application/json" not in self.headers.get("Content-Type", ""):
           return self.send_json({"error": "Expected JSON"}, 415)
-        arg = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.close_connection = keep
+        arg = json.loads(body or b"{}")
       else:
         arg = {k: v[0] for k, v in parse_qs(url.query).items() if k != "token"}
       for m, pattern, fn in self.ROUTES:
