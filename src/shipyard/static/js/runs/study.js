@@ -133,8 +133,11 @@ export async function loadRun(now) {
   renderRunList({poll: !now});  // (the list without waiting for the study; a study loading: its title)
   if (app.runSel && !app.runData) renderRunInnerKeep({poll: !now});
   const listed = !isFailed(runList);  // (else neither the study nor its form: the list says why)
-  try {
-    if (app.runSel && listed) {
+  // (a study not there (404): said so, not asked for again while the list does not have it; listed again (restored,
+  // made, renamed back): asked for)
+  const gone = listed && app.runSel && isFailed(app.runData) && app.runData.failed.status === 404 && app.runData.for === want && !runList.some(s => s.name === want);
+  if (app.runSel && listed && !gone) {
+    try {
       const study = () => api('/api/study/' + encodeURIComponent(want) + trialQ());
       let d;
       try { d = await study(); }
@@ -146,16 +149,15 @@ export async function loadRun(now) {
         go({trial: true}, {merge: true, push: false, apply: false});  // (the URL says so)
       }
       app.runData = d;
+    } catch (e) {
+      if (moved()) return;
+      if (connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; the study as it was)
+      app.runData = {failed: e, for: want};  // (the pane says so: not there, or the error with Retry)
     }
-    if (app.runSel && listed && (app.runTab === 'settings' || (app.runData && app.runData.error)) && app.runFormFor !== app.runSel) await loadStudyForm();
-    if (app.runSel && listed && app.runTab === 'verify') await loadVerify(false);  // (built since, the job script changed: outdated)
-    if (moved()) return;
-    $('#run-banner').innerHTML = '';
-  } catch (e) {
-    if (moved()) return;
-    if (connLost(e)) { outage(e); return; }
-    $('#run-banner').innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
   }
+  if (app.runSel && listed && (app.runTab === 'settings' || (app.runData && app.runData.error)) && !isFailed(app.runData) && app.runFormFor !== app.runSel) await loadStudyForm();
+  if (app.runSel && listed && app.runTab === 'verify' && !isFailed(app.runData)) await loadVerify(false);  // (built since, the job script changed: outdated)
+  if (moved()) return;
   if (app.runPick && app.runTab === 'runs') await loadRunLog();
   if (app.runPick && app.runTab === 'runs' && app.runBr && app.runBr.run === app.runPick) await brRefresh();
   if (moved()) return;

@@ -239,6 +239,55 @@ class RunsListTest(PageTest):
     expect(item).to_contain_text(re.compile(r"removed .* ago"))
     self.assertNotIn("study,", item.inner_text())
 
+  def asked(self, pg):  # (the paths the page asks for from now on)
+    paths = []
+    pg.on("request", lambda r: paths.append(re.sub(r"^https?://[^/]+|\?.*$", "", r.url)))
+    return paths
+
+  def not_found(self, pg):  # (the browser's 'Failed to load resource' lines of a 404 out of pg.errors: how many)
+    n = len(pg.errors)
+    pg.errors[:] = [e for e in pg.errors if not re.fullmatch(r"console: Failed to load resource: .*\b404\b.*", e)]
+    return n - len(pg.errors)
+
+  def test_unknown_study(self):
+    """A study that is not there: said so at once (no endless loading, no banner), and not asked for again."""
+    pg = self.open("#/runs/nosuch", wait="#run-items a.item")
+    expect(pg.locator("#run-view")).to_contain_text("No study nosuch here", timeout=3000)
+    expect(pg.locator("#run-view .pulse")).to_have_count(0)
+    self.assertEqual(pg.locator("#run-banner").inner_html(), "")
+    page_modules(pg)
+    paths = self.asked(pg)
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(1000)
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(500)
+    self.assertIn("/api/studies", paths)
+    self.assertEqual([p for p in paths if p.startswith("/api/study/nosuch")], [])
+    expect(pg.locator("#run-view")).to_contain_text("No study nosuch here")
+    self.assertEqual(self.not_found(pg), 1)  # (asked for once, on opening)
+
+  def test_unknown_study_settings_tab(self):
+    pg = self.open("#/runs/nosuch", wait="#run-items a.item")
+    expect(pg.locator("#run-view")).to_contain_text("No study nosuch here")
+    page_modules(pg)
+    paths = self.asked(pg)
+    pg.evaluate("shipyard.app.runTab = 'settings'")
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(500)
+    self.assertNotIn("/api/study/nosuch/form", paths)
+    self.assertEqual(pg.locator("#run-banner").inner_html(), "")
+    expect(pg.locator("#run-view")).to_contain_text("No study nosuch here")
+    self.assertEqual(self.not_found(pg), 1)
+
+  def test_deleted_study_link(self):
+    pg = self.open("#/runs/gone1", wait="#run-items a.item")
+    link = pg.locator("#run-view a", has_text="Its versions")
+    expect(link).to_be_visible()
+    link.click()
+    expect(pg.locator("#vhist-dlg")).to_be_visible()
+    expect(pg.locator("#vhist-dlg h4")).to_contain_text("gone1")
+    self.not_found(pg)
+
   def test_filter_box_stays_when_list_scrolls(self):
     pg = self.at(1400, 600, "#/runs/list-01")
     pg.eval_on_selector("#run-list", "e => { e.scrollTop = e.scrollHeight; }")

@@ -140,6 +140,11 @@ function runInnerHtml() {
     const st = (runList || []).find(s => s.name === app.runSel);
     return `<div class="detail"><h3>${ico('study')}${esc(st ? st.title || st.name : app.runSel)}</h3>${loadingHtml()}</div>`;
   }
+  if (isFailed(d)) {  // (not there: said so, its versions when it was removed; else the error, with Retry)
+    if (d.failed.status !== 404) return `<div class="detail"><h3>${ico('study')}${esc(app.runSel)}</h3>${failedHtml(d.failed, 'studies')}</div>`;
+    const del = (runMeta.deleted || []).find(x => x.name === app.runSel);
+    return `<div class="detail"><h3>${ico('study')}${esc(app.runSel)}</h3><p class="meta">No study <b>${esc(app.runSel)}</b> here: removed or renamed? The studies are on the left.${del ? ` <a href="#" data-hdel="studies" data-hkey="${esc(del.key)}" data-hlabel="${esc('Removed study ' + (del.title || del.name))}">Its versions</a> (Deleted), to restore one.` : ''}</p></div>`;
+  }
   if (d.error) return `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${errHtml(d.error)}</div>${studyEditorHtml(false)}</div>`;
   const trial = !!d.trial, targetsOf = trial ? d.all_targets || [] : [...new Set(d.runs.map(r => r.target))];
   if (app.runOn && !targetsOf.includes(app.runOn)) app.runOn = '';
