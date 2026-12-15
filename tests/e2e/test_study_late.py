@@ -123,6 +123,23 @@ class LateTest(PageTest):
       expect(pg.locator(TITLE)).to_have_value("typed meanwhile")
       expect(pg.locator("#study-form [data-sfdirty]")).to_contain_text("not saved")
 
+  def test_changed_on_disk_with_a_field_in_focus(self):
+    """The study changed on disk with a field of its Settings in focus, nothing typed: as it is now at once, the focus
+    and caret there; what is typed then stays on leaving the field."""
+    pg = self.open("#/runs/one/settings", wait=TITLE)
+    t = pg.locator(TITLE)
+    t.click()
+    t.evaluate("e => e.setSelectionRange(5, 5)")
+    self.sb.add_study("one", STUDY.format("one").replace("n = [1, 2]", "n = [1, 2, 3]"))
+    expect(pg.locator('#study-form [data-srow="axes"] [data-r="values"]')).to_have_value("1, 2, 3", timeout=15000)
+    expect(t).to_be_focused()
+    self.assertEqual(t.evaluate("e => e.selectionStart"), 5)
+    pg.keyboard.type("X")
+    pg.keyboard.press("Tab")
+    pg.wait_for_timeout(300)
+    expect(t).to_have_value("StudyX one")
+    expect(pg.locator("#study-form [data-sfdirty]")).to_contain_text("not saved")
+
   def test_another_study_while_verifying(self):
     """Another study chosen while one is verified: the toast says whose it was, the other's Verify is its own; back, it is
     as verified, and while it goes on, still being checked."""

@@ -179,7 +179,9 @@ export async function loadRun(now) {
   const form = app.runSel && !failing && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error));  // (the form, Post-process, Plot: only when asked)
   if (!now && !reload && (form || typing || (key === app.runShown && !running))) return;
   app.runShown = key;
-  if (!now || !renderRunAround()) renderRunInnerKeep({poll: !now});  // (asked for, or an action's end: the form as it is, maybe being filled in)
+  // (asked for, or an action's end: the form as it is, maybe being filled in; one loaded again with a field of it in
+  // focus, nothing typed: drawn now, typed into the one before it would be lost)
+  if (!now || !renderRunAround()) renderRunInnerKeep({poll: !now && !(reload && typing)});
 }
 // (sent: {form} or {raw}, just saved: what is typed since stays, not saved)
 export async function loadStudyForm(sent = {}) {
