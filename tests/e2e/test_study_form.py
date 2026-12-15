@@ -1060,6 +1060,32 @@ class StudyFormTest(PageTest):
     expect(title).to_be_focused()
     self.assertEqual(title.evaluate("e => e.selectionStart"), 2)
 
+  def test_new_study_value_renamed_over_a_refresh(self):
+    """A new study's value renamed, the list of studies fetched again while its name is half typed: the job script
+    follows once the name is left."""
+    pg = self.open("#/runs/+new")
+    self.tab(pg, "varies")
+    pg.locator('[data-sadd="axes"]').first.click()
+    name = pg.locator('[data-srow="axes"] [data-r="name"]').first
+    name.fill("SOLVER")
+    name.press("Tab")
+    expect(name).to_have_value("SOLVER")
+    self.tab(pg, "script")
+    script = pg.locator('textarea[data-s="script"]')
+    script.fill("#!/bin/bash\necho {SOLVER}\n")
+    self.tab(pg, "varies")
+    name.click()
+    name.press("End")
+    pg.keyboard.type("_")
+    with pg.expect_response(re.compile(r"/api/studies$"), timeout=20000):  # (a poll's)
+      pass
+    pg.wait_for_timeout(200)
+    expect(name).to_be_focused()
+    pg.keyboard.type("X")
+    pg.keyboard.press("Tab")
+    expect(name).to_have_value("SOLVER_X")
+    expect(script).to_have_value("#!/bin/bash\necho {SOLVER_X}\n")
+
   def test_new_study_from_the_page(self):
     """+ New: a form of a new study (Create); created, it is a numbered directory with study.toml and the job
     script, and the page goes to it."""

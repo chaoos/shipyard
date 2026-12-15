@@ -33,7 +33,7 @@ export function studyEditorHtml(isNew) {
   if (!isNew && runToml && runToml.on && runToml.name === app.runSel) return studyTomlHtml();
   const close = isNew ? closeBtn('data-rnew-cancel', 'Close without creating', '') : '';
   const head = `<div class="row"><h3>${ico('study')}New study</h3><span style="margin-left:auto">${close}</span></div>`;
-  const wait = isNew && !L.length ? placeholder(runList, {retry: 'studies'}) : null;  // (the list not in: not known yet what there is)
+  const wait = isNew && (!L.length || prereqHtml(runMeta)) ? placeholder(runList, {retry: 'studies'}) : null;  // (the list not in: not known what there is)
   if (wait) return `<div class="editor">${head}${wait}</div>`;
   const first = isNew && Array.isArray(runList) ? prereqHtml(runMeta, head) : '';  // (no machine or no code: what first, no form)
   if (first) return first;

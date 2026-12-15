@@ -6,6 +6,7 @@ import {formCheckReset} from './check.js';
 import {axisValues, formCodes, formUnits, unitCodes, zipOf} from './fields.js';
 import {resetKnown} from './phcheck.js';
 import {runPrevBusy} from './preview.js';
+import {readStudyForm} from './read.js';
 // --- the form of a study: everything it is (the page writes its study.toml, job script, files and hooks) ---------
 export let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
@@ -25,9 +26,9 @@ export function startNewStudy() {
 // A new study's form with no code, made before the list of studies was in: the only code, now that it is; not an edit
 // (runFormDirty as it is). Whether it got one
 export function takeOnlyCode() {
-  const f = app.runForm, c = onlyCode();
-  if (!f || !c || formCodes(f).length) return false;
-  const untouched = f.script === f._tmpl;  // (the example as it was: it follows)
+  const c = onlyCode();
+  if (!app.runForm || !c || formCodes(app.runForm).length) return false;
+  const f = app.runForm = readStudyForm(), untouched = f.script === f._tmpl;  // (the example as it was: it follows)
   f.code = c; f.codes = [c]; delete f.variants_of;
   if (untouched) f.script = f._tmpl = scriptTemplate(f);
   return true;

@@ -128,7 +128,7 @@ export async function loadRun(now) {
   if (app.runNew) {  // (a new study, maybe opened meanwhile: drawn once the list is in, its form with the only code; then only when asked, what is typed kept)
     renderRunList({poll: !now});
     const there = !!$('#study-form');
-    if (there) app.runForm = readStudyForm();
+    if (now && there) app.runForm = readStudyForm();  // (drawn anew; else not read: a name half typed is a rename once left)
     if (takeOnlyCode() || now || !there) renderRunInnerKeep({poll: !now && !there});
     return;
   }

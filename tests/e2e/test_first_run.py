@@ -79,6 +79,29 @@ class EmptyConfigTest(PageTest):
     expect(pg.locator("#cfg-list .pulse")).to_have_count(0)
 
 
+class NewStudyStepsTest(PageTest):
+  """#/runs/+new with nothing configured, left open while the configuration is written."""
+  study = False
+
+  def test_new_study_once_configured(self):
+    """Not reading yet: its error with Retry, not a form without codes; once it reads: the form, with the only code."""
+    files = {f: self.sb.cfg_dir / f for f in ("machines/local.toml", "codes/demo.toml")}
+    text = {f: p.read_text() for f, p in files.items()}
+    for p in files.values():
+      p.unlink()
+    pg = self.open("#/runs/+new", wait="#v-run:not([hidden])")
+    view = pg.locator("#run-view")
+    expect(view.locator("a[href='#/config/codes/_new']")).to_be_visible()
+    files["codes/demo.toml"].write_text("x = 1\n")
+    expect(view.locator(".banner.err")).to_contain_text("unknown section 'x'", timeout=20000)
+    expect(view.locator("[data-retry]")).to_be_visible()
+    expect(pg.locator("#study-form")).to_have_count(0)
+    for f, p in files.items():
+      p.write_text(text[f])
+    expect(pg.locator('#study-form [data-sl="codes"][value="demo"]')).to_be_checked(timeout=20000)
+    pg.errors = [e for e in pg.errors if "400 (Bad Request)" not in str(e)]  # (the list refused: asked for)
+
+
 class StepsTest(PageTest):
   """The steps as the configuration grows: a machine (step 1 done), a code without a machine, both (the matrix); then
   builds and the code removed: Recent stays, the way to their history."""
