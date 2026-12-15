@@ -10,6 +10,7 @@ import {BS, bsMode} from './buildsys.js';
 import {cmdTargetsMark, subToggle} from './commands.js';
 import {cfgDraft, draftFailing, draftWorse, errStep} from './draft.js';
 import {cfgChanged, gatherForm} from './editor.js';
+import {inhRender} from './inherit.js';
 import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
 import {cfgData} from './list.js';
 import {buildsImpact, nOf, nothingChanged, nothingHtml, saveFilesHtml} from './summary.js';
@@ -256,7 +257,7 @@ function cphVarWhere(x) {
   const m = /^var \S+ of (.*?)(?: \(([^()]*)\))?$/.exec(x.source || '');
   return m ? 'from ' + m[1] : '';
 }
-export function cfgPhRender() { const e = $('#cfg-ph'); if (e) e.innerHTML = cfgPhHtml(); cfgFlowsRender(); cmdTargetsMark(); }
+export function cfgPhRender() { const e = $('#cfg-ph'); if (e) e.innerHTML = cfgPhHtml(); cfgFlowsRender(); cmdTargetsMark(); inhRender(); }
 // what a step defines and what it can use (its vars and needs as typed: a code's title as its id, as saved)
 const needId = x => !x || (cfgData && x in cfgData.codes) ? x : (Object.entries((app.titles || {}).codes || {}).find(([, t]) => t.toLowerCase() === x.toLowerCase()) || [x])[0];
 const varNamesOf = text => (text || '').split('\n').map(l => (l.match(/^\s*([A-Za-z_][\w-]*)\s*=/) || [])[1]).filter(Boolean);
@@ -287,7 +288,7 @@ export function wireSteps() {
   });
   for (const evn of ['input', 'change', 'click']) document.addEventListener(evn, ev => {  // (a click: a block added or removed, a build system's setting)
     const t = ev.target;
-    if (!t.closest || !t.closest('#cfg-editor') || t.closest('#cfg-clean, #cfg-test, #cfg-ph, #cmdpanel')) return;
+    if (!t.closest || !t.closest('#cfg-editor') || t.closest('#cfg-clean, #cfg-test, #cfg-ph, #cmdpanel, .inh')) return;
     if (evn !== 'click') cfgStepMarks();
     cfgMarksLater(); cfgDraft.kick();  // (the form or TOML as it is now, checked once the typing pauses)
   });

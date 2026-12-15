@@ -15,6 +15,7 @@ from .clones import clone_refs
 from .hub import Conflict, NotFound
 from .common import ACTIVE, HUB_DIR, FieldError, log
 from .config import BY_DEFAULT, BY_UNSET, Config, TYPES
+from .inherit import inherited
 from .impact import Impact, env_changes, removed_refs, study_data, study_targets, studies_on
 from .forms import entity_text, entity_toml, from_form, set_toml_key, to_form
 from .history import TOML_KEY, toml_changes
@@ -569,8 +570,9 @@ class Editing(Impact):
     return n
 
   def explain_draft(self, cfg: Config, overrides: dict, code: str, want: dict) -> dict:
-    """{targets [[machine, variant]], machine, variant, explain | error} of a code as a form would save it (want:
-    {machine, variant}; another build of the code if it has no such one). Under self.lock."""
+    """{targets [[machine, variant]], machine, variant, explain, inherited | error} of a code as a form would save it
+    (want: {machine, variant}; another build of the code if it has no such one; inherited: what the build takes from
+    before the code's own settings). Under self.lock."""
     try:
       after = Config(cfg.path, overrides)
     except ValueError as e:
@@ -584,8 +586,9 @@ class Editing(Impact):
     keep = self._config
     self._config = after  # (render reads the configuration from here)
     try:
-      x = self.render(code, m, v, explain=True)["explain"]
-      return {"targets": targets, "machine": m, "variant": v, "explain": self.explain_cache(x, code, m, v)}
+      r = self.render(code, m, v, explain=True)
+      return {"targets": targets, "machine": m, "variant": v, "explain": self.explain_cache(r["explain"], code, m, v),
+              "inherited": inherited(after, code, m, v, r["explain"], r["order"])}
     except ValueError as e:
       return {"targets": targets, "machine": m, "variant": v, "error": str(e)}
     finally:

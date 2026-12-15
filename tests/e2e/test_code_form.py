@@ -77,6 +77,26 @@ class CodeFormTest(ConfigHelpers, PageTest):
         [codes.{code}.by.gpu.default.cmake]
         options = {{ B = "1" }}
         """)
+    # what a code takes from its machine and environment: their env lines, the run settings
+    sb.write("machines/inhm.toml", f"""\
+      [machines.inhm]
+      root = "{sb.tmp / 'inhm-root'}"
+      run = {{ scheduler = "slurm", launch = "srun --cpu-bind=cores" }}
+      [machines.inhm.envs.default]
+      env = "export FOO=1"
+      [machines.inhm.envs.two]
+      env = "export FOO=2\\nmodule load gcc"
+      wrapper = "w2 --"
+      run = {{ sbatch = ["--partition=two"] }}
+      """)
+    sb.write("codes/inhcode.toml", f"""\
+      [codes.inhcode]
+      path = "{sb.code}"
+      build_system = "cmake"
+      machines = ["inhm"]
+      requires_env = ["FOO", "BAR"]
+      [codes.inhcode.by.gpu.default]
+      """)
     with sb.patched_env():
       y = sb.yard()
       try:
@@ -155,7 +175,7 @@ class CodeFormTest(ConfigHelpers, PageTest):
     for m in ("gpua", "gpun"):
       self.field(pg, "where", "machines").locator(f'input[value="{m}"]').uncheck()
     self.step(pg, "summary")
-    expect(where).to_contain_text("every machine (5 machines, 5 builds)")  # (local, gpua, gpun twice, plain; not bare)
+    expect(where).to_contain_text("every machine (6 machines, 7 builds)")  # (local, gpua, gpun twice, plain, inhm twice; not bare)
     expect(pg.locator("#cfg-summary .banner", has_text="built nowhere")).to_have_count(0)
     # only a machine without an environment: built nowhere, not Ready
     self.step(pg, "where")
@@ -302,6 +322,50 @@ class CodeFormTest(ConfigHelpers, PageTest):
     self.assertEqual(bsys.input_value(), "make")
     self.tab(pg, "toml")  # (with what was typed: the TOML of it)
     expect(pg.locator("#cfg-raw")).to_have_value(re.compile(r'build_system = "make"'))
+    self.assertNoPageErrors(pg)
+
+  def test_inherited_shown(self):
+    """Under the code's own fields, what its build ('Values of') takes from before: the environment's env lines
+    (folded), which required variables a line sets, the machine's launcher as the field's placeholder."""
+    pg = self.edit("#/config/codes/inhcode")
+    self.step(pg, "env")
+    inh = pg.locator(f'{EDITOR} [data-cpanel="env"] .inh[data-inh="env"]')
+    expect(inh.locator("summary")).to_contain_text("1 line from environment default of inhm (for inhm%default)")
+    expect(inh).not_to_have_attribute("open", "")
+    inh.locator("summary").click()
+    expect(inh.locator("pre")).to_contain_text("export FOO=1")
+    req = pg.locator(f'{EDITOR} [data-cpanel="env"] .inh[data-inh="requires"]')
+    expect(req).to_contain_text("set by: FOO (environment default of inhm)")
+    expect(req).to_contain_text("not set by a line: BAR")
+    self.field(pg, "env", "env").fill("export BAR=2")  # (its own line: BAR no longer missing; the block stays open)
+    expect(req).not_to_contain_text("BAR")
+    expect(inh).to_have_attribute("open", "")
+    self.field(pg, "env", "vars").fill("not a var")  # (a form that cannot be read: nothing of it shown, then open again)
+    expect(inh).to_have_count(0)
+    pg.errors[:] = [e for e in pg.errors if "status of 400" not in e]  # (the refusal asked for)
+    self.field(pg, "env", "vars").fill("")
+    expect(inh).to_have_attribute("open", "")
+    self.step(pg, "run")
+    expect(pg.locator(f'{EDITOR} [data-cpanel="run"] .inh')).to_have_count(0)  # (no run env, no sbatch options before it)
+    expect(self.field(pg, "run", "run_srun")).to_have_attribute("placeholder", re.compile(r"srun --cpu-bind=cores \(machine inhm\)"))
+    expect(self.field(pg, "run", "run_launcher").locator('option[value=""]')).to_have_text("as set before (Slurm, machine inhm)")
+    # another build: what that one takes
+    pg.locator("#cph-target").select_option(label="inhm%two")
+    sb = pg.locator(f'{EDITOR} [data-cpanel="run"] .inh[data-inh="run_sbatch"]')
+    expect(sb.locator("summary")).to_have_text("inherited: 1 line from environment two of inhm (for inhm%two)")
+    self.step(pg, "env")
+    expect(inh.locator("summary")).to_contain_text("2 lines from environment two of inhm (for inhm%two)")
+    expect(self.field(pg, "env", "wrapper")).to_have_attribute("placeholder", "as before: w2 -- (environment two of inhm)")
+    expect(self.field(pg, "env", "wrapper")).to_have_attribute("title", "as before: w2 -- (environment two of inhm)")
+    expect(pg.locator(f"{EDITOR} .sub .inh")).to_have_count(0)  # (only the code's own fields)
+    expect(inh.locator("a")).to_have_attribute("href", "#/config/machines/inhm")
+    # opened: still open on the form again, after the TOML tab
+    expect(inh).to_have_attribute("open", "")
+    pg.locator('#cfg-editor [data-ctab="toml"]').click()
+    expect(pg.locator("#cfg-raw")).to_be_visible()
+    pg.locator('#cfg-editor [data-ctab="form"]').click()
+    self.step(pg, "env")
+    expect(inh).to_have_attribute("open", "")
     self.assertNoPageErrors(pg)
 
   def test_save_says_which_builds_go_stale(self):
