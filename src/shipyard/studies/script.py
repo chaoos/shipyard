@@ -199,7 +199,8 @@ def resources_of(opts: list[str]) -> dict:
   """{nodes, ntasks, ntasks_from, time} of sbatch options (what the node-hours are estimated from, and {nodes},
   {ntasks}). ntasks_from: what gives the number of tasks, as Slurm counts them; None: nothing does (then ntasks is
   the nodes, a guess: with GPUs but no tasks per GPU, or no #SBATCH lines at all). --ntasks and --ntasks-per-node
-  without --nodes: as many nodes as those tasks need."""
+  without --nodes: as many nodes as those tasks need; --ntasks-per-node does not say how many tasks where --gpus and
+  --gpus-per-task do and nothing gives the nodes."""
   d = {}
   for o in opts:
     k, _, v = o.partition("=")
@@ -212,10 +213,12 @@ def resources_of(opts: list[str]) -> dict:
     ntasks, src = whole(d["--ntasks"]), "--ntasks"
     if tpn and "--nodes" not in d:
       nodes = -(-ntasks // tpn)
-  elif tpn:
+  elif tpn and ("--nodes" in d or not (gpt and gpus)):
     ntasks, src = nodes * tpn, "--nodes × --ntasks-per-node"
   elif gpt and gpus:
     ntasks, src = max(1, gpus // gpt), "--gpus / --gpus-per-task"
+    if tpn:
+      nodes = -(-ntasks // tpn)
   elif gpt and gpn:
     ntasks, src = max(1, nodes * gpn // gpt), "--nodes × --gpus-per-node / --gpus-per-task"
   elif "--nodes" in d and not (gpus or gpn):

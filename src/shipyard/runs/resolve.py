@@ -651,11 +651,12 @@ class Resolving:
         src, n = f"the nodes the run's tasks need, by {given['--ntasks-per-node'][0]}", js
       elif k == "nodes":
         src, n = ("the job script: the nodes its tasks need (--ntasks / --ntasks-per-node)" if v not in ("1", 1) and not any(o.startswith("--nodes=") for o in sc["sbatch"])
-                  else "--nodes of the job script's #SBATCH lines, else of the configuration's sbatch options (1 without)"), js
+                  else "--nodes of the job script's #SBATCH lines, else of the configuration's sbatch options (1 without)") + (res["aside"] if "--nodes=" in res.get("aside", "") else ""), js
       elif k == "ntasks":
         of = [x[0] for o, x in given.items() if o in re.findall(r"--[a-z-]+", (res.get("ntasks_from") or "").split(";")[0])]
-        by = re.sub(r" \(the configuration's [^)]*\)", "", res.get("ntasks_from") or "") if of else res.get("ntasks_from")  # (named here)
-        src, n = (f"{'the job' if of else 'the job script'}: {by}" + "".join(f"; {x}" for x in of) if res.get("ntasks_from")
+        by = (res.get("ntasks_from") or "").removesuffix(res.get("aside", ""))
+        by = re.sub(r" \(the configuration's [^)]*\)$", "", by) if of else by  # (named here)
+        src, n = (f"{'the job' if of else 'the job script'}: {by}" + "".join(f"; {x}" for x in of) + res.get("aside", "") if res.get("ntasks_from")
                   else "a guess: nothing gives the number of tasks (tasks per run, or --ntasks …)" + res.get("aside", "")), js
       elif k == "launcher":
         src, n = launch_src, srun_l if srun_l is not None else rw_l

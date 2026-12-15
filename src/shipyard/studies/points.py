@@ -22,6 +22,7 @@ LATE = frozenset(("args", "profile", "launcher"))  # (known once the job script'
 TASK_OPTIONS = {"--nodes", "--ntasks", "--ntasks-per-node", "--gpus", "--gpus-per-node", "--gpus-per-task"}
 long_name = lambda k: "--" + k[7:].replace("_", "-")  # noqa: E731  (sbatch:ntasks_per_node: --ntasks-per-node)
 names_of = lambda opts: {o.split("=", 1)[0] for o in opts}  # noqa: E731
+by_gpus = lambda names: {"--gpus", "--gpus-per-task"} <= names and not {"--nodes", "--ntasks"} & names  # noqa: E731  (the tasks: one per so many GPUs)
 
 
 class Settings(dict):
@@ -285,7 +286,7 @@ class StudyPoints:
     have = own | set(of)
     tasks, gpus = bool(self.tasks) or "--ntasks" in have, {"--gpus", "--gpus-per-node"}
     no = {"--ntasks-per-node"} if tasks and "--nodes" in have else set()
-    if tasks or "--ntasks-per-node" in have or "--gpus-per-task" not in have or not gpus & have:
+    if tasks or "--ntasks-per-node" in have and not by_gpus(have) or "--gpus-per-task" not in have or not gpus & have:
       no |= gpus | {"--gpus-per-task"}
     elif "--gpus" in have:
       no.add("--gpus-per-node")
@@ -325,7 +326,7 @@ class StudyPoints:
         break
       if not more:  # (an option of the configuration waits)
         have = own | {long_name(k) for k in count}
-        one = "--nodes" not in have and ("--ntasks-per-node" not in have or not (self.tasks or "--ntasks" in have))  # (one node, whatever it is)
+        one = "--nodes" not in have and ("--ntasks-per-node" not in have or not (self.tasks or "--ntasks" in have or by_gpus(have)))  # (one node, whatever it is)
         if one and "nodes" not in known and not any("nodes" in self.needs(ph_names(x), conf, vals) for _, x in left):
           more = {"nodes": 1}
         else:  # (for the number itself, or for what is not known here: what the others say, as if it were not set)
@@ -396,7 +397,7 @@ class StudyPoints:
     res = resources_of(conf + opts)
     if "ntasks" not in out and ("--ntasks" in have or not self.tasks and res["ntasks_from"] and not rest & TASK_OPTIONS):  # (tasks per run not known yet: not what Slurm would take without it)
       out["ntasks"] = res["ntasks"]
-    if "--nodes" in have or "--nodes" not in rest and "ntasks" in out and "--ntasks-per-node" in have and "--ntasks" in have | names_of(opts):
+    if "--nodes" in have or "--nodes" not in rest and "ntasks" in out and "--ntasks-per-node" in have and ("--ntasks" in have | names_of(opts) or by_gpus(have)):
       out["nodes"] = res["nodes"]
     return out
 

@@ -775,8 +775,9 @@ examples:
    `--ntasks`, `--nodes × --ntasks-per-node`, `--gpus` (or `--gpus-per-node × --nodes`) / `--gpus-per-task`,
    or one per node with `--nodes` alone (`--nodes=2` in the script, `--ntasks-per-node=4` in the environment:
    8). `--nodes` and `--time` of the configuration count too, for `{nodes}` and the node-hours. An option of the
-   configuration that needs the number itself (`--ntasks-per-node={min(ntasks, 4)}` with nothing else giving
-   it) does not count; the preview says so. When nothing gives it and the launch command, a rank wrapper, the
+   configuration that needs the number itself (`--ntasks-per-node={min(ntasks, 4)}` without *tasks per run*
+   or `--ntasks`) does not count; the preview says so. `--gpus` with `--gpus-per-task` and no `--nodes`: one task per so many GPUs,
+   `--ntasks-per-node` then only how many nodes those tasks need. When nothing gives it and the launch command, a rank wrapper, the
    script, a run env line, an input file or an sbatch option uses `{ntasks}`, the runs are not submitted (the preview says why) — never a guess.
    The `#SBATCH` lines can use `{ntasks}` and `{nodes}` too, when tasks per run, another line or an
    option of the configuration gives them: with `tasks = 8`, `#SBATCH --ntasks-per-node={min(ntasks, prod(node_ranks))}`. With a number of

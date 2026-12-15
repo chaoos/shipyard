@@ -20,6 +20,9 @@ COUNT = [
   ("gpus", ["--gpus=8", "--gpus-per-task=2"], "", "", 1, 4),
   ("gpus per node", ["--gpus-per-node=a100:4", "--gpus-per-task=1"], "--nodes=2", "", 2, 8),
   ("gpus per task", ["--gpus-per-task=2"], "-N 2;--gpus-per-node=4", "", 2, 4),
+  ("per node, tasks by the script's gpus", ["--ntasks-per-node=4"], "--gpus=8;--gpus-per-task=1", "", 2, 8),  # (8 GPUs, one each: not 4 tasks)
+  ("the same in a line", ["--ntasks-per-node=4"], "--gpus=8;--gpus-per-task=1;--cpus-per-task={64 // nodes}", "", 2, 8),
+  ("the same, with nodes", ["--ntasks-per-node=2"], "--gpus=8;--gpus-per-task=1;--nodes=4", "", 4, 8),
   # the script's own wins, also in its other form
   ("script's nodes", ["--nodes=5"], "-N 2", "", 2, 2),
   ("script's nodes, short there", ["-N 5"], "--nodes=2", "", 2, 2),
@@ -52,6 +55,7 @@ COUNT = [
   ("the script's of the option", ["--ntasks-per-node=4"], "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}", "8", 2, 8),
   # one that needs the number itself: what the others say, no error
   ("cycle", ["--ntasks-per-node={min(ntasks, 4)}"], "--nodes=2", "", 2, 2),
+  ("nodes, per node by itself", ["--ntasks-per-node={min(ntasks, 4)}", "--nodes=2"], "", "", 2, 2),
   ("cycle of nodes", ["--nodes={max(nodes, 2)}"], "--ntasks=2", "", 1, 2),
   ("cycle in a line", ["--ntasks-per-node={min(ntasks, 4)}"], "--nodes=2;--ntasks={nodes * 4}", "", 2, 8),
 ]
@@ -135,6 +139,8 @@ class ConfigOptionsTest(unittest.TestCase):
     plan, *_ = self.runs("none3", "--nodes=2", env="guess")  # (no problem before: none now)
     self.assertIsNone(plan["problem"])
     self.assertIn("not counted: the configuration's --ntasks-per-node={min(ntasks, 4)}", plan["res"]["ntasks_from"])
+    rr = self.agree(1, 2, "none4", "--ntasks=2", env=f"c{next(i for i, c in enumerate(COUNT) if c[0] == 'cycle of nodes')}")
+    self.assertIn("not counted: the configuration's --nodes={max(nodes, 2)} (it needs {nodes} itself)", rr["explain"]["placeholders"]["nodes"]["source"])
 
   def test_an_option_of_the_flags(self):
     """Known only once the numbers are: it does not count, and that is said."""
@@ -148,6 +154,9 @@ class ConfigOptionsTest(unittest.TestCase):
     ph = rr["explain"]["placeholders"]
     self.assertIn("--ntasks-per-node of environment four of machine local (machines.local.envs.four.run.sbatch)", ph["ntasks"]["source"])
     self.assertIn("--nodes of the job script's #SBATCH lines", ph["nodes"]["source"])
+    env = f"c{next(i for i, c in enumerate(COUNT) if c[0] == 'nodes, per node by itself')}"
+    self.assertRegex(self.agree(2, 2, "from4", env=env)["explain"]["placeholders"]["ntasks"]["source"],
+                     r"^the job: --nodes \(one task per node\); --nodes of environment \S+ .*; not counted: the configuration's --ntasks-per-node=\S+ 4\)\} \(it needs")
     ex = self.agree(2, 6, "from2", code='"wide"', body="{nodes} {ntasks}")["explain"]
     self.assertIn("--nodes of code wide (codes.wide.run.sbatch)", ex["placeholders"]["nodes"]["source"])
     self.assertEqual(ex["layers"][ex["placeholders"]["nodes"]["layer"]]["table"], "codes.wide.run")

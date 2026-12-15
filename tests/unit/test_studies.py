@@ -99,6 +99,7 @@ class HelperTest(unittest.TestCase):
       (["--ntasks=9", "--ntasks-per-node=4"], 3, 9, "--ntasks"),  # (no --nodes: those the tasks need)
       (["--nodes=4", "--ntasks=8", "--ntasks-per-node=4"], 4, 8, "--ntasks"),
       (["--gpus=8", "--gpus-per-task=2"], 1, 4, "--gpus / --gpus-per-task"),
+      (["--gpus=8", "--gpus-per-task=1", "--ntasks-per-node=4"], 2, 8, "--gpus / --gpus-per-task"),
       (["--nodes=2", "--gpus-per-node=4", "--gpus-per-task=1"], 2, 8, "--nodes × --gpus-per-node / --gpus-per-task"),
       (["--nodes=3"], 3, 3, "--nodes (one task per node)"),
       (["--nodes=3", "--gpus=4"], 3, 3, None),  # (GPUs but nothing per task: a guess)
