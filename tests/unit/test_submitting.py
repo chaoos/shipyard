@@ -317,6 +317,7 @@ class SharedTest(SubmitCase):
     self.assertEqual(self.new("again", batch={"runs": 2}), [("n=1", [], 2, 3), ("n=1", [], 0, 4), ("n=1", [], 0, 5)])
     self.assertEqual(self.new("again", batch={"runs": 1, "warmup": 2}), [("n=1", [], 2, 3), ("n=1", [], 2, 4), ("n=1", [], 0, 5)])
     self.assertEqual(self.new("try", only=["n=1"]), [("n=1", [], 2, 3)])  # (one run: it is that one)
+    self.assertEqual(self.new(ids={a, b}), [("n=1", [], 2, 3), ("n=1", [], 0, 4)])  # (two again: the second is a repeat)
     self.y.dont_count(self.name, [[b, None]])
     ids = self.submit()
     self.assertEqual([(r["warm"], json.loads(r["after"])) for r in self.rows() if r["id"] in ids], [(2, []), (0, [ids[0]])])

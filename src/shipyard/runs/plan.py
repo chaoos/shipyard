@@ -89,7 +89,7 @@ class Planning:
     several points those with the values ({name: [values]}; None: all); None: none. ids: these runs again, one each, of
     the points the study has (nothing else). Repeats that get a new shared directory (cold_shared): an extra warm-up run
     first (of try and ids, one run each: that run is it)."""
-    have, out, slots, cold, warming = self.counting(states, rows), [], {}, self.cold_shared(s, rows, states), defaultdict(list)
+    have, out, slots, cold, warming, heated = self.counting(states, rows), [], {}, self.cold_shared(s, rows, states), defaultdict(list), set()
     for r in rows:
       for x in states[r["id"]]["points"].values() if r["state"] in UNDER_WAY and r["id"] in states else []:
         if x["counts"] and x["warm"]:
@@ -101,6 +101,7 @@ class Planning:
       keys = [(run["target"], x["key"]) for x in subs] if subs is not None else [(run["target"], run["point"]["key"])]
       warm_of = [k for k in keys if extra or have[k][1] < s.warmup]
       warm, rep = 2 if extra else int(bool(warm_of)), 1 + max(sum(have[k]) for k in keys)
+      heated.update(keys if extra else ())
       for k in keys:
         have[k][2 if extra else int(have[k][1] < s.warmup)] += 1
       inst, problem = self.narrow_run(s, run, subs) if subs is not None else (run["instance"], None)
@@ -109,8 +110,9 @@ class Planning:
                       after=sorted({i for k in keys for i in warming[k]}), instance=None if problem else inst, group_inst=run["instance"], problem=problem,
                       point=dict(run["point"], subs=subs) if subs is not None else run["point"]))
 
-    def chill(run, subs):  # (one run of each: the extra warm-up itself, if it needs one)
-      return any(have[(run["target"], k)][1] >= s.warmup and cold(run, k) for k in ([x["key"] for x in subs] if subs is not None else [run["point"]["key"]]))
+    def chill(run, subs):  # (one run of each: the extra warm-up itself, if it needs one; the next of its point: a repeat)
+      keys = [x["key"] for x in subs] if subs is not None else [run["point"]["key"]]
+      return any((t := (run["target"], k)) not in heated and have[t][1] >= s.warmup and cold(run, k) for k in keys)
     if ids is not None:
       for r in sorted((r for r in rows if r["id"] in ids), key=run_order):
         e = states[r["id"]]
