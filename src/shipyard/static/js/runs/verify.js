@@ -3,23 +3,42 @@
 // remembered per machine and build until the job script, environment or build changes. Run…, Try… and Run again
 // ask first while a machine is not verified (verifyGate)
 import {app} from '../app.js';
-import {$, api, cls, esc, fmtWhen, toast} from '../lib/util.js';
+import {isFailed, placeholder} from '../lib/load.js';
+import {buildT, cT, instT, mT, specWord, tT, targetHtml} from '../lib/names.js';
+import {toast, toastError} from '../lib/toast.js';
+import {$, agoT, api, cls, esc} from '../lib/util.js';
+import {connLost, outage} from '../live.js';
+import {view} from '../nav.js';
+import {showRunTab} from './events.js';
+import {studyTitle} from './study.js';
 import {renderRun} from './view.js';
 const VERIFY_TIP = {verified: 'verified: the environment loads, the programs are there, ldd finds every library (click: what ran)',
   failed: 'the last check failed (click: why)', outdated: 'verified, but the job script, the environment or the build changed since: verify again (click: the last check)',
   'not verified': 'never verified on this machine (with this build)', checking: 'being checked on the machine now',
   disconnected: 'the machine is not connected: nothing is checked there (click: why, how to connect it)'};
+const checking = {};  // {study: what is being verified of it (runVerify.busy)}: there again on coming back to it
+const shownVerify = () => app.runVerify && app.runVerify.name === app.runSel ? app.runVerify : null;
+const verifyUnits = () => (v => v && v.data && !isFailed(v.data) ? v.data.units : [])(shownVerify());
+function verifyOf(name) {  // (the study's, made when another's was there)
+  if (!app.runVerify || app.runVerify.name !== name) app.runVerify = {name, data: null, busy: checking[name] = checking[name] || new Set(), seq: 0};
+  return app.runVerify;
+}
 export async function loadVerify(render = true) {
-  const name = app.runSel;
-  try {
-    const data = await api(`/api/study/${encodeURIComponent(name)}/verify`);
-    if (app.runSel !== name) return;
-    app.runVerify = {name, data, busy: app.runVerify && app.runVerify.name === name ? app.runVerify.busy : new Set(), error: null};
-  } catch (e) { app.runVerify = {name, data: null, busy: new Set(), error: e.message}; }
+  const name = app.runSel, v = verifyOf(name), n = ++v.seq;
+  const late = () => app.runSel !== name || app.runVerify !== v || v.seq !== n;  // (another study meanwhile, or asked anew, or verified)
+  let data;
+  try { data = await api(`/api/study/${encodeURIComponent(name)}/verify`); }
+  catch (e) {
+    if (late()) return;
+    if (connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; what was shown stays)
+    data = {failed: e};  // (the tab says so, with Retry: lib/load.js)
+  }
+  if (late()) return;
+  v.data = data;
   if (render) renderRun();
 }
 export function verifyTabLabel() {
-  const v = app.runVerify && app.runVerify.name === app.runSel && app.runVerify.data;
+  const v = (x => x && !isFailed(x.data) && x.data)(shownVerify());
   const bad = v ? v.units.filter(u => u.state !== 'verified').length : 0;
   return v && v.units.length ? (bad ? `Verify <span class="badge s-not-verified" title="${bad} not verified (or changed since)">${bad}</span>` : 'Verify ✓') : 'Verify';
 }
@@ -27,19 +46,20 @@ const verifyKey = u => u.target + '\u0000' + u.instance;
 const verifyBusy = (v, u) => v.busy.has('all') || v.busy.has(verifyKey(u));
 const verifyShown = (u, busy) => busy ? 'checking' : u.offline ? 'disconnected' : u.state;  // (the state column)
 async function doVerify(units) {  // (units: [[target, instance]]; none: all)
-  const name = app.runSel, key = units && units.length === 1 ? units[0].join('\u0000') : 'all';
-  if (!app.runVerify || app.runVerify.name !== name) app.runVerify = {name, data: null, busy: new Set(), error: null};
-  app.runVerify.busy.add(key); renderRun();
+  const name = app.runSel, title = studyTitle(), key = units && units.length === 1 ? units[0].join('\u0000') : 'all';
+  const here = () => view === 'run' && app.runSel === name, of = () => here() ? '' : `${title}: `;  // (gone elsewhere meanwhile: whose it is)
+  const {busy} = verifyOf(name);
+  busy.add(key); renderRun();
   try {
     const data = await api(`/api/study/${encodeURIComponent(name)}/verify`, units ? {units} : {});
-    if (app.runVerify.name === name) app.runVerify.data = data;
+    if (app.runVerify.name === name) { app.runVerify.data = data; app.runVerify.seq++; }  // (a state asked for before: late)
     const asked = data.units.filter(u => !units || units.some(([t, i]) => t === u.target && i === u.instance));
     const off = asked.filter(u => u.offline), bad = asked.filter(u => !u.offline && u.state !== 'verified');
-    toast([off.length ? `${off.map(u => u.target).join(', ')}: disconnected` : '', bad.length ? `${bad.length} failed` : '',
+    toast(of() + [off.length ? `${[...new Set(off.map(u => tT(u.target)))].join(', ')}: disconnected` : '', bad.length ? `${bad.length} failed` : '',
            !off.length && !bad.length ? (asked.length > 1 ? `Verified on all ${asked.length}` : 'Verified') : ''].filter(x => x).join('; ')
-          + (off.length || bad.length ? ' (click the state for why)' : ''), off.length || bad.length ? 6000 : 3000);
-  } catch (e) { toast(e.message, 8000); }
-  finally { if (app.runVerify.name === name) app.runVerify.busy.delete(key); if (app.runSel === name) renderRun(); }
+          + ((off.length || bad.length) && here() ? ' (click the state for why)' : ''), off.length || bad.length ? 6000 : 3000);
+  } catch (e) { toastError(e, of()); }
+  finally { busy.delete(key); if (app.runSel === name) renderRun(); }
 }
 const verifyPre = t => t ? `<pre class="log" style="max-height:40vh;overflow:auto;white-space:pre-wrap;margin:4px 0">${esc(t)}</pre>` : '';
 function verifyResultHtml(r) {  // (the modal: all of a check, what ran first)
@@ -51,7 +71,7 @@ function verifyResultHtml(r) {  // (the modal: all of a check, what ran first)
     ${r.launcher ? `<h5 style="margin:10px 0 2px">The launcher</h5><div>${r.launcher.ok ? `✓ <code>${esc(r.launcher.command)}</code> <span class="meta">${esc(r.launcher.path || '')}</span>`
       : r.launcher.ok === false ? `<span class="cellerr">✗ <code>${esc(r.launcher.command)}</code> is not found in the run environment</span>` : `– <code>${esc(r.launcher.command)}</code> <span class="meta">not checked (the run environment failed)</span>`}</div>` : ''}
     ${r.slurm ? `<h5 style="margin:10px 0 2px">Slurm (sbatch --test-only)</h5><div>${r.slurm.ok ? '✓' : '<span class="cellerr">✗</span>'} ${esc(r.slurm.summary)}</div>${verifyPre(r.slurm.text)}` : ''}
-    ${(r.changed || []).length ? `<h5 style="margin:10px 0 2px">⚠ The environment since the build</h5>${r.changed.map(e => `<div style="margin-top:4px"><b class="mono">${esc(e.build)}</b>
+    ${(r.changed || []).length ? `<h5 style="margin:10px 0 2px">⚠ The environment since the build</h5>${r.changed.map(e => `<div style="margin-top:4px"><b class="mono">${esc(buildT(e.build))}</b>
       ${e.error ? `<span class="cellerr">${esc(e.error)}</span>` : `<span class="meta">changed since build ${esc(String(e.id || ''))} (a module, the uenv, the compiler …: it may not run as built; build it again)</span>`}
       ${(e.missing || []).length ? `<div class="cellerr">not set: ${esc(e.missing.join(', '))} (requires_env)</div>` : ''}${(e.diff || []).length ? verifyPre(e.diff.join('\n')) : ''}</div>`).join('')}` : ''}
     ${(r.programs || []).length ? '<h5 style="margin:10px 0 2px">The programs</h5>' : ''}
@@ -64,16 +84,16 @@ function verifyResultHtml(r) {  // (the modal: all of a check, what ran first)
 }
 function verifyShow(u) {  // (a state clicked: all of it, in a modal)
   const st = verifyShown(u, false), m = u.target.split('%')[0], o = u.offline;
-  const last = u.at ? `<span class="meta">checked ${esc(fmtWhen(u.at))}</span>` : '';
-  const body = o ? `<p>${esc(m)} is not connected (${esc(o.state)}): nothing is checked there until it is.${u.at ? ` The last check there (${esc(fmtWhen(u.at))}): <span class="badge ${cls(u.state)}">${esc(u.state)}</span>.` : ''}</p>
+  const last = u.at ? `<span class="meta">checked ${agoT(u.at)}</span>` : '';
+  const body = o ? `<p>${esc(mT(m))} is not connected (${esc(o.state)}): nothing is checked there until it is.${u.at ? ` The last check there (${agoT(u.at)}): <span class="badge ${cls(u.state)}">${esc(u.state)}</span>.` : ''}</p>
       ${o.error ? `<h5 style="margin:10px 0 2px">The error</h5>${verifyPre(o.error)}` : ''}
-      <p>Connect it: the page's connections (the machine, Connect), or in a terminal <code>shipyard connect ${esc(m)}</code>${o.hint ? `; a host that asks for a password or MFA: <code>${esc(o.hint)}</code>` : ''}. Then Verify.</p>`
+      <p>Connect it: the page's connections (the machine, Connect), or in a terminal <code>shipyard connect ${esc(specWord('machines', m))}</code>${o.hint ? `; a host that asks for a password or MFA: <code>${esc(o.hint)}</code>` : ''}. Then Verify.</p>`
     : u.result ? `${u.state === 'outdated' ? '<p class="meta">The job script, the environment or the build changed since this check: Verify again.</p>' : ''}${verifyResultHtml(u.result)}`
-    : `<p>${esc(VERIFY_TIP[u.state] || '')}${u.not_built.length ? ` It is not built yet (${esc(u.not_built.join(', '))}): build it first (tab Builds).` : ''}</p>
+    : `<p>${esc(VERIFY_TIP[u.state] || '')}${u.not_built.length ? ` It is not built yet (${esc(u.not_built.map(buildT).join(', '))}): build it first (tab Builds).` : ''}</p>
       ${u.programs.length ? `<p>What it would check: ${u.programs.map(p => `<code>${esc(p.word)}</code> (line ${p.line}${p.why ? ': ' + esc(p.why) : ''})`).join(', ')}</p>` : `<p class="cellerr">${esc(u.problem || 'no program found')}</p>`}`;
   const dl = document.createElement('dialog');
   dl.className = 'ask wide';
-  dl.innerHTML = `<form method="dialog"><h4>${esc(u.target)} <span class="mono meta">${esc(u.instance)}</span> <span class="badge ${cls(st)}">${esc(st)}</span> ${last}</h4>
+  dl.innerHTML = `<form method="dialog"><h4>${targetHtml(u.target)} <span class="mono meta">${esc(instT(u.instance))}</span> <span class="badge ${cls(st)}">${esc(st)}</span> ${last}</h4>
     <div style="max-height:70vh;overflow:auto">${body}</div>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="close" class="primary">Close</button></div></form>`;
   dl.addEventListener('close', () => dl.remove());
@@ -81,31 +101,32 @@ function verifyShow(u) {  // (a state clicked: all of it, in a modal)
   dl.showModal();
 }
 export function verifyHtml(d) {
-  const v = app.runVerify && app.runVerify.name === app.runSel ? app.runVerify : null;
-  if (!v) { loadVerify(); return '<div class="meta">…</div>'; }
-  if (v.error) return `<div class="banner err">${esc(v.error)}</div>`;
-  if (!v.data) return '<div class="meta">…</div>';
+  const v = shownVerify();
+  const ph = placeholder(v && v.data, {isEmpty: x => !x.units.length, empty: 'No runs to verify (none without problems).', retry: 'verify'});
+  if (ph) return ph;
   const us = v.data.units, multi = (d.codes || []).length > 1;
   const busyAll = v.busy.has('all');
   return `<div class="row" style="margin-bottom:8px"><span class="meta">Each machine's job script, with what is built: on a login node (in the run's uenv, if it has one), the build's env.sh and the run environment are loaded,
       the variables it must set checked, the launcher (<code>srun</code>, <code>mpirun</code> …) and each program it launches (the word after <code>{launcher}</code>, or a line beginning with <code>{prefix}/…</code>) found and <code>ldd</code> run on it;
       Slurm asked whether it accepts the job array (<code>sbatch --test-only</code>), and each build's environment compared with the one it was built with (a change: a warning).
       Remembered until the job script, the environment or the build changes; Run… and Try… ask first while a machine is not verified. Click a state for all of it.</span>
-    <button data-verify="all" class="primary${busyAll ? ' busy' : ''}" style="margin-left:auto" ${busyAll || !us.length ? 'disabled' : ''} title="Verify on every machine (with what is built there)">Verify${us.length > 1 ? ` all ${us.length}` : ''}</button></div>
+    <button data-verify="all" class="primary${busyAll ? ' busy' : ''}" style="margin-left:auto" ${busyAll ? 'disabled' : ''} title="Verify on every machine (with what is built there)">Verify${us.length > 1 ? ` all ${us.length}` : ''}</button></div>
     <table class="runs"><tr><th>target</th>${multi ? '<th>code</th>' : ''}<th>build</th><th>programs</th><th>state</th><th>checked</th><th></th></tr>
     ${us.map((u, i) => {
       const busy = verifyBusy(v, u), st = verifyShown(u, busy);
-      return `<tr><td>${esc(u.target)}</td>${multi ? `<td class="mono">${esc(u.code || '')}</td>` : ''}<td class="mono">${esc(u.instance)}${u.not_built.length ? ` <span class="meta" title="Build it first (tab Builds): nothing to verify before">(not built)</span>` : ''}</td>
+      return `<tr><td>${targetHtml(u.target)}</td>${multi ? `<td class="mono">${esc(cT(u.code))}</td>` : ''}<td class="mono">${esc(instT(u.instance))}${u.not_built.length ? ` <span class="meta" title="Build it first (tab Builds): nothing to verify before">(not built)</span>` : ''}</td>
         <td class="mono">${u.programs.map(p => `<span title="the job script, line ${p.line}${p.why ? ': ' + esc(p.why) : ''}">${esc(p.word)}</span>`).join('<br>') || `<span class="cellerr">${esc(u.problem || 'none found')}</span>`}</td>
         <td>${busy ? `<span class="badge ${cls(st)}" title="${esc(VERIFY_TIP.checking)}">checking …</span>` : `<a data-vshow="${i}" style="cursor:pointer" title="${esc(VERIFY_TIP[st] || '')}"><span class="badge ${cls(st)}">${esc(st)}</span>${u.result && u.result.warnings && !u.offline ? ` <span class="badge s-not-verified" title="${u.result.warnings} warning(s): click">⚠ ${u.result.warnings}</span>` : ''}</a>`}</td>
-        <td class="meta">${u.at ? esc(fmtWhen(u.at)) : ''}</td>
-        <td><button class="small${busy ? ' busy' : ''}" data-verify="${i}" ${busy ? 'disabled' : ''} title="Verify on ${esc(u.target)} only">Verify</button></td></tr>`;
-    }).join('') || `<tr><td colspan="${multi ? 7 : 6}" class="meta">no runs to verify (none without problems)</td></tr>`}</table>`;
+        <td class="meta" data-sort="${u.at || 0}">${agoT(u.at)}</td>
+        <td><button class="small${busy ? ' busy' : ''}" data-verify="${i}" ${busy ? 'disabled' : ''} title="Verify on ${esc(tT(u.target))} only">Verify</button></td></tr>`;
+    }).join('')}</table>`;
 }
 export async function verifyGate(on) {  // (before runs go in: true to go on; the machines not verified: ask)
+  const name = app.runSel;
   let st;
-  try { st = await api(`/api/study/${encodeURIComponent(app.runSel)}/verify` + (on && on.length ? '?on=' + encodeURIComponent(on.join(',')) : '')); }
-  catch (e) { return true; }  // (no answer: no reason to stop)
+  try { st = await api(`/api/study/${encodeURIComponent(name)}/verify` + (on && on.length ? '?on=' + encodeURIComponent(on.join(',')) : '')); }
+  catch (e) { return app.runSel === name; }  // (no answer: no reason to stop)
+  if (app.runSel !== name) return false;  // (another study chosen meanwhile: not its runs)
   const bad = st.units.filter(u => u.state !== 'verified');
   if (!bad.length) return true;
   const go = await new Promise(res => {
@@ -113,26 +134,26 @@ export async function verifyGate(on) {  // (before runs go in: true to go on; th
     dl.className = 'ask';
     dl.innerHTML = `<form method="dialog"><h4>Not verified</h4>
       <p>The job script is not verified on ${bad.length === 1 ? 'this machine' : `these ${bad.length}`} (tab Verify: the run environment loads, the programs are there, <code>ldd</code> finds their libraries):</p>
-      <ul>${bad.map(u => `<li><b>${esc(u.target)}</b> <span class="mono">${esc(u.instance)}</span>: <span class="badge ${cls(u.state)}">${esc(u.state)}</span>${u.not_built.length ? ' <span class="meta">(not built yet: it is built first; verify once it is)</span>' : ''}</li>`).join('')}</ul>
+      <ul>${bad.map(u => `<li><b>${targetHtml(u.target)}</b> <span class="mono">${esc(instT(u.instance))}</span>: <span class="badge ${cls(u.state)}">${esc(u.state)}</span>${u.not_built.length ? ' <span class="meta">(not built yet: it is built first; verify once it is)</span>' : ''}</li>`).join('')}</ul>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="anyway">Run anyway</button><button value="verify" class="primary">Verify first</button></div></form>`;
     dl.addEventListener('close', () => { res(dl.returnValue); dl.remove(); });
     document.body.append(dl);
     dl.showModal();
   });
-  if (go === 'verify') {
-    app.runTab = 'verify';
+  if (app.runSel !== name) return false;
+  if (go === 'verify' && await showRunTab('verify') && app.runSel === name) {
     const units = bad.filter(u => !u.not_built.length).map(u => [u.target, u.instance]);
-    if (units.length) doVerify(units); else loadVerify();
+    if (units.length) doVerify(units);
   }
   return go === 'anyway';
 }
 export function wireVerify() {
   $('#run-view').addEventListener('click', ev => {
     const sh = ev.target.closest('[data-vshow]');
-    if (sh) return verifyShow(((app.runVerify && app.runVerify.data && app.runVerify.data.units) || [])[+sh.dataset.vshow]);
+    if (sh) return verifyShow(verifyUnits()[+sh.dataset.vshow]);
     const b = ev.target.closest('[data-verify]');
     if (!b) return;
-    const u = b.dataset.verify === 'all' ? null : ((app.runVerify && app.runVerify.data && app.runVerify.data.units) || [])[+b.dataset.verify];  // (by its row: a key with \u0000 does not survive an attribute)
+    const u = b.dataset.verify === 'all' ? null : verifyUnits()[+b.dataset.verify];  // (by its row: a key with \u0000 does not survive an attribute)
     if (b.dataset.verify === 'all' || u) doVerify(u ? [[u.target, u.instance]] : null);
   });
 }

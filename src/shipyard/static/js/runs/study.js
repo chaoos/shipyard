@@ -159,7 +159,7 @@ export async function loadRun(now) {
   if (moved()) return;
   // a refresh redraws the study only when something changed (or runs are running: their times), and never the
   // form of a new study or while one is in a text field, a list or the editor
-  const ae = document.activeElement, key = JSON.stringify([runList, app.runData, app.runLog, app.runVerify]);
+  const ae = document.activeElement, key = JSON.stringify([runList, app.runData, app.runLog, app.runVerify, app.runTab === 'verify' && Math.floor(Date.now() / 60000)]);  // (Verify: its 'checked … ago')
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = app.runData && app.runData.runs && [...app.runData.runs, ...(app.runData.gone || [])].some(r => r.run && r.run.state === 'running');
   renderRunList({poll: !now});  // (now: asked for, not a poll's)

@@ -4,10 +4,11 @@ machine and ldd run on them; what was verified remembered until the job script, 
 import re
 import unittest
 
-from tests.e2e.base import PageTest, ServerTest, expect
+from tests.e2e.base import PageTest, ServerTest, expect, page_modules
 from tests.support import DEMO_JOB
 
 TARGET = "local%default"
+ON = re.compile(r"\bon\b")
 
 
 class VerifyTest(ServerTest):
@@ -107,7 +108,8 @@ class VerifyPageTest(PageTest):
     gate = pg.locator("dialog.ask", has_text="Not verified")
     expect(gate).to_contain_text("local%default")
     gate.locator('button[value="verify"]').click()
-    expect(pg.locator('[data-rtab="verify"]')).to_have_class(re.compile(r"\bon\b"))
+    expect(pg.locator('[data-rtab="verify"]')).to_have_class(ON)
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/vpage/verify")  # (as by a click on the tab)
     expect(row.locator(".badge")).to_have_text("verified", timeout=60000)
     expect(pg.locator('[data-rtab="verify"]')).to_contain_text("✓")
     at = self.sb.get("/api/study/vpage/verify")["units"][0]["at"]
@@ -121,6 +123,170 @@ class VerifyPageTest(PageTest):
     dl.locator('button[value="close"]').click()
     expect(dl).to_have_count(0)
     self.assertEqual(self.sb.get("/api/study/vpage")["counts"], {"new": 2}, "nothing submitted")
+
+
+BOOM = {"status": 500, "content_type": "application/json", "body": '{"error": "boom"}'}
+
+
+class VerifyPlaceTest(PageTest):
+  """The tab Verify as the others: in the URL, machines and codes by title, loading, failed and not answered, the
+  changes not saved asked before Verify first leaves them. Nothing is built; machine 7 ('Far') is not connected."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.set_title("machines", "local", "Box one")
+    sb.set_title("codes", "demo", "Demo app")
+    sb.write("machines/7.toml", """\
+      [machines.7]
+      title = "Far"
+      host = "far.invalid"
+      root = "/nowhere"
+      run = { scheduler = "slurm", launch = "srun" }
+      [machines.7.envs.default]
+      """)
+    f = sb.cfg_dir / "codes" / "demo.toml"
+    f.write_text(f.read_text().replace('machines = ["local"]', 'machines = ["local", "7"]'))
+    toml = (sb.add_study("vtab") / "study.toml")
+    toml.write_text(toml.read_text().replace('["local%default"]', '["local%default", "7%default"]'))
+    sb.add_study("vone")
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        y.set_setting("disconnected:7", "1")
+      finally:
+        y.db.close()
+
+  def tearDown(self):
+    for pg in self.pages:  # (the answers refused on purpose, as the browser logs them)
+      pg.errors[:] = [e for e in pg.errors if "Failed to load resource" not in e]
+    super().tearDown()
+
+  def row(self, pg, target):
+    return pg.locator("#run-view table.runs tr", has_text=target)
+
+  def test_tab_in_the_url(self):
+    """The tab in the URL: kept on a reload, and on Back from another view."""
+    pg = self.open("#/runs/vtab")
+    tab = pg.locator('[data-rtab="verify"]')
+    tab.click()
+    expect(self.row(pg, "Box one%default")).to_be_visible()
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/vtab/verify")
+    pg.reload()
+    expect(tab).to_have_class(ON)
+    expect(self.row(pg, "Box one%default")).to_be_visible()
+    pg.locator("#nav-config").click()
+    expect(pg.locator("#v-config")).to_be_visible()
+    pg.go_back()
+    expect(tab).to_have_class(ON)
+    expect(self.row(pg, "Box one%default")).to_be_visible()
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/vtab/verify")
+
+  def test_by_title(self):
+    """Machines and codes by title: the table, the toast, a state's modal (the command to paste too), Not verified."""
+    self.sb.post("/api/study/vtab/verify", {"units": [["local%default", "default"]]})  # (not built: failed)
+    pg = self.open("#/runs/vtab/verify")
+    box, far = self.row(pg, "Box one%default"), self.row(pg, "Far%default")
+    expect(box.locator(".badge")).to_have_text("failed")
+    expect(far.locator(".badge")).to_have_text("disconnected")
+    self.assertRegex(box.locator(".when").get_attribute("title"), r"\d{4}")  # (checked 5s ago: when, to the second)
+    self.assertNotIn("local%", pg.locator("#run-view table.runs").inner_text())
+    box.locator("[data-vshow]").click()
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator("h4")).to_contain_text("Box one%default")
+    expect(dl).to_contain_text("not built yet: Demo app:default")
+    dl.locator('button[value="close"]').click()
+    far.locator("[data-vshow]").click()
+    expect(dl.locator("h4")).to_contain_text("Far%default")
+    expect(dl).to_contain_text("Far is not connected")
+    expect(dl.locator("code", has_text="shipyard connect")).to_have_text("shipyard connect Far")
+    dl.locator('button[value="close"]').click()
+    far.locator("[data-verify]").click()
+    expect(pg.locator("#toasts .tmsg")).to_have_text("Far%default: disconnected (click the state for why)")
+    pg.locator('button[data-run="run"]').click()
+    pg.locator("dialog.ask [data-rgo]").click()
+    gate = pg.locator("dialog.ask", has_text="Not verified")
+    expect(gate.locator("li b")).to_have_text(["Box one%default", "Far%default"])
+    gate.locator('button[value="no"]').click()
+    expect(gate).to_have_count(0)
+    out = self.sb.cli("study", "verify", "vtab", "--show", "--on", "Far", check=False).stdout
+    self.assertRegex(out, r"^disconnected\s+Far%default \[7%default\]  Demo app:default \[demo:default\]")
+    self.assertIn("\n    connect it: shipyard connect Far\n", out)
+
+  def test_failed_and_retry(self):
+    """Not loaded: why, with Retry; a verification that fails: a toast that stays, what was shown too."""
+    pg = self.open("#/runs/vtab", setup=lambda p: p.route("**/api/study/vtab/verify", lambda r: r.fulfill(**BOOM)))
+    pg.locator('[data-rtab="verify"]').click()
+    retry = pg.locator('#run-view .banner.err [data-retry="verify"]')
+    expect(pg.locator("#run-view .banner.err", has_text="boom")).to_be_visible()
+    expect(retry).to_be_visible()
+    pg.unroute("**/api/study/vtab/verify")
+    retry.click()
+    expect(self.row(pg, "Box one%default")).to_be_visible()
+    pg.route("**/api/study/vtab/verify", lambda r: r.fulfill(**BOOM) if r.request.method == "POST" else r.continue_())
+    pg.locator('[data-verify="all"]').click()
+    expect(pg.locator("#toasts .toast.err .tmsg")).to_have_text("boom")
+    expect(self.row(pg, "Box one%default").locator("[data-verify]")).to_be_enabled()
+
+  def test_no_answer_keeps_it(self):
+    """No answer: the connection's banner, the table as it was."""
+    pg = self.open("#/runs/vtab/verify")
+    expect(self.row(pg, "Far%default")).to_be_visible()
+    page_modules(pg)
+    pg.route("**/api/study/vtab/verify", lambda r: r.abort())
+    pg.evaluate("shipyard.loadVerify()")
+    self.assertIn("No answer from shipyard serve", pg.locator("#conn-banner").inner_text())
+    expect(self.row(pg, "Far%default")).to_be_visible()
+    expect(pg.locator("#run-view .banner.err")).to_have_count(0)
+
+  def test_late_answer_dropped(self):
+    """The answer of a study no longer open: not shown as the one's chosen since, nor one asked for before a
+    verification ended."""
+    held = []
+    pg = self.open("#/runs/vtab", setup=lambda p: p.route("**/api/study/vtab/verify", lambda r: held.append(r)))
+    page_modules(pg)
+    pg.locator('[data-rtab="verify"]').click()
+    expect(pg.locator("#run-view [role=status]")).to_contain_text("loading")
+    self.sb.wait_for(lambda: pg.wait_for_timeout(50) or held, 15, every=0, msg="vtab's asked for")
+    pg.locator('#run-list a.item[href="#/runs/vone"]').click()
+    pg.locator('[data-rtab="verify"]').click()
+    expect(self.row(pg, "Box one%default")).to_be_visible()
+    for r in held:
+      r.continue_()
+    pg.wait_for_timeout(500)
+    self.assertEqual(pg.evaluate("[shipyard.app.runVerify.name, shipyard.app.runVerify.data.study]"), ["vone", "vone"])
+    expect(self.row(pg, "Far%default")).to_have_count(0)
+    # the state asked for, then verified: the older answer (here: of no runs) after it
+    late = []
+    pg.route("**/api/study/vone/verify", lambda r: r.continue_() if r.request.method == "POST" else late.append(r))
+    pg.evaluate("void shipyard.loadVerify()")
+    self.sb.wait_for(lambda: pg.wait_for_timeout(50) or late, 15, every=0, msg="vone's asked for")
+    pg.locator('[data-verify="all"]').click()
+    expect(pg.locator("#toasts .tmsg")).to_have_text("1 failed (click the state for why)")
+    late[0].fulfill(status=200, content_type="application/json", body='{"study": "vone", "units": [], "ok": true}')
+    pg.wait_for_timeout(300)
+    expect(self.row(pg, "Box one%default").locator(".badge")).to_have_text("failed")
+
+  def test_verify_first_asks_before_leaving_changes(self):
+    """Verify first from the Settings with changes not saved: asked; refused, they stay; else the tab, in the URL."""
+    pg = self.open("#/runs/vone/settings", wait='#study-form [data-s="title"]')
+    title = pg.locator('#study-form [data-s="title"]')
+    title.fill("changed")
+    asked, answer = [], {"accept": False}
+    pg.on("dialog", lambda d: (asked.append(d.message), d.accept() if answer["accept"] else d.dismiss()))
+    for accept in (False, True):
+      answer["accept"] = accept
+      pg.locator('button[data-run="run"]').click()
+      pg.locator("dialog.ask [data-rgo]").click()
+      pg.locator("dialog.ask", has_text="Not verified").locator('button[value="verify"]').click()
+      if not accept:
+        self.sb.wait_for(lambda: pg.wait_for_timeout(50) or asked, 15, every=0, msg="asked")
+        expect(title).to_have_value("changed")
+        self.assertTrue(pg.evaluate("location.hash").startswith("#/runs/vone/settings"))
+    expect(pg.locator('[data-rtab="verify"]')).to_have_class(ON)
+    expect(self.row(pg, "Box one%default")).to_be_visible()
+    self.assertEqual((len(asked), pg.evaluate("location.hash")), (2, "#/runs/vone/verify"), asked)
+    self.assertEqual(self.sb.get("/api/study/vone")["counts"], {"new": 2}, "nothing submitted")
 
 
 if __name__ == "__main__":

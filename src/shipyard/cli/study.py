@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 
 from ..common import POLL_SECONDS
 from ..names import base_of
-from ..studies import TRIAL
-from .text import COUNT_LABEL, count_entries, first_line, paint, rpaint, run_text, plan_factors, print_runs, label, spec_text
+from ..studies import TRIAL, split_multi
+from .text import COUNT_LABEL, count_entries, first_line, paint, rpaint, run_text, plan_factors, print_runs, label, spec_text, spec_word
 from .builds import follow, start_engine, run_jobs, waits_for
 
 if TYPE_CHECKING:
@@ -101,15 +101,18 @@ def verify_notice(y: Yard, name, on):
 def cmd_study_verify(y: Yard, args):
   """Verify the job scripts on the machines: the run environment loads, the programs launched are there, ldd finds
   every library they need (on a login node, in the run's uenv)."""
-  st = y.verify_study(args.study, args.on or None) if not args.show else y.verify_state(args.study, args.on or None)
+  on, titles = ons(y, args.on), y.config().titles()
+  build = lambda b: (lambda c, _, v: label(titles, "codes", c, ":" + v))(*b.partition(":"))  # noqa: E731  (CODE:VARIANT by title)
+  st = y.verify_state(args.study, on) if args.show else y.verify_study(args.study, on)
   for u in st["units"]:
     res, off = u["result"] or {}, u.get("offline")
-    st = "disconnected" if off else u["state"]
-    print(f"{paint(st, {'verified': 'done', 'failed': 'failed', 'disconnected': 'failed'}.get(st, 'stale')):<24} {u['target']}  {u['instance']}"
+    state = "disconnected" if off else u["state"]
+    inst = " + ".join(build(f"{c}:{i}") for c, i in split_multi(u["instance"]) or [(u["code"], u["instance"])])  # (a run group: each build)
+    print(f"{paint(state, {'verified': 'done', 'failed': 'failed', 'disconnected': 'failed'}.get(state, 'stale')):<24} {label(titles, 'targets', u['target'])}  {inst}"
           + (f"  ({u['problem']})" if u["problem"] else "") + (f"  (the last check: {u['state']})" if off and u["at"] else ""))
     if off:  # (nothing checked there: why, how to connect it)
       print(paint(f"    {u.get('error') or off.get('error') or 'not connected'}", "failed"))
-      print(f"    connect it: shipyard connect {u['target'].split('%')[0]}")
+      print(f"    connect it: shipyard connect {spec_word(titles, 'machines', base_of(u['target']))}")
       continue
     if res.get("error"):
       print(paint(f"    {res['error']}", "failed"))
@@ -129,7 +132,7 @@ def cmd_study_verify(y: Yard, args):
         for line in sl["text"].splitlines()[-6:]:
           print(paint(f"             {line}", "failed"))
     for e in res.get("changed") or []:
-      print(paint(f"    warn   {e['build']}: " + (e["error"] or f"the environment changed since build {e['id']}"), "stale"))
+      print(paint(f"    warn   {build(e['build'])}: " + (e["error"] or f"the environment changed since build {e['id']}"), "stale"))
       for line in (e.get("diff") or [])[:12]:
         print(f"             {line}")
       if e.get("missing"):
@@ -329,7 +332,8 @@ def add_study_parser(sub):
                     "the run's uenv, the run environment is loaded, the programs launched found and ldd run on them (every "
                     "library found?). submit and try notice machines not verified (or changed since).")
   q.add_argument("study")
-  q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (several: repeat).")
+  q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (its id or title; several: repeat; "
+                 "default: all).")
   q.add_argument("--show", action="store_true", help="Only show what is verified (asks the machines nothing).")
   q.set_defaults(fn=cmd_study_verify)
   q = ss.add_parser("trials", help="Its trial data: the trial runs, their files here and their directories on the machines, "

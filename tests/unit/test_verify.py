@@ -1,8 +1,11 @@
-"""runs/verify.py: the programs a job script launches, and what ldd says of one."""
+"""runs/verify.py: the programs a job script launches, what ldd says of one, machines and codes by title, and what
+was verified kept over a title changed, not over an environment renamed or the study deleted."""
 
+import time
 import unittest
 
-from tests.support import SRC  # noqa: F401  (src on sys.path)
+from tests.support import Sandbox  # (src on sys.path)
+from shipyard.hub import NotFound
 from shipyard.runs.verify import Verifying, launched_programs, ldd_result, words_of
 
 SCRIPT = """\
@@ -65,15 +68,24 @@ class NotConnectedTest(unittest.TestCase):
     return type("M", (), {"name": "daint", "host": "daint.example", "local": False, "disconnected": False,
                           "connected": lambda self: 1234, **kw})()
 
+  def why(self, title="daint", **kw):
+    cfg = type("C", (), {"title": lambda self, kind, id: title})()
+    return Verifying.not_connected(type("Y", (), {"config": lambda self: cfg})(), self.machine(**kw))
+
   def test_disconnected(self):
-    self.assertRegex(Verifying.not_connected(None, self.machine(disconnected=True)), r"^not connected: daint is disconnected")
+    self.assertRegex(self.why(disconnected=True), r"^not connected: daint is disconnected .*, or shipyard connect daint\)$")
 
   def test_no_connection_open(self):
-    self.assertRegex(Verifying.not_connected(None, self.machine(connected=lambda self: None)), r"^not connected: no connection to daint.example")
+    self.assertRegex(self.why(connected=lambda self: None), r"^not connected: no connection to daint \(daint.example\) is open")
+
+  def test_by_title(self):
+    """The machine by its title; in the command only a title that is one word (else it would not paste)."""
+    self.assertRegex(self.why("Alps", disconnected=True), r"^not connected: Alps is disconnected .*, or shipyard connect Alps\)$")
+    self.assertRegex(self.why("Daint GPU", disconnected=True), r"^not connected: Daint GPU is disconnected .*, or shipyard connect daint\)$")
 
   def test_connected_and_local(self):
-    self.assertIsNone(Verifying.not_connected(None, self.machine()))
-    self.assertIsNone(Verifying.not_connected(None, self.machine(local=True, disconnected=True)))
+    self.assertIsNone(self.why())
+    self.assertIsNone(self.why(local=True, disconnected=True))
 
 
 class OfflineTest(unittest.TestCase):
@@ -86,6 +98,60 @@ class OfflineTest(unittest.TestCase):
                      {"state": "error", "error": "Permission denied (publickey)", "hint": "ssh … daint", "host": "daint"})
     self.assertIsNone(Verifying.offline_of(conns, "gpu7%default"))
     self.assertIsNone(Verifying.offline_of(conns, "local%default"))  # (this machine: always there)
+
+
+class KeptTest(unittest.TestCase):
+  """What was verified, in the state (the demo study, its build as if done, verified as it is now)."""
+
+  def setUp(self):
+    self.sb = Sandbox()
+    self.addCleanup(self.sb.close)
+    env = self.sb.patched_env()
+    env.__enter__()
+    self.addCleanup(env.__exit__, None, None, None)
+    self.y = self.sb.yard()
+    self.addCleanup(self.y.db.close)
+    self.y.x("INSERT INTO builds (code, machine, variant, state, kind, finished) VALUES ('demo', 'local%default', 'default', 'done', 'build', ?)", (time.time(),))
+    u = self.y.verify_units(self.y.study("demo"))[0]
+    self.y.x("INSERT INTO verifications (study, target, unit, fingerprint, ok, at, result) VALUES ('demo', ?, ?, ?, 1, 1, '{}')",
+             (u["target"], u["instance"], u["fingerprint"]))
+    self.assertEqual(self.states(), [("local%default", "verified")])
+
+  def states(self):
+    return [(u["target"], u["state"]) for u in self.y.verify_state("demo")["units"]]
+
+  def rows(self):
+    return self.y.q("SELECT target FROM verifications")
+
+  def test_a_title_changes_nothing(self):
+    self.sb.set_title("machines", "local", "Box one")
+    self.sb.set_title("codes", "demo", "Demo app")
+    self.assertEqual(self.states(), [("local%default", "verified")])
+    self.assertIsNone(self.y.verify_notice("demo"))
+
+  def test_named_by_title(self):
+    """The notice of study submit, and why nothing was checked: machines and codes by title."""
+    self.sb.set_title("machines", "local", "Box one")
+    self.sb.set_title("codes", "demo", "Demo app")
+    self.y.x("DELETE FROM builds")
+    self.assertTrue(self.y.verify_notice("demo").startswith("not verified: Box one%default (outdated) — verify first"), self.y.verify_notice("demo"))
+    u = self.y.verify_study("demo")["units"][0]
+    self.assertEqual((u["state"], u["not_built"]), ("failed", ["demo:default"]))  # (the API: ids)
+    self.assertIn("not built yet: Demo app:default ", u["result"]["error"])
+
+  def test_environment_renamed(self):
+    """Its directories are others: not verified there (nor built), the old row no harm."""
+    for f in (self.sb.cfg_dir / "machines" / "local.toml", self.sb.studies / "demo" / "study.toml"):
+      f.write_text(f.read_text().replace("envs.default", "envs.gnu").replace("local%default", "local%gnu"))
+    self.y.renamed_by_hand("machines", "local%default", "local%gnu")
+    self.assertEqual(self.states(), [("local%gnu", "not verified")])
+    self.assertEqual(self.rows(), [{"target": "local%default"}])
+
+  def test_study_deleted(self):
+    self.y.delete_study("demo")
+    self.assertEqual(self.rows(), [])
+    with self.assertRaises(NotFound):
+      self.y.verify_state("demo")
 
 
 class ResultTest(unittest.TestCase):

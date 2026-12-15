@@ -11,7 +11,7 @@ import {runPrevBusy, schedulePreview} from '../form/preview.js';
 import {updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, oldHtml, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
-import {buildT, cT, mT, nameHtml, shownVal, tT} from '../lib/names.js';
+import {buildT, cT, instT, mT, nameHtml, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint} from '../lib/paint.js';
 import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
@@ -385,7 +385,7 @@ function runLogHtml(d) {
     ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files${d.trial ? ', its values in the trial results' : ''}) until ${d.trial ? 'Delete trial data' : 'Delete'}; it cannot be ${d.trial ? 'tried' : 'run'} again as it is.</div>` : ''}
     ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true)}${x.reason ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}
     ${x.state === 'submitting' ? `<div class="banner info pulse" style="margin:6px 0">Submitting: <span${submitTick(x)}>${esc(submitStep(x))}</span></div>` : ''}
-    ${x.run_dir ? `<div class="meta mono">${esc(x.run_dir)}${r.instance ? ' · ' + esc(r.instance.includes('|') ? r.instance.split('|').map(buildT).join('|') : r.instance) : ''}</div>` : ''}
+    ${x.run_dir ? `<div class="meta mono">${esc(x.run_dir)}${r.instance ? ' · ' + esc(instT(r.instance)) : ''}</div>` : ''}
     ${never ? '' : runSourceHtml(r, L.source, L)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${buildLinks(esc(x.error)).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
     ${RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}

@@ -48,7 +48,7 @@ export const app = {
   runHistOpen: null,  // (a study whose Settings → History opens when its form is loaded)
   runPost: null,  // {name, form: {extract, derive, combine}, orig, outputs, out, busy, run, file, timer, seq, error}
   runPlot: null,  // {name, plots, orig, out, busy, seq, pick: {i, k, li, pi}, cache: [the data of each plot (plotAll)]}
-  runVerify: null,  // {name, data: {units, ok}, busy: Set of 'all' or 'TARGET\0INSTANCE', error}
+  runVerify: null,  // (the tab Verify) {name, data: {units, ok} (as lib/load.js: null loading, {failed}), busy: Set of 'all' or 'TARGET\0INSTANCE', seq}
   lastHash: null,  // (location.hash, set once the page has read it)
   histN: 0, undoing: false,  // (the history entry shown: its state.n; going back to it after a change refused: nav.js)
 

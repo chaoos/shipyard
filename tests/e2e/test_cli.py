@@ -385,6 +385,14 @@ class CliTitlesTest(unittest.TestCase):
     self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
     self.assertIn("No machine 'nosuch' (known: Box (local)", r.stderr)
     self.assertIn("on Box [local]", self.sb.cli("prune", "Box", "-y").stdout)
+    # (study verify: the exit status 1, not verified yet)
+    for on in ("Box", "local", "box%default"):
+      r = self.sb.cli("study", "verify", "demo", "--show", "--on", on, check=False)
+      self.assertEqual((r.returncode, r.stderr), (1, ""), on)
+      self.assertRegex(r.stdout, r"^not verified\s+Box%default \[local%default\]  Demo app:default \[demo:default\]\n$")
+    r = self.sb.cli("study", "verify", "demo", "--on", "nosuch", check=False)
+    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+    self.assertIn("No machine 'nosuch' (known: Box (local)", r.stderr)
     self.assertRegex(self.sb.cli("study", "list").stdout, r"(?m)^demo\s+Demo app \[demo\] on Box%default \[local%default\]")
 
 

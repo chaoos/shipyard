@@ -17,7 +17,7 @@ class NamesTest(unittest.TestCase):
 
   def test_imports_without_a_dom(self):
     self.assertEqual(run_js("lib/names.js", "Object.keys(m).sort()"),
-                     ["buildT", "cT", "inOrder", "mT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",
+                     ["buildT", "cT", "inOrder", "instT", "mT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",
                       "titleOf"])
 
   def test_title_of(self):
@@ -50,6 +50,13 @@ class NamesTest(unittest.TestCase):
       [m.buildT('7:default'), m.buildT('7:dbg@v1.2'), m.buildT('demo:x'), m.buildT('7'), m.buildT(''),
        m.shownVal('code', '7'), m.shownVal('variant', '7'), m.shownVal('n', 7), m.shownVal('code', 7)])""")
     self.assertEqual(got, ["Kokkos:default", "Kokkos:dbg@v1.2", "demo:x", "Kokkos", "", "Kokkos", "7", 7, 7])
+
+  def test_instances(self):
+    """What a run runs (its instance): of one build as it is; of a run group each by its code's title (of some of its
+    builds only: CODE:VARIANT|)."""
+    got = run_js("lib/names.js", """(m.setTitles({machines: {}, codes: {'7': 'Kokkos'}}),
+      ['default[N=4]', '7:default|demo:dbg', '7:default|', '', null].map(m.instT))""")
+    self.assertEqual(got, ["default[N=4]", "Kokkos:default + demo:dbg", "Kokkos:default", "", ""])
 
   def test_spec_word(self):
     """What one types in a spec: the title if it is one word, else the id."""
@@ -160,6 +167,7 @@ class RouteTest(unittest.TestCase):
     for h in ("#atl:bad@scratchm%25default", "#/build/12?tab=env", "#?q=quda&st=failed", "#/runs/demo/settings/script",
               "#/runs/demo/run/7?trial", "#/runs/demo?kept=2", "#/config/codes/demo/where", "#/config/machines/_new",
               "#/runs/+new", "#", "#demo@local%25default?tab=why&q=demo%20x&m=local,3&c=demo", "#/runs", "#/runs/demo/plot",
+              "#/runs/demo/verify", "#/runs/demo/verify?trial",
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history"):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), h)
@@ -172,6 +180,7 @@ class RouteTest(unittest.TestCase):
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
     self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
     self.assertEqual(self.parse("#/runs/demo?kept=2")["trial"], True)
+    self.assertEqual(self.parse("#/runs/demo/verify")["tab"], "verify")
     self.assertEqual(self.parse("#/config/machines/_new"), {"view": "config", "kind": "machines", "name": None, "isNew": True, "tab": "form",
                                                             "step": None})
     # (an older link code@machine:variant: each reading, the first as its cell)

@@ -43,6 +43,27 @@ export function wireFormFocus() {
   document.addEventListener('pointerdown', ev => { downAt = isTextEntry(ev.target) ? Date.now() : 0; }, true);
   document.addEventListener('focusin', () => { if (app.sfPending) flushRender({caretEnd: Date.now() - downAt < 300}); }, true);
 }
+// Another tab of the study (a click, Verify first): its changes not saved asked first (false: refused, it stays), then
+// in the URL, its data loaded
+export async function showRunTab(tab) {
+  if (app.runTab === 'settings' && tab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return false;
+  if (app.runTab === 'settings' && tab !== 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
+  if (app.runTab === 'process' && tab !== 'process' && tab !== 'plot' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return false;
+  if (app.runTab === 'plot' && tab !== 'plot' && tab !== 'process' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return false; app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
+  app.runTab = tab; syncRoute();
+  if (tab === 'settings' && app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
+  if (tab === 'process' && (!app.runPost || app.runPost.name !== app.runSel)) { renderRun(); await loadPost(); return true; }
+  if (tab === 'plot') {
+    const there = app.runPost && app.runPost.name === app.runSel && app.runPlot;
+    if (!there) app.runPost = null;
+    renderRun(); await (there ? loadPlotData() : loadPost());
+    return true;
+  }
+  if (tab === 'runs' && app.runPick) { renderRun(); await loadRunLog(); }  // (the run opened there: as it is now)
+  if (tab === 'verify') { renderRun(); await loadVerify(); return true; }
+  renderRun();
+  return true;
+}
 // The run detail closed (✕, Escape): the focus back on its cell
 export function closeRun() {
   const id = app.runPick;
@@ -204,19 +225,7 @@ export function wireRunView() {
       return renderRun();
     }
     const tb = t.closest('[data-rtab]');
-    if (tb) {
-      if (app.runTab === 'settings' && tb.dataset.rtab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return;
-      if (app.runTab === 'settings' && tb.dataset.rtab !== 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
-      if (app.runTab === 'process' && tb.dataset.rtab !== 'process' && tb.dataset.rtab !== 'plot' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
-      if (app.runTab === 'plot' && tb.dataset.rtab !== 'plot' && tb.dataset.rtab !== 'process' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
-      app.runTab = tb.dataset.rtab; syncRoute();
-      if (app.runTab === 'settings' && app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
-      if (app.runTab === 'process' && (!app.runPost || app.runPost.name !== app.runSel)) { renderRun(); return loadPost(); }
-      if (app.runTab === 'plot') { if (!app.runPost || app.runPost.name !== app.runSel || !app.runPlot) { app.runPost = null; renderRun(); return loadPost(); } renderRun(); return loadPlotData(); }
-      if (app.runTab === 'runs' && app.runPick) { renderRun(); await loadRunLog(); }  // (the run opened there: as it is now)
-      if (app.runTab === 'verify') { renderRun(); return loadVerify(); }
-      return renderRun();
-    }
+    if (tb) return showRunTab(tb.dataset.rtab);
     if (t.closest('[data-rnew-cancel]')) {
       if (formDirty() && !confirm('Discard the new study?')) return;
       app.runNew = false; app.runFormDirty = false; syncRoute(); return renderRun();

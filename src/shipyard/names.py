@@ -40,6 +40,11 @@ def dir_name(d: str) -> str:
   return d.replace("+", "/").replace("=", ":")
 
 
+def as_word(title: str, id: str) -> str:
+  """A machine or code as a command or spec takes it: its title if it is one word (letters, digits, . _ -), else its id."""
+  return title if re.fullmatch(r"[\w.-]+", title) else id
+
+
 def spec_splits(spec: str) -> list[tuple]:
   """The readings of code@machine:variant (or code:variant@machine; each part may be left out): a variant
   or environment may have a colon itself, so code@daint%gnu:12:debug is (daint%gnu, 12:debug) or

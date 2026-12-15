@@ -7,13 +7,13 @@
 //   {view: 'unknown', raw}
 // The hash: a path, then ?query. Builds: '' (no cell), CELL = code[:variant]@machine[%25env], /build/ID; ?tab= q= st=
 // m= c= (the detail's tab, with a cell or build only; the filter typed, the state chip, the machines and codes picked).
-// Runs: /runs, /runs/+new, /runs/STUDY[/TAB[/STEP]], /runs/STUDY/run/ID; ?trial or ?kept=K. /run/ID: a run; /run/NAME:
-// an old link, a study.
+// Runs: /runs, /runs/+new, /runs/STUDY[/TAB[/STEP]] (TAB: builds, verify, process, plot, results, settings; STEP: of
+// settings), /runs/STUDY/run/ID; ?trial or ?kept=K. /run/ID: a run; /run/NAME: an old link, a study.
 // Config: /config[/KIND[/NAME|_new[/toml|history|STEP]]]. What is as it is anyway (tab log, runs, form; the first
 // step) is not written; a segment more than a route has is dropped (its base shown). Pure: no imports, no DOM.
 const BUILD_TABS = ['log', 'env', 'configure', 'build', 'install', 'test', 'conflog', 'why', 'warn', 'fp', 'next'];
 const ST_KEYS = ['new', 'stale', 'failed', 'running', 'never', 'remote'];
-const RUN_TABS = ['runs', 'builds', 'process', 'plot', 'results', 'settings'];
+const RUN_TABS = ['runs', 'builds', 'verify', 'process', 'plot', 'results', 'settings'];
 const FORM_STEPS = ['where', 'patch', 'varies', 'repeats', 'build', 'files', 'script', 'preview', 'outputs', 'summary'];
 const CFG_TABS = ['form', 'toml', 'history'];
 const CFG_STEP_KEYS = {machines: ['machine', 'builds', 'envs', 'run', 'runenvs', 'summary'],

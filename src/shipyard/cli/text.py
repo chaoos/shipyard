@@ -9,7 +9,7 @@ from collections import defaultdict
 
 from ..common import BAD
 from ..logs import tests_text
-from ..names import base_of, on_branch
+from ..names import as_word, base_of, on_branch
 from ..studies.keys import FAILED
 
 
@@ -98,9 +98,8 @@ def label(titles, kind, id, suffix="") -> str:
 
 
 def spec_word(titles, kind, id) -> str:
-  """The title where a spec can have it (letters, digits, . _ -), else the id."""
-  t = title_of(titles, kind, id)
-  return t if re.fullmatch(r"[\w.-]+", t) else id
+  """The title where a spec can have it, else the id."""
+  return as_word(title_of(titles, kind, id), id)
 
 
 def target_word(titles, t) -> str:

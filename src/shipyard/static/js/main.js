@@ -30,7 +30,7 @@ import {closeRun, wireFormFocus, wireRunView} from './runs/events.js';
 import {wirePost} from './runs/post.js';
 import {loadRun, wireStudy} from './runs/study.js';
 import {wireRunList} from './runs/view.js';
-import {wireVerify} from './runs/verify.js';
+import {loadVerify, wireVerify} from './runs/verify.js';
 wireHeader();  // (--hdr: the header's height, kept)
 wireOutdatedBadges();
 wireLogOptions();
@@ -78,6 +78,7 @@ wireVerify();
 wireRunView();
 wireRetry();  // ([data-retry]: a view's load again, as registered here)
 onRetry('studies', () => loadRun(true));
+onRetry('verify', () => loadVerify());
 onRetry('config', () => loadConfig());
 onRetry('refresh', () => refresh());  // (the connection's banner: Retry now)
 

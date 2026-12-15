@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 from ..hub import EOF
+from ..names import as_word
 from ..studies import split_key, uenv_run, SKIP_LINE, script_header_end, job_script
 from .helpers import cells_of, view_of, on_target
 
@@ -183,7 +184,8 @@ class Verifying:
     bad = [x for x in st["units"] if x["state"] != "verified"]
     if not bad:
       return None
-    return ("not verified: " + ", ".join(f"{x['target']} ({x['state']})" for x in bad)
+    title = self.config().target_title
+    return ("not verified: " + ", ".join(f"{title(x['target'])} ({x['state']})" for x in bad)
             + " — verify first: the study's tab Verify, or shipyard study verify " + st["study"])
 
   def verify_study(self, name, on=None, units=None) -> dict:
@@ -230,22 +232,20 @@ class Verifying:
 
   def not_connected(self, m) -> str | None:
     """Why shipyard cannot reach the machine now (None: it can): disconnected, or its shared connection not open."""
-    if m.local:
+    if m.local or not m.disconnected and m.connected() is not None:
       return None
-    if m.disconnected:
-      return f"not connected: {m.name} is disconnected (connect it: the connections on the page, or shipyard connect {m.name})"
-    if m.connected() is None:
-      return f"not connected: no connection to {m.host} is open (connect it: the connections on the page, or shipyard connect {m.name})"
-    return None
+    title = self.config().title("machines", m.name)
+    why = f"{title} is disconnected" if m.disconnected else f"no connection to {title} ({m.host}) is open"
+    return f"not connected: {why} (connect it: the connections on the page, or shipyard connect {as_word(title, m.name)})"
 
   def verify_prep(self, u: dict, conn: dict) -> dict:
     """The check of one machine and build as a script for the machine: {target, script, programs (those checked),
     wrap}; or {result} (nothing to check: why), or {offline: why} (the machine not connected). conn: {machine:
     why not connected}, asked once per machine."""
-    out = {"ok": False, "env": None, "programs": [], "uenv": None, "error": None}
+    cfg, out = self.config(), {"ok": False, "env": None, "programs": [], "uenv": None, "error": None}
     if u["problem"]:
       return {"result": dict(out, error=u["problem"])}
-    unbuilt = [k for k, b in u["builds"].items() if b is None]
+    unbuilt = [f"{cfg.title('codes', c)}:{i}" for c, i in (k.split(":", 1) for k, b in u["builds"].items() if b is None)]
     if unbuilt:
       return {"result": dict(out, error=f"not built yet: {', '.join(unbuilt)} (Build first; then verify)")}
     try:
@@ -294,7 +294,7 @@ cat > "$d/check.sh" <<'{EOF}'
 {test}rm -rf "$d"
 """
     unchecked = [p for p in u["programs"] if not p["path"]]
-    shown = [f"# on a login node of {u['target'].split('%')[0]}" + (f", in the run's uenv: {wrap} bash -l" if wrap else ": bash -l"),
+    shown = [f"# on a login node of {cfg.title('machines', m.name)}" + (f", in the run's uenv: {wrap} bash -l" if wrap else ": bash -l"),
              "# 1. the build's env.sh", fix(rr["env_sh"]).rstrip(), "# 2. the run environment", *map(fix, rr["run_env"])]
     shown += ["# 3. the variables it must set (requires_run_env)", *[f'[ -n "${{{v}+x}}" ]' for v in rr["requires_run_env"]]] if rr["requires_run_env"] else []
     shown += ["# 4. the launcher", f"command -v {fix(launcher)}"] if launcher else []
