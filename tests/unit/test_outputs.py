@@ -250,6 +250,16 @@ class RunTest(unittest.TestCase):
     for p in ("$S/{n}_{repeat}.json", "$S/o_$SLURM_JOB_ID"):
       self.add("o4", f'[[output]]\npath = "{p}"', "repeats = 3")
       self.assertEqual(warn("o4"), [], p)
+    # (its shell variables as the job script sets them)
+    same = r"^output file \$OUT/a: 2 runs on local%default write the same file"
+    for set_, more, want in [('OUT="$S/{n}"', "", None), ("T=$(mktemp -d)\nOUT=$T/x", "", None), ("OUT=$S/$SLURM_JOB_ID", "", None),
+                             ("OUT=$S/${SLURM_ARRAY_JOB_ID}_$SLURM_ARRAY_TASK_ID", "", None), ("OUT=$S/{point}", "", None), ("export OUT={run_dir}/x", "", None),
+                             ("OUT=$S/out  # {n}", "", same), ("OUT=$S/$SLURM_ARRAY_TASK_ID", "", same), ("OUT=$OUT/x", "", same),
+                             ("OUT='$S/{point}'", "repeats = 2", same + r".*the repeats of n=1"), ("OUT=$S/{point}/{repeat}", "repeats = 2", None)]:
+      with self.subTest(set_=set_):
+        self.add("o4", '[[output]]\npath = "$OUT/a"', more, self.JOB + set_ + "\n")
+        got = warn("o4")
+        self.assertRegex(got[0], want) if want else self.assertEqual(got, [])
     self.add("o4", self.OUT, job=self.JOB.replace("{launcher}", "exec"))
     self.assertRegex(warn("o4")[0], "ends in exec")
     self.add("o4", job=self.JOB.replace("{launcher}", "exec"))

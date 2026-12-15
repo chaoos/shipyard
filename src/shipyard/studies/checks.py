@@ -8,6 +8,7 @@ import re
 import shlex
 from pathlib import Path
 
+from ..capture import code_lines
 from ..config import as_lines
 from ..outputs import ends_in_exec
 from ..params import value_text
@@ -17,8 +18,26 @@ from .exprs import calc_names
 from .patches import source_path, fill_patch
 from .script import script_blocks, block_names, ph_names, script_header_end
 from .envs import build_id, unit_script
-from .extract import where_text
+from .extract import VAR_RE, where_text
 from .results import run_selected
+
+
+# in the path of an output file: what each run has of its own ($(mktemp -d), its job's id; an array's id with its task's)
+RUNS_OWN = re.compile(r"\$\(|`|\$\$|\$\{?(?:RANDOM|BASHPID|SLURM_JOB_?ID)\b|\$\{?SLURM_ARRAY_JOB_ID\b.*\$\{?SLURM_ARRAY_TASK_ID\b"
+                      r"|\$\{?SLURM_ARRAY_TASK_ID\b.*\$\{?SLURM_ARRAY_JOB_ID\b")
+
+
+def set_vars(path: str, scripts: list[str]) -> str:
+  """An output file's path with the shell variables the job scripts set as they set them (several times: all of them)."""
+  def one(m):
+    got = [x for t in scripts for _, ln in code_lines(t)
+           for x in re.findall(rf"""(?:^|[\s;&|(]){m[1] or m[2]}=((?:"[^"]*"|'[^']*'|\$\([^)]*\)|`[^`]*`|[^\s;&|"'])*)""", ln)]
+    return " ".join(dict.fromkeys(got)) or m[0]
+  for _ in range(5):  # (one set from another)
+    path, was = VAR_RE.sub(one, path)[:2000], path
+    if path == was:
+      break
+  return path
 
 
 class StudyChecks:
@@ -237,13 +256,15 @@ class StudyChecks:
     directory when its job script ends: runs on a machine that write the same file; a job script whose end is exec.
     runs: of the plan (runs_of)."""
     there, out = [o["there"] for o in self.outputs if "there" in o], []
+    scripts = list(dict.fromkeys(j.unit_view(u).script_text for j in self.all_jobs() for u in self.units)) if there else []
     for path in there:
-      names = set().union(*(ph_names(m[0]) for m in ANY_PH.finditer(path)))
-      if re.search(r"\$\{?SLURM_JOB_?ID\b", path):  # (a job's own)
+      at = set_vars(path, scripts)  # (as the job script has it: OUT="$SCRATCH/{n}", $OUT/a.json)
+      names = set().union(*(ph_names(m[0]) for m in ANY_PH.finditer(at)))
+      if RUNS_OWN.search(at) or names - {"repeat", "point", "study", "study_dir", "target", *self.value_names()}:  # (the run's own, or not known before)
         continue
       same = {}
       for r in runs:
-        for vals in {json.dumps({k: x["values"].get(k) for k in sorted(names - {"repeat"})}, sort_keys=True, default=str)
+        for vals in {json.dumps({**{k: x["values"].get(k) for k in sorted(names)}, "point": x["slug"] if "point" in names else None}, sort_keys=True, default=str)
                      for x in r["point"].get("subs") or [r["point"]]}:
           same.setdefault((r["target"], vals, r["rep"] if "repeat" in names else None), []).append(r)
       most = max(same.values(), key=len, default=[])
