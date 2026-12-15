@@ -25,7 +25,7 @@ export function wireOutdatedBadges() {
 export const buildBadge = (state, code, machine, variant, reasons) => state === 'stale' && code && machine
   ? `<span class="badge ${cls('stale')} staleb" data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).map(reasonText).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
 export const oldBadge = (id, why) => `<span class="badge s-stale oldb" data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
-export const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has): left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${app.runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
+export const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has), or of a Try or Run that is not to count: left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${app.runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
 // --- History: the versions of a machine, code or study (a save each), what each changed, restoring one ----------------
 // vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now), diff, err}
 let vhist = null;
@@ -187,7 +187,7 @@ const betweenHtml = b => !b || !b.commits.length ? '' : `<details class="oldbetw
 const buildHtml = b => `build <b>${b.id}</b> <span class="meta">${b.finished ? `finished ${agoT(b.finished)}` : ''}${b.sha ? ` · <code>${esc(b.sha.slice(0, 12))}</code>` : ''}${b.subject ? ' ' + esc(b.subject) : ''}</span>`;
 function outdatedHtml(d) {
   const r = d.run;
-  const head = `<p class="meta">${esc(tT(r.target))} · <code>${esc(r.slug || '')}</code> · repeat ${r.rep}${r.submitted ? ` · submitted ${agoT(r.submitted)}` : ''}${r.settings ? ` · ${versionRef(r.settings, 'study')}` : ''}</p>`;
+  const head = `<p class="meta">${esc(tT(r.target))} · <code>${esc(r.slug || '')}</code> · ${r.rep ? `repeat ${r.rep}` : `#${r.id}`}${r.submitted ? ` · submitted ${agoT(r.submitted)}` : ''}${r.settings ? ` · ${versionRef(r.settings, 'study')}` : ''}</p>`;
   if (!d.items.length) return head + '<p>Not outdated (any more): it is as it would run now.</p>';
   const AS = {recorded: '', submitted: 'As it was submitted (the paths of its build\'s snapshot as <code>snapshots/b…</code>), against as it would be now:',
     none: 'Not known how: the run is from before shipyard kept its job script, and from before the study\'s history.'};

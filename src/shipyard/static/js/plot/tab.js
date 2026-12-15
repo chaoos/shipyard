@@ -4,8 +4,8 @@ import {oldHtml} from '../history.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, badge, closeBtn, esc, itemsHtml} from '../lib/util.js';
 import {oldRunCount} from '../runs/facts.js';
-import {loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
-import {repsArg, repsHtml, repsText, trialArg} from '../runs/study.js';
+import {dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
+import {repsArg, repsHtml, repsText} from '../runs/study.js';
 import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotRuns, plotShown} from './data.js';
 import {plotDownload} from './export.js';
 import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotScale, unitOf} from './svg.js';
@@ -100,7 +100,7 @@ function plotCardHtml(p, i) {
   const pk = app.runPlot.pick && app.runPlot.pick.i === i ? app.runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
   const pick = pd && pd.lines[pk.li] && pd.lines[pk.li].pts[pk.pi];
   const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
-    <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${esc(r.name)}" title="Leave this run out of the results (Post-process → Runs: unticked there; saved with Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
+    <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${r.id}" data-plslug="${esc(r.slug ?? '')}" title="Not to count: out of the results and the plots, no repeat of its point (as unticking it in Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
   return `<div class="plotcard" data-plot="${i}">
     ${head}
     <div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label>${plotScaleCtl(p, 'x', d.cat)}
@@ -154,7 +154,7 @@ export async function loadPlotData() {
   const seq = app.runPlot.seq = (app.runPlot.seq || 0) + 1;
   app.runPlot.busy = true; if (!app.runPlot.out) rerenderPlot();
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, trial: trialArg(), outdated: true}); }
+  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, outdated: true}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== app.runPlot.seq || app.runTab !== 'plot') return;
   app.runPlot.busy = false; app.runPlot.out = out; rerenderPlot();
@@ -299,11 +299,7 @@ export function wirePlot() {
     }
     if (t.closest('[data-plpickx]')) { app.runPlot.pick = null; return rerenderPlotCard(i); }
     const out = t.closest('[data-plout]');
-    if (out) {  // (a run left out: as unticking it in Post-process)
-      app.runPost.form.leave_out = [...new Set([...(app.runPost.form.leave_out || []), out.dataset.plout])]; app.runPost.out = null;  // (Post-process: tried anew)
-      toast('Left out: saved with Post-process (Save there)', 5000);
-      return rerenderPlot();
-    }
+    if (out) return dontCount([[+out.dataset.plout, out.dataset.plslug || null]], true);  // (a run left out: as unticking it in Post-process)
     const pt = t.closest('[data-pt]');
     if (pt) { const [k, li, pi] = pt.dataset.pt.split(':').map(Number); app.runPlot.pick = {i, k, li, pi}; return rerenderPlotCard(i); }
   });

@@ -449,13 +449,11 @@ class SnapshotTest(unittest.TestCase):
 
   # a Try, through the CLI
   def try_run(self):
-    # (a Try of a point already pending submits nothing: the trial's runs before it, over)
-    self.y.x("UPDATE runs SET state='cancelled', finished=? WHERE study LIKE 'demo#%' AND state IN ('pending', 'running')",
-             (time.time(),))
-    self.sb.cli("study", "try", "demo", "--point", "n=1", "--on", "local%default", "--repeats", "1")
-    rows = self.y.q("SELECT * FROM runs WHERE study='demo#trial' AND state != 'cancelled'")
-    self.assertEqual(len(rows), 1, [dict(r) for r in rows])  # (one point, one repeat)
-    return rows[0]
+    n = len(self.y.q("SELECT id FROM runs"))
+    self.sb.cli("study", "try", "demo", "--point", "n=1", "--on", "local%default")
+    rows = self.y.q("SELECT * FROM runs WHERE study='demo' ORDER BY id")
+    self.assertEqual(len(rows), n + 1, [dict(r) for r in rows])  # (one point: one run, new each time)
+    return rows[-1]
 
   def test_try_runs_the_snapshot_made_again_when_incomplete(self):
     bid = self.b1["id"]
@@ -671,12 +669,13 @@ class CollectRunTest(unittest.TestCase):
     self.assertEqual(log["files"], [], "job.sh: not a file it wrote")
 
   def test_job_script_on_the_machine(self):
-    """Not copied back (a run copied back before it was): on the machine; a kept trial's: neither (its directory there
-    is the trial's now)."""
+    """Not copied back (a run copied back before it was): on the machine; one whose directory there is another run's
+    now: neither."""
     r = self.add("demo", "n=2", self.run_dir("b"))
     self.assertEqual(self.y.run_files_log(r["id"])["script"], "machine")
-    kept = self.add("demo#kept:1", "n=2", self.run_dir("c"))
-    self.assertIsNone(self.y.run_files_log(kept["id"])["script"])
+    gone = self.add("demo", "n=2", self.run_dir("c"))
+    self.y.x("UPDATE runs SET dir_gone=1 WHERE id=?", (gone["id"],))
+    self.assertIsNone(self.y.run_files_log(gone["id"])["script"])
     self.assertIsNone(self.y.run_files_log(self.add("demo", "n=3", "")["id"])["script"])
 
 
@@ -711,13 +710,13 @@ class StudyCountsTest(unittest.TestCase):
     self.assertEqual(st["counts"], plan["counts"])
     self.assertEqual(plan["counts"], {"completed": 1, "outdated": 1, "new": 1})  # (n=1 again: Run would fill it)
     self.assertFalse(st["done"])  # (n=1 short of a current run)
-    calls, real_plan = [], self.y.real_plan
-    self.y.real_plan = lambda *a, **k: calls.append(1) or real_plan(*a, **k)
+    calls, run_states = [], self.y.run_states
+    self.y.run_states = lambda *a, **k: calls.append(1) or run_states(*a, **k)
     try:
       self.assertEqual(next(x for x in self.y.study_list() if x["name"] == "demo"), st)
       self.assertEqual(calls, [], "worked out again with nothing changed")
     finally:
-      del self.y.real_plan
+      del self.y.run_states
 
   def test_counts(self):
     """A completed run outdated under outdated only, one gone under gone only."""
@@ -731,7 +730,7 @@ class StudyCountsTest(unittest.TestCase):
 
 
 class RunInfoTest(unittest.TestCase):
-  """run_info: a run by its id alone (#/run/ID), its study's name, whether it is a trial's (the trial now, or kept)."""
+  """run_info: a run by its id alone (#/run/ID), its study's name, its place among the runs of its point."""
 
   @classmethod
   def setUpClass(cls):
@@ -750,19 +749,21 @@ class RunInfoTest(unittest.TestCase):
     return self.y.x("INSERT INTO runs (study, target, pkey, rep, slug, state) VALUES (?, 'local%default', 'n=1', ?, 'n=1', 'completed')",
                     (study, rep))[0]
 
-  def test_real_trial_kept(self):
-    real = self.sb.add_run(self.y, "demo", "n=1")
-    self.assertEqual(self.y.run_info(real), {"id": real, "study": "demo", "trial": False, "kept": None, "target": "local%default",
-                                             "slug": "n=1", "rep": 1, "state": "completed"})
-    trial, kept = self.add("demo#trial", 1), self.add("demo#kept:2", 1)
-    self.assertEqual({k: self.y.run_info(trial)[k] for k in ("study", "trial", "kept")}, {"study": "demo", "trial": True, "kept": None})
-    self.assertEqual({k: self.y.run_info(kept)[k] for k in ("study", "trial", "kept")}, {"study": "demo", "trial": True, "kept": 2})
+  def test_its_place(self):
+    """rep: the place shown (not the repeat it was submitted with), None: it does not count; the id a further copy of
+    it had before one pool: the run's."""
+    a, b, c = (self.sb.add_run(self.y, "demo", "n=1") for _ in range(3))
+    self.y.x("UPDATE runs SET dont_count=1 WHERE id=?", (a,))
+    self.assertEqual(self.y.run_info(a), {"id": a, "study": "demo", "target": "local%default", "slug": "n=1", "rep": None, "state": "completed"})
+    self.assertEqual([self.y.run_info(x)["rep"] for x in (b, c)], [1, 2])
+    self.y.x("INSERT INTO moves (run, old_run, old_study, old_rep, done) VALUES (?, 9000, 'demo#kept:2', 1, 1)", (c,))
+    self.assertEqual(self.y.run_info(9000), self.y.run_info(c))
 
   def test_missing_run_or_study(self):
     from shipyard.hub import NotFound
     with self.assertRaisesRegex(NotFound, r"^No run 999999$"):
       self.y.run_info(999999)
-    gone = self.add("gone#trial", 7)
+    gone = self.add("gone", 7)
     with self.assertRaisesRegex(NotFound, rf"No run {gone}: its study gone is gone"):
       self.y.run_info(gone)
 

@@ -15,7 +15,7 @@ import {toast, toastError} from './lib/toast.js';
 import {$, api, esc, ico, q, tildePath} from './lib/util.js';
 import {refresh, state} from './live.js';
 import {discardPost, postDirty} from './runs/post.js';
-import {inTrial, keptSel, loadRun, runBuildSel, runList, runPoints, trialFromRoute, trialReset} from './runs/study.js';
+import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
 export let hashOpen = false;
 // (the page's own headings: the views, the sections of Builds)
@@ -87,7 +87,7 @@ function currentRoute() {
   if (view === 'run') {
     const st = app.runSel;
     return {view: 'runs', study: st, isNew: !st && app.runNew, tab: app.runTab, step: app.runTab === 'settings' ? app.runFormTab : null,
-            run: st && app.runTab === 'runs' ? app.runPick : null, trial: inTrial(), kept: keptSel()};
+            run: st && app.runTab === 'runs' ? app.runPick : null};
   }
   if (view === 'config') {
     const s = app.cfgSel;
@@ -179,7 +179,7 @@ function applyRunId(r) {
   renderRunInnerKeep();
   const here = () => app.runIdWait === r.run;  // (not gone elsewhere meanwhile; the URL alone may have moved, e.g. Escape)
   api(`/api/run/${r.run}`).then(x => {
-    if (here()) go({view: 'runs', study: x.study, run: x.id, trial: x.trial, kept: x.kept}, {push: false});
+    if (here()) go({view: 'runs', study: x.study, run: x.id}, {push: false});
   }, e => {
     if (!here()) return;
     toastError(e); go({view: 'runs'}, {push: false});
@@ -199,7 +199,6 @@ function applyRoute(r, {load = true} = {}) {
     switched = another = applyRuns(r);
     app.runNew = r.isNew;
     if (r.study) {
-      if (trialFromRoute(r.trial, r.kept) && !switched) { trialReset(); switched = true; }
       app.runTab = r.run !== null ? 'runs' : r.tab;
       if (r.tab === 'settings') app.runFormTab = r.step || 'where';
       if (r.run !== app.runPick) { app.runPick = r.run; app.runLog = null; app.runLogTab = null; app.runReveal = r.run !== null; }

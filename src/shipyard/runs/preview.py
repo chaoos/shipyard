@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from ..hub import EOF, git
 from ..params import split_instance, value_text
 from ..render import build_paths, prepare_body, recipe_text, script_label, template_dest
-from ..studies import (TRIAL, build_id, split_multi, uenv_run, point_rows, patch_names, source_path, RUN_SCRIPT,
+from ..studies import (build_id, split_multi, uenv_run, point_rows, patch_names, source_path, RUN_SCRIPT,
                        check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics,
                        job_script, merge_options, merge_run, task_file, own_options, point_dir_of, study_sources, study_to_form,
                        study_toml)
@@ -477,7 +477,7 @@ class Previews:
     stub = type("Stub", (), {"extract": rows, "output_paths": outputs, "hook": staticmethod(lambda *a: None)})()
     with tempfile.TemporaryDirectory() as tmp:
       if run_id:
-        r = self.one("SELECT * FROM runs WHERE id=? AND study IN (?, ?)", (int(run_id), name, name + TRIAL), f"No run {run_id} of {name}")
+        r = self.one("SELECT * FROM runs WHERE id=? AND study=?", (int(run_id), name), f"No run {run_id} of {name}")
         s = self.study(r["study"])
         d = self.local_run_dir(s, r)
         if not d.exists():
@@ -523,7 +523,7 @@ class Previews:
         wrap = None
         try:
           m = self.machine(t)
-          rr = self.resolve_run(s, run, self.root(m, resolve=False) or m.root_expr, None)
+          rr = self.resolve_run(s, dict(run, id="new"), self.root(m, resolve=False) or m.root_expr, None)
           wrap = uenv_run(rr["sbatch"])
           body = "\n".join([rr["env_sh"], *rr["run_env"]])
           exe = shlex.quote(pr["exe"])

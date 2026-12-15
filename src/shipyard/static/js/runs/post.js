@@ -12,8 +12,8 @@ import {$, api, esc, fmtBytes, itemsHtml, sortedJson} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {unitOpts} from '../plot/svg.js';
 import {loadPlotData} from '../plot/tab.js';
-import {isOutdated, outdatedOf} from './facts.js';
-import {loadRun, repsArg, repsHtml, repsText, trialArg, warmBadge} from './study.js';
+import {asideOf, isOutdated, outdatedOf, repText} from './facts.js';
+import {loadRun, repsArg, repsHtml, repsText, warmBadge} from './study.js';
 import {renderRunInnerKeep, targetFilter} from './view.js';
 // --- the study's Post-process tab: values taken from the runs' copied-back files, derived columns, repeats combined;
 // tried live on the finished runs while it is edited, saved into study.toml (results.csv anew) --------
@@ -47,14 +47,14 @@ function ppGroupOpts(rx, cur) {
   return opts.map(([k, l]) => `<option value="${esc(k)}" ${k === c ? 'selected' : ''}>${esc(l)}</option>`).join('');
 }
 // (its keys sorted: the form as read from the page and as the server sent it differ in their order only)
-const ppKey = f => sortedJson({extract: f.extract, derive: f.derive, combine: f.combine || '', only: (f.only || '').trim(), leave_out: f.leave_out || []});
-// Whether a run (its name: MACHINE/POINT/rN) is in the results: as run_selected (shipyard.studies). {only: it matches the
-// patterns (or there are none), left: it is unticked}.
+const ppKey = f => sortedJson({extract: f.extract, derive: f.derive, combine: f.combine || '', only: (f.only || '').trim()});
+// Whether a run (its name: MACHINE/POINT/rN) is one of those selected (the patterns, if there are any): as run_selected
+// (shipyard.studies)
 export function ppSelected(f, name) {
   const only = String(f.only || '').split(/\s+/).filter(Boolean);
   const glob = p => new RegExp('^' + p.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.').replace(/\[!/g, '[^') + '$');
   const hit = p => { if (!/[*?[]/.test(p)) return name.includes(p); try { return glob(p).test(name); } catch (e) { return false; } };
-  return {only: !only.length || only.some(hit), left: (f.leave_out || []).includes(name)};
+  return !only.length || only.some(hit);
 }
 export const postDirty = () => !!(app.runPost && app.runPost.form && app.runPost.name === app.runSel && ppKey(app.runPost.form) !== app.runPost.orig);
 // The changes not saved gone, as Revert (leaving them, asked): the post-processing as saved, tried anew once shown
@@ -75,7 +75,7 @@ export async function loadPost() {
   try {
     const r = await api(`/api/study/${encodeURIComponent(name)}/form`), f = r.form;
     const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', show: e.show || '', files: e.files || 'all', code: e.code || '', where: e.where || ''})),
-                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || '', show: x.show || '', code: x.code || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || [],
+                  derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || '', show: x.show || '', code: x.code || ''})), combine: f.combine || '', only: f.only || '',
                   codes: formCodes(f)};
     if (app.runPost !== P) return;  // (another study's since, or loaded anew)
     Object.assign(P, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
@@ -236,17 +236,15 @@ export function wirePost() {
     if (t.matches('[data-ppfilter]')) { app.runPost.target = t.value; app.runPost.rel = null; return loadPostPreview(); }
     if (t.id === 'pp-rel') { app.runPost.rel = t.value; return loadPostPreview(); }
     if (t.matches('[data-ppin], [data-ppinall]')) {  // (a run ticked or unticked: in the results or not)
-      const f = app.runPost.form, names = t.matches('[data-ppin]') ? [t.dataset.ppin] : ((app.runPost.out || {}).runs || []).filter(r => r.id && ppSelected(f, r.name).only).map(r => r.name);
-      const left = new Set(f.leave_out || []);
-      names.forEach(n => t.checked ? left.delete(n) : left.add(n));
-      f.leave_out = [...left]; updatePostLive(); return schedulePostPreview(100);
+      const rs = ((app.runPost.out || {}).runs || []).filter(r => t.matches('[data-ppin]') ? ppRowKey(r) === t.dataset.ppin : ppSelected(app.runPost.form, r.name) && !asideOf(r) && !!r.off === t.checked);
+      return dontCount(rs.map(r => [r.id, r.sub === undefined ? null : r.slug]), !t.checked);
     }
     if (t.closest('#pp-editor')) { ppFocus(t); app.runPost.form = readPost(); app.runPost.pending = true; if (t.matches('[data-r=how]')) rerenderPost(); else updatePostLive(); schedulePostPreview(100); }
   });
   $('#run-view').addEventListener('click', async ev => {
     const t = ev.target;
     if (!app.runPost || !t.closest('#pp') || t.matches('input[type=checkbox]')) return;
-    if (t.closest('[data-ppall]')) { app.runPost.form.leave_out = []; updatePostLive(); return schedulePostPreview(100); }
+    if (t.closest('[data-ppall]')) return dontCount(((app.runPost.out || {}).runs || []).filter(r => r.off).map(r => [r.id, r.sub === undefined ? null : r.slug]), false);
     const uf = t.closest('[data-ppusefile]');
     if (uf) {  // (each point's own file: the path of an output with {NAME})
       const inp = $('#pp-editor').querySelectorAll('[data-pprow="extract"]')[+uf.dataset.i]?.querySelector('[data-r="file"]');
@@ -456,11 +454,11 @@ function ppLiveHtml() {
   const runs = o.runs || [];
   const fs = o.file;
   const pick = `<div class="row" style="margin:6px 0">
-    <select id="pp-run" style="width:auto;max-width:70%">${(app.runPost.realRuns || []).map(r => `<option value="${ppRowKey(r)}" ${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'selected' : ''}>run ${r.id}: ${esc(tT(r.target))} · ${esc(r.slug)}${r.rep > 1 ? ' · r' + r.rep : ''} (${esc(r.state)})</option>`).join('')}</select>
+    <select id="pp-run" style="width:auto;max-width:70%">${(app.runPost.realRuns || []).map(r => `<option value="${ppRowKey(r)}" ${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'selected' : ''}>run ${r.id}: ${esc(tT(r.target))} · ${esc(r.slug)}${r.rep === 1 ? '' : r.rep ? ' · r' + r.rep : ' · #' + r.id} (${esc(r.state)})</option>`).join('')}</select>
     ${ppFileSelect(app.runPost.file, 'id="pp-file" style="width:auto"', 'the file shown')}
     ${fs && fs.files && fs.files.length > 1 ? `<select id="pp-rel" class="mono" style="width:auto;max-width:40%" title="${fs.files.length} files match ${esc(fs.pattern)}: the one shown (✓: read by the values of this file)">${fs.files.map(x => `<option value="${esc(x)}" ${x === fs.rel ? 'selected' : ''}>${esc(x)}${(fs.used || []).includes(x) ? ' ✓' : ''}</option>`).join('')}</select><span class="meta">${fs.files.length} files match <code>${esc(fs.pattern)}</code></span>` : ''}</div>`;
-  const sel = r => ppSelected(f, r.name), isIn = r => { const s = sel(r); return s.only && !s.left; };
-  const inRuns = runs.filter(isIn), unticked = (f.leave_out || []).length;
+  const sel = r => ppSelected(f, r.name), isIn = r => sel(r) && !r.off && !asideOf(r);
+  const inRuns = runs.filter(isIn), unticked = runs.filter(r => r.off).length;
   const counts = cols.map(v => [v, inRuns.filter(r => r.metrics[v.k] !== undefined || (r.derived || {})[v.k] !== undefined).length]);
   const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (app.runPost.file || 'stdout')).map(v => {
     const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`, rd = (fs.reads || {})[n];
@@ -479,10 +477,10 @@ function ppLiveHtml() {
   const sameAll = (r, k) => { const g = r.run_slug && inGrp[grp(r)]; return !!g && g.length > 1 && g.every(x => x.metrics[k] !== undefined && JSON.stringify(x.metrics[k]) === JSON.stringify(r.metrics[k])); };
   const sameWhy = (r, n) => { const x = (o.same_file || []).find(y => y.name === n && (!y.code || y.code === (r.values || {}).code)); return x ? `it ${x.why}` : 'do they read the same file?'; };
   const cell = (r, n, k, v, kind) => v !== undefined && !kind && sameAll(r, k) ? `<td class="num mono same" title="${esc(`the same in all ${inGrp[grp(r)].length} points of run ${r.id}: ${sameWhy(r, n)}`)}">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))} ⚠</td>` : v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
-  const allIn = runs.every(r => !sel(r).only || isIn(r));
+  const allIn = runs.every(r => !sel(r) || asideOf(r) || isIn(r));
   const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(tT(o.target))}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''} · <b>${inRuns.length} in the results</b>${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
     <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th><input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none"></th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num" title="${esc(v.k)}">${vLabel(v)}${showUnit(v.e) ? `<br><span class="meta">${esc(showUnit(v.e))}</span>` : ''}</th>`).join('')}${dcols.map(d => `<th class="num" title="derived: ${esc(d.k)}">${esc(d.x.name)}${showUnit(d.x) ? `<br><span class="meta">${esc(showUnit(d.x))}</span>` : ''}</th>`).join('')}</tr>
-    ${runs.map(r => { const s = sel(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td><input type="checkbox" data-ppin="${esc(r.name)}" ${isIn(r) ? 'checked' : ''} ${s.only ? '' : 'disabled'} title="${s.only ? 'in the results (untick: left out)' : 'does not match the runs above: not in the results'}"></td><td>${r.id}</td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep}" style="white-space:nowrap">${r.rep}${warmBadge(r)}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
+    ${runs.map(r => { const s = sel(r), off = asideOf(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td><input type="checkbox" data-ppin="${ppRowKey(r)}" ${isIn(r) ? 'checked' : ''} ${s && !off ? '' : 'disabled'} title="${s && off ? esc(off) : s ? 'it counts: a repeat of its point, in the results (untick: not to count, at once; Run… then submits another)' : 'does not match the runs above: not in the results'}"></td><td>${r.id}</td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${off ? ` <span class="badge gone" title="${esc(off)}">does not count</span>` : ''}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
   // (no runs shown: none finished yet, or outdated ones (or warm-up ones) left out: the boxes, to show them)
   const none = runs.length || o.error ? '' : `<div class="meta" style="margin:0 0 6px">No ${o.outdated && !app.runOld ? 'current ' : ''}finished runs${o.target ? ` on <b>${esc(tT(o.target))}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''}${o.outdated || o.warmup ? '' : ' yet: the values are tried on their copied-back files once runs have finished'}</div>`;
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
@@ -500,7 +498,19 @@ function readPost() {
   const derive = rows('derive').map(r => ({name: val(r, 'name').trim(), expr: val(r, 'expr').trim(), unit: val(r, 'unit').trim(), show: val(r, 'show').trim(), code: val(r, 'code')}));
   const c = ed.querySelector('[data-ppcombine]');
   const sel = ed.querySelector('[data-ppsel]');
-  return {extract, derive, combine: c ? c.value : app.runPost.form.combine, only: sel ? sel.value : app.runPost.form.only || '', leave_out: app.runPost.form.leave_out || [], codes: app.runPost.form.codes || []};
+  return {extract, derive, combine: c ? c.value : app.runPost.form.combine, only: sel ? sel.value : app.runPost.form.only || '', codes: app.runPost.form.codes || []};
+}
+// Runs ([[id, a point of it or null]]) not to count any more (off), or again: at once, not part of Save
+export async function dontCount(runs, off) {
+  const name = app.runSel, of = ((app.runPost || {}).out || {}).runs || [];
+  if (!runs.length) return updatePostLive();
+  for (const r of of) if (runs.some(([id, slug]) => id === r.id && (slug === null || slug === r.slug))) r.off = off;
+  if (app.runTab === 'process') updatePostLive();
+  try { await api(`/api/study/${encodeURIComponent(name)}/dont_count`, {runs, off}); } catch (e) { toastError(e); }
+  if (app.runSel !== name || !app.runPost) return;
+  if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; app.runPlot.pick = null; }  // (tried anew, with the places the others have now)
+  if (app.runTab === 'plot') { app.runPost.out = null; loadPlotData(); } else schedulePostPreview(0);
+  return loadRun(true);
 }
 export function schedulePostPreview(ms = 350) { clearTimeout(app.runPost.timer); app.runPost.pending = true; app.runPost.timer = setTimeout(loadPostPreview, ms); }
 export async function loadPostPreview() {
@@ -511,9 +521,9 @@ export async function loadPostPreview() {
   app.runPost.sentCode = ppCode();
   app.runPost.busy = true;
   const heads = [...new Set(app.runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
-  const post = {...ppPost(app.runPost.form), combine: app.runPost.form.combine, only: app.runPost.form.only || '', leave_out: app.runPost.form.leave_out || []};
+  const post = {...ppPost(app.runPost.form), combine: app.runPost.form.combine, only: app.runPost.form.only || ''};
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post, run: app.runPost.run || null, file: app.runPost.file, code: ppCode(), rel: app.runPost.rel || null, heads, trial: trialArg(), target: app.runPost.target || null, reps: repsArg(), outdated: app.runOld}); }
+  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post, run: app.runPost.run || null, file: app.runPost.file, code: ppCode(), rel: app.runPost.rel || null, heads, target: app.runPost.target || null, reps: repsArg(), outdated: app.runOld}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== app.runPost.seq) return;  // (a newer one is under way)
   app.runPost.busy = false; app.runPost.pending = false;
@@ -579,7 +589,7 @@ function unitFactor(src, dst) {  // (a value in src × this: in dst; 1: the same
 }
 export function ppPost() {  // (the post-processing as edited, to try: every value named)
   const nm = ppNames(app.runPost.form);
-  return {extract: app.runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: app.runPost.form.derive.filter(x => x.name && x.expr), combine: app.runPost.form.combine, only: app.runPost.form.only || '', leave_out: app.runPost.form.leave_out || []};
+  return {extract: app.runPost.form.extract.map((e, i) => ({...e, name: nm[i]})).filter(e => e.regex || e.column || e.key), derive: app.runPost.form.derive.filter(x => x.name && x.expr), combine: app.runPost.form.combine, only: app.runPost.form.only || ''};
 }
 // (as the server: show_unit, column_keys, split_names) the unit in the results: show, else unit; the column of each:
 // its name, or of a name in several units in the results NAME [UNIT]; {name: {unit: [codes ('' every code)]}} of those

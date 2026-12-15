@@ -1,0 +1,340 @@
+"""What each run of a study is now (runs/states.py: its point, current or why not, its place, the warm-up, what is
+missing of it), the runs Run, Run again and Try would submit (runs/plan.py new_runs), what they submit (a batch each, the
+runs there stay), the results of them, and a database of before opened (runs/migrate.py open_pool)."""
+
+import contextlib
+import json
+import sqlite3
+import unittest
+
+from tests.support import Sandbox
+from tests.unit.test_migrate import BEFORE, NEWER
+
+from shipyard.yard import Yard
+
+STUDY = 'name = "{0}"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n{1}\n\n[axes]\n{2}\n{3}\n'
+ONE_RUN = ("#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:05:00\n{env}\n# shipyard: for n\n{launcher} {prefix}/bin/demo --n {n}\n# shipyard: end\n")
+T = "local%default"
+
+
+class Case(unittest.TestCase):
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox(study=False)
+    cls.stack = contextlib.ExitStack()
+    cls.stack.enter_context(cls.sb.patched_env())
+    cls.y = cls.sb.yard()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    cls.stack.close()
+    cls.sb.close()
+
+  def study(self, head="", axes="n = [1, 2]", tail="", name=None, **kw):
+    """The study of this test (written again: changed); returns its name."""
+    self.name = name or self.id().rpartition(".")[2]
+    self.sb.add_study(self.name, STUDY.format(self.name, head, axes, tail), **kw)
+    return self.name
+
+  def run_(self, slug="n=1", state="completed", queued=1, **cols):
+    return self.sb.add_run(self.y, self.name, slug, state, queued=queued, **cols)
+
+  def batch(self, kind="run", counts=1):
+    return self.y.x("INSERT INTO batches (study, kind, created, counts) VALUES (?, ?, 1, ?)", (self.name, kind, counts))[0]
+
+  def states(self):
+    return self.y.run_states(self.y.study(self.name))
+
+  def places(self, *ids, slug=None):
+    """(rep, warm) of each run (of its point slug)."""
+    st = self.states()
+    at = lambda e: e if slug is None else e["points"][slug]  # noqa: E731
+    return [(at(st[i])["rep"], at(st[i])["warm"]) for i in ids]
+
+  def local(self, rid, **files):
+    """The run's directory copied back, with the files."""
+    s = self.y.study(self.name)
+    d = self.y.local_run_dir(s, self.y.one("SELECT * FROM runs WHERE id=?", (rid,)))
+    d.mkdir(parents=True, exist_ok=True)
+    for k, v in files.items():
+      (d / k).write_text(v)
+    return d
+
+  def new(self, mode="fill", **kw):
+    """The runs that would go in: [(point, its points, warm, rep)]."""
+    s = self.y.study(self.name)
+    runs, rows = self.y.runs_of(s)[0], self.y.q("SELECT * FROM runs WHERE study=?", (s.name,))
+    return [(r["point"]["slug"], [x["slug"] for x in r["point"].get("subs") or []], r["warm"], r["rep"])
+            for r in self.y.new_runs(s, runs, rows, self.y.run_states(s, rows, runs), mode, **kw)]
+
+
+class StatesTest(Case):
+  def test_places(self):
+    """As they were submitted, each point its own; a failed one has none; one that waits has."""
+    self.study("repeats = 5")
+    late, a, bad, wait, other = self.run_(queued=9), self.run_(queued=2), self.run_(state="failed", queued=3), \
+      self.run_(state="waiting", queued=10, run_env=None), self.run_("n=2", queued=1)
+    self.assertEqual(self.places(a, late, wait, bad, other), [(1, False), (2, False), (3, False), (None, False), (1, False)])
+    e = self.states()
+    self.assertEqual([e[x]["current"] for x in (a, bad, wait)], ["yes", "yes", None])
+    self.assertEqual([e[x]["points"]["n=1"]["use"] for x in (a, bad, wait)], [True, True, False])  # (a failed one: a row of the results)
+
+  def test_places_follow_what_counts(self):
+    self.study("repeats = 5")
+    a, b, c = (self.run_(queued=k) for k in (1, 2, 3))
+    self.y.dont_count(self.name, [[a, None]])
+    self.assertEqual(self.places(a, b, c), [(None, False), (1, False), (2, False)])
+    self.assertEqual(self.y.dont_count(self.name, [[a, None]]), 0)  # (it is so already)
+    self.y.dont_count(self.name, [[a, "n=1"]], off=False)
+    self.assertEqual(self.places(a, b, c), [(1, False), (2, False), (3, False)])
+    with self.assertRaisesRegex(ValueError, "no run 99999"):
+      self.y.dont_count(self.name, [[99999, None]])
+    with self.assertRaisesRegex(ValueError, "no point n=7"):
+      self.y.dont_count(self.name, [[a, "n=7"]])
+
+  def test_a_batch_that_does_not_count(self):
+    self.study("repeats = 5")
+    a, b = self.run_(batch=self.batch("try", 0)), self.run_(queued=2, batch=self.batch("try"))
+    self.assertEqual(self.places(a, b), [(None, False), (1, False)])
+    self.assertEqual([self.states()[x]["aside"] for x in (a, b)], ["of a Try that is not to count", None])
+
+  def test_warm_up(self):
+    """The first ones that count, so many as the study has now; an extra one asked for beside them, whichever they are."""
+    self.study("repeats = 3\nwarmup = 1")
+    a, x, b, c = self.run_(warm=1), self.run_(queued=2, warm=2), self.run_(queued=3), self.run_(queued=4)
+    self.assertEqual(self.places(a, x, b, c), [(1, True), (2, True), (3, False), (4, False)])
+    self.y.dont_count(self.name, [[a, None]])
+    self.assertEqual(self.places(a, x, b, c), [(None, True), (1, True), (2, True), (3, False)])
+    self.study("repeats = 3\nwarmup = 0")
+    self.assertEqual(self.places(x, b, c), [(1, True), (2, False), (3, False)])
+
+  def test_outdated(self):
+    self.study("repeats = 2")
+    a = self.run_()
+    self.study("repeats = 2", script="#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:05:00\n{env}\necho more\n{launcher} {prefix}/bin/demo --n {n}\n")
+    b = self.run_(queued=2)
+    e = self.states()
+    self.assertEqual((e[a]["current"], e[a]["why"], e[a]["rep"], e[a]["counts"]), ("outdated", ["the job script or its files changed"], None, False))
+    self.assertEqual((e[b]["current"], e[b]["rep"]), ("yes", 1))
+
+  def test_a_value_added_since(self):
+    """Of the study's point with the value it is taken to have had; else of none, and why."""
+    self.study()
+    a, b = self.run_(), self.run_(queued=2)
+    self.study(axes="n = [1, 2]\nm = [3, 4]")
+    self.y.x("UPDATE runs SET assumed=? WHERE id=?", ('{"m": 3}', a))
+    e = self.states()
+    self.assertEqual((e[a]["run"]["point"]["slug"], e[a]["gone"], e[a]["rep"]), ("n=1_m=3", None, 1))
+    self.assertIsNone(e[b]["run"])
+    self.assertEqual((e[b]["current"], e[b]["gone"]), ("not in the study", "the study now varies m too"))
+    self.study(axes="n = [2]")
+    self.assertIn("n = 1 is no longer one of its values", self.states()[b]["gone"])
+
+  def test_points_of_one_run(self):
+    """Each of its points counts by itself; one the study no longer has does not, the others do."""
+    self.study('repeats = 3\none_run = ["n"]', script=ONE_RUN)
+    [run] = self.y.runs_of(self.y.study(self.name))[0][:1]
+    slug = run["point"]["slug"]
+    a, b = self.run_(slug), self.run_(slug, queued=2)
+    self.y.dont_count(self.name, [[a, "n=1"]])
+    self.assertEqual(json.loads(self.y.one("SELECT dont_count FROM runs WHERE id=?", (a,))["dont_count"]), ["n=1"])
+    self.assertEqual((self.places(a, b, slug="n=1"), self.places(a, b, slug="n=2")), ([(None, False), (1, False)], [(1, False), (2, False)]))
+    self.assertEqual(self.new(), [(slug, ["n=1", "n=2"], 0, 3), (slug, ["n=1"], 0, 3)])  # (n=1: one more short)
+    self.y.dont_count(self.name, [[a, "n=2"]])
+    self.assertEqual(str(self.y.one("SELECT dont_count FROM runs WHERE id=?", (a,))["dont_count"]), "1")  # (all of them)
+
+  def test_before_its_values_were_put_in_one_run(self):
+    """A run of one value is of the run of several the study makes now, outdated; it is not lost to the plan."""
+    self.study()
+    a = self.run_()
+    self.study('one_run = ["n"]', script=ONE_RUN)
+    e = self.states()[a]
+    self.assertFalse(e["counts"])
+    self.assertIn(e["current"], ("outdated", "not in the study"))
+    self.assertEqual(len([r for r in self.y.study_plan(self.name)["runs"] if r["run"] and r["run"]["id"] == a]
+                         + [r for r in self.y.study_plan(self.name)["gone"] if r["run"]["id"] == a]), 1)
+
+  def test_files_missing(self):
+    """A completed run without a file the study copies back: said so, with why; it counts."""
+    self.study()
+    a, b, c = self.run_(), self.run_(queued=2, asked='["old.txt"]'), self.run_(queued=3, asked='["out.txt"]')
+    self.local(a, stdout="x")
+    self.local(b, stdout="x")
+    self.local(c, stdout="x")
+    self.study(tail='[[output]]\nname = "o"\npath = "out.txt"')
+    e = self.states()
+    self.assertEqual([e[x]["current"] for x in (a, b, c)], ["files missing"] * 3)
+    self.assertEqual([e[x]["missing"] for x in (a, b, c)], [[{"what": "o", "why": w}] for w in ("not known", "not asked for then", "not written")])
+    self.assertEqual(self.places(a, b, c), [(1, False), (2, False), (3, False)])
+    self.local(a, **{"out.txt": "1"})
+    self.y._missing.clear()
+    self.assertEqual(self.states()[a]["current"], "yes")
+
+
+class NewRunsTest(Case):
+  def test_fill(self):
+    """Up to the repeats of runs that count; outdated ones and those not to count are made up for."""
+    self.study("repeats = 3\nwarmup = 1")
+    self.assertEqual(self.new(only=["n=1"]), [("n=1", [], 1, 1), ("n=1", [], 0, 2), ("n=1", [], 0, 3)])
+    a = self.run_(warm=1)
+    self.run_(queued=2)
+    self.assertEqual(self.new(only=["n=1"]), [("n=1", [], 0, 3)])
+    self.y.dont_count(self.name, [[a, None]])
+    self.assertEqual(self.new(only=["n=1"]), [("n=1", [], 0, 2), ("n=1", [], 0, 3)])  # (the second is the warm-up now)
+    self.assertEqual(len(self.new(on=["elsewhere"])), 0)
+
+  def test_again(self):
+    """N more after W extra warm-up runs (default: none); one the point lacks is among them."""
+    self.study("repeats = 2\nwarmup = 1")
+    self.assertEqual([x[2] for x in self.new("again", only=["n=1"])], [1, 0])
+    self.run_(warm=1)
+    self.run_(queued=2)
+    self.assertEqual(self.new("again", only=["n=1"]), [("n=1", [], 0, 3)])
+    self.assertEqual(self.new("again", only=["n=1"], batch={"runs": 2, "warmup": 1}), [("n=1", [], 2, 3), ("n=1", [], 0, 4), ("n=1", [], 0, 5)])
+    self.assertEqual([x[2] for x in self.new("again", only=["n=2"], batch={"runs": 2, "warmup": 1})], [1, 0, 0])
+
+  def test_try_and_one_again(self):
+    self.study('repeats = 2\none_run = ["n"]', axes="n = [1, 2]\nm = [5, 6]", script=ONE_RUN.replace("--n {n}", "--n {n} # {m}"))
+    self.assertEqual([x[:3] for x in self.new("try", only=["m=5"])], [("m=5", ["n=1_m=5", "n=2_m=5"], 0)])
+    self.assertEqual([x[1] for x in self.new("try", only=["m=5"], values={"n": [2]})], [["n=2_m=5"]])
+    a = self.run_("m=6")
+    self.assertEqual([x[:3] for x in self.new(ids={a})], [("m=6", ["n=1_m=6", "n=2_m=6"], 0)])
+
+
+class SubmitTest(Case):
+  def test_each_submission_a_batch(self):
+    """Try, Run and a run again each make a batch of new runs; those there stay as they are."""
+    self.study("repeats = 2")
+    got = [self.y.submit_study(self.name, "try", only=["n=1"], on=[T]), self.y.submit_study(self.name, only=["n=1"])]
+    self.assertEqual([(x["runs"], x["skipped"]) for x in got], [(1, 0), (1, 0)])  # (the Try's run counts: one more)
+    rows = self.y.q("SELECT * FROM runs WHERE study=? ORDER BY id", (self.name,))
+    self.assertEqual([(r["batch"], r["rep"], r["state"], r["attempt"]) for r in rows], [(got[0]["batch"], 1, "waiting", 1), (got[1]["batch"], 2, "waiting", 1)])
+    self.assertEqual([b["kind"] for b in self.y.q("SELECT kind FROM batches WHERE study=? ORDER BY id", (self.name,))], ["try", "run"])
+    self.assertEqual(self.y.submit_study(self.name, only=["n=1"]), {"runs": 0, "batch": None, "skipped": 0, "builds": [], "problems": []})
+    self.y.x("UPDATE runs SET state='failed', error='e' WHERE id=?", (rows[0]["id"],))
+    r = self.y.submit_study(self.name, runs_=[rows[0]["id"]])
+    self.assertEqual(r["runs"], 1)
+    now = self.y.q("SELECT * FROM runs WHERE study=? ORDER BY id", (self.name,))
+    self.assertEqual((len(now), now[0]["state"], now[0]["error"], now[2]["state"], now[2]["batch"]), (3, "failed", "e", "waiting", r["batch"]))
+    self.assertEqual(self.y.one("SELECT kind FROM batches WHERE id=?", (r["batch"],))["kind"], "try")  # (as the one it is again)
+    with self.assertRaisesRegex(ValueError, "no run 99999"):
+      self.y.submit_study(self.name, runs_=[99999])
+
+
+class ResultsTest(Case):
+  TAIL = '[[output]]\nname = "log"\npath = "log.txt"\n\n[[extract]]\nname = "t"\nregex = "t (\\\\d+)"'
+
+  def csv(self):
+    import csv
+    s = self.y.study(self.name)
+    with open(s.results, newline="") as f:
+      return list(csv.DictReader(f))
+
+  def test_the_place_as_repeat_the_id_in_the_path(self):
+    self.study('repeats = 5\nkeep = ["log"]', tail=self.TAIL)
+    a, b = self.run_(), self.run_(queued=2)
+    for rid, t in ((a, 1), (b, 2)):
+      self.local(rid, **{"stdout": f"t {t}\n", "log.txt": f"log {t}\n"})
+    s = self.y.study(self.name)
+    self.y.write_results(s, again=True)
+    files = s.results_dir / "files" / "local@default" / "n=1"
+    self.assertEqual([(r["repeat"], r["t"], r["log"]) for r in self.csv()], [(str(k), f"{k}.0", f"files/local@default/n=1/{i}/log.txt") for k, i in ((1, a), (2, b))])
+    self.y.dont_count(self.name, [[a, None]])  # (at once: b's values under r1, its file where it was)
+    self.assertEqual([(r["repeat"], r["t"], r["log"]) for r in self.csv()], [("1", "2.0", f"files/local@default/n=1/{b}/log.txt")])
+    self.assertEqual([p.name for p in files.iterdir()], [str(b)])
+
+  def test_the_only_copy_stays(self):
+    """The files kept in the results folder of a run whose directory here is gone: the only ones, so they stay, by its id,
+    also when it no longer counts; none taken for those of a trial's run of the same repeat."""
+    self.study('repeats = 5\nkeep = ["log"]', tail=self.TAIL)
+    a, t = self.run_(), self.run_(queued=2)
+    for rid, old in ((a, self.name), (t, self.name + "#trial")):
+      self.y.x("INSERT INTO moves (run, old_run, old_study, old_rep, done) VALUES (?, ?, ?, 1, 1)", (rid, rid, old))
+    s = self.y.study(self.name)
+    old = s.results_dir / "files" / "local@default" / "n=1" / "r1"
+    old.mkdir(parents=True)
+    (old / "log.txt").write_text("the only one\n")
+    self.y.dont_count(self.name, [[a, None]])
+    self.y.write_results(s)
+    self.assertEqual({str(p.relative_to(old.parent)): p.read_text() for p in old.parent.rglob("*") if p.is_file()}, {f"{a}/log.txt": "the only one\n"})
+
+
+class OpeningTest(unittest.TestCase):
+  """A Yard (the server, the CLI) opens a database: one pool of runs per study first."""
+
+  def setUp(self):
+    self.sb = Sandbox()
+    self.addCleanup(self.sb.close)
+    self.stack = contextlib.ExitStack()
+    self.stack.enter_context(self.sb.patched_env())
+    self.addCleanup(self.stack.close)
+    self.path = self.sb.state / "shipyard.sqlite"
+
+  def before(self, *studies):
+    """A database of before, with a run of each study and its file."""
+    db = sqlite3.connect(self.path, isolation_level=None)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.executescript(BEFORE)
+    for c, d in NEWER:
+      db.execute(f"ALTER TABLE runs ADD COLUMN {c} {d}")
+    for i, key in enumerate(studies, 1):
+      db.execute("INSERT INTO runs (id, study, target, pkey, rep, slug, point, variant, state, queued, run_env) VALUES (?, ?, ?, '{\"n\": 1}', 1, 'n=1', '{\"n\": 1}', 'default', "
+                 "'completed', ?, '{}')", (i, key, T, i))
+      name, _, trial = key.partition("#")
+      d = self.sb.studies / name / ("trial/runs" if trial else "runs") / "local@default" / "n=1" / "r1"
+      d.mkdir(parents=True)
+      (d / "stdout").write_text(f"{key}\n")
+    return db
+
+  def yard(self):
+    y = Yard(self.sb.state, self.sb.config)
+    self.addCleanup(y.db.close)
+    return y
+
+  def test_a_new_database(self):
+    y = self.yard()
+    self.assertEqual(y.db.execute("PRAGMA user_version").fetchone()[0], 1)
+    self.assertFalse(list(self.sb.state.glob("*.before-one-pool*")))
+
+  def test_one_of_before(self):
+    self.before("demo", "demo#trial").close()
+    y = self.yard()
+    self.assertEqual([(r["id"], r["study"], y.one("SELECT counts FROM batches WHERE id=?", (r["batch"],))["counts"]) for r in y.q("SELECT * FROM runs ORDER BY id")],
+                     [(1, "demo", 1), (2, "demo", 0)])
+    s = y.study("demo")
+    self.assertEqual([(y.local_run_dir(s, r) / "stdout").read_text() for r in y.q("SELECT * FROM runs ORDER BY id")], ["demo\n", "demo#trial\n"])
+    self.assertEqual(y.setting("results:demo") is None, False)
+    y.study_plan("demo")  # (its results: written anew, once)
+    self.assertIsNone(y.setting("results:demo"))
+    self.assertTrue(s.results.is_file())
+
+  def test_a_study_listed_later(self):
+    """Its rows at once, its files once it is listed."""
+    self.before("demo", "late").close()
+    y = self.yard()
+    d = self.sb.studies / "late/runs/local@default/n=1"
+    self.assertEqual(y.pool_left, {"late"})
+    self.assertTrue((d / "r1/stdout").is_file())
+    self.sb.add_study("late")
+    y.study("late")
+    self.assertEqual(((d / "2/stdout").read_text(), (d / "r1").exists(), y.pool_left), ("late\n", False, set()))
+
+  def test_another_shipyard_has_it_open(self):
+    """Not started: said so, exit code 1, nothing changed."""
+    db = self.before("demo")
+    db.execute("SELECT * FROM runs").fetchall()
+    for args in (("status",), ("serve", "--port", "0")):
+      with self.subTest(args=args):
+        r = self.sb.cli(*args, check=False, timeout=60)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertRegex(r.stderr, r"^shipyard: another shipyard has the database open, .*stop the running shipyard")
+        self.assertNotIn("Traceback", r.stderr)
+    self.assertEqual((db.execute("PRAGMA user_version").fetchone()[0], [r[1] for r in db.execute("SELECT id, study FROM runs")]), (0, ["demo"]))
+    self.assertTrue((self.sb.studies / "demo/runs/local@default/n=1/r1/stdout").is_file())
+    db.close()
+    self.assertEqual(self.sb.cli("status").returncode, 0)
+
+
+if __name__ == "__main__":
+  unittest.main()

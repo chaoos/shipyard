@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {cT, tT} from '../lib/names.js';
 import {esc} from '../lib/util.js';
-import {isOutdated, oldRunCount} from '../runs/facts.js';
+import {oldRunCount, outWhy} from '../runs/facts.js';
 import {ppPost, ppSelected, splitNames, unitsText} from '../runs/post.js';
 import {JOB_WIDE, RUN_ENDED, repsDirty, repsOk, repsText} from '../runs/study.js';
 import {plotLabelY, unitOf, withUnit} from './svg.js';
@@ -104,7 +104,7 @@ export function plotField(r, k) {
     const v = src[k];  // (a number as text, as a computed value is: a number; 4x4, main: as they are)
     return typeof v === 'string' && /^\s*-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v) ? +v : v;
   }
-  return {elapsed_s: r.elapsed, node_hours: r.node_hours, nodes: r.nnodes, repeat: r.rep, commit: r.commit ?? undefined, version: r.version ? `v${r.version}` : undefined}[k];
+  return {elapsed_s: r.elapsed, node_hours: r.node_hours, nodes: r.nnodes, repeat: r.rep ?? r.ran_rep, commit: r.commit ?? undefined, version: r.version ? `v${r.version}` : undefined}[k];
 }
 // what the runs are of beside their values, as a value to plot by (x, series, plot series, fixed): the machine, the
 // commit of the build, the study's version (its settings then: History); those that differ between the runs
@@ -118,7 +118,7 @@ export const plotRunFields = runs => RUN_FIELDS.filter(k => new Set(runs.map(r =
 export function plotRuns() {
   const o = app.runPlot && app.runPlot.out;
   if (!o || !o.runs || !app.runPost || !app.runPost.form) return [];
-  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r, o.warmup) && (app.runOld || !isOutdated(r)) && (s => s.only && !s.left)(ppSelected(app.runPost.form, r.name)));
+  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r, o.warmup) && (app.runOld || !outWhy(r).length) && !r.off && ppSelected(app.runPost.form, r.name));
 }
 export function plotFields(runs) {  // ({values: of the points, numbers: what can be plotted})
   const vals = new Set(), nums = new Set();
@@ -175,7 +175,7 @@ export function plotData(p) {
     }
     let pts = [...groups.values()].sort((a, b) => plotCmp(a.x, b.x)).map(g => {
       for (const a of axes) if (a !== p.x && a !== ser && !(a in fixed) && new Set(g.rs.map(q => String(plotField(q.r, a)))).size > 1) mixed.add(a);
-      return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, y: q.y, state: q.r.state}))};
+      return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, slug: q.r.sub === undefined ? null : q.r.slug, y: q.y, state: q.r.state}))};
     });
     const name = v => [p.y.length > 1 ? y : '', ser ? (ser === 'machine' ? v : `${ser}=${v}`) : ''].filter(Boolean).join(' · ') || y, label = name(sk);
     const vars = {y, ...out.vars, ...(ser ? {[ser]: (plotDistinct(runs, ser).find(v => String(v) === sk) ?? sk)} : {})};

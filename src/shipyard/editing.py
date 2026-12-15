@@ -278,10 +278,9 @@ class Editing(Impact):
           continue
         runs = {}
         k = self.rename_machine(target_of(name, o), target_of(name, n), runs)
-        if k or runs["moved"] or runs["left"]:
-          left = f" ({runs['left']} stay: {n} has their points already)" if runs["left"] else ""
+        if k or runs["moved"]:
           moved.append(f"{'environment ' + o if o else 'builds without environment'} → {n or '(none)'}: {k} builds, "
-                       f"{runs['moved']} runs{left}")
+                       f"{runs['moved']} runs")
       return {"name": new, "id": new, "title": after.title(kind, new), "file": str(target), "moved": moved,
               "also": [{k: a[k] for k in ("file", "kind", "name", "title", "why")} for a in also]}
 
@@ -516,9 +515,8 @@ class Editing(Impact):
     """A machine renamed (its environments go along: old%E is new%E), or a target moved: M to M%E (a machine
     that now has environments), M%E to M%F, ... A target that changes its environment builds in other
     directories: its builds are stale until built again (renamed_from says where they were built). Its runs go along
-    (their rows; here, their directories in each study's runs/, and the results anew; on the machine their directories
-    stay, which the rows name); a run whose point and repeat the new target has already stays. runs: a dict that gets
-    {moved, left}."""
+    (their rows; here, each one's directory in its study's runs/, and the results anew; on the machine their directories
+    stay, which the rows name). runs: a dict that gets {moved}."""
     moves, seen = {}, set()
     for table, col in (("builds", "machine"), ("checks", "machine"), ("runs", "target"), ("arrays", "target")):
       seen |= {r[col] for r in self.q(f"SELECT DISTINCT {col} FROM {table}") if r[col]}
@@ -528,18 +526,15 @@ class Editing(Impact):
           moves[t] = new
       elif base_of(t) == old:  # (the machine: and its environments)
         moves[t] = new + t[len(old):]
-    n, moved, left, keys = 0, 0, 0, {}
+    n, moved, keys = 0, 0, {}
     with self.lock:
       for a, b in moves.items():
         for r in self.q("SELECT DISTINCT study FROM runs WHERE target=?", (a,)):
           keys.setdefault(r["study"], []).append((a, b))
-        k = self.one("SELECT COUNT(*) AS n FROM runs WHERE target=?", (a,))["n"]
-        self.x("UPDATE OR IGNORE runs SET target=? WHERE target=?", (b, a))
-        for r in self.q("SELECT id, study, slug, rep FROM runs WHERE target=?", (a,)):
-          log.warning(f"run {r['id']} ({r['study']} {a}/{r['slug']}/r{r['rep']}) stays on {a}: {b} has that run already")
-          left += 1
-          k -= 1
-        moved += k
+        for r in self.q("SELECT id, dest FROM moves WHERE done=0 AND run IN (SELECT id FROM runs WHERE target=?)", (a,)):
+          top, _, rest = r["dest"].partition("/")  # (files not yet in their run's directory (the study not listed): there, then)
+          self.x("UPDATE moves SET dest=? WHERE id=?", (f"{top}/{run_dir_name(b)}/{rest.partition('/')[2]}", r["id"]))
+        moved += self.x("UPDATE runs SET target=? WHERE target=?", (b, a))[1]
         self.x("UPDATE arrays SET target=? WHERE target=?", (b, a))
         n += self.one("SELECT COUNT(*) AS n FROM builds WHERE machine=?", (a,))["n"]
         mark = (", renamed_from=COALESCE(renamed_from, code || ':' || variant || '@' || machine)"
@@ -556,16 +551,20 @@ class Editing(Impact):
         continue
       for a, b in pairs:
         src, dst = s.runs_dir / run_dir_name(a), s.runs_dir / run_dir_name(b)
-        if dst.exists() and src.is_dir():
-          log.warning(f"study {key}: {src} stays: {dst} is there already")
-        elif src.is_dir():
-          src.rename(dst)
+        for d in sorted(src.glob("*/*")) if src.is_dir() and src != dst else []:  # (POINT/ID, into those the new one has)
+          to = dst / d.relative_to(src)
+          if to.exists():
+            log.warning(f"study {key}: {d} stays: {to} is there already")
+            continue
+          to.parent.mkdir(parents=True, exist_ok=True)
+          d.rename(to)
+          self.rmdir_empty(d)
       try:
         self.write_results(s, again=True)
       except Exception as e:
         log.warning(f"study {key}: results not rewritten: {e}")
     if runs is not None:
-      runs.update(moved=moved, left=left)
+      runs.update(moved=moved)
     log.info(f"machine {old} renamed to {new}: {n} builds, {moved} runs moved")
     return n
 

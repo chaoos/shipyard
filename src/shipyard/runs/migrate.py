@@ -17,61 +17,27 @@ from collections import Counter, defaultdict
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
-from ..common import COLUMNS, log
+from ..common import COLUMNS, INDEXES, TABLES, VERSION, log
 from ..names import base_of
 from ..studies import TRIAL, kept_of, run_dir_name, run_name, split_key
 from .collect import Collecting
 from .helpers import UNDER_WAY
 
-VERSION = 1  # (PRAGMA user_version of a database with one pool)
+ANEW = "results:"  # (a setting per study whose results are to be written anew: their files have other paths)
 COPY = ".before-one-pool"  # (the database before, beside it: shipyard.sqlite.before-one-pool, .2, .3 …)
 UNSETTLED = "one-pool:"  # (a setting per study that was not listed: what its files say of its runs is still to look at)
 
-TABLES = [
-  # what one Try or one Run submitted: #id
-  """CREATE TABLE IF NOT EXISTS batches (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, kind TEXT,  -- try, run
-  created REAL, note TEXT,
-  counts INTEGER NOT NULL DEFAULT 1)  -- 0: none of its runs is a repeat of the study""",
-  # a study's runs; an id is never used again (the directories are named by it)
-  """CREATE TABLE IF NOT EXISTS runs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT NOT NULL, target TEXT NOT NULL, pkey TEXT NOT NULL,
-  rep INTEGER NOT NULL,    -- the {repeat} it was submitted with (the r1, r2 shown: worked out)
-  slug TEXT, point TEXT,   -- point: JSON of its values
-  variant TEXT,            -- the build it runs: a study build (VARIANT[...]) or the variant
-  build INTEGER, state TEXT,  -- waiting (for its build), submitting, pending, running, completed, failed, timeout, oom, ...
-  reason TEXT, est_start TEXT, array INTEGER, task INTEGER, job TEXT, run_dir TEXT, run_env TEXT, attempt INTEGER,
-  queued REAL, submitted REAL, started REAL, finished REAL, exit_code TEXT, nodelist TEXT, nnodes INTEGER,
-  elapsed REAL, node_hours REAL, metrics TEXT, problems TEXT, error TEXT,
-  batch INTEGER,           -- the Try or Run it is of
-  dont_count INTEGER,      -- 1: no repeat of the study; or a JSON list of the points (slugs) it is none of
-  assumed TEXT,            -- JSON {name: value}: what it is taken to have had of a value added since
-  asked TEXT,              -- JSON: the patterns asked for when its files were copied back
-  fetched TEXT,            -- JSON {pattern: {what, at}}: what Fetch said of each since
-  dir_gone INTEGER)        -- 1: run_dir is another run's now""",
-  # a job array (Slurm) or a sequence of runs (the shell launcher)
-  """CREATE TABLE IF NOT EXISTS arrays (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, target TEXT, variant TEXT, build INTEGER, launcher TEXT, job TEXT,
-  jobdir TEXT, script TEXT, submitted REAL)""",
-  # a change accepted for a run (Accept as current)
-  "CREATE TABLE IF NOT EXISTS accepted (run INTEGER, fp_then TEXT, fp_now TEXT, at REAL, PRIMARY KEY (run, fp_now))",
-  # selections of runs saved under a name
-  "CREATE TABLE IF NOT EXISTS selections (study TEXT, name TEXT, spec TEXT, PRIMARY KEY (study, name))",
-  # names of a study's versions (version: its id in versions)
-  "CREATE TABLE IF NOT EXISTS version_names (study TEXT, version INTEGER, name TEXT, PRIMARY KEY (study, version))",
-  # each run of before: where it was (old_run, old_study: its key, old_rep; src: its files in the study's directory)
-  # and where it is (run, dest); done: 0 its files still to move, 1 moved (or it had none), 2 left at src: a further
-  # copy of the run's files that is not the same
-  """CREATE TABLE IF NOT EXISTS moves (
-  id INTEGER PRIMARY KEY, run INTEGER, old_run INTEGER, old_study TEXT, old_rep INTEGER, src TEXT, dest TEXT,
-  done INTEGER NOT NULL DEFAULT 0)"""]
-INDEXES = ["CREATE INDEX IF NOT EXISTS runs_state ON runs (state)",
-           "CREATE INDEX IF NOT EXISTS runs_point ON runs (study, target, pkey)",
-           "CREATE INDEX IF NOT EXISTS moves_old ON moves (old_run)"]
+
+BUSY = ("another shipyard has the database open, and its runs are to be put into one pool per study first (once): "
+        "stop the running shipyard (serve, drive, study drive), then start this one again")
 
 
 class Busy(RuntimeError):
   """Another process has the database open: nothing was changed."""
+
+
+def locked(e: sqlite3.OperationalError) -> bool:
+  return "locked" in str(e) or "busy" in str(e)
 
 
 def study_files_of(files) -> dict[str, Path]:
@@ -93,12 +59,18 @@ def migrate(path, studies: dict) -> dict:
   listed; the others' rows change too, their files once they are listed (migrate again: each time shipyard opens it).
   Before another connection of this process has it open. {copy: the database as it was (None: it had one pool
   already), studies: {name: {runs, batches, …}}, left: further copies not removed, missing: runs whose files are not
-  there, errors}. Busy: another process has it open."""
-  path, out = Path(path), {"copy": None, "studies": {}, "left": [], "missing": [], "errors": []}
+  there, errors, pending: the studies with files still to move}. Busy: another process has it open."""
+  path, out = Path(path), {"copy": None, "studies": {}, "left": [], "missing": [], "errors": [], "pending": set()}
   if not path.is_file():
     return out
   with closing(connect(path)) as db:
-    if needed(db):
+    try:
+      rows = needed(db)
+    except sqlite3.OperationalError as e:
+      if not locked(e):
+        raise
+      raise Busy(BUSY) from None  # (another shipyard is at it right now)
+    if rows:
       try:
         alone(db)
         if needed(db):  # (not done by another meanwhile)
@@ -108,8 +80,34 @@ def migrate(path, studies: dict) -> dict:
             pool_rows(db, studies, out)
       finally:
         shared(db)
-    move_files(db, studies, out)
+    try:
+      move_files(db, studies, out)
+    except sqlite3.OperationalError as e:
+      if not locked(e):
+        raise
+      out["errors"].append("another shipyard is writing in the database: the files still to move are moved later")
+      log.warning(f"one pool of runs per study: {out['errors'][-1]}")
+    out["pending"] = pending(db) if db.execute("SELECT 1 FROM sqlite_master WHERE name='moves'").fetchone() else set()
   return out
+
+
+def open_pool(path, files) -> set[str]:
+  """Before a database is opened: its runs in one pool per study (migrate), the files of the studies listed moved
+  (files(): their study files; asked only when there is something to do). The studies with files still to move (not
+  listed now): to call move_pool with once they are. Busy: another shipyard has the database open."""
+  path = Path(path)
+  if not path.is_file():
+    return set()
+  with closing(connect(path)) as db:
+    with suppress(sqlite3.OperationalError):  # (locked: migrate says)
+      if not needed(db) and (not db.execute("SELECT 1 FROM sqlite_master WHERE name='moves'").fetchone() or not pending(db)):
+        return set()
+  try:
+    listed = study_files_of(files())
+  except (ValueError, OSError) as e:  # (a configuration that does not read: the files once it does)
+    log.warning(f"one pool of runs per study: the studies are not listed: {e}")
+    listed = {}
+  return migrate(path, listed)["pending"]
 
 
 def connect(path) -> sqlite3.Connection:
@@ -149,12 +147,11 @@ def alone(db):
     with transaction(db, "EXCLUSIVE"):  # (its lock stays)
       mode = db.execute("PRAGMA journal_mode").fetchone()[0] if mode == "delete" else mode
   except sqlite3.OperationalError as e:
-    if "locked" not in str(e) and "busy" not in str(e):
+    if not locked(e):
       raise
     mode = None
   if mode != "delete":
-    raise Busy("another shipyard has the database open, and its runs are to be put into one pool per study first (once): "
-               "stop the running shipyard (serve, drive, study drive), then start this one again")
+    raise Busy(BUSY)
 
 
 def shared(db):
@@ -261,6 +258,7 @@ def pool_rows(db, studies: dict, out: dict):
     t = parsed((db.execute("SELECT value FROM settings WHERE key=?", (f"trial:{name}",)).fetchone() or [None])[0], {})
     warm_of_place(db, name + TRIAL, warmup_of(t))
   db.execute("DELETE FROM settings WHERE substr(key, 1, 6)='trial:'")
+  db.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", [(ANEW + name, str(now)) for name in names])
   for name in names:
     if not settle(db, name, studies.get(name)):
       db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (UNSETTLED + name, str(now)))

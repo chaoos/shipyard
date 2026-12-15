@@ -1,5 +1,6 @@
-"""Trial runs (Try) through the server: submitted by the API and by the page, followed to the end, their value taken,
-their files browsed (copied back, on the machine, made here), pending ones cancelled and tried again."""
+"""Try through the server: submitted by the API and by the page, its run followed to the end, its value taken, its files
+browsed (copied back, on the machine, made here), pending ones cancelled and tried again. The runs of a Try are the
+study's, as those of Run (one pool)."""
 
 import csv
 import io
@@ -34,25 +35,22 @@ def try_study(name: str) -> str:
 
 
 class TryMixin:
-  """Helpers on self.sb (a server running) for a study's trial runs."""
+  """Helpers on self.sb (a server running) for a study's runs."""
   name = ""
 
-  def plan(self, trial="1"):
-    return self.sb.get(f"/api/study/{self.name}" + (f"?trial={trial}" if trial else ""))
+  def plan(self):
+    return self.sb.get(f"/api/study/{self.name}")
 
-  def trial_run(self, slug, trial="1"):
-    """The run (as the plan has it) of point slug on TARGET, repeat 1; None: never tried."""
-    for r in self.plan(trial)["runs"]:
-      if r["slug"] == slug and r["target"] == TARGET and r["rep"] == 1:
-        return r["run"]
-    return None
+  def tried(self, slug):
+    """The newest run (as the plan has it) of point slug on TARGET; None: none."""
+    rs = [r["run"] for r in self.plan()["runs"] if r["slug"] == slug and r["target"] == TARGET and r["run"]]
+    return max(rs, key=lambda x: x["id"], default=None)
 
   def submit_try(self, slug, ok=True):
-    return self.sb.post(f"/api/study/{self.name}/submit",
-                        {"mode": "try", "trial": {"repeats": 1, "warmup": 0}, "points": [slug], "on": [TARGET]}, ok=ok)
+    return self.sb.post(f"/api/study/{self.name}/submit", {"mode": "try", "points": [slug], "on": [TARGET]}, ok=ok)
 
   def wait_state(self, slug, states, timeout=120, seen=None, also=lambda x: True):
-    """Until the trial run of slug is in one of states (and also(run)), asking the machine now and then (as ⟳ does);
+    """Until the newest run of slug is in one of states (and also(run)), asking the machine now and then (as ⟳ does);
     the run."""
     n = [0]
 
@@ -60,7 +58,7 @@ class TryMixin:
       n[0] += 1
       if n[0] % 10 == 0:
         self.sb.post(f"/api/study/{self.name}/poll")
-      x = self.trial_run(slug)
+      x = self.tried(slug)
       if x and seen is not None and (not seen or seen[-1] != x["state"]):
         seen.append(x["state"])
       return x if x and x["state"] in states and not x["copying"] and also(x) else None
@@ -116,12 +114,13 @@ class TryApiTest(TryMixin, ServerTest):
     self.assertEqual(idx, sorted(idx), self.seen)
 
   def test_job_and_run_directory(self):
-    """Submitted through the (fake) Slurm as an array task, in the trial's own directory on the machine."""
+    """Submitted through the (fake) Slurm as an array task, in a directory of its own on the machine (by its id)."""
     x = self.tr
     self.assertRegex(x["job"], r"^\d+_0$")
     self.assertEqual(str(x["exit_code"]).split(":")[0], "0")
     self.assertEqual(x["nodelist"], "fakenode")
-    self.assertTrue(x["run_dir"].startswith(f"{self.sb.root}/studies/{self.name}/trial/"), x["run_dir"])
+    self.assertEqual(x["run_dir"], f"{self.sb.root}/studies/{self.name}/runs/local@default/n=1/{x['id']}")
+    self.assertEqual(Path(self.local_dir(x["id"])), self.sb.studies / self.name / "runs" / "local@default" / "n=1" / str(x["id"]))
     self.assertTrue(os.path.isfile(os.path.join(x["run_dir"], "out.txt")))
     self.assertTrue((self.sb.root / "snapshots" / f"b{x['build']}").is_dir(), "the build's snapshot the run used")
 
@@ -132,30 +131,18 @@ class TryApiTest(TryMixin, ServerTest):
     self.assertIn("time", self.plan()["metrics"])
 
   def test_only_the_point_tried(self):
-    """Only n=1 is a trial run; the trial counts it, n=2 is not tried."""
+    """Only n=1 ran; it is the study's first repeat of it, n=2 is still to run."""
     p = self.plan()
-    self.assertEqual([(r["slug"], r["run"]["state"]) for r in p["runs"]], [("n=1", "completed")])
-    self.assertEqual(p["trial_runs"], 1)
-    self.assertEqual(p["counts"], {"completed": 1})
-    self.assertNotIn("kept_counts", p, "no kept trials")
-    self.assertIsNone(self.trial_run("n=2"))
+    self.assertEqual([(r["slug"], r["rep"], r["run"] and r["run"]["state"]) for r in p["runs"]], [("n=1", 1, "completed"), ("n=2", 1, None)])
+    self.assertEqual(p["counts"], {"completed": 1, "new": 1})
+    self.assertEqual((p["runs"][0]["run"]["batch"], p["runs"][0]["run"]["counts"]), (self.reply["batch"], True))
 
-  def test_trial_results_apart_from_the_study(self):
-    """Its value is in the trial's results.csv; the study's real runs and results have nothing of it."""
+  def test_in_the_studys_results(self):
+    """Its value is in the study's results.csv, as a run of Run would be."""
     p = self.plan()
     self.assertIn("results.csv", p["downloads"])
-    self.assertTrue(p["results"].endswith("/trial/results"), p["results"])
-    rows = list(csv.DictReader(io.StringIO(self.sb.get(f"/api/study/{self.name}/download/results.csv?trial=1"))))
-    self.assertEqual(len(rows), 1, rows)
-    self.assertEqual(float(rows[0]["time"]), 0.5)
-    self.assertEqual(rows[0]["n"], "1")
-    real = self.plan(trial=None)
-    self.assertFalse(real["trial"])
-    self.assertTrue(all(r["run"] is None for r in real["runs"]), real["runs"])
-    self.assertNotIn("results.csv", real["downloads"])
-    with self.assertRaises(Exception) as e:
-      self.sb.get(f"/api/study/{self.name}/download/results.csv")
-    self.assertEqual(getattr(e.exception, "code", None), 404)
+    rows = list(csv.DictReader(io.StringIO(self.sb.get(f"/api/study/{self.name}/download/results.csv"))))
+    self.assertEqual([(r["n"], r["repeat"], float(r["time"])) for r in rows], [("1", "1", 0.5)])
 
   def test_ls_copied_back_by_default(self):
     """A finished run's files: copied back by default (also on the machine); its outputs and stdout, nothing marked."""
@@ -249,58 +236,59 @@ class TryApiTest(TryMixin, ServerTest):
     self.assertFalse([x for x in self.ls(where="machine")["entries"] if "here" in x], "on the machine: no such marks")
 
   def test_try_needs_points_and_machines(self):
-    """A Try without points or machines, with a mode not of trials or with bad repeats: refused, nothing submitted."""
+    """A Try without points or machines, or a mode there is not: refused, nothing submitted."""
     url = f"/api/study/{self.name}/submit"
-    for body in ({"mode": "try", "trial": True, "on": [TARGET]}, {"mode": "try", "trial": True, "points": ["n=2"]},
-                 {"mode": "fill", "trial": True, "points": ["n=2"], "on": [TARGET]},
-                 {"mode": "try", "trial": {"repeats": 0}, "points": ["n=2"], "on": [TARGET]},
-                 {"mode": "try", "trial": {"repeats": 2, "warmup": 2}, "points": ["n=2"], "on": [TARGET]}):
+    for body in ({"mode": "try", "on": [TARGET]}, {"mode": "try", "points": ["n=2"]}, {"mode": "nope", "points": ["n=2"], "on": [TARGET]}):
       with self.subTest(body=body):
         status, reply = self.sb.post(url, body, ok=False)
         self.assertEqual(status, 400, reply)
         self.assertTrue(reply.get("error"), reply)
-    self.assertIsNone(self.trial_run("n=2"))
-    self.assertEqual(self.plan()["trial_runs"], 1)
+    self.assertIsNone(self.tried("n=2"))
 
   def test_try_on_another_machine_is_refused(self):
     """A Try on a machine not a target of the study, or of a point it does not have, is refused, naming it
     (not a silent Try of nothing)."""
     for points, on, named in ((["n=2"], ["elsewhere"], "elsewhere"), (["n=9"], [TARGET], "n=9")):
       with self.subTest(points=points, on=on):
-        code, r = self.sb.post(f"/api/study/{self.name}/submit", {"mode": "try", "trial": True, "points": points,
-                                                                   "on": on}, ok=False)
+        code, r = self.sb.post(f"/api/study/{self.name}/submit", {"mode": "try", "points": points, "on": on}, ok=False)
         self.assertEqual(code, 400, r)
         self.assertIn(named, r["error"])
-    self.assertIsNone(self.trial_run("n=2"))
+    self.assertIsNone(self.tried("n=2"))
 
   def test_cancel_with_nothing_under_way(self):
-    """Cancel with no trial run under way cancels none (the completed one stays completed)."""
-    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"trial": True})["cancelled"], 0)
-    self.assertEqual(self.trial_run("n=1")["state"], "completed")
+    """Cancel with no run under way cancels none (the completed one stays completed)."""
+    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {})["cancelled"], 0)
+    self.assertEqual(self.tried("n=1")["state"], "completed")
 
 
-class TryKeptCountsTest(TryMixin, ServerTest):
-  """n=1 tried, then tried again (the first trial kept): the trial now counts its own runs, its kept trials' apart."""
-  name = "tkept"
+class TryAgainTest(TryMixin, ServerTest):
+  """n=1 tried, then tried again: two runs of the study, the first as it was; the tick of Post-process takes one out."""
+  name = "tagain"
 
   @classmethod
   def prepare(cls, sb):
     sb.add_study(cls.name, try_study(cls.name))
 
-  def test_kept_counts_apart(self):
-    for i in (1, 2):  # (the second: another attempt of the same run, the first kept)
+  def test_two_runs(self):
+    ids = []
+    for _ in range(2):
       self.assertEqual(self.submit_try("n=1")["runs"], 1)
-      x = self.wait_state("n=1", ("completed", "failed", "cancelled", "lost"), also=lambda x, i=i: x["attempt"] == i)
-      self.assertEqual(x["state"], "completed", self.sb.server_log()[-3000:])
-    p = self.plan()
-    self.assertEqual([k["k"] for k in p["kept_trials"]], [1])
-    self.assertEqual(p["counts"], {"completed": 1})
-    self.assertEqual(p["kept_counts"], {"completed": 1})
-    self.assertNotIn("kept_counts", self.plan(trial="kept:1"), "a kept trial: its own runs only")
+      x = self.wait_state("n=1", ("completed", "failed", "cancelled", "lost"), also=lambda x: x["id"] not in ids)
+      self.assertEqual((x["state"], x["attempt"]), ("completed", 1), self.sb.server_log()[-3000:])
+      ids.append(x["id"])
+    of = lambda: [(r["rep"], r["run"] and r["run"]["id"]) for r in self.plan()["runs"] if r["slug"] == "n=1"]  # noqa: E731
+    self.assertEqual(of(), [(1, ids[0]), (2, ids[1])])
+    self.assertEqual(self.plan()["counts"], {"completed": 2, "new": 1})  # (n=2: to run; n=1 has more than it needs)
+    self.assertEqual(len({self.local_dir(i) for i in ids}), 2)
+    self.assertEqual(self.sb.post(f"/api/study/{self.name}/dont_count", {"runs": [[ids[0], None]], "off": True}), {"changed": 1})
+    self.assertEqual(of(), [(None, ids[0]), (1, ids[1])])
+    rows = list(csv.DictReader(io.StringIO(self.sb.get(f"/api/study/{self.name}/download/results.csv"))))
+    self.assertEqual([r["repeat"] for r in rows], ["1"])
+    self.assertEqual(self.sb.get(f"/api/run/{ids[1]}")["rep"], 1)
 
 
 class TryCancelTest(TryMixin, ServerTest):
-  """A trial run kept pending (the fake Slurm's pend), cancelled, then tried again."""
+  """A run kept pending (the fake Slurm's pend), cancelled, then tried again."""
   name = "tcan"
 
   @classmethod
@@ -321,46 +309,38 @@ class TryCancelTest(TryMixin, ServerTest):
     self.assertEqual((d["where"], d["wheres"], d["root"]), ("machine", ["machine"], x["run_dir"]), "under way: on the machine")
     self.assertIn("job.sh", {e["name"] for e in d["entries"]})
 
-    # (under way: a Try of it again submits nothing; a cancel of the real runs, of another point, or on another
-    # machine leaves it)
-    self.assertEqual(self.submit_try("n=2")["runs"], 0)
-    for body in ({}, {"trial": True, "points": ["n=1"]}, {"trial": True, "on": ["elsewhere"]}):
+    # (a cancel of another point, or on another machine leaves it)
+    for body in ({"points": ["n=1"]}, {"on": ["elsewhere"]}):
       with self.subTest(cancel=body):
         self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", body)["cancelled"], 0)
-    self.assertEqual(self.trial_run("n=2")["state"], "pending")
-    self.assertEqual(self.trial_run("n=2")["attempt"], 1)
+    self.assertEqual(self.tried("n=2")["state"], "pending")
 
-    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"trial": True, "points": ["n=2"]})["cancelled"], 1)
+    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"points": ["n=2"]})["cancelled"], 1)
     x = self.wait_state("n=2", ("cancelled",), timeout=60)
     self.assertFalse(task.exists(), "scancel: the task is gone from the queue")
     self.assertIn("CANCELLED", (self.sb.slurm / f"done_{x['job']}").read_text())
-    self.assertEqual(self.plan()["counts"], {"cancelled": 1})
+    self.assertEqual(self.plan()["counts"], {"cancelled": 1, "new": 2})
 
-    # tried again (pend gone): a new attempt of the same run replaces it, and completes; the cancelled one is kept
+    # tried again (pend gone): a new run, which completes; the cancelled one stays
     pend.unlink()
     r = self.submit_try("n=2")
     self.assertEqual(r["runs"], 1, r)
     self.assertEqual(r["builds"], [], "built already")
-    y = self.wait_state("n=2", ("completed", "failed", "cancelled", "lost"))
+    y = self.wait_state("n=2", ("completed", "failed", "lost"))
     self.assertEqual(y["state"], "completed", self.sb.server_log()[-3000:])
-    self.assertEqual(y["id"], x["id"])
-    self.assertEqual(y["attempt"], 2)
-    self.assertNotEqual(y["job"], x["job"])
+    self.assertGreater(y["id"], x["id"])
+    self.assertNotEqual((y["job"], y["run_dir"]), (x["job"], x["run_dir"]))
     self.assertEqual(y["metrics"], {"time": 1.0})
     self.assertIsNone(y["error"])
     p = self.plan()
-    self.assertEqual([(r["slug"], r["run"]["state"]) for r in p["runs"]], [("n=2", "completed")])
-    self.assertEqual(p["counts"], {"completed": 1})
-    self.assertEqual(p["kept_counts"], {"cancelled": 1}, "the kept trial's runs: apart")
-    self.assertEqual([k["k"] for k in p["kept_trials"]], [1], "the trial as it was (the cancelled run) kept first")
-    kept = self.plan(trial="kept:1")
-    self.assertEqual([(r["slug"], r["run"]["state"]) for r in kept["runs"] if r["run"]], [("n=2", "cancelled")])
-    rows = list(csv.DictReader(io.StringIO(self.sb.get(f"/api/study/{self.name}/download/results.csv?trial=1"))))
-    self.assertEqual([(r["n"], float(r["time"])) for r in rows], [("2", 1.0)])
+    self.assertEqual([(r["slug"], r["run"] and r["run"]["state"]) for r in p["runs"]], [("n=1", None), ("n=2", "cancelled"), ("n=2", "completed")])
+    self.assertEqual(p["counts"], {"cancelled": 1, "completed": 1, "new": 1})
+    rows = list(csv.DictReader(io.StringIO(self.sb.get(f"/api/study/{self.name}/download/results.csv"))))
+    self.assertEqual([(r["n"], float(r["time"])) for r in rows if r["state"] == "completed"], [("2", 1.0)])
 
 
 class TryRunningCancelTest(TryMixin, ServerTest):
-  """A trial run kept running (the fake Slurm's hold), its files on the machine meanwhile, cancelled."""
+  """A run kept running (the fake Slurm's hold), its files on the machine meanwhile, cancelled."""
   name = "trun"
 
   @classmethod
@@ -378,19 +358,20 @@ class TryRunningCancelTest(TryMixin, ServerTest):
     self.assertEqual(x["nodelist"], "fakenode")
     self.assertIsNotNone(x["started"])
     self.assertIsNone(x["finished"])
-    self.assertEqual(self.plan()["counts"], {"running": 1})
+    self.assertEqual(self.plan()["counts"], {"running": 1, "new": 1})
     d = self.sb.get(f"/api/run/{x['id']}/ls")
     self.assertEqual((d["where"], d["wheres"]), ("machine", ["machine"]), "under way: its files on the machine")
     self.assertIn("job.sh", {e["name"] for e in d["entries"]})
-    self.assertEqual(self.submit_try("n=1")["runs"], 0, "under way: not tried again")
+    r = self.sb.post(f"/api/study/{self.name}/submit", {"mode": "fill", "points": ["n=1"], "on": [TARGET]})
+    self.assertEqual((r["runs"], r["batch"]), (0, None), "under way: it counts, nothing to fill")
 
-    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"trial": True})["cancelled"], 1)
+    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {})["cancelled"], 1)
     self.assertFalse((self.sb.slurm / f"run_{x['job']}").exists(), "scancel: gone from the queue")
     y = self.wait_state("n=1", ("cancelled", "completed", "failed", "lost"), timeout=60)
     self.assertEqual(y["state"], "cancelled", y)
     self.assertIsNotNone(y["finished"])
-    self.assertEqual(self.plan()["counts"], {"cancelled": 1})
-    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"trial": True})["cancelled"], 0, "nothing under way")
+    self.assertEqual(self.plan()["counts"], {"cancelled": 1, "new": 2})
+    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {})["cancelled"], 0, "nothing under way")
 
 
 class DeletedListTest(PageTest):
@@ -415,43 +396,6 @@ class DeletedListTest(PageTest):
     expect(d.locator("a.item")).to_contain_text("gone1")
 
 
-class MoveDialogTest(PageTest):
-  """Make trial runs… / Make real runs…: outdated read as the Results table reads it (the run's own reasons, a run the
-  study no longer has), and a heading that reads one way."""
-  RUNS = """{name: 's', title: 's', runs: [
-    {target: 'local%default', slug: 'n=1', rep: 1, run: {id: 1, state: 'completed', outdated: ['built anew']}, outdated: null},
-    {target: 'local%default', slug: 'n=2', rep: 1, run: {id: 2, state: 'completed', outdated: null}}],
-    gone: [{target: 'local%default', slug: 'n=9', rep: 1, gone: 'no longer one of the points', run: {id: 3, state: 'completed'}}]}"""
-
-  def ask(self, trial):
-    pg = self.open("#/runs")
-    page_modules(pg)
-    pg.evaluate(f"() => {{ shipyard.askMoveRuns({{...{self.RUNS}, trial: {'true' if trial else 'false'}}}); }}")  # (not awaited: the dialog stays)
-    dl = pg.locator("dialog.ask")
-    expect(dl).to_be_visible()
-    return pg, dl
-
-  def ticked(self, dl):
-    return dl.locator("[data-mid]").evaluate_all("xs => xs.filter(x => x.checked).map(x => +x.dataset.mid)")
-
-  def test_move_dialog_reads_outdated_of_the_run(self):
-    pg, dl = self.ask(False)
-    expect(dl.locator("h4")).to_have_text("s: real runs → trial runs")
-    expect(dl.locator('[data-mkind="current"]')).to_have_text("completed and not outdated (1)")
-    for i, old in ((1, 1), (2, 0), (3, 1)):
-      expect(dl.locator(f'tr:has([data-mid="{i}"]) .oldb')).to_have_count(old)
-    self.assertEqual(self.ticked(dl), [])  # (real runs to trial runs: none ticked first)
-    dl.locator('button[value="no"]').click()
-    expect(dl).to_have_count(0)
-
-  def test_move_dialog_of_a_trial(self):
-    pg, dl = self.ask(True)
-    expect(dl.locator("h4")).to_have_text("s: trial runs → real runs")
-    self.assertEqual(self.ticked(dl), [2])  # (completed and not outdated)
-    dl.locator('button[value="no"]').click()
-    expect(dl).to_have_count(0)
-
-
 class ToRunPageTest(PageTest):
   """The study demo, no run yet: its runs read 'to run' (hollow badges), not 'new' (Builds' word); stored as 'new'."""
 
@@ -466,30 +410,25 @@ class ToRunPageTest(PageTest):
     for i in range(2):
       expect(tds.nth(i)).to_have_class(re.compile(r"\bhollow\b"))
     self.assertEqual(self.sb.get("/api/study/demo")["counts"], {"new": 2})
-    page_modules(pg)  # (a machine with no trial run yet, among others tried: 'to run' too)
-    self.assertEqual(pg.evaluate("shipyard.trialBadge('none')"), '<span class="badge s-new hollow">to run</span>')
-    self.assertIn(">failed<", pg.evaluate("shipyard.trialBadge('failed')"))
 
 
 class TryPageTest(TryMixin, PageTest):
-  """The run view's Trials: Try… (its dialog), the run's cell, its Files tab; Cancel of a pending trial run."""
+  """The run view: Try… (its dialog), the run's cell, its Files tab; Cancel of a pending run."""
   name = "tpage"
 
   @classmethod
   def prepare(cls, sb):
     sb.add_study(cls.name, try_study(cls.name))
 
-  def open_trials(self):
+  def open_runs(self):
     pg = self.open(f"#/runs/{self.name}")
     expect(pg.locator("#v-run")).to_be_visible()
-    pg.locator('[data-rmode="trial"]').click()
-    expect(pg.locator('[data-rmode="trial"]')).to_have_class(re.compile(r"\bon\b"))
     expect(pg.locator('button[data-run="try"]')).to_be_enabled()
     return pg
 
   def completed_run(self, slug="n=1"):
-    """The completed trial run of slug (tried through the API if it is not)."""
-    x = self.trial_run(slug)
+    """The completed run of slug (tried through the API if it is not)."""
+    x = self.tried(slug)
     if not x or x["state"] != "completed":
       self.submit_try(slug)
     return self.wait_state(slug, ("completed",))
@@ -498,9 +437,9 @@ class TryPageTest(TryMixin, PageTest):
     return pg.locator(f'td.rc[data-rid="{run_id}"]')
 
   def test_a_try_dialog(self):
-    """Try… asks for the points, machines and repeats (Try disabled until they are chosen), then (not verified
+    """Try… asks for the points and machines (Try disabled until they are chosen), then (not verified
     there) whether to run anyway; the run it submits shows in its cell, completed with its value."""
-    pg = self.open_trials()
+    pg = self.open_runs()
     pg.locator('button[data-run="try"]').click()
     dl = pg.locator("dialog.ask")
     expect(dl).to_be_visible()
@@ -510,29 +449,27 @@ class TryPageTest(TryMixin, PageTest):
     dl.locator('[data-tpt="n=1"]').check()
     expect(go).to_be_disabled()
     dl.locator(f'[data-ton="{TARGET}"]').check()
-    expect(go).to_be_disabled()
-    dl.locator("[data-trep]").fill("1")
-    expect(dl.locator("[data-tsum]")).to_contain_text("1 trial run")
+    expect(dl.locator("[data-tsum]")).to_have_text("1 run")
     expect(go).to_be_enabled()
     go.click()
     gate = pg.locator("dialog.ask", has_text="Not verified")  # (never verified there: Verify first, or Run anyway)
     expect(gate).to_contain_text(TARGET)
     gate.locator('button[value="anyway"]').click()
     expect(dl).to_have_count(0)
-    x = self.sb.wait_for(lambda: self.trial_run("n=1"), 30, msg="the Try's run")
-    self.assertIsNone(self.trial_run("n=2"), "only the point ticked")
+    x = self.sb.wait_for(lambda: self.tried("n=1"), 30, msg="the Try's run")
+    self.assertIsNone(self.tried("n=2"), "only the point ticked")
     x = self.wait_state("n=1", ("completed", "failed", "cancelled", "lost"))
     self.assertEqual(x["state"], "completed", self.sb.server_log()[-3000:])
     cell = self.cell(pg, x["id"])
     expect(cell.locator(".badge")).to_have_text("completed", timeout=30000)
     expect(cell).to_contain_text("time=0.5", timeout=30000)  # (the run view reloads at most every 5 s)
-    expect(pg.locator('[data-rmode="trial"]')).to_contain_text("Trials (1)")
+    expect(pg.locator("[data-rmode]")).to_have_count(0)  # (one pool: no Trials)
 
   def test_b_files_tab_made_here(self):
     """A run's Files tab lists its files copied back; one written here after is tagged made here; a file opens."""
     x = self.completed_run()
     root = self.local_dir(x["id"])
-    pg = self.open_trials()
+    pg = self.open_runs()
     self.cell(pg, x["id"]).click()
     pg.locator('[data-logtab="@files"]').first.click()
     table = pg.locator("#br-table")
@@ -553,16 +490,16 @@ class TryPageTest(TryMixin, PageTest):
     expect(pg.locator(f'pre[data-keep="log:{x["id"]}:@b:local:out.txt"]')).to_have_text(re.compile(r"^\s*1\s*$"))
 
   def test_c_cancel_pending(self):
-    """A pending trial run shows pending with its reason; Cancel (confirmed) cancels it."""
+    """A pending run shows pending with its reason; Cancel (confirmed) cancels it."""
     pend = self.sb.slurm / "pend"
     pend.touch()
     self.addCleanup(lambda: pend.unlink(missing_ok=True))
-    x = self.trial_run("n=2")
+    x = self.tried("n=2")
     if x and x["state"] not in ("completed", "failed", "cancelled", "lost"):
       self.fail(f"n=2 under way already: {x}")
     self.submit_try("n=2")
     x = self.wait_state("n=2", ("pending",), also=lambda x: x["reason"])  # (once the machine was asked)
-    pg = self.open_trials()
+    pg = self.open_runs()
     cell = self.cell(pg, x["id"])
     expect(cell.locator(".badge")).to_have_text("pending")
     expect(cell).to_contain_text("Priority")
@@ -573,25 +510,43 @@ class TryPageTest(TryMixin, PageTest):
     cancel.click()
     expect(cell.locator(".badge")).to_have_text("cancelled", timeout=30000)
     self.assertEqual(asked, ["confirm"], "it asks first")
-    self.assertEqual(self.trial_run("n=2")["state"], "cancelled")
+    self.assertEqual(self.tried("n=2")["state"], "cancelled")
     self.assertFalse((self.sb.slurm / f"run_{x['job']}").exists(), "scancel: gone from the queue")
     expect(cancel).to_be_disabled()
 
-  def test_d_kept_trial_in_the_url(self):
-    """A kept trial chosen: in the URL (the run open closed, not in it), and a reload shows that kept trial."""
-    self.completed_run()
-    self.submit_try("n=1")  # (tried again: the trial as it was kept)
-    self.sb.wait_for(lambda: self.plan()["kept_trials"], 30, msg="a kept trial")
-    x = self.wait_state("n=1", ("completed", "failed", "cancelled", "lost"))
-    pg = self.open(f"#/runs/{self.name}?trial", wait=f'td.rc[data-rid="{x["id"]}"]')
-    self.cell(pg, x["id"]).click()
-    pg.wait_for_function(f"() => location.hash === '#/runs/{self.name}/run/{x['id']}?trial'")
-    pg.locator("#run-kept").select_option("1")
-    pg.wait_for_function(f"() => location.hash === '#/runs/{self.name}?kept=1'")
-    expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(0)
-    pg.reload()
-    expect(pg.locator("#run-kept")).to_have_value("1")
-    expect(pg.locator('[data-rmode="trial"]')).to_have_class(re.compile(r"\bon\b"))
+  def test_d_an_old_link(self):
+    """A link of before one pool of runs (?trial, ?kept=K): the study's runs, the run open."""
+    x = self.completed_run()
+    for q in ("trial", "kept=1"):
+      pg = self.open(f"#/runs/{self.name}/run/{x['id']}?{q}", wait=f'td.rc[data-rid="{x["id"]}"]')
+      expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(1)
+
+  def test_e_the_tick_of_post_process(self):
+    """Unticked in Post-process: at once no repeat of its point, the others' places with it, not part of Save; the table of
+    Runs marks it; ticked again: as it was."""
+    for _ in range(2):
+      x = self.tried("n=1")
+      self.submit_try("n=1")
+      self.wait_state("n=1", ("completed",), also=lambda y, x=x: not x or y["id"] > x["id"])
+    places = lambda: {r["run"]["id"]: r["rep"] for r in self.plan()["runs"] if r["slug"] == "n=1" and r["run"]}  # noqa: E731
+    was = places()
+    first = next(i for i, rep in was.items() if rep == 1)
+    pg = self.open(f"#/runs/{self.name}/process", wait=f'[data-ppin="{first}"]')
+    tick = pg.locator(f'[data-ppin="{first}"]')
+    expect(tick).to_be_checked()
+    tick.click()
+    expect(pg.locator("[data-ppall]")).to_be_visible()
+    self.sb.wait_for(lambda: places()[first] is None, 20, msg="no repeat any more")
+    self.assertEqual({i: r for i, r in places().items() if i != first}, {i: r - 1 for i, r in was.items() if i != first})
+    expect(pg.locator("[data-ppsave]")).to_be_disabled()  # (nothing to save)
+    expect(pg.locator(f'tr[data-pprun="{first}"]')).to_contain_text(f"#{first}")
+    pg.locator('[data-rtab="runs"]').click()
+    expect(self.cell(pg, first)).to_contain_text("does not count")
+    expect(self.cell(pg, first)).to_contain_text(f"#{first}")
+    pg.locator('[data-rtab="process"]').click()
+    pg.locator("[data-ppall]").click()
+    self.sb.wait_for(lambda: places() == was, 20, msg="as it was")
+    expect(tick).to_be_checked()
 
 
 if __name__ == "__main__":

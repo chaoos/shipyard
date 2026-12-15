@@ -68,6 +68,49 @@ def read_end(path, nbytes: int) -> tuple[bytes, int]:
     return f.read(max(0, nbytes)), size
 
 
+# The runs of the studies: one pool per study (runs/migrate.py makes it of the runs of before: the same tables)
+VERSION = 1  # (PRAGMA user_version of a database with one pool)
+TABLES = [
+  # what one Try or one Run submitted: #id
+  """CREATE TABLE IF NOT EXISTS batches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, kind TEXT,  -- try, run
+  created REAL, note TEXT,
+  counts INTEGER NOT NULL DEFAULT 1)  -- 0: none of its runs is a repeat of the study""",
+  # a study's runs; an id is never used again (the directories are named by it)
+  """CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT NOT NULL, target TEXT NOT NULL, pkey TEXT NOT NULL,
+  rep INTEGER NOT NULL,    -- the {repeat} it was submitted with (the r1, r2 shown: worked out)
+  slug TEXT, point TEXT,   -- point: JSON of its values
+  variant TEXT,            -- the build it runs: a study build (VARIANT[...]) or the variant
+  build INTEGER, state TEXT,  -- waiting (for its build), submitting, pending, running, completed, failed, timeout, oom, ...
+  reason TEXT, est_start TEXT, array INTEGER, task INTEGER, job TEXT, run_dir TEXT, run_env TEXT, attempt INTEGER,
+  queued REAL, submitted REAL, started REAL, finished REAL, exit_code TEXT, nodelist TEXT, nnodes INTEGER,
+  elapsed REAL, node_hours REAL, metrics TEXT, problems TEXT, error TEXT,
+  batch INTEGER,           -- the Try or Run it is of
+  dont_count INTEGER,      -- 1: no repeat of the study; or a JSON list of the points (slugs) it is none of
+  assumed TEXT,            -- JSON {name: value}: what it is taken to have had of a value added since
+  asked TEXT,              -- JSON: the patterns asked for when its files were copied back
+  fetched TEXT,            -- JSON {pattern: {what, at}}: what Fetch said of each since
+  dir_gone INTEGER)        -- 1: run_dir is another run's now""",
+  # a job array (Slurm) or a sequence of runs (the shell launcher)
+  """CREATE TABLE IF NOT EXISTS arrays (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, target TEXT, variant TEXT, build INTEGER, launcher TEXT, job TEXT,
+  jobdir TEXT, script TEXT, submitted REAL)""",
+  # a change accepted for a run (Accept as current)
+  "CREATE TABLE IF NOT EXISTS accepted (run INTEGER, fp_then TEXT, fp_now TEXT, at REAL, PRIMARY KEY (run, fp_now))",
+  # selections of runs saved under a name
+  "CREATE TABLE IF NOT EXISTS selections (study TEXT, name TEXT, spec TEXT, PRIMARY KEY (study, name))",
+  # names of a study's versions (version: its id in versions)
+  "CREATE TABLE IF NOT EXISTS version_names (study TEXT, version INTEGER, name TEXT, PRIMARY KEY (study, version))",
+  # each run of before: where it was (old_run, old_study: its key, old_rep; src: its files in the study's directory)
+  # and where it is (run, dest); done: 0 its files still to move, 1 moved (or it had none), 2 left at src: a further
+  # copy of the run's files that is not the same
+  """CREATE TABLE IF NOT EXISTS moves (
+  id INTEGER PRIMARY KEY, run INTEGER, old_run INTEGER, old_study TEXT, old_rep INTEGER, src TEXT, dest TEXT,
+  done INTEGER NOT NULL DEFAULT 0)"""]
+INDEXES = ["CREATE INDEX IF NOT EXISTS runs_state ON runs (state)",
+           "CREATE INDEX IF NOT EXISTS runs_point ON runs (study, target, pkey)",
+           "CREATE INDEX IF NOT EXISTS moves_old ON moves (old_run)"]
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS builds (
@@ -96,21 +139,8 @@ CREATE TABLE IF NOT EXISTS checks (
   PRIMARY KEY (code, machine, variant));
 -- studies: the commits they pinned ({code:variant: sha})
 CREATE TABLE IF NOT EXISTS studies (name TEXT PRIMARY KEY, path TEXT, pins TEXT, created REAL);
--- a study's runs: one per (target, point, repeat); a study's real runs are kept (a run again: the next repeat),
--- its trial runs one per repeat of the Try (a Try again: its latest attempt)
-CREATE TABLE IF NOT EXISTS runs (
-  id INTEGER PRIMARY KEY, study TEXT NOT NULL, target TEXT NOT NULL, pkey TEXT NOT NULL, rep INTEGER NOT NULL,
-  slug TEXT, point TEXT,   -- point: JSON of its values
-  variant TEXT,            -- the build it runs: a study build (VARIANT[...]) or the variant
-  build INTEGER, state TEXT,  -- waiting (for its build), submitting, pending, running, completed, failed, timeout, oom, ...
-  reason TEXT, est_start TEXT, array INTEGER, task INTEGER, job TEXT, run_dir TEXT, run_env TEXT, attempt INTEGER,
-  queued REAL, submitted REAL, started REAL, finished REAL, exit_code TEXT, nodelist TEXT, nnodes INTEGER,
-  elapsed REAL, node_hours REAL, metrics TEXT, problems TEXT, error TEXT,
-  UNIQUE (study, target, pkey, rep));
-CREATE INDEX IF NOT EXISTS runs_state ON runs (state);
 -- a study's changes to a build (an instance VARIANT[...,+HASH]): {cmake: [args], make: [args], edits: [...]}
 CREATE TABLE IF NOT EXISTS recipes (hash TEXT PRIMARY KEY, data TEXT, created REAL);
--- a job array (Slurm) or a sequence of runs (the shell launcher)
 -- the history of machines, codes and studies (history.py): a version per save; files: JSON {name: hash of its text}
 CREATE TABLE IF NOT EXISTS versions (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, at REAL, origin TEXT, note TEXT,
@@ -120,10 +150,7 @@ CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, text TEXT);
 -- fingerprint: of what the check depended on (programs, env.sh, run environment, uenv, builds); result: JSON
 CREATE TABLE IF NOT EXISTS verifications (
   study TEXT, target TEXT, unit TEXT, fingerprint TEXT, ok INTEGER, at REAL, result TEXT, PRIMARY KEY (study, target, unit));
-CREATE TABLE IF NOT EXISTS arrays (
-  id INTEGER PRIMARY KEY, study TEXT, target TEXT, variant TEXT, build INTEGER, launcher TEXT, job TEXT, jobdir TEXT,
-  script TEXT, submitted REAL);
-"""
+""" + "".join(f"{x}\n;\n" for x in [*TABLES, *INDEXES])
 
 # Printed on the machine after its environment is loaded: what a build was made with.
 COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back since (NULL: not, or done)
@@ -158,10 +185,10 @@ COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back
            ("builds", "tests", "TEXT"),  # JSON: the result of its test step (parse_tests)
            ("builds", "install_sh", "TEXT"), ("builds", "test_sh", "TEXT"),
            ("builds", "target", "TEXT"),  # a Build of some targets only (build_target): them, separated by spaces
-           ("versions", "path", "TEXT"),
+           ("versions", "path", "TEXT"),  # the file it was in (a study: its study.toml): one removed outside shipyard is gone
            # the versions (history) it was made from: a build's JSON {code, machine: id, needs: {code: id}}; a run's
            # (as submitted) its study's version id
            ("builds", "settings", "TEXT"), ("runs", "settings", "INTEGER"),
-           ("runs", "warm", "INTEGER"),
-           ("runs", "group_inst", "TEXT")]  # a run of some of a run group's builds (some of its points): the group's instance ({shared_dir}: the group's)  # 1: a warm-up run (of its batch: the first runs of a point submitted together); NULL: by its repeat (rep <= warmup)  # the file it was in (a study: its study.toml): one removed outside shipyard is gone  # a Build of some targets only (build_target): them, separated by spaces
+           ("runs", "warm", "INTEGER"),  # 1: submitted as a warm-up run; 2: an extra one, asked for; what it is now: run_states
+           ("runs", "group_inst", "TEXT")]  # a run of some of a run group's builds (some of its points): the group's instance ({shared_dir}: the group's)
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last

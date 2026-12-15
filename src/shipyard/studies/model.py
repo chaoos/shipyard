@@ -44,9 +44,7 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     self.name = str(d.get("name") or self.dir.name)
     if not NAME_RE.fullmatch(self.name):
       raise ValueError(f"{self.path}: name {self.name!r}: letters, digits, _, - and . (not first)")
-    # its runs: in the state's runs under key, in runs_dir (copied back) and <root>/studies/NAME/<remote>runs on the
-    # machines; a trial run (as_trial): of its own, never in the real runs' results
-    self.key, self.trial, self.runs_dir, self.remote, self.kept = self.name, False, self.dir / "runs", "", None
+    self.runs_dir = self.dir / "runs"  # (its runs' files copied back; on the machines: <root>/studies/NAME/runs)
     self.read = []  # (the files of the study read besides study.toml: the job script, patches; changed: read anew)
     if not isinstance(d.get("title", ""), str):
       raise ValueError(f"{self.path}: title = a text (the name shown)")
@@ -271,10 +269,9 @@ class Study(StudyViews, StudyChecks, StudyPoints):
       raise ValueError(f"{self.name}: show_repeats = {' | '.join(repr(x) for x in SHOW_REPEATS)} (the runs the plots, results and "
                        "Post-process of the page use: without the warm-up repeats, only those, or both)")
     self.combine = str(d.get("combine", "") or "")
-    self.only, self.leave_out = d.get("only", []), d.get("leave_out", [])
-    for k in ("only", "leave_out"):
-      if not isinstance(getattr(self, k), list) or not all(isinstance(x, str) and x.strip() for x in getattr(self, k)):
-        raise ValueError(f"{self.name}: {k} = [the runs, as MACHINE/POINT/rN; only: patterns too]")
+    self.only = d.get("only", [])  # (leave_out, of before: not read any more: a run that is not to count says so itself)
+    if not isinstance(self.only, list) or not all(isinstance(x, str) and x.strip() for x in self.only):
+      raise ValueError(f"{self.name}: only = [the runs, as MACHINE/POINT/rN, or patterns]")
     if self.combine and self.combine not in COMBINE:
       raise ValueError(f"{self.name}: combine = {', '.join(COMBINE)} (the repeats of a point: results/summary.csv)")
     taken = list(dict.fromkeys([e["name"] for e in self.extract] + [x["name"] for x in self.derive_cols]))

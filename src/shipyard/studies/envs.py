@@ -17,8 +17,8 @@ def multi_inst(insts) -> str:
 
 
 def split_multi(inst) -> list[tuple[str, str]] | None:
-  """[(code, instance)] of a run of several builds (a run group; of one of them: CODE:INSTANCE|, a trial of
-  some codes only); None: a run of one."""
+  """[(code, instance)] of a run of several builds (a run group; of one of them: CODE:INSTANCE|, a run of
+  some of its points only); None: a run of one."""
   if not inst or "|" not in inst:
     return None
   return [tuple(x.split(":", 1)) for x in inst.split("|") if x]
@@ -27,7 +27,7 @@ def split_multi(inst) -> list[tuple[str, str]] | None:
 def build_slots(pairs, several=()) -> list[tuple[str, str, str]]:
   """[(slot, code, instance)] of a run of several builds: the slot names each build, its code (one build of the
   code in the run) or CODE:VARIANT (several: each a variant of it; or its run group has several, several: those
-  codes, a trial of some of them only)."""
+  codes, a run of some of them only)."""
   n = Counter(c for c, _ in pairs)
   return [(c if n[c] == 1 and c not in several else f"{c}:{split_instance(i)[0]}", c, i) for c, i in pairs]
 

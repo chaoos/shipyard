@@ -67,12 +67,14 @@ def profile_command(tool: str, d: dict) -> str:
 
 ENV_NAME = re.compile(r"[A-Za-z_]\w*")
 NAME_RE = re.compile(r"[\w][\w.-]*")
-TRIAL = "#trial"  # a study's trial runs: in the state under NAME#trial (not a study name: # is not in one)
-KEPT = "#kept:"  # a kept trial (the trial runs as they were before others replaced them): NAME#kept:K, K = 1, 2 …
+# of before (the migration reads them: runs/migrate.py): a study's trial runs, in the state under NAME#trial (not a study
+# name: # is not in one); a kept trial, NAME#kept:K, K = 1, 2 …
+TRIAL = "#trial"
+KEPT = "#kept:"
 
 
 def split_key(key: str) -> tuple[str, bool | str]:
-  """(study name, trial) of a study's key in the state (its runs): NAME (False), NAME#trial (True) or NAME#kept:K
+  """(study name, trial) of a key of before (its runs' study): NAME (False), NAME#trial (True) or NAME#kept:K
   ("kept:K")."""
   if key.endswith(TRIAL):
     return key[:-len(TRIAL)], True

@@ -1,4 +1,4 @@
-"""The study's jobs, run groups and views (of a code, a run group, a unit), and its trials."""
+"""The study's jobs, run groups and views (of a code, a run group, a unit), and the values of a Try."""
 
 from __future__ import annotations
 import copy
@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from ..capture import capture_problem
 from ..params import value_text
-from .keys import JOB_KEYS, TRIAL, KEPT, ANY_PH
+from .keys import JOB_KEYS, ANY_PH
 from .exprs import check_calc
 from .envs import build_id, codes_env_problem
 
@@ -24,7 +24,7 @@ JOB_SAID = re.compile(r"\b(?:job script|tasks per run\*?) for ")
 
 
 class StudyViews:
-  """Study: its jobs ([[job]]), run groups, the views of a code, a run group or a unit, trials."""
+  """Study: its jobs ([[job]]), run groups, the views of a code, a run group or a unit."""
 
   # job scripts of some machines ([[job]] machines = […], script, tasks, [job.profile]): their runs see the study
   # with that job script, tasks per run and profiler; the study's own (script, tasks, [profile]): the other machines'
@@ -247,8 +247,8 @@ class StudyViews:
     return self.group_view(unit) if isinstance(unit, int) else self.view(unit[0])
 
   def group_of_builds(self, builds) -> int | None:
-    """The group whose builds these are ([(code, variant)]), or None. A trial of some codes or variants only: some
-    of its builds too."""
+    """The group whose builds these are ([(code, variant)]), or None. A run of some of its points only (a Try's):
+    some of its builds too."""
     want, base = set(builds), self.base or self
     k = next((k for k, g in enumerate(base.groups) if set(g["builds"]) == want), None)
     if k is None and want:  # (a run of some of its points only: of a Try, or a run that adds a code's points)
@@ -269,29 +269,6 @@ class StudyViews:
     """[{code?, variant?}]: each code with each of its variants, as values of the points."""
     lead = self.lead_values()
     return [{k: x for k, x in (("code", c), ("variant", v)) if k in lead} for c in self.codes for v in self.variants_of[c]] or [{}]
-
-  def as_trial(self, repeats=None, warmup=None, kept: int | None = None, values: dict | None = None) -> Study:
-    """The study's trial runs (Try): the same study, its runs under key NAME#trial, in trial/runs (copied back) and
-    <root>/studies/NAME/trial/runs on the machines, its results in trial/results; with the repeats and warm-up
-    asked for at the last Try (default: one, none) and the values it is of (values: {name: [its values tried]}, of
-    the names not all tried: its points only those, a run of values in one run only those of them; None: all).
-    kept: a kept trial K instead (runs under NAME#kept:K, in trial/kept/K/runs, its results in
-    trial/kept/K/results; nothing runs in it)."""
-    if self.base:  # (a code's view, a group's: of the trial study)
-      t = self.base.as_trial(repeats, warmup, kept, values)
-      return t.group_view(self.group) if self.group is not None else t.view(self.view_code)
-    t = copy.copy(self)
-    t.key, t.trial, t.remote, t.views, t.kept, t._jobs = self.name + TRIAL, True, "trial/", {}, None, {}  # (its job scripts' studies: of it)
-    t.try_values = {k: list(v) for k, v in values.items()} if values else None
-    t.runs_dir, t.results_dir = self.dir / "trial" / "runs", self.dir / "trial" / "results"
-    if kept is not None:
-      t.key, t.kept = f"{self.name}{KEPT}{int(kept)}", int(kept)
-      t.runs_dir, t.results_dir = self.dir / "trial" / "kept" / str(int(kept)) / "runs", self.dir / "trial" / "kept" / str(int(kept)) / "results"
-    t.results = t.results_dir / "results.csv"
-    t.repeats, t.warmup = max(1, int(repeats or 1)), max(0, int(warmup or 0))
-    if t.warmup >= t.repeats:
-      t.warmup = 0
-    return t
 
   def all_values(self) -> dict:
     """{name: its values}: those the points go through (the code and variant of several, the scaling's, the study's
@@ -350,7 +327,7 @@ class StudyViews:
       if g is None:
         g = groups[key] = {"values": {k2: v for k2, v in p["values"].items() if k2 not in drop}, "axes": ax, "key": key,
                            "slug": self.slug(ax), "problem": None, "subs": [], "unit": b if k is None else k}
-      g["subs"].append({"values": p["values"], "slug": p["slug"], "key": p["key"]})
+      g["subs"].append({"values": p["values"], "axes": p["axes"], "slug": p["slug"], "key": p["key"]})
       if p["problem"] and not g["problem"]:
         g["problem"] = f"{p['slug']}: {p['problem']}"
     return list(groups.values()), problems

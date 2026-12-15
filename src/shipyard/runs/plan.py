@@ -1,4 +1,4 @@
-"""The plan of a study: its runs by state, what is current, trials, counts, waits."""
+"""The plan of a study: its runs by state, those Run would submit, counts, waits."""
 
 from __future__ import annotations
 import json
@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING
 
 from ..common import ACTIVE, log
 from ..names import base_of
-from ..params import recipe_id, split_instance, value_text
+from ..params import recipe_id, split_instance
 from ..render import recipe_text
-from ..studies import (TRIAL, KEPT, column_units, col_of, split_names, build_id, env_levels, multi_inst, point_rows,
-                       failure_reason, derive_values, row_env, FAILED, FINAL, is_warm)
-from .helpers import UNDER_WAY, cells_of, code_of
+from ..studies import (column_units, col_of, split_names, build_id, env_levels, multi_inst, failure_reason, derive_values,
+                       row_env, FAILED, FINAL)
+from .helpers import cells_of, code_of, on_target
+from .states import run_order
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -36,223 +37,121 @@ class Planning:
                f"{', '.join(left)} outside a # shipyard: for {left[0]} block (put them in one)") if left else None
     return multi_inst(mine) + ("|" if len(mine) == 1 else ""), problem and s.for_target(run["target"]).job_said(problem)
 
-  COUNTED = (*UNDER_WAY, "completed")  # (a run that counts for its point: under way, or completed and current)
+  @staticmethod
+  def counting(states: dict, rows, ended=False) -> dict:
+    """How many runs count for each point (states: run_states of rows; ended: completed ones only): {(target, the
+    point's key): [those of them past the warm-up, its warm-up runs, the extra ones asked for]}."""
+    out = defaultdict(lambda: [0, 0, 0])
+    for r in rows:
+      if r["id"] in states and (not ended or r["state"] == "completed"):
+        for x in states[r["id"]]["points"].values():
+          if x["counts"]:
+            out[(r["target"], x["key"])][2 if r["warm"] == 2 else int(x["warm"])] += 1
+    return out
 
-  def real_plan(self, s: Study, runs: list, rows: list, mode="fill", pick=None, fps=None, batch=None) -> tuple[list, list]:
-    """A study's real runs, kept as they ran (a run again: the next repeat of its point), and those that would go
-    in: (entries, gone). entries: of each run of the plan (runs_of), a run per row of runs it has (row: it; rep, warm,
-    outdated: why it is not as it would run now; subs_gone: its points the study no longer has) and the new ones
-    (row None) mode asks for: fill (Run): each point (of a run of several: each of its points) up to the study's
-    repeats but its warm-up ones of current runs (under way, or completed and not outdated; warm-up runs do not
-    count), a batch with the points short of them, the study's warm-up runs first; again: a batch of every point
-    (batch: {runs: those that count, warmup}, default the study's); None: none. pick: {(target, slug, rep)}: those
-    runs again (each one run, of its points the study has; a warm-up run again one too). gone: the
-    rows of runs the study no longer has (a point, machine or run group)."""
-    fps = {} if fps is None else fps
-    slots, by, gone, out = {}, defaultdict(list), [], []
+  def new_runs(self, s: Study, runs: list, rows: list, states: dict, mode="fill", ids=None, batch=None, only=None, on=None,
+               values=None) -> list[dict]:
+    """The runs that would go in, of the points only and the targets on (default: all), each a run of the plan (runs_of)
+    with warm (2: an extra warm-up run asked for; 1: the point's warm-up, for one of its points at least; 0) and rep: the
+    place it will have among those of its point that count (of several points: the last of theirs). mode: fill: each
+    point (of a run of several: each of its points) up to the study's repeats; again: N more of each after W warm-up
+    runs (batch: {runs: N, warmup: W}; a warm-up the point has not yet is one of them); try: one of each, of a run of
+    several points those with the values ({name: [values]}; None: all); None: none. ids: these runs again, one each, of
+    the points the study has (nothing else)."""
+    have, out, slots = self.counting(states, rows), [], {}
     for run in runs:
       slots.setdefault((run["target"], run["point"]["key"]), run)
-    for r in rows:
-      (by[(r["target"], r["pkey"])] if (r["target"], r["pkey"]) in slots else gone).append(r)
-    target = s.repeats - s.warmup  # (the runs of a point that count: its repeats but the warm-up ones)
-    warmup = int((batch or {}).get("warmup", s.warmup) or 0)
-    reps = int((batch or {}).get("runs") or target)
-    for k, run in slots.items():
-      p, planned = run["point"], run["point"].get("subs")
-      have, start = sorted(by.get(k, []), key=lambda r: r["rep"]), len(out)
 
-      def entry(rep, subs, warm, row=None):
-        inst, problem = self.narrow_run(s, run, subs) if planned is not None else (run["instance"], None)
-        return dict(run, rep=rep, warm=warm, row=row, instance=None if run["problem"] or problem else inst, group_inst=run["instance"],
-                    problem=run["problem"] or problem, point=dict(p, subs=subs) if planned is not None else p)
-      counts, mine = defaultdict(int), {}
-      for r in have:
-        subs = None
-        if planned is not None:  # (its points: those of the plan; one the study no longer has as it ran)
-          now = {x["slug"]: x for x in planned}
-          subs = [now.get(x["slug"]) or {"values": x["values"], "slug": x["slug"], "key": None} for x in json.loads(r["points"] or "null") or []]
-        e = entry(r["rep"], subs, is_warm(r), r)
-        e["outdated"] = [] if r["state"] in ("waiting", "submitting") else self.run_outdated(s, r, e["instance"] or run["instance"], None, fps)
-        e["subs_gone"] = [x["slug"] for x in subs or [] if x["key"] is None]
-        if not e["warm"] and (r["state"] in UNDER_WAY or r["state"] == "completed" and not e["outdated"]):
-          for x in subs if subs is not None else [{"slug": "", "key": ""}]:
-            if x["key"] is not None:
-              counts[x["slug"]] += 1
-        mine[r["rep"]] = subs
-        out.append(e)
-      nxt = max([r["rep"] for r in have], default=0) + 1
-      for r in have:  # (a run again: one, of its points the study has)
-        if pick and (r["target"], r["slug"], r["rep"]) in pick:
-          subs = [x for x in mine[r["rep"]] if x["key"] is not None] if planned is not None else None
-          if subs != []:
-            out.append(entry(nxt, subs, is_warm(r)))
-            nxt += 1
-      slugs = [x["slug"] for x in planned] if planned is not None else [""]
-      tally = {x: counts[x] for x in slugs}  # (of each point: its runs that count now; a run of one point: "")
-      for e in out[start:]:
-        e["have"] = tally
-      if mode == "fill":
-        need = {x: max(0, target - counts[x]) for x in slugs}
-      elif mode == "again":
-        need = dict.fromkeys(slugs, reps)
-      else:
+    def add(run, subs, extra=False):
+      keys = [(run["target"], x["key"]) for x in subs] if subs is not None else [(run["target"], run["point"]["key"])]
+      warm, rep = 2 if extra else int(any(have[k][1] < s.warmup for k in keys)), 1 + max(sum(have[k]) for k in keys)
+      for k in keys:
+        have[k][2 if extra else int(have[k][1] < s.warmup)] += 1
+      inst, problem = self.narrow_run(s, run, subs) if subs is not None else (run["instance"], None)
+      problem = run["problem"] or problem
+      out.append(dict(run, rep=rep, warm=warm, instance=None if problem else inst, group_inst=run["instance"], problem=problem,
+                      point=dict(run["point"], subs=subs) if subs is not None else run["point"]))
+    if ids is not None:
+      for r in sorted((r for r in rows if r["id"] in ids), key=run_order):
+        e = states[r["id"]]
+        subs = [x for x in e["point"]["subs"] if x["key"] is not None] if e["run"] and e["run"]["point"].get("subs") is not None else None
+        if e["run"] and subs != []:  # (by the names its points have now)
+          now = {x["key"]: x for x in e["run"]["point"].get("subs") or []}
+          add(e["run"], None if subs is None else [now[x["key"]] for x in subs], r["warm"] == 2)
+      return out
+    has = lambda axes: all(axes[n] in vs for n, vs in (values or {}).items() if n in axes)  # noqa: E731
+    more, want = int((batch or {}).get("runs") or s.repeats - s.warmup), int((batch or {}).get("warmup") or 0)
+    for (t, key), run in slots.items():
+      if only and run["point"]["slug"] not in only or not on_target(t, on) or mode is None:
         continue
-      top = max(need.values(), default=0)
-      for i in range(warmup + top if top else 0):  # (the batch: its warm-up runs, then the runs each point is short of)
-        warm = i < warmup
-        subs = [x for x in planned if need[x["slug"]] >= (1 if warm else i - warmup + 1)] if planned is not None else None
-        out.append(dict(entry(nxt, subs, warm), have=tally))
-        nxt += 1
-    return out, gone
-
-  def run_currency(self, s: Study) -> dict | None:
-    """Which of the study's kept runs are current (as they would run now): {row id: {outdated: why not (gone: a point,
-    machine or run group the study no longer has), subs: the slugs of its points the study has (a run of several)}};
-    None: a trial (its runs are as they were tried: all of them)."""
-    if s.trial:
-      return None
-    runs, _ = self.runs_of(s)
-    rows = self.q("SELECT * FROM runs WHERE study=?", (s.key,))
-    entries, gone = self.real_plan(s, runs, rows, None)
-    out = {}
-    for e in entries:
-      if e["row"] is not None:
-        subs = e["point"].get("subs")
-        out[e["row"]["id"]] = {"outdated": e["outdated"], "subs": None if subs is None else {x["slug"] for x in subs if x["key"] is not None}}
-    for r in gone:
-      out[r["id"]] = {"outdated": [f"no longer in the study: {self.gone_why(s, r, runs)}"], "subs": None}
-    return out
-
-  def trial_states(self, s: Study, plan: list) -> dict:
-    """Per target: how its trial runs went, as the study is now: {target: {state (ok, outdated, failed, no values,
-    under way, none), text, runs}}. plan: the runs of the study (runs_of; or of its trial: the points tried)."""
-    out, fps = {}, {}
-    runs = {(r["target"], r["point"]["slug"]): r for r in plan}
-    rows = self.q("SELECT * FROM runs WHERE study=? ORDER BY id", (s.name + TRIAL,))
-    for t in dict.fromkeys(t for c in s.codes for ts in s.targets_of[c].values() for t in ts):
-      rs = [r for r in rows if r["target"] == t]
-      if not rs:
-        out[t] = {"state": "none", "text": "not tried", "runs": 0}
+      planned = run["point"].get("subs")
+      if mode == "try":
+        subs = None if planned is None else [x for x in planned if has(x["axes"])]
+        if has(run["point"]["axes"]) and subs != []:
+          add(run, subs)
         continue
-      busy = [r for r in rs if r["state"] in UNDER_WAY]
-      done = [r for r in rs if r["state"] == "completed"]
-      bad = [r for r in rs if r["state"] in FAILED]
-      cur, old = [], {}
-      for r in done:
-        run = runs.get((t, r["slug"]))
-        inst = self.narrow_run(s, run, json.loads(r["points"] or "null"))[0] if run else None  # (a trial of some of its points: their builds)
-        why = self.run_outdated(s, r, inst, None, fps)
-        if why:
-          old[r["id"]] = why
-        else:
-          cur.append(r)
-      good = [r for r in cur if not s.extract or any(json.loads(x["metrics"] or "{}") and not json.loads(x["problems"] or "[]") for x in point_rows(r))]
-      if good:
-        e = {"state": "ok", "text": f"{len(good)} trial run{'s' if len(good) > 1 else ''} completed with the study as it is now"
-                                    + (", its values found" if s.extract else " (no values to take yet: Post-process)")}
-      elif cur:
-        p = [q for x in point_rows(cur[-1]) for q in json.loads(x["problems"] or "[]")]
-        e = {"state": "no values", "text": "completed as the study is now, but " + ("; ".join(p) if p else "no values taken")}
-      elif old:
-        e = {"state": "outdated", "text": "completed, but the study changed since: " + "; ".join(dict.fromkeys(w for ws in old.values() for w in ws))}
-      elif busy:
-        e = {"state": "under way", "text": f"{len(busy)} trial run{'s' if len(busy) > 1 else ''} under way"}
-      else:
-        e = {"state": "failed", "text": "failed: " + (bad[-1]["error"] or bad[-1]["state"])}
-      if busy and e["state"] != "under way":
-        e["text"] += f" ({len(busy)} more under way)"
-      out[t] = {**e, "runs": len(rs)}
+      need, extra = {}, {}
+      for k in [x["key"] for x in planned] if planned is not None else [key]:
+        past, warmed, _ = have[(t, k)]
+        lacks = max(0, s.warmup - warmed)
+        need[k] = lacks + (more if mode == "again" else max(0, s.repeats - s.warmup - past))
+        extra[k] = max(0, want - lacks) if mode == "again" else 0
+      for n, x in [(n, True) for n in range(max(extra.values(), default=0))] + [(n, False) for n in range(max(need.values(), default=0))]:
+        of = extra if x else need
+        add(run, None if planned is None else [p for p in planned if of[p["key"]] > n], x)
     return out
-
-  @staticmethod
-  def gone_why(s: Study, row, runs) -> str:
-    """Why a run kept is not one of the study's now: its machine, its run group, a value (no longer varied, or not
-    one of its values), its repeat."""
-    why = []
-    if row["target"] not in {r["target"] for r in runs}:
-      why.append(f"{row['target']} is not one of its machines now")
-    inst = str(row["variant"] or "")
-    group = "|" in inst
-    if group:
-      codes = [x.split(":")[0] for x in inst.split("|") if x]
-      if not any(set(codes) == {x.split(":")[0] for x in str(r.get("variant") or "").split("|") if x} for r in runs if "|" in str(r.get("variant") or "")):
-        why.append(f"a run of {', '.join(codes)} together (a run group); the study now runs "
-                   + ("each code alone" if not s.groups else "other run groups"))
-    def kd(k):  # (a point's key: its values as JSON, maybe more after them: a build's mark)
-      try:
-        v = json.JSONDecoder().raw_decode(str(k or "{}"))[0]
-      except ValueError:
-        return {}
-      return v if isinstance(v, dict) else {}
-    key, now = kd(row["pkey"]), [kd(r["point"]["key"]) for r in runs]
-    names = set().union(*now) if now else set()
-    for k, v in key.items():
-      if k not in names:
-        why.append(f"{k} is no longer one of what varies")
-      elif not any(x.get(k) == v for x in now):
-        why.append(f"{k} = {value_text(v)} is no longer one of its values")
-    if not group:
-      more = sorted(names - set(key) - {"code", "variant"})
-      if more:
-        why.append(f"the study now varies {', '.join(more)} too")
-    if s.trial and row["rep"] > s.repeats:  # (a real run's repeat: the next of its point, as many as it ran)
-      why.append(f"repeat {row['rep']}: the study has {s.repeats} now")
-    return "; ".join(why) or "its point is not one of the study's now (what varies, or how its runs are made, changed)"
 
   def retake_stale(self, s: Study):
     """The values taken anew from the runs' files (write_results again), once, when those kept are under a name now in
     several units (NAME [UNIT] columns: taken before, one column of the first's unit; or study.toml changed by hand)."""
     split = split_names([*s.extract, *s.derive_cols])
     done = self.__dict__.setdefault("_retaken", set())
-    sig = (s.key, json.dumps(split, sort_keys=True))
+    sig = (s.name, json.dumps(split, sort_keys=True))
     if not split or sig in done:
       return
-    rows = self.q(f"SELECT metrics, points FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))})", (s.key, *FINAL))
+    rows = self.q(f"SELECT metrics, points FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))})", (s.name, *FINAL))
     keys = {k for r in rows for m in [json.loads(r["metrics"] or "{}"), *(x.get("metrics") or {} for x in json.loads(r["points"] or "[]"))] for k in m}
     done.add(sig)
     if keys & set(split):
       try:
         self.write_results(s, again=True)
       except Exception as e:
-        log.warning(f"study {s.key}: results not rewritten: {e}")
+        log.warning(f"study {s.name}: results not rewritten: {e}")
 
-  def plan_rows(self, s: Study, plan=None, rows=None, fps=None) -> tuple[list, list]:
-    """A real study's runs as its plan has them (real_plan, fill: those kept and those Run would submit): (entries,
-    gone: the rows of the runs it no longer has). Each entry's run: its row's state and why it is outdated (None: a
-    new one), as counts takes them. plan: runs_of's; rows: the study's runs (default: all). Changes nothing."""
-    if plan is None:
-      plan, _ = self.runs_of(s)
-    if rows is None:
-      rows = self.q("SELECT * FROM runs WHERE study=?", (s.key,))
-    entries, gone = self.real_plan(s, plan, rows, "fill", fps=fps)
-    for e in entries:
-      e["run"] = {"state": e["row"]["state"], "outdated": e["outdated"]} if e["row"] is not None else None
-    return entries, gone
+  def plan_rows(self, s: Study, runs, rows, states) -> tuple[list, list]:
+    """The study's runs as its plan has them: (by point, those there are (each the run of the plan its point is of now:
+    run_states) and those Run would submit (new_runs, fill), each with row (its row of runs; None: a new one); those of
+    points it no longer has), with run as counts takes them. rows: its runs."""
+    by, gone = defaultdict(list), []
+    for r in sorted(rows, key=run_order):
+      e = states[r["id"]]
+      if e["run"] is None:
+        gone.append({"row": r, "run": {"state": r["state"], "off": bool(e["aside"]) or all(x["off"] for x in e["points"].values())}})
+        continue
+      by[(r["target"], e["run"]["point"]["key"])].append(dict(
+        e["run"], point=e["point"], instance=None if e["problem"] else e["instance"], group_inst=e["run"]["instance"], problem=e["problem"], id=r["id"],
+        rep=r["rep"], warm=e["warm"], row=r, run={"state": r["state"], "outdated": e["why"], "off": bool(e["aside"]) or all(x["off"] for x in e["points"].values())}))
+    for run in self.new_runs(s, runs, rows, states):
+      by[(run["target"], run["point"]["key"])].append(dict(run, row=None, run=None))
+    return [e for k in dict.fromkeys((r["target"], r["point"]["key"]) for r in runs) for e in by[k]], gone
 
-  def study_plan(self, name, trial=False) -> dict:
+  def study_plan(self, name) -> dict:
     """What the study is, and what submitting it would do: its runs (with their state so far), the builds they need,
-    node-hours per machine, problems. Submits nothing. trial: its trial runs (only those tried; points: every point)."""
-    s = self.study(name, trial)
-    name = s.name
+    node-hours per machine, problems. Submits nothing."""
+    s = self.study(name)
+    self.results_anew(s.name)
     self.retake_stale(s)
-    rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (s.key,))}
-    if s.trial:  # (every repeat tried: also of a Try with more repeats than the last)
-      s.repeats = max([s.repeats] + [k[2] for k in rows])
+    rows = {r["id"]: r for r in self.q("SELECT * FROM runs WHERE study=?", (s.name,))}
     plan, problems = self.runs_of(s)
-    fps = {}
-    if s.trial:  # (a run per repeat of each point: as tried)
-      runs, gone_rows = [dict(r, warm=r["rep"] <= s.warmup, row=rows.get((r["target"], r["point"]["key"], r["rep"]))) for r in plan], None
-    else:  # (the runs kept, and those Run would submit: each point up to its repeats of current runs)
-      runs, gone_rows = self.plan_rows(s, plan, list(rows.values()), fps)
     for k, r in rows.items():  # (a run that failed before shipyard said why: from what was copied back, once)
       if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"] and self.local_run_dir(s, r).is_dir():
         why = failure_reason(self.local_run_dir(s, r), r["exit_code"])
         if why:
           self.x("UPDATE runs SET error=? WHERE id=?", (why, r["id"]))
           rows[k] = {**r, "error": why}
-          for e in runs:
-            if e["row"] is not None and e["row"]["id"] == r["id"]:
-              e["row"] = rows[k]
+    states = self.run_states(s, rows.values(), plan)
+    runs, gone_rows = self.plan_rows(s, plan, rows.values(), states)
+    have = self.counting(states, rows.values())
     builds, memo, hours, checked, waits = {}, {}, defaultdict(float), set(), {}
     out_runs, shared_used, failed = [], False, {}
     for run in runs:
@@ -287,56 +186,45 @@ class Planning:
           checked.add((code, t, run["variant"]))
         except ValueError as e:
           run["problem"] = failed[(code, t, run["variant"], p["slug"])] = str(e)
-      if run["node_hours"] and not run["problem"] and (s.trial or row is None):  # (real runs: of those Run would submit)
+      if run["node_hours"] and not run["problem"] and row is None:  # (of those Run would submit)
         hours[base_of(t)] += run["node_hours"]
+      e = states[row["id"]] if row else None
+      keys = {x["slug"]: x["key"] for x in p["subs"] if x["key"] is not None} if p.get("subs") else {"": p["key"]}
       out_runs.append({"code": code, "target": t, "variant": run["variant"], "slug": p["slug"], "key": p["key"], "values": p["values"],
                        **({"npoints": len(p["subs"]), "subs": [x["slug"] for x in p["subs"]]} if p.get("subs") else {}),
-                       "rep": run["rep"], "warm": run["warm"], "instance": run["instance"], "problem": run["problem"],
-                       **({"have": run["have"]} if run.get("have") is not None else {}), "pins": self.run_pins(s, code, run),
-                       "res": run["res"], "node_hours": run["node_hours"],
-                       "in": s.run_in(t, run["point"]["slug"], run["rep"]),
-                       "run": dict(self.run_brief(row), warm=run["warm"]) if row else None, "row": row,
-                       **({"outdated": run["outdated"], "subs_gone": run["subs_gone"]} if "outdated" in run else {})})
-    cells = builds  # ((code, target, instance): its build's state)
-    used = {(r["target"], r["key"], r["rep"]) for r in out_runs}
+                       "rep": e["rep"] if e else run["rep"], "ran_rep": run["rep"], "warm": bool(run["warm"]), "instance": run["instance"], "problem": run["problem"],
+                       # (of the point, or of each it has: the runs that count, past the warm-up and those)
+                       "have": {k: have[(t, x)][0] for k, x in keys.items()}, "warmed": {k: have[(t, x)][1] for k, x in keys.items()},
+                       "pins": self.run_pins(s, code, run), "res": run["res"], "node_hours": run["node_hours"],
+                       "in": self.run_in_results(s, row, e, p["slug"]) if row else s.run_in(t, p["slug"], run["rep"]),
+                       "run": self.run_shown(row, e) if row else None, "row": row})
     gone = []  # (runs kept of a point, machine or run group the study no longer has: shown apart, why)
-    for k, row in rows.items():
-      if k not in used and (gone_rows is None or row["id"] in {x["id"] for x in gone_rows}):
-        vals = json.loads(row["point"] or "{}")
-        gone.append({"code": vals.get("code"), "target": row["target"], "variant": row["variant"], "slug": row["slug"], "key": row["pkey"],
-                     "values": vals, "rep": row["rep"], "warm": is_warm(row), "instance": None, "problem": None, "res": None, "node_hours": row["node_hours"],
-                     "in": s.run_in(row["target"], row["slug"], row["rep"]), "gone": self.gone_why(s, row, plan),
-                     "run": dict(self.run_brief(row), warm=is_warm(row)), "row": row})
-    gone.sort(key=lambda r: (r["target"], r["slug"], r["rep"]))
-    for r in out_runs + gone:  # (a run not as it would be submitted now: why)
+    for row in (x["row"] for x in gone_rows):
+      vals, e = json.loads(row["point"] or "{}"), states[row["id"]]
+      gone.append({"code": vals.get("code"), "target": row["target"], "variant": row["variant"], "slug": row["slug"], "key": row["pkey"],
+                   "values": vals, "rep": None, "ran_rep": row["rep"], "warm": e["warm"], "instance": None, "problem": None, "res": None, "node_hours": row["node_hours"],
+                   "in": self.run_in_results(s, row, e, row["slug"]), "gone": e["gone"], "run": self.run_shown(row, e), "row": row})
+    gone.sort(key=lambda r: (r["target"], r["slug"], run_order(r["row"])))
+    for r in out_runs + gone:
       row = r.pop("row")
-      if r["run"] and s.derive_cols:  # (its derived columns, as results.csv has them: with its values taken; of each point)
-        rd = dict(row)
+      if not r["run"]:
+        continue
+      e = states[row["id"]]
+      rd = dict(self.row_now(row, e))
+      if s.derive_cols:  # (its derived columns, as results.csv has them: with its values taken; of each point)
         for x in r["run"].get("points") or [r["run"]]:
+          own = e["points"].get(x.get("slug", row["slug"]), e)
           vals = {**json.loads(rd["point"] or "{}"), **json.loads(rd.get("computed") or "{}")} if x is r["run"] else \
             {**x["values"], **json.loads(rd.get("computed") or "{}"), **x.get("computed", {})}  # (as point_rows)
-          got, why = derive_values(s.derive_cols, row_env(vals, x.get("metrics") or {}, rd))
+          got, why = derive_values(s.derive_cols, row_env(vals, x.get("metrics") or {}, dict(rd, rep=own["rep"] or row["rep"])))
           x["metrics"] = {**(x.get("metrics") or {}), **got}
           x["problems"] = [*(x.get("problems") or []), *why]
-      if r["run"] and row["state"] == "waiting":  # (what it waits for: its builds)
+      if row["state"] == "waiting":  # (what it waits for: its builds)
         r["run"]["waits"] = self.run_waits(row, r["code"] or code_of(row) or s.code, waits)
-      if r["run"] and "outdated" in r:  # (a real run: worked out with the plan)
-        r["run"]["outdated"], r["run"]["subs_gone"] = r.pop("outdated"), r.pop("subs_gone")
-      elif r["run"] and row["state"] not in ("waiting", "submitting") and not r.get("gone"):
-        r["run"]["outdated"] = self.run_outdated(s, row, r["instance"], cells.get((r["code"], r["target"], r["instance"])), fps)
-      else:
-        r.pop("outdated", None), r.pop("subs_gone", None)
-    for r in out_runs + gone:  # (a run of several points: whether each is in the results)
-      for x in (r["run"] or {}).get("points") or []:
-        x["in"] = s.run_in(r["target"], x["slug"], r["rep"])
-    points = self.try_points(plan if not getattr(s, "try_values", None) else
-                             self.runs_of(self.study(name).as_trial(s.repeats, s.warmup))[0])  # (Try: of every value)
-    every = out_runs
-    if s.trial:  # (only the runs tried; their node-hours)
-      out_runs = [r for r in out_runs if r["run"]]
-      hours = defaultdict(float)
-      for r in out_runs:
-        hours[base_of(r["target"])] += r["run"]["node_hours"] if r["run"]["node_hours"] is not None else r["node_hours"] or 0
+      for x in r["run"].get("points") or []:  # (a run of several points: its place by each, whether each is in the results)
+        own = e["points"][x["slug"]]
+        x.update({k: own[k] for k in ("rep", "warm", "counts")}, **{"in": self.run_in_results(s, row, e, x["slug"])})
+    points = self.try_points(plan)  # (Try: of every value)
     for r in out_runs:
       if r["problem"] and f"{r['slug']}: {r['problem']}" not in problems:
         problems.append(f"{r['target']} {r['slug']}: {r['problem']}")
@@ -368,24 +256,17 @@ class Planning:
       if x["pattern"] not in seen:
         seen.add(x["pattern"])
         warnings.append(f"{x['name']} {x['why']}")
-    warnings += s.profile_warnings(out_runs, {m["target"]: m["launcher"] for m in self.machines_run(s)}) + s.output_warnings(plan)
+    warnings += s.profile_warnings([dict(r, rep=r["ran_rep"]) for r in out_runs], {m["target"]: m["launcher"] for m in self.machines_run(s)}) + s.output_warnings(plan)
     for j in s.all_jobs():
       for u in s.units:
         sv = j.unit_view(u)
         if isinstance(u, int):  # (two environments in one shell)
           warnings += [j.job_said(f"{s.group_name(u)}: {x}" if len(s.units) > 1 else x, True)
                        for x in env_levels(sv.script_text, sv.several)]
-    groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
+    groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["ran_rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
-    trials = self.trial_states(self.study(name), plan)
-    kept = self.kept_rows(s) if s.trial and s.kept is None else []  # (the trial now: its kept trials' runs, apart)
-    return {"name": s.name, "trial": s.trial, "kept": s.kept, "kept_trials": self.kept_trials(self.study(name)) if s.trial else [],
-            "kept_info": ({k: v for k, v in (self.kept_info(s, s.kept) or {}).items() if k != "files"} if s.kept is not None else None),
-            "trial_runs": sum(x["runs"] for x in trials.values()), "trials": trials,
-            "versions": self.history_ids("studies", s.name),  # (its runs' settings: vN of its history)
-            "trial_repeats": self.trial_view(s).repeats, "trial_warmup": self.trial_view(s).warmup,
-            "trial_values": self.trial_view(self.study(name)).try_values, "values_tried": getattr(s, "try_values", None),
-            "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in every)),
+    return {"name": s.name, "versions": self.history_ids("studies", s.name),  # (its runs' settings: vN of its history)
+            "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in plan)),
             "per_run": {f"{r['target']} {r['point']['slug']}": r["node_hours"] for r in plan if r["rep"] == 1},
             "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
             "codes": s.codes, "variants_of": s.variants_of, "targets_of": s.targets_of,
@@ -398,7 +279,7 @@ class Planning:
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),
             "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])),
-            "counts": self.counts(out_runs, gone=gone), **({"kept_counts": self.counts([], *kept)} if kept else {}),
+            "counts": self.counts(runs, gone_rows),
             "units": column_units([*s.extract, *s.derive_cols]), "split": split_names([*s.extract, *s.derive_cols])}
 
   @staticmethod
@@ -413,23 +294,32 @@ class Planning:
     return list(out.values())
 
   @staticmethod
-  def counts(runs, *more, gone=()) -> dict:
-    """The runs of a study by state, as the list of studies and its header show them (more: other runs counted too):
-    a completed one not as it would run now under outdated (not completed); each of gone (kept of a point, a machine
-    or a run group the study no longer has) under gone only."""
+  def counts(runs, gone=()) -> dict:
+    """The runs of a study by state (plan_rows), as the list of studies and its header show them: a completed one not as
+    it would run now under outdated (not completed); one that ended and is not to count (a try of before, unticked) not;
+    each of gone (of a point, a machine or a run group the study no longer has) under gone only."""
     out = defaultdict(int)
-    for r in [*runs, *more]:
+    for r in runs:
       x = r["run"] or {}
       state = x.get("state") or ("problem" if r["problem"] else "new")
-      out["outdated" if state == "completed" and x.get("outdated") else state] += 1
-    if gone:
-      out["gone"] += len(gone)
+      if not (x.get("off") and state in FINAL):
+        out["outdated" if state == "completed" and x.get("outdated") else state] += 1
+    n = sum(not (x["run"].get("off") and x["run"]["state"] in FINAL) for x in gone)
+    if n:
+      out["gone"] = n
     return dict(out)
 
-  def kept_rows(self, s: Study) -> list:
-    """The runs of the study's kept trials, as counts() takes them."""
-    return [{"run": r, "problem": None} for r in
-            self.q("SELECT state FROM runs WHERE substr(study, 1, ?)=?", (len(s.name + KEPT), s.name + KEPT))]
+  @staticmethod
+  def run_in_results(s: Study, row, e, slug) -> bool:
+    """Whether a run (e: run_states of it; slug: its own, or one of its points') is one of those chosen for the results:
+    it is to count, and the study's selection (Post-process: only) has it."""
+    mine = [e["points"][slug]] if slug in e["points"] else list(e["points"].values())
+    return not all(x["off"] for x in mine) and s.run_in(row["target"], slug, mine[0]["rep"] or row["rep"])
+
+  def run_shown(self, row, e) -> dict:
+    """A run as the page has it: run_brief, and what it is now (run_states)."""
+    return {**self.run_brief(self.row_now(row, e)), "warm": e["warm"], "counts": e["counts"], "aside": e["aside"], "current": e["current"], "missing": e["missing"],
+            "outdated": e["why"] if not e["gone"] else [], "subs_gone": e["subs_gone"]}
 
   def render_params(self, s: Study, inst) -> str:
     commit = split_instance(inst or "")[2]
@@ -458,6 +348,6 @@ class Planning:
   def run_brief(r) -> dict:
     return {k: r[k] for k in ("id", "state", "reason", "build", "array", "task", "job", "attempt", "queued", "submitted",
                               "started", "finished", "exit_code", "nodelist", "nnodes", "elapsed", "node_hours", "est_start",
-                              "error", "run_dir", "settings", "copying")} | {"metrics": json.loads(r["metrics"] or "{}"),
+                              "error", "run_dir", "settings", "copying", "batch", "dir_gone")} | {"metrics": json.loads(r["metrics"] or "{}"),
                                                      "problems": json.loads(r["problems"] or "[]"),
                                                      **({"points": json.loads(r["points"])} if r["points"] else {})}

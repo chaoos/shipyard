@@ -213,8 +213,8 @@ class StudyChecks:
             "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)), "command": command, "exe": exe}
 
   def run_in(self, target, slug, rep) -> bool:
-    """Whether the run is in the results (results.csv, summary.csv; only, leave_out: Post-process)."""
-    return run_selected(self.only, self.leave_out, target, slug, rep)
+    """Whether the run is in the results (results.csv, summary.csv; only: Post-process)."""
+    return run_selected(self.only, target, slug, rep)
 
   def profile_warnings(self, runs: list[dict], launchers: dict) -> list[str]:
     """profile_warnings_of each job script's runs (several: each said of which)."""

@@ -100,27 +100,29 @@ class SnapshotTest(CleanupMixin, ServerTest):
 
   # helpers
   def plan(self, study=None):
-    return self.sb.get(f"/api/study/{study or self.name}?trial=1")
+    return self.sb.get(f"/api/study/{study or self.name}")
 
-  def trial_run(self, slug, study=None):
+  def tried(self, slug, study=None):
+    """The newest run of point slug."""
+    out = None
     for r in self.plan(study)["runs"]:
-      if r["slug"] == slug and r["target"] == TARGET and r["rep"] == 1:
-        return r["run"]
-    return None
+      if r["slug"] == slug and r["target"] == TARGET and r["run"]:
+        out = max(out or r["run"], r["run"], key=lambda x: x["id"])
+    return out
 
   def submit_try(self, slug, study=None):
     return self.sb.post(f"/api/study/{study or self.name}/submit",
-                        {"mode": "try", "trial": {"repeats": 1, "warmup": 0}, "points": [slug], "on": [TARGET]})
+                        {"mode": "try", "points": [slug], "on": [TARGET]})
 
   def wait_state(self, slug, states, study=None, timeout=120):
-    """Until the trial run of slug is in one of states (the machine asked now and then); the run."""
+    """Until the newest run of slug is in one of states (the machine asked now and then); the run."""
     n = [0]
 
     def look():
       n[0] += 1
       if n[0] % 10 == 0:
         self.sb.post(f"/api/study/{study or self.name}/poll")
-      x = self.trial_run(slug, study)
+      x = self.tried(slug, study)
       return x if x and x["state"] in states and not x["copying"] else None
     return self.sb.wait_for(look, timeout, every=0.1, msg=f"{study or self.name} {slug}: {states}")
 
@@ -285,7 +287,7 @@ class SnapshotTest(CleanupMixin, ServerTest):
     self.wait_state("n=4", ("pending",))
     self.assertNotIn(f"snapshots/{self.snap.name}", self.snapshot_items(self.look(days=0)), "a run of it pending")
     self.close_cleanup()
-    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"trial": True, "points": ["n=4"]})["cancelled"], 1)
+    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"points": ["n=4"]})["cancelled"], 1)
     self.wait_state("n=4", ("cancelled",))
     time.sleep(0.05)  # (its time strictly before the look's cut-off)
     i = self.snapshot_items(self.look(days=0)).get(f"snapshots/{self.snap.name}")
@@ -304,7 +306,7 @@ class SnapshotTest(CleanupMixin, ServerTest):
     self.assertEqual((st["state"], st["removed"]), ("removed", []), st)
     self.assertTrue((self.snap / "manifest.json").is_file() and (self.snap / "prefix" / "bin" / "demo").is_file(),
                     "a pending run's snapshot stays")
-    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"trial": True, "points": ["n=4"]})["cancelled"], 1)
+    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"points": ["n=4"]})["cancelled"], 1)
     self.wait_state("n=4", ("cancelled",))
 
   def test_unused_snapshot_listed_and_removed(self):

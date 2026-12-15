@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import shlex
-import shutil
 import threading
 import time
 from collections import defaultdict
@@ -15,8 +14,7 @@ from ..common import ACTIVE, BAD, log
 from ..names import base_of
 from ..params import split_instance
 from ..render import build_paths
-from ..studies import (kept_of, build_slots, split_multi, split_key, ENV_FILE, env_file, FINAL, Study, job_script,
-                       run_dir_name, shell_runner, task_file, is_warm)
+from ..studies import build_slots, split_multi, ENV_FILE, env_file, Study, job_script, shell_runner, task_file, is_warm
 from .helpers import cells_of, view_of, code_of, program_paths, batch_arrays, run_fp, run_texts, on_target
 
 
@@ -79,23 +77,26 @@ class Submitting:
     self.wake.set()
     return {"builds": ids, "total": len(want), "problems": problems}
 
-  def submit_study(self, name, mode="fill", repin=False, only=None, runs_=None, on=None, trial=None, batch=None) -> dict:
-    """Submit runs. The real runs are kept (each new one the next repeat of its point; Delete removes runs): fill
-    (Run): each point up to the study's repeats of current runs (real_plan); again: a batch of each point (batch:
-    {runs, warmup}; default the study's repeats and warm-up); runs_: [{target, slug, rep}]: each of these again (one
-    run). Trial runs: try: the runs chosen not under way (never submitted, or ended: the new one replaces it, what
-    was copied back and its row in the results gone until it is done); again (of a kept trial): its finished ones.
-    Their builds are requested (the study builds, with the codes they need) and each group goes in once its build is
-    done. only: [slugs] (default: all points); on: [targets or machines] (default: all). trial: the study's trial
-    runs (True: as they are; {repeats, warmup}: those of this Try, kept for the next ones)."""
-    if mode not in (("again", "try") if trial else ("fill", "again")):
-      raise ValueError(f"mode {mode!r}: " + ("try or again (trial runs)" if trial else "fill or again (try: trial runs)"))
-    if kept_of(trial) is not None or kept_of(split_key(name)[1]) is not None:
-      raise ValueError("A kept trial is as it was: nothing runs in it (the trial runs: Try)")
-    pick = {(str(x.get("target")), str(x.get("slug")), int(x.get("rep") or 1)) for x in runs_ or []}
-
-    def named(s, runs):  # (the points and machines named: each one of these runs; else a typo submits nothing)
-      if (only or on) and not pick:
+  def submit_study(self, name, mode="fill", repin=False, only=None, runs_=None, on=None, batch=None, values=None) -> dict:
+    """Submit runs: new ones (those there are stay as they ran), each call a batch: fill (Run): each point up to the
+    study's repeats of runs that count; again: N more of each (batch: {runs, warmup}: after so many warm-up runs); try:
+    one of each of the points and machines named (values: {name: [values]}, of a run of several points those only); runs_:
+    [run ids]: each of these again, one run (a batch of the kind theirs is). new_runs says which. Their builds are
+    requested (the study builds, with the codes they need) and each group goes in once its build is done. only: [slugs]
+    (default: all points); on: [targets or machines] (default: all). {runs: how many, batch: its id (None: nothing to
+    submit), skipped: those with a problem, builds: [ids], problems}."""
+    if mode not in ("fill", "again", "try"):
+      raise ValueError(f"mode {mode!r}: fill, again or try")
+    s = self.study(name)
+    if mode == "try" and runs_ is None and not (only and on):
+      raise ValueError("Try: choose the points and the machines")
+    values = s.check_try_values(values)
+    if s.script_problem:
+      raise ValueError(s.script_problem)
+    with self.lock:
+      self.pin_study(s, repin)
+      runs, problems = self.runs_of(s)
+      if (only or on) and runs_ is None:  # (the points and machines named: each one of these runs; else a typo submits nothing)
         slugs, ts = list(dict.fromkeys(r["point"]["slug"] for r in runs)), list(dict.fromkeys(r["target"] for r in runs))
         bad = [x for x in only or [] if x not in slugs]
         if bad:
@@ -103,95 +104,42 @@ class Submitting:
         bad = [x for x in on or [] if not any(on_target(t, [x]) for t in ts)]
         if bad:
           raise ValueError(f"{s.name}: not on {', '.join(bad)} (its machines: {', '.join(ts)})")
-
-    if isinstance(trial, dict):
-      try:
-        reps, warm = int(trial.get("repeats")), int(trial.get("warmup") or 0)
-      except (TypeError, ValueError):
-        raise ValueError("Try: repeats = a whole number (1 or more), warm-up = a whole number (fewer than the repeats)") from None
-      if reps < 1 or warm < 0 or warm >= reps:
-        raise ValueError(f"Try: {reps} repeat(s), {warm} warm-up: the repeats 1 or more, the warm-up fewer than them")
-      name = split_key(name)[0]
-      base = self.study(name)
-      values = base.check_try_values(trial.get("values"))
-      t = base.as_trial(reps, warm, values=values)
-      named(t, self.runs_of(t)[0])  # (before anything of this Try is kept)
-      if (json.loads(self.setting(f"trial:{name}") or "{}").get("values") or None) != values:
-        self.trial_anew(base, "before a Try of other values")  # (the trial now: only what was tried of these values)
-      self.set_setting(f"trial:{name}", json.dumps({"repeats": reps, "warmup": warm, **({"values": values} if values else {})}))
-    s = self.study(name, bool(trial))
-    if mode == "try" and not (only or pick) or mode == "try" and not on:
-      raise ValueError("Try: choose the points and the machines")
-    if s.script_problem:
-      raise ValueError(s.script_problem)
-    with self.lock:
-      self.pin_study(s, repin)
-      runs, problems = self.runs_of(s)
-      if not isinstance(trial, dict):
-        named(s, runs)
-      rows = {(r["target"], r["pkey"], r["rep"]): r for r in self.q("SELECT * FROM runs WHERE study=?", (s.key,))}
-      chosen, skipped, want = [], 0, set()
-      if not s.trial:  # (real runs are kept: those that go in are new, each the next repeat of its point)
-        how = None if pick else mode
-        for run in self.real_plan(s, runs, list(rows.values()), how, pick or None, batch=batch)[0]:
-          if run["row"] is not None or (only and run["point"]["slug"] not in only) or not on_target(run["target"], on):
-            continue
-          if run["problem"]:
-            skipped += 1
-            continue
-          chosen.append(run)
-      for run in runs if s.trial else []:
-        if (only and run["point"]["slug"] not in only) or not on_target(run["target"], on):
-          continue
-        if pick and (run["target"], run["point"]["slug"], run["rep"]) not in pick:
-          continue
-        row = rows.get((run["target"], run["point"]["key"], run["rep"]))
-        state = row["state"] if row else None
-        if run["problem"]:
-          skipped += 1
-          continue
-        if (mode == "again" and state in FINAL) or (mode == "try" and (state is None or state in FINAL)):
-          chosen.append(dict(run, warm=run["rep"] <= s.warmup))
-      if s.trial and any((rows.get((run["target"], run["point"]["key"], run["rep"])) or {"state": None})["state"] in FINAL for run in chosen):
-        n = sum((rows.get((run["target"], run["point"]["key"], run["rep"])) or {"state": None})["state"] in FINAL for run in chosen)
-        self.keep_trial(s, f"before {n} of its runs {'were' if n > 1 else 'was'} tried again")  # (nothing lost)
-      now = time.time()
-      for run in chosen if s.trial else []:  # (what a trial run before it copied back: away, the new one replaces it)
-        old = s.runs_dir / run_dir_name(run["target"]) / run["point"]["slug"] / f"r{run['rep']}"
-        if old.is_dir():
-          shutil.rmtree(old, ignore_errors=True)
+      rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
+      ids, kind = None, "try" if mode == "try" else "run"
+      if runs_ is not None:
+        ids = {int(x) for x in runs_}
+        mine = [r for r in rows if r["id"] in ids]
+        if len(mine) < len(ids) or not ids:
+          raise ValueError(f"{s.name}: no run {', '.join(str(x) for x in sorted(ids - {r['id'] for r in mine})) or 'named'}")
+        kinds = {b["kind"] for b in self.q(f"SELECT kind FROM batches WHERE id IN ({','.join('?' * len(mine))})", [r["batch"] for r in mine])}
+        kind = "try" if kinds == {"try"} else "run"
+      new = self.new_runs(s, runs, rows, self.run_states(s, rows, runs), mode, ids, batch, only, on, values)
+      chosen, want, now, bid = [r for r in new if not r["problem"]], set(), time.time(), None
+      if chosen:
+        bid = self.x("INSERT INTO batches (study, kind, created) VALUES (?, ?, ?)", (s.name, kind, now))[0]
       for run in chosen:
         p = run["point"]
-        self.x("INSERT INTO runs (study, target, pkey, rep, slug, point, points, variant, state, attempt, queued, warm, group_inst) "
-               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 1, ?, ?, ?) ON CONFLICT(study, target, pkey, rep) DO UPDATE SET "
-               "slug=excluded.slug, point=excluded.point, points=excluded.points, variant=excluded.variant, state='waiting', attempt=attempt+1, "
-               "queued=excluded.queued, warm=excluded.warm, group_inst=excluded.group_inst, build=NULL, builds=NULL, array=NULL, task=NULL, job=NULL, submitted=NULL, started=NULL, "
-               "finished=NULL, exit_code=NULL, nodelist=NULL, nnodes=NULL, elapsed=NULL, node_hours=NULL, est_start=NULL, "
-               "reason=NULL, metrics=NULL, problems=NULL, error=NULL",
-               (s.key, run["target"], p["key"], run["rep"], p["slug"], json.dumps(p["values"]),
+        self.x("INSERT INTO runs (study, target, pkey, rep, slug, point, points, variant, state, attempt, queued, warm, group_inst, batch) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 1, ?, ?, ?, ?)",
+               (s.name, run["target"], p["key"], run["rep"], p["slug"], json.dumps(p["values"]),
                 json.dumps([{"slug": x["slug"], "values": x["values"]} for x in p["subs"]]) if p.get("subs") else None,
-                run["instance"], now, int(bool(run["warm"])),
-                run.get("group_inst") if run.get("group_inst") and run.get("group_inst") != run["instance"] else None))
+                run["instance"], now, run["warm"], run["group_inst"] if run["group_inst"] != run["instance"] else None, bid))
         want.update(cells_of(run["code"], run["target"], run["instance"]))
       memo, requested = {}, []
       for key in sorted(want):
         c = self.cell(*key, memo)
         if c["state"] not in ("up to date", "running", "starting", "queued"):
           requested.append(key)
-      ids = self.request(requested) if requested else []
-    if chosen and s.trial:  # (their old values: out of the results until they are done)
-      try:
-        self.write_results(s)
-      except Exception as e:
-        log.warning(f"study {name}: results not rewritten: {e}")
+      builds = self.request(requested) if requested else []
     self.wake.set()
-    return {"runs": len(chosen), "skipped": skipped, "builds": ids, "problems": problems}
+    return {"runs": len(chosen), "batch": bid, "skipped": len(new) - len(chosen), "builds": builds, "problems": problems}
 
   def advance_studies(self):
     """(scheduler) Runs waiting for their build: once it is done, snapshot it and submit their arrays; if it
     failed, they fail. Runs left submitting by a submission that is no more (shipyard stopped in between, or it
     died): waiting again, so they go in."""
     self.recover_submitting()
+    self.results_anew()
     waiting = self.q("SELECT * FROM runs WHERE state='waiting' ORDER BY id")
     groups = defaultdict(list)
     for r in waiting:
@@ -199,14 +147,11 @@ class Submitting:
     if not groups:
       return
     studies = self.studies()
-    for (key, target, inst, code), rs in groups.items():
-      name, trial = split_key(key)
+    for (name, target, inst, code), rs in groups.items():
       s = studies.get(name)
       if not isinstance(s, Study):
         self.fail_runs(rs, f"study {name}: " + (s["error"] if s else "no longer in the configuration"))
         continue
-      if trial:
-        s = self.trial_view(s)
       try:
         s = view_of(s, rs[0])
       except ValueError as e:  # (a code no longer of the study, builds no longer a run group)
@@ -247,7 +192,7 @@ class Submitting:
 
   def still_submitting(self, rows) -> list:
     """Of the rows a submission began with, those still of it: submitting since then (not cancelled in between, nor
-    tried anew: then another submission's)."""
+    waiting again since: then another submission's)."""
     if not rows:
       return []
     now = {r["id"]: r for r in self.q(f"SELECT id, state, submitted FROM runs WHERE id IN ({','.join('?' * len(rows))})", [r["id"] for r in rows])}
@@ -303,13 +248,13 @@ class Submitting:
         snap_dir, snap = self.snapshot_build(m, root, build_id, step=step)
         replace = snap["_replace"]
         snap = {k: v for k, v in snap.items() if k != "_replace"}
-      rows = self.still_submitting(rows)  # (the snapshot takes a while: cancelled since, or tried anew, not this one's)
+      rows = self.still_submitting(rows)  # (the snapshot takes a while: cancelled since, not this one's)
       if not rows:
         return
       step("writing the job scripts")
       shapes, resolved = defaultdict(list), []
       for row in rows:
-        run = {"target": target, "instance": inst, "rep": row["rep"], "build": build_id,
+        run = {"id": row["id"], "target": target, "instance": inst, "rep": row["rep"], "build": build_id,
                "point": {"slug": row["slug"], "values": json.loads(row["point"]), "subs": json.loads(row["points"] or "null")}}
         if row["group_inst"] and split_multi(row["group_inst"]):  # (a run of some of a group's builds: {shared_dir} the group's, of its first build)
           first = self.output(*[(c, target, i) for c, i in split_multi(row["group_inst"])][0])
@@ -418,18 +363,21 @@ class Submitting:
     cancelled."""
     q = shlex.quote
     aid = self.x("INSERT INTO arrays (study, target, variant, build, launcher, submitted) VALUES (?, ?, ?, ?, ?, ?)",
-                 (s.key, target, inst, build_id, launcher, time.time()))[0]
+                 (s.name, target, inst, build_id, launcher, time.time()))[0]
     root = self.root(m)
-    jobdir = f"{root}/studies/{s.name}/{s.remote}jobs/a{aid}"
+    jobdir = f"{root}/studies/{s.name}/jobs/a{aid}"
     a = {"id": aid, "jobdir": jobdir, "ntasks": len(items), "target": target, "sbatch": sbatch, "env_sh": env_sh,
          "requires_run_env": req, "launcher": launcher}
     script = job_script(s, a)
-    w = [f"set -e\nd={q(jobdir)}\nrm -rf \"$d\"; mkdir -p \"$d/tasks\"",
+    w = [f"set -e\nd={q(jobdir)}\nmkdir -p \"$d/tasks\"",
          f"cat > \"$d/job.sh\" <<'{EOF}'\n{script}\n{EOF}"]
     for i, (row, rr) in enumerate(items):
       w.append(f"cat > \"$d/tasks/{i}.sh\" <<'{EOF}'\n{task_file(rr)}{EOF}")
       rd = q(rr["run_dir"])
-      w.append(f"rm -rf {rd}; mkdir -p {rd}" + "".join(f" {q(x)}" for x in rr.get("point_dirs") or []))  # (anew: nothing of a run before it is taken for this one's; its points' directories)
+      # (its own directory, by its id; one a cut off submission of it left: written again)
+      there = q(f"its directory exists already (another shipyard's?): {rr['run_dir']}")
+      w.append(f"if [ -e {rd}/shipyard.started ] || [ -e {rd}/shipyard.exit ]; then echo {there} >&2; exit 1; fi\n"
+               f"mkdir -p {rd}" + "".join(f" {q(x)}" for x in rr.get("point_dirs") or []))
       for name, text in rr["files"].items():
         w.append(f"mkdir -p \"$(dirname {rd}/{q(name)})\"; cat > {rd}/{q(name)} <<'{EOF}'\n{text}{'' if text.endswith(chr(10)) else chr(10)}{EOF}")
       w.append(f"cat > {rd}/{ENV_FILE} <<'{EOF}'\n{env_file(row['id'], s.name, target, row['slug'], row['rep'], rr, env_sh)}{EOF}")
@@ -462,8 +410,8 @@ echo "shell$!" """)
       if not self.x("UPDATE runs SET state='pending', reason=NULL, array=?, task=?, job=?, run_dir=?, run_env=?, submitted=?, computed=? "
                     "WHERE id=? AND state='submitting' AND submitted=?", (*args, row["submitted"]))[1]:
         gone.append(f"{job}_{i}" if launcher == "slurm" else None)
-    if gone:  # (cancelled, or tried anew, while it went in: its task is not this run's)
-      log.warning(f"study {s.name}: array {aid}: {len(gone)} runs cancelled or tried anew while submitted: their tasks cancelled")
+    if gone:  # (cancelled while it went in)
+      log.warning(f"study {s.name}: array {aid}: {len(gone)} runs cancelled while submitted: their tasks cancelled")
       if launcher == "slurm":
         try:
           m.sh("scancel " + " ".join(q(j) for j in gone), timeout=60)

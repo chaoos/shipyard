@@ -20,20 +20,22 @@ if TYPE_CHECKING:
 
 
 def run_name(target, slug, rep) -> str:
-  """A run's name in a study: MACHINE/POINT/rN (what the run selection matches)."""
+  """A run's name in a study: MACHINE/POINT/rN (what the run selection matches; rep: its place among those of its point
+  that count)."""
   return f"{target}/{slug}/r{rep}"
 
 
-def run_selected(only: list, leave_out: list, target, slug, rep) -> bool:
-  """Whether a run is in the results: it matches one of only (a pattern with * ? [ ]: the whole name; else a part of
-  it, e.g. SOLVER=cg), if there are any, and is not left out (by its name)."""
+def run_selected(only: list, target, slug, rep) -> bool:
+  """Whether a run is one of those selected: it matches one of only (a pattern with * ? [ ]: the whole name; else a
+  part of it, e.g. SOLVER=cg), if there are any."""
   n = run_name(target, slug, rep)
   hit = lambda p: fnmatch.fnmatchcase(n, p) if any(c in p for c in "*?[") else p in n  # noqa: E731
-  return (not only or any(hit(p) for p in only)) and n not in leave_out
+  return not only or any(hit(p) for p in only)
 
 
 def is_warm(r) -> bool:
-  """Whether a run (a row of runs, or a run of the results) is a warm-up run, as it was submitted."""
+  """Whether a run is a warm-up run: a row of runs as it was submitted (1, 2: an extra one asked for), a run of the
+  results as it counts now."""
   return bool(r.get("warm"))
 
 
@@ -85,7 +87,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   for r in runs:
     v, m = r["values"], r["metrics"]
     w.writerow([r["target"], *[value_text(v.get(k, "")) for k in axes + derived], r["rep"],
-                *(["yes" if r.get("warm") else "no"] if warm else []), *(["yes" if study.for_target(r["target"]).profiled(r["rep"]) else "no"] if prof else []), r["state"], r["build"] or "",
+                *(["yes" if r.get("warm") else "no"] if warm else []), *(["yes" if study.for_target(r["target"]).profiled(r.get("ran_rep", r["rep"])) else "no"] if prof else []), r["state"], r["build"] or "",
                 r["commit"] or "", r["fingerprint"] or "", r["job"] or "", r["nnodes"] or "",
                 "" if r["elapsed"] is None else round(r["elapsed"]),
                 "" if r["node_hours"] is None else f"{r['node_hours']:.4f}",

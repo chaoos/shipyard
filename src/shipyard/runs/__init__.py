@@ -10,6 +10,7 @@ from .catalog import Catalog
 from .preview import Previews
 from .resolve import Resolving
 from .outdated import Outdated
+from .states import States
 from .plan import Planning
 from .submit import Submitting
 from .collect import Collecting
@@ -19,5 +20,5 @@ from .browse import Browsing
 from .verify import Verifying
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, Planning, Submitting, Collecting, PostProcessing, Managing, Browsing, Verifying):
+class Runs(Catalog, Previews, Resolving, Outdated, States, Planning, Submitting, Collecting, PostProcessing, Managing, Browsing, Verifying):
   """Yard: studies."""

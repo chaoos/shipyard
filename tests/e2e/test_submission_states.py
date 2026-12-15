@@ -6,8 +6,10 @@ view showing these states.
 The steps are slowed down by gates: a cp and an sbatch first in the server's PATH that wait while a file of the gate
 is there (cp only when it copies into a snapshot), so a run stays at a step as long as the test wants."""
 
+import contextlib
 import re
 import shutil
+import sqlite3
 import stat
 import unittest
 from pathlib import Path
@@ -92,17 +94,15 @@ class Runs:
         raise AssertionError(f"build {i}: {b['state']}\n{sb.server_log()[-3000:]}")
     return ids[-1]
 
-  def plan(self, study, trial=True):
-    return self.sb.get(f"/api/study/{study}" + ("?trial=1" if trial else ""))
+  def plan(self, study):
+    return self.sb.get(f"/api/study/{study}")
 
-  def run_of(self, study, slug, trial=True):
-    """The run of point slug on TARGET, repeat 1 (None: never submitted)."""
-    for r in self.plan(study, trial)["runs"]:
-      if r["slug"] == slug and r["target"] == TARGET and r["rep"] == 1:
-        return r["run"]
-    return None
+  def run_of(self, study, slug):
+    """The newest run of point slug on TARGET (None: never submitted)."""
+    rs = [r["run"] for r in self.plan(study)["runs"] if r["slug"] == slug and r["target"] == TARGET and r["run"]]
+    return max(rs, key=lambda x: x["id"], default=None)
 
-  def wait_run(self, study, slug, cond, trial=True, timeout=120, msg="", seen=None):
+  def wait_run(self, study, slug, cond, timeout=120, msg="", seen=None):
     """Until the run of slug satisfies cond (the machine asked now and then, as ⟳ does); the run. seen: each
     (state, reason) it was in, as it changed."""
     n = [0]
@@ -111,24 +111,24 @@ class Runs:
       n[0] += 1
       if n[0] % 10 == 0:
         self.sb.post(f"/api/study/{study}/poll")
-      x = self.run_of(study, slug, trial)
+      x = self.run_of(study, slug)
       if x and seen is not None and (not seen or seen[-1] != (x["state"], x["reason"])):
         seen.append((x["state"], x["reason"]))
       return x if x and cond(x) else None
     return self.sb.wait_for(look, timeout, every=0.1, msg=msg or f"{study} {slug}")
 
-  def wait_final(self, study, slug, trial=True, timeout=120, seen=None):
+  def wait_final(self, study, slug, timeout=120, seen=None):
     """Until the run has ended and its files are back."""
-    return self.wait_run(study, slug, lambda x: x["state"] in FINAL and not x["copying"], trial, timeout,
+    return self.wait_run(study, slug, lambda x: x["state"] in FINAL and not x["copying"], timeout,
                          f"{study} {slug}: ended", seen)
 
   def try_(self, study, slug):
-    r = self.sb.post(f"/api/study/{study}/submit", {"mode": "try", "trial": True, "points": [slug], "on": [TARGET]})
+    r = self.sb.post(f"/api/study/{study}/submit", {"mode": "try", "points": [slug], "on": [TARGET]})
     self.assertEqual(r["runs"], 1, r)
     return r
 
-  def cancel(self, study, trial=True, **body):
-    return self.sb.post(f"/api/study/{study}/cancel", {"trial": trial, **body})["cancelled"]
+  def cancel(self, study, **body):
+    return self.sb.post(f"/api/study/{study}/cancel", body)["cancelled"]
 
   # the gates and the fake Slurm
   def close_gate(self, name):
@@ -151,13 +151,13 @@ class Runs:
     (self.sb.slurm / flag).touch()
     self.addCleanup(lambda: (self.sb.slurm / flag).unlink(missing_ok=True))
 
-  def cancel_at_end(self, study, trial=True):
+  def cancel_at_end(self, study):
     """At the end of the test (after the gates are open again): whatever of study is still under way, cancelled;
     no task of the fake Slurm left running (held tasks never end by themselves)."""
     def end():
       for g in ("cp", "sbatch"):
         self.open_gate(g)
-      self.sb.post(f"/api/study/{study}/cancel", {"trial": trial})
+      self.sb.post(f"/api/study/{study}/cancel", {})
       self.sb.wait_for(lambda: not [f for f in self.sb.slurm.glob("run_*") if "RUNNING" in f.read_text()], 60,
                        msg="held tasks left running")
     self.addCleanup(end)
@@ -180,7 +180,7 @@ class SubmissionApiTest(Runs, ServerTest):
   @classmethod
   def prepare(cls, sb):
     install_gates(sb)
-    for name in ("snapa", "snapb", "sdone", "scanc", "sanew", "spend", "shold", "scsnap"):
+    for name in ("snapa", "snapb", "sdone", "scanc", "sanew", "spend", "shold", "scsnap", "sthere"):
       sb.add_study(name)
     sb.add_study("sfail", script=FAIL_JOB)
 
@@ -290,11 +290,11 @@ class SubmissionApiTest(Runs, ServerTest):
     self.sb.post("/api/study/scanc/poll")
     x = self.run_of("scanc", "n=1")
     self.assertEqual((x["state"], x["attempt"], x["job"]), ("cancelled", 1, None), x)
-    self.assertEqual(self.plan("scanc")["counts"], {"cancelled": 1})
+    self.assertEqual(self.plan("scanc")["counts"], {"cancelled": 1, "new": 2})
 
   def test_d_tried_anew_while_submitted_then_cancelled_running(self):
-    """Cancelled and tried anew while its first submission is at sbatch: the run is the new attempt's (its job the
-    second sbatch's), the first one's task cancelled. Running (hold), it is cancelled with scancel (and the mark in
+    """Cancelled and tried anew while its first submission is at sbatch: two runs, each with its own sbatch; the first
+    one's task cancelled, the second goes on. Running (hold), it is cancelled with scancel (and the mark in
     its directory)."""
     self.cancel_at_end("sanew")
     self.close_gate("sbatch")
@@ -303,10 +303,11 @@ class SubmissionApiTest(Runs, ServerTest):
     self.wait_run("sanew", "n=2", lambda x: x["state"] == "submitting" and "sbatch" in (x["reason"] or ""),
                   timeout=60, msg="sanew: at sbatch")
     self.sb.wait_for(lambda: self.at_gate("sbatch") == at + 1, 30, msg="the first sbatch at its gate")
+    first = self.run_of("sanew", "n=2")
     self.assertEqual(self.cancel("sanew", points=["n=2"]), 1)
     self.try_("sanew", "n=2")
-    y = self.wait_run("sanew", "n=2", lambda x: x["attempt"] == 2 and x["state"] == "submitting" and "sbatch" in (x["reason"] or ""),
-                      timeout=60, msg="sanew: the new attempt at sbatch")
+    y = self.wait_run("sanew", "n=2", lambda x: x["id"] > first["id"] and x["state"] == "submitting" and "sbatch" in (x["reason"] or ""),
+                      timeout=60, msg="sanew: the new run at sbatch")
     self.sb.wait_for(lambda: self.at_gate("sbatch") == at + 2, 30, msg="the second sbatch at its gate")
     before = self.sbatch_jobs()
 
@@ -316,12 +317,12 @@ class SubmissionApiTest(Runs, ServerTest):
     self.sb.wait_for(lambda: self.sbatch_jobs() == before + 2, 60, msg="both sbatch went on")
     jobs = {f"{before + 1}_0", f"{before + 2}_0"}
     self.assertIn(x["job"], jobs)
-    self.assertEqual((x["id"], x["attempt"]), (y["id"], 2))
+    self.assertEqual(x["id"], y["id"])
     old = (jobs - {x["job"]}).pop()
     done = self.sb.wait_for(lambda: self.task_file("done", old), 60, msg="the first submission's task cancelled")
     self.assertIn("CANCELLED", done)
     self.assertIsNone(self.task_file("run", old))
-    self.assertIn("RUNNING", self.task_file("run", x["job"]), "the new attempt's task: still running")
+    self.assertIn("RUNNING", self.task_file("run", x["job"]), "the new run's task: still running")
     self.assertEqual(x["nodelist"], "fakenode")
     self.assertIsNotNone(x["started"])
     self.assertIsNone(x["reason"])
@@ -333,15 +334,15 @@ class SubmissionApiTest(Runs, ServerTest):
     self.assertIsNone(self.task_file("run", x["job"]))
     self.assertTrue((Path(x["run_dir"]) / "shipyard.cancel").exists(), "the mark of a cancel in its directory")
 
-  def test_e_pending_real_runs_cancelled_one_then_the_rest(self):
-    """Real runs kept pending: pending with squeue's reason, one array; a cancel of one point cancels only it (its
+  def test_e_pending_runs_cancelled_one_then_the_rest(self):
+    """Runs kept pending: pending with squeue's reason, one array; a cancel of one point cancels only it (its
     task out of the queue); then the rest."""
     self.slurm_flag("pend")
-    self.cancel_at_end("spend", trial=False)
+    self.cancel_at_end("spend")
     r = self.sb.post("/api/study/spend/submit", {"mode": "fill"})
     self.assertEqual(r["runs"], 2, r)
-    p1 = self.wait_run("spend", "n=1", lambda x: x["state"] == "pending" and x["reason"], trial=False, msg="n=1 pending")
-    p2 = self.wait_run("spend", "n=2", lambda x: x["state"] == "pending" and x["reason"], trial=False, msg="n=2 pending")
+    p1 = self.wait_run("spend", "n=1", lambda x: x["state"] == "pending" and x["reason"], msg="n=1 pending")
+    p2 = self.wait_run("spend", "n=2", lambda x: x["state"] == "pending" and x["reason"], msg="n=2 pending")
     for x in (p1, p2):
       self.assertEqual(x["reason"], "Priority", "the reason squeue gives")
       self.assertIsNone(x["started"])
@@ -349,37 +350,37 @@ class SubmissionApiTest(Runs, ServerTest):
       self.assertIn("PENDING", self.task_file("run", x["job"]))
     self.assertEqual(p1["array"], p2["array"], "one array")
     self.assertEqual({p1["job"].split("_")[0]}, {p2["job"].split("_")[0]})
-    self.assertEqual(self.cancel("spend", trial=False, points=["n=1"]), 1)
-    x = self.wait_final("spend", "n=1", trial=False, timeout=60)
+    self.assertEqual(self.cancel("spend", points=["n=1"]), 1)
+    x = self.wait_final("spend", "n=1", timeout=60)
     self.assertEqual(x["state"], "cancelled")
     self.assertIsNone(self.task_file("run", p1["job"]))
-    self.assertEqual(self.run_of("spend", "n=2", trial=False)["state"], "pending")
+    self.assertEqual(self.run_of("spend", "n=2")["state"], "pending")
     self.assertIsNotNone(self.task_file("run", p2["job"]))
 
-    self.assertEqual(self.cancel("spend", trial=False), 1, "only n=2 was under way")
-    x = self.wait_final("spend", "n=2", trial=False, timeout=60)
+    self.assertEqual(self.cancel("spend"), 1, "only n=2 was under way")
+    x = self.wait_final("spend", "n=2", timeout=60)
     self.assertEqual(x["state"], "cancelled")
-    self.assertEqual(self.plan("spend", trial=False)["counts"].get("cancelled"), 2)
-    self.assertEqual(self.cancel("spend", trial=False), 0, "nothing under way")
+    self.assertEqual(self.plan("spend")["counts"].get("cancelled"), 2)
+    self.assertEqual(self.cancel("spend"), 0, "nothing under way")
 
-  def test_f_running_real_run(self):
-    """A real run kept running (hold): running on its node, started, no reason; its task in the queue; cancelled
+  def test_f_running_run(self):
+    """A run kept running (hold): running on its node, started, no reason; its task in the queue; cancelled
     there by scancel."""
     self.slurm_flag("hold")
-    self.cancel_at_end("shold", trial=False)
+    self.cancel_at_end("shold")
     r = self.sb.post("/api/study/shold/submit", {"mode": "fill", "points": ["n=1"]})
     self.assertEqual(r["runs"], 1, r)
-    x = self.wait_run("shold", "n=1", lambda x: x["state"] == "running", trial=False, msg="running")
+    x = self.wait_run("shold", "n=1", lambda x: x["state"] == "running", msg="running")
     self.assertEqual(x["nodelist"], "fakenode")
     self.assertIsNotNone(x["started"])
     self.assertIsNone(x["reason"])
     self.assertIsNone(x["finished"])
     self.assertIn("RUNNING", self.task_file("run", x["job"]))
-    self.assertIsNone(self.run_of("shold", "n=2", trial=False), "only the point asked for")
-    self.assertEqual(self.cancel("shold", trial=False, on=["elsewhere"]), 0, "on another machine: nothing")
-    self.assertEqual(self.run_of("shold", "n=1", trial=False)["state"], "running")
-    self.assertEqual(self.cancel("shold", trial=False), 1)
-    x = self.wait_final("shold", "n=1", trial=False, timeout=60)
+    self.assertIsNone(self.run_of("shold", "n=2"), "only the point asked for")
+    self.assertEqual(self.cancel("shold", on=["elsewhere"]), 0, "on another machine: nothing")
+    self.assertEqual(self.run_of("shold", "n=1")["state"], "running")
+    self.assertEqual(self.cancel("shold"), 1)
+    x = self.wait_final("shold", "n=1", timeout=60)
     self.assertEqual(x["state"], "cancelled")
     self.assertIsNotNone(x["finished"])
     self.assertIn("CANCELLED", self.task_file("done", x["job"]))
@@ -396,7 +397,7 @@ class SubmissionApiTest(Runs, ServerTest):
     self.assertIsNone(x["reason"])
     self.assertIsNotNone(x["finished"])
     self.assertIn("FAILED", self.task_file("done", x["job"]))
-    self.assertEqual(self.plan("sfail")["counts"], {"failed": 1})
+    self.assertEqual(self.plan("sfail")["counts"], {"failed": 1, "new": 2})
 
   def test_h_cancelled_at_the_snapshot_never_submitted(self):
     """Cancelled while the snapshot of its build is copied: once the snapshot is made the submission stops (no
@@ -431,6 +432,24 @@ class SubmissionApiTest(Runs, ServerTest):
     self.assertFalse((Path(y["run_dir"]).parent.parent / "n=1").exists(), "no run directory written for it")
 
 
+  def test_i_a_directory_there_already(self):
+    """The run's directory on the machine is there, a run's that started (another shipyard's of the same root): not
+    written into, the submission fails and says so."""
+    with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db:
+      nxt = (db.execute("SELECT seq FROM sqlite_sequence WHERE name='runs'").fetchone() or [0])[0] + 1
+    d = self.sb.root / "studies" / "sthere" / "runs" / "local@default" / "n=1" / str(nxt)
+    d.mkdir(parents=True)
+    (d / "shipyard.started").write_text("1\n")
+    (d / "stdout").write_text("another's\n")
+    self.cancel_at_end("sthere")
+    self.try_("sthere", "n=1")
+    x = self.wait_final("sthere", "n=1")
+    self.assertEqual((x["id"], x["state"], x["job"]), (nxt, "failed", None), x)
+    self.assertIn("exists already", x["error"])
+    self.assertEqual(sorted(p.name for p in d.iterdir()), ["shipyard.started", "stdout"])
+    self.assertEqual((d / "stdout").read_text(), "another's\n")
+
+
 class SubmissionPageTest(Runs, PageTest):
   """The run view: a run submitting (its step, ticking; the banner), running and cancelled from its view, failed."""
 
@@ -450,11 +469,9 @@ class SubmissionPageTest(Runs, PageTest):
       cls.tearDownClass()
       raise
 
-  def open_trials(self, study):
+  def open_runs(self, study):
     pg = self.open(f"#/runs/{study}")
     expect(pg.locator("#v-run")).to_be_visible()
-    pg.locator('[data-rmode="trial"]').click()
-    expect(pg.locator('[data-rmode="trial"]')).to_have_class(re.compile(r"\bon\b"))
     return pg
 
   def cell(self, pg, run_id):
@@ -468,7 +485,7 @@ class SubmissionPageTest(Runs, PageTest):
     self.try_("psub", "n=1")
     x = self.wait_run("psub", "n=1", lambda x: x["state"] == "submitting" and "sbatch" in (x["reason"] or ""),
                       timeout=60, msg="psub: at sbatch")
-    pg = self.open_trials("psub")
+    pg = self.open_runs("psub")
     cell = self.cell(pg, x["id"])
     expect(cell.locator(".badge")).to_have_text("submitting")
     why = cell.locator(".why[data-since]")
@@ -496,7 +513,7 @@ class SubmissionPageTest(Runs, PageTest):
     self.cancel_at_end("prun")
     self.try_("prun", "n=2")
     x = self.wait_run("prun", "n=2", lambda x: x["state"] == "running", msg="prun: running")
-    pg = self.open_trials("prun")
+    pg = self.open_runs("prun")
     cell = self.cell(pg, x["id"])
     expect(cell.locator(".badge")).to_have_text("running")
     expect(cell).to_contain_text("fakenode")
@@ -524,15 +541,15 @@ class SubmissionPageTest(Runs, PageTest):
     expect(cancel).to_be_disabled()
 
   def test_pending_shown_then_one_cancelled_from_its_view(self):
-    """Trial runs kept pending: each cell says pending and squeue's reason; Cancel in one's view cancels only that
+    """Runs kept pending: each cell says pending and squeue's reason; Cancel in one's view cancels only that
     one (its task out of the queue), the other stays pending."""
     self.slurm_flag("pend")
     self.cancel_at_end("ppend")
-    r = self.sb.post("/api/study/ppend/submit", {"mode": "try", "trial": True, "points": ["n=1", "n=2"], "on": [TARGET]})
+    r = self.sb.post("/api/study/ppend/submit", {"mode": "try", "points": ["n=1", "n=2"], "on": [TARGET]})
     self.assertEqual(r["runs"], 2, r)
     x1 = self.wait_run("ppend", "n=1", lambda x: x["state"] == "pending" and x["reason"], msg="ppend n=1 pending")
     x2 = self.wait_run("ppend", "n=2", lambda x: x["state"] == "pending" and x["reason"], msg="ppend n=2 pending")
-    pg = self.open_trials("ppend")
+    pg = self.open_runs("ppend")
     for x in (x1, x2):
       cell = self.cell(pg, x["id"])
       expect(cell.locator(".badge")).to_have_text("pending")
@@ -564,7 +581,7 @@ class SubmissionPageTest(Runs, PageTest):
     self.try_("pfail", "n=2")
     x = self.wait_final("pfail", "n=2")
     self.assertEqual(x["state"], "failed", self.sb.server_log()[-3000:])
-    pg = self.open_trials("pfail")
+    pg = self.open_runs("pfail")
     cell = self.cell(pg, x["id"])
     expect(cell.locator(".badge")).to_have_text("failed")
     expect(cell.locator(".bad")).to_have_text("exit 3: error: the demo exploded at n=2")

@@ -86,7 +86,6 @@ class Resolving:
         problems.append(f"{x}: not every build of {base.group_name(g.group)} is built there "
                         f"({', '.join(build_id(c, v) for c, v in bs if x not in base.targets_of[c][v])} is not): no runs there")
     commits = {}
-    narrow = bool({"code", "variant"} & set(getattr(base, "try_values", None) or {}))
     outside = [c for c in dict.fromkeys(c for c, _ in bs) if outside_blocks_of(g.script_raw, c)]  # (a run without them: a problem)
 
     def commit_of(c, v, p):
@@ -100,17 +99,9 @@ class Resolving:
           commits[(c, v, ref)] = (None, str(e))
       return commits[(c, v, ref)]
     for t in every:
-      settings, here = {}, g.for_target(t)  # (by the builds: a trial of some has those only)
+      settings, here = None, g.for_target(t)
       for p in points:
-        problem, insts, res, every_inst = p["problem"], [], {}, []
-        mine = bs
-        if narrow:  # (a trial of some codes or variants only: the builds of the run's points; the others' blocks not written)
-          have = {base.build_of(x["values"]) for x in p.get("subs") or []}
-          mine = [b for b in bs if b in have] or bs
-          left = [c for c in dict.fromkeys(c for c, _ in bs if c not in {x for x, _ in mine}) if c in outside]
-          if left and not problem:
-            problem = here.job_said(f"{', '.join(left)} not tried, but the job script uses {'their' if len(left) > 1 else 'its'} placeholders "
-                                    f"outside a # shipyard: for {left[0]} block (put {'their' if len(left) > 1 else 'its'} lines in one to try without {'them' if len(left) > 1 else 'it'})")
+        problem, res, every_inst = p["problem"], {}, []
         try:
           for c, v in bs:  # (each build's instance: a run of some of the points has those of its points, narrow_run)
             if problem:
@@ -118,21 +109,17 @@ class Resolving:
             sha, problem = commit_of(c, v, p)
             if not problem:
               every_inst.append((c, base.view(c).instance(v, {**p["values"], "code": c, "variant": v}, sha)))
-              if (c, v) in mine:
-                insts.append(every_inst[-1])
-                cfg.check_cell(c, t, insts[-1][1])
+              cfg.check_cell(c, t, every_inst[-1][1])
           if not problem:
-            k = tuple(mine)
-            if k not in settings:
-              settings[k] = self.run_settings(g, t, mine)
-            res = self.run_resources(g, t, p["values"], settings[k])
-            if res.get("ntasks_from") is None and (t, k) not in launches:
-              launches[(t, k)] = self.ntasks_user(g, t, settings[k])
-            if res.get("ntasks_from") is None and launches[(t, k)]:
-              problem = here.job_said(f"{launches[(t, k)]} needs the number of tasks, and nothing gives it: set *tasks per run*, {TASKS_BY}" + res.get("aside", ""))
+            settings = settings or self.run_settings(g, t, bs)
+            res = self.run_resources(g, t, p["values"], settings)
+            if res.get("ntasks_from") is None and t not in launches:
+              launches[t] = self.ntasks_user(g, t, settings)
+            if res.get("ntasks_from") is None and launches[t]:
+              problem = here.job_said(f"{launches[t]} needs the number of tasks, and nothing gives it: set *tasks per run*, {TASKS_BY}" + res.get("aside", ""))
         except ValueError as e:
           problem = str(e)
-        inst = multi_inst(insts) + ("|" if len(insts) == 1 else "") if not problem else None  # (one: still a group's run)
+        inst = multi_inst(every_inst) + ("|" if len(every_inst) == 1 else "") if not problem else None  # (one: still a group's run)
         for rep in range(1, base.repeats + 1):
           out.append({"code": None, "variant": multi_inst([(c, v) for c, v in bs]), "target": t, "point": p, "rep": rep, "instance": inst,
                       "problem": problem, "res": res, "node_hours": base.node_hours(res) if res else None,
@@ -353,7 +340,7 @@ class Resolving:
     many = {sl for sl in insts if sl != code_at[sl]}  # (the builds of a code with several there: its # shipyard: for CODE block)
     v = r["values"]
     study_dir = f"{root}/studies/{s.name}"
-    run_dir = f"{study_dir}/{s.remote}runs/{run_dir_name(t)}/{p['slug']}/r{run['rep']}"
+    run_dir = f"{study_dir}/runs/{run_dir_name(t)}/{p['slug']}/{run.get('id') or '<id>'}"  # (<id>: one not submitted yet)
     values = {k: x for k, x in v.items() if k not in ("jobs",)}
     if insts:  # (a build of each code: {CODE.prefix}, {CODE.build}, {CODE.src}, not one {prefix}; several of a code: each point's)
       for k in ("prefix", "build", "src"):

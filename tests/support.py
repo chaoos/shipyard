@@ -146,18 +146,20 @@ class Sandbox:
     return d
 
   @staticmethod
-  def add_run(y, study: str, slug: str, state="completed") -> int:
+  def add_run(y, study: str, slug: str, state="completed", **cols) -> int:
     """A run of the study's point slug (repeat 1) in the Yard y's state, as it would be submitted now (its
-    fingerprint the one now): its id. Changing the job script after makes it outdated."""
+    fingerprint the one now): its id. Changing the job script after makes it outdated. cols: further columns of its row."""
     s = y.study(study)
     r = next(x for x in y.runs_of(s)[0] if x["point"]["slug"] == slug)
-    point, fps = json.dumps(r["point"]["values"]), {}
-    y.run_outdated(s, {"run_env": '{"fp": {"script": ""}}', "variant": r["instance"], "builds": None, "build": None, "target": r["target"],
-                       "slug": slug, "rep": 1, "study": s.key, "point": point, "points": None}, r["instance"], None, fps)
-    fp = fps[(r["target"], slug, 1)]
-    assert fp, f"{study} {slug}: no fingerprint now"
-    return y.x("INSERT INTO runs (study, target, pkey, rep, slug, point, variant, state, run_env, finished) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 1)",
-               (s.key, r["target"], r["point"]["key"], slug, point, r["instance"], state, json.dumps({"fp": fp})))[0]
+    from shipyard.runs.helpers import run_fp
+    m = y.machine(r["target"])
+    root = y.root(m, resolve=False) or m.root_expr
+    fp = run_fp(y.resolve_run(s, {"id": "new", "target": r["target"], "instance": r["instance"], "rep": 1, "res": {}, "point": r["point"]}, root, None), root)
+    p = r["point"]
+    row = {"study": s.name, "target": r["target"], "pkey": p["key"], "rep": 1, "slug": slug, "point": json.dumps(p["values"]),
+           "points": json.dumps([{"slug": x["slug"], "values": x["values"]} for x in p["subs"]]) if p.get("subs") else None,
+           "variant": r["instance"], "state": state, "run_env": json.dumps({"fp": fp}), "finished": 1, **cols}
+    return y.x(f"INSERT INTO runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))[0]
 
   # running shipyard
   def env(self, **extra) -> dict:

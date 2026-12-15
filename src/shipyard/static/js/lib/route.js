@@ -1,14 +1,14 @@
 // The page's routes: what the URL's hash says is shown, read (parseRoute) and written (formatRoute) one way. A route
 // is one of
 //   {view: 'builds', cell: {code, machine, variant} | null, alts: [[c, m, v] …], build: ID | null, tab, q, st, m, c}
-//   {view: 'runs', study | null, isNew, tab, step, run: ID | null, trial, kept: K | null}
+//   {view: 'runs', study | null, isNew, tab, step, run: ID | null}
 //   {view: 'runid', run: ID}  (a run by its id alone)
 //   {view: 'config', kind | null, name | null, isNew, tab, step}
 //   {view: 'unknown', raw}
 // The hash: a path, then ?query. Builds: '' (no cell), CELL = code[:variant]@machine[%25env], /build/ID; ?tab= q= st=
 // m= c= (the detail's tab, with a cell or build only; the filter typed, the state chip, the machines and codes picked).
 // Runs: /runs, /runs/+new, /runs/STUDY[/TAB[/STEP]] (TAB: builds, verify, process, plot, results, settings; STEP: of
-// settings), /runs/STUDY/run/ID; ?trial or ?kept=K. /run/ID: a run; /run/NAME: an old link, a study.
+// settings), /runs/STUDY/run/ID (?trial, ?kept=K of an old link: nothing now). /run/ID: a run; /run/NAME: an old link, a study.
 // Config: /config[/KIND[/NAME|_new[/toml|history|STEP]]]. What is as it is anyway (tab log, runs, form; the first
 // step) is not written; a segment more than a route has is dropped (its base shown). Pure: no imports, no DOM.
 const BUILD_TABS = ['log', 'env', 'configure', 'build', 'install', 'test', 'conflog', 'why', 'warn', 'fp', 'next'];
@@ -44,8 +44,7 @@ function readQuery(s) {
 }
 const builds = (cell, alts, build, o) => ({view: 'builds', cell, alts, build, tab: (cell || build !== null) && BUILD_TABS.includes(o.tab) ? o.tab : 'log',
   q: o.q || '', st: ST_KEYS.includes(o.st) ? o.st : '', m: o.m || '', c: o.c || ''});
-const runs = (study, o, more = {}) => ({view: 'runs', study, isNew: false, tab: 'runs', step: null, run: null,
-  trial: 'trial' in o || /^\d+$/.test(o.kept || ''), kept: /^\d+$/.test(o.kept || '') ? +o.kept : null, ...more});
+const runs = (study, more = {}) => ({view: 'runs', study, isNew: false, tab: 'runs', step: null, run: null, ...more});
 const config = (kind, name, isNew, tab, step) => ({view: 'config', kind, name, isNew, tab, step});
 
 export function parseRoute(hash) {
@@ -64,14 +63,14 @@ export function parseRoute(hash) {
   if (s[0] === 'build') return /^\d+$/.test(s[1] || '') ? builds(null, [], +s[1], o) : unknown;
   if (s[0] === 'run' && /^\d+$/.test(s[1] || '')) return {view: 'runid', run: +s[1]};
   if (s[0] === 'run' || s[0] === 'runs') {
-    if (!s[1]) return runs(null, o);
-    if (s[1] === '+new' && s[0] === 'runs') return runs(null, o, {isNew: true});
+    if (!s[1]) return runs(null);
+    if (s[1] === '+new' && s[0] === 'runs') return runs(null, {isNew: true});
     if (!/^[\w.-]+$/.test(s[1])) return unknown;
-    if (s[0] === 'run') return runs(s[1], o);  // (the old link of a study)
-    if (s[2] === 'run' && /^\d+$/.test(s[3] || '')) return runs(s[1], o, {run: +s[3]});
+    if (s[0] === 'run') return runs(s[1]);  // (the old link of a study)
+    if (s[2] === 'run' && /^\d+$/.test(s[3] || '')) return runs(s[1], {run: +s[3]});
     const tab = RUN_TABS.includes(s[2]) ? s[2] : 'runs';
     const step = tab === 'settings' && FORM_STEPS.includes(s[3]) && s[3] !== FORM_STEPS[0] ? s[3] : null;
-    return runs(s[1], o, {tab, step});
+    return runs(s[1], {tab, step});
   }
   if (s[0] === 'config') {
     if (!s[1]) return config(null, null, false, 'form', null);
@@ -96,8 +95,7 @@ export function formatRoute(r) {
   if (r.view === 'runs') {
     const sub = r.run != null ? `/run/${r.run}` : r.tab && r.tab !== 'runs'
       ? `/${r.tab}${r.tab === 'settings' && r.step && r.step !== FORM_STEPS[0] ? '/' + r.step : ''}` : '';
-    return '#/runs' + (r.isNew ? '/+new' : r.study ? `/${encodeURIComponent(r.study)}${sub}` : '')
-      + qs([r.kept != null ? ['kept', r.kept] : ['trial', !!r.trial || '']]);
+    return '#/runs' + (r.isNew ? '/+new' : r.study ? `/${encodeURIComponent(r.study)}${sub}` : '');
   }
   if (r.view === 'runid') return `#/run/${r.run}`;
   if (r.view === 'config') {

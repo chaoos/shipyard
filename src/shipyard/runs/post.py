@@ -10,11 +10,12 @@ import re
 import shlex
 from pathlib import Path
 
-from ..studies import (TRIAL, point_rows, split_key, csv_cells, csv_columns, BIG_FILE, glob_re, path_matches,
+from ..studies import (point_rows, csv_cells, csv_columns, BIG_FILE, glob_re, path_matches,
                        pick_files, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form,
                        derive_values, file_pattern, row_env, run_files, summary_csv, FINAL, check_extract, run_path,
-                       extract_from_form, extract_metrics, point_dir_of, is_warm)
+                       extract_from_form, extract_metrics, point_dir_of)
 from .helpers import run_limited
+from .states import run_order
 
 
 class PostProcessing:
@@ -31,36 +32,43 @@ class PostProcessing:
     return next((r for r in mine if sub.isdigit() and r.get("sub") == int(sub)), None) or next(
       (r for r in mine if fits(r)), None) or next(iter(mine), None)
 
-  def process_preview(self, name, post, run_id=None, file=None, every=False, rel=None, heads=None, trial=False,
+  def process_preview(self, name, post, run_id=None, file=None, every=False, rel=None, heads=None,
                       target=None, reps=None, code=None, outdated=False) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
-    back files (the first 200): {runs: [{id, target, slug, rep, state, values,
-    metrics, derived, problems}], total, file: the file of a run, with where each text pattern matches, summary, axes,
+    back files (the first 200): {runs: [{id, target, slug, rep (its place among
+    those of its point that count; None: it does not), ran_rep, state, values, metrics, derived, problems, in: it is one
+    of the results, off: it is not to count (dont_count)}], total, file: the file of a run, with where each text pattern matches, summary, axes,
     columns: {each file of heads (those CSV values read): {rel, run, cols: [[name, first value]]}}}. every:
     all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
-    too long). trial: on the trial runs. target: those of one target only (targets: the finished runs of each).
-    outdated: real runs not as they would run now too (default: only those that are; each run's why: outdated). reps
+    too long). target: those of one target only (targets: the finished runs of each).
+    outdated: those not as they would run now too, and those of a Try or Run that is not to count (default: only those
+    that are; each run's why: outdated, aside). reps
     (a study with warm-up repeats): "repeats" (default: without the warm-up ones, as summary.csv), "warmup" (those
     only) or "both"; the summary of the page combines those."""
-    s = self.study(name, trial)
+    s = self.study(name)
     targets = {}
     extract = check_extract(extract_from_form(post.get("extract") or []), "values taken", s.output_paths)
     derive = check_derive(derive_from_form(post.get("derive") or []), "derived columns")
     check_columns(extract, derive, s.codes, "Post-process")
     combine = str(post.get("combine") or "")
-    only, leave_out = str(post.get("only") or "").split(), [str(x) for x in post.get("leave_out") or []]
+    only = str(post.get("only") or "").split()
     stub = type("Post", (), {"extract": extract, "derive_cols": derive, "warmup": s.warmup, "output_paths": s.output_paths, "hook": s.hook,
                              "axis_names": s.axis_names, "extract_stale": s.stale_extract(extract)})()
     name_of = str(file or "stdout")
-    cur = self.run_currency(s) or {}  # (real runs: why each is not as it would run now; a point the study no longer has)
-    why = lambda x: (cur.get(x["id"]) or {}).get("outdated") or ([f"{x['point_slug']} is no longer one of the study's points"] if x.get(  # noqa: E731
-      "point_slug") and (cur.get(x["id"]) or {}).get("subs") is not None and x["point_slug"] not in cur[x["id"]]["subs"] else [])
-    rows = [dict(x, local=str(self.local_run_dir(s, r)), warm=is_warm(r), outdated=why(x)) for r in self.q(
-      f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep", (s.key, *FINAL))
-      for x in point_rows(r)]  # (a run of several points: a row per point)
-    n_old, warm_any = len({r["id"] for r in rows if r["outdated"]}), any(r["warm"] for r in rows)  # (runs: not a row per point)
+    rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
+    states, rows = self.run_states(s, rows), [r for r in rows if r["state"] in FINAL]
+
+    def row_of(r, x):  # (why it is not one of the results, whatever its tick: not as it would run now; of a Try or Run that does not count)
+      e = states[r["id"]]
+      p = e["points"].get(x.get("point_slug") or r["slug"]) or next(iter(e["points"].values()))
+      why = e["why"] or ([f"{x['point_slug']} is no longer one of the study's points"] if x.get("point_slug") and p["key"] is None else [])
+      return dict(x, local=str(self.local_run_dir(s, r)), outdated=why, aside=e["aside"],
+                  place=p["rep"], warm=p["warm"], off=p["off"], use=p["use"])
+    rows = [row_of(r, x) for r in sorted(rows, key=lambda r: (r["target"], r["slug"], run_order(r)))
+            for x in point_rows(self.row_now(r, states[r["id"]]))]  # (a run of several points: a row per point)
+    n_old, warm_any = len({r["id"] for r in rows if r["outdated"] or r["aside"]}), any(r["warm"] for r in rows)  # (runs: not a row per point)
     if not outdated:
-      rows = [r for r in rows if not r["outdated"]]
+      rows = [r for r in rows if not r["outdated"] and not r["aside"]]
     if reps in ("warmup", "both") and any(r["warm"] for r in rows):  # (the warm-up runs too, or only: combined like the others)
       rows = [r for r in rows if reps == "both" or r["warm"]]
     elif not every:
@@ -73,7 +81,7 @@ class PostProcessing:
     pick = None if every else self.preview_pick(rows, run_id, code or next(
       (e.get("code") for e in extract if (e.get("file") or "stdout") == name_of and e.get("code")), None))
 
-    shas, vers = {}, self.history_ids("studies", split_key(s.name)[0])["ids"]
+    shas, vers = {}, self.history_ids("studies", s.name)["ids"]
 
     def commit_of(r):  # (the commit its build is of; of a run of several builds: CODE:SHA of each)
       ids = [(c, b) for c, b in json.loads(r.get("builds") or "{}").items() if b] or ([("", r["build"])] if r.get("build") else [])
@@ -88,14 +96,15 @@ class PostProcessing:
       for r in rows:
         values, local = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, Path(r["local"])  # (and the computed values)
         metrics, problems = extract_metrics(stub, local, values, point_dir_of(r)) if local.is_dir() else ({}, ["its files are not copied back"])
-        derived, more = derive_values(derive, row_env(values, metrics, r))
+        rep = r["place"] or r["rep"]  # (one that does not count: as submitted)
+        derived, more = derive_values(derive, row_env(values, metrics, dict(r, rep=rep)))
         ps = r.get("point_slug") or r["slug"]  # (a point of a run of several: its own; the run's in run_slug)
-        out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["rep"], "state": r["state"], "warm": r.get("warm", False),
-                    "outdated": r.get("outdated") or [], "commit": r["commit"], "version": r["version"],
+        out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["place"], "ran_rep": r["rep"], "state": r["state"], "warm": r["warm"],
+                    "outdated": r["outdated"], "aside": r["aside"], "commit": r["commit"], "version": r["version"],
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,
-                    "elapsed": r["elapsed"], "node_hours": r["node_hours"], "nnodes": r["nnodes"], "name": run_name(r["target"], ps, r["rep"]),
+                    "elapsed": r["elapsed"], "node_hours": r["node_hours"], "nnodes": r["nnodes"], "name": run_name(r["target"], ps, rep), "off": r["off"],
                     **({"run_slug": r["slug"], "sub": r["sub"]} if r.get("point_slug") else {}),
-                    "in": run_selected(only, leave_out, r["target"], ps, r["rep"])})
+                    "in": not r["off"] and (r["use"] or bool(r["outdated"] or r["aside"])) and run_selected(only, r["target"], ps, rep)})
       shown = None
       if pick:
         local, values = Path(pick["local"]), {**json.loads(pick["point"] or "{}"), **json.loads(pick.get("computed") or "{}")}
@@ -163,12 +172,13 @@ class PostProcessing:
     is saved; a running run's too). {run: {id, name, state}, runs: those that can be picked (the last 200), where,
     matches: {name: [{name, size}]}, errors: {name: why}, big: the size warned about}."""
     s = self.study(name)
-    views = {s.key: s, s.name + TRIAL: self.trial_view(s)}  # (a trial run's files: in trial/runs)
     states = ("completed", "failed", "timeout", "cancelled") + (("running",) if remote else ())
-    rows = [r for r in self.q(f"SELECT * FROM runs WHERE study IN (?, ?) AND state IN ({','.join('?' * len(states))}) "
-                              "ORDER BY COALESCE(finished, started, 0) DESC, id DESC LIMIT 200", (name, name + TRIAL, *states))]
-    rows = [r for r in rows if remote and r["run_dir"] or not remote and self.local_run_dir(views[r["study"]], r).is_dir()]
-    nm = lambda r: run_name(r["target"], r["slug"], r["rep"]) + (" (trial)" if r["study"] != name else "")  # noqa: E731
+    rows = [r for r in self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(states))}) "
+                              "ORDER BY COALESCE(finished, started, 0) DESC, id DESC LIMIT 200", (s.name, *states))]
+    rows = [r for r in rows if remote and r["run_dir"] and not r["dir_gone"] or not remote and self.local_run_dir(s, r).is_dir()]
+    places = self.run_states(s) if rows else {}
+    nm = lambda r: (run_name(r["target"], r["slug"], places[r["id"]]["rep"]) if places[r["id"]]["rep"]  # noqa: E731
+                    else f"{r['target']}/{r['slug']}/#{r['id']}")
     out = {"run": None, "runs": [{"id": r["id"], "name": nm(r), "state": r["state"]} for r in rows],
            "where": "on the machine" if remote else "copied back", "matches": {}, "errors": {}, "big": BIG_FILE}
     if not rows:
@@ -181,7 +191,7 @@ class PostProcessing:
                                           timeout=60).decode("utf-8", "replace")
       have = [(n, int(z)) for z, _, n in (ln.partition("\t") for ln in text.splitlines()) if z.isdigit() and n]
     else:
-      local = self.local_run_dir(views[r["study"]], r)
+      local = self.local_run_dir(s, r)
       have = [(f.relative_to(local).as_posix(), f.stat().st_size) for f in local.rglob("*") if f.is_file()]
     for o in outputs or []:
       n, path = str(o.get("name") or "").strip() or str(o.get("path") or "").strip(), str(o.get("path") or "").strip()
@@ -200,13 +210,12 @@ class PostProcessing:
     """The files each output file's path captured in the study's finished runs (copied back): {files: {output: [{name,
     runs: in how many}]}, runs: how many runs were looked at}. For Post-process: a value is read from one of them."""
     s = self.study(name)
-    views = {s.key: s, s.name + TRIAL: self.trial_view(s)}
-    rows = self.q(f"SELECT * FROM runs WHERE study IN (?, ?) AND state IN ({','.join('?' * len(FINAL))}) ORDER BY id DESC LIMIT 1000",
-                  (name, name + TRIAL, *FINAL))
+    rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY COALESCE(queued, 0) DESC, id DESC LIMIT 1000",
+                  (s.name, *FINAL))
     seen = {o["name"]: {} for o in s.outputs}
     n = 0
     for r in rows:
-      local = self.local_run_dir(views[r["study"]], r)
+      local = self.local_run_dir(s, r)
       if not local.is_dir():
         continue
       n += 1
@@ -220,6 +229,36 @@ class PostProcessing:
             seen[o["name"]][f] = seen[o["name"]].get(f, 0) + 1
     return {"runs": n, "files": {k: [{"name": f, "runs": c} for f, c in sorted(v.items())][:300] for k, v in seen.items()}}
 
+  def dont_count(self, name, runs, off=True) -> int:
+    """Runs of the study ([[id, a point of it or None: all of its points]]) not to count any more (no repeats of the
+    study, not in its results: Run submits others), or (off False) to count again: at once, the results anew. How many
+    changed."""
+    s, want = self.study(name), {}
+    for x in runs or []:
+      rid, slug = x if isinstance(x, (list, tuple)) and len(x) == 2 else (x, None)
+      want.setdefault(int(rid), set()).add(str(slug) if slug else None)
+    n = 0
+    with self.lock:
+      rows = {r["id"]: r for r in self.q(f"SELECT id, slug, points, dont_count FROM runs WHERE study=? AND id IN ({','.join('?' * len(want))})",
+                                         (s.name, *want))}
+      if len(rows) < len(want) or not want:
+        raise ValueError(f"{s.name}: no run {', '.join(str(x) for x in sorted(set(want) - set(rows))) or 'named'}")
+      for rid, slugs in want.items():
+        r = rows[rid]
+        mine = [x["slug"] for x in json.loads(r["points"] or "[]")] or [r["slug"]]
+        bad = slugs - {None, *mine}
+        if bad:
+          raise ValueError(f"run {rid}: no point {', '.join(sorted(bad))}")
+        was = json.loads(str(r["dont_count"])) if r["dont_count"] else []
+        now = set(mine if was == 1 else was) & set(mine)
+        now = now | set(mine if None in slugs else slugs) if off else now - set(mine if None in slugs else slugs)
+        v = None if not now else 1 if len(now) == len(set(mine)) else json.dumps([x for x in mine if x in now])
+        n += self.x("UPDATE runs SET dont_count=? WHERE id=? AND dont_count IS NOT ?", (v, rid, v))[1]
+    if n:
+      self.write_results(s)
+      self.changed()
+    return n
+
   def form_to_change(self, name) -> dict:
     """The study's form, to change a part of it and save it: not one whose study.toml does not read (its form is empty:
     saving it would lose the rest)."""
@@ -232,7 +271,7 @@ class PostProcessing:
     """The study's post-processing (values taken, derived columns, repeats combined) saved; the results anew."""
     form = self.form_to_change(name)
     form.update(extract=post.get("extract") or [], derive=post.get("derive") or [], combine=str(post.get("combine") or ""),
-                only=str(post.get("only") or ""), leave_out=list(post.get("leave_out") or []))
+                only=str(post.get("only") or ""))
     return self.save_study(name, form, origin="post-process")
 
   def save_plots(self, name, plots, show_repeats=None) -> dict:

@@ -164,7 +164,7 @@ class CollectTest(Case):
     self.there.mkdir()
     self.s = SimpleNamespace(runs_dir=self.tmp / "runs", collect=["*"])
     self.r = {"id": 1, "target": "m", "slug": "n=1", "rep": 1, "run_dir": str(self.there)}
-    self.local = self.tmp / "runs/m/n=1/r1"
+    self.local = self.tmp / "runs/m/n=1/1"
 
   def collect(self, m=None, problems=None):
     return self.y.collect_run(m or Target(), self.s, self.r, problems)
@@ -180,7 +180,7 @@ class CollectTest(Case):
 
   def assertKept(self):
     self.assertEqual(self.files(), ["before"])
-    self.assertEqual([p.name for p in self.local.parent.iterdir()], ["r1"], "nothing left beside it")
+    self.assertEqual([p.name for p in self.local.parent.iterdir()], ["1"], "nothing left beside it")
 
   def test_contents_modes_times_names(self):
     for k, (name, text, mode) in enumerate([("stdout", "out\n", 0o644), ("a file", "a\n", 0o640), ("-dash", "d\n", 0o600),
@@ -204,7 +204,7 @@ class CollectTest(Case):
       self.assertEqual(os.readlink(self.local / "latest"), "a file")
       self.assertEqual(problems, [])
       self.assertEqual(self.y.copied, {f: [(self.there / f).stat().st_size, int((self.there / f).stat().st_mtime)] for f in want if f != "latest"})
-      self.assertEqual([p.name for p in self.local.parent.iterdir()], ["r1"])
+      self.assertEqual([p.name for p in self.local.parent.iterdir()], ["1"])
 
   def test_nothing_to_copy(self):
     self.old()
@@ -298,21 +298,21 @@ class CollectTest(Case):
     run, stay. Killed between taking the old files away and putting the new ones there: the old ones are back."""
     (self.there / "a").write_text("a\n")
     top = self.local.parent
-    for n in (".r1.copying-dead", ".r1.copying-live", ".r11.copying-x"):
+    for n in (".1.copying-dead", ".1.copying-live", ".11.copying-x"):
       (top / n / "files").mkdir(parents=True)
       (top / n / "files/part").write_text("p")
       (top / n / "lock").touch()
-    (top / ".r1.copying-dead/was").mkdir()
-    (top / ".r1.copying-dead/was/before").write_text("old\n")
-    with open(top / ".r1.copying-live/lock", "w") as f:
+    (top / ".1.copying-dead/was").mkdir()
+    (top / ".1.copying-dead/was/before").write_text("old\n")
+    with open(top / ".1.copying-live/lock", "w") as f:
       fcntl.flock(f, fcntl.LOCK_EX)
       self.y.copy_leftovers(self.local)
       self.assertEqual(self.files(), ["before"])
       self.collect()
       self.assertEqual(self.files(), ["a"])
-      self.assertEqual(sorted(p.name for p in top.iterdir()), [".r1.copying-live", ".r11.copying-x", "r1"])
+      self.assertEqual(sorted(p.name for p in top.iterdir()), [".1.copying-live", ".11.copying-x", "1"])
     self.y.remove_local(self.local)  # (the run reset)
-    self.assertEqual([p.name for p in top.iterdir()], [".r11.copying-x"])
+    self.assertEqual([p.name for p in top.iterdir()], [".11.copying-x"])
 
   def test_seen_by_nobody(self):
     """While it copies: no name a glob over the runs takes for one."""
@@ -321,7 +321,7 @@ class CollectTest(Case):
     class M(Target):
       def sh_stream(m, *a, **kw):
         seen.extend(p.name for p in self.local.parent.glob("*") if not p.name.startswith("."))
-        seen.extend(self.local.parent.glob("r*"))
+        seen.extend(self.local.parent.glob("1*"))
         return super().sh_stream(*a, **kw)
     self.collect(M())
     self.assertEqual(seen, [])
@@ -367,8 +367,8 @@ class CopyBackTest(unittest.TestCase):
       (there / "stderr").symlink_to(sb.tmp / "elsewhere")
       (sb.tmp / "elsewhere").write_text("")
       rid = y.x("INSERT INTO runs (study, target, pkey, rep, slug, point, state, run_dir) VALUES "
-                "('demo#trial', 'local%default', 'k', 1, 'n=1', '{\"n\": 1}', 'completed', ?)", (str(there),))[0]
-      m, s = y.machine("local%default"), y.study("demo#trial")
+                "('demo', 'local%default', '{\"n\": 1}', 1, 'n=1', '{\"n\": 1}', 'completed', ?)", (str(there),))[0]
+      m, s = y.machine("local%default"), y.study("demo")
       probs = lambda: json.loads(y.one("SELECT problems FROM runs WHERE id=?", (rid,))["problems"])  # noqa: E731
       y.run_finished(m, rid)
       copy = [p for p in probs() if p.startswith("collect: ")]
@@ -387,12 +387,12 @@ class CopyBackTest(unittest.TestCase):
       there = sb.tmp / "there"
       there.mkdir()
       rid = y.x("INSERT INTO runs (study, target, pkey, rep, slug, point, state, run_dir) VALUES "
-                "('demo#trial', 'local%default', 'k', 1, 'n=1', '{\"n\": 1}', 'completed', ?)", (str(there),))[0]
+                "('demo', 'local%default', '{\"n\": 1}', 1, 'n=1', '{\"n\": 1}', 'completed', ?)", (str(there),))[0]
       post = {"extract": [{"name": "t", "regex": r"^t (\d+)"}]}
       for text, size in (("t 1\n" + "é" * 299990 + "\nt 2\n", 299999), ("t 1\n" + "é" * 300000 + "\nt 2\n", 600009), ("", 0)):
         (there / "stdout").write_text(text)
         y.run_finished(y.machine("local%default"), rid)
-        out = y.process_preview("demo", post, run_id=rid, trial=True)
+        out = y.process_preview("demo", post, run_id=rid)
         self.assertEqual((out["file"]["text"], out["file"]["size"]), (text[:300000], size))
         self.assertEqual(out["runs"][0]["metrics"], {"t": 2.0} if text else {})
 

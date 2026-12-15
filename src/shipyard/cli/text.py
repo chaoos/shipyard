@@ -286,6 +286,11 @@ def run_text(r) -> str:
   return out
 
 
+def rep_text(r) -> str:
+  """A run among those of its point: r1, r2 … of those that count, #ID of one that does not."""
+  return f"r{r['rep']}" if r.get("rep") else f"#{r['id']}"
+
+
 def fmt_s(s) -> str:
   s = int(s or 0)
   return f"{s}s" if s < 90 else f"{s // 60}m" if s < 5400 else f"{s // 3600}h{s % 3600 // 60:02d}"
@@ -320,5 +325,9 @@ def print_runs(runs, args, metrics=(), titles=None):
         m = (run or {}).get("metrics") or {}
         if m:
           text += " " + " ".join(f"{k}={v}" for k, v in m.items() if not isinstance(v, list))
+        if run and (len(rs) > 1 or not r.get("rep")):
+          text = f"{rep_text(dict(run, rep=r.get('rep')))} {text}"
+        if run and run.get("current") in ("outdated", "not in the study", "files missing"):
+          text += f" ({run['current']})"
         cells.append(rpaint(text, st))
       print(f"  {slug:<30} " + "  |  ".join(cells))

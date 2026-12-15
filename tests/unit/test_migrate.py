@@ -150,7 +150,7 @@ class Migrate(unittest.TestCase):
     self.assertEqual(b.tree("s", "runs"), {f"m/n=1/{i}/{f}": x for i in (r1, r2, r3, t, k) for f, x in (("stdout", f"run {i}\n"), ("sub/out", f"{i}"))})
     self.assertEqual(set(b.tree("s", "trial")), {"results/results.csv", "kept/2/kept.json"})  # (what is no run's stays)
     self.assertFalse((b.tmp / "studies/s/trial/runs").exists())
-    self.assertEqual(b.rows("settings", order="key"), [{"key": "x", "value": "1"}])
+    self.assertEqual([r["key"] for r in b.rows("settings", order="key")], ["results:s", "x"])  # (its results: to write anew)
     self.assertEqual((out["left"], out["missing"], out["errors"]), ([], [], []))
     # the database as it was beside it; again: nothing
     self.assertEqual({r["study"] for r in b.rows(path=out["copy"])}, {"s", "s#trial", "s#kept:2"})
@@ -594,7 +594,7 @@ class Migrate(unittest.TestCase):
     """Killed (as by kill -9) before any line of it, then run again: as if it had not been, and a copy of the
     database as it was is there."""
     def state(b):
-      return [b.rows(t) for t in ("runs", "batches", "arrays", "moves")], b.rows("settings", order="key"), b.tree()
+      return [b.rows(t) for t in ("runs", "batches", "arrays", "moves")], [{**r, "value": ""} for r in b.rows("settings", order="key")], b.tree()
 
     def run(b, seen, at=None):  # (seen: the lines it ran, in order; at: killed before that one)
       def line(frame, event, _):

@@ -1,4 +1,4 @@
-// A study: its repeats and warm-up runs, trials, loading it and its form, its study.toml as text
+// A study: its repeats and warm-up runs, loading it and its form, its study.toml as text
 import {app} from '../app.js';
 import {formCheck, formCheckReset, tomlCheckHtml, tomlLineGo} from '../form/check.js';
 import {NOT_SAVED} from '../form/editor.js';
@@ -24,7 +24,7 @@ import {loadVerify} from './verify.js';
 // left out of summary.csv and the plots (in results.csv)
 export const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
 export const isWarm = x => !!(x && x.warm);  // (each run says whether it is one)
-export const manyReps = d => !!d && (d.repeats > 1 || [...(d.runs || []), ...(d.gone || [])].some(r => r.rep > 1));  // (a rep column, a run's rep)
+export const manyReps = d => !!d && (d.repeats > 1 || [...(d.runs || []), ...(d.gone || [])].some(r => r.rep !== 1));  // (a rep column, a run's rep)
 export const hasWarm = d => !!d && !!(d.warmup || [...(d.runs || []), ...(d.gone || [])].some(r => r.warm));  // (a study with warm-up runs)
 // which repeats Plot, Results and Post-process use (a study with warm-up repeats): the others (default), the warm-up
 // ones, or both. The study's show_repeats (saved with the plots: Plot → Save); summary.csv and results.csv stay as they are
@@ -50,45 +50,10 @@ export const runPoints = new Set();  // (the points the actions are limited to; 
 export const runBuildSel = new Set();  // (the builds Build is limited to, ticked in the tab Builds: target and instance; none: what the runs need)
 export const bselKey = b => (b.code || '') + ' ' + b.target + ' ' + b.variant;  // (not \0: an attribute cannot hold it)
 export const needsBuild = b => !['up to date', 'running', 'starting', 'queued', 'error'].includes(b.state);
-// Trials (trial runs: Try) or the real runs: what the study's tabs show and act on, per study (as chosen last; not
-// chosen yet: trials while a study has trial runs and no real ones)
-let runTrialMap = {}; try { runTrialMap = JSON.parse(localStorage.getItem('shipyard.trialmode') || '{}') || {}; } catch (e) { runTrialMap = {}; }
-export const trialOn = name => runTrialMap[name] === true;
-export const inTrial = () => trialOn(app.runSel);
-export function setTrial(on) { runTrialMap[app.runSel] = !!on; try { localStorage.setItem('shipyard.trialmode', JSON.stringify(runTrialMap)); } catch (e) { /* (not kept) */ } }
-// a kept trial shown instead of the trial now (the trial runs as they were before a Try replaced some): K, per study
-export const runKept = {};
-export const keptSel = () => inTrial() && runKept[app.runSel] || null;
-// the trial or the real runs as the URL says (no trial in it: the real runs; one never chosen stays so, for loadRun
-// to choose); whether that changed what the study shows
-export function trialFromRoute(trial, kept) {
-  const was = trialArg();
-  if (trial) { if (!inTrial()) setTrial(true); if (kept) runKept[app.runSel] = kept; else delete runKept[app.runSel]; }
-  else if (inTrial()) setTrial(false);
-  return trialArg() !== was;
-}
-// what was shown of the trial or the real runs, gone with a switch between them (the run open, the results)
-export function trialReset() {
-  if ($('#study-form') && formDirty()) app.runForm = readStudyForm();  // (drawn anew once loaded: what is typed stays)
-  app.runPick = null; app.runLog = null; app.runLogTab = null; app.runData = null;
-  if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; app.runPost.rel = null; }
-  if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; app.runPlot.pick = null; }
-}
-export const trialArg = () => inTrial() ? (keptSel() ? `kept:${keptSel()}` : true) : false;  // (what the server's trial is)
-const trialQ = () => inTrial() ? (keptSel() ? `?trial=kept:${keptSel()}` : '?trial=1') : '';
-const keptLabel = x => `kept ${x.k} · ${fmtWhen(x.at)} · ${x.runs} run${x.runs !== 1 ? 's' : ''}`;
-export function keptHtml(d) {  // (Trials: the trial now, or one of its kept trials)
-  const ks = d.kept_trials || [];
-  if (!d.trial || !ks.length) return '';
-  return `<select id="run-kept" style="width:auto" title="The trial runs now, or a kept trial: the trial runs as they were before a Try replaced some of them (kept each time, with the study.toml and job script of then; Delete trial data… removes them)"><option value="">the trial now</option>${ks.map(x => `<option value="${x.k}" ${x.k === d.kept ? 'selected' : ''}>${esc(keptLabel(x))}</option>`).join('')}</select>`;
-}
 export const runGroupsText = d => {  // (the study's run groups, and whether other builds run alone)
   const all = Object.entries(d.targets_of || {}).flatMap(([c, o]) => Object.keys(o).map(v => `${c}:${v}`)), n = d.run_groups.flat().length;
   return (d.run_groups.length > 1 ? 'run groups: ' : 'run group: ') + d.run_groups.map(g => g.map(b => esc(buildT(b))).join(' + ')).join('; ') + (n < all.length ? ', the others a run of each' : '');
 };
-const TRIAL_OK = {ok: 'done', outdated: 'stale', failed: 'failed', 'no values': 'failed', 'under way': 'running', none: 'new'};  // (badge colours)
-// how a machine's trial runs went (none tried yet: a run state 'new', 'to run')
-export const trialBadge = s => s === 'none' ? runBadge('new') : `<span class="badge s-${TRIAL_OK[s] || 'cancelled'}">${esc(s === 'ok' ? '✓ ok' : s)}</span>`;
 export const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for)
 export const bOn = b => !app.runOn || b.target === app.runOn;  // (a build shown in the tab Builds, and that Build may act on)
 export const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
@@ -101,12 +66,6 @@ export function instancesHtml(list) {
     `<div>${badge(i.state)}<span class="mono">${i.recipe ? '+' + esc(i.recipe) : ''}${i.commit ? ' @ ' + esc(i.commit) : ''}</span>
       <span>build ${i.build}${i.finished ? ' · ' + agoT(i.finished) : ''}</span>${i.studies.length ? `<span>studies: ${i.studies.map(n => `<a href="#/runs/${esc(n)}">${esc(n)}</a>`).join(', ')}</span>` : ''}
       <span>last used ${agoT(i.last_used)}</span></div>`).join('')}</div></details>`;
-}
-export function trialStatesHtml(d) {  // (each machine: how its trial runs went, as the study is now)
-  const ts = Object.entries(d.trials || {});
-  if (!ts.length) return '';
-  if (!d.trial_runs) return `<span class="meta">${d.trial ? 'No trial runs yet: <b>Try…</b> chooses the points, machines and repeats.' : 'no trial runs (Trials → Try…)'}</span>`;
-  return `<span class="tstates"><span class="meta">trials:</span>${ts.map(([t, x]) => `<span title="${esc(tT(t))}: ${esc(x.text)}">${esc(tT(t))} ${trialBadge(x.state)}</span>`).join('')}</span>`;
 }
 let runLater = null;
 export async function loadRun(now) {
@@ -143,16 +102,8 @@ export async function loadRun(now) {
   const gone = listed && app.runSel && isFailed(app.runData) && app.runData.failed.status === 404 && app.runData.for === want && !runList.some(s => s.name === want);
   if (app.runSel && listed && !gone) {
     try {
-      const study = () => api('/api/study/' + encodeURIComponent(want) + trialQ());
-      let d;
-      try { d = await study(); }
-      catch (e) { if (moved() || !keptSel()) throw e; delete runKept[want]; d = await study(); }  // (a kept trial deleted meanwhile: the trial now)
+      const d = await api('/api/study/' + encodeURIComponent(want));
       if (moved()) return;
-      if (runTrialMap[want] === undefined && !d.error && d.trial_runs && !d.runs.some(r => r.run) && !(d.gone || []).length) {
-        setTrial(true); d = await study();
-        if (moved()) return;
-        go({trial: true}, {merge: true, push: false, apply: false});  // (the URL says so)
-      }
       app.runData = d;
     } catch (e) {
       if (moved()) return;

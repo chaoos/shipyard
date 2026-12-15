@@ -20,11 +20,11 @@ from typing import TYPE_CHECKING
 from ..hub import NotFound, job_state_sh
 from ..common import MARK, log
 from ..names import base_of
-from ..studies import (col_of, ph_names, point_metrics, point_rows, split_key, ALWAYS_COLLECT, failure_reason,
+from ..studies import (col_of, ph_names, point_metrics, point_rows, ALWAYS_COLLECT, failure_reason,
                        RESERVED_FILES, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv,
-                       FAILED, FINAL, extract_metrics, results_csv, run_dir_name, write_if_changed, point_dir_of,
-                       is_warm)
+                       FAILED, FINAL, extract_metrics, results_csv, run_dir_name, write_if_changed, point_dir_of)
 from .helpers import SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, sacct_ids, sacct_time
+from .states import run_order
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -58,7 +58,7 @@ class Collecting:
       except Exception as e:
         log.warning(f"run {r['id']}: copying its files back: {e}")
     for name, rs in by_machine.items():
-      forced = force_study and any(split_key(r["study"])[0] == force_study for r in rs)
+      forced = force_study and any(r["study"] == force_study for r in rs)
       if not forced and now < due.get(name, 0):
         continue
       busy = any(r["state"] == "running" or r["launcher"] == "shell" for r in rs)  # (the shell launcher: they start soon)
@@ -207,7 +207,8 @@ class Collecting:
     self.write_results(s)
 
   def local_run_dir(self, s: Study, r) -> Path:
-    return s.runs_dir / run_dir_name(r["target"]) / r["slug"] / f"r{r['rep']}"
+    """A run's files copied back: its own directory, by its id (its place among those of its point may move)."""
+    return s.runs_dir / run_dir_name(r["target"]) / r["slug"] / str(r["id"])
 
   @staticmethod
   def rmdir_empty(local: Path) -> None:
@@ -241,8 +242,8 @@ class Collecting:
     self.rmdir_empty(local)
 
   def collect_run(self, m, s: Study, r, problems: list | None = None) -> Path:
-    """The run's files (stdout, stderr, what collect names) into <study dir>/runs/TARGET/POINT/rN/, unpacked as they
-    come into a directory of its own beside it (.rN.copying-…), in its place once all are there: a copy that fails
+    """The run's files (stdout, stderr, what collect names) into <study dir>/runs/TARGET/POINT/ID/, unpacked as they
+    come into a directory of its own beside it (.ID.copying-…), in its place once all are there: a copy that fails
     leaves what was there. problems: the files that could not be read or unpacked are added to it."""
     pats = " ".join(shlex.quote(p) for p in ALWAYS_COLLECT + s.collect)  # (expanded once, below: a name with spaces stays one)
     skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT)))  # (shipyard's own: not with a wildcard such as *)
@@ -297,7 +298,7 @@ class Collecting:
       if f.is_file() and not f.is_symlink():
         st = f.stat()
         copied[str(f.relative_to(local))] = [st.st_size, int(st.st_mtime)]
-    self.x("UPDATE runs SET copied=? WHERE id=?", (json.dumps(copied), r["id"]))
+    self.x("UPDATE runs SET copied=?, asked=? WHERE id=?", (json.dumps(copied), json.dumps(s.collect), r["id"]))
     return local
 
   @staticmethod
@@ -327,35 +328,36 @@ class Collecting:
           continue
 
   def write_results(self, s: Study, again=False) -> bool:
-    """The results folder: results.csv (a row per finished run) and files/TARGET/POINT/rN/… (the files kept whole;
-    their column has the path in the folder). again: the values are taken anew from the runs' copied-back files
-    (after the values taken changed). Each run's directory is listed once."""
+    """The results folder: results.csv (a row per finished run that is current and not left out) and
+    files/TARGET/POINT/ID/… (the files kept whole, by their run's id; their column has the path in the folder). again:
+    the values are taken anew from the runs' copied-back files (after the values taken changed). Each run's directory is listed once."""
     with listing_cache():
       return self._write_results(s, again)
 
   def _write_results(self, s: Study, again=False) -> bool:
-    rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY target, slug, rep",
-                  (s.key, *FINAL))
-    cur = self.run_currency(s)  # (real runs: only those as they would run now, of points the study has)
-    if cur is not None:
-      rows = [r for r in rows if r["id"] in cur and not cur[r["id"]]["outdated"]]
+    states = self.run_states(s)  # (only those that are to count, as they would run now, of points the study has)
+    rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
+    keep = self.files_kept(s, [r for r in rows if not self.local_run_dir(s, r).is_dir()])
+    rows = [r for r in rows if any(x["use"] for x in states[r["id"]]["points"].values())]
+    rows = [self.row_now(r, states[r["id"]]) for r in sorted(rows, key=lambda r: (r["target"], r["slug"], run_order(r)))]
     whole = [col_of(e) for e in s.extract if e.get("how") == "file"]
-    keep = set()
     builds = {}
     out, expanded = [], []
     for r in rows:  # (a run of several points: a row per point)
       if again and r["points"] and self.local_run_dir(s, r).is_dir():
         pts = point_metrics(s, self.local_run_dir(s, r), r)
-        if json.dumps(pts) != r["points"]:
-          self.x("UPDATE runs SET points=? WHERE id=?", (json.dumps(pts), r["id"]))
-        r = {**dict(r), "points": json.dumps(pts)}
+        ran = json.loads(self.one("SELECT points FROM runs WHERE id=?", (r["id"],))["points"])
+        new = [{**x, "metrics": y["metrics"], "problems": y["problems"]} for x, y in zip(ran, pts)]  # (its values: as it ran)
+        if new != ran:
+          self.x("UPDATE runs SET points=? WHERE id=?", (json.dumps(new), r["id"]))
+        r = {**r, "points": json.dumps(pts)}
       expanded += point_rows(r)
     for r in expanded:
       ps = r.get("point_slug") or r["slug"]
-      if not s.run_in(r["target"], ps, r["rep"]):  # (the runs selected: Post-process)
+      now = states[r["id"]]["points"][ps]
+      rep = now["rep"] or r["rep"]  # (its place among those that count; a run that does not, a failed one: as submitted)
+      if not now["use"] or not s.run_in(r["target"], ps, rep):  # (the runs selected: Post-process)
         continue
-      if cur is not None and r.get("point_slug") and cur[r["id"]]["subs"] is not None and ps not in cur[r["id"]]["subs"]:
-        continue  # (a point of a run the study no longer has)
       local = self.local_run_dir(s, r)
       metrics = json.loads(r["metrics"] or "{}")
       if again and local.is_dir() and not r.get("point_slug"):
@@ -363,8 +365,8 @@ class Collecting:
         problems = [x for x in json.loads(r["problems"] or "[]") if x.startswith("collect: ")] + problems  # (of its copy: still so)
         if json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]"):
           self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))
-      under_point = f"files/{run_dir_name(r['target'])}/{ps}/r{r['rep']}"
-      under_run = f"files/{run_dir_name(r['target'])}/{r['slug']}/r{r['rep']}"  # (a file all the points of a run share: once)
+      under_point = f"files/{run_dir_name(r['target'])}/{ps}/{r['id']}"
+      under_run = f"files/{run_dir_name(r['target'])}/{r['slug']}/{r['id']}"  # (a file all the points of a run share: once)
       rc = json.loads(r["point"] or "{}").get("code")
       ex_file = {col_of(e): e.get("file") or "stdout" for e in s.extract if e.get("code") in (None, rc)}
       dep = s.one_run_dep | ({"code", "variant"} if r.get("point_slug") and s.groups else set()) | ({"point_dir"} if r.get("point_slug") else set())  # (a run of several builds: each its code, variant)
@@ -379,13 +381,13 @@ class Collecting:
           if rels:
             metrics[name] = self.keep_files(s, local, under(name), rels[0] if len(rels) == 1 else rels, keep, r.get("point_slug") if under(name) == under_point else None)
       if s.derive_cols:  # (the derived columns: of the values taken and the run's)
-        metrics.update(derive_values(s.derive_cols, row_env({**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, metrics, dict(r)))[0])
+        metrics.update(derive_values(s.derive_cols, row_env({**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, metrics, dict(r, rep=rep)))[0])
       b = builds.get(r["build"])
       if r["build"] and b is None:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
       b = b or {}
-      out.append({"target": r["target"], "values": {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, "rep": r["rep"],
-                  "warm": is_warm(r), "state": r["state"],
+      out.append({"target": r["target"], "values": {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, "rep": rep, "ran_rep": r["rep"],
+                  "warm": now["warm"], "state": r["state"],
                   "build": r["build"], "commit": b.get("sha"),
                   "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
                   "job": r["job"], "nnodes": r["nnodes"], "elapsed": r["elapsed"], "node_hours": r["node_hours"],
@@ -403,6 +405,22 @@ class Collecting:
     elif summary.exists():
       summary.unlink()
     return write_if_changed(s.results, results_csv(s, out))
+
+  def files_kept(self, s: Study, rows) -> set:
+    """The results folder's files of the runs whose directory here is gone: the only ones there are, so they stay,
+    whether a run is in the results or not (under rN, as a run of before one pool had them: by its id now)."""
+    top, out = s.results_dir / "files", set()
+    if not top.is_dir() or not rows:
+      return out
+    was = {m["run"]: m["old_rep"] for m in self.q("SELECT run, old_rep FROM moves WHERE old_study=?", (s.name,))}
+    for r in rows:
+      for slug in dict.fromkeys([r["slug"], *(x["slug"] for x in json.loads(r["points"] or "[]"))]):
+        d = top / run_dir_name(r["target"]) / str(slug) / str(r["id"])
+        old = d.with_name(f"r{was.get(r['id'])}")
+        if r["id"] in was and old.is_dir() and not d.exists():
+          old.rename(d)
+        out |= {f for f in d.rglob("*") if f.is_file()}
+    return out
 
   def keep_files(self, s: Study, local: Path, under: str, rels, keep: set, point_dir: str | None = None):
     """A run's files kept whole (rels: a path in its copied-back directory, or a list) into the results folder, under

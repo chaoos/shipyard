@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -46,8 +47,8 @@ from .builds import (cmd_status, cmd_remote, cmd_show, cmd_explain, follow, star
                      run_jobs, drive_in_background, cmd_drive, waits_for, resolve_build, part_source, cmd_log,
                      cmd_builds, cmd_cancel, cmd_check, cmd_test, cmd_warnings, cmd_build_type, cmd_prune, cmd_renamed,
                      cmd_connect)
-from .study import (cmd_study_list, cmd_study_plan, cmd_study_submit, cmd_study_try, wait_submitted, cmd_study_trials,
-                    cmd_study_build, study_in_background, cmd_study_drive, cmd_study_status, cmd_study_results,
+from .study import (cmd_study_list, cmd_study_plan, cmd_study_submit, cmd_study_try, wait_submitted, cmd_study_build,
+                    study_in_background, cmd_study_drive, cmd_study_status, cmd_study_results,
                     cmd_study_cancel, find_run, cmd_study_log, cmd_study_reset, add_study_parser)
 
 
@@ -178,7 +179,11 @@ def main() -> int:
   args = parser.parse_args()
   logging.basicConfig(level=logging.DEBUG if getattr(args, "verbose", False) else logging.INFO if args.cmd == "serve"
                       else logging.WARNING, format="%(asctime)s | %(levelname)-5s | %(message)s")
-  y = Yard(args.state_dir.expanduser().resolve(), args.config.expanduser().resolve())
+  try:
+    y = Yard(args.state_dir.expanduser().resolve(), args.config.expanduser().resolve())
+  except (RuntimeError, sqlite3.Error) as e:  # (its database: another shipyard has it open, …)
+    print(f"shipyard: {e}", file=sys.stderr)
+    return 1
   n = y.x("UPDATE builds SET state='failed', finished=?, error='interrupted while starting' WHERE state='starting' "
           "AND started < ?", (time.time(), time.time() - 3600))[1]
   if n:

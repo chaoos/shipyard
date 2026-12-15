@@ -35,7 +35,7 @@ def derive_from_form(rows: list) -> list[dict]:
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
 STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "tasks", "script", "run_groups", "collect",
-               "hooks", "results", "keep", "combine", "only", "leave_out", "show_repeats", "one_run", "array_limit"]
+               "hooks", "results", "keep", "combine", "only", "show_repeats", "one_run", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
 
@@ -143,7 +143,7 @@ def study_to_form(data: dict, d: Path) -> dict:
                 "code": str(x.get("code", "") or "")} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
     "plots": [plot_form(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
-    "only": " ".join(data.get("only", [])), "leave_out": [str(x) for x in data.get("leave_out", [])],
+    "only": " ".join(data.get("only", [])),
     "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else "", **of(x)} for x in data.get("patch", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
   }
@@ -522,9 +522,6 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   only = str(f.get("only") or "").split()
   if only:
     data["only"] = only
-  leave = list(dict.fromkeys(str(x).strip() for x in f.get("leave_out") or [] if str(x).strip()))
-  if leave:
-    data["leave_out"] = leave
   ex = extract_from_form(f.get("extract") or [])
   if ex:
     data["extract"] = ex

@@ -10,7 +10,7 @@ from pathlib import Path
 from .hub import MASTER_HINT, NotFound
 from .cleanup import Cleanup
 from .clones import pinned_snapshot, snapshot
-from .common import COLUMNS, SCHEMA, SNAPSHOT_TTL
+from .common import COLUMNS, SCHEMA, SNAPSHOT_TTL, VERSION
 from .config import Config
 from .editing import Editing
 from .jobs import Jobs
@@ -20,9 +20,11 @@ from .names import base_of
 from .params import base_variant, split_instance
 from .remotes import Remotes
 from .runs import Runs
+from .runs.migrate import open_pool
 from .history import History
 from .render import Render
 from .status import Status
+from .studies import study_files
 from .tunnel import Tunnels
 
 
@@ -49,6 +51,8 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
     self._config, self.config_error = None, None
     self._render_all = None  # (the saved configuration, its roots, render_all of it, the scans it read)
+    # (a database of before: its runs in one pool per study first; the studies with files still to move: studies())
+    self.pool_left = open_pool(state_dir / "shipyard.sqlite", lambda: study_files(Config(config_path)))
     self.db = sqlite3.connect(state_dir / "shipyard.sqlite", check_same_thread=False, timeout=30)
     self.db.row_factory = sqlite3.Row
     self.db.execute("PRAGMA journal_mode=WAL")
@@ -56,6 +60,8 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     for table, col, decl in COLUMNS:
       if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
         self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+    if self.db.execute("PRAGMA user_version").fetchone()[0] < VERSION:  # (a new one)
+      self.db.execute(f"PRAGMA user_version={VERSION}")
     self.db.commit()
     self.history_init()
 

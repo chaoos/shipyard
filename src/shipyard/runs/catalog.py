@@ -1,4 +1,4 @@
-"""The studies the configuration registers, the trials kept, creating, saving and deleting studies, the list."""
+"""The studies the configuration registers, creating, saving and deleting studies, the list."""
 
 from __future__ import annotations
 import contextlib
@@ -17,13 +17,14 @@ from pathlib import Path
 from ..hub import Conflict, NotFound
 from ..common import ACTIVE, log
 from ..config import Config
-from ..studies import (TRIAL, KEPT, kept_of, split_key, FINAL, Study, study_files, study_from_form, study_sources,
-                       study_to_form, study_toml)
-from .helpers import UNDER_WAY, dir_kb, mtime_of
+from ..studies import Study, study_files, study_from_form, study_sources, study_to_form, study_toml
+from .helpers import UNDER_WAY, mtime_of
+from .migrate import ANEW, Busy, migrate
+from .states import run_order
 
 
 class Catalog:
-  """Yard: the studies registered, trials kept, creating, saving and deleting studies, the list."""
+  """Yard: the studies registered, creating, saving and deleting studies, the list."""
 
   # the studies the configuration registers
   def studies(self) -> dict:
@@ -50,139 +51,49 @@ class Catalog:
         other = out[name].path if isinstance(out[name], Study) else out[name]["path"]
         s = {"error": f"two studies are called {name}: {other} and {f}", "path": str(f), "name": name}
       out[name] = s
-    self._studies = seen
+    self._studies, self._listed = seen, out
+    if self.pool_left:
+      self.move_pool(set(out))
     if changed or set(out) != getattr(self, "_study_names", None):  # (what changed outside shipyard: in the history)
       self._study_names = set(out)
       self.history_scan_studies(changed, set(out))
     return out
 
-  def study(self, name, trial=False) -> Study:
-    """The study name (its trial runs: trial, or its key NAME#trial; a kept trial: trial "kept:K", or its key
-    NAME#kept:K)."""
-    name, t = split_key(name)
+  def study(self, name) -> Study:
     s = self.studies().get(name)
     if s is None:
       raise NotFound(f"No study {name!r} (studies: {', '.join(self.studies()) or 'none: studies = [globs] in the configuration'})")
     if not isinstance(s, Study):
       raise ValueError(s["error"])
-    t = trial or t
-    v = self.trial_view(s, kept_of(t)) if t else s
-    done = self.__dict__.setdefault("_warm_set", set())
-    if v.key not in done:  # (runs from before each run said whether it is a warm-up run: by the study's warm-up, once)
-      self.x("UPDATE runs SET warm = (rep <= ?) WHERE study=? AND warm IS NULL", (v.warmup or 0, v.key))
-      done.add(v.key)
-    return v
+    return s
 
-  def trial_view(self, s: Study, kept: int | None = None) -> Study:
-    """The study's trial runs (Study.as_trial), with the repeats and warm-up of the last Try; kept: a kept trial K,
-    with those it had."""
-    if kept is not None:
-      info = self.kept_info(s, kept)
-      if info is None:
-        raise NotFound(f"{s.name}: no kept trial {kept} (kept: {', '.join(str(x['k']) for x in self.kept_trials(s)) or 'none'})")
-      return s.as_trial(info.get("repeats"), info.get("warmup"), kept, info.get("values"))
-    st = json.loads(self.setting(f"trial:{s.name}") or "{}")
-    return s.as_trial(st.get("repeats"), st.get("warmup"), values=st.get("values"))
-
-  # kept trials: the trial runs as they were before a Try replaced some of them (always: nothing is lost by trying)
-  def kept_info(self, s: Study, k: int) -> dict | None:
-    """What kept trial k of the study is (trial/kept/K/kept.json): {k, at, why, runs, repeats, warmup, values (those
-    it was of, of the names not all tried; none: all), version (the
-    id of the study's version then, in its history); before: study (its study.toml then), files ({name: text}: its
-    job scripts …, then)}; None: there is none."""
-    f = s.dir / "trial" / "kept" / str(int(k)) / "kept.json"
-    try:
-      return json.loads(f.read_text())
-    except (OSError, ValueError):
-      return None
-
-  def kept_trials(self, s: Study, sizes=False) -> list[dict]:
-    """The study's kept trials, the newest first: [{k, at, why, runs, repeats, warmup, kb (sizes)}]."""
-    base, out = s.dir / "trial" / "kept", []
-    for d in sorted(base.iterdir() if base.is_dir() else [], key=lambda p: -int(p.name) if p.name.isdigit() else 0):
-      info = self.kept_info(s, int(d.name)) if d.name.isdigit() else None
-      if info is None:
-        continue
-      x = {k: info.get(k) for k in ("k", "at", "why", "runs", "repeats", "warmup")}
-      x["runs"] = self.one("SELECT COUNT(*) AS n FROM runs WHERE study=?", (f"{s.name}{KEPT}{info['k']}",))["n"]  # (as it is now: some deleted)
-      if sizes:
-        x["kb"] = dir_kb(d)
-      out.append(x)
-    return out
-
-  def trial_anew(self, s: Study, why: str):
-    """The trial now begun anew (a Try of other values): its runs kept first (a kept trial), then out of it (here: its
-    rows, its files copied back and results; on the machines its directories stay, the new runs' replace them). Not
-    while runs of it are under way."""
-    key = s.name + TRIAL
+  def move_pool(self, names):
+    """The files of runs of before (runs/migrate.py) put in their place, of the studies names: they were not listed when
+    the database was opened. Once each (what could not move: when shipyard starts again)."""
+    tried = self.__dict__.setdefault("_pool_tried", set())
     with self.lock:
-      rows = self.q("SELECT state FROM runs WHERE study=?", (key,))
-      busy = sum(r["state"] in UNDER_WAY for r in rows)
-      if busy:
-        raise ValueError(f"{busy} trial run(s) of {s.name} are under way, of the values tried before: cancel them first "
-                         f"(or wait), or Try the same values")
-    if not rows:
-      return
-    self.keep_trial(self.trial_view(s), why)
-    with self.lock:
-      self.x("DELETE FROM arrays WHERE study=? OR id IN (SELECT array FROM runs WHERE study=?)", (key, key))
-      self.x("DELETE FROM runs WHERE study=?", (key,))
-    for d in ("runs", "results"):
-      shutil.rmtree(s.dir / "trial" / d, ignore_errors=True)
-    log.info(f"study {s.name}: the trial now begun anew ({why})")
-
-  def keep_trial(self, s: Study, why: str) -> int | None:
-    """The study's trial runs that ended, as they are, kept (before a Try replaces some of them): their rows under
-    NAME#kept:K, their files copied back (hard links) in trial/kept/K/runs, with the study.toml and the files it
-    read (job scripts …) as they are now; their results written there. K (None: no ended trial runs)."""
-    base = s.as_trial()
-    with self.lock:
-      rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))})", (base.key, *FINAL))
-      if not rows:
-        return None
-      have = [int(split_key(r["study"])[1][5:]) for r in self.q("SELECT DISTINCT study FROM runs WHERE substr(study, 1, ?)=?",
-                                                               (len(s.name + KEPT), s.name + KEPT))]
-      kdir = s.dir / "trial" / "kept"
-      have += [int(p.name) for p in (kdir.iterdir() if kdir.is_dir() else []) if p.name.isdigit()]
-      k = max(have, default=0) + 1
-      st = json.loads(self.setting(f"trial:{s.name}") or "{}")
-      cols = [c["name"] for c in self.q("PRAGMA table_info(runs)") if c["name"] not in ("id", "study")]
-      self.x(f"INSERT INTO runs (study, {', '.join(cols)}) SELECT ?, {', '.join(cols)} FROM runs WHERE study=? AND state IN "
-             f"({','.join('?' * len(FINAL))})", (f"{s.name}{KEPT}{k}", base.key, *FINAL))
-    kept = base.as_trial(st.get("repeats"), st.get("warmup"), k)
-    for r in rows:  # (their files: hard links, cheap; a file the next run writes anew is a new file)
-      src = self.local_run_dir(base, r)
-      if src.is_dir():
-        dest = self.local_run_dir(kept, r)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        def link(a, b):
-          try:
-            os.link(a, b)
-          except OSError:
-            shutil.copy2(a, b)
-        shutil.copytree(src, dest, copy_function=link, dirs_exist_ok=True)
-    files = {}
-    for f in [p for p in getattr(s, "read", []) if p != s.path]:
+      files = {k: s.path for k, s in self._listed.items() if k in names & self.pool_left - tried and isinstance(s, Study)}
+      tried.update(files)
+    if files:
       try:
-        files[str(Path(f).relative_to(s.dir))] = Path(f).read_text()
-      except (OSError, ValueError, UnicodeDecodeError):
-        pass
-    info = {"k": k, "at": time.time(), "why": why, "runs": len(rows), "repeats": st.get("repeats") or 1, "warmup": st.get("warmup") or 0}
-    if st.get("values"):
-      info["values"] = st["values"]
-    vid = self.history_current_id("studies", s.name)
-    if vid is not None:  # (the study then: its version in the history)
-      info["version"] = vid
-    else:  # (no history to point to: a copy, as before)
-      info.update({"study": s.path.read_text() if s.path.is_file() else "", "files": files})
-    (s.dir / "trial" / "kept" / str(k)).mkdir(parents=True, exist_ok=True)
-    (s.dir / "trial" / "kept" / str(k) / "kept.json").write_text(json.dumps(info, indent=1))
-    try:
-      self.write_results(kept)
-    except Exception as e:
-      log.warning(f"study {s.name}: kept trial {k}: results not written: {e}")
-    log.info(f"study {s.name}: trial kept as {k} ({len(rows)} runs; {why})")
-    return k
+        left = migrate(self.dir / "shipyard.sqlite", files)["pending"]
+      except (Busy, OSError) as e:
+        log.warning(f"one pool of runs per study: {', '.join(sorted(files))}: the files are moved later: {e}")
+        return
+      with self.lock:
+        self.pool_left = self.pool_left - set(files) | left & set(files)
+
+  def results_anew(self, name=None):
+    """The results of the studies (name: of this one) whose runs were put into one pool, written anew: once, when their
+    files are in their place."""
+    for k in [r["key"] for r in self.q("SELECT key FROM settings WHERE substr(key, 1, ?)=?", (len(ANEW), ANEW))]:
+      n = k[len(ANEW):]
+      s = self.studies().get(n) if name in (None, n) else None
+      if isinstance(s, Study) and n not in self.pool_left and self.x("DELETE FROM settings WHERE key=?", (k,))[1]:
+        try:
+          self.write_results(s)
+        except Exception as e:
+          log.warning(f"study {n}: results not rewritten: {e}")
 
   # creating and editing studies (the page)
   def study_locations(self) -> list[dict]:
@@ -230,7 +141,7 @@ class Catalog:
     form["name"] = name
     return {"form": form, "raw": raw, "toml_error": parse, "base": self.study_base(name), "mtime": study_mtime(s),
             "error": None if isinstance(s, Study) else s["error"], "path": str(f), "dir": str(f.parent),
-            "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study IN (?, ?) LIMIT 1", (name, name + TRIAL)))}
+            "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,)))}
 
   def study_base(self, name) -> str:
     """What a page had when it opened a study: the first 16 hex digits of the sha256 of its study.toml and of the files
@@ -351,8 +262,6 @@ class Catalog:
     if name and results:  # (the values taken may have changed: anew from the runs' files)
       try:
         self.write_results(self.study(dr["new"]), again=True)
-        if self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (dr["new"] + TRIAL,)):  # (and the trial runs')
-          self.write_results(self.study(dr["new"], trial=True), again=True)
       except Exception as e:
         log.warning(f"study {dr['new']}: results not rewritten: {e}")
     return {"name": dr["new"], "path": str(target), "base": self.study_base(dr["new"])}
@@ -396,8 +305,6 @@ class Catalog:
     self.changed()
     try:  # (the values taken may have changed: anew from the runs' files)
       self.write_results(self.study(name), again=True)
-      if self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name + TRIAL,)):
-        self.write_results(self.study(name, trial=True), again=True)
     except Exception as e:
       log.warning(f"study {name}: results not rewritten: {e}")
     return {"name": name, "path": str(f), "base": self.study_base(name)}
@@ -406,13 +313,13 @@ class Catalog:
     """Remove a study: its directory (definition, collected outputs, results) and its runs in the database. Not
     while runs are under way; the runs' directories on the machines stay (prune)."""
     f, _ = self.study_entry(name)
-    if self.q(f"SELECT 1 FROM runs WHERE study IN (?, ?) AND state IN ({','.join('?' * len(UNDER_WAY))}) LIMIT 1", (name, name + TRIAL, *UNDER_WAY)):
-      raise ValueError(f"{name} has runs under way (or trial runs): cancel them first")
+    if self.q(f"SELECT 1 FROM runs WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))}) LIMIT 1", (name, *UNDER_WAY)):
+      raise ValueError(f"{name} has runs under way: cancel them first")
     with self.lock:
-      self.x("DELETE FROM arrays WHERE study IN (?, ?) OR id IN (SELECT array FROM runs WHERE study IN (?, ?))", (name, name + TRIAL) * 2)
-      self.x("DELETE FROM runs WHERE study IN (?, ?) OR substr(study, 1, ?)=?", (name, name + TRIAL, len(name + KEPT), name + KEPT))
-      self.x("DELETE FROM settings WHERE key=?", (f"trial:{name}",))
-      self.x("DELETE FROM verifications WHERE study=?", (name,))  # (tab Verify: what it verified)
+      self.x("DELETE FROM accepted WHERE run IN (SELECT id FROM runs WHERE study=?)", (name,))
+      for table in ("arrays", "runs", "batches", "selections", "version_names", "verifications"):  # (verifications: tab Verify, what it verified)
+        self.x(f"DELETE FROM {table} WHERE study=?", (name,))
+      self.x("DELETE FROM settings WHERE key=?", (ANEW + name,))
       self.x("DELETE FROM studies WHERE name=?", (name,))
       self.history_sync("studies", name)
     with self.history_hold("studies", name):
@@ -428,12 +335,11 @@ class Catalog:
     qs = lambda xs: ",".join("?" * len(xs))
     studies = defaultdict(lambda: {"active": {}, "last": 0, "new": {}})
     for r in self.q(f"SELECT study, state, COUNT(*) AS n FROM runs WHERE state IN ({qs(UNDER_WAY)}) GROUP BY study, state", UNDER_WAY):
-      a = studies[split_key(r["study"])[0]]["active"]
+      a = studies[r["study"]]["active"]
       a[r["state"]] = a.get(r["state"], 0) + r["n"]
     for r in self.q(f"SELECT study, MAX(finished) AS t FROM runs WHERE finished IS NOT NULL AND state NOT IN ({qs(UNDER_WAY)}) "
                     "GROUP BY study", UNDER_WAY):
-      k = split_key(r["study"])[0]
-      studies[k]["last"] = max(studies[k]["last"], r["t"] or 0)
+      studies[r["study"]]["last"] = r["t"] or 0
     for name, t in (seen or {}).items():
       if isinstance(t, (int, float)) and name in studies:
         for r in self.q(f"SELECT state, COUNT(*) AS n FROM runs WHERE study=? AND finished > ? AND state NOT IN ({qs(UNDER_WAY)}) "
@@ -447,28 +353,31 @@ class Catalog:
     every machine, one that cannot run too, its repeats but the warm-up ones of completed runs as they would run now:
     Run… would fill nothing, the runs under way left out); counts: as its plan's (counts, its runs gone apart);
     node_hours: of all its runs. Kept until the study, the configuration, its runs, the builds or its pins change."""
-    rows = self.q("SELECT * FROM runs WHERE study=?", (s.key,))
+    rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
     cfg = self.config()
     sig = (s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), id(cfg), cfg.mtime,
-           tuple((r["id"], r["state"], r["rep"], r["warm"], r["variant"]) for r in rows), self.one("SELECT MAX(id) AS n FROM builds")["n"],
+           tuple(tuple(r[k] for k in ("id", "state", "warm", "variant", "batch", "dont_count", "assumed", "fetched", "copying")) + (hash(r["copied"]),) for r in rows),
+           tuple((b["id"], b["counts"]) for b in self.q("SELECT id, counts FROM batches WHERE study=?", (s.name,))),
+           self.one("SELECT COUNT(*) AS n FROM accepted")["n"], self.one("SELECT MAX(id) AS n FROM builds")["n"],
            json.dumps(self.pins(s.name), sort_keys=True) if s.commit == "pin" else None)
     cache = self.__dict__.setdefault("_summary", {})
     hours = sum(r["node_hours"] or 0 for r in rows)
-    if s.key in cache and cache[s.key][0] == sig:
-      return {**cache[s.key][1], "node_hours": hours}
+    if s.name in cache and cache[s.name][0] == sig:
+      return {**cache[s.name][1], "node_hours": hours}
     try:
       plan, _ = self.runs_of(s)
-      fps = {}
-      done = bool(plan) and all(e["row"] is not None for e in self.real_plan(s, plan, [r for r in rows if r["state"] == "completed"], "fill", fps=fps)[0])
-      entries, gone = self.plan_rows(s, plan, rows, fps)
-      out = {"done": done, "counts": self.counts(entries, gone=gone)}
+      states = self.run_states(s, rows, plan)
+      have = self.counting(states, rows, ended=True)
+      keys = {(r["target"], x["key"]) for r in plan for x in r["point"].get("subs") or [r["point"]]}
+      done = bool(keys) and all(have[k][0] >= s.repeats - s.warmup for k in keys)
+      out = {"done": done, "counts": self.counts(*self.plan_rows(s, plan, rows, states))}
     except Exception as e:  # (not worked out: not done, its runs by state)
       log.debug(f"study {s.name}: its runs not worked out: {e}")
       counts = defaultdict(int)
       for r in rows:
         counts[r["state"]] += 1
       out = {"done": False, "counts": dict(counts)}
-    cache[s.key] = (sig, out)
+    cache[s.name] = (sig, out)
     return {**out, "node_hours": hours}
 
   def study_done(self, s: Study) -> bool:
@@ -484,10 +393,15 @@ class Catalog:
                   **self.study_summary(s), "targets": sorted({t for c in s.codes for ts in s.targets_of[c].values() for t in ts})})
     return out
 
-  def study_runs(self, name, trial=False) -> list[dict]:
-    return [dict(self.run_brief(r), target=r["target"], slug=r["slug"], rep=r["rep"], variant=r["variant"],
-                 values=json.loads(r["point"] or "{}"))
-            for r in self.q("SELECT * FROM runs WHERE study=? ORDER BY target, slug, rep", (name + (TRIAL if trial else ""),))]
+  def study_runs(self, name) -> list[dict]:
+    """The study's runs, by target and point in their order, each with what it is now (run_shown) and its place (rep;
+    None: it does not count)."""
+    s = self.study(name)
+    rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
+    states = self.run_states(s, rows)
+    return [dict(self.run_shown(r, states[r["id"]]), target=r["target"], slug=r["slug"], rep=states[r["id"]]["rep"], variant=r["variant"],
+                 gone=states[r["id"]]["gone"], values=json.loads(r["point"] or "{}"))
+            for r in sorted(rows, key=lambda r: (r["target"], r["slug"], run_order(r)))]
 
 
 def study_mtime(s) -> float:

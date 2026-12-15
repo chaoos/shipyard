@@ -112,17 +112,6 @@ class LateTest(PageTest):
     pg.wait_for_timeout(200)
     self.assertEqual(name.evaluate("e => [e.value, e.mark, document.activeElement === e, e.selectionStart]"), ["walltime", 1, True, 4])
 
-  def test_trials_chosen(self):
-    """Trials, then Real runs, chosen with a title typed in Settings: typed still, not saved."""
-    pg = self.open("#/runs/one/settings", wait=TITLE)
-    pg.locator(TITLE).fill("typed meanwhile")
-    for mode, shown in (("trial", 1), ("real", 0)):
-      pg.locator(f'[data-rmode="{mode}"]').click()
-      expect(pg.locator(f'[data-rmode="{mode}"]')).to_have_class(ON)
-      expect(pg.locator("#run-view .banner.trial")).to_have_count(shown)
-      expect(pg.locator(TITLE)).to_have_value("typed meanwhile")
-      expect(pg.locator("#study-form [data-sfdirty]")).to_contain_text("not saved")
-
   def test_changed_on_disk_with_a_field_in_focus(self):
     """The study changed on disk with a field of its Settings in focus, nothing typed: as it is now at once, the focus
     and caret there; what is typed then stays on leaving the field."""

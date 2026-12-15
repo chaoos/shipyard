@@ -218,7 +218,7 @@ def batch_arrays(items: list, warm_of) -> list:
 
 # What makes a run what it is, beside its build (a fingerprint at submission, compared with what it would be now:
 # outdated): its job script and files, its run environment, its sbatch options; its directories and the root left out
-# (a trial run's differ from the real one's)
+# (those of two runs of a point differ)
 FP_PARTS = {"script": "the job script or its files", "env": "the run environment", "sbatch": "the sbatch options"}
 
 

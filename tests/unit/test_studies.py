@@ -687,8 +687,7 @@ class StudyDefinitionTest(unittest.TestCase):
     both = one + '[[job]]\nmachines = ["local%default", "local%other"]\nscript = "job2.sh"\n'  # (none left for the study's own)
     self.assertTrue(said(both, JOB.replace("{env}\n", "")).startswith("the job script for no machine loads no environment"))
 
-  # trials
-  def test_try_values_and_trial_view(self):
+  def test_try_values(self):
     s = self.load(HEAD + "repeats = 3\n[axes]\nn = [1, 2]\nm = [5]\n")
     self.assertEqual(s.check_try_values({"n": [2]}), {"n": [2]})
     self.assertEqual(s.check_try_values({"n": ["2"]}), {"n": [2]})  # (as written)
@@ -697,14 +696,6 @@ class StudyDefinitionTest(unittest.TestCase):
     for bad, says in (({"q": [1]}, "q"), ({"n": [7]}, "7"), ({"n": []}, "none"), ([1], "values")):
       with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, says):
         s.check_try_values(bad)
-    t = s.as_trial(2, 1, values={"n": [2]})
-    self.assertEqual((t.key, t.trial, t.repeats, t.warmup), (s.name + "#trial", True, 2, 1))
-    self.assertEqual(t.runs_dir, s.dir / "trial" / "runs")
-    self.assertEqual([p["slug"] for p in t.points()[0]], ["n=2_m=5"])
-    self.assertEqual((s.key, s.repeats, s.runs_dir), (s.name, 3, s.dir / "runs"))  # (the study itself: as it was)
-    self.assertEqual(s.as_trial(2, 5).warmup, 0)  # (no more warm-up repeats than repeats)
-    k = s.as_trial(kept=4)
-    self.assertEqual((k.key, k.kept, k.runs_dir), (s.name + "#kept:4", 4, s.dir / "trial" / "kept" / "4" / "runs"))
 
 
 # --- the plan: what submitting would do ------------------------------------------------------------------
@@ -924,7 +915,8 @@ class StudyPlanTest(unittest.TestCase):
         self.y.study("broken")
       with self.assertRaises(NotFound):
         self.y.study("nosuch")
-      self.assertEqual(self.y.study("demo#trial").key, "demo#trial")
+      with self.assertRaises(NotFound):  # (a trial of before one pool of runs)
+        self.y.study("demo#trial")
 
   def test_a_changed_job_script_is_read_again(self):
     self.assertEqual(self.plan("reread")["runs"][0]["res"]["time"], "00:05:00")
@@ -944,13 +936,6 @@ class StudyPlanTest(unittest.TestCase):
       self.assertEqual(self.y.q("SELECT count(*) AS c FROM runs")[0]["c"], 0)
     self.assertEqual(list(self.sb.slurm.iterdir()), [])  # (no sbatch)
     self.assertEqual(list(self.sb.root.iterdir()), [])  # (no snapshot, nothing shipped)
-
-  def test_a_trial_plan_of_nothing_tried_has_no_runs_but_every_point(self):
-    p = self.plan("demo")
-    with self.sb.patched_env():
-      t = self.y.study_plan("demo", trial=True)
-    self.assertEqual((t["runs"], t["node_hours"], t["arrays"]), ([], {}, 0))
-    self.assertEqual([x["slug"] for x in t["points"]], [x["slug"] for x in p["points"]])
 
   def test_an_unknown_placeholder_is_a_problem_of_the_plan(self):
     p = self.plan("placeholder")
@@ -999,28 +984,29 @@ class SubmitChoiceTest(unittest.TestCase):
 
   def test_a_point_or_machine_not_of_the_study_is_an_error(self):
     with self.sb.patched_env():
-      before = (self.y.q("SELECT count(*) AS c FROM runs")[0]["c"], self.y.setting("trial:demo"))
+      counted = lambda: [self.y.q(f"SELECT count(*) AS c FROM {t}")[0]["c"] for t in ("runs", "batches")]  # noqa: E731
+      before = counted()
     for what, args, kw, says in [
         ("a point", ("fill",), {"only": ["n=7"]}, "n=7"),
         ("a machine", ("fill",), {"on": ["nowhere"]}, "nowhere"),
         ("a point and one of it", ("again",), {"only": ["n=1", "n=9"]}, "n=9"),
-        ("a point tried", ("try",), {"only": ["n=7"], "on": ["local%default"], "trial": {"repeats": 1}}, "n=7"),
-        ("a machine tried", ("try",), {"only": ["n=1"], "on": ["nowhere"], "trial": {"repeats": 1}}, "nowhere"),
-        ("an environment tried", ("try",), {"only": ["n=1"], "on": ["local%nope"], "trial": {"repeats": 1}}, "local%nope")]:
+        ("a point tried", ("try",), {"only": ["n=7"], "on": ["local%default"]}, "n=7"),
+        ("a machine tried", ("try",), {"only": ["n=1"], "on": ["nowhere"]}, "nowhere"),
+        ("an environment tried", ("try",), {"only": ["n=1"], "on": ["local%nope"]}, "local%nope")]:
       with self.subTest(what), self.assertRaisesRegex(ValueError, says):
         self.submit(*args, **kw)
     with self.sb.patched_env():
-      self.assertEqual((self.y.q("SELECT count(*) AS c FROM runs")[0]["c"], self.y.setting("trial:demo")), before)  # (nothing submitted, the Try's repeats not kept)
+      self.assertEqual(counted(), before)  # (nothing submitted, no batch of nothing)
 
   def test_the_points_and_machines_of_the_study_are_submitted(self):
-    r = self.submit("try", only=["n=1"], on=["local%default"], trial={"repeats": 1})
+    r = self.submit("try", only=["n=1"], on=["local%default"])
     self.assertEqual((r["runs"], r["skipped"]), (1, 0))
     r = self.submit("fill", only=["n=2"], on=["local"])  # (a machine: its environments)
     self.assertEqual((r["runs"], r["skipped"]), (1, 0))
 
   def test_cli_names_what_is_not_of_the_study(self):
-    for args, says in [(("study", "try", "demo", "--point", "n=7", "--on", "local%default", "--repeats", "1"), "n=7"),
-                       (("study", "try", "demo", "--point", "n=1", "--on", "nowhere", "--repeats", "1"), "nowhere"),
+    for args, says in [(("study", "try", "demo", "--point", "n=7", "--on", "local%default"), "n=7"),
+                       (("study", "try", "demo", "--point", "n=1", "--on", "nowhere"), "nowhere"),
                        (("study", "submit", "demo", "--point", "n=7", "--detach"), "n=7")]:
       with self.subTest(args=args):
         r = self.sb.cli(*args, check=False)

@@ -63,9 +63,9 @@ class OutputsElsewhereTest(PageTest, Runs):
     return list(csv.DictReader(io.StringIO((self.sb.studies / name / "results" / "results.csv").read_text())))
 
   def test_copied_and_read(self):
-    runs = {r["slug"]: r["run"] for r in self.plan("oe", False)["runs"] if r["run"]}
+    runs = {r["slug"]: r["run"] for r in self.plan("oe")["runs"] if r["run"]}
     self.assertEqual({k: (r["state"], r["metrics"].get("time")) for k, r in runs.items()}, {"n=1": ("completed", 0.5), "n=2": ("failed", 1.0)})
-    local = self.sb.studies / "oe" / "runs" / "local@default" / "n=1" / "r1"
+    local = self.sb.studies / "oe" / "runs" / "local@default" / "n=1" / str(runs["n=1"]["id"])
     self.assertEqual((local / "res_1.log").read_text(), "demo n=1\ntime: 0.500\n")
     self.assertEqual((local / "stderr").read_text(), "")
     self.assertEqual([r["time"] for r in self.results("oe")], ["0.5", "1.0"])
@@ -81,7 +81,7 @@ class OutputsElsewhereTest(PageTest, Runs):
     was = f.read_text()
     self.addCleanup(f.write_text, was)
     f.write_text(was + '[[output]]\npath = "$SCR/tmp_{n}"\n')
-    self.assertEqual([r["run"]["outdated"] for r in self.plan("oe", False)["runs"] if r["run"]], [[], []])
+    self.assertEqual([r["run"]["outdated"] for r in self.plan("oe")["runs"] if r["run"]], [[], []])
 
   def test_the_page(self):
     pg = self.open("#/runs/oe/settings/outputs")

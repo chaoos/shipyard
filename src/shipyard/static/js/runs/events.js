@@ -17,10 +17,10 @@ import {cedPaint} from '../lib/widgets.js';
 import {go, syncRoute, view} from '../nav.js';
 import {plotDirty} from '../plot/data.js';
 import {leavePlot, loadPlotData, rerenderPlot} from '../plot/tab.js';
-import {askBuildCommits, askDeleteRuns, askDeleteTrials, askMoveRuns, askRun, askTry, movedPins, valuesText} from './dialogs.js';
-import {RUN_FAILED} from './facts.js';
+import {askBuildCommits, askDeleteRuns, askRun, askTry, movedPins} from './dialogs.js';
+import {repSay} from './facts.js';
 import {leavePost, loadPost, loadPostPreview, postDirty, scheduleOutMatches, schedulePostPreview} from './post.js';
-import {bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runIn, runKept, runMeta, runPoints, setTrial, studyTitle, trialReset} from './study.js';
+import {bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
@@ -195,14 +195,6 @@ export function wireRunView() {
       renderRun();
     }
     else if (t.id === 'run-on' || t.matches('[data-onfilter]')) { app.runOn = t.value; renderRun(); }
-    else if (t.id === 'run-kept') {  // (the trial now, or a kept trial: the tabs show it)
-      if (t.value) runKept[app.runSel] = +t.value; else delete runKept[app.runSel];
-      app.runPick = null; app.runLog = null; app.runLogTab = null; runPoints.clear();
-      syncRoute();
-      if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; app.runPost.rel = null; }
-      if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; app.runPlot.pick = null; }
-      loadRun(true).then(() => { if (app.runTab === 'process' && app.runPost && app.runPost.form) schedulePostPreview(0); if (app.runTab === 'plot') loadPlotData(); });
-    }
   });
   document.addEventListener('click', ev => {  // (a dropdown of several values closes on a click outside it)
     document.querySelectorAll('details[data-mvals][open], details[data-upatches][open]').forEach(d => { if (!d.contains(ev.target)) d.open = false; });
@@ -384,17 +376,6 @@ export function wireRunView() {
       catch (e) { toastError(e); }
       return;
     }
-    const rmode = t.closest('[data-rmode]');
-    if (rmode) {  // (trials or the real runs: the tabs show and act on them)
-      const on = rmode.dataset.rmode === 'trial';
-      if (on === !!(app.runData && app.runData.trial)) return;
-      setTrial(on); trialReset(); syncRoute();
-      renderRun();
-      await loadRun(true);
-      if (app.runTab === 'process' && app.runPost && app.runPost.form) schedulePostPreview(0);
-      if (app.runTab === 'plot') loadPlotData();
-      return;
-    }
     const rc = t.closest('[data-rid]'), ln = t.closest('a[href]:not(.rclink)');
     if (rc && ln && rc.contains(ln)) return;  // (a link in a run's cell, to its build: it goes there, the run not opened)
     if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; app.runReveal = true; syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }
@@ -429,29 +410,10 @@ export function wireRunView() {
     if (!app.runData || app.runData.failed || app.runData.name !== app.runSel) return;  // (drawn for a study no longer the one chosen)
     const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '';
     if (act === 'closelog') return closeRun();
-    const trial = !!(app.runData && app.runData.trial), tw = trial ? 'trial ' : '';
-    if (act === 'cancel' && !confirm(`Cancel the ${tw}runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
-    const one = ['again1', 'reset1', 'cancel1', 'move1'].includes(act) && (runById(app.runData, app.runPick) || null);
-    if (app.runData && app.runData.kept && ['again', 'again1'].includes(act)) {  // (a kept trial's runs: tried again in the trial now)
-      const d = app.runData, k = d.kept, ki = d.kept_info || {};
-      const runs = act === 'again1' ? (one && one.run ? [one] : []) : d.runs.filter(r => r.run && (r.run.state === 'completed' || RUN_FAILED.includes(r.run.state)) && runIn(r));
-      if (!runs.length) return;
-      const reps = Math.max(ki.repeats || d.trial_repeats || 1, ...runs.map(r => r.rep)), warm = Math.min(ki.warmup ?? d.trial_warmup ?? 0, reps - 1);
-      const what = runs.length === 1 ? `${tT(runs[0].target)} · ${runs[0].slug}${reps > 1 ? ' · rep ' + runs[0].rep : ''}` : `the ${runs.length} runs${points.length ? ' of the chosen points' : ''}${onText}`;
-      const anew = d.trial_runs && JSON.stringify(ki.values || null) !== JSON.stringify(d.trial_values || null);
-      if (!confirm(`Try again ${what} of kept trial ${k} as trial runs of the trial now? They run with the study as it is now (${reps} repeat${reps > 1 ? 's' : ''}${warm ? `, ${warm} warm-up` : ''}${ki.values ? `, only ${valuesText(ki.values)}` : ''}, as kept trial ${k}). Kept trial ${k} stays as it is; ${anew ? `the trial now (of other values) is kept first and begun anew` : 'the trial now is kept first if they replace runs of it'}.`)) return;
-      runBusy.add(act); renderRun();
-      try {
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'try', trial: {repeats: reps, warmup: warm, values: ki.values || null}, runs: runs.map(x => ({target: x.target, slug: x.slug, rep: x.rep})), on: [...new Set(runs.map(x => x.target))]});
-        toast(`${r.runs} trial run(s) queued in the trial now${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
-        delete runKept[app.runSel]; app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute();
-        if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; } if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
-      } catch (e) { toastError(e); }
-      finally { runBusy.delete(act); await loadRun(true); }
-      return;
-    }
-    if (act === 'again' && trial && !confirm(`Try again the ${b.textContent.replace(/\D/g, '')} finished trial runs${points.length ? ' of the chosen points' : ''}${onText}? Each new one replaces the old one.`)) return;
-    if (act === 'run') {  // (the real runs: Run…: what goes in, the trials, the shared data)
+    if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
+    const one = ['again1', 'reset1', 'cancel1'].includes(act) && (runById(app.runData, app.runPick) || null);
+    const name1 = one ? `${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · ' + repSay(one) : ''}` : '';
+    if (act === 'run') {  // (Run…: what goes in, the shared data)
       const d = app.runData, news = d.runs.filter(r => !r.run && !r.problem);
       const needed = new Set(d.runs.filter(r => r.instance && !r.problem).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
       const c = await askRun(d, news.length ? 'fill' : 'more', d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length);
@@ -464,18 +426,17 @@ export function wireRunView() {
       finally { runBusy.delete(act); await loadRun(true); }
       return;
     }
-    if (act === 'again1' && (!one || !confirm(trial ? `Try ${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} again? The new run replaces its data: the files copied back and its values in the results.`
-      : `Run ${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} once more? A new run of it (of its points the study has), the next repeat of its point; this one stays as it ran.`))) return;
+    if (act === 'again1' && (!one || !confirm(`Run ${name1} once more? A new run of it (of its points the study has), the next repeat of its point; this one stays as it ran.`))) return;
     if (act === 'cancel1') {
-      if (!one || !confirm(`Cancel the ${tw}run ${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''}?`)) return;
+      if (!one || !confirm(`Cancel the run ${name1}?`)) return;
       runBusy.add(act); renderRun();
-      try { toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, {ids: [one.run.id], trial})).cancelled} ${tw}run cancelled`); }
+      try { toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, {ids: [one.run.id]})).cancelled} run cancelled`); }
       catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }
       return;
     }
-    if (act === 'reset1' && !trial) {  // (a real run; a trial run's: Delete trial data, below)
-      if (!one || !confirm(`Delete the run ${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''}? It cannot be undone. Deleted: its directory on ${mT(one.target.split('%')[0])} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.`)) return;
+    if (act === 'reset1') {
+      if (!one || !confirm(`Delete the run ${name1}? It cannot be undone. Deleted: its directory on ${mT(one.target.split('%')[0])} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.`)) return;
       runBusy.add(act); renderRun();
       try {
         const r = await api(`/api/run/${one.run.id}/reset`, {});
@@ -492,31 +453,8 @@ export function wireRunView() {
       if (!x || !(await verifyGate(x.on))) return;
       runBusy.add(act); renderRun();
       try {
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'try', trial: {repeats: x.repeats, warmup: x.warmup, values: x.values}, points: x.points, on: x.on, ...(x.runs ? {runs: x.runs} : {})});
-        toast(`${r.runs} trial run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
-      } catch (e) { toastError(e); }
-      finally { runBusy.delete(act); await loadRun(true); }
-      return;
-    }
-    if (act === 'move' || act === 'move1') {  // (trial runs real runs, or real runs trial runs)
-      const toReal = trial, what = toReal ? 'real' : 'trial';
-      let ids;
-      if (act === 'move1') {
-        if (!one || !one.run) return;
-        if (!confirm(`Make ${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · rep ' + one.rep : ''} ${toReal ? `a real run? The next repeat of its point in the real runs, in the results; ${app.runData.kept ? 'its files copied back move along (its directory on the machine is the trial\'s now)' : 'its directory on the machine and its files copied back move along'}.` : 'a trial run of the trial now? Out of the results, the first repeat of its point free in the trial; its directory on the machine and its files copied back move along.'}`)) return;
-        ids = [one.run.id];
-      } else {
-        ids = await askMoveRuns(app.runData);
-        if (!ids || !ids.length) return;
-      }
-      runBusy.add(act); renderRun();
-      try {
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/move`, {ids, to: what});
-        const n = r.moved.length;
-        toast(`${n ? `${n === 1 && act === 'move1' ? `${tT(one.target)} · ${one.slug}: now ${what} run, rep ${r.moved[0].rep}` : `${n} run${n > 1 ? 's' : ''} made ${what} runs`}` : 'Nothing moved'}${r.errors.length ? `; ${r.errors.join('; ')}` : ''}`, r.errors.length ? 12000 : 4000);
-        if (r.moved.some(x => x.id === app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute(); }
-        if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
-        if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
+        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'try', values: x.values, points: x.points, on: x.on});
+        toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
       } catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }
       return;
@@ -535,30 +473,7 @@ export function wireRunView() {
       finally { runBusy.delete(act); await loadRun(true); }
       return;
     }
-    if (act === 'deltrials' || act === 'reset1' && trial) {  // (a run's Delete trial data: the same, that run first)
-      if (act === 'reset1' && !one) return;
-      const which = await askDeleteTrials(app.runData, act === 'reset1' ? one : null);
-      if (!which || !which.length) return;
-      runBusy.add(act); renderRun();
-      try {
-        const whole = which.filter(w => w !== 'run'), msgs = [];
-        if (which.includes('run')) {
-          const r = await api(`/api/run/${one.run.id}/reset`, {});
-          msgs.push(`${tT(one.target)} · ${one.slug}${app.runData.kept ? ` (from kept trial ${app.runData.kept})` : ''}${r.error ? ` (but ${r.error})` : ''}`);
-        }
-        const r = whole.length ? await api(`/api/study/${encodeURIComponent(app.runSel)}/trials`, {delete: whole}) : null;
-        const bad = r && whole.includes('trial') ? r.machines.filter(m => m.error) : [];
-        if (runKept[app.runSel] && whole.includes(`kept:${runKept[app.runSel]}`)) delete runKept[app.runSel];
-        msgs.push(...whole.map(w => w === 'trial' ? 'the trial now' : w.replace(':', ' ')));
-        toast(bad.length ? `Trial data deleted, but not on ${bad.map(m => `${tT(m.machine)} (${m.error})`).join(', ')}: Delete trial data again later` : `Deleted: ${msgs.join(', ')}`, bad.length ? 10000 : 3000);
-        app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute();
-        if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
-        if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
-      } catch (e) { toastError(e); }
-      finally { runBusy.delete(act); await loadRun(true); }
-      return;
-    }
-    if ((act === 'again' || act === 'again1') && !(await verifyGate(act === 'again1' ? [one.target] : on))) return;
+    if (act === 'again1' && !(await verifyGate([one.target]))) return;
     const repin = act === 'build' && app.runData && movedPins(app.runData).length ? await askBuildCommits(app.runData) : [];
     if (!repin) return;
     const name = app.runSel, tab = app.runTab;
@@ -569,11 +484,11 @@ export function wireRunView() {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/build`, chosen.length ? {repin, builds: chosen} : {repin, points, on});
         toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
         if (app.runSel === name && app.runTab === tab && !formDirty() && !postDirty() && !plotDirty()) { app.runTab = 'builds'; syncRoute(); }  // (gone elsewhere meanwhile, or changes not saved: it stays)
-      } else if (act === 'again' || act === 'again1') {
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {...(act === 'again1' ? {mode: 'again', runs: [{target: one.target, slug: one.slug, rep: one.rep}]} : {mode: act, points, on}), ...(trial ? {trial: true} : {})});
-        toast(`${r.runs} ${tw}run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+      } else if (act === 'again1') {
+        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'again', runs: [one.run.id]});
+        toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
       } else if (act === 'cancel') {
-        toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, {points, on, trial})).cancelled} ${tw}run(s) cancelled`);
+        toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, {points, on})).cancelled} run(s) cancelled`);
       } else if (act === 'poll') await api(`/api/study/${encodeURIComponent(app.runSel)}/poll`, {});
     } catch (e) { toastError(e); }
     finally { runBusy.delete(act); await loadRun(true); }

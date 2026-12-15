@@ -467,10 +467,11 @@ class EnvRenameTest(YardCase):
     demo, study = self.sb.cfg_dir / "codes" / "demo.toml", self.sb.studies / "demo" / "study.toml"
     study.write_text(study.read_text().replace('targets = ["local%default"]', 'targets = ["local%default"]  # where'))
     files = [self.sb.cfg_dir / "codes" / "oncode.toml", study, demo, self.sb.cfg_dir / "machines" / "local.toml"]
-    run, trial = self.run_row("demo"), self.run_row("demo#trial")
-    for d in (self.sb.studies / "demo" / "runs", self.sb.studies / "demo" / "trial" / "runs"):
-      (d / "local@default" / "n=1" / "r1").mkdir(parents=True)
-      (d / "local@default" / "n=1" / "r1" / "stdout").write_text("ok\n")
+    run, again = self.run_row("demo"), self.run_row("demo")
+    d = self.sb.studies / "demo" / "runs"
+    for r in (run, again):
+      (d / "local@default" / "n=1" / str(r)).mkdir(parents=True)
+      (d / "local@default" / "n=1" / str(r) / "stdout").write_text(f"ok {r}\n")
     # the draft: every file, with what changes in it; nothing written
     before = [(f.read_text(), f.stat().st_mtime_ns) for f in files]
     r = self.y.config_draft("machines", "local", form=self.local_gnu(), renames={"default": "gnu"})
@@ -499,10 +500,10 @@ class EnvRenameTest(YardCase):
     self.assertEqual(self.versions("codes", "demo")[-1]["origin"], "found")
     self.assertEqual(self.y.history("codes", "oncode")["versions"][0]["how"], "rename")
     # its runs: the rows, the directories copied back
-    self.assertEqual([x["target"] for x in self.y.q("SELECT target FROM runs WHERE id IN (?, ?)", (run, trial))], ["local%gnu"] * 2)
-    for d in (self.sb.studies / "demo" / "runs", self.sb.studies / "demo" / "trial" / "runs"):
-      self.assertTrue((d / "local@gnu" / "n=1" / "r1" / "stdout").is_file())
-      self.assertFalse((d / "local@default").exists())
+    self.assertEqual([x["target"] for x in self.y.q("SELECT target FROM runs WHERE id IN (?, ?)", (run, again))], ["local%gnu"] * 2)
+    for r in (run, again):
+      self.assertEqual((d / "local@gnu" / "n=1" / str(r) / "stdout").read_text(), f"ok {r}\n")
+    self.assertFalse((d / "local@default").exists())
     self.assertEqual(self.y.study("demo").target_list, ["local%gnu"])
     self.assertEqual(self.y.config_view()["machines"]["local"]["env_named"],
                      {"gnu": {"codes": ["oncode"], "studies": [{"id": "demo", "title": "demo"}]}})
@@ -553,15 +554,21 @@ class EnvRenameTest(YardCase):
           self.y.save_entity("machines", "local", form=self.local_gnu(), renames={"default": "gnu"})
         self.assertEqual(list(self.y.config().machines["local"]["envs"]), ["default"])
 
-  def test_run_already_on_the_new_target_stays(self):
+  def test_the_new_target_has_runs_of_the_point(self):
+    """They go along all the same, into the directories the new target has; files still to move: to the new one's."""
     a, b = self.run_row("demo"), self.run_row("demo", "local%gnu")
+    d = self.sb.studies / "demo" / "runs"
+    for t, r in (("local@default", a), ("local@gnu", b)):
+      (d / t / "n=1" / str(r)).mkdir(parents=True)
+      (d / t / "n=1" / str(r) / "stdout").write_text(f"{r}\n")
+    self.y.x("INSERT INTO moves (run, old_run, old_study, old_rep, src, dest, done) VALUES (?, ?, 'demo', 1, 'x', ?, 0)", (a, a, f"runs/local@default/n=1/{a}"))
     runs = {}
-    with self.assertLogs("shipyard", "WARNING") as logs:
-      self.y.rename_machine("local%default", "local%gnu", runs)
-    self.assertEqual(runs, {"moved": 0, "left": 1})
-    self.assertIn(f"run {a} (demo local%default/n=1/r1) stays on local%default", logs.output[0])
-    self.assertEqual([x["target"] for x in self.y.q("SELECT target FROM runs WHERE id IN (?, ?) ORDER BY id", (a, b))],
-                     ["local%default", "local%gnu"])
+    self.y.rename_machine("local%default", "local%gnu", runs)
+    self.assertEqual(runs, {"moved": 1})
+    self.assertEqual([x["target"] for x in self.y.q("SELECT target FROM runs WHERE id IN (?, ?)", (a, b))], ["local%gnu"] * 2)
+    self.assertEqual([(d / "local@gnu" / "n=1" / str(r) / "stdout").read_text() for r in (a, b)], [f"{a}\n", f"{b}\n"])
+    self.assertFalse((d / "local@default").exists())
+    self.assertEqual(self.y.q("SELECT dest FROM moves WHERE run=?", (a,))[0]["dest"], f"runs/local@gnu/n=1/{a}")
 
 
 class ConfigDraftTest(YardCase):

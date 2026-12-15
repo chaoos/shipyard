@@ -12,8 +12,8 @@ from pathlib import Path
 from ..hub import NotFound
 from ..common import MARK, read_end
 from ..capture import MANIFEST as CAPTURES, parse_captures
-from ..studies import (KEPT, point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
-                       FINAL, point_dir_of, split_key, kept_of, RUN_SCRIPT)
+from ..studies import (point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
+                       FINAL, Study, point_dir_of, RUN_SCRIPT)
 from .helpers import RUN_FILES_SHOWN
 
 
@@ -23,13 +23,14 @@ class Browsing:
   SHARED_TAB = "@shared/"  # (a file of the run's shared directory, as run_log names it)
 
   def run_info(self, run_id) -> dict:
-    """A run by its id alone (#/run/ID): {id, study, trial, kept, target, slug, rep, state}, its study's name, trial
-    True of a trial's run (the trial now, or a kept one: kept K)."""
-    r = self.one("SELECT id, study, target, slug, rep, state FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
-    name, t = split_key(r["study"])
-    if name not in self.studies():
-      raise NotFound(f"No run {run_id}: its study {name} is gone")
-    return {**r, "study": name, "trial": bool(t), "kept": kept_of(t)}
+    """A run by its id alone (#/run/ID): {id, study, target, slug, rep (its place among those of its point that count;
+    None: it does not), state}. The id a further copy of it had before (a trial kept aside): the run's."""
+    get = "SELECT id, study, target, slug, state FROM runs WHERE id="
+    r = (self.q(get + "?", (run_id,)) or [None])[0] or self.one(get + "(SELECT run FROM moves WHERE old_run=?)", (run_id,), f"No run {run_id}")
+    s = self.studies().get(r["study"])
+    if s is None:
+      raise NotFound(f"No run {run_id}: its study {r['study']} is gone")
+    return {**r, "rep": self.run_states(s)[r["id"]]["rep"] if isinstance(s, Study) else None}
 
   def run_log(self, run_id, nbytes=20000, file=None) -> dict:
     """run_files_log, and the files of the run's shared directory ({shared_dir}, on the machine: shared with other
@@ -84,13 +85,12 @@ class Browsing:
 
   def browse_root(self, r, where: str):
     """(the directory, the machine or None) a run's files are browsed in: local, its files copied back; machine, its
-    directory there; shared, its shared directory there (a kept trial: copied back only, its directory on the machine is
-    the trial's now)."""
+    directory there (not one that is another run's now); shared, its shared directory there."""
     if where == "local":
       return self.local_run_dir(self.study(r["study"]), r), None
-    if KEPT in r["study"]:
-      raise ValueError("a run of a kept trial: only its files copied back (its directory on the machine is the trial's now)")
     if where == "machine":
+      if r["dir_gone"]:
+        raise NotFound("only its files copied back: its directory on the machine is another run's now")
       if not r["run_dir"]:
         raise NotFound("it has no directory on the machine yet")
       return r["run_dir"], self.machine(r["target"])
@@ -117,11 +117,10 @@ class Browsing:
         out.append("local")
     except (ValueError, NotFound):
       pass
-    if KEPT not in r["study"]:
-      if r["run_dir"]:
-        out.append("machine")
-      if json.loads(r["run_env"] or "{}").get("shared_dir"):
-        out.append("shared")
+    if r["run_dir"] and not r["dir_gone"]:
+      out.append("machine")
+    if json.loads(r["run_env"] or "{}").get("shared_dir"):
+      out.append("shared")
     return out
 
   def run_ls(self, run_id, where=None, rel="", q="", deep=False) -> dict:
@@ -287,8 +286,8 @@ class Browsing:
     calls (captures: parse_captures), where its job.sh is (script: local, machine or None) and, with file, the end of
     that one: what was collected once it ended, else from its machine."""
     r = self.one("SELECT * FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
-    # (its job.sh on the machine; a kept trial's directory there is the trial's now: a newer run's job.sh, maybe)
-    machine_script = "machine" if r["run_dir"] and KEPT not in r["study"] else None
+    # (its job.sh on the machine, if its directory there is still its own)
+    machine_script = "machine" if r["run_dir"] and not r["dir_gone"] else None
     out = {"state": r["state"], "stdout": "", "stderr": "", "files": [], "source": self.run_source(r), "script": machine_script}
     if file and (file.startswith("/") or ".." in Path(file).parts or file in RESERVED_FILES):
       raise ValueError(f"not a file of the run: {file}")
@@ -318,7 +317,7 @@ class Browsing:
       except (ValueError, NotFound):
         if file:
           raise
-    if not r["run_dir"]:
+    if not r["run_dir"] or r["dir_gone"]:
       return out
     d = shlex.quote(r["run_dir"])
     # (the files, each with its size and whether it is text: not empty, under 50 MB, text (looked at for the first 300 of those))

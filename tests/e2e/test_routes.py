@@ -243,12 +243,13 @@ class RoutesTest(Runs, PageTest):
     self.assertEqual(self.hash(pg), f"#/runs/demo/run/{rid}")
 
   def test_run_by_id(self):
-    """#/run/ID: its study's route in its place (a trial's with ?trial), the run shown; a run not there: said, the
+    """#/run/ID: its study's route in its place, the run shown; a run not there: said, the
     studies."""
-    real = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"]
+    first = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"]
     self.try_("demo", "n=1")
     rid = self.wait_final("demo", "n=1")["id"]
-    for i, want in ((rid, f"#/runs/demo/run/{rid}?trial"), (real, f"#/runs/demo/run/{real}")):
+    self.assertGreater(rid, first)
+    for i, want in ((rid, f"#/runs/demo/run/{rid}"), (first, f"#/runs/demo/run/{first}")):
       with self.subTest(run=i):
         pg = self.open(f"#/run/{i}")
         pg.wait_for_function(f"() => location.hash === '{want}'")
@@ -261,7 +262,7 @@ class RoutesTest(Runs, PageTest):
     pg.evaluate(f"location.hash = '#/run/{rid}'")
     expect(pg.locator("#run-view")).to_contain_text(f"loading run {rid}")
     pg.keyboard.press("Escape")
-    pg.wait_for_function(f"() => location.hash === '#/runs/demo/run/{rid}?trial'")
+    pg.wait_for_function(f"() => location.hash === '#/runs/demo/run/{rid}'")
     expect(pg.locator(f'#run-view td.rc.sel[data-rid="{rid}"]')).to_have_count(1)
     pg = self.open("#/run/999999")
     expect(pg.locator(".toast[role=alert]")).to_contain_text("No run 999999")

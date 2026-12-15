@@ -169,9 +169,9 @@ class RouteTest(unittest.TestCase):
   def test_round_trips(self):
     """Each hash as written is the one its route writes, and its route read again is the same route."""
     for h in ("#atl:bad@scratchm%25default", "#/build/12?tab=env", "#?q=quda&st=failed", "#/runs/demo/settings/script",
-              "#/runs/demo/run/7?trial", "#/runs/demo?kept=2", "#/config/codes/demo/where", "#/config/machines/_new",
+              "#/runs/demo/run/7", "#/config/codes/demo/where", "#/config/machines/_new",
               "#/runs/+new", "#", "#demo@local%25default?tab=why&q=demo%20x&m=local,3&c=demo", "#/runs", "#/runs/demo/plot",
-              "#/runs/demo/verify", "#/runs/demo/verify?trial",
+              "#/runs/demo/verify",
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history"):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), h)
@@ -179,11 +179,9 @@ class RouteTest(unittest.TestCase):
 
   def test_routes(self):
     self.assertEqual(self.parse("#/run/124"), {"view": "runid", "run": 124})
-    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "runs", "step": None, "run": None,
-                                                "trial": False, "kept": None})  # (an old link of a study)
+    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "runs", "step": None, "run": None})  # (an old link of a study)
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
     self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
-    self.assertEqual(self.parse("#/runs/demo?kept=2")["trial"], True)
     self.assertEqual(self.parse("#/runs/demo/verify")["tab"], "verify")
     self.assertEqual(self.parse("#/config/machines/_new"), {"view": "config", "kind": "machines", "name": None, "isNew": True, "tab": "form",
                                                             "step": None})
@@ -197,7 +195,9 @@ class RouteTest(unittest.TestCase):
     for h, want in (("#/runs/demo/settings/where", "#/runs/demo/settings"), ("#/config/codes/demo/code", "#/config/codes/demo"),
                     ("#/build/3?tab=log", "#/build/3"), ("#?st=bogus&tab=nope", "#"), ("#?tab=env&q=x", "#?q=x"), ("#/runs/demo/runs", "#/runs/demo"),
                     ("#/runs/demo/plot/x", "#/runs/demo/plot"), ("#/config/machines/local/where", "#/config/machines/local"),
-                    ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default")):
+                    ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default"),
+                    # (links of before one pool of runs: the study)
+                    ("#/runs/demo?trial", "#/runs/demo"), ("#/runs/demo?kept=2", "#/runs/demo"), ("#/runs/demo/run/7?trial", "#/runs/demo/run/7")):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), want)
     self.assertEqual(run_js("lib/route.js", "m.formatRoute({view: 'builds', cell: null, q: 'a b', st: 'all'})"), "#?q=a%20b")
@@ -265,8 +265,7 @@ class RunFactsTest(unittest.TestCase):
 
 
 class CountChipsTest(unittest.TestCase):
-  """A study's counts as the list and its header show them: one order, the outdated and gone runs apart, the kept
-  trials' runs in one chip."""
+  """A study's counts as the list and its header show them: one order, the outdated and gone runs apart."""
 
   def setUp(self):
     need_node(self)
@@ -288,21 +287,8 @@ class CountChipsTest(unittest.TestCase):
     self.assertNotIn("completed", re.sub(r'title="[^"]*"', "", got))
     self.assertLess(got.index("4 outdated"), got.index("4 to run"))
 
-  def test_kept(self):
-    got = self.chips("{completed: 1}, {kept: {completed: 3, failed: 1}}")
-    self.assertRegex(got, r'<span class="badge keptchip" title="[^"]*3 completed, 1 failed[^"]*">\+4 kept</span>')
-    self.assertNotIn("kept", self.chips("{completed: 1}, {kept: {}}"))
-
   def test_gone(self):
     self.assertIn("1 no longer in the study", self.chips("{gone: 1}"))
-
-  def test_outdated_of_a_trial(self):
-    """A trial's outdated runs are in its results all the same: its chip does not say they are left out."""
-    self.assertIn("not in results.csv", self.chips("{outdated: 1}"))
-    got = self.chips("{outdated: 1}, {trial: true}")
-    self.assertIn("1 outdated", got)
-    self.assertNotIn("not in results.csv", got)
-    self.assertIn("in the trial's results all the same", got.replace("&#39;", "'"))
 
   def test_small(self):
     self.assertIn('class="chips counts small"', self.chips("{new: 1}, {small: true}"))

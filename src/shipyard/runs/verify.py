@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from ..hub import EOF
 from ..names import as_word
-from ..studies import split_key, uenv_run, SKIP_LINE, script_header_end, job_script
+from ..studies import uenv_run, SKIP_LINE, script_header_end, job_script
 from .helpers import cells_of, view_of, on_target
 
 if TYPE_CHECKING:
@@ -125,7 +125,7 @@ class Verifying:
         for c, t, i in cells_of(run["code"], run["target"], run["instance"]):
           b = self.built(c, t, i)
           u["builds"][f"{c}:{i}"] = b["id"] if b else None
-        rr = self.resolve_run(s, run, ROOT, None)
+        rr = self.resolve_run(s, dict(run, id="new"), ROOT, None)
         u["rr"] = rr
         vs = view_of(s, run)
         u["view"] = vs
@@ -160,7 +160,7 @@ class Verifying:
   def verify_state(self, name, on=None) -> dict:
     """The study's verification (nothing is asked of the machines): {units: [{target, instance, state (verified,
     failed, outdated, not verified, not built), at, result, programs, problem}], ok: all verified}."""
-    s = self.study(split_key(name)[0])
+    s = self.study(name)
     rows = {(r["target"], r["unit"]): r for r in self.q("SELECT * FROM verifications WHERE study=?", (s.name,))}
     conns, units = self.connections(), []  # (as the page's connections have them, at most 5 s old: no ssh here)
     for u in self.verify_units(s, on):
@@ -194,7 +194,7 @@ class Verifying:
     set checked, each program it launches found and ldd run on it (the same check of several builds: once).
     Remembered per machine and build; a machine not connected: nothing checked, the last check kept (its unit's
     error: why). -> verify_state."""
-    s = self.study(split_key(name)[0])
+    s = self.study(name)
     todo = [u for u in self.verify_units(s, on) if not units or [u["target"], u["instance"]] in units]
     conn = {}
     preps = [self.verify_prep(u, conn) for u in todo]

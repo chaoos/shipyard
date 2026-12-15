@@ -4,7 +4,6 @@ from __future__ import annotations
 import gzip
 import json
 import mimetypes
-import re
 import time
 from pathlib import Path
 
@@ -17,13 +16,6 @@ from .status import brief
 
 
 # --- Web server ---------------------------------------------------------------------------------------
-
-def trial_arg(v):
-  """The trial a request is of: False (the study's runs), True (its trial: 1, true) or "kept:K" (a kept trial)."""
-  if v is True or v in ("1", "true"):
-    return True
-  return v if isinstance(v, str) and re.fullmatch(r"kept:\d+", v) else False
-
 
 def repin_arg(x):
   """repin: true (all the study's pins), a list of them (CODE:VARIANT[@REF]), or none."""
@@ -371,23 +363,21 @@ class Handler(BaseHandler):
 
   def get_study(self, arg, name):
     try:
-      self.send_json(self.hub.study_plan(name, trial_arg(arg.get("trial"))))
+      self.send_json(self.hub.study_plan(name))
     except ValueError as e:
       self.send_json({"name": name, "error": str(e)})
 
   def get_study_download(self, arg, name, file):
     """The study's results.csv or summary.csv, as a file to save (STUDY-results.csv)."""
-    trial = trial_arg(arg.get("trial"))
-    p = self.hub.study(name, trial).results_dir / file
+    p = self.hub.study(name).results_dir / file
     if not p.is_file():
       raise NotFound(f"{name}: no {file} yet")
-    tag = f"trial-{trial.replace(':', '')}-" if isinstance(trial, str) else "trial-" if trial else ""
-    self.send_path(p, "text/csv; charset=utf-8", name=f"{name}-{tag}{file}", attachment=True)
+    self.send_path(p, "text/csv; charset=utf-8", name=f"{name}-{file}", attachment=True)
 
   def post_study_submit(self, arg, name):
     self.send_json(self.hub.submit_study(name, arg.get("mode", "fill"), repin_arg(arg.get("repin")), arg.get("points") or None,
-                                         arg.get("runs") or None, arg.get("on") or None, arg.get("trial") or None,
-                                         arg.get("batch") or None))
+                                         arg.get("runs") or None, arg.get("on") or None, arg.get("batch") or None,
+                                         arg.get("values") or None))
 
   def get_study_verify(self, arg, name):  # (tab Verify: what is verified where; asks the machines nothing)
     on = arg.get("on")
@@ -402,7 +392,7 @@ class Handler(BaseHandler):
 
   def post_study_process(self, arg, name):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"),
-                                            bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None, trial_arg(arg.get("trial")),
+                                            bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None,
                                             arg.get("target") or None, arg.get("reps") or None,
                                             arg.get("code") or None, bool(arg.get("outdated"))))
 
@@ -422,19 +412,15 @@ class Handler(BaseHandler):
     self.send_json(self.hub.save_post(name, arg.get("post") or {}))
 
   def post_study_cancel(self, arg, name):
-    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None, trial_arg(arg.get("trial")) is True,
+    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None,
                                                        [int(x) for x in arg.get("ids") or []] or None)})
 
   def post_study_runs(self, arg, name):
     d = arg.get("delete")
     self.send_json(self.hub.runs_kept(name, [int(x) for x in d] if isinstance(d, list) else None))
 
-  def post_study_move(self, arg, name):
-    self.send_json(self.hub.move_runs(name, [int(x) for x in arg.get("ids") or []], str(arg.get("to") or "")))
-
-  def post_study_trials(self, arg, name):
-    d = arg.get("delete")  # (true: all; a list: those of trial, kept:K)
-    self.send_json(self.hub.study_trials(name, [str(x) for x in d] if isinstance(d, list) else bool(d)))
+  def post_study_dont_count(self, arg, name):  # (runs: [[id, a point of it or null]]; off: not to count any more)
+    self.send_json({"changed": self.hub.dont_count(name, arg.get("runs") or [], bool(arg.get("off", True)))})
 
   def post_study_poll(self, arg, name):
     self.hub.poll_runs(name)
@@ -521,9 +507,8 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/delete", Handler.post_study_delete),
   ("POST", r"/api/study/([\w.-]+)/submit", Handler.post_study_submit),
   ("POST", r"/api/study/([\w.-]+)/shared", Handler.post_study_shared),
-  ("POST", r"/api/study/([\w.-]+)/trials", Handler.post_study_trials),
   ("POST", r"/api/study/([\w.-]+)/runs", Handler.post_study_runs),
-  ("POST", r"/api/study/([\w.-]+)/move", Handler.post_study_move),
+  ("POST", r"/api/study/([\w.-]+)/dont_count", Handler.post_study_dont_count),
   ("POST", r"/api/study/([\w.-]+)/cancel", Handler.post_study_cancel),
   ("POST", r"/api/study/([\w.-]+)/build", Handler.post_study_build_runs),
   ("GET", r"/api/study/([\w.-]+)/verify", Handler.get_study_verify),

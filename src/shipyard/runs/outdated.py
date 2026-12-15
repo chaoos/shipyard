@@ -12,7 +12,7 @@ from ..common import MARK
 from ..logs import fingerprint_diff
 from ..params import recipe_id, split_instance
 from ..render import build_paths
-from ..studies import KEPT, split_multi
+from ..studies import split_multi
 from .helpers import code_of, FP_PARTS, files_fp, own_files, run_norm, run_fp, run_texts, udiff, recipe_lines
 
 if TYPE_CHECKING:
@@ -22,14 +22,15 @@ if TYPE_CHECKING:
 class Outdated:
   """Yard: why a run is outdated."""
 
-  def run_outdated(self, s: Study, row, inst, cell, fps, detail: list | None = None) -> list[str]:
+  def run_outdated(self, s: Study, row, inst, point=None, detail: list | None = None) -> list[str]:
     """Why a run (row) is not as it would be submitted now (none: it is; one without a fingerprint: it never got as far):
     the build it runs (inst: its instance now, of the run's points), built anew since (another build of its instance,
     other than it: its environment's fingerprint differs), its job script and files, run environment, sbatch options.
     A build not up to date (e.g. its clone moved on) is the build's: its runs are outdated once it is built anew;
     a study that pins its commits and was pinned anew since: at once (the commit it ran is not the study's).
-    cell: unused (kept for callers). fps: {(target, slug, rep): the fingerprint now} (worked out once). detail: a
-    list to get, of each reason, what changed (outdated_detail: {why, kind, …})."""
+    point: what it is of now (run_states: the study's values of its point; default: as it ran): its job script is worked
+    out with them, with its own names and its own {repeat} (the fingerprint is kept until the configuration or the study
+    changes). detail: a list to get, of each reason, what changed (outdated_detail: {why, kind, …})."""
     run_env = json.loads(row["run_env"] or "{}")
     fp = run_env.get("fp")
     if not inst:
@@ -73,30 +74,27 @@ class Outdated:
             if detail is not None:
               detail.append({"why": why[-1], "kind": "pin", "code": c, "then": self.commit_brief(c, had), "now": self.commit_brief(c, want),
                              "between": self.commits_between(c, had, want)})
-    k = (row["target"], row["slug"], row["rep"])
-    cache = getattr(self, "_fp_now", {})  # (until the configuration or the study changes)
-    cfg = self.config()  # (the run itself too: a trial run of the same slug and repeat (trial_states, as the study is now) has other points)
-    ck = (s.key, row["study"], k, run_env.get("ran_rep"), row["point"], row["points"], inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])))
-    if k not in fps and ck in cache and detail is None:
-      fps[k] = cache[ck]
+    point = {"slug": row["slug"], "values": point["values"], "subs": point.get("subs") and [
+      {"slug": x["slug"], "values": x["values"]} for x in point["subs"]]} if point else \
+      {"slug": row["slug"], "values": json.loads(row["point"] or "{}"), "subs": json.loads(row["points"] or "null")}
+    cache, cfg = self.__dict__.setdefault("_fp_now", {}), self.config()
+    k = (s.name, row["target"], row["rep"], json.dumps(point), inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])))
     rr = root = None
-    if k not in fps or detail is not None:
+    if k not in cache or detail is not None:
       try:
         m = self.machine(row["target"])
         root = self.root(m, resolve=False) or m.root_expr
-        run = {"target": row["target"], "instance": inst, "rep": run_env.get("ran_rep", row["rep"]), "res": {},
-               "point": {"slug": row["slug"], "values": json.loads(row["point"] or "{}"), "subs": json.loads(row["points"] or "null")}}
-        rr = self.resolve_run(s, run, root, None)
-        fps[k] = run_fp(rr, root)
+        rr = self.resolve_run(s, {"id": row["id"], "target": row["target"], "instance": inst, "rep": row["rep"], "res": {}, "point": point}, root, None)
+        now = run_fp(rr, root)
       except Exception:
-        fps[k] = None
+        now = None
       if len(cache) > 20000:
         cache.clear()
-      cache[ck] = fps[k]
-      self._fp_now = cache
-    if fps[k]:
-      changed = [part for part in FP_PARTS if fp.get(part) != fps[k][part]]
-      if "script" in changed and self.own_fp(run_env) == fps[k]["script"]:  # (the lines shipyard adds, counted when it was submitted)
+      cache[k] = now
+    now = cache.get(k) if detail is None else now
+    if now:
+      changed = [part for part in FP_PARTS if fp.get(part) != now[part]]
+      if "script" in changed and self.own_fp(run_env) == now["script"]:  # (the lines shipyard adds, counted when it was submitted)
         changed.remove("script")
       why += [f"{FP_PARTS[part]} changed" for part in changed]
       if detail is not None and changed and rr:
@@ -169,9 +167,9 @@ class Outdated:
 
   def run_files_there(self, row, names) -> dict | None:
     """The files of a run (names) as written into its directory on the machine when it was submitted: {name: text
-    (none: not there)}; None: its directory is not there (or another run's: a kept trial's), or the machine not
+    (none: not there)}; None: its directory is not there (or another run's now: dir_gone), or the machine not
     reachable."""
-    if KEPT in row["study"] or not row["run_dir"] or not names:
+    if row["dir_gone"] or not row["run_dir"] or not names:
       return None
     q = shlex.quote
     try:
@@ -252,29 +250,14 @@ class Outdated:
     submitted, settings: the study's version it was made from (history_ref)}, items}."""
     row = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),), f"No run {run_id}")
     s = self.study(row["study"])
-    runs, _ = self.runs_of(s)
-    inst, gone, e = None, None, None
-    if s.trial:
-      run = next((r for r in runs if r["target"] == row["target"] and r["point"]["key"] == row["pkey"]), None) or \
-        next((r for r in runs if r["target"] == row["target"] and r["point"]["slug"] == row["slug"]), None)
-      if run:
-        inst = self.narrow_run(s, run, json.loads(row["points"] or "null"))[0]
-      else:
-        gone = self.gone_why(s, row, runs)
-    else:
-      entries, _ = self.real_plan(s, runs, [row], None)
-      e = next((x for x in entries if x["row"] is not None), None)
-      if e:
-        inst = e["instance"] or e["group_inst"]
-      else:
-        gone = self.gone_why(s, row, runs)
-    items = []
-    if gone:
-      items.append({"why": f"no longer in the study: {gone}", "kind": "gone"})
+    states = self.run_states(s)  # (of all: its place among them)
+    e, items = states[row["id"]], []
+    if e["gone"]:
+      items.append({"why": f"no longer in the study: {e['gone']}", "kind": "gone"})
     elif row["state"] not in ("waiting", "submitting"):
-      self.run_outdated(s, row, inst, None, {}, detail=items)
-      if e and e.get("subs_gone"):  # (a run of several points: of them, those the study no longer has)
+      self.run_outdated(s, row, e["instance"], e["point"], detail=items)
+      if e["subs_gone"]:  # (a run of several points: of them, those the study no longer has)
         items.append({"why": f"of its points, no longer the study's: {', '.join(e['subs_gone'])}", "kind": "gone"})
-    return {"run": {"id": row["id"], "target": row["target"], "slug": row["slug"], "rep": row["rep"], "state": row["state"],
+    return {"run": {"id": row["id"], "target": row["target"], "slug": row["slug"], "rep": e["rep"], "state": row["state"],
                     "submitted": row["submitted"], "variant": row["variant"], "settings": self.history_ref(row.get("settings"))},
             "items": items}

@@ -42,12 +42,9 @@ class StudyPoints:
     groups = [[dict(zip(g, row)) for row in zip(*g.values())] for g in self.zip_groups.values() if g]
     rows = [{k: v for part in parts for k, v in part.items()} for parts in itertools.product(*groups)]  # (each group's rows, crossed)
     out, problems = [], []
-    tv = getattr(self, "try_values", None) or {}  # (a trial of some values only: the points of those)
     for cv, combo in itertools.product(self.lead_pairs(), itertools.product(*lead.values(), *self.axes.values())):
       for row in rows:
         axes = cv | dict(zip(names, combo)) | row
-        if tv and any(n in axes and axes[n] not in vs for n, vs in tv.items()):
-          continue
         p, problem = dict(axes), None
         try:
           self.derive(p)
