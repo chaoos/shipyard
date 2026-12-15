@@ -252,9 +252,10 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     for pat in (self.profile or {}).get("collect", []):
       if pat not in self.collect:
         self.collect.append(pat)
-    self.outputs = check_outputs(d.get("output", []), self.name)
-    self.output_paths = {o["name"]: o["path"] for o in self.outputs}
-    self.extract = check_extract(d.get("extract", []), self.name)
+    self.outputs = check_outputs(d.get("output", []), self.name, [f["name"] for f in self.files])
+    self.output_paths = {k: o["path"] for o in self.outputs for k in (o.get("there"), o["name"]) if k}  # (in the run's directory; one written elsewhere by its path too)
+    self.output_there = {k: o["there"] for o in self.outputs if "there" in o for k in (o["there"], o["name"])}
+    self.extract = check_extract(d.get("extract", []), self.name, self.output_paths)
     for e in self.extract:  # (code: taken from that code's runs only; a name taken of each code is one column)
       self.code_key(e, e["name"])
     files = list(STD_FILES) + [o["name"] for o in self.outputs]
@@ -282,7 +283,7 @@ class Study(StudyViews, StudyChecks, StudyPoints):
       raise ValueError(f"{self.name}: {', '.join(twice)}: a column twice (values taken, derived columns, files kept)")
     for o in self.outputs:
       try:
-        self.check_ph(o["path"], f"output file {o['name']}: {o['path']!r}")
+        self.check_ph(o.get("there") or o["path"], f"output file {o['name']}: {o.get('there') or o['path']!r}", ("repeat",) if "there" in o else ())
       except ValueError as x:
         raise ValueError(f"{self.name}: {x}") from None
       for glob_pat in collect_globs(o["path"]):

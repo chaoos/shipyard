@@ -148,7 +148,7 @@ function jobHtml(p) {
   out += j.sbatch.map(o => line(`<span class="tk" style="--c:var(${col(o.layer)})" title="${esc(hist(o))}">${sb}${toks(o.tokens)}</span>${o.events.length > 1 ? `<span class="jrep" title="${esc(hist(o))}" data-d="replaces ${esc(o.events.slice(0, -1).map(e => e.text.split('=').slice(1).join('=') || e.text).reverse().join(', '))}"></span>` : ''}`, o.layer)).join('');
   out += `\n<span class="jc"># 1. this run, its own directory (task table: tasks/INDEX.sh, by the array index)</span>\n`;
   out += line(`<span class="tk" style="--c:var(${col(L.findIndex(l => l.name.startsWith('this run')))})">cd ${esc(j.run_dir)}</span>`, L.findIndex(l => l.name.startsWith('this run')));
-  out += `<span class="jc"># 2. the run's script: ${esc('job.sh')} in its directory, run there with: bash job.sh; its {env} loads the environment${jobFilled ? '' : ' (tick “placeholders filled in” to see it)'}</span>\n<span class="jsep"></span>`;
+  out += `<span class="jc"># 2. the run's script: ${esc('job.sh')} in its directory, run there with: bash job.sh; its {env} loads the environment${jobFilled ? '' : ' (tick “placeholders filled in” to see it)'}${(j.outputs || []).length ? `; when it ends, shipyard copies ${esc(j.outputs.join(', '))} into its directory (the lines it adds: in its job.sh, below)` : ''}</span>\n<span class="jsep"></span>`;
   // a # shipyard: for block (values in one run, several builds of a code): open, each copy with its own values (as
   // job.sh has them, after a comment naming it); closed, as written; the caret before it switches
   const treeHtml = (items, path) => {
@@ -264,7 +264,13 @@ function buildText(b) {
   return `# the build this run needs: ${b.instance}\n# what the study changes: ${b.changes}\n` +
     Object.entries(b.scripts || {}).map(([k, t]) => `\n# ---------- ${what[k] || k}\n${t}`).join('');
 }
-export const outName = p => String(p || '').split('/').pop().replace(/\{[^}]*\}|[*?]/g, '').replace(/[._-]+(?=\.|$)/g, '').replace(/\.[^.]*$/, '');
+// An output file's path outside the run's directory (/…, ~/…, $VAR/…): shipyard copies it there when the job script ends
+export const elsewhere = p => /^\s*[/~$]/.test(p || '');
+export function outCopiesHtml(f) {  // (below the job script: the lines it gets for them)
+  const ps = ((f && f.outputs) || []).map(o => (o.path || '').trim()).filter(elsewhere);
+  return ps.length ? `Shipyard adds lines to it: when it ends, ${ps.map(p => `<code>${esc(p)}</code>`).join(', ')} ${ps.length > 1 ? 'are' : 'is'} copied into the run's directory (tab <a data-sftab="outputs">Output</a>). They do not count for whether a run is outdated.` : '';
+}
+export const outName = p => String(p || '').split('/').pop().replace(/\$?\{[^}]*\}|\$\w+|[*?]/g, '').replace(/[._-]+(?=\.|$)/g, '').replace(/\.[^.]*$/, '');
 export function outFileSelect(cur, attr, title) {  // stdout, stderr and the output files (a file of before: as it is)
   const outs = ((app.runForm && app.runForm.outputs) || []).filter(o => (o.path || '').trim()).map(o => [(o.name || '').trim() || o.path.trim(), o.path.trim()]);
   const opts = [['stdout', ''], ['stderr', ''], ...outs.map(([n, p]) => [n, n === p ? '' : p])];
@@ -300,7 +306,7 @@ export function updatePreviewParts() {
     const inp = e.closest('[data-srow]').querySelector('[data-r=file]');
     e.innerHTML = srcCheckHtml(inp ? inp.value : e.dataset.srcfile);
   });
-  for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', () => placeholdersHtml(readStudyForm())], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml], ['#sf-profwarn', profWarnHtml]]) { const e = $(id); if (e) e.innerHTML = fn(); }
+  for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', () => placeholdersHtml(readStudyForm())], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml], ['#sf-profwarn', profWarnHtml], ['#sf-outcopies', () => outCopiesHtml(readStudyForm())]]) { const e = $(id); if (e) e.innerHTML = fn(); }
   markFields();
 }
 export function schedulePreview(ms = 700) {

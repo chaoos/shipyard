@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from ..names import base_of
 from ..capture import strip_capture
+from ..outputs import strip_outputs
 from ..params import split_instance
 from ..render import recipe_text
 from ..studies import split_multi, RUN_SCRIPT
@@ -235,18 +236,29 @@ def run_norm(run_dir, shared_dir, root):
 def run_fp(rr: dict, root: str) -> dict:
   norm = run_norm(rr["run_dir"], rr["shared_dir"], root)
   h = lambda x: hashlib.sha1(norm(json.dumps(x, sort_keys=True)).encode()).hexdigest()[:16]  # noqa: E731
-  return {"script": h(own_files(rr)), "env": h(rr["run_env"]), "sbatch": h(rr["sbatch"])}
+  return {"script": h(own_files(rr["files"])), "env": h(rr["run_env"]), "sbatch": h(rr["sbatch"])}
 
 
-def own_files(rr: dict) -> dict:
-  """A run's files as the study has them: its job script without shipyard_capture's function (shipyard's)."""
-  return {k: strip_capture(v) if k == RUN_SCRIPT else v for k, v in rr["files"].items()}
+def files_fp(files: dict) -> str:
+  """run_fp's script of files kept as run_texts has them (no directories of the run in them)."""
+  return hashlib.sha1(json.dumps(own_files(files), sort_keys=True).encode()).hexdigest()[:16]
+
+
+def own_files(files: dict) -> dict:
+  """A run's files as the study has them: its job script without the lines shipyard adds."""
+  return {k: own_lines(v) if k == RUN_SCRIPT and v else v for k, v in files.items()}
+
+
+def own_lines(script: str) -> str:
+  """A run's job script as the study has it: without shipyard_capture's function, nor the copy of the output files
+  written elsewhere (what is copied back is not what runs)."""
+  return strip_outputs(strip_capture(script))
 
 
 def run_texts(rr: dict, root: str) -> dict:
   """What the fingerprint of a run is of, as text (to show how it changed): {files: {name: text}, env, sbatch}."""
   norm = run_norm(rr["run_dir"], rr["shared_dir"], root)
-  return {"files": {k: norm(v) for k, v in own_files(rr).items()}, "env": [norm(x) for x in rr["run_env"]],
+  return {"files": {k: norm(v) for k, v in own_files(rr["files"]).items()}, "env": [norm(x) for x in rr["run_env"]],
           "sbatch": [norm(x) for x in rr["sbatch"]]}
 
 

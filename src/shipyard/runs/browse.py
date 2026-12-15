@@ -366,5 +366,5 @@ class Browsing:
     for f in files:
       o = next((o for o, rx, pat in pats if path_matches(rx, f["name"], pat)), None)
       if o:
-        f.update(output=o["name"], output_path=o["path"])
+        f.update(output=o["name"], output_path=o.get("there") or o["path"])
     return files

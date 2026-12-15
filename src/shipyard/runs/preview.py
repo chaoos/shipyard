@@ -86,7 +86,7 @@ class Previews:
                         task=task_file(rr), files=sorted(k for k in rr["files"] if k != RUN_SCRIPT))
       out["machines"] = self.machines_run(s)
       out["warnings"] = s.profile_warnings([{"target": r["target"], "rep": r["rep"], "res": r["res"], "problem": r["problem"]}
-                                            for r in rr["all_runs"]], {m["target"]: m["launcher"] for m in out["machines"]})
+                                            for r in rr["all_runs"]], {m["target"]: m["launcher"] for m in out["machines"]}) + s.output_warnings(rr["all_runs"])
       for mr in out["machines"]:  # (the run there: {launcher}, its job script; the point picked, else the first there)
         there = [r for r in rr["all_runs"] if r["target"] == mr["target"] and r["unit"] == mr.get("code", r["unit"])
                  and not r["problem"] and r["instance"]]
@@ -470,10 +470,10 @@ class Previews:
   def try_extract(self, name, form, run_id=None, sample=None) -> dict:
     """The values taken (the form's, without hooks) from a finished run's copied-back files (run_id: of the study
     name), or from a sample (text) as one of its files: {values, problems, files}."""
-    rows = check_extract(extract_from_form(form.get("extract") or []), "values taken")
+    outputs = {k: o["path"] for o in check_outputs(outputs_from_form(form.get("outputs") or []), "output files") for k in (o.get("there"), o["name"]) if k}
+    rows = check_extract(extract_from_form(form.get("extract") or []), "values taken", outputs)
     if not rows:
       raise ValueError("no values to take yet: add one")
-    outputs = {o["name"]: o["path"] for o in check_outputs(outputs_from_form(form.get("outputs") or []), "output files")}
     stub = type("Stub", (), {"extract": rows, "output_paths": outputs, "hook": staticmethod(lambda *a: None)})()
     with tempfile.TemporaryDirectory() as tmp:
       if run_id:

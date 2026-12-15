@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ..studies import (TRIAL, point_rows, split_key, csv_cells, csv_columns, BIG_FILE, glob_re, path_matches,
                        pick_files, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form,
-                       derive_values, file_pattern, row_env, run_files, summary_csv, FINAL, check_extract, check_path,
+                       derive_values, file_pattern, row_env, run_files, summary_csv, FINAL, check_extract, run_path,
                        extract_from_form, extract_metrics, point_dir_of, is_warm)
 from .helpers import run_limited
 
@@ -44,7 +44,7 @@ class PostProcessing:
     only) or "both"; the summary of the page combines those."""
     s = self.study(name, trial)
     targets = {}
-    extract = check_extract(extract_from_form(post.get("extract") or []), "values taken")
+    extract = check_extract(extract_from_form(post.get("extract") or []), "values taken", s.output_paths)
     derive = check_derive(derive_from_form(post.get("derive") or []), "derived columns")
     check_columns(extract, derive, s.codes, "Post-process")
     combine = str(post.get("combine") or "")
@@ -188,7 +188,7 @@ class PostProcessing:
       if not path:
         continue
       try:
-        rx = glob_re(file_pattern(check_path(path, "the path"), values, point_dir_of(r)))
+        rx = glob_re(file_pattern(path := run_path(path, "the path"), values, point_dir_of(r)))
       except ValueError as e:
         out["errors"][n] = str(e)
         continue

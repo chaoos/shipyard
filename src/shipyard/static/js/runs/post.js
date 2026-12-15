@@ -1,6 +1,7 @@
 // A study's Post-process tab: the values taken from the runs' files, derived columns, repeats combined; units
 import {app} from '../app.js';
 import {codeSelHtml, formCodes} from '../form/fields.js';
+import {elsewhere} from '../form/preview.js';
 import {matchHtml, matchOf, readStudyForm} from '../form/read.js';
 import {oldBadge, oldHtml} from '../history.js';
 import {textView} from '../lib/log.js';
@@ -193,7 +194,7 @@ export function outMatchHtml(o) {
   if (out.errors && out.errors[n]) return `<span class="bad">${esc(out.errors[n])}</span>`;
   const ms = (out.matches || {})[n];
   if (!ms) return '';
-  if (!ms.length) return `<span class="warn">⚠ matches no file ${runOutM.remote ? 'in its directory on the machine' : 'copied back'}${runOutM.remote ? '' : ' (a path changed after the run: try “look on the machine”)'}</span>`;
+  if (!ms.length) return `<span class="warn">⚠ matches no file ${runOutM.remote ? 'in its directory on the machine' : 'copied back'}${elsewhere(o.path) ? " (copied into the run's directory when its job script ends: not of a run submitted before it was an output)" : runOutM.remote ? '' : ' (a path changed after the run: try “look on the machine”)'}</span>`;
   const big = ms.filter(m => m.size >= out.big), total = ms.reduce((a, m) => a + m.size, 0);
   const one = m => `<code${m.size >= out.big ? ' class="warn"' : ''} title="${fmtBytes(m.size)}">${esc(m.name)}</code>`;
   return `${ms.length} file${ms.length > 1 ? 's' : ''}${ms.length > 1 ? ` (${fmtBytes(total)})` : ''}: ${ms.slice(0, 8).map(one).join(' ')}${ms.length > 8 ? ` … and ${ms.length - 8} more` : ''}
@@ -305,8 +306,8 @@ export function wirePost() {
 // (NAME: its path in the run's directory); or, as a value's file, any path typed with wildcards (bench_out/*.csv):
 // the value is read from the first, the last, the n-th or all of the files it matches (FILES_PICK, below it; also
 // for an output with wildcards named as the file, as saved before)
-const ppMany = o => { const p = (o.path || '').trim(), files = ((app.runPost.captured || {})[(o.name || '').trim() || p] || []).map(x => x.name);
-  return /[*?[]/.test(p.replace(/\{[^{}]*\}/g, '')) || files.some(f => f !== p && !/\{/.test(p)); };  // (wildcards, or a directory)
+const ppMany = o => { const p = (o.path || '').trim().replace(/^[/~$].*\//, ''), files = ((app.runPost.captured || {})[(o.name || '').trim() || (o.path || '').trim()] || []).map(x => x.name);  // (one written elsewhere: its name, in the run's or the point's directory)
+  return /[*?[]|\$/.test(p.replace(/\{[^{}]*\}/g, '')) || files.some(f => f !== p && !(elsewhere(o.path) && f.endsWith('/' + p)) && !/\{/.test(p)); };  // (wildcards, or a directory)
 // a value's file is a pattern: an output with wildcards or a directory, or a path with wildcards (as saved before)
 const ppIsPattern = v => !!v && ((app.runPost.outputs || []).some(o => ((o.name || '').trim() || o.path.trim()) === v && ppMany(o))
   || !(app.runPost.outputs || []).some(o => ((o.name || '').trim() || o.path.trim()) === v) && /[*?[]/.test(v));
@@ -314,7 +315,7 @@ function ppFileOpts() {  // (the suggestions for a value's file: [value, group, 
   const opts = [['stdout', 'the run', 'what it prints'], ['stderr', 'the run', 'its errors']], cap = app.runPost.captured || {};
   for (const o of app.runPost.outputs || []) {
     const n = (o.name || '').trim() || o.path.trim(), p = o.path.trim();
-    if (/\{[^{}]*\}/.test(p)) { if (!opts.some(([v]) => v === p)) opts.push([p, 'output files (Settings → Output)', `${n}: ${(p.match(/\{[^{}]*\}/g) || []).join(' ')} filled in for each run${(app.runData && (app.runData.one_run || []).length) ? ' (each point)' : ''}`]); continue; }  // (its pattern: each run's, each point's own file)
+    if (/(?<!\$)\{[^{}]*\}/.test(p)) { if (!opts.some(([v]) => v === p)) opts.push([p, 'output files (Settings → Output)', `${n}: ${(p.match(/(?<!\$)\{[^{}]*\}/g) || []).join(' ')} filled in for each run${(app.runData && (app.runData.one_run || []).length) ? ' (each point)' : ''}`]); continue; }  // (its pattern: each run's, each point's own file)
     if (!ppMany(o)) { if (!opts.some(([v]) => v === n)) opts.push([n, 'output files (Settings → Output)', n === p ? '' : p]); continue; }
     for (const x of cap[n] || []) if (!opts.some(([v]) => v === x.name)) opts.push([x.name, `the files ${n} captured`, '']);
   }

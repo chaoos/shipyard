@@ -10,12 +10,13 @@ from typing import TYPE_CHECKING
 from ..hub import git
 from ..config import text_of, as_lines, PLACEHOLDER, run_table
 from ..capture import add_capture
+from ..outputs import add_outputs
 from ..params import value_text
 from ..render import BUILTIN
 from ..studies import (outside_blocks_of, build_id, build_slots, env_block, env_token, multi_inst, split_multi, put_env,
                        ph_names, calc_names, RUN_SCRIPT, merge_options, option_values, option_key, group_run, run_dir_name,
                        RUNTIME_USES, set_lines, ph_tokens, sbatch_templates, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
-                       drop_skipped, rename_ph, merge_run, run_layers, OWN_NAME)
+                       drop_skipped, shell_path, RESERVED_FILES, rename_ph, merge_run, run_layers, OWN_NAME)
 from .helpers import view_of, unit_label, run_layer_name
 
 RUN_NAMES = ("study", "study_dir", "target", "repeat", "point", "run_dir", "point_dir", "shared_dir", "instance")  # (of the run: no build var's)
@@ -445,6 +446,10 @@ class Resolving:
       with s.job_named():
         sc["text"] = put_env(sc["text"], block)
     sc["text"] = add_capture(sc["text"], script_header_end)  # (shipyard_capture: its function, if the script uses it)
+    there = [o["there"] for o in s.outputs if "there" in o]  # (the output files written elsewhere: copied into its directory when it ends, each point's into its own)
+    at_end = [(shell_path(x, {**values, **p["values"], **vs}), d) for d, vs in (
+      [(x["slug"], {**x["values"], **c}) for x, c in zip(p["subs"], sc.get("points") or [{}] * len(p["subs"]))] if subs else [("", {})]) for x in there]
+    sc["text"] = add_outputs(sc["text"], script_header_end, at_end, [*sorted(RESERVED_FILES), *files])
     files[RUN_SCRIPT] = sc["text"]
     groups = {"run": list(run_vals), "launch": [*(list(dict.fromkeys([*(f"{c}.env" for c in code_at.values()), *(f"{sl}.env" for sl in many)])) if insts else ["env"]),
                                                 "launcher", "nodes", "ntasks", "args"],
@@ -470,6 +475,7 @@ class Resolving:
       out["explain"] = self.explain_job(s, run, g["layers"], merged, sc, {**values, **envs}, run_vals, r, launcher, sbatch, at, snap, opt_src,
                                         [({w for w, _ in run_layers(cfg, code_at.get(sl, c0), t, insts.get(sl, i0), rc["order"])}, vs) for (sl, rc), vs in zip(renders.items(), of)])
       ex = out["explain"]
+      ex["outputs"] = there  # (the lines it has besides the study's: the page says so)
       for tok in ex["script"]:
         if tok.get("ph") == "env" and not blocks:
           tok["value"] = "\n".join(block)

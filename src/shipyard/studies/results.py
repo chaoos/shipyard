@@ -113,7 +113,7 @@ SIGNALS = {4: "illegal instruction", 6: "aborted", 7: "bus error", 8: "floating-
 # a line of a failed run's output that says why (the first that matches, in this order: shipyard's own, an
 # exception's what(), an error line of the program; srun's and the backtrace's lines only if nothing else)
 WHY_RES = [re.compile(r"^\[shipyard\] (.+)$"), re.compile(r"\bwhat\(\):\s*(.+)$"),
-           re.compile(r"(?i)^(?!srun: |slurmstepd: |\[[\w.-]+:\d+\] )(.*\b(error|fatal|exception|not found|no such file|"
+           re.compile(r"(?i)^(?!srun: |slurmstepd: |shipyard: output |\[[\w.-]+:\d+\] )(.*\b(error|fatal|exception|not found|no such file|"
                       r"cannot|could not|failed|out of memory|segmentation fault|undefined symbol)\b.*)$"),
            re.compile(r"^(?:srun|slurmstepd): (?:error: )?(.+)$")]
 

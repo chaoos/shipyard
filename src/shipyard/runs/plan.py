@@ -368,7 +368,7 @@ class Planning:
       if x["pattern"] not in seen:
         seen.add(x["pattern"])
         warnings.append(f"{x['name']} {x['why']}")
-    warnings += s.profile_warnings(out_runs, {m["target"]: m["launcher"] for m in self.machines_run(s)})
+    warnings += s.profile_warnings(out_runs, {m["target"]: m["launcher"] for m in self.machines_run(s)}) + s.output_warnings(plan)
     for j in s.all_jobs():
       for u in s.units:
         sv = j.unit_view(u)

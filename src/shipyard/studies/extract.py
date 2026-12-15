@@ -5,6 +5,7 @@ import ast
 import contextlib
 import contextvars
 import csv
+import fnmatch
 import os
 import json
 import re
@@ -20,9 +21,9 @@ if TYPE_CHECKING:
   from .model import Study
 
 
-def check_extract(rows, where: str) -> list[dict]:
-  """[[extract]]: the values taken from each run's files: name, file (a pattern; stdout), how (regex: its ( ) is the
-  value; csv: a column; json: a key), type, match (first, last, all)."""
+def check_extract(rows, where: str, outputs=()) -> list[dict]:
+  """[[extract]]: the values taken from each run's files: name, file (a pattern; stdout; outputs: the names of the output
+  files), how (regex: its ( ) is the value; csv: a column; json: a key), type, match (first, last, all)."""
   if not isinstance(rows, list):
     raise ValueError(f"{where}: [[extract]] tables (name, file, how, regex/column/key, type)")
   for e in rows:
@@ -56,7 +57,7 @@ def check_extract(rows, where: str) -> list[dict]:
       if not (isinstance(w, str) or isinstance(w, list) and all(isinstance(x, str) for x in w)):
         raise ValueError(f"{where}: {e['name']}: where = a condition (e.g. 'solver == \"cg\" and N >= 16'), or a list of them")
       csv_where(w, None, f"{where}: {e['name']}: where")
-    if str(e.get("file") or "").strip():
+    if str(e.get("file") or "").strip() and e["file"] not in outputs:
       check_path(e["file"], f"{where}: {e['name']}: the file")
     if e.get("type", "float") not in ("float", "int", "str"):
       raise ValueError(f"{where}: {e['name']}: type = float, int or str")
@@ -83,26 +84,94 @@ def check_path(path: str, where: str) -> str:
   p = str(path or "").strip().removeprefix("./")
   if not p or p.startswith(("/", "~", "$")) or ".." in Path(p).parts:
     raise ValueError(f"{where}: {p!r}: a path in the run's directory (where its job script runs: e.g. out/timings.json), "
-                     f"not an absolute one. A file written elsewhere: copy it there at the end of the job script "
-                     f"(cp \"$SCRATCH/out.json\" .)")
+                     f"not an absolute one. A file written elsewhere: make it an output file ([[output]], tab Output), its path as "
+                     f"it is there ($SCRATCH/out.json): shipyard copies it into the run's directory")
   return p
 
 
-def check_outputs(rows, where: str) -> list[dict]:
+VAR_RE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")  # ($SCRATCH, ${SCRATCH}: the shell's)
+
+
+def is_elsewhere(path: str) -> bool:
+  """Whether an output file's path is one outside the run's directory: /…, ~/…, $VAR/…."""
+  return str(path or "").strip().startswith(("/", "~", "$"))
+
+
+def run_path(path: str, where: str) -> str:
+  """The path (a pattern) an output file has in a run's directory: its own; of one written elsewhere the file's name,
+  in its point's directory (shipyard copies it there when the job script ends, outputs.py): *, what a shell variable
+  and {repeat} are in it. ValueError: not a path an output file can have."""
+  if not is_elsewhere(path):
+    return check_path(path, where)
+  p = str(path).strip()
+  left = VAR_RE.sub("", p)
+  if "$" in left or "`" in left or not p.isprintable():
+    raise ValueError(f"{where}: {p!r}: a shell variable in it as $NAME or ${{NAME}}, nothing else of the shell's")
+  if p.startswith("~") and not p.startswith("~/"):
+    raise ValueError(f"{where}: {p!r}: ~/ is your home directory there; another's: its full path")
+  if any("point_dir" in names_in(m[0]) for m in ANY_PH.finditer(p)):
+    raise ValueError(f"{where}: {p!r}: {{point_dir}} is in the run's directory: it begins the path ({{point_dir}}/out.json)")
+  name = p.rsplit("/", 1)[-1] if "/" in p else ""
+  if name in ("", ".", "..") or not ANY_PH.sub("", VAR_RE.sub("", name)).strip("*?") and VAR_RE.search(name):
+    raise ValueError(f"{where}: {p!r}: the path of a file: its name at the end ($SCRATCH/out.json), not only a variable")
+  if name in RESERVED_FILES:
+    raise ValueError(f"{where}: {p!r}: {name} is the name of a file of shipyard's in the run's directory")
+  return "{point_dir}/" + ANY_PH.sub(lambda m: "*" if "repeat" in names_in(m[0]) else m[0], VAR_RE.sub("*", name))
+
+
+def names_in(ph: str) -> set[str]:
+  """The names in one placeholder, arithmetic too."""
+  return set(re.findall(r"[A-Za-z_]\w*", ph))
+
+
+def shell_path(path: str, values: dict) -> str:
+  """The path of an output file written elsewhere as a run has it, to write between double quotes in bash: its
+  placeholders filled in, its shell variables left to the shell (not set: an error there). A wildcard stays one."""
+  def text(x):
+    return re.sub(r'([\\"`$])', r"\\\1", file_pattern(x, values))
+  p = re.sub(r"^~(?=/)", "$HOME", str(path).strip())
+  name = p.rsplit("/", 1)[-1]
+  if "/" in text(name):
+    raise ValueError(f"output file {path}: its name has a / in it as {text(name)}: in the run's directory it is one file, by its name")
+  out, at = "", 0
+  for m in VAR_RE.finditer(p):
+    out += text(p[at:m.start()]) + f"${{{m[1] or m[2]}:?not set, in the path of an output file}}"
+    at = m.end()
+  return out + text(p[at:])
+
+
+def same_name(a: str, b: str) -> bool:
+  """Whether the files of two paths (patterns, placeholders in them) may have the same name."""
+  a, b = (ANY_PH.sub("*", x.removeprefix("{point_dir}/")) for x in (a, b))
+  return a == b or fnmatch.fnmatchcase(a, b) or fnmatch.fnmatchcase(b, a)
+
+
+def check_outputs(rows, where: str, files=()) -> list[dict]:
   """[[output]]: the files a run writes: name (what Data from each run calls it; default: its path), path (in the
-  run's directory: a pattern, with the run's values), about. They are copied back."""
+  run's directory: a pattern, with the run's values; or elsewhere: $SCRATCH/out_{N}.json), about. They are copied back.
+  [{name, path (in the run's directory: run_path), about, there (its path, one elsewhere)}]. files: the names of the
+  run's input files."""
   if not isinstance(rows, list):
     raise ValueError(f"{where}: [[output]] tables (name, path, about)")
   out, names = [], set()
   for o in rows:
     if not isinstance(o, dict) or set(o) - OUTPUT_KEYS or not str(o.get("path") or "").strip():
       raise ValueError(f"{where}: each output file needs a path (and name, about): {o}")
-    path = check_path(o["path"], f"{where}: output file")
-    name = str(o.get("name") or "").strip() or path
+    path, there = run_path(o["path"], f"{where}: output file"), str(o["path"]).strip() if is_elsewhere(o["path"]) else None
+    name = str(o.get("name") or "").strip() or there or path
     if name in STD_FILES or name in names:
       raise ValueError(f"{where}: output file {name!r}: " + ("stdout and stderr are always there" if name in STD_FILES else "the name twice"))
     names.add(name)
-    out.append({"name": name, "path": path, "about": str(o.get("about") or "").strip()})
+    out.append({"name": name, "path": path, "about": str(o.get("about") or "").strip(), **({"there": there} if there else {})})
+  for i, o in enumerate(out):  # (copied into the run's directory by its name: no other file there)
+    if "there" not in o:
+      continue
+    has = lambda p: p.removeprefix("{point_dir}/") == o["path"].removeprefix("{point_dir}/")  # noqa: E731, B023
+    other = next((x.get("there") or x["path"] for j, x in enumerate(out) if j != i and (
+      same_name(x["path"], o["path"]) if "there" in x else has(x["path"]))), None) or next((f"the input file {f}" for f in files if has(f)), None)
+    if other:
+      raise ValueError(f"{where}: output file {o['there']}: it is copied into the run's directory by its name, as {other} "
+                       "may be there: give them names of their own")
   return out
 
 

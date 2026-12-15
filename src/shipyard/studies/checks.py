@@ -9,6 +9,7 @@ import shlex
 from pathlib import Path
 
 from ..config import as_lines
+from ..outputs import ends_in_exec
 from ..params import value_text
 from .keys import (RUNTIME_USES, COMPILE_USES, USE_KEYS, USE_DEFAULT_TEXT, PROFILERS, PROFILE_KEYS, PER_RANK,
                    profile_command, ENV_NAME, RESERVED_FILES, ANY_PH)
@@ -23,9 +24,10 @@ from .results import run_selected
 class StudyChecks:
   """Study: the checks of uses, profile, patches and one-run values; the recipe, the hooks."""
 
-  def check_ph(self, text: str, where: str):
-    """A text's placeholders checked: each a value of the study ({N}, {N[0]}), or arithmetic of them ({prod(N)})."""
-    vals = {**{n: "1x1x1x1x1x1x1x1" for n in self.value_names()}, "point_dir": "p"}
+  def check_ph(self, text: str, where: str, more=()):
+    """A text's placeholders checked: each a value of the study ({N}, {N[0]}; more: these too), or arithmetic of them
+    ({prod(N)})."""
+    vals = {**{n: "1x1x1x1x1x1x1x1" for n in self.value_names()}, "point_dir": "p", **dict.fromkeys(more, "1")}
     for m in ANY_PH.finditer(text):
       opts = sorted(n for n in ph_names(m[0]) if n.startswith("sbatch:"))
       if opts:
@@ -64,7 +66,7 @@ class StudyChecks:
         if e.get("code") not in (None, *codes) or (e["name"], e.get("code")) in seen:
           continue
         f = e.get("file") or "stdout"
-        pat = self.output_paths.get(f, f)
+        pat = self.output_there.get(f) or self.output_paths.get(f, f)  # (one written elsewhere: by its path there)
         names = ph_names(pat) | ph_names(where_text(e.get("where")))  # (a CSV value's rows chosen by the point's values: its own)
         if "point_dir" in names:  # (the point's own directory: each its file)
           continue
@@ -229,6 +231,33 @@ class StudyChecks:
                    f"({', '.join(f'{t}: {n}' for t, n in many.items())}): the ranks write the same report, over each other "
                    f"(e.g. %p, the process's id, in its name)")
     return out
+
+  def output_warnings(self, runs: list[dict]) -> list[str]:
+    """What may go wrong with the output files written elsewhere ($SCRATCH/…), which shipyard copies into the run's
+    directory when its job script ends: runs on a machine that write the same file; a job script whose end is exec.
+    runs: of the plan (runs_of)."""
+    there, out = [o["there"] for o in self.outputs if "there" in o], []
+    for path in there:
+      names = set().union(*(ph_names(m[0]) for m in ANY_PH.finditer(path)))
+      if re.search(r"\$\{?SLURM_JOB_?ID\b", path):  # (a job's own)
+        continue
+      same = {}
+      for r in runs:
+        for vals in {json.dumps({k: x["values"].get(k) for k in sorted(names - {"repeat"})}, sort_keys=True, default=str)
+                     for x in r["point"].get("subs") or [r["point"]]}:
+          same.setdefault((r["target"], vals, r["rep"] if "repeat" in names else None), []).append(r)
+      most = max(same.values(), key=len, default=[])
+      if len(most) > 1:
+        slugs = list(dict.fromkeys(r["point"]["slug"] for r in most))
+        who = f"the repeats of {slugs[0]}" if len(slugs) == 1 else ", ".join(slugs[:2]) + (" …" if len(slugs) > 2 else "")
+        out.append(f"output file {path}: {len(most)} runs on {most[0]['target']} write the same file ({who}): "
+                   f"one may take another's. Give each its own, in the job script and in the path: {'{repeat}' if len(slugs) == 1 else 'a value that differs between them'} in it")
+    for j in self.all_jobs() if there else []:
+      for u in self.units:
+        if ends_in_exec(j.unit_view(u).script_text):
+          out.append(j.job_said(f"the job script ends in exec: nothing runs after it, so {', '.join(there)} "
+                                f"{'is' if len(there) == 1 else 'are'} not copied into the run's directory: leave the exec out", True))
+    return list(dict.fromkeys(out))
 
   def profiled(self, rep) -> bool:
     """Whether the run of this repeat (1, 2, …) is profiled."""

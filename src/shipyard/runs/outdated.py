@@ -13,7 +13,7 @@ from ..logs import fingerprint_diff
 from ..params import recipe_id, split_instance
 from ..render import build_paths
 from ..studies import KEPT, split_multi
-from .helpers import code_of, FP_PARTS, run_norm, run_fp, run_texts, udiff, recipe_lines
+from .helpers import code_of, FP_PARTS, files_fp, own_files, run_norm, run_fp, run_texts, udiff, recipe_lines
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -96,10 +96,23 @@ class Outdated:
       self._fp_now = cache
     if fps[k]:
       changed = [part for part in FP_PARTS if fp.get(part) != fps[k][part]]
+      if "script" in changed and self.own_fp(run_env) == fps[k]["script"]:  # (the lines shipyard adds, counted when it was submitted)
+        changed.remove("script")
       why += [f"{FP_PARTS[part]} changed" for part in changed]
       if detail is not None and changed and rr:
         detail += self.fp_changes(s, row, run_env, run_texts(rr, root), root, changed, pairs)
     return why
+
+  def own_fp(self, run_env: dict) -> str | None:
+    """The fingerprint of a run's files as submitted (kept: fp_src), of the study's lines only as it is worked out now
+    (one of before may have counted what shipyard adds to the job script); None: not kept."""
+    src = (run_env.get("fp_src") or {}).get("files")
+    if not src:
+      return None
+    memo, k = self.__dict__.setdefault("_own_fp", {}), json.dumps(src, sort_keys=True)
+    if k not in memo:
+      memo[k] = files_fp({n: self.blob_get(h) for n, h in src.items()})
+    return memo[k]
 
   def fp_changes(self, s: Study, row, run_env, now: dict, root, parts, pairs) -> list[dict]:
     """How the parts (FP_PARTS) of a run changed: of each {why, kind (script, env, sbatch), files (script: [{name,
@@ -123,7 +136,7 @@ class Outdated:
       e = {"why": f"{FP_PARTS[part]} changed", "kind": part}
       if part == "script":
         if src.get("files") is not None:
-          then = {k: self.blob_get(h) for k, h in src["files"].items()}
+          then = own_files({k: self.blob_get(h) for k, h in src["files"].items()})
           e["as"], e["files"] = "recorded", []
           for name in dict.fromkeys([*then, *now["files"]]):
             a, b = then.get(name), now["files"].get(name)
@@ -131,7 +144,7 @@ class Outdated:
               e["files"].append({"name": name, "status": "added" if a is None else "removed" if b is None else "changed",
                                  "diff": udiff((a or "").splitlines(), (b or "").splitlines())})
         elif (there := self.run_files_there(row, list(now["files"]))) is not None:  # (from before shipyard kept them: as written there)
-          e["as"], e["files"] = "there", []
+          e["as"], e["files"], there = "there", [], own_files(there)
           fix = lambda t: t if t.endswith("\n") else t + "\n"  # noqa: E731  (as written: a line end at the end)
           for name, b in now["files"].items():
             a, b = there.get(name), snap(fix(b))

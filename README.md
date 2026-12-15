@@ -915,9 +915,18 @@ examples:
    files). A run with fewer files has the problem *matches 2 files, so there is no number 2*, and
    the file shown below says which files a value reads when it is not one of them. A file a value reads is
    copied back even when no output captures it (no longer made an output of its own: the Output tab
-   names it, with the values reading it; it is not in `results/`). Not an absolute path: a file
-   written elsewhere (`$SCRATCH`) is copied into the run's directory at the end of the job script
-   (`cp "$SCRATCH/out.json" .`). Each is copied back after the run, with `stdout`, `stderr` (always)
+   names it, with the values reading it; it is not in `results/`). **Written elsewhere** (a path that
+   begins with `/`, `~/` or a shell variable: `$SCRATCH/out_{N}.json`, wildcards and a directory too): when the
+   job script ends, however it ends, shipyard copies what the run wrote there into the run's directory, by the
+   file's name (`out_4.json`; a run of several points: into each point's `{point_dir}`), from where it is
+   copied back as any other; its exit code stays, and a `trap … EXIT` of the script's own runs after the
+   copy. The path is as the job script has it at its end (its shell variables; `{repeat}` too). Not taken: a file
+   older than the run, one whose name another file of the run's directory has (said in the run's stderr); two
+   outputs whose names may be the same are an error. The plan warns of runs that write the same file (the
+   repeats of a point: `{repeat}` in the path and in the job script gives each its own) and of a job script
+   that ends in `exec PROGRAM` (nothing runs after it). The copy is made by lines shipyard adds to the run's
+   `job.sh` (`# shipyard: outputs` … `# shipyard: end`): what is copied back is not what runs, so adding, changing
+   or removing such an output does not outdate a run. Each is copied back after the run, with `stdout`, `stderr` (always)
    and the profiler's reports. *In results/* (default: each): also in the results folder
    (`files/MACHINE/POINT/rN/…`, hard links where it can), its path a column of `results.csv`
    (`keep = [...]` in study.toml). The values are taken from these files afterwards, in the study's

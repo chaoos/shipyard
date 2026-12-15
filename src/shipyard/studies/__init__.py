@@ -31,7 +31,7 @@ from .script import (BLOCK_FOR, BLOCK_END, OWN_NAME, outside_blocks_of, script_b
                      task_file, shell_runner, set_lines)
 from .envs import (multi_inst, split_multi, build_slots, build_id, env_token, block_lines, codes_env_problem,
                    env_levels, LAUNCH_PH, other_code_problem, env_problem, env_block, put_env, unit_script)
-from .extract import (check_extract, check_path, check_outputs, file_pattern, check_columns, glob_re, path_matches,
+from .extract import (check_extract, check_path, run_path, shell_path, check_outputs, file_pattern, check_columns, glob_re, path_matches,
                       _LISTINGS, listing_cache, run_listing, run_files, pick_files, extract_metrics, point_metrics,
                       collect_globs, point_dir_of, point_rows, regex_group, csv_columns, csv_cells, where_text,
                       WHERE_TOKEN, WHERE_CMP, WHERE_NODES, cell_value, csv_where, csv_rows_where, extract_from)
