@@ -39,9 +39,14 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .runs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .runs th, .runs td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .runs th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
-.runs td.rc { cursor: pointer; white-space: nowrap; }
-.runs td.rc .bad { display: inline-block; max-width: 32em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
-.runs td.rc:hover, .runs td.rc.sel { background: var(--code); }
+.runs .rc { cursor: pointer; white-space: nowrap; }
+.runs .rc .bad { display: inline-block; max-width: 32em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.runs .rc:hover, .runs .rc.sel { background: var(--code); }
+.runs .rcnt { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.runs .rcnt button { border: 0; border-radius: 3px; background: none; color: var(--accent); padding: 0 2px; font: inherit; } .runs .rcnt button:hover { text-decoration: underline; }
+.runs tr.older > td { padding: 4px 8px 10px 30px; background: color-mix(in srgb, var(--code) 45%, transparent); }  /* (the runs of a point on a machine, opened below its row) */
+.runs tr.older .runs { width: auto; margin-top: 2px; } .runs tr.older .runs th { position: static; background: none; }
+.runs tr.older .runs .why, .runs tr.older .runs .bad { display: inline-block; vertical-align: bottom; }
 .runs .num { text-align: right; font-variant-numeric: tabular-nums; }
 .runs .vals { white-space: nowrap; }
 .runs .why { color: var(--muted); font-size: 11.5px; display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }

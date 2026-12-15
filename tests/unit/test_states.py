@@ -144,6 +144,28 @@ class StatesTest(Case):
     self.y.dont_count(self.name, [[a, "n=2"]])
     self.assertEqual(str(self.y.one("SELECT dont_count FROM runs WHERE id=?", (a,))["dont_count"]), "1")  # (all of them)
 
+  def test_the_plan_of_a_run_of_some_points(self):
+    """A run of one of a run's two points: the plan says of both how many count (as of the runs to come), and the Try it is of."""
+    self.study('repeats = 2\none_run = ["n"]', script=ONE_RUN)
+    [run] = self.y.runs_of(self.y.study(self.name))[0][:1]
+    b = self.batch("try")
+    a = self.run_(run["point"]["slug"], state="waiting", run_env=None, batch=b)
+    self.y.x("UPDATE runs SET points=? WHERE id=?", (json.dumps([{"slug": "n=1", "values": {"n": 1}}]), a))
+    p = self.y.study_plan(self.name)
+    self.assertEqual([(r["run"] and r["run"]["id"], r["have"]) for r in p["runs"]], [(a, {"n=1": 1, "n=2": 0}), (None, {"n=1": 1, "n=2": 0}), (None, {"n=1": 1, "n=2": 0})])
+    self.assertEqual([(x["id"], x["kind"], x["counts"]) for x in p["batches"]], [(b, "try", True)])
+
+  def test_a_point_by_its_name_now(self):
+    """A run with the name its point had before a value was added: the plan gives the study's, by which Cancel finds it."""
+    self.study()
+    a = self.run_(state="waiting", run_env=None)
+    self.study(axes="n = [1, 2]\nm = [3, 4]")
+    self.y.x("UPDATE runs SET assumed=? WHERE id=?", ('{"m": 3}', a))
+    [r] = [r for r in self.y.study_plan(self.name)["runs"] if r["run"]]
+    self.assertEqual((r["slug"], r["point"]), ("n=1", "n=1_m=3"))
+    self.assertEqual(self.y.cancel_study(self.name, ["n=1_m=4"]), 0)
+    self.assertEqual(self.y.cancel_study(self.name, ["n=1_m=3"]), 1)
+
   def test_before_its_values_were_put_in_one_run(self):
     """A run of one value is of the run of several the study makes now, outdated; it is not lost to the plan."""
     self.study()

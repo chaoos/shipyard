@@ -4,7 +4,7 @@ import {oldBadge} from '../history.js';
 import {buildT, mT, shownVal, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {api, esc, fmtBytes, fmtH, valText} from '../lib/util.js';
-import {RUN_FAILED, isOutdated, outdatedOf, repText} from './facts.js';
+import {RUN_FAILED, isOutdated, outdatedOf, pointOf, repSay} from './facts.js';
 import {runPoints, warmBadge} from './study.js';
 import {runBadge} from './view.js';
 // --- Try and Run: the dialogs --------------------------------------------------------------------------------------
@@ -20,7 +20,7 @@ export function askTry(d) {
     const resText = r => !r ? '' : [r.nodes ? `${r.nodes} node${r.nodes > 1 ? 's' : ''}` : '', r.ntasks ? `${r.ntasks} task${r.ntasks > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
     const valsText = p => (axes.length ? axes : Object.keys(p.values)).filter(n => !oneRun.includes(n)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(shownVal(n, p.values[n]))}`).join('  ');
     dl.innerHTML = `<form method="dialog"><h4>Try ${esc(d.title || d.name)}</h4>
-      <p class="meta">One run of each, to check that the study runs and its values come back. They are runs of the study like any other: <b>Run…</b> adds what is missing.</p>
+      <p class="meta">One run of each, to check that the study runs and its values come back. They are runs of the study like any other${d.warmup ? ', the first of a point its warm-up' : ''}: <b>Run…</b> adds what is missing.</p>
       ${vary.length ? `<div class="row"><b>Values</b><span class="meta">tried: the points of those only; of values in one run, a run has only those ticked (<a href="#" data-tvall="1">all</a>)</span></div>
       <div class="tvals">${vary.map(([n, vs]) => `<div><b class="mono" title="${CVG.includes(n) ? 'run groups: a run has the builds ticked (the blocks of the others not written: # shipyard: for CODE)' : oneRun.includes(n) ? 'in one run: each run has its values (those ticked)' : 'a run each'}">${esc(n)}${CVG.includes(n) ? ' <span class="meta">(run groups)</span>' : oneRun.includes(n) ? ' <span class="meta">(in one run)</span>' : ''}</b><span class="meta">(<a href="#" data-tvn="${esc(n)}" data-on="1" title="tick every value of ${esc(n)}">all</a> · <a href="#" data-tvn="${esc(n)}" data-on="" title="untick every value of ${esc(n)} (then tick the ones to try)">none</a>)</span>${vs.map((v, i) =>
         `<label><input type="checkbox" data-tval="${esc(n)}" data-ti="${i}" checked><span class="mono">${esc(valText(shownVal(n, v)))}</span></label>`).join('')}</div>`).join('')}</div>` : ''}
@@ -116,8 +116,8 @@ export function askDeleteRuns(d) {
       box.innerHTML = `<p class="meta">The runs kept (not under way): ${runs.length}, ${tot(() => true, 'kb')} here (their files copied back), ${tot(() => true, 'remote_kb')} on the machines (their directories). Each ticked one goes, and it cannot be undone: its directory on the machine, its files copied back, its row in the results and its state; the shared directory stays. A point then short of its runs: <b>Run…</b> runs it anew.</p>
         ${(o.machines || []).map(m => `<div class="banner warn" style="margin:4px 0">${esc(tT(m.machine))}: ${esc(m.error)}</div>`).join('')}
         <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => (n => `<a href="#" data-dkind="${k}">${l} (${n})</a>`)(runs.filter(f).length)).join(' · ')} · <a href="#" data-dkind="none">none</a></div>
-        <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>rep</th><th>state</th><th class="num">here</th><th class="num">there</th></tr>
-        ${runs.map(r => `<tr><td><input type="checkbox" data-did="${r.id}" ${isOutdated(r) ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} point${r.npoints > 1 ? 's' : ''})</span>` : ''}</td><td data-sort="${r.rep ?? ''}">${repText(r)}${r.warm ? warmBadge(r) : ''}</td>
+        <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>run</th><th>state</th><th class="num">here</th><th class="num">there</th></tr>
+        ${runs.map(r => `<tr><td><input type="checkbox" data-did="${r.id}" ${isOutdated(r) ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} point${r.npoints > 1 ? 's' : ''})</span>` : ''}</td><td data-sort="${r.rep ?? ''}">${repSay(r)}${r.warm ? warmBadge(r) : ''}</td>
           <td>${runBadge(r.state)}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
       upd();
     }).catch(e => { const box = dl.querySelector('[data-dlist]'); if (box) box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
@@ -159,10 +159,10 @@ export function askRun(d, how, toBuild) {
     const slots = new Map(), pts = new Map(), one = d.one_run || [], axes = Object.keys(d.axes || {});
     for (const r of d.runs) {
       const k = r.target + '\u0000' + r.key;
-      if (!slots.has(k)) slots.set(k, {target: r.target, slug: r.slug, have: r.have || {'': 0}, warmed: r.warmed || {}, cold: r.cold || [], problem: r.problem, pins: r.pins || []});
-      if (!pts.has(r.slug)) pts.set(r.slug, r);
+      if (!slots.has(k)) slots.set(k, {target: r.target, slug: pointOf(r), have: r.have || {'': 0}, warmed: r.warmed || {}, cold: r.cold || [], problem: r.problem, pins: r.pins || []});
+      if (!pts.has(pointOf(r))) pts.set(pointOf(r), r);
     }
-    const valsOf = r => (axes.length ? axes : Object.keys(r.values || {})).filter(n => !one.includes(n)).map(n => `${n}=${r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n]))}`).join('  ') || r.slug;
+    const valsOf = r => (axes.length ? axes : Object.keys(r.values || {})).filter(n => !one.includes(n)).map(n => `${n}=${r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n]))}`).join('  ') || pointOf(r);
     let repin = new Set();  // (the commits ticked to build anew: the runs there are of their builds no longer count)
     const anew = x => x.pins.some(k => repin.has(k));
     const low = x => anew(x) ? 0 : Math.min(...Object.values(x.have));
@@ -174,7 +174,7 @@ export function askRun(d, how, toBuild) {
         <label><input type="radio" name="rhow" value="more" ${how === 'more' ? 'checked' : ''}> <input type="number" min="1" step="1" data-rn value="${R}"> more of each</label>
         <label>after <input type="number" min="0" step="1" data-rw value="0"> warm-up runs</label></div>
       <div class="wrap" style="max-height:40vh;overflow:auto;margin:4px 0 10px"><table class="runs"><tr><th><input type="checkbox" data-rpall title="all the points, or none"></th><th>point</th>${one.length ? '<th>points</th>' : ''}${targets.map(t => `<th><label><input type="checkbox" data-ron="${esc(t)}" ${tOn.has(t) ? 'checked' : ''}> ${esc(tT(t))}</label></th>`).join('')}</tr>
-        ${[...pts.values()].map(r => `<tr><td><input type="checkbox" data-rpt="${esc(r.slug)}" ${ptOn.has(r.slug) ? 'checked' : ''}></td><td class="mono">${esc(valsOf(r))}</td>${one.length ? `<td class="meta">${Math.max(...[...slots.values()].filter(x => x.slug === r.slug).map(x => Object.keys(x.have).length))}</td>` : ''}${targets.map(t => `<td data-rc="${esc(t + '\u0000' + r.key)}"></td>`).join('')}</tr>`).join('')}</table></div>
+        ${[...pts.values()].map(r => `<tr><td><input type="checkbox" data-rpt="${esc(pointOf(r))}" ${ptOn.has(pointOf(r)) ? 'checked' : ''}></td><td class="mono">${esc(valsOf(r))}</td>${one.length ? `<td class="meta">${Math.max(...[...slots.values()].filter(x => x.slug === pointOf(r)).map(x => Object.keys(x.have).length))}</td>` : ''}${targets.map(t => `<td data-rc="${esc(t + '\u0000' + r.key)}"></td>`).join('')}</tr>`).join('')}</table></div>
       <p><b data-rsum></b> <span class="meta" data-rhours></span><span class="meta" data-rbuild></span></p>
       ${commitsHtml(d)}
       <b>Shared data</b> <span class="meta">(<code>{shared_dir}</code>: what runs leave there for later runs, e.g. a tune cache)</span>

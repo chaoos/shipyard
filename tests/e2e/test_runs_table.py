@@ -1,0 +1,151 @@
+"""The table of a study's runs: a row per point, a cell the newest run there, how many count and the older ones, opened
+below the row (Try twice with a change between, then Run…); Try again in a run's view; what a run is against the study
+as it is now, there and in its cell."""
+
+import re
+import unittest
+
+from tests.e2e.base import PageTest, expect
+from tests.e2e.test_study_try import TARGET, TryMixin, try_study
+
+
+class RunsTableTest(TryMixin, PageTest):
+  """rt, 2 repeats of 2 points: n=1 tried, its job script changed (the run outdated), tried again."""
+  name = "rt"
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study(cls.name, try_study(cls.name).replace('script = "job.sh"', 'script = "job.sh"\n    repeats = 2'))
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      self = cls("test_a_the_newest_and_the_older")
+      self.submit_try("n=1")
+      cls.old = self.wait_state("n=1", ("completed",))["id"]
+      job = cls.sb.studies / cls.name / "job.sh"
+      job.write_text(job.read_text() + "# changed\n")
+      self.submit_try("n=1")
+      cls.new = self.wait_state("n=1", ("completed",), also=lambda x: x["id"] != cls.old)["id"]
+      cls.sb.post(f"/api/study/{cls.name}/verify", {})
+      cls.sb.wait_for(lambda: cls.sb.get(f"/api/study/{cls.name}/verify")["ok"], 60, msg="verified")
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def runs(self, slug="n=1"):
+    """[(id, its place)] of a point's runs, as they were submitted."""
+    return [(r["run"]["id"], r["rep"]) for r in self.plan()["runs"] if r["slug"] == slug and r["run"]]
+
+  def table(self, hash_=""):
+    return self.open(f"#/runs/{self.name}{hash_}", wait="#run-view td.rc")
+
+  def cell(self, pg, slug="n=1"):
+    return pg.locator(f'#run-view tr:has(> td > input[data-ptsel="{slug}"]) > td').last
+
+  def test_a_the_newest_and_the_older(self):
+    """A row per point; n=1: the second try, 1 of 2; n=2: to run. 1 older, by the keyboard: both, the newest first, the
+    first outdated, its Try named."""
+    pg = self.table()
+    expect(pg.locator("#run-view input[data-ptsel]")).to_have_count(2)
+    expect(pg.locator("#run-view .detail")).to_contain_text("4 runs (2 repeats)")
+    cell = self.cell(pg)
+    expect(cell).to_have_attribute("data-rid", str(self.new))
+    expect(cell.locator(".badge")).to_have_text("completed")
+    expect(cell.locator(".rcnt")).to_have_text(re.compile(r"^r1 · 1/2 · 1 older ▸$"))
+    expect(self.cell(pg, "n=2").locator(".badge")).to_have_text("to run")
+    expect(self.cell(pg, "n=2").locator(".rcnt")).to_have_text("0/2")
+    older = cell.locator("[data-older]")
+    expect(older).to_have_attribute("aria-expanded", "false")
+    older.press("Enter")
+    expect(older).to_have_attribute("aria-expanded", "true")
+    expect(older).to_be_focused()
+    expect(pg.locator("#run-detail")).to_have_count(0)  # (the run not opened)
+    rows = pg.locator("#run-view tr.older tr[data-rid]")
+    self.assertEqual([r.get_attribute("data-rid") for r in rows.all()], [str(self.new), str(self.old)])
+    batch = {b["id"]: b for b in self.plan()["batches"]}
+    for row, rid, name in ((rows.nth(0), self.new, "r1"), (rows.nth(1), self.old, f"#{self.old}")):
+      expect(row.locator("a.rclink")).to_have_text(name)
+      b = next(r["run"]["batch"] for r in self.plan()["runs"] if r["run"] and r["run"]["id"] == rid)
+      self.assertEqual((batch[b]["kind"], batch[b]["counts"]), ("try", True))
+      expect(row.locator("td").nth(1)).to_have_text(f"Try #{b}")
+      expect(row).to_contain_text("time=0.5")
+    expect(rows.nth(0).locator("[data-outdated]")).to_have_count(0)
+    expect(rows.nth(1).locator("[data-outdated]")).to_have_text("outdated")
+    older.press("Enter")
+    expect(pg.locator("#run-view tr.older")).to_have_count(0)
+
+  def test_b_an_older_run_opened(self):
+    """By its link: its view says why it is outdated; closed: the focus back on its link. By its route: its row shown."""
+    pg = self.table()
+    self.cell(pg).locator("[data-older]").click()
+    link = pg.locator(f'#run-view tr.older tr[data-rid="{self.old}"] a.rclink')
+    link.press("Enter")
+    expect(pg.locator("#run-head")).to_have_text(f"{TARGET} · n=1 · #{self.old}")
+    self.assertEqual(pg.evaluate("[location.hash, history.state.n]"), [f"#/runs/{self.name}/run/{self.old}", 1])
+    expect(pg.locator("#run-detail .runnow")).to_have_text("outdated the job script or its files changed (what changed)")
+    expect(pg.locator("#run-view tr.rc.sel")).to_have_attribute("data-rid", str(self.old))
+    expect(pg.locator("#run-view td.rc.sel")).to_have_count(0)
+    pg.keyboard.press("Escape")
+    expect(link).to_be_focused()
+    pg = self.table(f"/run/{self.old}")
+    expect(pg.locator(f'#run-view tr.older tr.sel[data-rid="{self.old}"]')).to_be_visible()
+    self.cell(pg).locator("[data-older]").click()  # (hidden again, the run still open: its cell marked)
+    expect(pg.locator("#run-view tr.older")).to_have_count(0)
+    expect(pg.locator("#run-view td.rc.sel")).to_have_attribute("data-rid", str(self.new))
+    pg.keyboard.press("Escape")
+    expect(self.cell(pg).locator("a.rclink")).to_be_focused()
+
+  def test_c_sorted_with_its_row(self):
+    """Sorted by a column: what is opened below a row stays below it."""
+    pg = self.table()
+    self.cell(pg).locator("[data-older]").click()
+    order = lambda: pg.evaluate("""[...document.querySelector('#run-view table.runs').rows].slice(1)
+      .map(tr => tr.className === 'older' ? 'older' : tr.querySelector('[data-ptsel]').dataset.ptsel)""")  # noqa: E731
+    self.assertEqual(order(), ["n=1", "older", "n=2"])
+    th = pg.locator("#run-view table.runs").first.locator("th", has_text=re.compile("^n$"))
+    th.click()
+    self.assertEqual(order(), ["n=1", "older", "n=2"])
+    th.click()
+    self.assertEqual(order(), ["n=2", "n=1", "older"])
+
+  def test_d_a_file_missing(self):
+    """An output added since that the runs never wrote: the current one's cell and view say so, it counts all the same."""
+    toml = self.sb.studies / self.name / "study.toml"
+    text = toml.read_text()
+    self.addCleanup(toml.write_text, text)
+    toml.write_text(text.replace('collect = ["out.txt"]', 'collect = ["out.txt", "trace/*"]'))
+    pg = self.table(f"/run/{self.new}")
+    expect(self.cell(pg).locator(".badge")).to_have_text(["completed", "1 file missing"])
+    expect(self.cell(pg).locator(".rcnt")).to_contain_text("r1 · 1/2")
+    expect(pg.locator("#run-detail .runnow")).to_contain_text("trace/*: not asked for then")
+
+  def test_e_try_again_then_run(self):
+    """Try again in the first try's view, nothing asked (verified): a new run, the two before as they ran. Run… counts
+    the tries: only n=2 is short."""
+    before = self.runs()
+    pg = self.table(f"/run/{self.old}")
+    again = pg.locator('#run-detail [data-run="again1"]')
+    expect(again).to_have_text("Try again")
+    again.click()
+    self.sb.wait_for(lambda: len(self.runs()) == 3, 30, msg="a new run")
+    self.wait_state("n=1", ("completed",), also=lambda x: x["id"] not in (self.old, self.new))
+    self.assertEqual(self.runs()[:2], before)
+    self.assertEqual([b["kind"] for b in self.plan()["batches"]], ["try"] * 3)
+    expect(self.cell(pg).locator(".rcnt")).to_have_text(re.compile("^r2 · 2/2 · 2 older"), timeout=30000)
+    expect(self.cell(pg).locator(".badge")).to_have_text("completed", timeout=30000)
+    pg.locator('button[data-run="run"]').click()
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator("tr", has_text="n=1").locator("[data-rc]")).to_have_text("2/2")
+    expect(dl.locator("tr", has_text="n=2").locator("[data-rc]")).to_have_text("0/2 +2")
+    dl.locator("[data-rgo]").click()
+    self.wait_state("n=2", ("completed",), also=lambda _: all(r["run"] and r["run"]["state"] == "completed" for r in self.plan()["runs"]))
+    self.assertEqual(self.plan()["batches"][0]["kind"], "run")
+    expect(self.cell(pg, "n=2").locator(".rcnt")).to_have_text(re.compile("^r2 · 2/2 · 1 older"), timeout=30000)
+    self.cell(pg, "n=2").locator(".badge").first.click()
+    expect(pg.locator('#run-detail [data-run="again1"]')).to_have_text("Run again")
+
+
+if __name__ == "__main__":
+  unittest.main()

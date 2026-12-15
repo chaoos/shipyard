@@ -197,6 +197,7 @@ class Planning:
     have, cold = self.counting(states, rows.values()), self.cold_shared(s, rows.values(), states)
     builds, memo, hours, checked, waits = {}, {}, defaultdict(float), set(), {}
     out_runs, shared_used, failed = [], False, {}
+    planned = {(r["target"], r["point"]["key"]): r["point"] for r in plan}
     for run in runs:
       t, p = run["target"], run["point"]
       row = run["row"]
@@ -232,8 +233,9 @@ class Planning:
       if run["node_hours"] and not run["problem"] and row is None:  # (of those Run would submit)
         hours[base_of(t)] += run["node_hours"]
       e = states[row["id"]] if row else None
-      keys = {x["slug"]: x["key"] for x in p["subs"] if x["key"] is not None} if p.get("subs") else {"": p["key"]}
-      out_runs.append({"code": code, "target": t, "variant": run["variant"], "slug": p["slug"], "key": p["key"], "values": p["values"],
+      pt = planned[(t, p["key"])]  # (the study's point: all its points, also when this run has some of them only)
+      keys = {x["slug"]: x["key"] for x in pt["subs"]} if pt.get("subs") else {"": p["key"]}
+      out_runs.append({"code": code, "target": t, "variant": run["variant"], "slug": p["slug"], "point": pt["slug"], "key": p["key"], "values": p["values"],
                        **({"npoints": len(p["subs"]), "subs": [x["slug"] for x in p["subs"]]} if p.get("subs") else {}),
                        "rep": e["rep"] if e else run["rep"], "ran_rep": run["rep"], "warm": bool(run["warm"]), "instance": run["instance"], "problem": run["problem"],
                        # (of the point, or of each it has: the runs that count, past the warm-up and those)
@@ -309,9 +311,12 @@ class Planning:
         if isinstance(u, int):  # (two environments in one shell)
           warnings += [j.job_said(f"{s.group_name(u)}: {x}" if len(s.units) > 1 else x, True)
                        for x in env_levels(sv.script_text, sv.several)]
-    groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["ran_rep"] if s.warmup else 0)
-              for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)
+    fine = {(r["target"], r["key"]) for r in out_runs if r["instance"] and not r["problem"]}
+    groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
+              for r in plan if (r["target"], r["point"]["key"]) in fine}  # (warm-up repeats: an array per repeat)
     return {"name": s.name, "versions": self.history_ids("studies", s.name),  # (its runs' settings: vN of its history)
+            # (the Tries and Runs its runs are of)
+            "batches": [{**b, "counts": bool(b["counts"])} for b in self.q("SELECT id, kind, created, note, counts FROM batches WHERE study=? ORDER BY id DESC", (s.name,))],
             "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in plan)),
             "per_run": {f"{r['target']} {r['point']['slug']}": r["node_hours"] for r in plan if r["rep"] == 1},
             "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,

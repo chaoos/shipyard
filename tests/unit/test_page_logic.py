@@ -240,6 +240,27 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([{run: {id: 6}, gone: 'no longer a point'}], r => r.gone ? [r.gone] : [])"), 1)
     self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([])"), 0)
 
+  def test_table_rows(self):
+    """The runs of the plan (as they were submitted, then those to run) by point and machine: the newest first; by the
+    study's name of the point, not the run's own of before."""
+    got = run_js("runs/facts.js", """(rows => rows.map(r => [r.slug, Object.fromEntries(Object.entries(r.by).map(([t, c]) => [t, [c.runs.map(x => x.run.id), c.todo.length]]))]))(m.pointRows([
+      {slug: 'n=1', point: 'n=1_Q=1', target: 'a', run: {id: 9}}, {slug: 'n=1_Q=1', point: 'n=1_Q=1', target: 'a', run: {id: 4}},
+      {slug: 'n=1_Q=1', point: 'n=1_Q=1', target: 'b', run: null}, {slug: 'n=1_Q=1', point: 'n=1_Q=1', target: 'b', run: null}, {slug: 'n=2', target: 'a', run: null}]))""")
+    self.assertEqual(got, [["n=1_Q=1", {"a": [[4, 9], 0], "b": [[], 2]}], ["n=2", {"a": [[], 1]}]])
+
+  def test_how_many_count(self):
+    """Of those the study wants but its warm-up; of a run of several points: the fewest of theirs."""
+    got = run_js("runs/facts.js", """[m.countsOf({have: {'': 2}, warmed: {'': 1}}, {repeats: 4, warmup: 1}), m.countsOf({have: {x: 3, y: 1}, warmed: {x: 0, y: 0}}, {repeats: 2, warmup: 0}),
+      m.studyRuns({repeats: 3, runs: [{slug: 'a', target: 'm', run: {}}, {slug: 'a', target: 'm', run: null}, {slug: 'a', target: 'k'}]})]""")
+    self.assertEqual(got, [{"n": 2, "of": 3, "warm": 1, "each": []}, {"n": 1, "of": 2, "warm": 0, "each": [["x", 3], ["y", 1]]}, 6])
+
+  def test_not_counted(self):
+    """Marked: a run that would count but for a tick; not one that failed, is outdated or of no point of the study."""
+    got = run_js("runs/facts.js", """[{run: {counts: false, state: 'completed'}}, {run: {counts: false, state: 'failed'}}, {run: {counts: true, state: 'completed'}},
+      {run: {counts: false, state: 'completed', outdated: ['x']}}, {gone: 'g', run: {counts: false, state: 'completed'}}].map(m.notCounted)""")
+    self.assertEqual(got, [True, False, False, False, False])
+    self.assertEqual(run_js("runs/facts.js", "[m.repSay({rep: 2, run: {id: 7}}), m.repSay({rep: null, run: {id: 7}})]"), ["r2", "#7"])
+
   def test_study_match(self):
     """The studies' filter: each word in the name, title, codes or machines (any case); none typed: all."""
     st = "{name: 'sweep', title: 'CG sweep', codes: ['quda'], targets: ['daint%gnu']}"

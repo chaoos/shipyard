@@ -1,0 +1,132 @@
+// The Runs tab's table: a row per point, a column per machine; in a cell the newest run there, how many of the point's runs
+// count, and its older ones, opened below the row
+import {app} from '../app.js';
+import {progText} from '../builds/detail.js';
+import {errHtml} from '../form/fields.js';
+import {oldBadge} from '../history.js';
+import {buildT, cT, shownVal, tT} from '../lib/names.js';
+import {formatRoute} from '../lib/route.js';
+import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
+import {RUN_FAILED, buildLinks, countsOf, neverRan, notCounted, outdatedOf, pointRows, repSay, runStateLabel} from './facts.js';
+import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
+import {onFilter, runBadge} from './view.js';
+const isUnderWay = r => UNDER_WAY.includes(r.run.state);
+const runRoute = id => formatRoute({view: 'runs', study: app.runSel, run: id});
+// a run's name, a link to it: its place among those of its point that count (r2), or #ID
+const runLink = r => `<a class="rclink" href="${esc(runRoute(r.run.id))}" title="run ${r.run.id}: its output, files and values">${repSay(r)}</a>`;
+// the Try or Run a run is of: 'Try #12' (d.batches)
+export const batchOf = (d, x) => (d.batches || []).find(b => b.id === x.batch);
+export const batchText = b => b ? `${b.kind === 'try' ? 'Try' : 'Run'} #${b.id}` : '';
+// the older runs of a point on a machine, shown below its row: app.runOlder has olderKey(r) once opened
+const olderKey = (target, slug) => target + ' ' + slug;
+// (a run opened that is not the newest there, by a link: its row shown, once)
+function showPicked(rows) {
+  if (app.runOlderFor === app.runPick) return;
+  app.runOlderFor = app.runPick;
+  for (const row of app.runPick == null ? [] : rows) for (const [t, c] of Object.entries(row.by))
+    if (c.runs.findIndex(r => r.run.id === app.runPick) > 0) app.runOlder.add(olderKey(t, row.slug));
+}
+export function runsTable(d) {
+  const every = [...new Set(d.runs.map(r => r.target))], targets = every.filter(t => !app.runOn || t === app.runOn), axes = Object.keys(d.axes);
+  const all = pointRows(d.runs), rows = all.filter(row => targets.some(t => row.by[t]));
+  const one = d.one_run || [], names = (axes.length ? axes : Object.keys((d.runs[0] || {}).values || {})).filter(n => !one.includes(n));
+  const oneTip = `In one run (What varies): ${one.join(', ')}. Each run goes through all their values, each a point of the results:`;
+  const cols = 1 + names.length + (one.length ? 1 : 0) + targets.length;
+  showPicked(all);
+  return `<table class="runs"><tr><th><input type="checkbox" data-ptsel-all title="Choose every point (or none)" aria-label="every point" ${rows.length && rows.every(row => runPoints.has(row.slug)) ? 'checked' : ''}>${every.length > 1 ? onFilter(all.flatMap(row => Object.keys(row.by).map(target => ({target}))), 'points') : ''}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${one.length ? `<th title="${esc(oneTip)}">points</th>` : ''}${targets.map(t => `<th>${esc(tT(t))}</th>`).join('')}</tr>
+    ${rows.map(row => { const of = Object.keys(row.r.have || {}).filter(Boolean); return `<tr><td><input type="checkbox" data-ptsel="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="Choose this point: the buttons above act on the points chosen" aria-label="choose ${esc(row.slug)}"></td>
+      ${names.map(n => `<td class="vals mono">${esc(row.r.values[n] === undefined ? '' : valText(shownVal(n, row.r.values[n])))}</td>`).join('')}${one.length ? `<td class="meta" data-sort="${of.length || 1}" title="${esc(of.length ? oneTip + '\n' + of.join('\n') : row.slug)}" style="white-space:nowrap">${of.length || 1} × <span class="mono">${esc(one.join(', '))}</span></td>` : ''}
+      ${targets.map(t => pointCell(d, t, row)).join('')}</tr>${targets.filter(t => row.by[t] && row.by[t].runs.length > 1 && app.runOlder.has(olderKey(t, row.slug))).map(t => `<tr class="older" data-under><td colspan="${cols}">${olderHtml(d, t, row)}</td></tr>`).join('')}`; }).join('')}</table>` + goneHtml(d);
+}
+// a point on a machine: the newest run there, else what is to run; how many count of those the study wants; the older ones
+function pointCell(d, target, row) {
+  const c = row.by[target];
+  if (!c) return '<td></td>';
+  const x = c.runs[0], r = x || c.todo[0], k = olderKey(target, row.slug), open = app.runOlder.has(k), problem = c.todo.map(t => t.problem).find(Boolean);
+  const {n, of, warm, each} = countsOf(r, d), todo = c.todo.length, hours = c.todo.reduce((a, t) => a + (t.node_hours || 0), 0);
+  const tip = [`${n} of ${of} run${of > 1 ? 's' : ''} that count: under way, or completed and not outdated`, d.warmup ? `and ${warm} of ${d.warmup} warm-up` : '', ...each.map(([s, v]) => `${s}: ${v}`),
+    todo && !problem ? `to run: ${todo} (Run…)` : ''].filter(Boolean).join('\n');
+  const older = c.runs.slice(1), busy = older.filter(isUnderWay), states = {};
+  for (const o of older) states[o.run.state] = (states[o.run.state] || 0) + 1;
+  const count = `<span title="${esc(tip)}">${n}/${of}</span>`;
+  const bad = problem ? `${runBadge('problem')}<span class="bad" title="${esc(problem)}">${errHtml(problem)}</span>` : '';
+  if (!x) return `<td>${bad || `${runBadge('new')}${hours ? ` <span class="meta" title="${todo} run${todo > 1 ? 's' : ''}: by their time limits">${fmtH(hours)} nh</span>` : ''}`}<span class="rcnt">${count}</span></td>`;
+  const sel = c.runs.some(o => o.run.id === app.runPick && (o === x || !open));
+  return `<td class="rc${sel ? ' sel' : ''}" data-rid="${x.run.id}" title="${esc(runTip(x.run))}">${stateHtml(x)}${valuesHtml(x)}${bad}
+    <span class="rcnt">${runLink(x)} · ${count}${older.length ? ` · <button type="button" data-older="${esc(k)}" aria-expanded="${open}" title="${esc(`${open ? 'Hide' : 'Show'} the runs of this point there, the newest first\nolder: ${Object.entries(states).map(([s, m]) => `${m} ${runStateLabel(s)}`).join(', ')}`)}">${older.length} older${busy.length ? ` (${busy.length} under way)` : ''} ${open ? '▾' : '▸'}</button>` : ''}</span></td>`;
+}
+// all the runs of a point on a machine, a row each, the newest first
+function olderHtml(d, target, row) {
+  const runs = row.by[target].runs, several = runs.some(r => r.run.points);
+  return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs, the newest first</div>
+    <table class="runs"><tr><th>run</th><th>of</th><th>state</th><th>now</th><th>when</th>${several ? '<th>points</th>' : ''}<th>values</th></tr>
+    ${runs.map(r => { const x = r.run, t = x.finished || x.started || x.submitted || x.queued; return `<tr class="rc${app.runPick === x.id ? ' sel' : ''}${isWarm(r) ? ' warmrow' : ''}" data-rid="${x.id}" title="${esc(runTip(x))}"><td data-sort="${x.id}">${runLink(r)}${warmBadge(r)}</td><td>${esc(batchText(batchOf(d, x)))}</td>
+      <td>${runBadge(x.state)} ${infoHtml(r)}</td><td>${nowHtml(r)}</td><td data-sort="${t || ''}" title="${esc(runWhen(x)[1])}">${t ? ago(t) : ''}</td>${several ? `<td class="meta" title="${esc((x.points || []).map(p => p.slug).join('\n'))}">${(x.points || []).length || ''}</td>` : ''}<td>${valuesHtml(r) || ((x.points || []).some(p => Object.keys(p.metrics || {}).length) ? '<span class="meta">of its points: in Results</span>' : '')}</td></tr>`; }).join('')}</table>`;
+}
+// the runs kept that are not the study's now (a point, machine or run group it no longer has): apart, each with why
+function goneHtml(d) {
+  const g = d.gone || [];
+  if (!g.length) return '';
+  return `<div class="subhead" style="margin-top:14px">Runs no longer in the study (${g.length}) <span class="help">runs of a point, a machine or a run group the study does not have now (it changed since they ran): not in results.csv (Results, Post-process and Plot: when ticked); click one for its output, its files and Delete. The study as it is now: <b>Run…</b></span></div>
+    <table class="runs gone"><tr><th>machine</th><th>point</th><th>run</th><th>state</th><th>why it is not in the study now</th></tr>
+    ${g.map(r => `<tr class="rc${app.runPick === r.run.id ? ' sel' : ''}" data-rid="${r.run.id}" title="${esc(runTip(r.run))}"><td>${esc(tT(r.target))}</td><td class="mono" title="${esc(Object.entries(r.values || {}).map(([k, v]) => `${k} = ${valText(v)}`).join('\n'))}">${esc(r.slug)}${r.run.points ? ` <span class="meta">(${r.run.points.length} points)</span>` : ''}${String(r.variant || '').includes('|') ? `<div class="meta">${esc(r.variant.split('|').filter(Boolean).map(buildT).join(' + '))}</div>` : ''}</td><td>${runLink(r)}</td><td>${stateHtml(r)}${valuesHtml(r)}</td><td class="meta">${esc(r.gone)}</td></tr>`).join('')}</table>`;
+}
+// what a run waiting for its builds waits for (waits: of the server): each build, its state (building: how far),
+// linked to it in Builds; once they are done, the warm-up runs of its point it waits for
+// (after); long: a sentence (the run's view), else short (its cell)
+const WAIT_STATE = {queued: 'queued', starting: 'starting', done: 'built: it goes in next', none: 'not requested yet'};
+const warmUps = (xs, state = false) => `the warm-up run${xs.length > 1 ? 's' : ''} ${xs.map(a => `<a href="${esc(runRoute(a.id))}">#${a.id}</a>${state ? ` (${esc(runStateLabel(a.state))})` : ''}`).join(', ')}`;
+export function waitsHtml(ws, long = false, after = []) {
+  if (after.length && (ws || []).every(w => w.state === 'done')) return `${long ? 'Waiting' : 'waiting'} for ${warmUps(after, true)}${long ? ' of its point: it goes in after it.' : ''}`;
+  if (!ws || !ws.length) return long ? 'Waiting for its build.' : 'its build';
+  const one = w => {
+    const st = w.state === 'running' ? progText(w.progress) || 'building' : WAIT_STATE[w.state] || w.state;
+    const after = (w.after || []).length ? ` after build${w.after.length > 1 ? 's' : ''} ${w.after.map(i => `<a href="#/build/${i}">${i}</a>`).join(', ')} (a code it needs)` : '';
+    return `${ws.length > 1 || long ? `<b>${esc(cT(w.code))}:${esc(w.variant)}</b> ` : ''}${w.id && w.state !== 'none' ? `<a href="#/build/${w.id}" title="Build ${w.id} in the Builds view: its log and progress">build ${w.id}</a> ` : ''}<span class="${w.state === 'running' ? 'run' : ''}">${esc(st)}</span>${after}`;
+  };
+  const left = ws.filter(w => w.state !== 'done');
+  return long ? `Waiting for ${ws.length > 1 ? `its builds (${left.length} of ${ws.length} not done)` : 'its build'}: ${ws.map(one).join(' · ')}.`
+    : `waiting for ${left.length ? left.map(one).join(' · ') : ws.map(one).join(' · ')}`;
+}
+// (a run that ended, its files being copied back: not here yet, its values not taken yet)
+export const copyingBack = x => !!(x && x.copying && !UNDER_WAY.includes(x.state));
+// (a run being submitted: what the submission does now (the snapshot of its build, …), for how long so far)
+export const submitStep = x => `${x.submitted ? fmtSecs(Date.now() / 1000 - x.submitted) + ' · ' : ''}${x.reason || 'submitting'}…`;
+export const submitTick = x => x.state === 'submitting' && x.submitted ? ` data-since="${x.submitted}" data-post="${esc((x.reason || 'submitting') + '…')}"` : '';
+// when a run ran, by its state (ended, started, submitted, queued): [text, title with all its times]
+export function runWhen(x) {
+  const t = RUN_ENDED.includes(x.state) ? ['ended', x.finished] : x.state === 'running' ? ['started', x.started]
+    : ['pending', 'submitting'].includes(x.state) ? ['submitted', x.submitted] : x.state === 'waiting' ? ['queued', x.queued] : ['', null];
+  return [t[1] ? `${t[0]} ${ago(t[1])}` : '', ['queued', 'submitted', 'started', 'finished'].filter(k => x[k]).map(k => `${k}: ${fmtWhen(x[k])}`).join('\n')];
+}
+const runTip = x => `run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}${(w => w ? `, ${w}` : '')(runWhen(x)[0])}: ${neverRan(x) ? 'it never ran' : 'click for its output'}`;
+// What a run is against the study as it is now, where that is not simply current: outdated (why; a click: what changed),
+// files missing, or not to count
+const NO_COUNT = 'no repeat of its point, not in the results: ';
+export const noCountWhy = r => NO_COUNT + (r.run.aside || 'unticked in Post-process');
+export const missingText = x => (x.missing || []).map(m => `${m.what}: ${m.why}`);
+function nowHtml(r) {
+  const x = r.run, n = (x.missing || []).length;
+  return [outdatedOf(r).length ? oldBadge(x.id, outdatedOf(r)) : '',
+    n ? `<span class="badge s-stale" title="${esc('What the study copies back, and this run has not here:\n' + missingText(x).join('\n'))}">${n} file${n > 1 ? 's' : ''} missing</span>` : '',
+    notCounted(r) ? `<span class="badge gone" title="${esc(noCountWhy(r))}">does not count</span>` : ''].filter(Boolean).join(' ');
+}
+const stateHtml = r => `${runBadge(r.run.state)}${warmBadge(r)}${(b => b ? ' ' + b : '')(nowHtml(r))}
+    ${infoHtml(r)}`;
+// how far a run is, how long it took, or why it failed
+function infoHtml(r) {
+  const x = r.run, failed = RUN_FAILED.includes(x.state);
+  if (x.state === 'waiting') return `<span class="why waits">${waitsHtml(x.waits, false, x.after)}</span>`;
+  const info = copyingBack(x) ? `copying its files back… (${fmtSecs(Date.now() / 1000 - x.copying)})`
+    : x.state === 'running' ? (x.started ? fmtSecs(Date.now() / 1000 - x.started) : '') + (x.nodelist ? ' · ' + x.nodelist : '')
+    : x.state === 'submitting' ? submitStep(x)
+    : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
+    : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours ? ` · ${fmtH(x.node_hours)} nh` : '')
+    : x.error || (x.exit_code != null ? `exit ${String(x.exit_code).split(':')[0]}` : '');
+  return `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : failed ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${failed ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
+}
+// the values a run gave, and those that could not be taken
+function valuesHtml(r) {
+  const x = r.run, mv = Object.entries(x.metrics || {}).map(([k, v]) => [k, typeof v === 'number' ? +v.toPrecision(5) : v]);
+  return `${mv.length ? `<span class="why mono" title="${esc(mv.map(([k, v]) => `${k} = ${v}`).join('\n'))}">${esc(mv.map(([k, v]) => `${k}=${v}`).join(' '))}</span>` : ''}${(x.problems || []).length && !neverRan(x) && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}`;
+}

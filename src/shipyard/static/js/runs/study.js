@@ -17,14 +17,13 @@ import {$, MEANWHILE, agoT, api, badge, conflictHtml, esc, fmtWhen, ico, same} f
 import {connLost, outage, refreshSoon} from '../live.js';
 import {dirtyHere, go, view} from '../nav.js';
 import {plotDirty} from '../plot/data.js';
-import {RUN_FAILED} from './facts.js';
+import {RUN_FAILED, pointOf} from './facts.js';
 import {brRefresh, loadRunLog, renderRun, renderRunAround, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
 import {loadVerify} from './verify.js';
 // a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
 // left out of summary.csv and the plots (in results.csv)
-export const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
+const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
 export const isWarm = x => !!(x && x.warm);  // (each run says whether it is one)
-export const manyReps = d => !!d && (d.repeats > 1 || [...(d.runs || []), ...(d.gone || [])].some(r => r.rep !== 1));  // (a rep column, a run's rep)
 export const hasWarm = d => !!d && !!(d.warmup || [...(d.runs || []), ...(d.gone || [])].some(r => r.warm));  // (a study with warm-up runs)
 // which repeats Plot, Results and Post-process use (a study with warm-up repeats): the others (default), the warm-up
 // ones, or both. The study's show_repeats (saved with the plots: Plot → Save); summary.csv and results.csv stay as they are
@@ -54,7 +53,7 @@ export const runGroupsText = d => {  // (the study's run groups, and whether oth
   const all = Object.entries(d.targets_of || {}).flatMap(([c, o]) => Object.keys(o).map(v => `${c}:${v}`)), n = d.run_groups.flat().length;
   return (d.run_groups.length > 1 ? 'run groups: ' : 'run group: ') + d.run_groups.map(g => g.map(b => esc(buildT(b))).join(' + ')).join('; ') + (n < all.length ? ', the others a run of each' : '');
 };
-export const runIn = r => (!runPoints.size || runPoints.has(r.slug)) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for)
+export const runIn = r => (!runPoints.size || runPoints.has(pointOf(r))) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for)
 export const bOn = b => !app.runOn || b.target === app.runOn;  // (a build shown in the tab Builds, and that Build may act on)
 export const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
 export const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];

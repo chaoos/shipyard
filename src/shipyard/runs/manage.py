@@ -146,7 +146,13 @@ class Managing:
     ones with scancel (Slurm) or by the shell launcher (not started: skipped; the running one: the whole array)."""
     rows = self.q("SELECT runs.*, arrays.launcher, arrays.jobdir FROM runs LEFT JOIN arrays ON arrays.id = runs.array "
                   f"WHERE runs.study=? AND runs.state IN ({','.join('?' * len(UNDER_WAY))})", (name, *UNDER_WAY))
-    rows = [r for r in rows if (not slugs or r["slug"] in slugs) and on_target(r["target"], on) and (not ids or r["id"] in ids)]
+    now = {}  # (the study's points of these runs, by their names now: the run's own may be one of before)
+    if slugs and any(r["slug"] not in slugs for r in rows):
+      try:
+        now = {i: e["run"]["point"]["slug"] for i, e in self.run_states(self.study(name), rows).items() if e["run"]}
+      except ValueError:  # (the study does not read: by the names they have)
+        pass
+    rows = [r for r in rows if (not slugs or now.get(r["id"], r["slug"]) in slugs) and on_target(r["target"], on) and (not ids or r["id"] in ids)]
     by_machine = defaultdict(list)
     n = 0
     for r in rows:

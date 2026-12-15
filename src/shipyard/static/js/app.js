@@ -39,6 +39,8 @@ export const app = {
   runIdWait: null,  // (a run opened by its id alone, #/run/ID: its study asked for meanwhile, nav.js)
   runShown: null,  // (what the study was last drawn from: a poll's redraws only when it changed; null: drawn anew)
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
+  runOlder: new Set(),  // (the cells of the runs' table whose older runs are shown: 'MACHINE POINT'; runs/table.js)
+  runOlderFor: null,  // (the run opened last whose row was shown among them)
   runPtLast: null,  // (the point whose box was clicked last: a shift-click chooses the boxes from it)
   runReps: null,  // (as ticked, not saved yet; null: as saved)
   // The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the

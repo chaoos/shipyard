@@ -212,7 +212,7 @@ export function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data
 // third time back as they came. Kept (per table, by its headers; in this browser) while the page renders it anew.
 // Rows a cell spans (rowspan) move together; empty cells last; numbers, sizes (kB, MB) and times (3m 4s, 2h ago)
 // by their value, text by its numbers too (r2 before r10). A cell's data-sort, if any, is its value; rows in a tfoot
-// stay last; data-nosort on a table: not sorted.
+// stay last, a row with data-under with the one above it; data-nosort on a table: not sorted.
 let tableSorts = {};  // key (the table's headers) → {col: the header, dir: 1 | -1}
 try { tableSorts = JSON.parse(localStorage.getItem('shipyard.sorts') || '{}'); } catch { }
 const sortColl = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
@@ -266,6 +266,7 @@ function bodyGroups(table, n) {  // (a row and those its cells span)
   for (const tr of [...table.rows].slice(n)) {
     if (tr.parentNode.tagName === 'TFOOT') continue;  // (a total: stays last)
     const span = Math.max(1, ...[...tr.cells].map(c => c.rowSpan || 1)) - 1;
+    if (groups.length && tr.dataset.under !== undefined) { groups[groups.length - 1].push(tr); continue; }  // (what is opened below a row: with it)
     if (left > 0) { groups[groups.length - 1].push(tr); left = Math.max(left - 1, span); }
     else { groups.push([tr]); left = span; }
   }

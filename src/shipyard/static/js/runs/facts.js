@@ -8,7 +8,31 @@ export const buildLinks = html => html.replace(/\bbuild (\d+)\b/g, '<a href="#/b
 export const outdatedOf = x => (x && x.run && x.run.outdated) || (x && x.outdated) || [];
 // a run among those of its point: its place among those that count (1, 2 …), #ID of one that does not (rep null)
 export const repText = r => r.rep != null ? `${r.rep}` : `#${r.run ? r.run.id : r.id}`;
-export const repSay = r => r.rep != null ? `rep ${r.rep}` : repText(r);
+export const repSay = r => r.rep != null ? `r${r.rep}` : repText(r);
+// the point of the study a run is of now (its own name of it, slug, may be one of before)
+export const pointOf = r => r.point ?? r.slug;
+// The runs of a study's plan as its table has them, a row per point: [{slug, r (one of its runs), by: {machine: {runs: [those
+// there, the newest first], todo: [those Run would submit]}}}]
+export function pointRows(runs) {
+  const rows = new Map();
+  for (const r of runs) {
+    const slug = pointOf(r);
+    if (!rows.has(slug)) rows.set(slug, {slug, r, by: {}});
+    const by = rows.get(slug).by, c = by[r.target] || (by[r.target] = {runs: [], todo: []});
+    if (r.run) c.runs.unshift(r); else c.todo.push(r);
+  }
+  return [...rows.values()];
+}
+// How many of a point's runs on a machine count, the warm-up ones aside, of those the study wants (of a run of several
+// points: the fewest of its points'; each: of each)
+export function countsOf(r, d) {
+  const have = r.have || {'': 0}, each = Object.entries(have).filter(([k]) => k);
+  return {n: Math.min(...Object.values(have)), of: Math.max(1, (d.repeats || 1) - (d.warmup || 0)), warm: Math.min(d.warmup || 0, ...Object.values(r.warmed || {'': 0})), each};
+}
+// how many runs the study is, of the points and machines ok(r) says: each its repeats (not the runs there are)
+export const studyRuns = (d, ok = () => true) => new Set(d.runs.filter(ok).map(r => r.target + ' ' + pointOf(r))).size * (d.repeats || 1);
+// a run that does not count though it is as it would run now (unticked, or of a Try or Run that is not to count)
+export const notCounted = r => !!r.run && r.run.counts === false && !r.gone && !outdatedOf(r).length && ['completed', 'waiting', 'submitting', 'pending', 'running'].includes(r.run.state);
 export const isOutdated = x => outdatedOf(x).length > 0;
 // why a run does not count whatever its own tick: its Try or Run is not to count (a trial of before); null
 export const asideOf = x => (x && x.run && x.run.aside) || (x && x.aside) || null;

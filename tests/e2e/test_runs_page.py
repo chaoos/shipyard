@@ -398,9 +398,9 @@ class RunsPageTest(Runs, PageTest):
       cls.tearDownClass()
       raise
 
-  def box(self, pg, slug, rep=1):
-    """The box of point slug's row of repeat rep."""
-    return pg.locator("#run-view table.runs tr", has=pg.locator(f'td[data-sort="{rep}"]')).locator(f'input[data-ptsel="{slug}"]')
+  def box(self, pg, slug):
+    """The box of point slug's row."""
+    return pg.locator(f'#run-view input[data-ptsel="{slug}"]')
 
   def chosen(self, pg):
     return sorted({x.get_attribute("data-ptsel") for x in pg.locator("#run-view input[data-ptsel]:checked").all()})
@@ -408,9 +408,8 @@ class RunsPageTest(Runs, PageTest):
   def test_point_choice(self):
     pg = self.open("#/runs/rp", wait="#run-view input[data-ptsel]")
     b = self.box(pg, "n=1")
-    self.assertIn("all its 2 repeats", b.get_attribute("title"))
     b.click()
-    expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(2)
+    expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(1)
     bar = pg.locator("#run-view .tabs")
     expect(bar).to_contain_text("1 point chosen (2 runs)")
     hash_ = pg.evaluate("location.hash")
@@ -422,17 +421,17 @@ class RunsPageTest(Runs, PageTest):
   def test_tick_all_and_range(self):
     pg = self.open("#/runs/rp", wait="#run-view input[data-ptsel]")
     pg.locator("#run-view [data-ptsel-all]").click()
-    expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(12)
+    expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(6)
     expect(pg.locator("#run-view .tabs")).to_contain_text("6 points chosen (12 runs)")
     self.box(pg, "n=1").click()
-    expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(10)
+    expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(5)
     self.assertTrue(pg.locator("#run-view [data-ptsel-all]").evaluate("e => e.indeterminate && !e.checked"))
     pg.locator("#run-view .tabs").get_by_role("link", name="clear").click()
     expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(0)
     self.assertFalse(pg.locator("#run-view [data-ptsel-all]").evaluate("e => e.indeterminate || e.checked"))
     self.box(pg, "n=2").click()
     self.box(pg, "n=4").click(modifiers=["Shift"])
-    expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(6)
+    expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(3)
     self.assertEqual(self.chosen(pg), ["n=2", "n=3", "n=4"])
 
   def test_range_starts_in_this_study(self):
@@ -499,7 +498,8 @@ class RunsPageTest(Runs, PageTest):
     pg = self.open("#/runs/rpold/plot", wait="#run-view .plotcard")
     expect(pg.locator("#run-view .plotcard")).to_contain_text("No current runs: the 2 there are outdated")
 
-  def run_id(self, slug="n=1", rep=1, study="rp"):
+  def run_id(self, slug="n=1", rep=2, study="rp"):
+    """The run that is repeat rep of slug (2: the newest of rp's: the one in its cell)."""
     return next(r["run"]["id"] for r in self.sb.get(f"/api/study/{study}")["runs"] if r["slug"] == slug and r["rep"] == rep)
 
   def open_run(self, pg, rid):
@@ -559,7 +559,7 @@ class RunsPageTest(Runs, PageTest):
     output, values, files or directory, nothing asked for); the link goes to the build without opening the run."""
     rid = self.run_id()
 
-    def plan(route):  # (the study's plan only: its run of n=1 rep 1 as one that never ran)
+    def plan(route):  # (the study's plan only: its newest run of n=1 as one that never ran)
       d = route.fetch().json()
       for r in d["runs"]:
         if r["run"] and r["run"]["id"] == rid:
@@ -607,7 +607,7 @@ class RunsPageTest(Runs, PageTest):
     after: it stays)."""
     pg = self.open("#/runs/rpout", wait="#run-view td.rc")
     page_modules(pg)
-    rid = self.run_id(study="rpout")
+    rid = self.run_id(rep=1, study="rpout")
     pg.locator(f'#run-view td.rc[data-rid="{rid}"]').click()
     tab = pg.locator("#run-detail [data-logtab='@b:local:bench.log']")
     expect(tab).to_have_class(re.compile(r"\bon\b"))

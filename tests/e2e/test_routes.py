@@ -254,7 +254,8 @@ class RoutesTest(Runs, PageTest):
         pg = self.open(f"#/run/{i}")
         pg.wait_for_function(f"() => location.hash === '{want}'")
         expect(pg.locator('#run-view [data-run="closelog"]')).to_be_visible()
-        expect(pg.locator(f'#run-view td.rc.sel[data-rid="{i}"]')).to_have_count(1)
+        expect(pg.locator(f'#run-view {"td" if i == rid else "tr"}.rc.sel[data-rid="{i}"]')).to_have_count(1)  # (the older one: in the point's runs, opened below its row)
+        expect(pg.locator("#run-view tr.older")).to_have_count(int(i == first))
         self.assertEqual(where(pg)[:2], [want, 0])  # (in place of #/run/ID: no entry of its own)
     # (Escape while it loads: the run open before closed, the URL its study's; the run then shown all the same)
     pg.evaluate("""() => { const f = window.fetch;

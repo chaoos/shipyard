@@ -20,7 +20,7 @@ import {leavePlot, loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {askBuildCommits, askDeleteRuns, askRun, askTry, movedPins} from './dialogs.js';
 import {repSay} from './facts.js';
 import {leavePost, loadPost, loadPostPreview, postDirty, scheduleOutMatches, schedulePostPreview} from './post.js';
-import {bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runMeta, runPoints, studyTitle} from './study.js';
+import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
@@ -66,9 +66,9 @@ export async function showRunTab(tab) {
 }
 // The run detail closed (✕, Escape): the focus back on its cell
 export function closeRun() {
-  const id = app.runPick;
+  const id = app.runPick, was = $('#run-view .rc.sel'), at = was ? was.dataset.rid : id;  // (its cell, or its row in the runs opened below)
   app.runPick = null; app.runLog = null; app.runLogTab = null; app.runReveal = false; syncRoute(); renderRun();
-  const td = $(`#run-view td[data-rid="${id}"]`), a = td && td.querySelector('a.rclink');
+  const td = $(`#run-view .rc[data-rid="${id}"]`) || $(`#run-view .rc[data-rid="${at}"]`), a = td && td.querySelector('a.rclink');
   if (a) a.focus({preventScroll: true});
   else if (td) { td.tabIndex = -1; td.focus({preventScroll: true}); }
 }
@@ -378,6 +378,9 @@ export function wireRunView() {
     }
     const rc = t.closest('[data-rid]'), ln = t.closest('a[href]:not(.rclink)');
     if (rc && ln && rc.contains(ln)) return;  // (a link in a run's cell, to its build: it goes there, the run not opened)
+    const ol = t.closest('[data-older]');
+    if (ol) { const k = ol.dataset.older; if (!app.runOlder.delete(k)) app.runOlder.add(k); return renderRun(); }  // (the older runs of a point, shown or hidden)
+    if (rc && t.closest('a.rclink')) { if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return; ev.preventDefault(); }  // (another tab or window: the link's own)
     if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; app.runReveal = true; syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }
     const bw = t.closest('[data-brwhere]');
     if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }
@@ -412,7 +415,7 @@ export function wireRunView() {
     if (act === 'closelog') return closeRun();
     if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
     const one = ['again1', 'reset1', 'cancel1'].includes(act) && (runById(app.runData, app.runPick) || null);
-    const name1 = one ? `${tT(one.target)} · ${one.slug}${manyReps(app.runData) ? ' · ' + repSay(one) : ''}` : '';
+    const name1 = one ? `${tT(one.target)} · ${one.slug} · ${repSay(one)}` : '';
     if (act === 'run') {  // (Run…: what goes in, the shared data)
       const d = app.runData, news = d.runs.filter(r => !r.run && !r.problem);
       const needed = new Set(d.runs.filter(r => r.instance && !r.problem).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
@@ -426,7 +429,7 @@ export function wireRunView() {
       finally { runBusy.delete(act); await loadRun(true); }
       return;
     }
-    if (act === 'again1' && (!one || !confirm(`Run ${name1} once more? A new run of it (of its points the study has), the next repeat of its point; this one stays as it ran.`))) return;
+    if (act === 'again1' && !one) return;  // (not asked: nothing is overwritten)
     if (act === 'cancel1') {
       if (!one || !confirm(`Cancel the run ${name1}?`)) return;
       runBusy.add(act); renderRun();
