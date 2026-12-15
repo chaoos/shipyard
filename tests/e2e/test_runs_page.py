@@ -474,7 +474,7 @@ class RunsPageTest(Runs, PageTest):
   def test_outdated_counts_runs(self):
     """Runs, not points: rpold's 2 runs of 3 points each are 2 outdated runs in Results, Plot and Post-process."""
     pg = self.open("#/runs/rpold", wait="#run-view td.rc")
-    for tab in ("process", "results", "plot"):  # (Post-process first: after Plot, its live part waits for Refresh)
+    for tab in ("plot", "process", "results"):
       with self.subTest(tab=tab):
         expect(self.old_label(pg, tab)).to_have_text(re.compile(r"^\s*2 outdated runs\s*$"))
     got = self.sb.post("/api/study/rpold/process", {"post": {"extract": [], "derive": [], "combine": ""}, "outdated": False})

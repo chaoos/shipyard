@@ -14,7 +14,7 @@ import {formatRoute, parseRoute} from './lib/route.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, api, esc, ico, q, tildePath} from './lib/util.js';
 import {refresh, state} from './live.js';
-import {postDirty} from './runs/post.js';
+import {discardPost, postDirty} from './runs/post.js';
 import {inTrial, keptSel, loadRun, runBuildSel, runList, runPoints, trialFromRoute, trialReset} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
 export let hashOpen = false;
@@ -235,7 +235,15 @@ export let view = 'builds';
 
 // leaving what is shown with changes not saved (the configuration's editor, a study's form or post-processing): asked
 export const dirtyHere = () => (view === 'config' && cfgChanged()) || (view === 'run' && (formDirty() || postDirty()));
-export const canLeave = () => !dirtyHere() || confirm('Discard the changes you have not saved?');
+export function canLeave() {
+  if (!dirtyHere()) return true;
+  if (!confirm('Discard the changes you have not saved?')) return false;
+  if (view === 'run') {  // (gone: not there, nor asked again, on coming back)
+    discardPost();
+    if (formDirty()) { app.runFormDirty = false; app.runFormFor = undefined; }
+  }
+  return true;
+}
 
 // Back, Forward, a link or a hash typed in. The entries are numbered (state.n): one refused is undone by going back as
 // many (Back by Forward, a hash typed in by Back), the entries as they were

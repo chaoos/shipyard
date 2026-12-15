@@ -4,9 +4,9 @@ import {buildT, cT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {$, esc, mdHtml} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
-import {plotDirty} from '../plot/data.js';
+import {leavePlot} from '../plot/tab.js';
 import {showScriptUnit} from '../runs/events.js';
-import {loadPost, postDirty} from '../runs/post.js';
+import {leavePost, loadPost} from '../runs/post.js';
 import {loadStudyForm, runToml} from '../runs/study.js';
 import {renderRun} from '../runs/view.js';
 import {jobToggle, jobsOf} from './jobs.js';
@@ -65,8 +65,8 @@ export const jobErrs = p => !p || p.error ? [] : [...new Set([...(p.runs || []).
 export async function errGo(sp) {  // (Settings, the form, the field: the line or the placeholder selected)
   if (sp.pp) return ppGo(sp.pp, sp.ppfile);
   if (app.runTab !== 'settings' && !(app.runData && app.runData.error)) {
-    if (app.runTab === 'process' && postDirty() && !confirm('Discard the post-processing you have not saved?')) return;
-    if (app.runTab === 'plot' && plotDirty()) { if (!confirm('Discard the plots you have not saved?')) return; app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
+    if (app.runTab === 'process' && !leavePost()) return;
+    if (app.runTab === 'plot' && !leavePlot()) return;
     app.runTab = 'settings'; syncRoute();
     if (app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
     renderRun();

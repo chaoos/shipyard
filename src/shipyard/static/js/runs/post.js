@@ -5,6 +5,7 @@ import {matchHtml, matchOf, readStudyForm} from '../form/read.js';
 import {oldBadge, oldHtml} from '../history.js';
 import {textView} from '../lib/log.js';
 import {cT, tT} from '../lib/names.js';
+import {paint} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, fmtBytes, itemsHtml, sortedJson} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
@@ -54,20 +55,35 @@ export function ppSelected(f, name) {
   const hit = p => { if (!/[*?[]/.test(p)) return name.includes(p); try { return glob(p).test(name); } catch (e) { return false; } };
   return {only: !only.length || only.some(hit), left: (f.leave_out || []).includes(name)};
 }
-export const postDirty = () => !!(app.runPost && app.runPost.form && ppKey(app.runPost.form) !== app.runPost.orig);
+export const postDirty = () => !!(app.runPost && app.runPost.form && app.runPost.name === app.runSel && ppKey(app.runPost.form) !== app.runPost.orig);
+// The changes not saved gone, as Revert (leaving them, asked): the post-processing as saved, tried anew once shown
+export function discardPost() {
+  const P = app.runPost;
+  if (!postDirty()) return;
+  clearTimeout(P.timer); P.seq++;  // (what is on its way was of them)
+  Object.assign(P, {form: {...JSON.parse(P.orig), codes: P.form.codes}, exOpen: [], focus: null, out: null, err: null, busy: false, pending: false});
+}
+// Leaving Post-process: its changes not saved asked first; false: refused
+export function leavePost() {
+  if (postDirty() && !confirm('Discard the post-processing you have not saved?')) return false;
+  discardPost();
+  return true;
+}
 export async function loadPost() {
-  const name = app.runSel;
-  app.runPost = {name, busy: true, file: 'stdout', run: null, seq: 0};
+  const name = app.runSel, P = app.runPost = {name, busy: true, file: 'stdout', run: null, seq: 0};
   try {
     const r = await api(`/api/study/${encodeURIComponent(name)}/form`), f = r.form;
     const form = {extract: (f.extract || []).map(e => ({name: e.name, file: e.file || 'stdout', how: e.how || 'regex', regex: e.regex || '', column: e.column || '', key: e.key || '', type: e.type || 'float', match: e.match ?? 'last', group: e.group || '', unit: e.unit || '', show: e.show || '', files: e.files || 'all', code: e.code || '', where: e.where || ''})),
                   derive: (f.derive || []).map(x => ({name: x.name, expr: x.expr, unit: x.unit || '', show: x.show || '', code: x.code || ''})), combine: f.combine || '', only: f.only || '', leave_out: f.leave_out || [],
                   codes: formCodes(f)};
-    Object.assign(app.runPost, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
-    try { app.runPost.captured = (await api(`/api/study/${encodeURIComponent(name)}/captured`)).files || {}; } catch (e) { app.runPost.captured = {}; }
+    if (app.runPost !== P) return;  // (another study's since, or loaded anew)
+    Object.assign(P, {form, orig: ppKey(form), outputs: (f.outputs || []).filter(o => (o.path || '').trim())});
+    try { P.captured = (await api(`/api/study/${encodeURIComponent(name)}/captured`)).files || {}; } catch (e) { P.captured = {}; }
+    if (app.runPost !== P) return;
     app.runPlot = {name, plots: JSON.parse(JSON.stringify(f.plots || [])), orig: JSON.stringify(f.plots || []), out: null, seq: 0, pick: null, cache: []};
-  } catch (e) { app.runPost.error = e.message; }
-  app.runPost.busy = false;
+  } catch (e) { P.error = e.message; }
+  P.busy = false;
+  if (app.runPost !== P) return;
   if (app.runSel === name && app.runTab === 'process') { renderRunInnerKeep(); loadPostPreview(); }
   if (app.runSel === name && app.runTab === 'plot') { renderRunInnerKeep(); loadPlotData(); }
 }
@@ -271,12 +287,16 @@ export function wirePost() {
         if (inp) { inp.classList.add('invalid'); inp.addEventListener('input', () => inp.classList.toggle('invalid', false), {once: true}); inp.focus(); }
         return toast('Give the value a name first: its column in results.csv (it shows as <unnamed> until then)', 6000);
       }
-      app.runPost.saving = true; rerenderPost();
+      const P = app.runPost, sent = ppKey(P.form);
+      P.saving = true; rerenderPost();
       try {
-        await api(`/api/study/${encodeURIComponent(app.runSel)}/post`, {post: app.runPost.form});
-        app.runPost.orig = ppKey(app.runPost.form); toast('Saved: results.csv written anew'); app.runFormFor = undefined;
+        await api(`/api/study/${encodeURIComponent(P.name)}/post`, {post: P.form});
+        P.orig = sent; toast('Saved: results.csv written anew');  // (what is typed since: not saved)
+        if (app.runTab !== 'settings') app.runFormFor = undefined;  // (else as a change from elsewhere: what is typed there stays)
       } catch (e) { toastError(e); }
-      app.runPost.saving = false; rerenderPost(); loadPostPreview(); loadRun(true);
+      P.saving = false;
+      if (app.runPost === P) { rerenderPost(); loadPostPreview(); }
+      loadRun(true);
     }
   });
 }
@@ -322,6 +342,7 @@ export function postHtml() {
   if (app.runSel && !app.runNew && (!app.runPost || app.runPost.name !== app.runSel)) setTimeout(loadPost, 0);  // (another study: its own)
   if (!app.runPost || app.runPost.name !== app.runSel || (app.runPost.busy && !app.runPost.form)) return '<p class="meta pulse" style="padding:8px">loading…</p>';
   if (app.runPost.error && !app.runPost.form) return `<div class="banner err" style="margin-top:8px">${esc(app.runPost.error)}</div>`;
+  if (!app.runPost.out && !app.runPost.busy) schedulePostPreview(0);  // (loaded by Plot, changes discarded, runs gone: not tried yet)
   const f = app.runPost.form, dirty = postDirty();
   const opt = (v, cur, l) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
   const exRow = (e, i) => {
@@ -483,6 +504,7 @@ function readPost() {
 export function schedulePostPreview(ms = 350) { clearTimeout(app.runPost.timer); app.runPost.pending = true; app.runPost.timer = setTimeout(loadPostPreview, ms); }
 export async function loadPostPreview() {
   if (!app.runPost || !app.runPost.form || app.runPost.name !== app.runSel) return;
+  clearTimeout(app.runPost.timer);
   const seq = ++app.runPost.seq;
   if (ppCode() !== app.runPost.sentCode && app.runPost.run) app.runPost.run = String(app.runPost.run).split('.')[0];  // (a value of another code: its point of the run)
   app.runPost.sentCode = ppCode();
@@ -619,7 +641,7 @@ function ppSameHtml(i) {
   const like = all.filter(p => p.replace(/\{[^{}]*\}/g, '*') === x.pattern.replace(/\{[^{}]*\}/g, '*')), outs = like.length ? like : all;
   return `<div class="banner warn" style="margin:0">Each point of a run gets the same value: it ${esc(x.why)}.${outs.length ? `<div style="margin-top:4px">${like.length ? 'Read instead' : `Output files with {${esc(miss)}} in their path`}: ${outs.map(p => `<a class="phchip" data-ppusefile="${esc(p)}" data-i="${i}" title="read each point's own file: ${esc(p)}, {${esc(miss)}} filled in"><code>${esc(p)}</code></a>`).join(' ')}</div>` : ''}</div>`;
 }
-function rerenderPost() { const p = $('#pp'); if (p) p.innerHTML = postHtml(); }
+function rerenderPost() { const p = $('#pp'); if (p) paint(p, postHtml(), {force: true}); }
 function ppFocus(t) {  // (the value whose row is being written: the file view shows its file and follows its match)
   const row = t.closest('[data-pprow="extract"]');
   if (!row) return;

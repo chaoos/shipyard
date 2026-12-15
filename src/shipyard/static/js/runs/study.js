@@ -7,18 +7,18 @@ import {saveStudy, studySaveFailed} from '../form/jobs.js';
 import {takeOnlyCode} from '../form/model.js';
 import {resetKnown} from '../form/phcheck.js';
 import {schedulePreview} from '../form/preview.js';
-import {formChanges, formDirty, readStudyForm} from '../form/read.js';
+import {formChanges, formDirty, normForm, readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {buildT, setTitles, tT} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
 import {belowHead} from '../lib/reveal.js';
-import {toast} from '../lib/toast.js';
-import {$, MEANWHILE, agoT, api, badge, conflictHtml, esc, fmtWhen, ico} from '../lib/util.js';
+import {toast, toastError} from '../lib/toast.js';
+import {$, MEANWHILE, agoT, api, badge, conflictHtml, esc, fmtWhen, ico, same} from '../lib/util.js';
 import {connLost, outage, refreshSoon} from '../live.js';
 import {dirtyHere, go, view} from '../nav.js';
 import {plotDirty} from '../plot/data.js';
 import {RUN_FAILED} from './facts.js';
-import {brRefresh, loadRunLog, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
+import {brRefresh, loadRunLog, renderRun, renderRunAround, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
 import {loadVerify} from './verify.js';
 // a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
 // left out of summary.csv and the plots (in results.csv)
@@ -133,7 +133,7 @@ export async function loadRun(now) {
     return;
   }
   if (moved()) return;
-  const reload = studyLive();  // (the form loaded again, below: drawn)
+  let reload = studyLive();  // (the form loaded again, below: drawn)
   renderRunList({poll: !now});  // (the list without waiting for the study; a study loading: its title)
   if (app.runSel && !app.runData) renderRunInnerKeep({poll: !now});
   const listed = !isFailed(runList);  // (else neither the study nor its form: the list says why)
@@ -159,6 +159,7 @@ export async function loadRun(now) {
       app.runData = {failed: e, for: want};  // (the pane says so: not there, or the error with Retry)
     }
   }
+  if (reload && formDirty()) { app.runFormFor = app.runSel; reload = false; studyMeanwhile(); }  // (typed in since)
   if (app.runSel && listed && (app.runTab === 'settings' || (app.runData && app.runData.error)) && !isFailed(app.runData) && app.runFormFor !== app.runSel) await loadStudyForm();
   if (app.runSel && listed && app.runTab === 'verify' && !isFailed(app.runData)) await loadVerify(false);  // (built since, the job script changed: outdated)
   if (moved()) return;
@@ -177,23 +178,26 @@ export async function loadRun(now) {
   const form = app.runSel && !failing && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error));  // (the form, Post-process, Plot: only when asked)
   if (!now && !reload && (form || typing || (key === app.runShown && !running))) return;
   app.runShown = key;
-  renderRunInnerKeep({poll: !now});
+  if (!now || !renderRunAround()) renderRunInnerKeep({poll: !now});  // (asked for, or an action's end: the form as it is, maybe being filled in)
 }
-export async function loadStudyForm() {
-  app.runFormFor = app.runSel; app.runForm = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runConflict = null; app.runRestore = null; app.runRestoreOf = null;
+// (sent: {form} or {raw}, just saved: what is typed since stays, not saved)
+export async function loadStudyForm(sent = {}) {
+  const want = app.runSel, seq = ++app.runFormSeq, late = () => app.runSel !== want || app.runFormSeq !== seq;  // (another study chosen meanwhile, or loaded anew: that one's)
+  app.runFormFor = want; if (!sent.form) app.runForm = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runConflict = null; app.runRestore = null; app.runRestoreOf = null;
   app.runPrev = null; app.runPrevPick = null; app.runTest = null;
   app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
   const tomlOn = !!(runToml && runToml.on && runToml.name === app.runSel);
   runToml = null; formCheckReset(); resetKnown();
-  const want = app.runSel;
   try {
     const r = await api(`/api/study/${encodeURIComponent(want)}/form`);
-    if (app.runSel !== want) return;  // (another study chosen meanwhile: its own form loaded)
-    app.runForm = r.form; app.runFormInfo = r; app.runFormOrig = JSON.parse(JSON.stringify(r.form));
-    runToml = {name: app.runSel, on: tomlOn || !!r.toml_error, text: r.raw || '', orig: r.raw || ''};
+    if (late()) return;
+    const typed = sent.form && $('#study-form') && readStudyForm(), raw = sent.raw !== undefined && $('#study-raw') ? $('#study-raw').value : sent.raw;
+    const more = typed && !same(normForm(typed), normForm(sent.form)) || raw !== sent.raw;
+    app.runForm = typed && more ? typed : r.form; app.runFormInfo = r; app.runFormDirty = more; app.runFormOrig = JSON.parse(JSON.stringify(r.form));
+    runToml = {name: app.runSel, on: tomlOn || !!r.toml_error, text: more && !typed ? raw : r.raw || '', orig: r.raw || ''};
     if (app.runHistOpen === app.runSel) { app.runHistOpen = null; runToml.hist = true; runToml.on = false; vhistLoad('studies', app.runSel); }
   }
-  catch (e) { if (app.runSel === want) app.runFormInfo = {loadError: e.message}; }
+  catch (e) { if (!late()) { app.runForm = null; app.runFormInfo = {loadError: e.message}; } }
 }
 export const studyTitle = () => (app.runData && app.runData.name === app.runSel && app.runData.title) || app.runSel;  // (the name shown; runSel: its id)
 // The study's study.toml as text (Settings → TOML, as a code's or a machine's): comments stay; saved as typed, checked
@@ -212,9 +216,12 @@ function studyLive() {
   if (!s || s.mtime === app.runFormInfo.mtime) return false;
   app.runFormInfo.mtime = s.mtime;  // (said once: its base stays the one loaded, Save refused)
   if (!formDirty()) { app.runFormFor = undefined; return true; }
-  if (app.runConflict) return false;  // (a Save refused: said so already)
-  app.runConflict = MEANWHILE; const b = $('#sf-conflict'); if (b) b.innerHTML = conflictHtml(app.runConflict);
+  studyMeanwhile();
   return false;
+}
+function studyMeanwhile() {
+  if (app.runConflict) return;  // (a Save refused: said so already)
+  app.runConflict = MEANWHILE; const b = $('#sf-conflict'); if (b) b.innerHTML = conflictHtml(app.runConflict);
 }
 export function studyHistHtml() {
   return `<div class="editor" id="study-hist" style="margin-top:8px">
@@ -243,13 +250,15 @@ function studyTomlMark() {  // (typed: changed or not, without drawing it anew)
   for (const b of document.querySelectorAll('[data-stomlsave], [data-stomlrevert]')) b.disabled = !dirty;
 }
 async function saveStudyToml(btn, force = false) {  // (force: Save mine anyway)
+  const name = app.runSel, raw = runToml.text, gone = () => app.runSel !== name;  // (another study opened meanwhile)
   btn.disabled = true; btn.classList.add('busy');
   try {
-    await api(`/api/study/${encodeURIComponent(app.runSel)}/toml`, {raw: runToml.text, restore: app.runRestore, base: app.runFormInfo.base, force});
+    await api(`/api/study/${encodeURIComponent(name)}/toml`, {raw, restore: app.runRestore, base: app.runFormInfo.base, force});
+    if (gone()) return toast(`${name}: saved`);
     app.runFormDirty = false; app.runFormErr = null; toast('Saved');
-    await loadStudyForm();
+    await loadStudyForm({raw}); renderRun();
     return loadRun(true);
-  } catch (e) { studySaveFailed(e, '#study-toml', btn); }
+  } catch (e) { gone() ? toastError(e, `${name}: `) : studySaveFailed(e, '#study-toml', btn); }
 }
 // The changes not saved, from the form into the TOML (to 'toml') or from the TOML into the form ('form'), as the server
 // reads them (/api/studies/check): 'done'. What does not go across is asked first: 'discard' (yes), 'stay' (no)

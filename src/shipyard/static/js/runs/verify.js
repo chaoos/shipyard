@@ -36,7 +36,14 @@ export async function loadVerify(render = true) {
   }
   if (late()) return;
   v.data = data;
-  if (render) renderRun();
+  if (render) verifyDraw(name);
+}
+// What shows a study's verification, drawn anew: the tab, where it is open, else its label only (what is typed elsewhere stays)
+function verifyDraw(name) {
+  if (app.runSel !== name || app.runNew) return;
+  if (app.runTab === 'verify') return renderRun();
+  const t = $('#run-view [data-rtab="verify"]');
+  if (t) t.innerHTML = verifyTabLabel();
 }
 export function verifyTabLabel() {
   const v = (x => x && !isFailed(x.data) && x.data)(shownVerify());
@@ -50,7 +57,7 @@ async function doVerify(units) {  // (units: [[target, instance]]; none: all)
   const name = app.runSel, title = studyTitle(), key = units && units.length === 1 ? units[0].join('\u0000') : 'all';
   const here = () => view === 'run' && app.runSel === name, of = () => here() ? '' : `${title}: `;  // (gone elsewhere meanwhile: whose it is)
   const {busy} = verifyOf(name);
-  busy.add(key); renderRun();
+  busy.add(key); verifyDraw(name);
   try {
     const data = await api(`/api/study/${encodeURIComponent(name)}/verify`, units ? {units} : {});
     if (app.runVerify.name === name) { app.runVerify.data = data; app.runVerify.seq++; }  // (a state asked for before: late)
@@ -60,7 +67,7 @@ async function doVerify(units) {  // (units: [[target, instance]]; none: all)
            !off.length && !bad.length ? (asked.length > 1 ? `Verified on all ${asked.length}` : 'Verified') : ''].filter(x => x).join('; ')
           + ((off.length || bad.length) && here() ? ' (click the state for why)' : ''), off.length || bad.length ? 6000 : 3000);
   } catch (e) { toastError(e, of()); }
-  finally { busy.delete(key); if (app.runSel === name) renderRun(); }
+  finally { busy.delete(key); verifyDraw(name); }
 }
 const verifyPre = t => t ? `<pre class="log" style="max-height:40vh;overflow:auto;white-space:pre-wrap;margin:4px 0">${esc(t)}</pre>` : '';
 function verifyResultHtml(r) {  // (the modal: all of a check, what ran first)

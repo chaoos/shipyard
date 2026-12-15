@@ -85,6 +85,20 @@ export function paint(el, html, {poll = false, force = false, again = null, afte
   if (fk) refocus(el, fk);
   return true;
 }
+// What is around a part of el (keep: a child of its box) drawn anew, the part left as it is (what is typed in it, its
+// caret, its undo); html: the whole, a [data-slot] in place of the part. false: nothing written, it has no place there
+export function paintAround(el, html, keep) {
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  const slot = t.content.querySelector('[data-slot]');
+  if (!slot || slot.parentNode.parentNode !== t.content || keep.parentNode.parentNode !== el) return false;
+  const ae = document.activeElement, fk = keep.contains(ae) ? null : focusKey(ae, el), all = [...slot.parentNode.childNodes], i = all.indexOf(slot);
+  for (const n of [...keep.parentNode.childNodes]) if (n !== keep) n.remove();
+  keep.before(...all.slice(0, i)); keep.after(...all.slice(i + 1));
+  last.delete(el);
+  if (fk) refocus(el, fk);
+  return true;
+}
 function flush() {  // (the renders that waited: drawn, where the user is done)
   for (const el of [...pending.keys()]) {
     const p = pending.get(el);

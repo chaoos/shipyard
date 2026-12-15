@@ -159,6 +159,18 @@ export async function loadPlotData() {
   if (seq !== app.runPlot.seq || app.runTab !== 'plot') return;
   app.runPlot.busy = false; app.runPlot.out = out; rerenderPlot();
 }
+// The changes not saved gone (Revert, or leaving them, asked): the plots and the repeats shown as saved
+function discardPlot() {
+  if (app.runPlot) { app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
+  app.runReps = null;
+}
+// Leaving Plot: its changes not saved asked first; false: refused
+export function leavePlot() {
+  if (!plotDirty()) return true;
+  if (!confirm('Discard the plots you have not saved?')) return false;
+  discardPlot();
+  return true;
+}
 // --- editing ---
 function plotSet(i, k, v) {
   const p = app.runPlot.plots[i], old = p[k];
@@ -244,18 +256,21 @@ export function wirePlot() {
     const t = ev.target;
     if (!app.runPlot || !t.closest('#pl')) return;
     if (t.closest('[data-plrefresh]')) return loadPlotData();
-    if (t.closest('[data-plrevert]')) { app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; app.runReps = null; return rerenderPlot(); }
+    if (t.closest('[data-plrevert]')) { discardPlot(); return rerenderPlot(); }
     if (t.closest('[data-plsave]')) {
       const bad = app.runPlot.plots.find(p => !String(p.name || '').trim());
       if (bad) return toast('Each plot needs a name', 6000);
-      app.runPlot.saving = true; updatePlotHead();
+      const P = app.runPlot, sent = JSON.stringify(P.plots);
+      P.saving = true; updatePlotHead();
       try {
         const shown = repsArg();
         await api(`/api/study/${encodeURIComponent(app.runSel)}/plots`, {plots: app.runPlot.plots, show_repeats: shown});
-        app.runPlot.orig = JSON.stringify(app.runPlot.plots); if (app.runData) app.runData.show_repeats = shown; app.runReps = null; toast('Plots saved'); app.runFormFor = undefined;
+        P.orig = sent; toast('Plots saved');  // (what is typed since: not saved)
+        if (app.runPlot === P) { if (app.runData) app.runData.show_repeats = shown; app.runReps = null; }
+        if (app.runTab !== 'settings') app.runFormFor = undefined;  // (else as a change from elsewhere: what is typed there stays)
       }
       catch (e) { toastError(e); }
-      app.runPlot.saving = false; return updatePlotHead();
+      P.saving = false; return updatePlotHead();
     }
     const c = t.closest('.plotcard'); if (!c) return;
     const i = +c.dataset.plot, p = app.runPlot.plots[i];
@@ -285,7 +300,7 @@ export function wirePlot() {
     if (t.closest('[data-plpickx]')) { app.runPlot.pick = null; return rerenderPlotCard(i); }
     const out = t.closest('[data-plout]');
     if (out) {  // (a run left out: as unticking it in Post-process)
-      app.runPost.form.leave_out = [...new Set([...(app.runPost.form.leave_out || []), out.dataset.plout])];
+      app.runPost.form.leave_out = [...new Set([...(app.runPost.form.leave_out || []), out.dataset.plout])]; app.runPost.out = null;  // (Post-process: tried anew)
       toast('Left out: saved with Post-process (Save there)', 5000);
       return rerenderPlot();
     }

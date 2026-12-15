@@ -7,13 +7,13 @@ import {errHtml} from '../form/fields.js';
 import {buildInfo, buildKey} from '../form/jobs.js';
 import {markFields} from '../form/marks.js';
 import {startNewStudy} from '../form/model.js';
-import {runPrevBusy, schedulePreview} from '../form/preview.js';
+import {runPrevBusy, schedulePreview, showFormTab} from '../form/preview.js';
 import {updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, oldHtml, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
 import {buildT, cT, instT, mT, nameHtml, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
-import {findByKey, focusKey, paint} from '../lib/paint.js';
+import {findByKey, focusKey, paint, paintAround} from '../lib/paint.js';
 import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
 import {formatRoute} from '../lib/route.js';
 import {$, ago, agoT, api, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
@@ -25,7 +25,7 @@ import {DONE_CHIP, countChips} from './chips.js';
 import {movable, valuesText} from './dialogs.js';
 import {RUN_FAILED, buildLinks, neverRan, oldRunCount, oldWhy, outdatedOf, runStateLabel, studyMatch} from './facts.js';
 import {postHtml} from './post.js';
-import {RUN_ENDED, UNDER_WAY, WARM_TIP, bOn, bselKey, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, trialOn, trialStatesHtml, warmBadge} from './study.js';
+import {RUN_ENDED, UNDER_WAY, WARM_TIP, bOn, bselKey, hasWarm, isWarm, keptHtml, manyReps, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, runToml, trialOn, trialStatesHtml, warmBadge} from './study.js';
 import {verifyHtml, verifyTabLabel} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
 export const FILES_TAB = '@files';  // (the tab Files: the browser of the run's files)
@@ -65,7 +65,20 @@ export async function loadRunLog() {
     }
   } catch (e) { app.runLog = {error: e.message}; }
 }
-export function renderRun() { renderRunList(); renderRunInnerKeep(); }
+// The list and the study, drawn anew after a click or an answer, which may come once the user is elsewhere in it: its form,
+// being filled in, is left alone. What changes the form itself draws it: renderRunInnerKeep
+export function renderRun() { renderRunList(); if (!renderRunAround()) renderRunInnerKeep(); }
+let formOf = '';  // (the form drawn last)
+const formKey = () => JSON.stringify([app.runSel, app.runNew, app.runFormSeq, !!(runToml && runToml.on), !!(runToml && runToml.hist)]);
+// What is around the study's form (or its TOML, its History), that form left as it is; false: not shown, or another now
+export function renderRunAround() {
+  const v = $('#run-view'), form = v.querySelector('#study-form, #study-toml, #study-hist');
+  if (!form || formKey() !== formOf) return false;
+  if (!app.runNew && !paintAround(v, runInnerHtml(() => '<i data-slot></i>'), form)) return false;  // (a new one: nothing around it)
+  const step = form.querySelector('.stabs [data-sftab].on');
+  if (step && step.dataset.sftab !== app.runFormTab) showFormTab(form.querySelector(`.stabs [data-sftab="${app.runFormTab}"]`) ? app.runFormTab : 'where');  // (a route to another of its tabs)
+  return true;
+}
 // What comes before a study (meta: runMeta): a machine and a code, the steps with links; '' when both are there (a
 // configuration that does not read: its error). head: html above them (the New study's heading)
 export function prereqHtml(meta, head = '') {
@@ -126,6 +139,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
     if (f && lk.a != null && f !== document.activeElement) try { f.setSelectionRange(lk.a, lk.b, lk.dir || 'none'); } catch { }
   };
   if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk})) return false;
+  formOf = formKey();
   sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
   logFollow(v);
   // (a run opened: its detail in sight once it has its height (its output loaded, or failed; a file copied back shown in
@@ -143,9 +157,9 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   markFields(); updateFormHead();
   return true;
 }
-function runInnerHtml() {
+function runInnerHtml(formHtml = studyEditorHtml) {
   if (app.runIdWait !== null) return `<div class="detail">${loadingHtml(`run ${app.runIdWait}`)}</div>`;
-  if (app.runNew) return studyEditorHtml(true);
+  if (app.runNew) return formHtml(true);
   if (!app.runSel && Array.isArray(runList) && !runList.length && prereqNow()) return prereqNow();
   if (!app.runSel) return `<div class="detail"><p class="meta">Choose a study, or make one with <b>+ New</b>: a program, where it runs, what varies from run to run (e.g. a strong or weak scaling), the job script and files of a run, and what to take from its output.</p></div>`;
   const d = app.runData;
@@ -159,7 +173,7 @@ function runInnerHtml() {
     const del = (runMeta.deleted || []).find(x => x.name === app.runSel);
     return `<div class="detail"><h3>${ico('study')}${esc(app.runSel)}</h3><p class="meta">No study <b>${esc(app.runSel)}</b> here: removed or renamed? The studies are on the left.${del ? ` <a href="#" data-hdel="studies" data-hkey="${esc(del.key)}" data-hlabel="${esc('Removed study ' + (del.title || del.name))}">Its versions</a> (Deleted), to restore one.` : ''}</p></div>`;
   }
-  if (d.error) return `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${errHtml(d.error)}</div>${studyEditorHtml(false)}</div>`;
+  if (d.error) return `<div class="detail"><h3>${esc(d.title || d.name)}</h3><div class="banner err" style="margin-top:8px">${errHtml(d.error)}</div>${formHtml(false)}</div>`;
   const trial = !!d.trial, targetsOf = trial ? d.all_targets || [] : [...new Set(d.runs.map(r => r.target))];
   if (app.runOn && !targetsOf.includes(app.runOn)) app.runOn = '';
   const sel = runPoints.size || app.runOn ? ` (${[runPoints.size ? `${runPoints.size} point${runPoints.size > 1 ? 's' : ''}` : '', app.runOn ? 'on ' + tT(app.runOn) : ''].filter(Boolean).join(', ')})` : '';
@@ -214,7 +228,7 @@ function runInnerHtml() {
     <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['verify', verifyTabLabel()], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${app.runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
       ${runPoints.size ? (m => `<span class="meta" style="margin-left:auto">${runPoints.size} point${runPoints.size > 1 ? 's' : ''} chosen (${m} run${m !== 1 ? 's' : ''}): the buttons act on them · <a href="#" data-run="clearpts">clear</a></span>`)(d.runs.filter(r => runPoints.has(r.slug) && (!app.runOn || r.target === app.runOn)).length) : ''}
       ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a href="#" data-run="clearbuilds">clear</a></span>` : ''}</div>
-    ${body === null ? studyEditorHtml(false) : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
+    ${body === null ? formHtml(false) : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
     ${app.runPick && app.runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
 }
 export function wireRunList() {

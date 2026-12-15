@@ -54,6 +54,7 @@ export const app = {
 
   // --- the form of a study
   runForm: null, runFormFor: undefined, runFormInfo: {}, runFormDirty: false, runFormErr: null,  // (the study's form)
+  runFormSeq: 0,  // (one more with each form loaded or begun: what is shown of an earlier one is drawn anew, runs/view.js renderRunAround)
   runConflict: null,  // (the study changed since its form was loaded: what the banner says, Load it or Save mine anyway)
   runFormTab: 'where', runFormOrig: null,  // (the form's tab shown; the form as last saved)
   runLoc: '',
