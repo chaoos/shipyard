@@ -10,6 +10,7 @@ import statistics
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..common import read_end
 from ..params import value_text
 from .keys import STD_FILES, RESERVED_FILES
 from .values import col_of
@@ -157,7 +158,7 @@ def failure_reason(local: Path, exit_code) -> str:
   line = ""
   for f in [local / "stderr", local / "stdout", *log_files(local)[:20]]:  # (then the files it wrote itself, *.err first)
     try:
-      data = f.read_bytes()[-200000:]
+      data = read_end(f, 200000)[0]
     except OSError:
       continue
     lines = [ln.strip() for ln in re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", data.decode("utf-8", "replace")).splitlines() if ln.strip()]

@@ -1,14 +1,17 @@
 """Following the runs' jobs: polling them, copying back what they made, writing the results."""
 
 from __future__ import annotations
+import contextlib
+import fcntl
 import hashlib
-import io
 import itertools
 import json
 import os
+import re
 import shlex
 import shutil
 import tarfile
+import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -25,6 +28,10 @@ from .helpers import SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, sacct
 
 if TYPE_CHECKING:
   from ..studies import Study
+
+COPY_STALL = 1800  # s without a byte of a run's files: the copy ends (one that goes on may take as long as it needs)
+# what tar says of a file it could not read (one gone meanwhile: No such file)
+NOT_READ = re.compile(r"tar: (.+?): (?:Warning: )?((?:Cannot |Read error|File shrank).*)")
 
 
 class Collecting:
@@ -186,11 +193,12 @@ class Collecting:
       return
     problems, metrics = [], {}
     try:
-      local = self.collect_run(m, s, r)
+      local = self.collect_run(m, s, r, problems)
       if r["points"]:  # (several points: the values of each, from its files)
         self.x("UPDATE runs SET points=? WHERE id=?", (json.dumps(point_metrics(s, local, r)), run_id))
       else:
-        metrics, problems = extract_metrics(s, local, json.loads(r["point"]))
+        metrics, more = extract_metrics(s, local, json.loads(r["point"]))
+        problems += more
       if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"]:  # (why: from its output)
         self.x("UPDATE runs SET error=? WHERE id=?", (failure_reason(local, r["exit_code"]) or None, run_id))
     except Exception as e:
@@ -201,25 +209,88 @@ class Collecting:
   def local_run_dir(self, s: Study, r) -> Path:
     return s.runs_dir / run_dir_name(r["target"]) / r["slug"] / f"r{r['rep']}"
 
-  def collect_run(self, m, s: Study, r) -> Path:
-    """The run's files (stdout, stderr, what collect names) into <study dir>/runs/TARGET/POINT/rN/."""
+  @staticmethod
+  def rmdir_empty(local: Path) -> None:
+    """The point's and the machine's directories of a run's files copied back: away if they are empty."""
+    for d in (local.parent, local.parent.parent):
+      with contextlib.suppress(OSError):
+        d.rmdir()
+
+  @staticmethod
+  def copy_leftovers(local: Path) -> None:
+    """What a copy of the run's files cut short (shipyard killed) left beside local: away; not one another shipyard is
+    at (the server, the CLI): its lock is held."""
+    for d in local.parent.glob(f".{local.name}.copying-*"):
+      try:
+        with open(d / "lock", "r+") as f:
+          fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      except BlockingIOError:
+        continue
+      except OSError:  # (no lock to tell by: an old one)
+        with contextlib.suppress(OSError):
+          if time.time() - d.stat().st_mtime < 86400:
+            continue
+      if (d / "was").exists() and not local.exists():  # (killed while it put the new ones in their place)
+        (d / "was").rename(local)
+      shutil.rmtree(d, ignore_errors=True)
+
+  def remove_local(self, local: Path) -> None:
+    """A run's files copied back, away (with what a copy cut short left, and the directories empty then)."""
+    self.copy_leftovers(local)
+    shutil.rmtree(local, ignore_errors=True)
+    self.rmdir_empty(local)
+
+  def collect_run(self, m, s: Study, r, problems: list | None = None) -> Path:
+    """The run's files (stdout, stderr, what collect names) into <study dir>/runs/TARGET/POINT/rN/, unpacked as they
+    come into a directory of its own beside it (.rN.copying-…), in its place once all are there: a copy that fails
+    leaves what was there. problems: the files that could not be read or unpacked are added to it."""
     pats = " ".join(shlex.quote(p) for p in ALWAYS_COLLECT + s.collect)  # (expanded once, below: a name with spaces stays one)
     skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT)))  # (shipyard's own: not with a wildcard such as *)
-    # (a directory a pattern matches: the files in it; each file once)
-    data = m.sh(f"cd {shlex.quote(r['run_dir'])} 2>/dev/null || exit 0\nshopt -s nullglob globstar\nf=()\ndeclare -A seen\n"
-                f"for x in {skip}; do seen[$x]=1; done\n"
-                f"IFS=\nadd() {{ [ -z \"${{seen[$1]}}\" ] && seen[$1]=1 && f+=(\"$1\"); }}\n"
-                f"for p in {pats}; do for x in $p; do if [ -f \"$x\" ]; then add \"$x\"; elif [ -d \"$x\" ]; then "
-                f"while IFS= read -r -d '' y; do add \"$y\"; done < <(find \"$x\" -type f -print0); fi; done; done\n"
-                f"[ ${{#f[@]}} -gt 0 ] && tar cf - \"${{f[@]}}\" 2>/dev/null\ntrue\n",
-                timeout=1800)
-    local = self.local_run_dir(s, r)
-    if local.exists():
-      shutil.rmtree(local)
-    local.mkdir(parents=True)
-    if data:
-      with tarfile.open(fileobj=io.BytesIO(data)) as tf:
-        tf.extractall(local, filter="data")
+    # (a directory a pattern matches: the files in it; each file once; tar's 1: one changed while it was read)
+    script = (f"cd {shlex.quote(r['run_dir'])} 2>/dev/null || exit 0\nshopt -s nullglob globstar\nf=()\ndeclare -A seen\n"
+              f"for x in {skip}; do seen[$x]=1; done\n"
+              f"IFS=\nadd() {{ [ -z \"${{seen[$1]}}\" ] && seen[$1]=1 && f+=(\"$1\"); }}\n"
+              f"for p in {pats}; do for x in $p; do if [ -f \"$x\" ]; then add \"$x\"; elif [ -d \"$x\" ]; then "
+              f"while IFS= read -r -d '' y; do add \"$y\"; done < <(find \"$x\" -type f -print0); fi; done; done\n"
+              f"[ ${{#f[@]}} -gt 0 ] || exit 0\n"
+              f"LC_ALL=C tar --format=gnu --ignore-failed-read --null -T <(printf './%s\\0' \"${{f[@]}}\") -cf -\n"
+              f"rc=$?; [ $rc -le 1 ] || exit $rc\n")
+    local, missing = self.local_run_dir(s, r), []
+
+    def unpack(out, to):
+      if not out.fill():  # (no files)
+        return
+      with tarfile.open(fileobj=out, mode="r|") as tf:
+        for f in tf:
+          f.name = f.name.removeprefix("./")
+          try:
+            tf.extract(f, to, filter="data")
+          except tarfile.FilterError as e:  # (a link that leads out of its directory: the others still)
+            missing.append(str(e))
+    self.copy_leftovers(local)
+    local.parent.mkdir(parents=True, exist_ok=True)
+    top = Path(tempfile.mkdtemp(prefix=f".{local.name}.copying-", dir=local.parent))
+    try:
+      with open(top / "lock", "w") as lock:  # (held while this copies: no leftover)
+        with contextlib.suppress(OSError):
+          fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        new = top / "files"
+        new.mkdir()
+        said = m.sh_stream(script, lambda out: unpack(out, new), timeout=COPY_STALL)
+        if local.exists():
+          local.rename(top / "was")
+        try:
+          new.rename(local)
+        except OSError:
+          if (top / "was").exists():
+            (top / "was").rename(local)
+          raise
+    finally:
+      shutil.rmtree(top, ignore_errors=True)
+      self.rmdir_empty(local)
+    missing += [f"{x[1].removeprefix('./')}: {x[2]}" for ln in said.splitlines() if (x := NOT_READ.match(ln)) and "No such file" not in x[2]]
+    if missing and problems is not None:
+      problems.append("collect: not copied back: " + "; ".join(missing[:5]) + (f"; and {len(missing) - 5} more" if len(missing) > 5 else ""))
     copied = {}  # (what shipyard copied, as it then was: a file made or changed here later is told apart)
     for f in local.rglob("*"):
       if f.is_file() and not f.is_symlink():
@@ -288,6 +359,7 @@ class Collecting:
       metrics = json.loads(r["metrics"] or "{}")
       if again and local.is_dir() and not r.get("point_slug"):
         metrics, problems = extract_metrics(s, local, json.loads(r["point"] or "{}"))
+        problems = [x for x in json.loads(r["problems"] or "[]") if x.startswith("collect: ")] + problems  # (of its copy: still so)
         if json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]"):
           self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))
       under_point = f"files/{run_dir_name(r['target'])}/{ps}/r{r['rep']}"

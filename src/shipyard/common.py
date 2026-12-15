@@ -59,6 +59,15 @@ def static_version() -> str:
     _static[:] = now, h.hexdigest()[:12]
   return _static[1]
 
+
+def read_end(path, nbytes: int) -> tuple[bytes, int]:
+  """The last nbytes of a file (no more of it read: a run's can be some GB), and its size."""
+  with open(path, "rb") as f:
+    size = f.seek(0, 2)
+    f.seek(max(0, size - max(0, nbytes)))
+    return f.read(max(0, nbytes)), size
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS builds (

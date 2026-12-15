@@ -118,6 +118,31 @@ def git(*args, cwd=None, timeout=120, env=None) -> str:
 
 # --- Machines over ssh ----------------------------------------------------------------------------
 
+class Output:
+  """What a command writes, for a reader (read, as a file's), as it comes: nothing of it kept. No byte for timeout s:
+  TimeoutExpired."""
+
+  def __init__(self, p, timeout):
+    self.p, self.timeout = p, timeout
+    self.buf, self.ended = b"", False
+
+  def fill(self) -> bool:
+    """Whether there is more (waits for it)."""
+    if not self.buf and not self.ended:
+      with selectors.DefaultSelector() as sel:
+        sel.register(self.p.stdout, selectors.EVENT_READ)
+        if not sel.select(self.timeout):
+          raise subprocess.TimeoutExpired(self.p.args, self.timeout)
+      self.buf = os.read(self.p.stdout.fileno(), 65536)
+      self.ended = not self.buf
+    return not self.ended
+
+  def read(self, n=65536) -> bytes:
+    self.fill()
+    out, self.buf = self.buf[:n], self.buf[n:]
+    return out
+
+
 class SshTarget:
   """This machine (no host) or an ssh host. Needs name, host, local and disconnected, and a hub
   with contact_ok(name) and contact_failed(name, error)."""
@@ -155,6 +180,58 @@ class SshTarget:
     if not self.local:
       self.hub.contact_ok(self.name)
     return r.stdout
+
+  def sh_stream(self, script, read, timeout=60) -> str:
+    """Run a bash script on the target, what it prints passed on as it comes, whatever its size: read(out: Output)
+    reads it. Errors as sh's, also when it failed midway (read may have had a part of it then); an error of read's
+    ends the script. timeout: s without a byte from it (not of the whole: one that still comes is not cut off).
+    What it wrote to stderr (the end of it)."""
+    if self.disconnected and not self.local:
+      raise Disconnected(f"{self.name} is disconnected (connect it in the connection overlay)")
+    # (stderr and the script in files: no pipe that fills while the other is read)
+    with tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as inp:
+      if not self.local:
+        inp.write(script.encode())
+        inp.seek(0)
+      p = subprocess.Popen(["bash", "-c", script] if self.local else [*SSH, self.host, "bash -s"], stdin=inp, bufsize=0,
+                           stdout=subprocess.PIPE, stderr=err, cwd=Path.home(), start_new_session=self.local)
+      out, failed = Output(p, timeout), None
+      try:
+        try:
+          read(out)
+          while out.fill():  # (what it did not read: the padding of an archive)
+            out.buf = b""
+        except subprocess.TimeoutExpired:
+          raise
+        except Exception as e:
+          if not out.ended:
+            raise
+          failed = e  # (it had all there was: the command's own error first, if it has one)
+        rc = p.wait(timeout)
+      except subprocess.TimeoutExpired:
+        if not self.local:
+          self.hub.contact_failed(self.name, f"no answer within {timeout} s")
+        raise
+      finally:
+        p.stdout.close()  # (one on a machine ends by it: nobody reads what it writes)
+        if p.returncode is None:
+          try:
+            os.killpg(p.pid, 9) if self.local else p.kill()
+          except OSError:
+            pass
+          p.wait()
+      err.seek(max(0, err.seek(0, 2) - 65536))
+      said = err.read().decode(errors="replace").strip()
+    if rc:
+      msg = said[-4000:] or f"exit code {rc}"
+      if not self.local and rc == 255:
+        self.hub.contact_failed(self.name, msg)
+      raise RuntimeError(f"{self.name}: {msg}")
+    if not self.local:
+      self.hub.contact_ok(self.name)
+    if failed:
+      raise failed
+    return said
 
   def sh_lines(self, script, on_line, cancelled=lambda: False, timeout=86400) -> bool:
     """Run a bash script on the target, each line it prints passed to on_line as it comes. cancelled(): checked

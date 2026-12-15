@@ -5,6 +5,7 @@ import csv
 import io
 import itertools
 import json
+import os
 import re
 import shlex
 from pathlib import Path
@@ -105,8 +106,10 @@ class PostProcessing:
           ex1 = next((e for e in extract if (e.get("file") or "stdout") == name_of), {})
           f0 = next((f for f in found if str(f.relative_to(local)) == rel), None) or (pick_files(found, ex1.get("files", "all")) or found)[0]
           shown["used"] = [str(f.relative_to(local)) for f in pick_files(found, ex1.get("files", "all"))] if ex1 else []
-          text = f0.read_text(errors="replace")
-          shown.update(rel=str(f0.relative_to(local)), size=len(text), text=text[:300000], spans=[], reads={})
+          with open(f0, errors="replace") as fh:  # (what is shown of it, no more: it can be some GB; longer: its size)
+            text = fh.read(300000)
+            size = max(os.fstat(fh.fileno()).st_size, len(text) + 1) if fh.read(1) else len(text)
+          shown.update(rel=str(f0.relative_to(local)), size=size, text=text, spans=[], reads={})
           for e in extract:
             if (e.get("file") or "stdout") != name_of:
               continue

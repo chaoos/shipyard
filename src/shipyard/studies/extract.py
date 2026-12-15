@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..params import value_text
-from .keys import OUTPUT_KEYS, STD_FILES, EXTRACT_KEYS, EXTRACT_FILES, EXTRACT_HOW, ANY_PH, RESERVED_FILES
+from .keys import BIG_FILE, OUTPUT_KEYS, STD_FILES, EXTRACT_KEYS, EXTRACT_FILES, EXTRACT_HOW, ANY_PH, RESERVED_FILES
 from .values import parts_of, unit_factor, set_columns, col_of, split_names, units_text
 from .exprs import DERIVE_FUNCS, calc_names, expr_value
 
@@ -256,6 +256,14 @@ def pick_files(files: list[Path], how) -> list[Path]:
   return files
 
 
+def big_binary(f: Path) -> bool:
+  """Whether a file is not text and over BIG_FILE: one no value is in, and too much to hold in memory."""
+  if f.stat().st_size <= BIG_FILE:
+    return False
+  with open(f, "rb") as fh:
+    return b"\0" in fh.read(4096)
+
+
 def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | None = "") -> tuple[dict, list[str]]:
   """({metric: value}, problems) from the collected files of a run: each [[extract]] (a regex's first group, a CSV
   column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point)."""
@@ -282,7 +290,11 @@ def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | 
       continue
     found, why = [], None
     for f in files:
+      rel = f.relative_to(run_dir).as_posix()
       try:
+        if rel != pat and big_binary(f):  # (a wildcard that matches a profile's database too: not read for it)
+          why = why or f"{rel}: not text, over {BIG_FILE // 10**6} MB: not read"
+          continue
         text = f.read_text(errors="replace")
       except OSError as x:
         why = str(x)
@@ -290,7 +302,7 @@ def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | 
       try:
         found += extract_from(e, how, text, values)
       except ValueError as x:
-        why = f"{f.relative_to(run_dir)}: {x}"
+        why = f"{rel}: {x}"
     if not found:
       problems.append(f"{e['name']}: " + (why or {"regex": f"no match in {pat}", "csv": f"no rows in {pat}" + (f" where {where_text(e.get('where'))}" if where_text(e.get("where")) else ""),
                                                   "json": f"no {e.get('key')} in {pat}"}[how]))

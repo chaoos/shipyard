@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from ..hub import NotFound
-from ..common import MARK
+from ..common import MARK, read_end
 from ..capture import MANIFEST as CAPTURES, parse_captures
 from ..studies import (KEPT, point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
                        FINAL, point_dir_of, split_key, kept_of, RUN_SCRIPT)
@@ -298,7 +298,7 @@ class Browsing:
         for k in ("stdout", "stderr"):
           f = local / k
           if f.exists():
-            out[k] = f.read_bytes()[-nbytes:].decode("utf-8", "replace")
+            out[k] = read_end(f, nbytes)[0].decode("utf-8", "replace")
         more = {"over": 0, "other": 0, "own": sum((local / f).is_file() for f in RESERVED_FILES), "where": "copied back"}
         files = log_files(local, RUN_FILES_SHOWN, more) if local.is_dir() else []
         out["files"] = self.output_of(r, [{"name": str(f.relative_to(local)), "size": f.stat().st_size} for f in files])
@@ -310,8 +310,8 @@ class Browsing:
             f = local / file
             if not f.is_file():
               raise NotFound(f"{file} was not copied back (collect names the files copied back)")
-            data = f.read_bytes()
-            out.update(file=file, text=data[-nbytes:].decode("utf-8", "replace"), cut=len(data) > nbytes)
+            data, size = read_end(f, nbytes)
+            out.update(file=file, text=data.decode("utf-8", "replace"), cut=size > nbytes)
           if (local / RUN_SCRIPT).is_file():  # (copied back with it; runs copied back before: on the machine)
             out["script"] = "local"
           return out

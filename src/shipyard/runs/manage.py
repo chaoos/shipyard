@@ -271,11 +271,7 @@ class Managing:
         except Exception as e:  # (not reached: their directories stay there, said; deleted here anyway)
           errors[base_of(t)] = f"their directories there stay: {e}"
       for r in rows:
-        local = self.local_run_dir(s, r)
-        shutil.rmtree(local, ignore_errors=True)
-        for d in (local.parent, local.parent.parent):
-          with contextlib.suppress(OSError):
-            d.rmdir()
+        self.remove_local(self.local_run_dir(s, r))
       with self.lock:
         self.x(f"DELETE FROM runs WHERE id IN ({','.join('?' * len(rows))}) AND state NOT IN ({','.join('?' * len(UNDER_WAY))})",
                (*[r["id"] for r in rows], *UNDER_WAY))
@@ -370,11 +366,7 @@ class Managing:
         m.sh(f"rm -rf -- {d} && rmdir -- \"$(dirname -- {d})\" 2>/dev/null; true", timeout=300)
       except Exception as e:  # (not reached: it stays there, said; reset anyway)
         error = f"its directory on {base_of(r['target'])} stays ({r['run_dir']}): {e}"
-    local = self.local_run_dir(s, r)
-    shutil.rmtree(local, ignore_errors=True)
-    for d in (local.parent, local.parent.parent):  # (the point's and the machine's directories, if empty now)
-      with contextlib.suppress(OSError):
-        d.rmdir()
+    self.remove_local(self.local_run_dir(s, r))
     self.x("DELETE FROM runs WHERE id=? AND state NOT IN (" + ",".join("?" * len(UNDER_WAY)) + ")", (r["id"], *UNDER_WAY))
     try:
       self.write_results(s)
