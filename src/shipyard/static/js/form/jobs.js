@@ -10,7 +10,7 @@ import {comboHtml} from '../lib/widgets.js';
 import {go, view} from '../nav.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
-import {buildIds, curUnit, errHtml, formCodes, sfld, sselect, tasksHint} from './fields.js';
+import {buildIds, curUnit, errHtml, formCodes, formRuns, sfld, sselect, tasksHint} from './fields.js';
 import {USE_KIND} from './model.js';
 import {phBadText} from './phcheck.js';
 import {formDirty, readStudyForm} from './read.js';
@@ -165,8 +165,9 @@ export const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && US
   ? 'one per combination of the values used at compile time (and per commit, for branches)' : 'no value is used at compile time, so one build per machine';
 export const buildKey = b => (b.code || '') + '\u0000' + b.target + '\u0000' + b.variant;
 const BUILD_BUSY = ['queued', 'starting', 'running'];
-export function buildsHtml() {
+export function buildsHtml(f = app.runForm) {
   const o = app.runBuilds.out;
+  if (!o && !formRuns(f)) return '<p class="meta">No builds: no runs yet (choose a code and machines).</p>';
   if (!o) return `<p class="meta${app.runBuilds.busy ? ' pulse' : ''}">${app.runBuilds.busy ? 'looking…' : ''}</p>`;
   if (o.error) return `<div class="banner err">${esc(o.error)}</div><button class="small" data-sbreload>Look again</button>`;
   const bs = o.builds || [], todo = bs.filter(b => !['up to date', ...BUILD_BUSY].includes(b.state) && !b.error);
@@ -192,6 +193,7 @@ export async function loadBuilds(build = null) {  // build: [[target, instance]]
   if (!$('#study-form') || !app.runForm) return;
   clearTimeout(app.runBuilds.timer);
   const f = readStudyForm(), body = {name: app.runNew ? null : app.runSel, location: app.runLoc, form: f};
+  if (!formRuns(f)) { app.runBuilds.out = null; return updateBuildParts(); }  // (nothing to ask: refused)
   app.runBuilds.busy = true; updateBuildParts();
   try {
     app.runBuilds.out = await api(build ? '/api/studies/build' : '/api/studies/builds', build ? {...body, only: build.length ? build : null} : body);
@@ -203,7 +205,7 @@ export async function loadBuilds(build = null) {  // build: [[target, instance]]
   if (busy) app.runBuilds.timer = setTimeout(() => { if ($('#study-form') && ['build', 'script', 'summary'].includes(app.runFormTab)) loadBuilds(); }, 4000);
 }
 function updateBuildParts() {
-  const e = $('#sf-builds'); if (e) e.innerHTML = buildsHtml();
+  const e = $('#sf-builds'); if (e) e.innerHTML = buildsHtml(readStudyForm());
   const p = $('#sf-progs'); if (p) p.innerHTML = progsHtml();
   const s = $('#sf-summary'); if (s && app.runFormTab === 'summary') s.innerHTML = summaryHtml();
   autoPrograms();

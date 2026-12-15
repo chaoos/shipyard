@@ -8,7 +8,7 @@ import {helpFold, langOf} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {loadOutMatches} from '../runs/post.js';
 import {phCatalog, phFrom} from './editor.js';
-import {errHtml, formCodes, probHtml, rangeNoteHtml} from './fields.js';
+import {errHtml, formRuns, probHtml, rangeNoteHtml} from './fields.js';
 import {autoPrograms, loadBuilds, profWarnHtml} from './jobs.js';
 import {markFields} from './marks.js';
 import {PH_GROUPS, PH_HELP, callPreviewHtml, runTry, srcCheckHtml} from './model.js';
@@ -310,7 +310,7 @@ export function schedulePreview(ms = 700) {
 export async function loadPreview() {
   if (!$('#study-form') || !app.runForm) return;
   const f = readStudyForm();
-  if (!formCodes(f).length || !(f.targets || []).length) { app.runPrev = null; runPrevBusy = false; updatePreviewParts(); return; }  // (no run yet: Summary says what is missing)
+  if (!formRuns(f)) { app.runPrev = null; runPrevBusy = false; updatePreviewParts(); return; }  // (no run yet: Summary says what is missing)
   const body = {name: app.runNew ? null : app.runSel, location: app.runLoc, form: f, pick: app.runPrevPick};
   runPrevBusy = true;
   const sent = JSON.stringify(body);

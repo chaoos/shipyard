@@ -603,7 +603,6 @@ class StudyFormTest(PageTest):
     """A new study's example job script runs PROGRAM: 'Still missing' names it, the Job script tab '!'; its link
     selects it; put right, both go."""
     pg = self.open("#/runs")
-    self.refusals_expected(pg)  # (the preview of the form before a machine is ticked: no runs)
     pg.locator("#run-list [data-rnew]").click()
     form = pg.locator("#study-form")
     expect(form.locator("h3")).to_contain_text("New study")
@@ -673,7 +672,6 @@ class StudyFormTest(PageTest):
     held, hold = [], [True]
     pg = self.open("#/runs")
     pg.route("**/api/studies/preview", lambda r: held.append(r) if hold[0] else r.continue_())
-    expect(pg.locator('#run-list a[href="#/runs/demo"]')).to_be_visible()  # (the list in: the only code chosen from it)
     pg.locator("#run-list [data-rnew]").click()
     form = pg.locator("#study-form")
     expect(form.locator("h3")).to_contain_text("New study")
@@ -1005,13 +1003,68 @@ class StudyFormTest(PageTest):
       return h.offsetHeight > 40 && parseFloat(getComputedStyle(document.querySelector('#sf-ph')).getPropertyValue('--ehead')) === h.offsetHeight; }""")
 
   # a new study
+  def test_new_study_opened_before_the_list(self):
+    """#/runs/+new opened, or + New clicked (also from a study loading), before the first list of studies is in:
+    loading, not the question where studies go; once it is in, the form has the only code and its machines, and is not
+    an edit (left without a question)."""
+    for hash_, click in (("#/runs/+new", False), ("#/runs", True), ("#/runs/demo", True)):
+      with self.subTest(hash=hash_, click=click):
+        held, hold, dialogs = [], [True], []
+        pg = self.open(hash_, setup=lambda p: p.route(re.compile(r"/api/studies$"), lambda r: held.append(r) if hold[0] else r.continue_()))
+        pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+        if click:
+          pg.locator("#run-list [data-rnew]").click()
+        view, form = pg.locator("#run-view"), pg.locator("#study-form")
+        for _ in range(100):
+          if held:
+            break
+          pg.wait_for_timeout(50)
+        self.assertTrue(held)
+        expect(view.locator("h3")).to_contain_text("New study")
+        expect(view).to_contain_text("loading")
+        expect(view.locator("#rglob")).to_have_count(0)
+        expect(form).to_have_count(0)
+        hold[0] = False
+        for r in held:
+          r.continue_()
+        expect(form.locator('[data-sl="codes"][value="demo"]')).to_be_checked()
+        expect(form.locator('[data-sl="targets"][value="local%default"]')).to_be_visible()
+        expect(pg.locator('#run-list a[href="#/runs/demo"]')).to_be_visible()
+        page_modules(pg)
+        self.assertEqual(pg.evaluate("[shipyard.readStudyForm().code, shipyard.formDirty()]"), ["demo", False])
+        view.locator("[data-rnew-cancel]").click()
+        expect(form).to_have_count(0)
+        self.assertEqual(dialogs, [])
+
+  def test_new_study_typed_while_the_list_loads(self):
+    """A new study's form typed in while the studies are loaded again (Runs clicked, then + New): what is typed, the
+    focus and the caret stay when the list arrives."""
+    held, hold = [], [False]
+    pg = self.open("#/builds")
+    pg.route(re.compile(r"/api/studies$"), lambda r: held.append(r) if hold[0] else r.continue_())
+    pg.locator("#nav-run").click()
+    expect(pg.locator('#run-list a[href="#/runs/demo"]')).to_be_visible()
+    pg.locator("#nav-builds").click()
+    hold[0] = True
+    pg.locator("#nav-run").click()
+    pg.locator("#run-list [data-rnew]").click()
+    title = pg.locator('#study-form [data-s="title"]')
+    title.fill("Typed")
+    title.evaluate("e => { e.setSelectionRange(2, 2); e.was = 1; }")
+    self.assertTrue(held)
+    hold[0] = False
+    for r in held:
+      r.continue_()
+    pg.wait_for_function("() => !document.querySelector('#study-form [data-s=title]').was")  # (drawn again)
+    expect(title).to_have_value("Typed")
+    expect(title).to_be_focused()
+    self.assertEqual(title.evaluate("e => e.selectionStart"), 2)
+
   def test_new_study_from_the_page(self):
     """+ New: a form of a new study (Create); created, it is a numbered directory with study.toml and the job
     script, and the page goes to it."""
     pg = self.open("#/runs")
-    self.refusals_expected(pg)  # (the preview of the form before a machine is ticked: no runs)
     before = {p.name for p in self.sb.studies.iterdir()}
-    expect(pg.locator('#run-list a[href="#/runs/demo"]')).to_be_visible()  # (the list in: the only code chosen from it)
     pg.locator("#run-list [data-rnew]").click()
     form = pg.locator("#study-form")
     expect(form.locator("h3")).to_contain_text("New study")
@@ -1041,9 +1094,8 @@ class StudyFormTest(PageTest):
   def test_new_study_without_a_machine_is_not_created(self):
     """A new study with all but a machine: refused for its machines (targets), no directory made, the form kept."""
     pg = self.open("#/runs")
-    self.refusals_expected(pg)  # (the preview of the form before a machine is ticked: no runs)
+    self.refusals_expected(pg)  # (Create refused)
     before = {p.name for p in self.sb.studies.iterdir()}
-    expect(pg.locator('#run-list a[href="#/runs/demo"]')).to_be_visible()  # (the list in: the only code chosen from it)
     pg.locator("#run-list [data-rnew]").click()
     form = pg.locator("#study-form")
     expect(form.locator("h3")).to_contain_text("New study")
@@ -1595,8 +1647,7 @@ class TwoCodesTest(PageTest):
   def test_no_code_chosen(self):
     sent = []
     pg = self.open("#/runs", wait="#v-run:not([hidden])")
-    pg.on("request", lambda r: "/api/studies/preview" in r.url and sent.append(r.url))
-    pg.errors = NoRefusals(pg.errors)  # (/api/studies/builds of Summary and Job script: refused while no machine is ticked)
+    pg.on("request", lambda r: re.search(r"/api/studies/(preview|builds)$", r.url) and sent.append(r.url))
     pg.locator("#run-list [data-rnew]").click()
     form = pg.locator("#study-form")
     expect(form.locator('[data-sl="codes"]')).to_have_count(2)
@@ -1606,6 +1657,9 @@ class TwoCodesTest(PageTest):
     expect(form.locator('[data-sfpanel="summary"] .banner.err')).to_contain_text("a code")
     self.tab(pg, "preview")
     expect(pg.locator("#sf-preview")).to_contain_text("Shown as soon as the form gives a run")
+    self.tab(pg, "script")
+    self.tab(pg, "build")
+    expect(pg.locator("#sf-builds")).to_contain_text("no runs yet (choose a code and machines)")
     pg.wait_for_timeout(300)
     self.assertEqual(sent, [])
     self.tab(pg, "where")
@@ -1613,6 +1667,36 @@ class TwoCodesTest(PageTest):
     expect(form.locator('[data-sl="targets"][value="local%default"]')).to_be_visible()
     self.tab(pg, "script")
     expect(pg.locator('[data-sfpanel="script"] textarea[data-s="script"]')).to_have_value(re.compile(r"\{env\}[\s\S]*\{launcher\} \{prefix\}/bin/PROGRAM"))
+    self.tab(pg, "build")  # (a code, no machine: still none to ask for)
+    expect(pg.locator("#sf-builds")).to_contain_text("no runs yet")
+    self.assertEqual(sent, [])
+    self.tab(pg, "where")
+    form.locator('[data-sl="targets"][value="local%default"]').check()
+    self.tab(pg, "build")
+    expect(pg.locator("#sf-builds table.runs")).to_contain_text("never built")
+
+  def test_only_code_left(self):
+    """No code chosen of two, a title typed; one removed from the configuration: the next list gives the form the only
+    code left, the title, its focus and caret as they are; the form not edited stays so."""
+    other = self.sb.cfg_dir / "codes/other.toml"
+    self.addCleanup(other.write_text, other.read_text())
+    typed, clean = (self.open("#/runs/+new") for _ in range(2))
+    for pg in (typed, clean):
+      expect(pg.locator('#study-form [data-sl="codes"]')).to_have_count(2)
+      page_modules(pg)
+    title = typed.locator('#study-form [data-s="title"]')
+    title.fill("Typed")
+    title.evaluate("e => e.setSelectionRange(2, 2)")
+    other.unlink()
+    for pg, dirty in ((typed, True), (clean, False)):
+      code = pg.locator('#study-form [data-sl="codes"]')
+      expect(code).to_have_count(1, timeout=20000)
+      expect(code).to_be_checked()
+      expect(pg.locator('#study-form [data-sl="targets"][value="local%default"]')).to_be_visible()
+      self.assertEqual(pg.evaluate("shipyard.formDirty()"), dirty)
+    expect(title).to_have_value("Typed")
+    expect(title).to_be_focused()
+    self.assertEqual(title.evaluate("e => e.selectionStart"), 2)
 
 
 if __name__ == "__main__":

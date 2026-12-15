@@ -212,7 +212,7 @@ function applyRoute(r, {load = true} = {}) {
   }
   showView();
   if (view === 'builds') $('#nav-builds').setAttribute('href', formatRoute(r));
-  if (switched && runList && !isFailed(runList)) renderRun();
+  if (switched && (app.runNew || (runList && !isFailed(runList)))) renderRun();  // (a new one at once: loading till the list is in)
   // (another study, its top scrolled away above: brought in under the header, not left off-screen)
   if (another && $('#run-view').getBoundingClientRect().top < (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 52))
     reveal($('#run-view'), {block: 'start'});

@@ -235,7 +235,7 @@ export function wireRunList() {
   });
   $('#run-list').addEventListener('click', ev => {
     if (!ev.target.closest('[data-rnew]')) return;
-    if (!app.runNew || view !== 'run') return go({view: 'runs', isNew: true}, {load: false});  // (drawn now, not again once the list is in: what is typed stays)
+    if (!app.runNew || view !== 'run') return go({view: 'runs', isNew: true}, {load: false});  // (drawn now; what is typed stays when the list arrives)
     if (canLeave()) { startNewStudy(); renderRun(); }  // (the new one shown: started again)
   });
 

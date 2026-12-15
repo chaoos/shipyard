@@ -4,6 +4,7 @@ import {formCheck, formCheckReset, tomlCheckHtml, tomlLineGo} from '../form/chec
 import {NOT_SAVED} from '../form/editor.js';
 import {errHtml} from '../form/fields.js';
 import {saveStudy, studySaveFailed} from '../form/jobs.js';
+import {takeOnlyCode} from '../form/model.js';
 import {resetKnown} from '../form/phcheck.js';
 import {schedulePreview} from '../form/preview.js';
 import {formChanges, formDirty, readStudyForm} from '../form/read.js';
@@ -124,6 +125,13 @@ export async function loadRun(now) {
     if (connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; the list as it was)
     runList = {failed: e};  // (the list says so, with Retry: lib/load.js)
   }
+  if (app.runNew) {  // (a new study, maybe opened meanwhile: drawn once the list is in, its form with the only code; then only when asked, what is typed kept)
+    renderRunList({poll: !now});
+    const there = !!$('#study-form');
+    if (there) app.runForm = readStudyForm();
+    if (takeOnlyCode() || now || !there) renderRunInnerKeep({poll: !now && !there});
+    return;
+  }
   if (moved()) return;
   const reload = studyLive();  // (the form loaded again, below: drawn)
   renderRunList({poll: !now});  // (the list without waiting for the study; a study loading: its title)
@@ -157,8 +165,8 @@ export async function loadRun(now) {
   if (app.runPick && app.runTab === 'runs') await loadRunLog();
   if (app.runPick && app.runTab === 'runs' && app.runBr && app.runBr.run === app.runPick) await brRefresh();
   if (moved()) return;
-  // a refresh redraws the study only when something changed (or runs are running: their times), and never the
-  // form of a new study or while one is in a text field, a list or the editor
+  // a refresh redraws the study only when something changed (or runs are running: their times), and never
+  // its form or while one is in a text field, a list or the editor
   const ae = document.activeElement, key = JSON.stringify([runList, app.runData, app.runLog, app.runVerify, app.runTab === 'verify' && Math.floor(Date.now() / 60000)]);  // (Verify: its 'checked … ago')
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = app.runData && app.runData.runs && [...app.runData.runs, ...(app.runData.gone || [])].some(r => r.run && r.run.state === 'running');
@@ -166,7 +174,7 @@ export async function loadRun(now) {
   // (a failure drawn in place of the form, Post-process or Plot, as the poll found it, and they again once it is over:
   // unless changes not saved are there)
   const failing = (wasFailed || isFailed(app.runData)) && !dirtyHere() && !plotDirty();
-  const form = app.runNew || (app.runSel && !failing && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error)));  // (the form, Post-process, Plot: only when asked)
+  const form = app.runSel && !failing && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error));  // (the form, Post-process, Plot: only when asked)
   if (!now && !reload && (form || typing || (key === app.runShown && !running))) return;
   app.runShown = key;
   renderRunInnerKeep({poll: !now});

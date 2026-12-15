@@ -174,6 +174,7 @@ export const formCodes = f => ((f && f.codes && f.codes.length ? f.codes : [f &&
 // The builds of a study: each code with each of its variants, CODE:VARIANT. Builds can share runs (run groups,
 // numbered 1, 2 … in the form): a run has a build of each; the others run alone
 const variantsOfForm = (f, c) => ((((f.variants_of || {})[c]) || (c === f.code ? f.variants : null) || ['default'])).filter(Boolean);
+export const formRuns = f => formCodes(f).length > 0 && (f.targets || []).length > 0;  // (a code and a machine: else no run, no build)
 export const buildIds = f => formCodes(f).flatMap(c => variantsOfForm(f, c).map(v => `${c}:${v}`));
 export const tgGroups = f => { const ids = buildIds(f); return (f.run_groups || []).map(g => (Array.isArray(g) ? g : (g && g.builds) || []).filter(x => ids.includes(x))); };
 // what makes runs of its own, a job script each (tab Job script): a code's builds that run alone, each group of two or more

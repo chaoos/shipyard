@@ -9,8 +9,9 @@ import {runPrevBusy} from './preview.js';
 // --- the form of a study: everything it is (the page writes its study.toml, job script, files and hooks) ---------
 export let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 // (the builds the form's runs need: tab Build)  // (the study's changes to the source, tried on a copy of it)  // (Try it, of the data taken from each run)  // (the form's tab shown; the form as last saved)
+const onlyCode = () => (cs => cs.length === 1 ? cs[0] : '')(Object.keys(runMeta.codes || {}));
 export const STUDY_DEFAULTS = () => {  // (the code: the only one; of several, none chosen until one is ticked)
-  const f = {name: '', title: '', description: '', code: (cs => cs.length === 1 ? cs[0] : '')(Object.keys(runMeta.codes)), variants: ['default'], targets: [],
+  const f = {name: '', title: '', description: '', code: onlyCode(), variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', warmup: '', shared: {scope: 'point', per_build: true}, launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '', tasks: '',
     scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', command: '', setup: '', runs: 'first'}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
@@ -20,6 +21,16 @@ export function startNewStudy() {
   formCheckReset(); resetKnown();
   app.runNew = true; app.runForm = STUDY_DEFAULTS(); app.runFormFor = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runRestore = null; app.runRestoreOf = null;
   app.runPrev = null; app.runPrevPick = null; app.runTest = null; app.runFormTab = 'where'; app.runFormOrig = null; app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
+}
+// A new study's form with no code, made before the list of studies was in: the only code, now that it is; not an edit
+// (runFormDirty as it is). Whether it got one
+export function takeOnlyCode() {
+  const f = app.runForm, c = onlyCode();
+  if (!f || !c || formCodes(f).length) return false;
+  const untouched = f.script === f._tmpl;  // (the example as it was: it follows)
+  f.code = c; f.codes = [c]; delete f.variants_of;
+  if (untouched) f.script = f._tmpl = scriptTemplate(f);
+  return true;
 }
 // an example job script that fits the scaling chosen (kept up to date while it is not edited)
 // the names of the form's values, by where they are defined (to follow a renamed one)
