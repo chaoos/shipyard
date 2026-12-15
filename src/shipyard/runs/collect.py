@@ -30,8 +30,8 @@ if TYPE_CHECKING:
   from ..studies import Study
 
 COPY_STALL = 1800  # s without a byte of a run's files: the copy ends (one that goes on may take as long as it needs)
-# what tar says of a file it could not read (one gone meanwhile: No such file)
-NOT_READ = re.compile(r"tar: (.+?): (?:Warning: )?((?:Cannot |Read error|File shrank).*)")
+# what tar says of a file it could not read (one gone meanwhile: No such file), find of a directory
+NOT_READ = re.compile(r"(?:tar: (?:\./)?|find: ')(.+?)'?: (?:Warning: )?((?:Cannot |Read error|File shrank|Permission denied).*)")
 
 
 class Collecting:
@@ -251,7 +251,7 @@ class Collecting:
               f"for x in {skip}; do seen[$x]=1; done\n"
               f"IFS=\nadd() {{ [ -z \"${{seen[$1]}}\" ] && seen[$1]=1 && f+=(\"$1\"); }}\n"
               f"for p in {pats}; do for x in $p; do if [ -f \"$x\" ]; then add \"$x\"; elif [ -d \"$x\" ]; then "
-              f"while IFS= read -r -d '' y; do add \"$y\"; done < <(find \"$x\" -type f -print0); fi; done; done\n"
+              f"while IFS= read -r -d '' y; do add \"$y\"; done < <(LC_ALL=C find \"$x\" -type f -print0); fi; done; done\n"
               f"[ ${{#f[@]}} -gt 0 ] || exit 0\n"
               f"LC_ALL=C tar --format=gnu --ignore-failed-read --null -T <(printf './%s\\0' \"${{f[@]}}\") -cf -\n"
               f"rc=$?; [ $rc -le 1 ] || exit $rc\n")
@@ -265,8 +265,8 @@ class Collecting:
           f.name = f.name.removeprefix("./")
           try:
             tf.extract(f, to, filter="data")
-          except tarfile.FilterError as e:  # (a link that leads out of its directory: the others still)
-            missing.append(str(e))
+          except tarfile.FilterError as e:  # (a link that leads out of its directory, or is absolute: the others still)
+            missing.append(f"{f.name}: a link to {f.linkname} (only relative ones within the run's directory are)" if f.islnk() or f.issym() else str(e))
     self.copy_leftovers(local)
     local.parent.mkdir(parents=True, exist_ok=True)
     top = Path(tempfile.mkdtemp(prefix=f".{local.name}.copying-", dir=local.parent))
@@ -288,7 +288,8 @@ class Collecting:
     finally:
       shutil.rmtree(top, ignore_errors=True)
       self.rmdir_empty(local)
-    missing += [f"{x[1].removeprefix('./')}: {x[2]}" for ln in said.splitlines() if (x := NOT_READ.match(ln)) and "No such file" not in x[2]]
+    missing += [f"{x[1]}: {x[2]}" for ln in said.splitlines() if (x := NOT_READ.match(ln)) and "No such file" not in x[2]]
+    missing = list(dict.fromkeys(missing))  # (a directory two patterns match: said once)
     if missing and problems is not None:
       problems.append("collect: not copied back: " + "; ".join(missing[:5]) + (f"; and {len(missing) - 5} more" if len(missing) > 5 else ""))
     copied = {}  # (what shipyard copied, as it then was: a file made or changed here later is told apart)

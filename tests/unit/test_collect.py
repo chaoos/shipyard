@@ -267,16 +267,23 @@ class CollectTest(Case):
 
   @unittest.skipIf(os.geteuid() == 0, "root reads any file")
   def test_file_not_readable_and_link_out_of_it(self):
-    """The others all the same; those named."""
+    """The others all the same; those named (a directory too; a link as it is there, not as beside the run's here)."""
     for n in ("a", "secret", "z"):
       (self.there / n).write_text(n)
     (self.there / "secret").chmod(0)
     (self.there / "m").symlink_to(self.tmp / "ssh")
+    (self.there / "n").symlink_to("../ssh")
+    (self.there / "d/closed").mkdir(parents=True)
+    (self.there / "d/closed").chmod(0)
+    self.addCleanup((self.there / "d/closed").chmod, 0o755)
+    self.s.collect = ["*", "d"]
     problems = []
     self.collect(problems=problems)
     self.assertEqual(self.files(), ["a", "z"])
     self.assertEqual(len(problems), 1)
-    self.assertRegex(problems[0], r"^collect: not copied back: 'm' is a link to an absolute path; secret: Cannot open: Permission denied$")
+    only = "(only relative ones within the run's directory are)"
+    self.assertEqual(problems[0], f"collect: not copied back: m: a link to {self.tmp / 'ssh'} {only}; n: a link to ../ssh {only}; "
+                                  "d/closed: Permission denied; secret: Cannot open: Permission denied")
 
   def test_no_room_here(self):
     (self.there / "a").write_text("a\n")
@@ -365,12 +372,29 @@ class CopyBackTest(unittest.TestCase):
       probs = lambda: json.loads(y.one("SELECT problems FROM runs WHERE id=?", (rid,))["problems"])  # noqa: E731
       y.run_finished(m, rid)
       copy = [p for p in probs() if p.startswith("collect: ")]
-      self.assertEqual(copy, ["collect: not copied back: 'stderr' is a link to an absolute path"])
+      self.assertEqual(copy, [f"collect: not copied back: stderr: a link to {sb.tmp / 'elsewhere'} (only relative ones within the run's directory are)"])
       y.write_results(s, again=True)
       self.assertEqual(probs()[0], copy[0])
       with mock.patch.object(m, "sh_stream", side_effect=RuntimeError("local: gone")):
         y.run_finished(m, rid)
       self.assertEqual(probs(), ["collect: local: gone"])
+
+  def test_preview_of_a_long_file(self):
+    """Post-process shows the start of a run's long output, said so; its values are of the whole."""
+    with contextlib.closing(Sandbox()) as sb, sb.patched_env():
+      y = sb.yard()
+      self.addCleanup(y.db.close)
+      there = sb.tmp / "there"
+      there.mkdir()
+      rid = y.x("INSERT INTO runs (study, target, pkey, rep, slug, point, state, run_dir) VALUES "
+                "('demo#trial', 'local%default', 'k', 1, 'n=1', '{\"n\": 1}', 'completed', ?)", (str(there),))[0]
+      post = {"extract": [{"name": "t", "regex": r"^t (\d+)"}]}
+      for text, size in (("t 1\n" + "é" * 299990 + "\nt 2\n", 299999), ("t 1\n" + "é" * 300000 + "\nt 2\n", 600009), ("", 0)):
+        (there / "stdout").write_text(text)
+        y.run_finished(y.machine("local%default"), rid)
+        out = y.process_preview("demo", post, run_id=rid, trial=True)
+        self.assertEqual((out["file"]["text"], out["file"]["size"]), (text[:300000], size))
+        self.assertEqual(out["runs"][0]["metrics"], {"t": 2.0} if text else {})
 
 
 class PartsTest(Case):
