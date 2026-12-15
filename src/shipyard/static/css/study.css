@@ -228,6 +228,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .brlist tr[data-brdir], .brlist tr[data-bropen] { cursor: pointer; }
 .brlist tr:hover td, .brlist tr.on td { background: var(--code); }
 .brlist td { padding: 2px 8px; font-size: 13px; }
+#run-detail .meta, #run-detail .row code { overflow-wrap: anywhere; }  /* (a long directory or file name, at phone width) */
 .tabs .brx { cursor: pointer; color: var(--muted); padding: 4px 4px 4px 0; margin-left: -4px; }
 .tabs .brx:hover { color: var(--err); }
 .ptlist { max-height: 30vh; overflow: auto; margin: 4px 0; border: 1px solid var(--line); border-radius: 6px; }

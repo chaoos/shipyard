@@ -8,6 +8,7 @@ from tests.e2e.base import PageTest, expect
 
 NAME = "bp"
 T = "local%default"
+LONG = "a_long_directory_" * 5
 
 
 class BatchesPageTest(PageTest):
@@ -22,6 +23,7 @@ class BatchesPageTest(PageTest):
       cls.ids = [sb.add_run(y, NAME, slug, state, queued=1765800000 + i, batch=b)
                  for i, (slug, state, b) in enumerate((("n=1", "completed", cls.run_), ("n=2", "failed", cls.run_), ("n=1", "completed", cls.tri)))]
       y.x("UPDATE runs SET copied_at=1765803600 WHERE id=?", (cls.ids[0],))
+      y.x("UPDATE runs SET run_dir=? WHERE id=?", (f"/scratch/{LONG}/r1", cls.ids[2]))
     finally:
       y.db.close()
 
@@ -140,7 +142,24 @@ class BatchesPageTest(PageTest):
     expect(pg.locator("#run-head")).to_have_text(f"{T} · n=2 · #{self.ids[1]}")
     self.assertEqual(self.hash(pg), f"#/runs/{NAME}/run/{self.ids[1]}")
 
-  def test_f_nothing_run(self):
+  def test_f_run_again(self):
+    """Run again with a batch chosen: all runs are shown then, the new one among them."""
+    pg = self.page_at(f"/run/{self.ids[0]}?batch={self.run_}")
+    pg.route("**/submit", lambda r: r.fulfill(json={"runs": 1, "builds": [], "skipped": 0}))
+    pg.locator('#run-detail [data-run="again1"]').click()
+    pg.locator("dialog.ask", has_text="Not verified").locator('button[value="anyway"]').click()
+    expect(pg.locator("#toasts .tmsg")).to_contain_text("1 run(s) queued")
+    expect(self.picked(pg)).to_have_text("All runs")
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/run/{self.ids[0]}")
+
+  def test_g_phone_width(self):
+    """The page not wider than the screen: a batch chosen, a run open whose directory is a long word."""
+    pg = self.page_at(f"/run/{self.ids[2]}?batch={self.tri}")
+    pg.set_viewport_size({"width": 420, "height": 900})
+    expect(pg.locator("#run-detail .meta", has_text=LONG)).to_be_visible()
+    self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), 420)
+
+  def test_h_nothing_run(self):
     """No bar, no badges while nothing was ever run."""
     pg = self.open("#/runs/demo", wait="#run-view table.runs")
     expect(pg.locator(".batchbar, .mstates")).to_have_count(0)

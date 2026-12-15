@@ -174,7 +174,7 @@ select.psel:not(.on) { color: var(--muted); }
 #run-view > :first-child { margin-top: 0; }
 .detail h3 { margin: 0; font-size: 15px; }
 .tabs { display: flex; gap: 4px; margin: 12px 0 8px; flex-wrap: wrap; }
-.tabs a { padding: 4px 10px; border-radius: 6px; color: var(--fg); }
+.tabs a { padding: 4px 10px; border-radius: 6px; color: var(--fg); min-width: 0; overflow-wrap: anywhere; }
 .tabs a.on { background: var(--code); font-weight: 600; }
 .tabs a.bad { color: var(--err); }
 .tabs .shared, .brlist .shared { font-size: 11px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); margin-right: 4px; }
