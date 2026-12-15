@@ -69,6 +69,7 @@ export function trialFromRoute(trial, kept) {
 }
 // what was shown of the trial or the real runs, gone with a switch between them (the run open, the results)
 export function trialReset() {
+  if ($('#study-form') && formDirty()) app.runForm = readStudyForm();  // (drawn anew once loaded: what is typed stays)
   app.runPick = null; app.runLog = null; app.runLogTab = null; app.runData = null;
   if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; app.runPost.rel = null; }
   if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; app.runPlot.pick = null; }
