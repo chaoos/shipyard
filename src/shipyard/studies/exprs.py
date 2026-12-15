@@ -25,10 +25,32 @@ PART_FUNCS = {"abs": abs, "round": round, "int": int, "float": float, "sqrt": ma
 CALC_FUNCS = {*REDUCE_FUNCS, *PART_FUNCS, "min", "max"}
 
 
+SBATCH_IN = re.compile(r"\bsbatch:([A-Za-z_]\w*)")  # (sbatch:NAME in an expression: a name of Python's for ast)
+SBATCH_AS = "_sbatch__"
+
+
+def named(tree):
+  """An expression's names as written (sbatch:NAME)."""
+  for n in ast.walk(tree):
+    if isinstance(n, ast.Name) and n.id.startswith(SBATCH_AS):
+      n.id = "sbatch:" + n.id[len(SBATCH_AS):]
+  return tree
+
+
+def unknown_ph(name: str, values) -> str:
+  """What is wrong with a placeholder that is none of values; of an sbatch option: which the configuration sets."""
+  text = f"unknown placeholder {{{name}}}"
+  if not name.startswith("sbatch:"):
+    return text
+  have = ", ".join("{" + n + "}" for n in sorted(values) if n.startswith("sbatch:"))
+  return (f"{text}: no --{name[7:].replace('_', '-')} with a value in the sbatch options of this machine, its environment or the "
+          f"code (Configuration → Runs); set there: {have or 'none'} (a - in an option is a _)")
+
+
 class UnknownName(ValueError):
   """A name in an expression that is not a value (yet): .name."""
-  def __init__(self, name):
-    super().__init__(f"unknown placeholder {{{name}}}")
+  def __init__(self, name, values=()):
+    super().__init__(unknown_ph(name, values))
     self.name = name
 
 
@@ -53,7 +75,7 @@ def as_grid(v, name):
 def calc_names(expr: str) -> list[str]:
   """The names of values an expression uses (not its functions, not grids written in)."""
   try:
-    tree = ast.parse(GRID_LIT.sub("0", str(expr)).strip(), mode="eval")
+    tree = named(ast.parse(SBATCH_IN.sub(SBATCH_AS + r"\1", GRID_LIT.sub("0", str(expr))).strip(), mode="eval"))
   except SyntaxError:
     return []
   return list(dict.fromkeys(n.id for n in ast.walk(tree) if isinstance(n, ast.Name)
@@ -71,7 +93,7 @@ def calc(expr: str, env: dict, exact=True):
     lits[k] = [number(x, m[0]) for x in m[0].split("x")]
     return k
   try:
-    tree = ast.parse(GRID_LIT.sub(lit, str(expr)).strip(), mode="eval")
+    tree = named(ast.parse(SBATCH_IN.sub(SBATCH_AS + r"\1", GRID_LIT.sub(lit, str(expr))).strip(), mode="eval"))
   except SyntaxError as e:
     raise ValueError(f"{e.msg}") from None
 
@@ -104,7 +126,7 @@ def calc(expr: str, env: dict, exact=True):
       if n.id in lits:
         return lits[n.id]
       if n.id not in env:
-        raise UnknownName(n.id)
+        raise UnknownName(n.id, env)
       return as_grid(env[n.id], n.id)
     if isinstance(n, ast.Subscript):
       v, i = ev(n.value), ev(n.slice)
@@ -190,7 +212,7 @@ def expr_value(expr: str, values: dict, where: str, lenient=False) -> str | None
   """{a[0] * b[0]}: its value, as a text (a whole number without .0, a grid 2x3x4). None: not one (no value of the run
   in it: e.g. {x-y} of a text), or (lenient) one that cannot be worked out yet."""
   names = EXPR_NAME.findall(expr)
-  if not any(n in values for n, _ in names) and not any(i for _, i in names):
+  if not any(n in values or n.startswith("sbatch:") for n, _ in names) and not any(i for _, i in names):
     return None
   try:
     return grid_text(calc(expr, values))

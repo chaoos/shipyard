@@ -235,8 +235,8 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   the *launcher*, the launch command a job script gets as `{launcher}` (`launch = "…"`: default `srun` with
   Slurm, none without; e.g. `mpirun -n {ntasks}`, with `{nodes}` and `{ntasks}` of the job script's
   `#SBATCH` lines; plus a rank wrapper), env lines before a run,
-  sbatch options that come before the job script's own (`--account=s1234`), variables the run must
-  have, and run vars (`vars = { ranks_per_gpu = 2, input = "{root}/inputs" }`: placeholders of the
+  sbatch options that come before the job script's own (`--account=s1234`; `{sbatch:account}` in the job
+  script is its value), variables the run must have, and run vars (`vars = { ranks_per_gpu = 2, input = "{root}/inputs" }`: placeholders of the
   job script, input files and run settings; they may use the build's and the run's placeholders, win
   over a build var of the same name, and may not have the name of one of shipyard's).
   With Slurm, Slurm places the jobs: `--exclusive` in the sbatch options gives each one whole nodes,
@@ -766,6 +766,12 @@ examples:
    The `#SBATCH` lines can use `{ntasks}` and `{nodes}` too, when tasks per run or another line gives
    them: with `tasks = 8`, `#SBATCH --ntasks-per-node={min(ntasks, prod(node_ranks))}`. With a number of
    tasks and `--ntasks-per-node` but no `--nodes`, `{nodes}` is the nodes those tasks need.
+   `{sbatch:NAME}` is the value of an sbatch option of the configuration (machine, environment, codes; the more
+   specific wins), the `-` of its name as `_`: `{sbatch:ntasks_per_node}`, `{sbatch:cpus_per_task}` (also of `-c 8`),
+   `{sbatch:account}`. It goes wherever the run's placeholders do, in arithmetic too, also in the script's own
+   `#SBATCH` lines (`#SBATCH --ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}`), tasks per run and computed
+   values. It is always what the configuration sets, also when the script gives the option another value; an option
+   the run's machine does not set, or one without a value (`--exclusive`), is an error.
    What differs between machines (an account, a partition, modules, the launch command: `mpirun -n
    {ntasks}` on a machine without Slurm) goes in the configuration, the machine's or its environment's run
    settings (Configuration → *Runs*), or in the script by `{machine}` (`case {machine} in …`), or in a
@@ -931,7 +937,7 @@ settings) says so.
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
 previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
 of yours has the name), `{launcher}`, the run's `{study}`, `{target}`, `{repeat}`, `{point}`,
-`{run_dir}`, `{point_dir}` (the point's own directory: Output), the build's `{prefix}`, `{src}`, …, the machine's `{machine}`, `{root}`, flags, the build vars and the
+`{run_dir}`, `{point_dir}` (the point's own directory: Output), the build's `{prefix}`, `{src}`, …, the machine's `{machine}`, `{root}`, flags and sbatch options (`{sbatch:NAME}`), the build vars and the
 run vars (each with where it is set). `{NAME[0]}` is the first part of
 a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 

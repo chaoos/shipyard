@@ -62,7 +62,19 @@ class StudyFormTest(PageTest):
       run = {{ scheduler = "slurm", launch = "srun" }}
       [machines.local.envs.default]
       [machines.local.envs.other]
+      [machines.local.envs.big]
+      run = {{ sbatch = ["--ntasks-per-node=4", "-c 8"] }}
       """)
+    sb.add_study("options", """\
+      name = "options"
+      code = "demo"
+      targets = ["local%big"]
+      script = "job.sh"
+      tasks = 8
+
+      [axes]
+      cpus_per_task = [1]
+      """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
     for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "gone"):
       sb.add_study(name)
     for name in ("toml", "tomlbad"):
@@ -283,6 +295,26 @@ class StudyFormTest(PageTest):
     expect(field).not_to_have_class(FERR)
     expect(tab).not_to_have_class(HASERR)
     expect(pg.locator('#study-form [data-ferr="tasks"]')).to_have_text("")
+
+  def test_sbatch_options_of_the_machine_under_placeholders(self):
+    """{sbatch:NAME}: in the list under Machine, with its value and where it is set; a click writes it; a value of the
+    study of the same name renamed leaves it alone; one the machine does not set: a problem."""
+    pg = self.settings("options", "script")
+    group = pg.locator("#sf-ph .phg", has=pg.locator("b", has_text=re.compile("^Machine$")))
+    chip = group.locator('[data-ph="sbatch:cpus_per_task"]')
+    expect(chip).to_contain_text("{sbatch:cpus_per_task}8from environment big of machine local")
+    expect(group.locator('[data-ph="sbatch:ntasks_per_node"]')).to_contain_text("4")
+    f = pg.evaluate("(() => { const f = readStudyForm(); renameValue(f, 'cpus_per_task', 'threads'); return f.script; })()")
+    self.assertIn("{threads} {sbatch:cpus_per_task * 2}", f)
+    expect(pg.locator("#study-form .ced-hl .hp", has_text="sbatch:cpus_per_task * 2")).to_have_count(1)  # (highlighted whole)
+    script = pg.locator('#study-form [data-s="script"]')
+    script.focus()
+    script.evaluate("e => e.setSelectionRange(e.value.length, e.value.length)")
+    chip.click()
+    self.assertTrue(script.input_value().endswith("{sbatch:cpus_per_task}"))
+    script.fill(script.input_value().replace("{sbatch:cpus_per_task * 2}", "{sbatch:qos}"))
+    self.tab(pg, "preview")
+    expect(pg.locator("#sf-preview")).to_contain_text("no --qos with a value")
 
   # the TOML tab
   def test_toml_tab_round_trip(self):

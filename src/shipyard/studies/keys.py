@@ -87,14 +87,17 @@ def kept_of(trial) -> int | None:
 # {name}, {code.name}, {name[0]} (a part of 4x4x2), and {{name}}: {name} as it is; never ${VAR} (the shell's)
 # {CODE:VARIANT.prefix}: of one build of a code that has several in a run (a run group; .env .prefix .build .src .variant)
 BUILD_NAME = r"[A-Za-z_][\w-]*:[\w-]+\.(?:env|prefix|build|src|variant)"
-STUDY_PH = re.compile(rf"(?<!\$)\{{\{{((?:{BUILD_NAME}|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[\d+\])?)\}}\}}"
-                      rf"|(?<!\$)\{{({BUILD_NAME}|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[(\d+)\])?\}}")
+# {sbatch:cpus_per_task}: an sbatch option of the configuration (machine, environment, codes), its - as _
+SBATCH_NAME = r"sbatch:[A-Za-z_]\w*"
+STUDY_PH = re.compile(rf"(?<!\$)\{{\{{((?:{BUILD_NAME}|{SBATCH_NAME}|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[\d+\])?)\}}\}}"
+                      rf"|(?<!\$)\{{({BUILD_NAME}|{SBATCH_NAME}|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)(?:\[(\d+)\])?\}}")
 # {nodes_grid[0] * node_ranks[0]}: arithmetic of values (their parts, numbers; + - * / // % **, ( ), min() …) in
-# one placeholder; {{…}} writes it as it is. Only names, numbers, those signs inside (not ${…}, {a,b}, {1..3}, awk's)
-EXPR_IN = r"[\w \t\[\]().,+\-*/%]*[-+*/%(][\w \t\[\]().,+\-*/%]*"
+# one placeholder; {{…}} writes it as it is. Only names (sbatch:NAME too), numbers, those signs inside (not ${…},
+# {a,b}, {1..3}, awk's)
+EXPR_IN = r"(?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*[-+*/%(](?:[\w \t\[\]().,+\-*/%]|(?<=\bsbatch):)*"
 # a placeholder of either kind: groups 1, 2 an expression ({{…}}, {…}), then STUDY_PH's 3, 4, 5
 ANY_PH = re.compile(rf"(?<!\$)\{{\{{({EXPR_IN})\}}\}}|(?<![$\{{])\{{({EXPR_IN})\}}(?!\}})|" + STUDY_PH.pattern)
-EXPR_NAME = re.compile(r"\b([A-Za-z_]\w*)(?:\[(\d+)\])?(?!\s*\(|\w)")
+EXPR_NAME = re.compile(r"\b((?:sbatch:)?[A-Za-z_]\w*)(?:\[(\d+)\])?(?!\s*\(|\w)")
 SCALING_KINDS = ("strong", "weak")
 RUN_SCRIPT = "job.sh"  # (the job script of a run, in its directory)
 SHARED_SCOPES = ("point", "target", "study")  # ({shared_dir}: the repeats of a point on a machine; its points; the study's runs there)

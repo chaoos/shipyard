@@ -9,9 +9,9 @@ import re
 from ..params import instance_name, value_text
 from .keys import REF_RE, ANY_PH, EXPR_NAME, ENV_TOKEN
 from .values import parts_of, number, size_value, grid_parts, counts_of, time_hours_or_none
-from .exprs import UnknownName, grid_text, calc, calc_names, expr_value
-from .script import (script_blocks, SKIP_LINE, drop_skipped, script_header_end, sbatch_options, sbatch_templates, resources_of,
-                     ph_names, ph_tokens)
+from .exprs import UnknownName, grid_text, calc, calc_names, expr_value, unknown_ph
+from .script import (script_blocks, SKIP_LINE, drop_skipped, script_header_end, sbatch_options, sbatch_templates, option_values,
+                     resources_of, ph_names, ph_tokens)
 from .envs import env_token
 
 
@@ -136,6 +136,8 @@ class StudyPoints:
       if name not in values:
         if lenient:
           return m[0]
+        if name.startswith("sbatch:"):
+          raise ValueError(f"{where}: {unknown_ph(name, values)}")
         raise ValueError(f"{where}: unknown placeholder {{{name}}} (known: {', '.join(sorted(values))}; "
                          f"{{{{{name}}}}} writes {{{name}}} itself; a shell variable is ${{NAME}})")
       v = values[name]
@@ -156,10 +158,26 @@ class StudyPoints:
               **{f"{c}:{x}.env": env_token(f"{c}:{x}") for c, x in self.unit if c in self.several}}  # ({CODE:VARIANT.env})
     return {"env": ENV_TOKEN}
 
-  def fill_head(self, text: str, values: dict, skip=(), lenient=False) -> tuple[str, dict, dict]:
-    """The #SBATCH lines filled in, with (computed_of) the computed values and those still waiting. {nodes} and {ntasks}
-    in one of them, or a value computed from them: what the other lines and tasks per run give, in any order
-    (tasks = 8: --ntasks-per-node={min(ntasks, prod(g))}); never a guess: nothing gives it, an error."""
+  def config_options(self, conf: dict, vals: dict, lenient=False) -> dict:
+    """{sbatch:NAME: value} of the configuration's sbatch options (conf: option_values) not in vals yet whose own
+    placeholders are all known."""
+    out = {}
+    for k, text in conf.items():
+      if k in vals or ph_names(text) - set(vals):
+        continue
+      try:
+        out[k] = self.fill(text, vals, "sbatch")
+      except ValueError:
+        if not lenient:
+          raise
+    return out
+
+  def fill_head(self, text: str, values: dict, skip=(), lenient=False, conf: dict | None = None) -> tuple[str, dict, dict]:
+    """The #SBATCH lines filled in, with (computed_of, and config_options of conf) the values worked out for them and the
+    computed ones still waiting. {nodes} and {ntasks} in one of them, or a value computed from them: what the other lines
+    and tasks per run give, in any order (tasks = 8: --ntasks-per-node={min(ntasks, prod(g))}); never a guess: nothing
+    gives it, an error."""
+    conf = conf or {}
     lines, known = text.splitlines(keepends=True), {}
     sb = [(i, x) for i, x in enumerate(lines) if x.startswith("#SBATCH")]
     while True:
@@ -169,6 +187,7 @@ class StudyPoints:
       opts = sbatch_options("".join(self.fill(x, vals, "job script (#SBATCH lines)", lenient) for i, x in sb if (i, x) not in left))[0]
       more = {k: v for k, v in self.given_by(opts, sbatch_templates("".join(x for _, x in left)), vals).items()
               if k not in known and k not in self.computed}
+      more.update(self.config_options(conf, vals, lenient))
       if not more:
         break
       known.update(more)
@@ -178,15 +197,23 @@ class StudyPoints:
     elif not lenient:
       for i, x in left:
         for n in sorted(ph_names(x) - set(vals)):
-          need = waiting.get(n, n)
+          need, seen = n, set()  # (through computed values and options of the configuration, to what is missing)
+          while need not in seen and (need in waiting or need in conf):
+            seen.add(need)
+            need = waiting.get(need) or next(iter(sorted(ph_names(conf[need]) - set(vals))), need)
           if need in ("nodes", "ntasks"):
             raise ValueError(f"the job script, line {i + 1}: {{{n}}}" + (f" is computed from {{{need}}}, and" if need != n else ":") + " nothing else gives "
                              + ("the number of nodes: #SBATCH --nodes in another line" if need == "nodes" else
                                 "the number of tasks: set *tasks per run*, or #SBATCH --ntasks in another line"))
+          if n in conf:  # (set there, but not worked out)
+            raise ValueError(f"the job script, line {i + 1}: {{{n}}} is {conf[n]} in the configuration's sbatch options: "
+                             + (f"it needs itself ({{{need}}})" if need in conf else unknown_ph(need, vals)))
+          if need.startswith("sbatch:"):
+            raise ValueError(f"the job script, line {i + 1}: " + (f"{{{n}}} is computed from {{{need}}}: " if need != n else "") + unknown_ph(need, vals))
           m = next((m for m in ANY_PH.finditer(x) if m[2] is not None and re.search(r"[A-Za-z_]\w*\s*\(", m[2]) and n in ph_names(m[0])), None)
           if m:  # (a function of no value of the run: else it went to Slurm as written)
             raise ValueError(f"the job script, line {i + 1}: {m[0]}: unknown placeholder {{{n}}}")
-    return self.fill("".join(lines), vals, "job script (#SBATCH lines)", lenient), pre, waiting
+    return self.fill("".join(lines), vals, "job script (#SBATCH lines)", lenient), {**pre, **{k: vals[k] for k in conf if k in vals}}, waiting
 
   def given_by(self, opts: list[str], left: list[str], vals: dict) -> dict:
     """What some of the #SBATCH options (opts; left: those not known yet) and tasks per run say for sure: {nodes, ntasks}."""
@@ -204,23 +231,27 @@ class StudyPoints:
       out["nodes"] = res["nodes"]
     return out
 
-  def script_of(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None, tree: list | None = None) -> dict:
+  def script_of(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None, tree: list | None = None,
+                options=()) -> dict:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
     res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them,
     and {args}, the values used as flags), runtime (runtime_of)}. late: {placeholder: [texts]} filled with those
     (e.g. {launcher}: mpirun -n {ntasks}), joined by spaces. tree: a list to put the body in as fill_blocks shows it
-    (values in one run: each # shipyard: for block with its copies)."""
+    (values in one run: each # shipyard: for block with its copies). options: the configuration's sbatch options (of the
+    machine, its environment, the codes; as written), {sbatch:NAME} of each in the script and in values."""
+    conf = option_values(options)
     lines = self.script_text.splitlines(keepends=True)
     i = script_header_end(lines)
     head_text = "".join(lines[:i])
     per_point = (self.one_run_dep - self.one_run) if getattr(self, "one_run_dims", None) else set()  # (worked out per point)
-    head, pre, waiting = self.fill_head(head_text, values, per_point, lenient)  # (waiting: computed from {nodes}, {ntasks}, not known in the #SBATCH lines)
+    head, pre, waiting = self.fill_head(head_text, values, per_point, lenient, conf)  # (waiting: computed from {nodes}, {ntasks}, not known in the #SBATCH lines)
     values = {**values, **pre}
     opts, dropped = sbatch_options(head)
     res = resources_of(opts)
     added = []  # (options of the job script not in its #SBATCH lines: --ntasks of tasks per run)
     if self.tasks:  # (the study says how many: over the #SBATCH lines; Slurm is asked for them too)
-      n = self.tasks_of({"nodes": res["nodes"], **values}, lenient)
+      at = {"nodes": res["nodes"], **values}
+      n = self.tasks_of({**at, **self.config_options(conf, at, True)}, lenient)
       if n is not None and "nodes" not in self.tasks_names() and not any(o.startswith("--nodes=") for o in opts):
         res = resources_of(opts + ([] if any(o.startswith("--ntasks=") for o in opts) else [f"--ntasks={n}"]))  # (--ntasks-per-node alone: the nodes those tasks need)
       src = res["ntasks_from"]
@@ -233,8 +264,13 @@ class StudyPoints:
           opts = opts + [f"--ntasks={n}"]
           added.append(f"--ntasks={n}")
     vals = {"nodes": res["nodes"], "ntasks": res["ntasks"], **values}
-    if waiting:  # (the computed values that need {nodes}, {ntasks}; lenient: those it can)
-      vals.update(self.computed_of({k: v for k, v in vals.items() if k not in pre}, partial=lenient, skip=per_point)[0])
+    known = -1
+    while (waiting or conf) and len(vals) != known:  # (the computed values and the configuration's options that need {nodes}, {ntasks}, or each other)
+      known = len(vals)
+      vals.update(self.computed_of({k: v for k, v in vals.items() if k not in self.computed}, partial=True, skip=per_point)[0])
+      vals.update(self.config_options(conf, vals, lenient))
+    if waiting and not lenient:  # (one not worked out: why)
+      self.computed_of({k: v for k, v in vals.items() if k not in self.computed}, skip=per_point)
     for k, parts in (late or {}).items():
       vals[k] = " ".join(x for x in (self.fill(p, vals, k, lenient) for p in parts) if x.strip())
     rt = self.runtime_of(vals, lenient)

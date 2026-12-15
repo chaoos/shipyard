@@ -11,8 +11,8 @@ import unittest
 from tests.support import Sandbox
 
 from shipyard.hub import NotFound
-from shipyard.studies import (Study, axis_values, calc, computed_order, counts_of, kept_of, merge_options, parse_list,
-                              profile_command, range_values, resources_of, sbatch_options, split_key, time_hours,
+from shipyard.studies import (Study, axis_values, calc, computed_order, counts_of, kept_of, merge_options, option_values,
+                              parse_list, ph_tokens, profile_command, range_values, resources_of, sbatch_options, split_key, time_hours,
                               zip_groups)
 
 HEAD = 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n'
@@ -429,6 +429,56 @@ class StudyDefinitionTest(unittest.TestCase):
       with self.subTest(sbatch=sbatch), self.assertRaisesRegex(ValueError, why):
         self.head_of(sbatch)
 
+  def with_options(self, options, head="", body="", toml="", lenient=False):
+    """script_of a run (n = 8, g = 2x2x2x2) with these sbatch options of the configuration."""
+    s = self.load(HEAD + toml.split("|")[0] + '[axes]\nn = [8]\ng = ["2x2x2x2"]\n' + "".join(toml.split("|")[1:]),
+                  "#!/bin/bash\n" + "".join(f"#SBATCH {x}\n" for x in head.split(";") if x) + "{env}\n{launcher} {prefix}/bin/demo " + body + "\n")
+    return s.script_of({"n": 8, "g": "2x2x2x2", "prefix": "/p"}, late={"launcher": ["srun -c {sbatch:cpus_per_task}"]} if "-c 6" in options else {"launcher": ["srun"]},
+                       options=options, lenient=lenient)
+
+  def test_sbatch_options_of_the_configuration_as_placeholders(self):
+    self.assertEqual(option_values(["--ntasks-per-node=4", "-c 8", "--account s1", "--mem={min(a, 2)}G", "--comment=x", "--exclusive",
+                                    "--constraint='a b'", "--gpus=1", "-G 2", "--qos=q", "--qos"]),
+                     {"sbatch:ntasks_per_node": "4", "sbatch:cpus_per_task": "8", "sbatch:account": "s1", "sbatch:mem": "{min(a, 2)}G",
+                      "sbatch:constraint": "a b", "sbatch:gpus": "2"})
+    opts = ["--ntasks-per-node=4", "-c 6", "--account=s1234"]
+    sc = self.with_options(opts, "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}",
+                           "{sbatch:account} {sbatch:cpus_per_task * 2} {prod(g) // sbatch:ntasks_per_node} {twice} {{sbatch:account}} {{sbatch:a * 2}} ${sbatch:x}",
+                           'tasks = "2 * {sbatch:ntasks_per_node}"\n|[computed]\ntwice = "max(sbatch:ntasks_per_node, 1) * 2"\n')
+    self.assertEqual((sc["sbatch"], sc["res"]["nodes"]), (["--ntasks-per-node=4", "--ntasks=8"], 2))
+    self.assertIn("srun -c 6 /p/bin/demo s1234 12 4 8 {sbatch:account} {sbatch:a * 2} ${sbatch:x}\n", sc["text"])
+    self.assertEqual(sc["values"]["sbatch:account"], "s1234")
+    for tasks in ("sbatch:ntasks_per_node * 2", "{sbatch:ntasks_per_node * 2}"):  # (in braces or not)
+      self.assertEqual(self.with_options(opts, "", "", f'tasks = "{tasks}"\n|')["res"]["ntasks"], 8)
+    # the script's own option: another value; the placeholder stays the configuration's
+    sc = self.with_options(["--cpus-per-task=4"], "--nodes=1;--cpus-per-task=2", "{sbatch:cpus_per_task}")
+    self.assertIn("/bin/demo 4\n", sc["text"])
+    self.assertEqual(ph_tokens("a {n * sbatch:x} {sbatch:x}", {"n": 2, "sbatch:x": "3"})[1:],
+                     [{"ph": "n", "names": ["n", "sbatch:x"], "raw": "{n * sbatch:x}", "value": "6"}, {"t": " "}, {"ph": "sbatch:x", "raw": "{sbatch:x}", "value": "3"}])
+
+  def test_sbatch_options_that_use_placeholders_themselves(self):
+    opts = ["--mem={sbatch:ntasks_per_node * per}G", "--ntasks-per-node={min(ntasks, prod(g), 4)}"]  # (one of another, of a computed value of {nodes})
+    sc = self.with_options(opts, "--ntasks-per-node={sbatch:ntasks_per_node}", "{sbatch:mem} {x}",
+                           'tasks = 8\n|[computed]\nper = "nodes * 3"\nx = "sbatch:ntasks_per_node + per"\n')
+    self.assertEqual((sc["res"]["nodes"], sc["res"]["ntasks"]), (2, 8))
+    self.assertIn("/bin/demo 24G 10\n", sc["text"])
+    sc = self.with_options(["--mem={nosuch}G"], "--nodes=1", "", lenient=True)  # (the plan: not known there, none of it used)
+    self.assertNotIn("sbatch:mem", sc["values"])
+
+  def test_sbatch_options_that_are_not_set(self):
+    for opts, head, body, why in (
+        (["--account=s1"], "", "{sbatch:qos}", r"unknown placeholder \{sbatch:qos\}: no --qos .*set there: \{sbatch:account\} "),
+        (["--exclusive"], "", "{sbatch:exclusive}", r"no --exclusive with a value .*set there: none"),
+        ([], "--ntasks-per-node={min(4, sbatch:ntasks_per_node)}", "", r"line 2: unknown placeholder \{sbatch:ntasks_per_node\}"),
+        ([], "", "{min(4, sbatch:ntasks_per_node)}", r"unknown placeholder \{sbatch:ntasks_per_node\}"),
+        (["--ntasks-per-node=4"], "", "{sbatch:ntasks-per-node}", r"unknown placeholder \{sbatch:ntasks\}.*a - in an option is a _"),
+        (["--ntasks-per-node={min(ntasks, 4)}"], "--ntasks-per-node={sbatch:ntasks_per_node}", "", r"computed from \{ntasks\}, and nothing else gives"),
+        (["--mem={nosuch}"], "--mem={sbatch:mem}", "", r"is \{nosuch\} in the configuration's sbatch options: unknown placeholder \{nosuch\}"),
+        (["--mem={sbatch:mem}"], "--mem={sbatch:mem}", "", "it needs itself"),
+        (["--mem={n / 3}"], "--nodes=1", "", "does not divide")):
+      with self.subTest(opts=opts, head=head, body=body), self.assertRaisesRegex(ValueError, why):
+        self.with_options(opts, head, body)
+
   def test_tasks_per_run_is_the_arithmetic_of_placeholders(self):
     for tasks, want in (("{min(n, prod(g))}", 8), ("min({n}, prod({g}))", 8), ("min(n, prod(g)) * 2", 16), ("prod({k}) * {n} / 2", 16),
                         ("max(1, min({n}, prod({k})) // ({n} - (3 + 1)))", 1)):
@@ -588,6 +638,15 @@ class StudyPlanTest(unittest.TestCase):
                  JOB.replace("--nodes=1", "--ntasks=2").replace("00:05:00", "30"))
     sb.add_study("pernode", 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\ntasks = 8\n[axes]\nk = ["1x1x2x2"]\n',
                  JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, prod(k))}").replace("--n {n}", "").replace("00:05:00", "30"))
+    with open(sb.config.parent / "machines/local.toml", "a") as f:  # (an environment with sbatch options)
+      f.write('[machines.local.envs.big]\nrun = { sbatch = ["--ntasks-per-node=4", "-c 8", "--mem={ntasks * 2}G", "--exclusive"], '
+              'launch = "srun -c {sbatch:cpus_per_task}" }\n')
+    sb.add_study("options", 'code = "demo"\ntargets = ["local%big"]\nscript = "job.sh"\ntasks = 8\n[axes]\nn = [1]\n',
+                 JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("--n {n}", "--mem {sbatch:mem}"))
+    sb.add_study("optgroup", 'code = "demo"\nvariant = ["default", "dbg"]\ntargets = ["local%big"]\nscript = "job.sh"\n'
+                             'run_groups = [["demo:default", "demo:dbg"]]\n[axes]\nn = [1, 2]\n',
+                 "#!/bin/bash\n#SBATCH --nodes={sbatch:ntasks_per_node // 2}\n#SBATCH --time=10\n# shipyard: for demo\n{demo.env}\n"
+                 "{launcher} {demo.prefix}/bin/demo --n {n * sbatch:cpus_per_task}\n# shipyard: end\n")
     sb.add_study("notasks", HEAD + "[axes]\nn = [1, 2]\n",
                  "#!/bin/bash\n#SBATCH --gpus=4\n{env}\nmpirun -n {ntasks} {prefix}/bin/demo --n {n}\n")
     sb.add_study("noenv", HEAD + "[axes]\nn = [1, 2]\n", "#!/bin/bash\n#SBATCH --nodes=1\n{launcher} {prefix}/bin/demo --n {n}\n")
@@ -693,6 +752,29 @@ class StudyPlanTest(unittest.TestCase):
       _, rr, *_ = self.y.preview_run(self.y.study("pernode"), None)
     self.assertIn("--ntasks-per-node=4", rr["sbatch"])
     self.assertIn("{min(ntasks, prod(k))}", str(rr["explain"]), "the option as written, the spaces in it too")
+
+  def test_sbatch_options_of_the_machine_in_the_script(self):
+    p = self.plan("options")
+    self.assertEqual((p["problems"], p["runs"][0]["problem"], p["runs"][0]["res"]["nodes"]), ([], None, 2))
+    with self.sb.patched_env():
+      _, rr, *_ = self.y.preview_run(self.y.study("options"), None)
+      prev = self.y.study_preview("options", self.y.study_form("options")["form"])
+    self.assertEqual(rr["sbatch"], ["-c 8", "--mem=16G", "--exclusive", "--ntasks-per-node=4", "--time=00:05:00", "--ntasks=8"])
+    self.assertIn("srun -c 8 ", rr["script"])
+    self.assertIn("--mem 16G", rr["script"])
+    ph = rr["explain"]["placeholders"]["sbatch:ntasks_per_node"]
+    self.assertEqual((ph["value"], ph["used"]), ("4", True))
+    self.assertIn("--ntasks-per-node of environment big of machine local", ph["source"])
+    self.assertEqual([(x["name"], x["value"], x["where"]) for x in prev["placeholders"] if x["group"] == "machine" and x["name"].startswith("sbatch:")],
+                     [(f"sbatch:{k}", v, "environment big of machine local") for k, v in (("cpus_per_task", "8"), ("mem", "16G"), ("ntasks_per_node", "4"))])
+
+  def test_sbatch_options_in_a_run_group(self):
+    p = self.plan("optgroup")
+    self.assertEqual((p["problems"], [r["res"]["nodes"] for r in p["runs"]]), ([], [2, 2]))
+    with self.sb.patched_env():
+      _, rr, *_ = self.y.preview_run(self.y.study("optgroup"), None)
+    self.assertEqual(rr["script"].count("--n 8\n"), 2)  # (a copy of the block for each build)
+    self.assertEqual(rr["groups"]["options"]["sbatch:mem"], "environment big of machine local")
 
   def test_tasks_nothing_gives_is_a_problem(self):
     p = self.plan("notasks")

@@ -139,6 +139,19 @@ def sbatch_templates(head: str) -> list[str]:
   return [re.sub(r"\x02(\d+)\x02", lambda m: phs[int(m[1])], o) for o in sbatch_options(ANY_PH.sub(keep, head))[0]]
 
 
+def option_values(opts: list[str]) -> dict[str, str]:
+  """{sbatch:NAME: value} of sbatch options (as written: with placeholders), NAME the long option's, its - as _
+  (-c 8: {sbatch:cpus_per_task}); of an option given again the last; one without a value (--exclusive) is none."""
+  out = {}
+  for t in (t for o in opts for t in sbatch_templates(f"#SBATCH {o}")):
+    name, eq, val = t.partition("=")
+    k = "sbatch:" + name.lstrip("-").replace("-", "_")
+    out.pop(k, None)
+    if eq:
+      out[k] = val[1:-1].replace("'\"'\"'", "'") if len(val) > 1 and val[0] == val[-1] == "'" else val  # (sbatch_options quotes it)
+  return out
+
+
 def merge_options(opts: list[str]) -> list[str]:
   """sbatch options in order: an option given again replaces the earlier one."""
   out = {}

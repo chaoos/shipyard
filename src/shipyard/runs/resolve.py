@@ -13,7 +13,7 @@ from ..capture import add_capture
 from ..params import value_text
 from ..render import BUILTIN
 from ..studies import (outside_blocks_of, build_id, build_slots, env_block, env_token, multi_inst, split_multi, put_env,
-                       ph_names, ANY_PH, EXPR_NAME, calc_names, RUN_SCRIPT, merge_options, merge_run, run_dir_name,
+                       ph_names, ANY_PH, EXPR_NAME, calc_names, RUN_SCRIPT, merge_options, option_values, merge_run, run_dir_name,
                        run_layers, set_lines, ph_tokens, sbatch_templates, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
                        drop_skipped)
 from .helpers import view_of, unit_label, run_layer_name
@@ -94,11 +94,7 @@ class Resolving:
           commits[(c, v, ref)] = (None, str(e))
       return commits[(c, v, ref)]
     for t in every:
-      tvars = {k: text_of(x) for k, x in cfg.targets[t].get("vars", {}).items()}
-      try:
-        tvars.update({k: text_of(x) for k, x in merge_run(run_layers(cfg, c0, t, v0, []))["vars"].items()})
-      except ValueError:
-        pass
+      tvars, options = self.run_settings(t, bs)
       for p in points:
         problem, insts, res, every_inst = p["problem"], [], {}, []
         mine = bs
@@ -120,7 +116,7 @@ class Resolving:
                 insts.append(every_inst[-1])
                 cfg.check_cell(c, t, insts[-1][1])
           if not problem:
-            res = self.run_resources(g, t, p["values"], tvars)
+            res = self.run_resources(g, t, p["values"], tvars, options)
             if res.get("ntasks_from") is None and t not in launches:
               launches[t] = self.ntasks_user(g, t, insts[0][1])
             if res.get("ntasks_from") is None and launches[t]:
@@ -157,11 +153,7 @@ class Resolving:
       c, err = commits[ref]
       return c, (err if ref is not None else None) or missing[c]
     for t in s.targets[v]:
-      tvars = {k: text_of(x) for k, x in cfg.targets[t].get("vars", {}).items()}
-      try:  # (and its run vars: the job script's #SBATCH lines may use them)
-        tvars.update({k: text_of(x) for k, x in merge_run(run_layers(cfg, s.code, t, v, []))["vars"].items()})
-      except ValueError:
-        pass
+      tvars, options = self.run_settings(t, [(s.code, v)])
       for p in points:
         problem, inst, res, commit = p["problem"], None, {}, None
         if not problem:
@@ -173,7 +165,7 @@ class Resolving:
           try:
             inst = s.instance(v, p["values"], commit)
             cfg.check_cell(s.code, t, inst)
-            res = self.run_resources(s, t, p["values"], tvars)
+            res = self.run_resources(s, t, p["values"], tvars, options)
             if res.get("ntasks_from") is None and (t, inst) not in launches:
               launches[(t, inst)] = self.ntasks_user(s, t, inst)
             if res.get("ntasks_from") is None and launches[(t, inst)]:
@@ -251,14 +243,43 @@ class Resolving:
       return "the job script ({ntasks})"
     return None
 
+  def run_settings(self, target, builds: list[tuple]) -> tuple[dict, list[str]]:
+    """(the vars of the target and the run vars of the first of builds [(code, variant)], the sbatch options of all of
+    them) on target: what the job script's #SBATCH lines may use, for the plan."""
+    cfg = self.config()
+    tvars, options = {k: text_of(x) for k, x in cfg.targets[target].get("vars", {}).items()}, []
+    for i, (c, v) in enumerate(builds):
+      try:
+        m = merge_run(run_layers(cfg, c, target, v, self.needs_order(c, target, v)))
+      except ValueError:
+        continue
+      options += m["sbatch"]
+      if i == 0:
+        tvars.update({k: text_of(x) for k, x in m["vars"].items()})
+    return tvars, options
+
+  def needs_order(self, code, target, variant) -> list[tuple]:
+    """[(code, variant)] a build needs, all levels, the ones needed first (as render's order)."""
+    cfg, out = self.config(), []
+
+    def walk(c, v, stack):
+      for d, dv in cfg.needs(c, target, v).items():
+        if (d, dv) not in out and (d, dv) not in stack:  # (circular: the build says so)
+          walk(d, dv, stack + [(d, dv)])
+          out.append((d, dv))
+    walk(code, variant, [(code, variant)])
+    return out
+
   @staticmethod
-  def run_resources(s: Study, target, values, tvars) -> dict:
-    """{nodes, ntasks, time} of a point's job script (its #SBATCH lines; placeholders not known yet stay)."""
+  def run_resources(s: Study, target, values, tvars, options=()) -> dict:
+    """{nodes, ntasks, time} of a point's job script (its #SBATCH lines; placeholders not known yet stay). options: the
+    configuration's sbatch options there ({sbatch:NAME})."""
     s = s.for_target(target)
     vals = {**tvars, **values, "study": s.name, "target": target}
-    res = s.script_of(vals, lenient=True)["res"]
-    if s.tasks and not (res.get("ntasks_from") or "").startswith("tasks"):  # (tasks per run that does not work out: why)
-      s.tasks_of({"nodes": res["nodes"], **vals})
+    sc = s.script_of(vals, lenient=True, options=options)
+    res, vals = sc["res"], sc["values"]
+    if s.tasks and not (res.get("ntasks_from") or "").startswith("tasks") and not s.tasks_names() & (set(option_values(options)) - set(vals)):
+      s.tasks_of(vals)  # (tasks per run that does not work out: why)
     return res
 
   def shared_dir(self, s: Study, study_dir, target, inst, slug, build=None) -> str:
@@ -341,13 +362,18 @@ class Resolving:
         return y
       subs = [own(x) for x in subs]
     tree = [] if explain else None  # (the page: the job script's blocks with their copies)
-    sc = s.script_of(values, late={"launcher": launch}, subs=subs, tree=tree)
+    options = {sl: m["sbatch"] for sl, m in merged_of.items()}
+    sc = s.script_of(values, late={"launcher": launch}, subs=subs, tree=tree, options=[o for os in options.values() for o in os])
     values = sc["values"]
     fill = lambda text, where: s.fill(text, values, where)  # noqa: E731
     env_of = {c: [fill(line, "run env") for line in m["env"]] + sc["runtime"]["env"]
               for c, m in merged_of.items()}
     run_env = list(dict.fromkeys(x for e in env_of.values() for x in e))
-    sbatch = merge_options([fill(o, "sbatch") for m in merged_of.values() for o in m["sbatch"]] + sc["sbatch"])
+    sbatch = merge_options([fill(o, "sbatch") for os in options.values() for o in os] + sc["sbatch"])
+    opt_src = {}  # ({sbatch:NAME}: the layer it is set in)
+    for c, i, order in [(code_at[sl], insts[sl], renders[sl]["order"]) for sl in insts] or [(c0, i0, r["order"])]:
+      for where, layer in run_layers(cfg, c, t, i, order):
+        opt_src.update({k: where for k in option_values(run_table(layer, where).get("sbatch", []))})
     files = {}
     for x in s.files:
       try:
@@ -385,6 +411,7 @@ class Resolving:
                         and k not in r["var_src"] and (not insts or k not in ("prefix", "build", "src"))]
                        + [f"{c}.{k}" for c in dict.fromkeys(code_at.values()) for k in ("prefix", "build", "src", "variant")]
                        + [f"{sl}.{k}" for sl in many for k in ("prefix", "build", "src", "variant")],
+              "options": {k: run_layer_name(w) for k, w in opt_src.items() if k in values},
               "machine": [k if k != "env" else "env_name" for k in r["machine_keys"] if k in r["values"] and k != "jobs" and k not in r["var_src"]],
               "vars": {k: r["var_src"][k] for k in r["var_src"] if k not in rv},
               "runvars": {k: run_layer_name(merged["vars_src"][k]) for k in rv},
@@ -398,7 +425,7 @@ class Resolving:
     if explain:
       per_copy = {code_at[sl] for sl in many}  # ({CODE.env} of a code with several builds here: each block copy's, not one)
       envs = {f"{k}.env": "\n".join(x) for k, x in (blocks or {}).items() if k not in per_copy}  # ({CODE.env}, {CODE:VARIANT.env}: placeholders of the script)
-      out["explain"] = self.explain_job(s, run, layers, merged, sc, {**values, **envs}, run_vals, r, launcher, sbatch, fill, snap)
+      out["explain"] = self.explain_job(s, run, layers, merged, sc, {**values, **envs}, run_vals, r, launcher, sbatch, fill, snap, opt_src)
       ex = out["explain"]
       for tok in ex["script"]:
         if tok.get("ph") == "env" and not blocks:
@@ -444,7 +471,7 @@ class Resolving:
         groups["computed"].append(k)
     return out
 
-  def explain_job(self, s: Study, run, layers, merged, sc, values, run_vals, r, launcher, sbatch, fill, snap) -> dict:
+  def explain_job(self, s: Study, run, layers, merged, sc, values, run_vals, r, launcher, sbatch, fill, snap, opt_src) -> dict:
     """How a run's job script comes about (the page's Preview: like a build's Commands): {layers [{n, name, table,
     why, ref, decides}], own [{text, why}] (the options shipyard sets), sbatch [{name, text, tokens, layer, why, events}]
     (the options as the job gets them, each with what set it and what it replaced), dropped, env [{tokens, text, layer,
@@ -577,6 +604,10 @@ class Resolving:
         src, n = "the values used as flags (Values: used as a flag)", pl
       elif k == "profile":
         src, n = "the profiler's command (Profile), in the repeats it profiles" + ("" if v else ": not this one"), js
+      elif k in opt_src:
+        w = opt_src[k]
+        src = f"the sbatch option --{k[7:].replace('_', '-')} of {run_layer_name(w)} ({w}.sbatch), as the configuration sets it"
+        n = next((c for (wh, _), c in zip(layers, cl) if wh == w), None)
       elif k in merged["vars"]:
         w = merged["vars_src"][k]
         src, n = f"a run var of {run_layer_name(w)} ({w}.vars)", next((c for (wh, _), c in zip(layers, cl) if wh == w), None)

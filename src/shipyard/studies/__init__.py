@@ -26,7 +26,7 @@ from .plots import (PLOT_SCALES, PLOT_NUMS, PLOT_CHOICES, PLOT_TEXT, PLOT_FLAGS,
                     MARKER_STYLES, FUNC_KEYS, PLOT_FUNCS, SHOW_REPEATS, plot_expr, check_plots, plot_form,
                     plots_from_form)
 from .script import (BLOCK_FOR, BLOCK_END, outside_blocks_of, script_blocks, block_names, SKIP_LINE, drop_skipped,
-                     ph_names, script_header_end, sbatch_options, sbatch_templates, merge_options, resources_of, run_layers,
+                     ph_names, script_header_end, sbatch_options, sbatch_templates, option_values, merge_options, resources_of, run_layers,
                      merge_run, run_dir_name, own_options, ph_tokens, job_script, uenv_start, uenv_run, uenv_of, env_file,
                      task_file, shell_runner, set_lines)
 from .envs import (multi_inst, split_multi, build_slots, build_id, env_token, block_lines, codes_env_problem,

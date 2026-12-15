@@ -120,6 +120,7 @@ class Previews:
       add("run", rr["groups"]["run"])
       add("build", sorted(rr["groups"]["build"]))
       add("machine", sorted(rr["groups"]["machine"]))
+      add("machine", sorted(rr["groups"]["options"]), rr["groups"]["options"])
       add("vars", sorted(rr["groups"]["vars"]), rr["groups"]["vars"])
       add("runvars", sorted(rr["groups"]["runvars"]), rr["groups"]["runvars"])
       for x in ph:  # ({env}, {CODE.env}: several lines; in the list what they are)
