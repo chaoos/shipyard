@@ -55,6 +55,11 @@ export const runGroupsText = d => {  // (the study's run groups, and whether oth
 };
 export const runIn = r => (!runPoints.size || runPoints.has(pointOf(r))) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for)
 export const bOn = b => !app.runOn || b.target === app.runOn;  // (a build shown in the tab Builds, and that Build may act on)
+// (which runs count changed: what Post-process and Plot have of them, asked for anew)
+export function resultsAnew() {
+  if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
+  if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
+}
 export const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
 export const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
 export const RUN_ENDED = ['completed', ...RUN_FAILED];  // (ended: the values it has are data, a run that failed too)

@@ -31,6 +31,11 @@ export function countsOf(r, d) {
 }
 // how many runs the study is, of the points and machines ok(r) says: each its repeats (not the runs there are)
 export const studyRuns = (d, ok = () => true) => new Set(d.runs.filter(ok).map(r => r.target + ' ' + pointOf(r))).size * (d.repeats || 1);
+// the Try or Run a run is of (d.batches: those there, each as the server's batch_list has it): 'Try #12'
+export const batchOf = (d, x) => (d.batches || []).find(b => b.id === x.batch);
+export const batchText = b => b ? `${b.kind === 'try' ? 'Try' : 'Run'} #${b.id}` : '';
+// the study with one batch's runs only (what the table shows with it chosen: nothing to run)
+export const ofBatch = (d, b) => !b ? d : {...d, runs: d.runs.filter(r => r.run && r.run.batch === b.id), gone: (d.gone || []).filter(r => r.run.batch === b.id)};
 // a run that does not count though it is as it would run now (unticked, or of a Try or Run that is not to count)
 export const notCounted = r => !!r.run && r.run.counts === false && !r.gone && !outdatedOf(r).length && ['completed', 'waiting', 'submitting', 'pending', 'running'].includes(r.run.state);
 export const isOutdated = x => outdatedOf(x).length > 0;
@@ -45,7 +50,7 @@ export const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...outWhy(r)
 // per point: id) or of the plan (pointsOf's too: run.id)
 export const oldRunCount = (rows, why = outWhy) => new Set(rows.filter(r => why(r).length).map(r => r.id ?? (r.run && r.run.id))).size;
 // the order of a study's counts (the list and its header): under way, ended, then those not run yet, those it no longer has
-const COUNT_ORDER = ['running', 'pending', 'submitting', 'waiting', 'completed', 'outdated', ...RUN_FAILED, 'problem', 'new', 'gone'];
+const COUNT_ORDER = ['running', 'pending', 'submitting', 'waiting', 'completed', 'files missing', 'outdated', ...RUN_FAILED, 'problem', 'new', 'gone'];
 const countRank = k => COUNT_ORDER.includes(k) ? COUNT_ORDER.indexOf(k) : COUNT_ORDER.length;  // (a state it does not know: last)
 export const countEntries = counts => Object.entries(counts || {}).sort((a, b) => countRank(a[0]) - countRank(b[0]));
 // a run state as the page says it: 'new' (no run yet) is 'to run' (Builds' new: built, not looked at yet); stored as is

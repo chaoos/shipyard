@@ -422,6 +422,12 @@ class Handler(BaseHandler):
   def post_study_dont_count(self, arg, name):  # (runs: [[id, a point of it or null]]; off: not to count any more)
     self.send_json({"changed": self.hub.dont_count(name, arg.get("runs") or [], bool(arg.get("off", True)))})
 
+  def get_study_batches(self, arg, name):  # (its Tries and Runs, each with what it was of and how its runs are)
+    self.send_json({"batches": self.hub.study_batches(name)})
+
+  def post_study_batches(self, arg, name):  # (one's note, or whether it counts)
+    self.send_json(self.hub.set_batch(name, int(arg.get("id") or 0), arg.get("note"), arg.get("counts")))
+
   def post_study_poll(self, arg, name):
     self.hub.poll_runs(name)
     self.send_json({})
@@ -509,6 +515,8 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/shared", Handler.post_study_shared),
   ("POST", r"/api/study/([\w.-]+)/runs", Handler.post_study_runs),
   ("POST", r"/api/study/([\w.-]+)/dont_count", Handler.post_study_dont_count),
+  ("GET", r"/api/study/([\w.-]+)/batches", Handler.get_study_batches),
+  ("POST", r"/api/study/([\w.-]+)/batches", Handler.post_study_batches),
   ("POST", r"/api/study/([\w.-]+)/cancel", Handler.post_study_cancel),
   ("POST", r"/api/study/([\w.-]+)/build", Handler.post_study_build_runs),
   ("GET", r"/api/study/([\w.-]+)/verify", Handler.get_study_verify),

@@ -719,14 +719,22 @@ class StudyCountsTest(unittest.TestCase):
       del self.y.run_states
 
   def test_counts(self):
-    """A completed run outdated under outdated only, one gone under gone only."""
+    """The runs that count and those under way, each; a point none of whose runs count once, as its newest is."""
     from shipyard.runs import Runs
-    runs = [{"run": {"state": "completed", "outdated": ["x"]}, "problem": None}, {"run": {"state": "completed", "outdated": []}, "problem": None},
-            {"run": None, "problem": None}]
-    self.assertEqual(Runs.counts(runs, gone=[{"run": {"state": "completed"}, "problem": None}]), {"outdated": 1, "completed": 1, "new": 1, "gone": 1})
-    self.assertEqual(Runs.counts([{"run": {"state": "failed", "outdated": ["x"]}, "problem": None}, {"run": None, "problem": "no build"}]),
-                     {"failed": 1, "problem": 1})  # (failed: as it is)
-
+    run = lambda p, state="completed", counts=True, missing=(), off=False: {  # noqa: E731
+      "target": "t", "point": {"key": p}, "problem": None, "run": {"state": state, "counts": counts, "missing": list(missing), "off": off}}
+    new = lambda p, problem=None: {"target": "t", "point": {"key": p}, "problem": problem, "run": None}  # noqa: E731
+    old = lambda p: run(p, counts=False)  # noqa: E731
+    for runs, want in (
+        ([run("a"), run("a"), old("a"), new("b")], {"completed": 2, "new": 1}),  # (an outdated one, others count)
+        ([old("a"), old("a"), new("a")], {"outdated": 1, "new": 1}),
+        ([old("a"), run("a", "failed", False), new("a")], {"failed": 1, "new": 1}),  # (the newest failed)
+        ([run("a", "failed", False), run("a")], {"completed": 1}),
+        ([run("a", "failed", False), run("a", "running", False)], {"running": 1}),
+        ([run("a", missing=["o.txt"]), run("b")], {"files missing": 1, "completed": 1}),
+        ([run("a", counts=False, off=True), new("a", "no build")], {"problem": 1})):  # (one that is not to count)
+      self.assertEqual(Runs.counts(runs), want)
+    self.assertEqual(Runs.counts([run("a")], gone=[old("x"), run("x", counts=False, off=True)]), {"completed": 1, "gone": 1})
 
 
 class RunInfoTest(unittest.TestCase):

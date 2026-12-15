@@ -20,7 +20,7 @@ import {leavePlot, loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {askBuildCommits, askDeleteRuns, askRun, askTry, movedPins} from './dialogs.js';
 import {repSay} from './facts.js';
 import {leavePost, loadPost, loadPostPreview, postDirty, scheduleOutMatches, schedulePostPreview} from './post.js';
-import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runMeta, runPoints, studyTitle} from './study.js';
+import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
@@ -71,6 +71,11 @@ export function closeRun() {
   const td = $(`#run-view .rc[data-rid="${id}"]`) || $(`#run-view .rc[data-rid="${at}"]`), a = td && td.querySelector('a.rclink');
   if (a) a.focus({preventScroll: true});
   else if (td) { td.tabIndex = -1; td.focus({preventScroll: true}); }
+}
+// (what Try or Run submitted, said; seen among all the runs: one batch's shown no more)
+function queued(r) {
+  toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+  if (app.runBatch != null) { app.runBatch = null; syncRoute(); }
 }
 export function wireRunView() {
   $('#run-view').addEventListener('input', ev => {
@@ -414,7 +419,7 @@ export function wireRunView() {
     const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '';
     if (act === 'closelog') return closeRun();
     if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
-    const one = ['again1', 'reset1', 'cancel1'].includes(act) && (runById(app.runData, app.runPick) || null);
+    const one = ['again1', 'reset1', 'cancel1', 'count1'].includes(act) && (runById(app.runData, app.runPick) || null);
     const name1 = one ? `${tT(one.target)} · ${one.slug} · ${repSay(one)}` : '';
     if (act === 'run') {  // (Run…: what goes in, the shared data)
       const d = app.runData, news = d.runs.filter(r => !r.run && !r.problem);
@@ -424,7 +429,7 @@ export function wireRunView() {
       runBusy.add(act); renderRun();
       try {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: c.mode, repin: c.repin, points: c.points, on: c.on, batch: c.batch});
-        toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+        queued(r);
       } catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }
       return;
@@ -438,6 +443,14 @@ export function wireRunView() {
       finally { runBusy.delete(act); await loadRun(true); }
       return;
     }
+    if (act === 'count1') {  // (it is to count, or not any more)
+      if (!one) return;
+      runBusy.add(act); renderRun();
+      try { await api(`/api/study/${encodeURIComponent(app.runSel)}/dont_count`, {runs: [[one.run.id, null]], off: !one.run.off}); resultsAnew(); }
+      catch (e) { toastError(e); }
+      finally { runBusy.delete(act); await loadRun(true); }
+      return;
+    }
     if (act === 'reset1') {
       if (!one || !confirm(`Delete the run ${name1}? It cannot be undone. Deleted: its directory on ${mT(one.target.split('%')[0])} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.`)) return;
       runBusy.add(act); renderRun();
@@ -445,8 +458,7 @@ export function wireRunView() {
         const r = await api(`/api/run/${one.run.id}/reset`, {});
         toast(r.error ? `Deleted, but ${r.error}` : `${tT(one.target)} · ${one.slug}: deleted`, r.error ? 10000 : 3000);
         app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute();
-        if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
-        if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
+        resultsAnew();
       } catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }
       return;
@@ -457,7 +469,7 @@ export function wireRunView() {
       runBusy.add(act); renderRun();
       try {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'try', values: x.values, points: x.points, on: x.on});
-        toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+        queued(r);
       } catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }
       return;
@@ -470,8 +482,7 @@ export function wireRunView() {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/runs`, {delete: ids}), bad = (r.machines || []).filter(m => m.error);
         toast(`${r.deleted} run${r.deleted !== 1 ? 's' : ''} deleted${bad.length ? `; ${bad.map(m => `${tT(m.machine)}: ${m.error}`).join('; ')}` : ''}`, bad.length ? 10000 : 3000);
         if (ids.includes(app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute(); }
-        if (app.runPost) { app.runPost.out = null; app.runPost.run = null; app.runPost.realRuns = null; }
-        if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
+        resultsAnew();
       } catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }
       return;
@@ -489,7 +500,7 @@ export function wireRunView() {
         if (app.runSel === name && app.runTab === tab && !formDirty() && !postDirty() && !plotDirty()) { app.runTab = 'builds'; syncRoute(); }  // (gone elsewhere meanwhile, or changes not saved: it stays)
       } else if (act === 'again1') {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'again', runs: [one.run.id]});
-        toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+        queued(r);
       } else if (act === 'cancel') {
         toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, {points, on})).cancelled} run(s) cancelled`);
       } else if (act === 'poll') await api(`/api/study/${encodeURIComponent(app.runSel)}/poll`, {});

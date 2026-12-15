@@ -302,7 +302,7 @@ class Collecting:
       if f.is_file() and not f.is_symlink():
         st = f.stat()
         copied[str(f.relative_to(local))] = [st.st_size, int(st.st_mtime)]
-    self.x("UPDATE runs SET copied=?, asked=? WHERE id=?", (json.dumps(copied), json.dumps(s.collect), r["id"]))
+    self.x("UPDATE runs SET copied=?, asked=?, copied_at=? WHERE id=?", (json.dumps(copied), json.dumps(s.collect), time.time(), r["id"]))
     return local
 
   @staticmethod

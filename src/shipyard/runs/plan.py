@@ -169,14 +169,20 @@ class Planning:
     for r in sorted(rows, key=run_order):
       e = states[r["id"]]
       if e["run"] is None:
-        gone.append({"row": r, "run": {"state": r["state"], "off": bool(e["aside"]) or all(x["off"] for x in e["points"].values())}})
+        gone.append({"row": r, "run": self.run_counted(r, e)})
         continue
       by[(r["target"], e["run"]["point"]["key"])].append(dict(
         e["run"], point=e["point"], instance=None if e["problem"] else e["instance"], group_inst=e["run"]["instance"], problem=e["problem"], id=r["id"],
-        rep=r["rep"], warm=e["warm"], row=r, run={"state": r["state"], "outdated": e["why"], "off": bool(e["aside"]) or all(x["off"] for x in e["points"].values())}))
+        rep=r["rep"], warm=e["warm"], row=r, run=self.run_counted(r, e)))
     for run in self.new_runs(s, runs, rows, states):
       by[(run["target"], run["point"]["key"])].append(dict(run, row=None, run=None))
     return [e for k in dict.fromkeys((r["target"], r["point"]["key"]) for r in runs) for e in by[k]], gone
+
+  @staticmethod
+  def run_counted(r, e) -> dict:
+    """What counts asks of a run (e: run_states of it)."""
+    return {"state": r["state"], "outdated": e["why"], "missing": bool(e["missing"]), "counts": any(x["counts"] for x in e["points"].values()),
+            "off": bool(e["aside"]) or all(x["off"] for x in e["points"].values())}
 
   def study_plan(self, name) -> dict:
     """What the study is, and what submitting it would do: its runs (with their state so far), the builds they need,
@@ -316,7 +322,8 @@ class Planning:
               for r in plan if (r["target"], r["point"]["key"]) in fine}  # (warm-up repeats: an array per repeat)
     return {"name": s.name, "versions": self.history_ids("studies", s.name),  # (its runs' settings: vN of its history)
             # (the Tries and Runs its runs are of)
-            "batches": [{**b, "counts": bool(b["counts"])} for b in self.q("SELECT id, kind, created, note, counts FROM batches WHERE study=? ORDER BY id DESC", (s.name,))],
+            "batches": self.batch_list(s, plan, rows.values(), states),
+            "machines": self.machine_states(s, plan, rows.values(), states),  # (how it went on each)
             "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in plan)),
             "per_run": {f"{r['target']} {r['point']['slug']}": r["node_hours"] for r in plan if r["rep"] == 1},
             "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
@@ -346,15 +353,24 @@ class Planning:
 
   @staticmethod
   def counts(runs, gone=()) -> dict:
-    """The runs of a study by state (plan_rows), as the list of studies and its header show them: a completed one not as
-    it would run now under outdated (not completed); one that ended and is not to count (a try of before, unticked) not;
-    each of gone (of a point, a machine or a run group the study no longer has) under gone only."""
-    out = defaultdict(int)
+    """What a study has of what it needs (plan_rows), as the list of studies and its header show it: the runs under way,
+    the completed ones that count (those without a file it copies back: files missing), those Run would submit (new; or
+    problem); a point on a machine none of whose runs count, once, as its newest is: failed … or outdated. Not every old
+    run. One that ended and is not to count (a try of before, unticked) not; each of gone (of a point, a machine or a
+    run group the study no longer has) under gone only."""
+    out, newest, counted = defaultdict(int), {}, set()
     for r in runs:
-      x = r["run"] or {}
-      state = x.get("state") or ("problem" if r["problem"] else "new")
-      if not (x.get("off") and state in FINAL):
-        out["outdated" if state == "completed" and x.get("outdated") else state] += 1
+      x, k = r["run"], (r["target"], r["point"]["key"])
+      if not x:
+        out["problem" if r["problem"] else "new"] += 1
+      elif x["state"] not in FINAL or x["counts"]:
+        out["files missing" if x["missing"] and x["state"] == "completed" else x["state"]] += 1
+        counted.add(k)
+      elif not x["off"]:
+        newest[k] = x
+    for k, x in newest.items():
+      if k not in counted:
+        out[x["state"] if x["state"] != "completed" else "outdated"] += 1
     n = sum(not (x["run"].get("off") and x["run"]["state"] in FINAL) for x in gone)
     if n:
       out["gone"] = n
@@ -369,7 +385,7 @@ class Planning:
 
   def run_shown(self, row, e) -> dict:
     """A run as the page has it: run_brief, and what it is now (run_states)."""
-    return {**self.run_brief(self.row_now(row, e)), "warm": e["warm"], "counts": e["counts"], "aside": e["aside"], "current": e["current"], "missing": e["missing"],
+    return {**self.run_brief(self.row_now(row, e)), "warm": e["warm"], "counts": e["counts"], "aside": e["aside"], "off": all(x["off"] for x in e["points"].values()), "current": e["current"], "missing": e["missing"],
             "outdated": e["why"] if not e["gone"] else [], "subs_gone": e["subs_gone"]}
 
   def render_params(self, s: Study, inst) -> str:
@@ -399,6 +415,6 @@ class Planning:
   def run_brief(r) -> dict:
     return {k: r[k] for k in ("id", "state", "reason", "build", "array", "task", "job", "attempt", "queued", "submitted",
                               "started", "finished", "exit_code", "nodelist", "nnodes", "elapsed", "node_hours", "est_start",
-                              "error", "run_dir", "settings", "copying", "batch", "dir_gone")} | {"metrics": json.loads(r["metrics"] or "{}"),
+                              "error", "run_dir", "settings", "copying", "copied_at", "batch", "dir_gone")} | {"metrics": json.loads(r["metrics"] or "{}"),
                                                      "problems": json.loads(r["problems"] or "[]"),
                                                      **({"points": json.loads(r["points"])} if r["points"] else {})}

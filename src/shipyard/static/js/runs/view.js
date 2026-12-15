@@ -20,11 +20,12 @@ import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
+import {batchBarHtml, batchLink, machinesHtml} from './batches.js';
 import {DONE_CHIP, countChips} from './chips.js';
-import {RUN_FAILED, buildLinks, isOutdated, neverRan, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, studyMatch, studyRuns} from './facts.js';
+import {RUN_FAILED, asideOf, batchOf, buildLinks, isOutdated, neverRan, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, studyMatch, studyRuns} from './facts.js';
 import {postHtml} from './post.js';
 import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
-import {batchOf, batchText, copyingBack, missingText, noCountWhy, runWhen, runsTable, submitStep, submitTick, waitsHtml} from './table.js';
+import {copyingBack, missingText, noCountWhy, runWhen, runsTable, submitStep, submitTick, waitsHtml} from './table.js';
 import {verifyHtml, verifyTabLabel} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
 export const FILES_TAB = '@files';  // (the tab Files: the browser of the run's files)
@@ -212,6 +213,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
         ${btn('cancel', 'Cancel', 'Cancel the runs under way' + sel + ' (scancel; the shell launcher: skips them)', !underWay)}
         ${btn('delruns', 'Delete runs…', 'Delete runs: choose them (the outdated ones, those that failed, …), with what each takes here and on the machine (asks first)', ![...d.runs, ...(d.gone || [])].some(r => r.run && !UNDER_WAY.includes(r.run.state)))}
         ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
+    ${machinesHtml(d)}
     ${d.description ? `<div class="sdesc">${mdBlock(d.description)}</div>` : ''}
     <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.map(cT).join(', '))} (${(d.run_groups || []).length ? runGroupsText(d) : 'a run of each'}) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].map(tT).join(', '))}` : `${esc(cT(d.code))} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.map(tT).join(', ')).join(' · '))}${(d.run_groups || []).length ? ' (' + runGroupsText(d) + ')' : ''}`} · ${studyRuns(d)} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(mT(m))} ${fmtH(h)}`).join(', ') || '–'}</div>
@@ -221,7 +223,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
     <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['verify', verifyTabLabel()], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${app.runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
       ${runPoints.size ? (m => `<span class="meta" style="margin-left:auto">${runPoints.size} point${runPoints.size > 1 ? 's' : ''} chosen (${m} run${m !== 1 ? 's' : ''}): the buttons act on them · <a href="#" data-run="clearpts">clear</a></span>`)(studyRuns(d, runIn)) : ''}
       ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a href="#" data-run="clearbuilds">clear</a></span>` : ''}</div>
-    ${body === null ? formHtml(false) : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
+    ${body === null ? formHtml(false) : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : `${app.runTab === 'runs' ? batchBarHtml(d) : ''}<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
     ${app.runPick && app.runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
 }
 export function wireRunList() {
@@ -318,17 +320,27 @@ function placesLine(r) {
   const of = p => p.rep != null ? `r${p.rep}${p.warm ? ' (warm-up)' : ''}` : 'not counted', ps = r.run.points || [];
   return new Set(ps.map(of)).size > 1 ? `<div class="meta">which of its point's runs it is: ${ps.map(p => `<span class="mono">${esc(p.slug)}</span> ${of(p)}`).join(', ')}</div>` : '';
 }
+// when what happened to it, in one line
+const historyLine = x => (h => h.length ? `<div class="meta runhist">${h.map(([k, t]) => `${k} ${fmtWhen(t)}`).join(' · ')}</div>` : '')(
+  [['queued', x.queued], ['submitted', x.submitted], ['started', x.started], ['ended', x.finished], ['copied back', x.copied_at]].filter(([, t]) => t));
+// Don't count, or Count again: the run by itself (one of a Try or Run that does not count: there)
+function countBtn(r) {
+  const off = r.run.off && !asideOf(r), why = asideOf(r) ? `It does not count: ${asideOf(r)} (tick “counts” of it, above the table)`
+    : off ? 'Count it again: a repeat of its point when it is current, in the results' : 'It stays, but is no repeat of its point and not in the results: Run… then runs what is missing';
+  return `<button class="small" data-run="count1" ${asideOf(r) || runBusy.has('count1') ? 'disabled' : ''} title="${esc(why)}">${off ? 'Count' : 'Don\'t count'}</button>`;
+}
 function runLogHtml(d) {
   const r = runById(d, app.runPick);
   if (!r) return '';
   const x = r.run, L = app.runLog || {}, never = neverRan(x), b = batchOf(d, x);  // (never: its build failed: no output, files or directory to show)
   return `<div id="run-detail" style="margin-top:12px"><div class="row"><b id="run-head" tabindex="-1">${esc(tT(r.target))} · ${esc(r.slug)} · ${repSay(r)}</b>${warmBadge(r)}${runBadge(x.state)}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}
-      <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${b ? ` · ${batchText(b)}` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}${(([t, tip]) => t ? ` · <span title="${esc(tip)}">${t}</span>` : '')(runWhen(x))}</span>
+      <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${b ? ` · ${batchLink(d, b)}` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}${(([t, tip]) => t ? ` · <span title="${esc(tip)}">${t}</span>` : '')(runWhen(x))}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run (scancel; the shell launcher: skips it)' : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy || r.problem ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : r.problem ? `It cannot run: ${esc(r.problem)}` : 'One new run of its point (of its points the study has), with the study as it is now; this one stays as it ran'}">${b && b.kind === 'try' ? 'Try' : 'Run'} again</button>`}
+        ${countBtn(r)}
         <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : 'Delete this run: its directory on the machine, its files copied back, its row in the results and its state go (asks first); the other runs of its point stay'}">Delete</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}
         ${closeBtn('data-run="closelog"', 'Close the run', 'small', 'Close (Esc)')}</span></div>
-    ${nowLine(r)}${placesLine(r)}${runValsHtml(x)}
+    ${historyLine(x)}${nowLine(r)}${placesLine(r)}${runValsHtml(x)}
     ${copyingBack(x) ? `<div class="banner info" style="margin:6px 0">It ended ${agoT(x.finished || x.copying)}: its files are being copied back (since ${fmtSecs(Date.now() / 1000 - x.copying)}), its values taken then. Until they are here: as they are on the machine.</div>` : ''}
     ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files) until Delete; it cannot be run again as it is.</div>` : ''}
     ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true, x.after)}${x.reason && !x.reason.startsWith('for the warm-up run') ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}

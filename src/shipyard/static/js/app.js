@@ -38,6 +38,8 @@ export const app = {
   runListReveal: true,  // (the study chosen into the list's sight when it is drawn next: the first time, another chosen)
   runIdWait: null,  // (a run opened by its id alone, #/run/ID: its study asked for meanwhile, nav.js)
   runShown: null,  // (what the study was last drawn from: a poll's redraws only when it changed; null: drawn anew)
+  runBatch: null,  // (the Try or Run whose runs alone the Runs tab shows, ?batch=; null: all)
+  batchNote: null,  // (its note being typed, not saved yet: {id, text, busy})
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
   runOlder: new Set(),  // (the cells of the runs' table whose older runs are shown: 'MACHINE POINT'; runs/table.js)
   runOlderFor: null,  // (the run opened last whose row was shown among them)

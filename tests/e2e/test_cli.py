@@ -724,5 +724,61 @@ class CliStudyTest(unittest.TestCase):
     self.assertEqual(len(list((self.sb.studies / "demo/runs/local@default/n=1").iterdir())), 1)
 
 
+class CliBatchesTest(unittest.TestCase):
+  """study batches, status --batch and --all: a Run of both points, then a Try of n=1 (repeats = 2)."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = sb = Sandbox()
+    sb.add_study("bt", 'name = "bt"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\nrepeats = 2\n\n[axes]\nn = [1, 2]\n')
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        cls.run_, cls.tri = (y.x("INSERT INTO batches (study, kind, created) VALUES ('bt', ?, ?)", (k, 1765800000 + i))[0] for i, k in enumerate(("run", "try")))
+        for i, (slug, state, b) in enumerate((("n=1", "completed", cls.run_), ("n=2", "failed", cls.run_), ("n=1", "completed", cls.tri))):
+          sb.add_run(y, "bt", slug, state, queued=i + 1, batch=b)
+      finally:
+        y.db.close()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.sb.close()
+
+  def out(self, *args):
+    return self.sb.cli("study", *args).stdout
+
+  def test_a_status(self):
+    """Of each point the newest, how many count, how many are older; --batch: one's runs; --all: each."""
+    out = self.out("status", "bt")
+    self.assertTrue(out.startswith("bt: 2 completed, 1 failed, 2 to run\n"), out)
+    self.assertRegex(out, rf"(?m)^local%default: failed: n=2: failed \(Run #{self.run_}\)$")
+    self.assertRegex(out, r"(?m)^\s+n=1\s+completed\b.*  \(2/2, 1 older\)$")
+    self.assertRegex(out, r"(?m)^\s+n=2\s+#\d+ failed  \(0/2\)$")
+    out = self.out("status", "bt", "--batch", str(self.tri))
+    self.assertTrue(out.startswith(f"#{self.tri} · Try · n=1 · local default · 1 run ✓ · "), out)
+    self.assertNotIn("n=2 ", out)
+    self.assertRegex(self.out("status", "bt", "--all"), r"(?m)^\s+n=1\s+r1 completed.*  \|  r2 completed")
+    r = self.sb.cli("study", "status", "bt", "--batch", "99", check=False)
+    self.assertEqual(r.returncode, 2)
+    self.assertIn("no Try or Run #99", r.stderr)
+
+  def test_b_note_and_count(self):
+    out = self.out("batches", "bt", "--note", str(self.tri), "after the fix", "--dont-count", str(self.tri)).splitlines()
+    self.assertEqual([x.split(" · ")[:2] for x in out], [[f"#{self.tri}", "Try"], [f"#{self.run_}", "Run"]])
+    self.assertTrue(out[0].endswith('· "after the fix" · does not count'), out[0])
+    self.assertRegex(self.out("status", "bt"), r"(?m)^\s+n=1\s+#\d+ completed\b.*\(1/2, 1 older\)$")
+    self.assertNotIn("does not count", self.out("batches", "bt", "--count", str(self.tri)))
+
+  def test_c_delete(self):
+    """What goes shown first; not asked at a terminal, nor -y: nothing goes."""
+    out = self.out("batches", "bt", "--delete", str(self.tri))
+    self.assertRegex(out, r"Deleted: its 1 run, .* here .*, .* on the machines")
+    self.assertIn("Nothing deleted.", out)
+    self.assertIn(f"#{self.tri} ", self.out("batches", "bt"))
+    self.assertIn("1 deleted", self.out("batches", "bt", "--delete", str(self.tri), "-y"))
+    self.assertNotIn(f"#{self.tri} ", self.out("batches", "bt"))
+    self.assertRegex(self.out("status", "bt"), r"(?m)^\s+n=1\s+completed.*\(1/2\)$")
+
+
 if __name__ == "__main__":
   unittest.main()

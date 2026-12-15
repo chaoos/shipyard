@@ -26,6 +26,7 @@ import {wireCombo, wireEditors, wireHelpFold} from './lib/widgets.js';
 import {refresh, startLive, wireLive} from './live.js';
 import {startNav, view, wireNavIcons} from './nav.js';
 import {wirePlot} from './plot/tab.js';
+import {wireBatches} from './runs/batches.js';
 import {closeRun, wireFormFocus, wireRunView} from './runs/events.js';
 import {wirePost} from './runs/post.js';
 import {loadRun, wireStudy} from './runs/study.js';
@@ -76,6 +77,7 @@ wireRanges();
 wireRunList();
 wireVerify();
 wireRunView();
+wireBatches();
 wireRetry();  // ([data-retry]: a view's load again, as registered here)
 onRetry('studies', () => loadRun(true));
 onRetry('verify', () => loadVerify());

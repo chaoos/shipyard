@@ -255,10 +255,10 @@ def explain_text(x: dict, only=None) -> str:
 
 RUN_COLORS = {"completed": "32", "waiting": "36", "submitting": "36", "pending": "36", "running": "35", "new": "90",
               "problem": "31", "failed": "31", "timeout": "31", "oom": "31", "node_fail": "31", "lost": "31",
-              "cancelled": "90", "preempted": "33", "outdated": "33", "gone": "90"}
+              "cancelled": "90", "preempted": "33", "outdated": "33", "files missing": "33", "gone": "90"}
 # the order of a study's counts (as the page has them): under way, ended, then those not run yet, those it no longer has
-COUNT_ORDER = ("running", "pending", "submitting", "waiting", "completed", "outdated", *FAILED, "problem", "new", "gone")
-COUNT_LABEL = {"new": "to run", "gone": "no longer in the study"}
+COUNT_ORDER = ("running", "pending", "submitting", "waiting", "completed", "files missing", "outdated", *FAILED, "problem", "new", "gone")
+COUNT_LABEL = {"new": "to run", "gone": "no longer in the study", "files missing": "with files missing"}
 
 
 def count_entries(counts) -> list:
@@ -288,6 +288,17 @@ def run_text(r) -> str:
   return out
 
 
+def counts_text(counts) -> str:
+  return ", ".join(rpaint(f"{n} {COUNT_LABEL.get(k, k)}", k) for k, n in count_entries(counts))
+
+
+def batch_text(b) -> str:
+  """A Try or Run in a line (batch_list): #12 · Try · P=2 · Beverin mi300 · 1 run ✓ · 15 Dec 14:02 · "its note" · does not count."""
+  at = time.localtime(b["created"]) if b["created"] else None
+  return " · ".join(x for x in (f"#{b['id']}", b["kind"].capitalize(), b["what"], at and f"{at.tm_mday} {time.strftime('%b %H:%M', at)}",
+                                b["note"] and f'"{b["note"]}"', "" if b["counts"] else "does not count") if x)
+
+
 def rep_text(r) -> str:
   """A run among those of its point: r1, r2 … of those that count, #ID of one that does not."""
   return f"r{r['rep']}" if r.get("rep") else f"#{r['id']}"
@@ -312,7 +323,8 @@ def plan_factors(p) -> list[str]:
   return out
 
 
-def print_runs(runs, args, metrics=(), titles=None):
+def print_runs(runs, args, metrics=(), titles=None, note=lambda rs: ""):
+  """The runs (of study_runs, or of the plan) by target and point. note: what comes after a point's runs."""
   by_target = defaultdict(lambda: defaultdict(list))
   for r in runs:
     by_target[r["target"]][r["slug"]].append(r)
@@ -332,4 +344,4 @@ def print_runs(runs, args, metrics=(), titles=None):
         if run and run.get("current") in ("outdated", "not in the study", "files missing"):
           text += f" ({run['current']})"
         cells.append(rpaint(text, st))
-      print(f"  {slug:<30} " + "  |  ".join(cells))
+      print(f"  {slug:<30} " + "  |  ".join(cells) + note(rs))

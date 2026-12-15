@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from ..common import POLL_SECONDS
 from ..names import base_of
 from ..studies import split_multi
-from .text import COUNT_LABEL, count_entries, first_line, paint, rpaint, rep_text, run_text, plan_factors, print_runs, label, spec_text, spec_word
+from .text import batch_text, counts_text, first_line, gb, paint, rpaint, rep_text, run_text, plan_factors, print_runs, label, spec_text, spec_word
 from .builds import follow, start_engine, run_jobs, waits_for
 
 if TYPE_CHECKING:
@@ -37,8 +37,7 @@ def cmd_study_list(y: Yard, args):
     if s["error"]:
       print(paint(f"{s['name']}: {s['error']}", "failed"))
       continue
-    counts = (", ".join(rpaint(f"{n} {COUNT_LABEL.get(k, k)}", k) for k, n in count_entries(s["counts"]))  # (none submitted: only new ones, or problems)
-              if set(s["counts"]) - {"new", "problem"} else "not submitted")
+    counts = counts_text(s["counts"]) if set(s["counts"]) - {"new", "problem"} else "not submitted"  # (only new ones, or problems)
     print(f"{s['name']:<20} " + (f"{s['title']}: " if s["title"] != s["name"] else "") + f"{label(titles, 'codes', s['code'])} on "
           f"{', '.join(label(titles, 'targets', t) for t in s['targets'])}: {counts}"
           + (f", {s['node_hours']:.1f} node-hours" if s["node_hours"] else "") + (f"  — {first_line(s['description'])}" if s["description"] else ""))
@@ -229,16 +228,59 @@ def cmd_study_status(y: Yard, args):
   y.poll_runs(force_study=args.study)
   for t in y.starting:
     t.join()
-  runs = y.study_runs(args.study)
-  if not runs:
+  p, titles = y.study_plan(args.study), y.config().titles()
+  runs, gone = [r for r in p["runs"] if r["run"]], p["gone"]
+  if args.batch is not None:  # (its runs only, each)
+    b = next((b for b in p["batches"] if b["id"] == args.batch), None)
+    if not b:
+      raise ValueError(f"{args.study}: no Try or Run #{args.batch} with runs (shipyard study batches {args.study})")
+    print(batch_text(b))
+    print_runs([r for r in runs + gone if r["run"]["batch"] == b["id"]], args, titles=titles)
+    return 0
+  if not runs and not gone:
     print(f"{args.study}: nothing submitted yet (shipyard study plan {args.study})")
     return 0
-  counts = defaultdict(int)
-  for r in runs:
-    counts[r["state"]] += 1
-  hours = sum(r["node_hours"] or 0 for r in runs)
-  print(f"{args.study}: " + ", ".join(rpaint(f"{n} {k}", k) for k, n in counts.items()) + (f"; {hours:.2f} node-hours" if hours else ""))
-  print_runs(runs, args, titles=y.config().titles())
+  hours = sum(r["run"]["node_hours"] or 0 for r in runs + gone)
+  print(f"{args.study}: {counts_text(p['counts'])}" + (f"; {hours:.2f} node-hours" if hours else ""))
+  for t, m in p["machines"].items():
+    print(f"{label(titles, 'targets', t)}: {m['state']}: {m['text']}")
+  if args.all:
+    print_runs(runs + gone, args, titles=titles)
+    return 0
+  at = defaultdict(list)  # (a point on a target: its runs, the newest last)
+  for r in sorted(runs, key=lambda r: (r["run"]["queued"] or 0, r["run"]["id"])):
+    at[(r["target"], r["point"])].append(r)
+  print_runs([dict(rs[-1], slug=k[1]) for k, rs in at.items()], args, titles=titles,
+             note=lambda rs: f"  ({min(rs[0]['have'].values())}/{max(1, p['repeats'] - p['warmup'])}" + (f", {n} older" if (n := len(at[(rs[0]['target'], rs[0]['slug'])]) - 1) else "") + ")")
+  if gone:
+    print(f"no longer in the study: {len(gone)} run{'s' if len(gone) > 1 else ''} (--all)")
+  return 0
+
+
+def cmd_study_batches(y: Yard, args):
+  """The study's Tries and Runs, the newest first; their notes, whether they count; one deleted."""
+  if args.delete is not None:
+    b = next((b for b in y.study_batches(args.study) if b["id"] == args.delete), None)
+    runs = y.batch_runs_kept(args.study, args.delete)
+    print(batch_text(b) if b else f"#{args.delete}: no runs")
+    kb = lambda k: gb(sum(r[k] or 0 for r in runs))  # noqa: E731
+    print(f"Deleted: its {len(runs)} run{'s' if len(runs) != 1 else ''}, {kb('kb')} here (their files copied back), {kb('remote_kb')} on the machines (their directories). It cannot be undone.")
+    if not args.yes and (not sys.stdin.isatty() or input("Delete them? [y/N] ").strip().lower() not in ("y", "yes")):
+      print("Nothing deleted.")
+      return 0
+    out = y.delete_batch(args.study, args.delete)
+    print(f"{out['deleted']} deleted" + "".join(paint(f"; {m['machine']}: {m['error']}", "failed") for m in out["machines"]))
+    return 1 if out["machines"] else 0
+  for bid, kw in [*([(args.note[0], {"note": args.note[1]})] if args.note else []), *((i, {"counts": False}) for i in args.dont_count or []),
+                  *((i, {"counts": True}) for i in args.count or [])]:
+    if not str(bid).isdigit():
+      raise ValueError(f"--note {bid}: the number of a Try or Run, then its note")
+    y.set_batch(args.study, bid, **kw)
+  batches = y.study_batches(args.study)
+  for b in batches:
+    print(batch_text(b))
+  if not batches:
+    print(f"{args.study}: nothing submitted yet (shipyard study plan {args.study})")
   return 0
 
 
@@ -349,10 +391,23 @@ def add_study_parser(sub):
                  "default: all), e.g. not again on the others.")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds go on).")
   q.set_defaults(fn=cmd_study_build)
-  q = ss.add_parser("status", help="Its runs (asks the machines now), with their state and metrics.")
+  q = ss.add_parser("status", help="Its runs (asks the machines now), with their state and metrics: of each point the newest, how "
+                    "many count of the study's repeats, how many are older.")
   q.add_argument("study")
+  q.add_argument("--batch", type=int, metavar="N", help="The runs of this Try or Run only (its number in study batches).")
+  q.add_argument("--all", action="store_true", help="Every run, also those no longer in the study.")
   q.add_argument("--trial", action=NoTrial)
   q.set_defaults(fn=cmd_study_status)
+  q = ss.add_parser("batches", help="Its Tries and Runs, the newest first: which values, where, how their runs are now, when, "
+                    "their note.")
+  q.add_argument("study")
+  q.add_argument("--note", nargs=2, metavar=("N", "TEXT"), help="A note on Try or Run #N ('': none).")
+  q.add_argument("--dont-count", type=int, action="append", metavar="N", help="The runs of #N do not count: no repeats of the study, "
+                 "not in its results (several: repeat).")
+  q.add_argument("--count", type=int, action="append", metavar="N", help="They count again.")
+  q.add_argument("--delete", type=int, metavar="N", help="Delete the runs of #N (as study reset does each), after showing what goes.")
+  q.add_argument("-y", "--yes", action="store_true", help="With --delete: without asking.")
+  q.set_defaults(fn=cmd_study_batches)
   q = ss.add_parser("results", help="Write its results table (if it changed) and print it.")
   q.add_argument("study")
   q.add_argument("--trial", action=NoTrial)

@@ -334,7 +334,7 @@ class TryCancelTest(TryMixin, ServerTest):
     self.assertIsNone(y["error"])
     p = self.plan()
     self.assertEqual([(r["slug"], r["run"] and r["run"]["state"]) for r in p["runs"]], [("n=1", None), ("n=2", "cancelled"), ("n=2", "completed")])
-    self.assertEqual(p["counts"], {"cancelled": 1, "completed": 1, "new": 1})
+    self.assertEqual(p["counts"], {"completed": 1, "new": 1})  # (of n=2 the one that counts)
     rows = list(csv.DictReader(io.StringIO(self.sb.get(f"/api/study/{self.name}/download/results.csv"))))
     self.assertEqual([(r["n"], float(r["time"])) for r in rows if r["state"] == "completed"], [("2", 1.0)])
 

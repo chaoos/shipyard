@@ -4,6 +4,8 @@ import {oldBadge} from '../history.js';
 import {buildT, mT, shownVal, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {api, esc, fmtBytes, fmtH, valText} from '../lib/util.js';
+import {machinesSaid} from './batches.js';
+import {machineBadge} from './chips.js';
 import {RUN_FAILED, isOutdated, outdatedOf, pointOf, repSay} from './facts.js';
 import {runPoints, warmBadge} from './study.js';
 import {runBadge} from './view.js';
@@ -170,10 +172,11 @@ export function askRun(d, how, toBuild) {
     const ptOn = runPoints.size ? new Set(runPoints) : new Set(pts.keys()), tOn = new Set(app.runOn ? [app.runOn] : targets);
     dl.innerHTML = `<form method="dialog"><h4>Run ${esc(d.title || d.name)}</h4>
       <p class="meta">The runs there are stay as they ran: a new one is the next repeat of its point. A cell: the runs of the point that count (under way, or completed and not outdated; warm-up runs not) of the study's ${R}${one.length ? `; a run of several points (${esc(one.join(', '))}): the fewest of its points (hover: each), the runs only of those short of them` : ''}.</p>
+      ${machinesSaid(d)}
       <div class="nums"><label><input type="radio" name="rhow" value="fill" ${how === 'fill' ? 'checked' : ''}> up to the study's ${R} run${R > 1 ? 's' : ''}</label>
         <label><input type="radio" name="rhow" value="more" ${how === 'more' ? 'checked' : ''}> <input type="number" min="1" step="1" data-rn value="${R}"> more of each</label>
         <label>after <input type="number" min="0" step="1" data-rw value="0"> warm-up runs</label></div>
-      <div class="wrap" style="max-height:40vh;overflow:auto;margin:4px 0 10px"><table class="runs"><tr><th><input type="checkbox" data-rpall title="all the points, or none"></th><th>point</th>${one.length ? '<th>points</th>' : ''}${targets.map(t => `<th><label><input type="checkbox" data-ron="${esc(t)}" ${tOn.has(t) ? 'checked' : ''}> ${esc(tT(t))}</label></th>`).join('')}</tr>
+      <div class="wrap" style="max-height:40vh;overflow:auto;margin:4px 0 10px"><table class="runs"><tr><th><input type="checkbox" data-rpall title="all the points, or none"></th><th>point</th>${one.length ? '<th>points</th>' : ''}${targets.map(t => `<th><label><input type="checkbox" data-ron="${esc(t)}" ${tOn.has(t) ? 'checked' : ''}> ${esc(tT(t))}</label>${(d.machines || {})[t] ? ` ${machineBadge(d.machines[t])}` : ''}</th>`).join('')}</tr>
         ${[...pts.values()].map(r => `<tr><td><input type="checkbox" data-rpt="${esc(pointOf(r))}" ${ptOn.has(pointOf(r)) ? 'checked' : ''}></td><td class="mono">${esc(valsOf(r))}</td>${one.length ? `<td class="meta">${Math.max(...[...slots.values()].filter(x => x.slug === pointOf(r)).map(x => Object.keys(x.have).length))}</td>` : ''}${targets.map(t => `<td data-rc="${esc(t + '\u0000' + r.key)}"></td>`).join('')}</tr>`).join('')}</table></div>
       <p><b data-rsum></b> <span class="meta" data-rhours></span><span class="meta" data-rbuild></span></p>
       ${commitsHtml(d)}

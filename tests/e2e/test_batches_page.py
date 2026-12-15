@@ -1,0 +1,149 @@
+"""A study's Tries and Runs on its page: one chosen above the runs' table (?batch=), its note, whether it counts; a run's
+Try or Run, its history and Don't count; how each machine went, in the header and the Run dialog."""
+
+import re
+import unittest
+
+from tests.e2e.base import PageTest, expect
+
+NAME = "bp"
+T = "local%default"
+
+
+class BatchesPageTest(PageTest):
+  """bp, 2 repeats: a Run of n=1 and n=2 (that one failed), then a Try of n=1."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study(NAME, f'name = "{NAME}"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\nrepeats = 2\n\n[axes]\nn = [1, 2]\n')
+    y = sb.yard()
+    try:
+      cls.run_, cls.tri = (y.x("INSERT INTO batches (study, kind, created) VALUES (?, ?, ?)", (NAME, k, 1765800000 + i))[0] for i, k in enumerate(("run", "try")))
+      cls.ids = [sb.add_run(y, NAME, slug, state, queued=1765800000 + i, batch=b)
+                 for i, (slug, state, b) in enumerate((("n=1", "completed", cls.run_), ("n=2", "failed", cls.run_), ("n=1", "completed", cls.tri)))]
+      y.x("UPDATE runs SET copied_at=1765803600 WHERE id=?", (cls.ids[0],))
+    finally:
+      y.db.close()
+
+  def page_at(self, hash_=""):
+    return self.open(f"#/runs/{NAME}{hash_}", wait="#run-batch")
+
+  def picked(self, pg):
+    return pg.locator("#run-batch option:checked")
+
+  def rows(self, pg):
+    return [x.get_attribute("data-rid") for x in pg.locator("#run-view .wrap td.rc").all()]
+
+  def cells(self, pg):
+    return pg.locator("#run-view input[data-ptsel]")
+
+  def hash(self, pg):
+    return pg.evaluate("location.hash")
+
+  def test_a_one_chosen(self):
+    """The newest first; chosen: in the URL, its runs only (none to run), a run opened there too; another tab without it."""
+    run, one, two = self.run_, *self.ids[:2]
+    pg = self.page_at()
+    texts = pg.locator("#run-batch option").all_inner_texts()
+    self.assertEqual(texts[0], "All runs")
+    self.assertRegex(texts[1], rf"^#{self.tri} · Try · n=1 · local default · 1 run ✓ · ")
+    self.assertRegex(texts[2], rf"^#{run} · Run · all values · local default · 2 runs: 1 ✓, 1 failed · ")
+    expect(pg.locator("#batch-note")).to_have_count(0)
+    pg.locator("#run-batch").select_option(str(self.tri))
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}?batch={self.tri}")
+    expect(self.cells(pg)).to_have_count(1)
+    self.assertEqual(self.rows(pg), [str(self.ids[2])])
+    expect(pg.locator("#run-view .wrap")).not_to_contain_text("to run")
+    pg = self.page_at(f"?batch={run}")
+    expect(self.cells(pg)).to_have_count(2)
+    self.assertEqual(self.rows(pg), [str(one), str(two)])
+    pg.locator("#run-view td.rc a.rclink").first.click()
+    expect(pg.locator("#run-detail")).to_be_visible()
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/run/{one}?batch={run}")
+    pg.locator("#run-batch").select_option(str(self.tri))  # (the run opened is not of it: closed)
+    expect(pg.locator("#run-detail")).to_have_count(0)
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}?batch={self.tri}")
+    pg.locator('#run-view [data-rtab="verify"]').click()
+    expect(pg.locator("#run-batch")).to_have_count(0)
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/verify")
+    pg = self.page_at("?batch=999")
+    expect(pg.locator(".batchbar")).to_contain_text("No Try or Run #999 with runs here")
+    expect(self.cells(pg)).to_have_count(2)
+
+  def test_b_its_note(self):
+    """Saved as the field is left or with Enter (there still), Escape: as it was; kept while drawn anew."""
+    pg = self.page_at(f"?batch={self.tri}")
+    note = pg.locator("#batch-note")
+    note.fill("after the fix")
+    note.press("Enter")
+    expect(self.picked(pg)).to_contain_text("“after the fix”")
+    expect(note).to_be_focused()
+    note.fill("something else")
+    note.press("Escape")
+    expect(note).to_have_value("after the fix")
+    expect(pg.locator("#run-batch")).to_be_visible()
+    self.assertEqual(self.sb.get(f"/api/study/{NAME}/batches")["batches"][0]["note"], "after the fix")
+    note.fill("")
+    pg.locator("#run-batch").focus()
+    expect(self.picked(pg)).not_to_contain_text("after the fix")
+    self.assertIsNone(self.sb.get(f"/api/study/{NAME}/batches")["batches"][0]["note"])
+
+  def test_c_whether_it_counts(self):
+    """Unticked: its runs no repeats, one more to run; its runs' own Don't count says why it cannot be."""
+    pg = self.page_at(f"?batch={self.tri}")
+    chips = pg.locator("#run-view .detail .row:has(h3) .chips.counts")
+    expect(chips).to_have_text(re.compile(r"2 completed\s*1 failed\s*2 to run"))
+    pg.locator("#batch-counts").uncheck()
+    expect(self.picked(pg)).to_contain_text("does not count")
+    expect(chips).to_have_text(re.compile(r"1 completed\s*1 failed\s*3 to run"))
+    expect(pg.locator("#run-view td.rc")).to_contain_text("does not count")
+    pg.locator("#run-view td.rc a.rclink").click()
+    btn = pg.locator('#run-detail [data-run="count1"]')
+    expect(btn).to_be_disabled()
+    self.assertIn("of a Try that is not to count", btn.get_attribute("title"))
+    pg.locator("#batch-counts").check()
+    expect(chips).to_have_text(re.compile(r"2 completed\s*1 failed\s*2 to run"))
+    expect(btn).to_be_enabled()
+
+  def test_d_a_run(self):
+    """Its Run a link to the runs of it; what happened to it, when; Don't count, and Count again."""
+    one = self.ids[0]
+    pg = self.page_at(f"/run/{one}")
+    expect(pg.locator("#run-detail .runhist")).to_have_text(re.compile(r"^queued .*\d.* · copied back .*\d"))
+    btn = pg.locator('#run-detail [data-run="count1"]')
+    expect(btn).to_have_text("Don't count")
+    btn.click()
+    expect(btn).to_have_text("Count")
+    expect(pg.locator("#run-detail .runnow")).to_contain_text(["current", "does not count no repeat of its point"])
+    expect(pg.locator("#run-head")).to_contain_text(f"#{one}")
+    btn.click()
+    expect(btn).to_have_text("Don't count")
+    expect(pg.locator("#run-head")).to_contain_text("r1")
+    pg.locator("#run-detail").get_by_role("link", name=f"Run #{self.run_}").click()
+    expect(self.picked(pg)).to_contain_text(f"#{self.run_} · Run")
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}?batch={self.run_}")
+
+  def test_e_how_a_machine_went(self):
+    """Its newest run of n=2 failed: a badge in the header (every tab), a link to that run; the Run dialog says why."""
+    pg = self.page_at(f"?batch={self.tri}")
+    badge = pg.locator("#run-view .mstates a")
+    expect(badge).to_have_text(re.compile(r"local%default\s+failed"))
+    self.assertIn(f"n=2: failed (Run #{self.run_})", badge.get_attribute("title"))
+    pg.locator('#run-view [data-run="run"]').click()
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator("th .badge")).to_have_text("failed")
+    expect(dl).to_contain_text(f"n=2: failed (Run #{self.run_})")
+    dl.locator('button[value="no"]').click()
+    pg.locator('#run-view [data-rtab="verify"]').click()
+    badge.press("Enter")
+    expect(pg.locator("#run-head")).to_have_text(f"{T} · n=2 · #{self.ids[1]}")
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/run/{self.ids[1]}")
+
+  def test_f_nothing_run(self):
+    """No bar, no badges while nothing was ever run."""
+    pg = self.open("#/runs/demo", wait="#run-view table.runs")
+    expect(pg.locator(".batchbar, .mstates")).to_have_count(0)
+
+
+if __name__ == "__main__":
+  unittest.main()

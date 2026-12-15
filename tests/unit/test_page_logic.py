@@ -171,7 +171,7 @@ class RouteTest(unittest.TestCase):
     for h in ("#atl:bad@scratchm%25default", "#/build/12?tab=env", "#?q=quda&st=failed", "#/runs/demo/settings/script",
               "#/runs/demo/run/7", "#/config/codes/demo/where", "#/config/machines/_new",
               "#/runs/+new", "#", "#demo@local%25default?tab=why&q=demo%20x&m=local,3&c=demo", "#/runs", "#/runs/demo/plot",
-              "#/runs/demo/verify",
+              "#/runs/demo/verify", "#/runs/demo?batch=12", "#/runs/demo/run/7?batch=12",
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history"):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), h)
@@ -179,10 +179,12 @@ class RouteTest(unittest.TestCase):
 
   def test_routes(self):
     self.assertEqual(self.parse("#/run/124"), {"view": "runid", "run": 124})
-    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "runs", "step": None, "run": None})  # (an old link of a study)
+    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "runs", "step": None, "run": None, "batch": None})  # (an old link of a study)
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
     self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
     self.assertEqual(self.parse("#/runs/demo/verify")["tab"], "verify")
+    self.assertEqual([(r["tab"], r["run"], r["batch"]) for r in map(self.parse, ("#/runs/demo?batch=12", "#/runs/demo/run/7?batch=12"))],
+                     [("runs", None, 12), ("runs", 7, 12)])
     self.assertEqual(self.parse("#/config/machines/_new"), {"view": "config", "kind": "machines", "name": None, "isNew": True, "tab": "form",
                                                             "step": None})
     # (an older link code@machine:variant: each reading, the first as its cell)
@@ -197,7 +199,8 @@ class RouteTest(unittest.TestCase):
                     ("#/runs/demo/plot/x", "#/runs/demo/plot"), ("#/config/machines/local/where", "#/config/machines/local"),
                     ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default"),
                     # (links of before one pool of runs: the study)
-                    ("#/runs/demo?trial", "#/runs/demo"), ("#/runs/demo?kept=2", "#/runs/demo"), ("#/runs/demo/run/7?trial", "#/runs/demo/run/7")):
+                    ("#/runs/demo?trial", "#/runs/demo"), ("#/runs/demo?kept=2", "#/runs/demo"), ("#/runs/demo/run/7?trial", "#/runs/demo/run/7"),
+                    ("#/runs/demo/plot?batch=12", "#/runs/demo/plot"), ("#/runs/demo?batch=x", "#/runs/demo")):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), want)
     self.assertEqual(run_js("lib/route.js", "m.formatRoute({view: 'builds', cell: null, q: 'a b', st: 'all'})"), "#?q=a%20b")
@@ -232,6 +235,29 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(run_js("runs/facts.js", "m.countEntries({new: 1, completed: 2, failed: 1}).map(([k]) => k)"), ["completed", "failed", "new"])
     self.assertEqual(run_js("runs/facts.js", "m.countEntries({odd: 1, new: 1, outdated: 1, running: 1}).map(([k]) => k)"),
                      ["running", "outdated", "new", "odd"])
+
+  def test_of_a_batch(self):
+    """One Try's or Run's runs only, none to run; no batch: the study as it is."""
+    got = run_js("runs/facts.js", """(d => [m.ofBatch(d, {id: 2}), m.ofBatch(d, null) === d, m.batchText(m.batchOf(d, {batch: 2})), m.batchText(m.batchOf(d, {batch: 9}))])(
+      {name: 's', batches: [{id: 2, kind: 'try'}], runs: [{run: {id: 1, batch: 2}}, {run: {id: 3, batch: 4}}, {run: null}], gone: [{run: {id: 5, batch: 2}}, {run: {id: 6}}]})""")
+    self.assertEqual(got, [{"name": "s", "batches": [{"id": 2, "kind": "try"}], "runs": [{"run": {"id": 1, "batch": 2}}], "gone": [{"run": {"id": 5, "batch": 2}}]}, True, "Try #2", ""])
+
+  def test_batch_label(self):
+    label = lambda **b: run_js("runs/chips.js", f"m.batchLabel({json.dumps(dict(id=12, kind='try', what='P=2 · Beverin mi300 · 1 run ✓', created=None, note=None, counts=True, **b) if 'id' not in b else b)})")  # noqa: E731
+    self.assertEqual(label(), "#12 · Try · P=2 · Beverin mi300 · 1 run ✓")
+    self.assertRegex(label(id=3, kind="run", what="all values · daint · 8 runs ✓", created=1765800000, note="after the fix", counts=False),
+                     r"^#3 · Run · all values · daint · 8 runs ✓ · .*\d+.* · “after the fix” · does not count$")
+
+  def test_machine_badge(self):
+    for k, want in (("ok", ("s-done", "✓ ok")), ("outdated", ("s-outdated", "outdated")), ("failed", ("s-failed", "failed")), ("no values", ("s-failed", "no values")),
+                    ("under way", ("s-running", "under way")), ("none", ("s-new hollow", "not run"))):
+      with self.subTest(k=k):
+        self.assertEqual(run_js("runs/chips.js", f"m.machineBadge({{state: {k!r}, text: 'a<b'}})"), f'<span class="badge {want[0]}" title="a&lt;b">{want[1]}</span>')
+
+  def test_files_missing_chip(self):
+    """After the completed ones, as a warning, in words."""
+    self.assertRegex(run_js("runs/chips.js", "m.countChips({outdated: 1, 'files missing': 2, completed: 3})"),
+                     r"3 completed</span><span class=\"badge s-stale\" title=\"[^\"]+\">2 with files missing</span><span [^>]+>1 outdated<")
 
   def test_old_run_count(self):
     """Runs, not rows: a run of several points once; either shape (process rows: id; the plan's: run.id)."""

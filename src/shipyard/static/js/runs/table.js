@@ -7,16 +7,14 @@ import {oldBadge} from '../history.js';
 import {buildT, cT, shownVal, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
-import {RUN_FAILED, buildLinks, countsOf, neverRan, notCounted, outdatedOf, pointRows, repSay, runStateLabel} from './facts.js';
+import {batchLink, batchShown} from './batches.js';
+import {RUN_FAILED, batchOf, buildLinks, countsOf, neverRan, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel} from './facts.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
 const isUnderWay = r => UNDER_WAY.includes(r.run.state);
-const runRoute = id => formatRoute({view: 'runs', study: app.runSel, run: id});
+const runRoute = (id, batch = app.runBatch) => formatRoute({view: 'runs', study: app.runSel, run: id, batch});
 // a run's name, a link to it: its place among those of its point that count (r2), or #ID
 const runLink = r => `<a class="rclink" href="${esc(runRoute(r.run.id))}" title="run ${r.run.id}: its output, files and values">${repSay(r)}</a>`;
-// the Try or Run a run is of: 'Try #12' (d.batches)
-export const batchOf = (d, x) => (d.batches || []).find(b => b.id === x.batch);
-export const batchText = b => b ? `${b.kind === 'try' ? 'Try' : 'Run'} #${b.id}` : '';
 // the older runs of a point on a machine, shown below its row: app.runOlder has olderKey(r) once opened
 const olderKey = (target, slug) => target + ' ' + slug;
 // (a run opened that is not the newest there, by a link: its row shown, once)
@@ -26,7 +24,9 @@ function showPicked(rows) {
   for (const row of app.runPick == null ? [] : rows) for (const [t, c] of Object.entries(row.by))
     if (c.runs.findIndex(r => r.run.id === app.runPick) > 0) app.runOlder.add(olderKey(t, row.slug));
 }
-export function runsTable(d) {
+export function runsTable(study) {
+  const b = batchShown(study), d = ofBatch(study, b);
+  if (b && !d.runs.length) return goneHtml(d);  // (a batch of runs the study no longer has)
   const every = [...new Set(d.runs.map(r => r.target))], targets = every.filter(t => !app.runOn || t === app.runOn), axes = Object.keys(d.axes);
   const all = pointRows(d.runs), rows = all.filter(row => targets.some(t => row.by[t]));
   const one = d.one_run || [], names = (axes.length ? axes : Object.keys((d.runs[0] || {}).values || {})).filter(n => !one.includes(n));
@@ -36,7 +36,7 @@ export function runsTable(d) {
   return `<table class="runs"><tr><th><input type="checkbox" data-ptsel-all title="Choose every point (or none)" aria-label="every point" ${rows.length && rows.every(row => runPoints.has(row.slug)) ? 'checked' : ''}>${every.length > 1 ? onFilter(all.flatMap(row => Object.keys(row.by).map(target => ({target}))), 'points') : ''}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}${one.length ? `<th title="${esc(oneTip)}">points</th>` : ''}${targets.map(t => `<th>${esc(tT(t))}</th>`).join('')}</tr>
     ${rows.map(row => { const of = Object.keys(row.r.have || {}).filter(Boolean); return `<tr><td><input type="checkbox" data-ptsel="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="Choose this point: the buttons above act on the points chosen" aria-label="choose ${esc(row.slug)}"></td>
       ${names.map(n => `<td class="vals mono">${esc(row.r.values[n] === undefined ? '' : valText(shownVal(n, row.r.values[n])))}</td>`).join('')}${one.length ? `<td class="meta" data-sort="${of.length || 1}" title="${esc(of.length ? oneTip + '\n' + of.join('\n') : row.slug)}" style="white-space:nowrap">${of.length || 1} × <span class="mono">${esc(one.join(', '))}</span></td>` : ''}
-      ${targets.map(t => pointCell(d, t, row)).join('')}</tr>${targets.filter(t => row.by[t] && row.by[t].runs.length > 1 && app.runOlder.has(olderKey(t, row.slug))).map(t => `<tr class="older" data-under><td colspan="${cols}">${olderHtml(d, t, row)}</td></tr>`).join('')}`; }).join('')}</table>` + goneHtml(d);
+      ${targets.map(t => pointCell(d, t, row)).join('')}</tr>${targets.filter(t => row.by[t] && row.by[t].runs.length > 1 && app.runOlder.has(olderKey(t, row.slug))).map(t => `<tr class="older" data-under><td colspan="${cols}">${olderHtml(d, t, row, b)}</td></tr>`).join('')}`; }).join('')}</table>` + goneHtml(d);
 }
 // a point on a machine: the newest run there, else what is to run; how many count of those the study wants; the older ones
 function pointCell(d, target, row) {
@@ -56,11 +56,11 @@ function pointCell(d, target, row) {
     <span class="rcnt">${runLink(x)} · ${count}${older.length ? ` · <button type="button" data-older="${esc(k)}" aria-expanded="${open}" title="${esc(`${open ? 'Hide' : 'Show'} the runs of this point there, the newest first\nolder: ${Object.entries(states).map(([s, m]) => `${m} ${runStateLabel(s)}`).join(', ')}`)}">${older.length} older${busy.length ? ` (${busy.length} under way)` : ''} ${open ? '▾' : '▸'}</button>` : ''}</span></td>`;
 }
 // all the runs of a point on a machine, a row each, the newest first
-function olderHtml(d, target, row) {
+function olderHtml(d, target, row, b) {
   const runs = row.by[target].runs, several = runs.some(r => r.run.points);
-  return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs, the newest first</div>
+  return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, the newest first</div>
     <table class="runs"><tr><th>run</th><th>of</th><th>state</th><th>now</th><th>when</th>${several ? '<th>points</th>' : ''}<th>values</th></tr>
-    ${runs.map(r => { const x = r.run, t = x.finished || x.started || x.submitted || x.queued; return `<tr class="rc${app.runPick === x.id ? ' sel' : ''}${isWarm(r) ? ' warmrow' : ''}" data-rid="${x.id}" title="${esc(runTip(x))}"><td data-sort="${x.id}">${runLink(r)}${warmBadge(r)}</td><td>${esc(batchText(batchOf(d, x)))}</td>
+    ${runs.map(r => { const x = r.run, t = x.finished || x.started || x.submitted || x.queued; return `<tr class="rc${app.runPick === x.id ? ' sel' : ''}${isWarm(r) ? ' warmrow' : ''}" data-rid="${x.id}" title="${esc(runTip(x))}"><td data-sort="${x.id}">${runLink(r)}${warmBadge(r)}</td><td>${batchLink(d, batchOf(d, x))}</td>
       <td>${runBadge(x.state)} ${infoHtml(r)}</td><td>${nowHtml(r)}</td><td data-sort="${t || ''}" title="${esc(runWhen(x)[1])}">${t ? ago(t) : ''}</td>${several ? `<td class="meta" title="${esc((x.points || []).map(p => p.slug).join('\n'))}">${(x.points || []).length || ''}</td>` : ''}<td>${valuesHtml(r) || ((x.points || []).some(p => Object.keys(p.metrics || {}).length) ? '<span class="meta">of its points: in Results</span>' : '')}</td></tr>`; }).join('')}</table>`;
 }
 // the runs kept that are not the study's now (a point, machine or run group it no longer has): apart, each with why
@@ -75,7 +75,7 @@ function goneHtml(d) {
 // linked to it in Builds; once they are done, the warm-up runs of its point it waits for
 // (after); long: a sentence (the run's view), else short (its cell)
 const WAIT_STATE = {queued: 'queued', starting: 'starting', done: 'built: it goes in next', none: 'not requested yet'};
-const warmUps = (xs, state = false) => `the warm-up run${xs.length > 1 ? 's' : ''} ${xs.map(a => `<a href="${esc(runRoute(a.id))}">#${a.id}</a>${state ? ` (${esc(runStateLabel(a.state))})` : ''}`).join(', ')}`;
+const warmUps = (xs, state = false) => `the warm-up run${xs.length > 1 ? 's' : ''} ${xs.map(a => `<a href="${esc(runRoute(a.id, null))}">#${a.id}</a>${state ? ` (${esc(runStateLabel(a.state))})` : ''}`).join(', ')}`;
 export function waitsHtml(ws, long = false, after = []) {
   if (after.length && (ws || []).every(w => w.state === 'done')) return `${long ? 'Waiting' : 'waiting'} for ${warmUps(after, true)}${long ? ' of its point: it goes in after it.' : ''}`;
   if (!ws || !ws.length) return long ? 'Waiting for its build.' : 'its build';
@@ -103,7 +103,7 @@ const runTip = x => `run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}
 // What a run is against the study as it is now, where that is not simply current: outdated (why; a click: what changed),
 // files missing, or not to count
 const NO_COUNT = 'no repeat of its point, not in the results: ';
-export const noCountWhy = r => NO_COUNT + (r.run.aside || 'unticked in Post-process');
+export const noCountWhy = r => NO_COUNT + (r.run.aside || 'set so by hand (Don\'t count, or its tick in Post-process)');
 export const missingText = x => (x.missing || []).map(m => `${m.what}: ${m.why}`);
 function nowHtml(r) {
   const x = r.run, n = (x.missing || []).length;

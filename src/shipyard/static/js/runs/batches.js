@@ -1,0 +1,68 @@
+// A study's Tries and Runs on its page: the bar above the runs' table (one chosen, its note, whether it counts), and how
+// each machine went, under the study's buttons
+import {app} from '../app.js';
+import {tT} from '../lib/names.js';
+import {formatRoute} from '../lib/route.js';
+import {toastError} from '../lib/toast.js';
+import {$, api, esc} from '../lib/util.js';
+import {syncRoute} from '../nav.js';
+import {batchLabel, machineBadge} from './chips.js';
+import {batchOf, batchText} from './facts.js';
+import {loadRun, resultsAnew} from './study.js';
+import {renderRun, runById} from './view.js';
+// the batch chosen (?batch=): null: every run (also: not there any more)
+export const batchShown = d => app.runBatch == null ? null : batchOf(d, {batch: app.runBatch}) || null;
+// a link to a batch's runs: its short name, the whole in its title
+export const batchLink = (d, b) => b ? `<a href="${esc(formatRoute({view: 'runs', study: d.name, batch: b.id}))}" title="${esc(batchLabel(b) + '\nits runs only')}">${batchText(b)}</a>` : '';
+export function batchBarHtml(d) {
+  const all = d.batches || [], b = batchShown(d), typed = app.batchNote && b && app.batchNote.id === b.id ? app.batchNote.text : null;
+  if (!all.length && app.runBatch == null) return '';
+  return `<div class="batchbar"><label class="meta">Show <select id="run-batch" title="The runs of one Try or Run only (each submission is one), or all"><option value="">All runs</option>${all.map(x => `<option value="${x.id}" ${x === b ? 'selected' : ''}>${esc(batchLabel(x))}</option>`).join('')}</select></label>
+    ${b ? `<input type="text" id="batch-note" value="${esc(typed ?? b.note ?? '')}" placeholder="a note on this ${b.kind === 'try' ? 'Try' : 'Run'}" aria-label="note on ${batchText(b)}" title="A note, e.g. what it was for: shown in the list (saved as you leave the field or press Enter; Escape: as it was)">
+    <label class="meta" title="Its runs count: repeats of their points, in the results. Unticked: none of them (they stay; Run… then runs what is missing)"><input type="checkbox" id="batch-counts" ${b.counts ? 'checked' : ''}> counts</label>`
+      : app.runBatch != null ? `<span class="meta">No Try or Run #${app.runBatch} with runs here (deleted?): all runs are shown</span>` : ''}</div>`;
+}
+// how it went on each machine: a badge, a link to the run that says so; '' while nothing was ever run
+export function machinesHtml(d) {
+  const ms = Object.entries(d.machines || {});
+  if (!d.runs.some(r => r.run) && !(d.gone || []).length) return '';
+  return `<div class="mstates">${ms.map(([t, m]) => (x => m.run ? `<a href="${esc(formatRoute({view: 'runs', study: d.name, run: m.run}))}" title="${esc(m.text + '\nopen that run')}">${x}</a>` : `<span title="${esc(m.text)}">${x}</span>`)(`${esc(tT(t))} ${machineBadge(m)}`)).join('')}</div>`;
+}
+// what the Run dialog says of the machines whose newest runs failed or gave no values (the badges there: of each)
+export const machinesSaid = d => Object.entries(d.machines || {}).filter(([, m]) => ['failed', 'no values'].includes(m.state))
+  .map(([t, m]) => `<div class="meta">${esc(tT(t))} ${machineBadge(m)} ${esc(m.text)}</div>`).join('');
+async function setBatch(b, change) {
+  const name = app.runSel;
+  try { await api(`/api/study/${encodeURIComponent(name)}/batches`, {id: b.id, ...change}); if ('counts' in change) resultsAnew(); }
+  catch (e) { toastError(e); return false; }
+  finally { if (app.runSel === name) await loadRun(true); }
+  return true;
+}
+async function saveNote() {  // (left, or Enter: once)
+  const n = app.batchNote, b = app.runData && batchShown(app.runData);
+  if (!n || n.busy) return;
+  if (!b || b.id !== n.id || n.text.trim() === (b.note || '')) { app.batchNote = null; return; }
+  n.busy = true;
+  const ok = await setBatch(b, {note: n.text});
+  n.busy = false;
+  if (ok && app.batchNote === n) { app.batchNote = null; renderRun(); }  // (not saved: as typed, still there)
+}
+export function wireBatches() {
+  const v = $('#run-view');
+  v.addEventListener('input', ev => { if (ev.target.id === 'batch-note') app.batchNote = {id: app.runBatch, text: ev.target.value}; });
+  v.addEventListener('focusout', ev => { if (ev.target.id === 'batch-note') saveNote(); });
+  v.addEventListener('keydown', ev => {
+    if (ev.target.id !== 'batch-note') return;
+    if (ev.key === 'Enter') saveNote();
+    else if (ev.key === 'Escape' && app.batchNote) { ev.stopPropagation(); app.batchNote = null; renderRun(); }
+  });
+  v.addEventListener('change', ev => {
+    const d = app.runData, t = ev.target;
+    if (t.id === 'run-batch') {
+      app.runBatch = t.value ? +t.value : null;
+      const r = app.runPick != null && runById(d, app.runPick);
+      if (app.runBatch != null && r && r.run.batch !== app.runBatch) { app.runPick = null; app.runLog = null; app.runLogTab = null; }  // (the run opened: not of it)
+      syncRoute(); renderRun();
+    } else if (t.id === 'batch-counts') setBatch(batchShown(d), {counts: t.checked});
+  });
+}
