@@ -240,7 +240,7 @@ export function canLeave() {
   if (!confirm('Discard the changes you have not saved?')) return false;
   if (view === 'run') {  // (gone: not there, nor asked again, on coming back)
     discardPost();
-    if (formDirty()) { app.runFormDirty = false; app.runFormFor = undefined; }
+    if (formDirty()) { app.runFormDirty = false; app.runFormFor = undefined; app.runNew = false; }  // (a new one: begun anew)
   }
   return true;
 }

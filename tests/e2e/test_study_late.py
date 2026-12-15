@@ -304,6 +304,33 @@ class LateTest(PageTest):
     self.tab(pg, "runs")
     self.assertEqual(len(asked), 2, asked)
 
+  def test_new_study_discarded(self):
+    """A new study left by Back or the URL, its title being typed, with Discard: asked once, not again on going on;
+    empty on coming back. Settings left so for a new study: nothing of theirs in it, nor an edit of it."""
+    pg = self.open("#/runs", wait="#run-list a.item")
+    asked = []
+    pg.on("dialog", lambda d: (asked.append(d.message), d.accept()))
+    pg.locator("#run-list [data-rnew]").click()
+    for leave, shown in (("history.back()", "#run-list"), ("location.hash = '#/config'", "#v-config")):
+      self.type_title(pg)
+      pg.evaluate(leave)
+      expect(pg.locator(shown)).to_be_visible()
+      expect(pg.locator(TITLE + ":visible")).to_have_count(0)
+      pg.locator("#nav-builds").click()
+      expect(pg.locator("#v-builds")).to_be_visible()
+      pg.evaluate("location.hash = '#/runs/+new'")
+      expect(pg.locator(TITLE)).to_be_visible()
+      expect(pg.locator(TITLE)).to_have_value("")
+    self.assertEqual(len(asked), 2, asked)
+    pg.evaluate("location.hash = '#/runs/one/settings'")
+    expect(pg.locator(TITLE)).to_have_value("Study one")
+    self.type_title(pg)
+    pg.evaluate("location.hash = '#/runs/+new'")
+    expect(pg.locator(TITLE)).to_have_value("")
+    pg.locator("#nav-builds").click()
+    expect(pg.locator("#v-builds")).to_be_visible()
+    self.assertEqual(len(asked), 3, asked)
+
   def test_preview_after_plot(self):
     """Plot first, then Post-process: its Live preview is there, without Refresh; by the URL too."""
     pg = self.open("#/runs/one/plot", wait="#pl .plotcard")

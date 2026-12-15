@@ -5,7 +5,7 @@ import {readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, titleOf} from '../lib/names.js';
-import {parseRoute} from '../lib/route.js';
+import {formatRoute, parseRoute} from '../lib/route.js';
 import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} from '../lib/util.js';
@@ -401,7 +401,13 @@ export function wireConfigEditor() {
       app.cfgShown = null; go({view: 'config', kind: 'machines', isNew: true, tab: 'form'}); return;
     }
     const n = t.closest('[data-cfg-new]');
-    if (n) { if (leaveCfg()) { app.cfgShown = null; go({view: 'config', kind: n.dataset.cfgNew, isNew: true}); } return; }
+    if (n) {
+      if (!leaveCfg()) return;
+      const r = {view: 'config', kind: n.dataset.cfgNew, isNew: true};
+      app.cfgShown = null;
+      if (formatRoute(r) !== location.hash) { go(r); return; }
+      app.cfgSel = {kind: r.kind, name: null}; app.cfgCarry = null; renderCfgEditor(); return;  // (the new one shown: begun anew)
+    }
     const ct = t.closest('[data-ctab]');
     if (ct) { cfgSwitchTab(ct.dataset.ctab); return; }
     if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { app.cfgRestore = null; app.cfgCarry = null; app.cfgShown = null; renderCfgEditor(); } return; }

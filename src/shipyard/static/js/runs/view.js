@@ -68,8 +68,11 @@ export async function loadRunLog() {
 // The list and the study, drawn anew after a click or an answer, which may come once the user is elsewhere in it: its form,
 // being filled in, is left alone. What changes the form itself draws it: renderRunInnerKeep
 export function renderRun() { renderRunList(); if (!renderRunAround()) renderRunInnerKeep(); }
-let formOf = '';  // (the form drawn last)
+let formOf = '', formSt = '';  // (the form drawn last, and its study)
 const formKey = () => JSON.stringify([app.runSel, app.runNew, app.runFormSeq, !!(runToml && runToml.on), !!(runToml && runToml.hist)]);
+const studyKey = () => JSON.stringify([app.runSel, app.runNew]);
+// The form drawn is that of the study shown (a field's change comes as its form goes, or is hidden: nobody's then)
+export const formHere = () => view === 'run' && !!app.runForm && studyKey() === formSt;
 // What is around the study's form (or its TOML, its History), that form left as it is; false: not shown, or another now
 export function renderRunAround() {
   const v = $('#run-view'), form = v.querySelector('#study-form, #study-toml, #study-hist');
@@ -139,7 +142,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
     if (f && lk.a != null && f !== document.activeElement) try { f.setSelectionRange(lk.a, lk.b, lk.dir || 'none'); } catch { }
   };
   if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk})) return false;
-  formOf = formKey();
+  formOf = formKey(); formSt = studyKey();
   sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
   logFollow(v);
   // (a run opened: its detail in sight once it has its height (its output loaded, or failed; a file copied back shown in
@@ -321,9 +324,9 @@ function runCell(r, warm) {  // (warm: a warm-up run marked)
     : x.state === 'waiting' ? null : x.error || (x.exit_code != null ? `exit ${esc(String(x.exit_code).split(":")[0])}` : '');
   const mv = Object.entries(x.metrics || {}).map(([k, v]) => [k, typeof v === 'number' ? +v.toPrecision(5) : v]);
   const metrics = mv.map(([k, v]) => `${k}=${v}`).join(' ');
-  const old = outdatedOf(r).length ? ' ' + oldBadge(x.id, outdatedOf(r)) : '';
-  return `<td class="rc${app.runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: click for its output">${runBadge(x.state)}${warm ? warmBadge(r) : ''}${old}
-    ${info === null ? `<span class="why waits">${waitsHtml(x.waits)}</span>` : `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${RUN_FAILED.includes(x.state) ? buildLinks(esc(info)) : esc(info)}</span>`}${metrics ? `<span class="why mono" title="${esc(mv.map(([k, v]) => `${k} = ${v}`).join('\n'))}">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
+  const old = outdatedOf(r).length ? ' ' + oldBadge(x.id, outdatedOf(r)) : '', never = neverRan(x);
+  return `<td class="rc${app.runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: ${never ? 'it never ran' : 'click for its output'}">${runBadge(x.state)}${warm ? warmBadge(r) : ''}${old}
+    ${info === null ? `<span class="why waits">${waitsHtml(x.waits)}</span>` : `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${RUN_FAILED.includes(x.state) ? buildLinks(esc(info)) : esc(info)}</span>`}${metrics ? `<span class="why mono" title="${esc(mv.map(([k, v]) => `${k} = ${v}`).join('\n'))}">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !never && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
 // the tabs Runs and Builds: their machine select is the study's "on" (what the actions act on: they show that)
 function onFilter(items, what) {
@@ -402,7 +405,7 @@ function runLogHtml(d) {
     ${x.run_dir ? `<div class="meta mono">${esc(x.run_dir)}${r.instance ? ' · ' + esc(instT(r.instance)) : ''}</div>` : ''}
     ${never ? '' : runSourceHtml(r, L.source, L)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${buildLinks(esc(x.error)).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
-    ${RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}
+    ${!never && RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}
     ${never ? '<p class="meta">It never ran: nothing on the machine.</p>' : L.error ? `<div class="banner err">${esc(L.error)}</div>` : app.runLog ? runLogFilesHtml(x, L) : '<p class="meta pulse">loading…</p>'}</div>`;
 }
 // what to source on the machine for a run's environment as its job had it (in a shell of one's own: a login node or

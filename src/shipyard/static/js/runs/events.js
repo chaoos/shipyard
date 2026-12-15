@@ -21,7 +21,7 @@ import {askBuildCommits, askDeleteRuns, askDeleteTrials, askMoveRuns, askRun, as
 import {RUN_FAILED} from './facts.js';
 import {leavePost, loadPost, loadPostPreview, postDirty, scheduleOutMatches, schedulePostPreview} from './post.js';
 import {bOn, bselKey, loadRun, loadStudyForm, manyReps, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runIn, runKept, runMeta, runPoints, setTrial, studyTitle, trialReset} from './study.js';
-import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
+import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
 // focus kept there, so what is typed next goes in; or after 0 ms, the focus going nowhere. Read from app.runForm
@@ -141,7 +141,7 @@ export function wireRunView() {
     if (t.id === 'sf-tryfile') { runTry.file = t.value; return; }
     if (t.matches('[data-omrun], [data-shsel]')) return;  // (the Output tab's run looked at, shared directories ticked: not the form)
     if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; app.runForm = readStudyForm(); return renderRunInnerKeep(); }
-    if (t.closest('#study-form') && !app.runForm) return;  // (a field left as the form loads anew: drawn again once loaded)
+    if (t.closest('#study-form') && !formHere()) return;  // (a field left as its form goes: discarded, or drawn again once loaded)
     if (t.closest('#study-form')) {
       app.runFormDirty = true;
       if (t.matches('[data-jm]')) {  // (a machine to a job script: out of the one that had it; unticked: to job script 1)

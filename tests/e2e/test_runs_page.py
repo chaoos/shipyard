@@ -556,14 +556,15 @@ class RunsPageTest(Runs, PageTest):
 
   def test_never_ran(self):
     """A run whose build failed (no job, no directory): its build a link in the cell, its detail says it never ran (no
-    output, files or directory, nothing asked for); the link goes to the build without opening the run."""
+    output, values, files or directory, nothing asked for); the link goes to the build without opening the run."""
     rid = self.run_id()
 
     def plan(route):  # (the study's plan only: its run of n=1 rep 1 as one that never ran)
       d = route.fetch().json()
       for r in d["runs"]:
         if r["run"] and r["run"]["id"] == rid:
-          r["run"].update(state="failed", error="build 7 of demo@local%default failed: exit code 1", run_dir=None, job=None)
+          r["run"].update(state="failed", error="build 7 of demo@local%default failed: exit code 1", run_dir=None, job=None,
+                          problems=["time: no file stdout"])
       route.fulfill(json=d)
     pg = self.open("#/runs/rp", wait="#run-view td.rc", setup=lambda p: p.route(re.compile(r"/api/study/rp(\?|$)"), plan))
     page_modules(pg)
@@ -572,11 +573,13 @@ class RunsPageTest(Runs, PageTest):
     td = pg.locator(f'#run-view td.rc[data-rid="{rid}"]')
     link = td.locator("a[href='#/build/7']")
     expect(link).to_have_count(1)
+    expect(td).to_have_attribute("title", re.compile("it never ran$"))
     td.locator(".badge").first.click()
     det = pg.locator("#run-detail")
     expect(det).to_contain_text("It never ran")
     expect(det.locator("[data-logtab]")).to_have_count(0)
     self.assertNotIn(" · default", det.inner_text())
+    self.assertNotIn("values not taken", det.inner_text())
     expect(det.locator(".banner.err a[href='#/build/7']")).to_have_count(1)
     self.assertEqual(logs, [])
     pg.locator('#run-detail [data-run="closelog"]').click()

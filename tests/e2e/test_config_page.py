@@ -408,6 +408,29 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertIn("Discard the changes", asked[0])
     self.assertEqual(f.read_text(), text)
 
+  def test_add_again_begins_anew(self):
+    """+ Add while a new one's form is shown, filled in: asked once, then the form empty, on its first step or another;
+    refused: as typed."""
+    for kind, step in (("machines", "machine"), ("codes", "code")):
+      pg = self.edit(f"#/config/{kind}/_new")
+      asked, yes = [], [False]
+      pg.on("dialog", lambda d: (asked.append(d.message), d.accept() if yes[0] else d.dismiss()))
+      add, title = pg.locator(f'#cfg-list [data-cfg-new="{kind}"]'), self.field(pg, step, "title")
+      title.fill("typed")
+      add.click()
+      expect(title).to_have_value("typed")
+      yes[0] = True
+      add.click()
+      expect(title).to_have_value("")
+      add.click()  # (nothing typed: not asked)
+      self.assertEqual(len(asked), 2, asked)
+      title.fill("typed")
+      self.step(pg, "summary")
+      add.click()
+      expect(title).to_be_visible()
+      expect(title).to_have_value("")
+      self.assertEqual(len(asked), 3, asked)
+
   def test_changes_not_saved_the_one_shown_or_a_removed_one_clicked(self):
     """The one shown clicked with changes not saved: asked once; dismissed, they stay; accepted, it is shown as saved.
     A removed one clicked: its history opened, not asked (nothing left); the changes still asked about when leaving."""
@@ -479,6 +502,46 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertEqual(f.read_text(), before)
     self.assertTrue(any("Testing…" in o for o in pg.evaluate("window.__outs")))
     pg.once("dialog", lambda d: d.accept())  # (Discard the changes?)
+    pg.locator('#cfg-list a.item[href="#/config/codes/demo"]').click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("demo")
+
+  def test_test_one_at_a_time(self):
+    """Test off while it runs, also in its editor drawn anew (the TOML tab, left and back), where its answer comes; on
+    again after it. A new machine begun anew meanwhile: not its."""
+    pg = self.edit("#/config/machines/local")
+    held = []
+    pg.route(re.compile(r"/api/machine/\w+/test$"), lambda r: held.append(r))
+    test, out = pg.locator(f'{EDITOR} .ehead button[data-cfg="test"]'), pg.locator("#cfg-test")
+    test.click()
+    expect(test).to_be_disabled()
+    pg.locator(f'{EDITOR} [data-ctab="toml"]').click()
+    expect(pg.locator("#cfg-raw")).to_be_visible()
+    expect(test).to_be_disabled()
+    expect(out).to_contain_text("Testing…")
+    pg.locator('#cfg-list a.item[href="#/config/codes/demo"]').click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("demo")
+    expect(out).to_be_empty()
+    pg.locator('#cfg-list a.item[href="#/config/machines/local"]').click()
+    expect(test).to_be_disabled()
+    self.assertEqual(len(held), 1)
+    held[0].fulfill(json={"root": "/r", "envs": [{"env": "default", "ok": True}], "requires": [], "output": "done"})
+    expect(out.locator(".mtest")).to_contain_text("✓")
+    expect(test).to_be_enabled()
+    pg.locator('#cfg-list [data-cfg-new="machines"]').click()
+    title = self.field(pg, "machine", "title")
+    title.fill("one")
+    test.click()
+    expect(out).to_contain_text("Testing…")
+    pg.once("dialog", lambda d: d.accept())  # (Discard the changes?)
+    pg.locator('#cfg-list [data-cfg-new="machines"]').click()
+    expect(title).to_have_value("")
+    title.fill("two")
+    expect(test).to_be_enabled()
+    self.until(pg, lambda: len(held) == 2, msg="its test")
+    held[1].fulfill(json={"root": "/r", "envs": [], "requires": [], "output": "done"})
+    pg.wait_for_timeout(1200)  # (longer than a tick)
+    expect(out).to_be_empty()
+    pg.once("dialog", lambda d: d.accept())
     pg.locator('#cfg-list a.item[href="#/config/codes/demo"]').click()
     expect(pg.locator(f"{EDITOR} h3")).to_contain_text("demo")
 

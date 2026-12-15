@@ -241,10 +241,23 @@ class TitledSpecTest(unittest.TestCase):
   def test_status_globs_match_ids_or_titles(self):
     from shipyard.cli.text import t_ok
     cell, titles = {"code": "7", "machine": "3%gnu", "variant": "default"}, self.cfg.titles()
-    for t in ((None, "Daint*", None), ("QUDA", None, None), ("7", "3", None), (None, "Daint GPU%gnu", None), ("Q*", "*%gnu", None)):
+    for t in ((None, "Daint*", None), ("QUDA", None, None), ("7", "3", None), (None, "Daint GPU%gnu", None), ("Q*", "*%gnu", None), (None, "Daint*gnu", None)):
       self.assertTrue(t_ok(t, cell, titles), t)
     for t in ((None, "Box", None), ("demo", None, None), (None, "Daint GPU%cray", None)):
       self.assertFalse(t_ok(t, cell, titles), t)
+
+  def test_status_globs_titles_in_any_case(self):
+    """A title in any case, as a spec's (find); ids, environments and variants as written."""
+    from shipyard.cli.text import like, t_ok
+    titles = {"machines": {"3": "Daint GPU", "local": "local"}, "codes": {"7": "QUDA", "demo": "demo"}}
+    cell, own = {"code": "7", "machine": "3%gnu", "variant": "dbg"}, {"code": "demo", "machine": "local%gnu", "variant": "dbg"}
+    for t in (("quda", None, None), ("qU*", None, None), (None, "daint*", None), (None, "daint gpu%gnu", None), (None, "*gpu%g*", "dbg")):
+      self.assertTrue(t_ok(t, cell, titles), t)
+    for t in ((None, "daint gpu%GNU", None), (None, "3%GNU", None), ("quda", None, "DBG")):
+      self.assertFalse(t_ok(t, cell, titles), t)
+    for t in (("Demo", None, None), (None, "Local", None), (None, "LOCAL%gnu", None)):  # (no title: the id)
+      self.assertFalse(t_ok(t, own, titles), t)
+    self.assertEqual([like(titles, "codes", c, "QuDa") for c in ("7", "demo")], [True, False])  # (shipyard remote's)
 
 
 # --- params.py --------------------------------------------------------------------------------------------

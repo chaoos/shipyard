@@ -1,7 +1,6 @@
 """The build commands: status, update and the stages, show, explain, logs, warnings, prune, connect."""
 
 from __future__ import annotations
-import fnmatch
 import json
 import logging
 import re
@@ -16,7 +15,7 @@ from ..hub import SSH_BASE
 from ..common import ACTIVE, HUB_DIR, JOB_KINDS, KIND_LABEL, POLL_SECONDS
 from ..logs import LOG_PARTS, PhaseFilter, tests_text
 from ..names import env_of, on_branch, parse_spec, spec_splits
-from .text import (first_line, paint, gb, ago, remote_text, STATUS_FILTERS, t_ok, status_text, explain_text, label, spec_text,
+from .text import (first_line, paint, gb, ago, remote_text, STATUS_FILTERS, like, t_ok, status_text, explain_text, label, spec_text,
                    target_word)
 
 if TYPE_CHECKING:
@@ -66,7 +65,7 @@ def cmd_status(y: Yard, args):
 def cmd_remote(y: Yard, args):
   cfg = y.config()
   titles, pats = cfg.titles(), [spec_splits(spec)[0][0] or "*" for spec in args.specs]
-  codes = [c for c in cfg.codes if any(fnmatch.fnmatchcase(c, p) or fnmatch.fnmatchcase(cfg.title("codes", c), p) for p in pats)] \
+  codes = [c for c in cfg.codes if any(like(titles, "codes", c, p) for p in pats)] \
     if args.specs else list(cfg.codes)
   if args.specs and not codes:
     raise ValueError("No code matches")

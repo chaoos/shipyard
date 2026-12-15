@@ -9,7 +9,7 @@ from collections import defaultdict
 
 from ..common import BAD
 from ..logs import tests_text
-from ..names import as_word, base_of, on_branch
+from ..names import as_word, on_branch
 from ..studies.keys import FAILED
 
 
@@ -112,14 +112,26 @@ def spec_text(titles, code, target, variant=None) -> str:
   return f"{spec_word(titles, 'codes', code)}@{target_word(titles, target)}" + ("" if variant is None else f":{variant}")
 
 
+def like(titles, kind, id, pat) -> bool:
+  """A code or machine matches a glob: its id as written, its title in any case."""
+  t = title_of(titles, kind, id)
+  return fnmatch.fnmatchcase(id, pat) or t != id and fnmatch.fnmatchcase(t.casefold(), pat.casefold())
+
+
+def like_target(titles, t, pat) -> bool:
+  """A target (M%E) matches a glob: its machine's, MACHINE%ENV (the environment as written), or of the whole."""
+  m, _, e = t.partition("%")
+  pm, sep, pe = pat.rpartition("%")
+  return (like(titles, "machines", m, pat) or fnmatch.fnmatchcase(t, pat) or fnmatch.fnmatchcase(target_title(titles, t), pat)
+          or bool(sep) and like(titles, "machines", m, pm) and fnmatch.fnmatchcase(e, pe))
+
+
 def t_ok(t, c, titles=None) -> bool:
-  """A cell (of status) matches a spec of globs: each part its id or its title."""
+  """A cell (of status) matches a spec of globs: each part its id or its title (the title in any case)."""
   code, machine, variant = t
-  m = c["machine"]
-  like = lambda pat, *names: any(fnmatch.fnmatchcase(n, pat) for n in names)  # noqa: E731
-  return ((not code or like(code, c["code"], title_of(titles, "codes", c["code"])))
+  return ((not code or like(titles, "codes", c["code"], code))
           and (not variant or fnmatch.fnmatchcase(c["variant"], variant))
-          and (not machine or like(machine, m, base_of(m), target_title(titles, m), title_of(titles, "machines", base_of(m)))))
+          and (not machine or like_target(titles, c["machine"], machine)))
 
 
 def status_text(c) -> str:

@@ -632,6 +632,10 @@ class StudyFormTest(PageTest):
     self.axis_values(pg).fill("1:10:0")
     expect(count).to_contain_text("–")
     expect(count).to_contain_text("a step of 0")
+    red, muted = [pg.evaluate("""v => { const e = document.body.appendChild(document.createElement('i')); e.style.color = `var(--${v})`;
+      const c = getComputedStyle(e).color; e.remove(); return c; }""", v) for v in ("err", "muted")]
+    self.assertNotEqual(red, muted)
+    expect(count.locator(".bad")).to_have_css("color", red)
     self.assertNotIn("runs</b>", count.inner_html())
     self.axis_values(pg).fill("1, 2")
     expect(count).to_contain_text("2 points")

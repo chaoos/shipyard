@@ -1,10 +1,15 @@
 // A machine's Test: ssh, the root, git and each environment there, of the machine as the form or TOML has it (not
-// saved; a new one too), ticking while it runs; a ✓/✗ per environment, the variables the codes require, the output
+// saved; a new one too), one at a time, ticking while it runs; a ✓/✗ per environment, the variables the codes
+// require, the output
 import {app} from '../app.js';
-import {$, api, esc} from '../lib/util.js';
+import {$, api, esc, pulse} from '../lib/util.js';
 import {cfgChanged, gatherForm} from './editor.js';
 
 const TEST_TIP = 'ssh, the root, git and the environment there';
+// The tests under way: {sel (the machine's cfgSel), html (what #cfg-test says)}; its editor drawn anew meanwhile
+// (another tab, left and back): Test off there too, and its answer there
+const running = new Set();
+const ofShown = ({sel}) => { const s = app.cfgSel; return !!s && (sel === s || (s.kind === 'machines' && !!s.name && sel.name === s.name)); };
 
 // the Test button: 'as edited' while not saved; a new machine's once it has a title (on the TOML tab, its id is there)
 export function cfgTestMark() {
@@ -13,11 +18,13 @@ export function cfgTestMark() {
   const {name} = app.cfgSel, t = $('#cfg-editor .editor [data-f="title"]');
   b.hidden = !name && app.cfgTab === 'form' && !(t && t.value.trim());
   b.title = TEST_TIP + (!name || cfgChanged() ? ', as edited (not saved)' : '');
+  const run = [...running].find(ofShown), o = $('#cfg-test');
+  if (run) { pulse(b, true); if (o && !o.innerHTML) o.innerHTML = run.html; }
 }
 
 export async function cfgTest() {
-  const {name} = app.cfgSel, c = app.cfgCarry || {}, o = $('#cfg-test');  // (its own: another machine's editor drawn meanwhile, not there)
-  const show = html => { o.innerHTML = html; };
+  const {name} = app.cfgSel, c = app.cfgCarry || {}, run = {sel: app.cfgSel, html: ''};
+  const show = html => { run.html = html; const o = $('#cfg-test'); if (o && ofShown(run)) o.innerHTML = html; };  // (not in another machine's editor)
   const edited = !name || cfgChanged();
   let body = {};
   try {
@@ -25,13 +32,16 @@ export async function cfgTest() {
     else if (edited && app.cfgTab === 'form') body = {form: gatherForm()};
   } catch (e) { show(`<div class="err-inline">${esc(e.message)}</div>`); return; }
   const t0 = Date.now(), tick = () => show(`<p class="meta">Testing… ${Math.round((Date.now() - t0) / 1000)} s <span class="meta">(each environment up to 3 min)</span></p>`);
-  tick();
+  running.add(run); tick();
   const timer = setInterval(tick, 1000);
   try {
     show(testHtml(await api(`/api/machine/${encodeURIComponent(name || '_new')}/test`, body)));
   } catch (e) {
     show(`<div class="err-inline">${esc(e.message)}</div>`);
-  } finally { clearInterval(timer); }
+  } finally {
+    clearInterval(timer); running.delete(run);
+    if (ofShown(run)) pulse($('#cfg-editor .ehead [data-cfg="test"]'), false);
+  }
 }
 
 function testHtml(r) {
