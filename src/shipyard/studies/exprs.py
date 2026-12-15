@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import ast
+import functools
 import math
 import re
 
@@ -47,10 +48,16 @@ def unknown_ph(name: str, values) -> str:
           f"code (Configuration → Runs); set there: {have or 'none'} (a - in an option is a _)")
 
 
+class Unmet(str):
+  """A run var (or sbatch option) whose placeholders do not work out for a run (its text, as written): an error only where
+  it is used. bad: all it needs is known (64 / 3 does not divide), not only something the plan does not know."""
+  why, bad = "", False
+
+
 class UnknownName(ValueError):
   """A name in an expression that is not a value (yet): .name."""
-  def __init__(self, name, values=()):
-    super().__init__(unknown_ph(name, values))
+  def __init__(self, name, values=(), why=None):
+    super().__init__(why or unknown_ph(name, values))
     self.name = name
 
 
@@ -127,6 +134,8 @@ def calc(expr: str, env: dict, exact=True):
         return lits[n.id]
       if n.id not in env:
         raise UnknownName(n.id, env)
+      if isinstance(env[n.id], Unmet):
+        raise UnknownName(n.id, why=env[n.id].why)
       return as_grid(env[n.id], n.id)
     if isinstance(n, ast.Subscript):
       v, i = ev(n.value), ev(n.slice)
@@ -166,6 +175,15 @@ def calc(expr: str, env: dict, exact=True):
     return ev(tree)
   except (OverflowError, ZeroDivisionError) as e:
     raise ValueError(str(e)) from None
+
+
+@functools.lru_cache(maxsize=4096)
+def is_calc(expr: str) -> bool:
+  """Whether a text in braces can be arithmetic at all (not the shell's {a-1,a-2}, awk's {print n-1})."""
+  try:
+    return not isinstance(ast.parse(SBATCH_IN.sub(SBATCH_AS + r"\1", GRID_LIT.sub("0", str(expr))).strip(), mode="eval").body, ast.Tuple)
+  except SyntaxError:
+    return False
 
 
 def check_calc(expr: str, where: str):

@@ -27,6 +27,10 @@ class StudyChecks:
     """A text's placeholders checked: each a value of the study ({N}, {N[0]}), or arithmetic of them ({prod(N)})."""
     vals = {**{n: "1x1x1x1x1x1x1x1" for n in self.value_names()}, "point_dir": "p"}
     for m in ANY_PH.finditer(text):
+      opts = sorted(n for n in ph_names(m[0]) if n.startswith("sbatch:"))
+      if opts:
+        raise ValueError(f"{where}: unknown placeholder {{{opts[0]}}}: an sbatch option of the configuration goes in the job script, the "
+                         "input files, tasks per run and computed values; here only the study's values")
       try:
         self.fill(m[0], vals, where)
       except ValueError as e:

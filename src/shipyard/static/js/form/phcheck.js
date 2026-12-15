@@ -13,7 +13,7 @@ export function resetKnown() { known = base = badNamed = null; }
 export function setKnown(f, p) {  // (after each preview)
   if (p && p.placeholders) base = p.placeholders.map(x => x.name);
   const m = p && p.error && /unknown placeholder \{([^}[\s]+)/.exec(p.error);
-  badNamed = m ? m[1] : null;
+  badNamed = m && !(m[1].startsWith('sbatch:') && f && (f.jobs || []).length) ? m[1] : null;  // (an sbatch option one machine has not: its own job script may be another)
   if (!base || !f) return;
   const blocks = [f.script, ...Object.values(f.scripts || {}), ...(f.jobs || []).map(j => j.script)]
     .flatMap(s => [...String(s || '').matchAll(BLOCK_FOR)].flatMap(b => b[1].split(/[,\s]+/)));
@@ -21,10 +21,10 @@ export function setKnown(f, p) {  // (after each preview)
   known = new Set([...base, ...phCatalog(f).map(x => x.name), ...Object.keys(PH_HELP), ...builds, ...RUN_OWN, ...blocks].filter(Boolean));
 }
 // The names a placeholder uses: {name}, {name[0]}, {code.prefix}, {code:variant.env}, {sbatch:option}; of {a[0] * b}, each value
-// (not a function, not after a dot), none when it has no value known and no [i] (as the server: {x-y} of a text, as
-// written). Its index: checked by the server
+// (not a function, not after a dot), none when it has no value known, no sbatch option and no [i] (as the server:
+// {x-y} of a text, as written), nor the one the server refused. Its index: checked by the server
 const PLAIN = /^((?:[A-Za-z_][\w-]*|\d+):[\w-]+\.\w+|(?:(?:[A-Za-z_]\w*|\d+)\.|sbatch:)?[A-Za-z_]\w*)(?:\[\d+\])?$/;
-const phExprNames = x => (ns => /\[\d+\]/.test(x) || ns.some(n => known.has(n)) ? ns : [])([...x.matchAll(/(?<![\w.:])(?:sbatch:)?[A-Za-z_]\w*(?![\w:]|\s*\()/g)].map(y => y[0]));
+const phExprNames = x => (ns => /\[\d+\]/.test(x) || ns.some(n => known.has(n) || n === badNamed || n.startsWith('sbatch:')) ? ns : [])([...x.matchAll(/(?<![\w.:])(?:sbatch:)?[A-Za-z_]\w*(?![\w:]|\s*\()/g)].map(y => y[0]));
 const phNames = t => (x => (m => m ? [m[1]] : phExprNames(x))(PLAIN.exec(x)))(t.slice(1, -1));
 // (an sbatch option: each machine sets its own, the list is of the run previewed: red only once the server refuses it)
 const asWritten = n => n.startsWith('sbatch:') || (c => /^\d+$/.test(c) && ![...known].some(k => k.startsWith(c + '.') || k.startsWith(c + ':')))(n.split(/[.:]/)[0]);  // ({0.real}: no code 0, left as it is)

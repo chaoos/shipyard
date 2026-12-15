@@ -77,6 +77,16 @@ class StudyFormTest(PageTest):
       [axes]
       cpus_per_task = [1]
       """, OTHER_JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("{n}", "{cpus_per_task} {sbatch:cpus_per_task * 2}"))
+    sb.add_study("joboption", """\
+      name = "joboption"
+      code = "demo"
+      targets = ["local%other", "local%big"]
+      script = "job.sh"
+
+      [axes]
+      n = [1]
+      """ + OTHER_JOB_TOML.replace("local%other", "local%big"))
+    (sb.studies / "joboption/job.other.sh").write_text(OTHER_JOB.replace("{n}", "{sbatch:cpus_per_task}"))
     for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo", "stale", "live"):
       sb.add_study(name)
     for name in ("ckfiles", "ckfast", "ckleave", "mark1", "mark2", "mark3", "mark4", "mark5", "count1", "count2"):
@@ -449,6 +459,24 @@ class StudyFormTest(PageTest):
     expect(hl.locator(".phbad")).to_have_text(["{sbatch:qos}"])  # (the preview refused it; the option set there is not marked)
     self.tab(pg, "preview")
     expect(pg.locator("#sf-preview")).to_contain_text("no --qos with a value")
+    self.tab(pg, "script")
+    script.fill(script.input_value().replace("{sbatch:qos}", "{sbatch:qos * 2}"))
+    expect(hl.locator(".phbad")).to_have_text(["{sbatch:qos * 2}"])  # (in arithmetic too)
+
+  def test_sbatch_option_only_one_machine_sets(self):
+    """Refused in the job script of the machine without it: the one of the machine that sets it is not marked."""
+    pg = self.settings("joboption", "preview")
+    expect(pg.locator("#sf-preview")).to_contain_text("#SBATCH")
+    self.tab(pg, "script")
+    pg.locator('[data-sfpanel="script"] a.jcaret[data-jtoggle="0"]').click()
+    script = pg.locator('#study-form [data-s="script"]')
+    script.fill(script.input_value() + "echo {sbatch:cpus_per_task} {nosuch}\n")
+    self.tab(pg, "preview")
+    expect(pg.locator("#sf-preview")).to_contain_text("{sbatch:cpus_per_task}: no --cpus-per-task with a value")
+    self.tab(pg, "script")
+    other = pg.locator('[data-jcard="1"]')
+    expect(other.locator(".ced-hl .hp", has_text="{sbatch:cpus_per_task}")).to_have_count(1)
+    expect(pg.locator("#study-form .ced-hl .phbad")).to_have_text(["{nosuch}"])
 
   def test_bad_value_name_marks_row_and_tab(self):
     """A value's name the server refuses: its field marked (ferr, aria-invalid), the message across its row, its tab

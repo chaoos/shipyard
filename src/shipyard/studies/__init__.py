@@ -19,15 +19,15 @@ from .values import (time_hours, zip_groups, parts_of, number, size_value, GRID_
                      time_hours_or_none, UNIT_PREFIX, UNIT_BASE, unit_scale, unit_factor, show_unit, column_keys,
                      set_columns, col_of, column_units, split_names, units_text, SPLIT_COL, list_text, RANGE_RE,
                      RANGE_MAX, range_values, has_range, axis_values, values_text, parse_list)
-from .exprs import (DERIVE_FUNCS, GRID_FULL, GRID_LIT, REDUCE_FUNCS, PART_FUNCS, CALC_FUNCS, UnknownName, grid_text,
-                    as_grid, calc_names, calc, check_calc, computed_order, expr_value, check_derive, derive_values, row_env)
+from .exprs import (DERIVE_FUNCS, GRID_FULL, GRID_LIT, REDUCE_FUNCS, PART_FUNCS, CALC_FUNCS, UnknownName, Unmet, grid_text,
+                    as_grid, calc_names, calc, is_calc, check_calc, computed_order, expr_value, check_derive, derive_values, row_env)
 from .patches import source_path, PATCH_PH, patch_lines, patch_names, fill_patch, patch_file, study_sources
 from .plots import (PLOT_SCALES, PLOT_NUMS, PLOT_CHOICES, PLOT_TEXT, PLOT_FLAGS, PLOT_PANEL, PLOT_KEYS, LINE_STYLES,
                     MARKER_STYLES, FUNC_KEYS, PLOT_FUNCS, SHOW_REPEATS, plot_expr, check_plots, plot_form,
                     plots_from_form)
-from .script import (BLOCK_FOR, BLOCK_END, outside_blocks_of, script_blocks, block_names, SKIP_LINE, drop_skipped,
-                     ph_names, script_header_end, sbatch_options, sbatch_templates, option_values, merge_options, resources_of, run_layers,
-                     merge_run, run_dir_name, own_options, ph_tokens, job_script, uenv_start, uenv_run, uenv_of, env_file,
+from .script import (BLOCK_FOR, BLOCK_END, OWN_NAME, outside_blocks_of, script_blocks, block_names, SKIP_LINE, drop_skipped,
+                     ph_names, script_header_end, sbatch_options, sbatch_templates, option_values, merge_options,
+                     resources_of, run_layers, group_layers, group_run, option_key, rename_ph, merge_run, run_dir_name, own_options, ph_tokens, job_script, uenv_start, uenv_run, uenv_of, env_file,
                      task_file, shell_runner, set_lines)
 from .envs import (multi_inst, split_multi, build_slots, build_id, env_token, block_lines, codes_env_problem,
                    env_levels, LAUNCH_PH, other_code_problem, env_problem, env_block, put_env, unit_script)

@@ -238,12 +238,15 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   `#SBATCH` lines; plus a rank wrapper), env lines before a run,
   sbatch options that come before the job script's own (`--account=s1234`; `{sbatch:account}` in the job
   script is its value), variables the run must have, and run vars (`vars = { ranks_per_gpu = 2, input = "{root}/inputs" }`: placeholders of the
-  job script, input files and run settings; they may use the build's and the run's placeholders, win
-  over a build var of the same name, and may not have the name of one of shipyard's).
+  job script, input files and run settings; they may use the build's and the run's placeholders, also the sbatch
+  options, `{ntasks}` and arithmetic (`threads = "{sbatch:cpus_per_task * 2}"`; a text in braces that is nothing of
+  the run, `{print}`, stays as it is, `{{n}}` is `{n}`), win over a build var of the same name, and may not have the name of one of shipyard's).
   With Slurm, Slurm places the jobs: `--exclusive` in the sbatch options gives each one whole nodes,
   so no other job shares them. Machine, environment, the codes it
   needs, then the code: env lines and sbatch options add up, run vars are merged (the more specific
-  wins), the others are replaced.
+  wins), the others are replaced. In a run group (several codes in one job) the codes' sbatch options are over the
+  machine's whichever code comes first, and what a code sets is filled with its own run and build vars; the job script
+  itself has the first code's.
 - **`studies = ["~/studies/*/study.toml"]`:** where the studies are (set from the page the first
   time; relative to the configuration).
 - **Names** of variants and environments may contain `/` and `:` (`[codes.C.variants."feature/x"]`);
@@ -768,8 +771,8 @@ examples:
    script does (if the script's `#SBATCH` lines give another number, that is an error). A strong scaling
    over GPUs fills in `{gpus}` (one task per GPU). Empty: from the `#SBATCH` lines, as Slurm counts:
    `--ntasks`, `--nodes × --ntasks-per-node`, `--gpus` (or `--gpus-per-node × --nodes`) / `--gpus-per-task`,
-   or one per node with `--nodes` alone. When nothing gives it and the launch command, a rank wrapper or
-   the script uses `{ntasks}`, the runs are not submitted (the preview says why) — never a guess.
+   or one per node with `--nodes` alone. When nothing gives it and the launch command, a rank wrapper, the
+   script, a run env line, an input file or an sbatch option uses `{ntasks}`, the runs are not submitted (the preview says why) — never a guess.
    The `#SBATCH` lines can use `{ntasks}` and `{nodes}` too, when tasks per run or another line gives
    them: with `tasks = 8`, `#SBATCH --ntasks-per-node={min(ntasks, prod(node_ranks))}`. With a number of
    tasks and `--ntasks-per-node` but no `--nodes`, `{nodes}` is the nodes those tasks need.

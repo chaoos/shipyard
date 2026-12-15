@@ -489,7 +489,7 @@ class StudyDefinitionTest(unittest.TestCase):
     self.assertEqual((sc["res"]["nodes"], sc["res"]["ntasks"]), (2, 8))
     self.assertIn("/bin/demo 24G 10\n", sc["text"])
     sc = self.with_options(["--mem={nosuch}G"], "--nodes=1", "", lenient=True)  # (the plan: not known there, none of it used)
-    self.assertNotIn("sbatch:mem", sc["values"])
+    self.assertEqual(sc["res"]["nodes"], 1)
 
   def test_sbatch_options_that_are_not_set(self):
     for opts, head, body, why in (
@@ -504,6 +504,30 @@ class StudyDefinitionTest(unittest.TestCase):
         (["--mem={n / 3}"], "--nodes=1", "", "does not divide")):
       with self.subTest(opts=opts, head=head, body=body), self.assertRaisesRegex(ValueError, why):
         self.with_options(opts, head, body)
+
+  def test_sbatch_options_not_worked_out_say_why(self):
+    """Set, but with a placeholder that is nothing of the run: that is said, not that the option is not set."""
+    for opts, body, why in ((["--mem={nosuch}G"], "{sbatch:mem}", r"\{sbatch:mem\} is \{nosuch\}G in the configuration's sbatch options: unknown placeholder \{nosuch\}"),
+                            (["--mem={max(nosuch, 4)}"], "", r"unknown placeholder \{nosuch\}"),  # (else it went to Slurm as written)
+                            (["--mem={sbatch:qos}G"], "", r"\{sbatch:mem\} is .*: unknown placeholder \{sbatch:qos\}: no --qos")):
+      with self.subTest(opts=opts), self.assertRaisesRegex(ValueError, why):
+        self.with_options(opts, "--nodes=1", body)
+    with self.assertRaisesRegex(ValueError, r"\{sbatch:mem\}: an sbatch option of the configuration goes in the job script"):
+      self.load(HEAD + '[axes]\nn = [1]\n[[output]]\nname = "o"\npath = "o_{sbatch:mem}.txt"\n')
+
+  def test_run_vars_worked_out_with_the_job_script(self):
+    """A run var may use an sbatch option, {ntasks}, a computed value, arithmetic; one that does not work out: an error
+    where it is used, none where it is not; a text in braces that is nothing of the run stays."""
+    s = self.load(HEAD + 'tasks = 8\n[axes]\nn = [8]\n[computed]\nhalf = "ntasks / 2"\n',
+                  JOB.replace("--nodes=1", "--cpus-per-task={threads}").replace("--n {n}", "{threads} {per} {two} {awk}"))
+    vals = {"n": 8, "prefix": "/p", "launcher": "srun", "threads": "{sbatch:cpus_per_task}", "per": "{half * 2}", "two": "{n * 2}-{per}",
+            "awk": "{print}", "bad": "{sbatch:qos}"}
+    sc = s.script_of(vals, options=["-c 6"], runvars=["threads", "per", "two", "awk", "bad"])
+    self.assertIn("--cpus-per-task=6", sc["sbatch"])
+    self.assertIn("/bin/demo 6 8 16-8 {print}\n", sc["text"])
+    s = self.load(HEAD + "[axes]\nn = [8]\n", JOB.replace("--n {n}", "{bad}"))
+    with self.assertRaisesRegex(ValueError, r"\{bad\} is \{sbatch:qos\} in the configuration's run vars: unknown placeholder \{sbatch:qos\}: no --qos"):
+      s.script_of(vals, options=["-c 6"], runvars=["bad"])
 
   def test_tasks_per_run_is_the_arithmetic_of_placeholders(self):
     for tasks, want in (("{min(n, prod(g))}", 8), ("min({n}, prod({g}))", 8), ("min(n, prod(g)) * 2", 16), ("prod({k}) * {n} / 2", 16),

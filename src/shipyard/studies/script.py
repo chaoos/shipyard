@@ -1,11 +1,12 @@
 """Job scripts: # shipyard: for blocks, #SBATCH options, run layers, the wrapper script of a run."""
 
 from __future__ import annotations
+import functools
 import re
 import shlex
 from typing import TYPE_CHECKING
 
-from ..config import as_lines, run_table
+from ..config import as_lines, run_table, text_of
 from ..names import variant_dir
 from ..params import value_text
 from .keys import ANY_PH, EXPR_NAME, ENV_FILE, OWN_OPTIONS, SHORT_OPTIONS
@@ -21,6 +22,9 @@ if TYPE_CHECKING:
 # value's placeholders; outside such a block such a value is all of them, separated by spaces (for a loop of one's own)
 BLOCK_FOR = re.compile(r"^[ \t]*#[ \t]*shipyard:[ \t]*for[ \t]+(.*?)[ \t]*$")
 BLOCK_END = re.compile(r"^[ \t]*#[ \t]*shipyard:[ \t]*end[ \t]*$")
+
+
+OWN_NAME = re.compile(r"\b_b\d+_(?=[A-Za-z_])")  # (a var of a later code of a run group, by group_run's name: {_b1_NAME})
 
 
 def outside_blocks_of(text: str, code: str) -> bool:
@@ -80,15 +84,29 @@ def drop_skipped(text: str) -> str:
   return re.sub(r"(?m)^[ \t]*" + re.escape(SKIP_LINE) + r"[^\n]*\n?", "", text)
 
 
-def ph_names(text: str) -> set[str]:
+def ph_names(text: str) -> frozenset[str]:
   """The names a text's placeholders use ({a}, {a[0]}, {a * b})."""
+  return _ph_names(str(text))
+
+
+@functools.lru_cache(maxsize=4096)  # (the same texts, for every point)
+def _ph_names(text: str) -> frozenset[str]:
   out = set()
-  for m in ANY_PH.finditer(str(text)):
+  for m in ANY_PH.finditer(text):
     if m[2] is not None:
       out |= {n for n, _ in EXPR_NAME.findall(m[2])}
     elif m[4] is not None:
       out.add(m[4])
-  return out
+  return frozenset(out)
+
+
+def rename_ph(text: str, names: dict[str, str]) -> str:
+  """A text with other names in its placeholders ({old: new}), in arithmetic too."""
+  def one(m):
+    if m[2] is not None:
+      return "{" + EXPR_NAME.sub(lambda n: n[0].replace(n[1], names.get(n[1], n[1]), 1), m[2]) + "}"
+    return m[0].replace(m[4], names[m[4]], 1) if m[4] in names else m[0]
+  return ANY_PH.sub(one, str(text)) if names else str(text)
 
 
 def script_header_end(lines: list[str]) -> int:
@@ -165,6 +183,12 @@ def merge_options(opts: list[str]) -> list[str]:
   return list(out.values())
 
 
+def option_key(o: str) -> str:
+  """The long name of an sbatch option, however it is written (-c 8, -c8, --cpus-per-task=8, --cpus-per-task 8)."""
+  o = o.strip()
+  return re.split(r"[=\s]", o)[0] if o.startswith("--") else SHORT_OPTIONS.get(o[:2], o[:2])
+
+
 def resources_of(opts: list[str]) -> dict:
   """{nodes, ntasks, ntasks_from, time} of sbatch options (what the node-hours are estimated from, and {nodes},
   {ntasks}). ntasks_from: what gives the number of tasks, as Slurm counts them; None: nothing does (then ntasks is
@@ -204,6 +228,45 @@ def run_layers(cfg: Config, code: str, target: str, variant: str, needs_order: l
   out += [(f"codes.{d}.run", cfg.codes[d].get("run", {})) for d, _ in needs_order]
   out.append((f"codes.{code}.run", cfg.codes[code].get("run", {})))
   return out
+
+
+def group_layers(cfg: Config, target: str, builds: list[tuple]) -> list[tuple[str, dict]]:
+  """run_layers of the builds of a run ([(code, needs_order)]: one, or a run group's), each layer once, least specific
+  first: machine, environment, the codes they need, their codes (one another needs before it)."""
+  codes = dict.fromkeys([*(d for _, order in builds for d, _ in order), *(c for c, _ in builds)])
+  return run_layers(cfg, builds[0][0], target, "", [])[:2] + [(f"codes.{c}.run", cfg.codes[c].get("run", {})) for c in codes]
+
+
+def group_run(cfg: Config, target: str, builds: list[tuple], keep=()) -> dict:
+  """The run settings of the builds of a run ([(code, variant, needs_order, its build vars)]: one, or a run group's): {runs
+  (merge_run of each), layers (group_layers), owner {layer: the index of the build it is of}, options [(as written, layer,
+  with the names of vars)] (the sbatch options of all, one of each name), values, vars (the first build's run vars, then
+  those of vars), names [{a var of the build: its name there}]}. A placeholder in what a code sets is of its own run and
+  build vars: where a later build's differ from the first's, they go by a name of their own (_b1_NAME).
+  keep: the names that are the run's, or a value's, whatever build var has them."""
+  runs = [merge_run(run_layers(cfg, c, target, v, order)) for c, v, order, _ in builds]
+  layers = group_layers(cfg, target, [(c, order) for c, _, order, _ in builds])
+  has = [[w for w, _ in run_layers(cfg, c, target, v, order)] for c, v, order, _ in builds]
+  owner = {w: next(i for i, ws in enumerate(has) if w in ws) for w, _ in layers}
+  mine = [{**{k: (False, text_of(x)) for k, x in bv.items() if k not in keep}, **{k: (True, text_of(x)) for k, x in r["vars"].items()}}
+          for r, (*_, bv) in zip(runs, builds)]
+  names, values, rv = [{}], {}, {k: text_of(x) for k, x in runs[0]["vars"].items()}
+  for i, own in enumerate(mine[1:], 1):
+    new = {k for k, x in own.items() if mine[0].get(k) != x}
+    while more := {k for k, (run, x) in own.items() if run and k not in new and ph_names(x) & new}:  # (the same text, of others)
+      new |= more
+    names.append({k: f"_b{i}_{k}" for k in own if k in new})
+    for k, n in names[i].items():
+      (rv if own[k][0] else values)[n] = rename_ph(own[k][1], names[i]) if own[k][0] else own[k][1]
+  at = {o: w for w, t in layers for o in run_table(t, w).get("sbatch", [])}  # (the same one given again: the last)
+  opts = merge_options([o for w, t in layers for o in run_table(t, w).get("sbatch", [])])
+  name = lambda o: (lambda n: SHORT_OPTIONS.get(n, n))(o.split("=", 1)[0].strip())  # noqa: E731  (as merge_options)
+  before = [name(o) for o in merge_options([o for r in runs for o in r["sbatch"]])]
+  then = sorted(opts, key=lambda o: before.index(name(o)) if name(o) in before else len(before))
+  if {option_key(o): o for o in then} == {option_key(o): o for o in opts}:  # (the same ones win: in the order of the runs so far, each build's after the other's, else they are outdated)
+    opts = then
+  return {"runs": runs, "layers": layers, "owner": owner, "values": values, "vars": rv, "names": names,
+          "options": [(o, at[o], rename_ph(o, names[owner[at[o]]])) for o in opts]}
 
 
 def merge_run(layers: list[tuple[str, dict]]) -> dict:
