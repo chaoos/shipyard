@@ -411,8 +411,14 @@ class StudyPoints:
       return None
     return res
 
-  def script_of(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None, tree: list | None = None,
-                options=(), runvars=(), slurm=True) -> dict:
+  def script_of(self, values: dict, lenient=False, **how) -> dict:
+    """The job script of a run (fill_script), what is wrong with it said of which one (job_said)."""
+    with self.job_named():
+      out = self.fill_script(values, lenient, **how)
+    return {**out, "problem": out["problem"] and self.job_said(out["problem"])}
+
+  def fill_script(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None, tree: list | None = None,
+                  options=(), runvars=(), slurm=True) -> dict:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
     res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them,
     and {args}, the values used as flags), runtime (runtime_of), problem (lenient: what does not work out, though all it

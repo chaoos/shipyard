@@ -516,7 +516,27 @@ class ErrSpotTest(unittest.TestCase):
                      [{"css": '[data-s="repeats"]'}, {"css": '[data-s="warmup"]'}, {"css": '[data-s="scaling.over"]'}])
     self.assertEqual(self.spots("the job script, line 3: {nn}: unknown placeholder {nn}"), [{"css": '[data-s="script"]', "line": 3}])
     self.assertEqual(self.spots("no runs yet", "x: unknown placeholder {x}"), [None, {}])  # (the field with {x})
+    self.assertEqual(self.spots("sweep: tasks per run = abc(: not arithmetic", "sweep: tasks per run uses {n}, which vary within a run"), [{"css": '[data-s="tasks"]'}] * 2)
     self.assertEqual(self.spots('on.a"b env: a line'), [{"css": '[data-srow="on"][data-key="a\\"b"] [data-r="env"]'}])  # (no CSS.escape: no DOM)
+
+
+  def test_err_spot_of_several_job_scripts(self):
+    """Which one (job): its machines, or its number; its line; its tasks per run. One job script: none named."""
+    def job(*msgs):
+      return [[x.get("job"), x.get("line"), x["css"][9:-2], x["label"]] for x in run_js("form/spots.js", f"{list(msgs)!r}.map(m.errSpot)")]
+    self.assertEqual(job("the job script for daint, line 3: {nn}: unknown placeholder {nn}", "eiger n=1: job script for daint, eiger%gnu:12, line 14: x",
+                         "the job script for eiger%gnu:12: what each run runs", "the #SBATCH lines of the job script for daint use {n}, which vary",
+                         "sweep: the job script for no machine, line 2: x", "job script 2: tick the machines it is of (or remove it)"),
+                     [[{"on": ["daint"]}, 3, "script", "job script for daint, line 3"],
+                      [{"on": ["daint", "eiger%gnu:12"]}, 14, "script", "job script for daint, eiger%gnu:12, line 14"],
+                      [{"on": ["eiger%gnu:12"]}, None, "script", "job script for eiger%gnu:12"],
+                      [{"on": ["daint"]}, None, "script", "job script for daint"],
+                      [{"on": []}, 2, "script", "job script for no machine, line 2"],
+                      [{"n": 2}, None, "script", "job script 2"]])
+    self.assertEqual(job("*tasks per run* for daint ({n} / 2): x", "the job script for daint, line 2: {ntasks}: nothing else gives the number of tasks: set *tasks per run*, or …",
+                         "sweep: job script 2: tasks = abc(: x"),
+                     [[{"on": ["daint"]}, None, "tasks", "tasks per run for daint"]] * 2 + [[{"n": 2}, None, "tasks", "tasks per run of job script 2"]])
+    self.assertEqual(job("the job script, line 3: x", "*tasks per run* (abc): x"), [[None, 3, "script", "job script, line 3"], [None, None, "tasks", "tasks per run"]])
 
 
 # A server for lib/draft.js in node: fetch answers each POST after 30 ms with its body (n: which call), or rejects as

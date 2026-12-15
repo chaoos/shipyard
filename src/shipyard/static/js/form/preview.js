@@ -8,7 +8,7 @@ import {helpFold, langOf} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {loadOutMatches} from '../runs/post.js';
 import {phCatalog, phFrom} from './editor.js';
-import {errHtml, formRuns, probHtml, rangeNoteHtml} from './fields.js';
+import {errHtml, formRuns, jobErrs, rangeNoteHtml} from './fields.js';
 import {autoPrograms, loadBuilds, profWarnHtml} from './jobs.js';
 import {markFields} from './marks.js';
 import {PH_GROUPS, PH_HELP, callPreviewHtml, runTry, srcCheckHtml} from './model.js';
@@ -46,7 +46,7 @@ export function pointsHtml() {
   const insts = new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance));
   const builds = insts.size ? `<div class="meta">→ ${insts.size} build${insts.size > 1 ? 's' : ''} (one per combination of the values used at compile time, per machine and variant)</div>` : '';
   return `${builds}<table class="runs ptable"><tr>${keys.map(k => `<th class="mono">{${esc(k)}}</th>`).join('')}<th></th></tr>${shown.map(r =>
-    `<tr>${keys.map(k => `<td class="mono">${esc(r.values[k] === undefined ? '' : valText(r.values[k]))}</td>`).join('')}<td>${r.problem ? `<span class="bad" title="${esc(r.problem)}">${esc(r.problem)}</span>` : ''}</td></tr>`).join('')}</table>
+    `<tr>${keys.map(k => `<td class="mono">${esc(r.values[k] === undefined ? '' : valText(r.values[k]))}</td>`).join('')}<td>${r.problem ? `<span class="bad" title="${esc(r.problem)}">${errHtml(r.problem)}</span>` : ''}</td></tr>`).join('')}</table>
     ${pts.length > shown.length ? `<div class="meta">… and ${pts.length - shown.length} more points</div>` : ''}`;
 }
 // ({launcher} on each machine of the study: it is the machine's)
@@ -79,14 +79,14 @@ export function previewHtml() {
   const tabs = [['script', 'job script'], ...Object.keys(p.files || {}).map(k => ['file:' + k, k]), ...(p.build ? [['build', 'the build (compile-time values)']] : []), ...((p.build && p.build.edits) || app.runSrc.out || app.runSrc.busy ? [['source', 'changes to the source']] : [])];
   if (!tabs.some(t => t[0] === app.runPrevTab)) app.runPrevTab = 'script';
   const text = app.runPrevTab === 'script' ? p.script : app.runPrevTab === 'build' ? buildText(p.build) : (p.files || {})[app.runPrevTab.slice(5)];
-  const t = app.runTest;
+  const t = app.runTest, probs = [...(p.problems || []), ...jobErrs(p)];
   return `<div class="row"><select id="sf-pick" style="max-width:100%">${opts.map(r => `<option value="${esc(key(r))}" ${key(r) === cur ? 'selected' : ''} ${r.problem ? 'disabled' : ''}>${esc(tT(r.target))} · ${esc(r.slug)}${r.rep > 1 ? ' · repeat ' + r.rep : ''}${r.problem ? ' (problem)' : ''}</option>`).join('')}</select>
       <button data-stest class="${runTestBusy ? 'busy' : ''}" ${runTestBusy || p.launcher !== 'slurm' ? 'disabled' : ''} title="${p.launcher === 'slurm' ? 'sbatch --test-only on the machine: whether Slurm accepts it, and when it would start (nothing runs)' : 'runs without Slurm (the shell launcher)'}">Test with Slurm</button></div>
     ${t ? `<div class="banner ${t.ok ? 'info' : 'err'}" style="margin:8px 0 0">${t.ok === null ? '' : t.ok ? '✓ ' : '✗ '}${esc(t.text)}</div>` : ''}
     <div class="meta" style="margin-top:6px">${esc(p.launcher === 'slurm' ? 'Slurm' : 'without Slurm (one after another)')} · ${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, <span title="${esc(p.res.ntasks_from ? 'from ' + p.res.ntasks_from : 'nothing gives the number of tasks: set tasks per run (Job script)')}">${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.ntasks_from ? '' : ' <span class="bad">(a guess)</span>'}</span>${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` · ≤ ${fmtH(p.node_hours)} node-hours` : ' · no --time: node-hours unknown'} · in <span class="mono">${esc(p.run_dir)}</span></div>
     ${p.res.aside ? `<div class="meta" style="color:var(--warn)">${esc(p.res.aside.replace(/^; /, ''))}</div>` : ''}
     ${p.dropped && p.dropped.length ? `<div class="meta" style="color:var(--warn)">left out (shipyard sets them): ${p.dropped.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}
-    ${(p.problems || []).length ? `<div class="banner err" style="margin:6px 0 0">${itemsHtml(p.problems, probHtml, 5)}</div>` : ''}
+    ${probs.length ? `<div class="banner err" style="margin:6px 0 0">${itemsHtml(probs, errHtml, 5)}</div>` : ''}
     <div class="tabs">${tabs.map(([k, l]) => `<a class="${app.runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
     ${app.runPrevTab === 'script' && p.job ? jobHtml(p) : app.runPrevTab === 'script' && pvMachines(p).length > 1 ? pvMachinesHtml(p) : app.runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${app.runPrevTab.startsWith('file:') ? langOf(app.runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
 }
@@ -209,7 +209,7 @@ function pvMachinesHtml(p) {
     return `<div class="pvm" style="margin:10px 0"><div class="row" style="gap:8px"><b class="mono">${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}</b>
         <span class="meta">${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'}${m.script ? ` · {launcher} = <code>${esc(m.launch) || '(empty)'}</code> · ${r.nodes} node${r.nodes !== 1 ? 's' : ''}, ${r.ntasks} task${r.ntasks !== 1 ? 's' : ''}${other ? ` · ${esc(m.slug)}${m.rep > 1 ? ' repeat ' + m.rep : ''} (the point picked has no run here)` : ''}` : ''}</span>
         <span style="margin-left:auto"></span>${cur ? '<span class="meta">picked: the other tabs show this one</span>' : m.script ? `<button class="small" data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}" title="Show its files, job array and test with Slurm in the other tabs">Pick</button>` : ''}</div>
-      ${m.script ? `${m.run_sbatch && m.run_sbatch.length ? `<div class="meta">sbatch: ${m.run_sbatch.map(o => `<code>${esc(o)}</code>`).join(' ')}</div>` : ''}<pre class="log" data-lang="sh" style="max-height:40vh">${esc(m.script)}</pre>` : `<div class="banner err">${esc(m.launch_error)}</div>`}</div>`;
+      ${m.script ? `${m.run_sbatch && m.run_sbatch.length ? `<div class="meta">sbatch: ${m.run_sbatch.map(o => `<code>${esc(o)}</code>`).join(' ')}</div>` : ''}<pre class="log" data-lang="sh" style="max-height:40vh">${esc(m.script)}</pre>` : `<div class="banner err">${errHtml(m.launch_error)}</div>`}</div>`;
   }).join('');
 }
 // the study's changes to the source (markers filled in, scripts run) for the run picked, tried on a throwaway copy of the code
@@ -235,7 +235,7 @@ function srcPrevHtml() {
   const head = `<div class="row" style="margin-top:6px"><button data-ssrctry class="${app.runSrc.busy ? 'busy' : ''}" ${app.runSrc.busy ? 'disabled' : ''}>${o ? 'Try again' : 'Try them on a copy of the source'}</button>
     <span class="meta">The markers filled in and the scripts run, one after another, for the run picked above, on a throwaway copy of the code at the commit its build uses: here, not on the machine (scripts: without the build's environment). The code's clone is not changed.</span></div>`;
   if (!o) return head + (app.runSrc.busy ? '<p class="meta pulse">trying…</p>' : '');
-  if (o.error) return head + `<div class="banner err">${esc(o.error)}</div>`;
+  if (o.error) return head + `<div class="banner err">${errHtml(o.error)}</div>`;
   const steps = o.steps.map((x, i) => {
     const out = x.output && x.output.trim() ? textView(esc(x.output.trim()), 'style="max-height:20vh"') : '';
     const changed = x.diff && x.diff.trim();

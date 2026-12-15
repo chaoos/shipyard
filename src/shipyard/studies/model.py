@@ -220,7 +220,11 @@ class Study(StudyViews, StudyChecks, StudyPoints):
       if k not in self.units:
         self.units.append(k)
     self.solo = list(dict.fromkeys(c for c, v in self.builds if (c, v) not in self.group_of))  # (the codes with builds that run alone)
-    self.read_scripts(sc)
+    # the job scripts of some machines ([[job]]): each a study of its own as their runs see it (job_study); the
+    # study's own job script: of the other machines
+    self.job, self.root, self.script_file, self._jobs, self.jobs = 0, None, None, {}, []
+    self.jobs = self.check_jobs(d.get("job", []))
+    self.read_scripts(sc, f" for {self.job_label(0)}" if self.jobs else "")
     # the files of each run
     self.files = []
     rows = list(d.get("files", []))
@@ -294,15 +298,12 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     self.recipes = {}  # (the recipes of the instances worked out: shipyard.runs keeps them)
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: shipyard.runs looks)
     self.one_run_names = [n for n in d.get("one_run", []) if n != "code"] if isinstance(d.get("one_run", []), list) else d.get("one_run")
-    # the job scripts of some machines ([[job]]): each a study of its own as their runs see it (job_study); the
-    # study's own job script: of the other machines
-    self.job, self.root, self.script_file, self._jobs, self.jobs = 0, None, None, {}, []
-    self.check_scripts()
-    self.jobs = self.check_jobs(d.get("job", []))
+    with self.job_named():
+      self.check_scripts()
     for k in range(1, len(self.jobs) + 1):
       j = self.job_study(k)
       if j.script_problem and not self.script_problem:
-        self.script_problem = f"the job script for {self.job_label(k)}: {j.script_problem}"
+        self.script_problem = j.script_problem
 
   def check_scripts(self):
     """The job scripts as the values in one run and the run groups need them; the problems of each (script_problem:
@@ -318,6 +319,8 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     self.group_problems = {k: self.group_view(k).script_problem for k in range(len(self.groups))}  # (each group's job script)
     self.script_problem = next((f"{c}: {x}" if len(self.units) > 1 else x for c, x in self.script_problems.items() if x), None) or next(
       (f"{self.group_name(k)}: {x}" if len(self.units) > 1 else x for k, x in self.group_problems.items() if x), None)  # (its runs are not submitted while there is one)
+    if self.script_problem:
+      self.script_problem = self.job_said(self.script_problem, True)
     self.views = {}  # (made again with these)
 
   def read_script(self, rel, who="") -> str:

@@ -654,7 +654,38 @@ class StudyDefinitionTest(unittest.TestCase):
     # its job script's problem is the study's, said of which
     s = self.load(two + '[[job]]\nmachines = ["local%other"]\nscript = "job2.sh"\n',
                   files={"job2.sh": "#!/bin/bash\n#SBATCH --nodes=1\n{launcher} {prefix}/bin/demo --n {n}\n"})
-    self.assertTrue(s.script_problem.startswith("the job script for local%other: "), s.script_problem)
+    self.assertTrue(s.script_problem.startswith("the job script for local%other loads no environment"), s.script_problem)
+
+  def test_a_problem_names_its_job_script(self):
+    """Of several job scripts the one it is of, the study's own too; of one: as ever."""
+    one = 'code = "demo"\ntargets = ["local%default", "local%other"]\nscript = "job.sh"\n[axes]\nn = [1]\n'
+    two = one + '[[job]]\nmachines = ["local%other"]\nscript = "job2.sh"\n'
+    def said(toml, script=JOB, other=JOB, target="local%other"):
+      try:
+        s = self.load(toml, script, {"job2.sh": other})
+        return s.script_problem or s.for_target(target).script_of({"n": 1, "launcher": "srun", "prefix": "/p"}, lenient="tasks" in toml)["problem"] or ""
+      except ValueError as e:
+        return str(e).removeprefix(f"{self.last.name}: ")
+    bad = {"a line": (JOB.replace("--nodes=1", "--nodes={nodes}"), "the job script", ", line 2: {nodes}: nothing else gives the number of nodes"),
+           "a line, unknown": (JOB.replace("--nodes=1", "--nodes={max(2, nosuch)}"), "the job script", ", line 2: {max(2, nosuch)}: unknown placeholder {nosuch}"),
+           "its text": (JOB.replace("--n {n}", "--n {nosuch}"), "job script", ": unknown placeholder {nosuch} "),
+           "no {env}": (JOB.replace("{env}\n", ""), "the job script", " loads no environment"),
+           "{env} in a line": (JOB.replace("{env}", "true && {env}"), "the job script", ", line 4: {env} stands on a line of its own"),
+           "capture": (JOB + "shipyard_capture true\n", "the job script", ", line 6: shipyard_capture"),
+           "nothing run": ("#!/bin/bash\n#SBATCH --nodes=1\n", "the job script", " runs nothing")}
+    for what, (text, pre, post) in bad.items():
+      with self.subTest(what):
+        self.assertTrue(said(one, text).startswith(pre + post), said(one, text))
+        self.assertTrue(said(two, other=text).startswith(f"{pre} for local%other{post}"), said(two, other=text))
+        self.assertTrue(said(two, text, target="local%default").startswith(f"{pre} for local%default{post}"), said(two, text, target="local%default"))
+    self.assertTrue(said(one.replace("[axes]", 'tasks = "{n} / 2"\n[axes]')).startswith("*tasks per run* ({n} / 2): "))
+    self.assertTrue(said(two + 'tasks = "{n} / 2"\n').startswith("*tasks per run* for local%other ({n} / 2): "))
+    self.assertTrue(said(two + 'tasks = "{n}"\n', other=JOB.replace("--nodes=1", "--ntasks=2")).startswith("*tasks per run* for local%other ({n}) gives 1 tasks, the job script's "))
+    self.assertIn("but the job script for local%other has no {args}", said(two + '[[use]]\nvalue = "n"\nas = "flag"\ntext = "-n {}"\n', JOB.replace("--n {n}", "{args}")))
+    self.assertIn("but the job script for local%default has no {args}", said(two + '[[use]]\nvalue = "n"\nas = "flag"\ntext = "-n {}"\n', other=JOB.replace("--n {n}", "{args}")))
+    self.assertIn("the #SBATCH lines of the job script for local%other use {n}", said(two.replace("[axes]", 'one_run = ["n"]\n[axes]'), other=JOB.replace("--nodes=1", "--nodes={n}")))
+    both = one + '[[job]]\nmachines = ["local%default", "local%other"]\nscript = "job2.sh"\n'  # (none left for the study's own)
+    self.assertTrue(said(both, JOB.replace("{env}\n", "")).startswith("the job script for no machine loads no environment"))
 
   # trials
   def test_try_values_and_trial_view(self):
@@ -713,6 +744,9 @@ class StudyPlanTest(unittest.TestCase):
                  "{launcher} {demo.prefix}/bin/demo --n {n * sbatch:cpus_per_task}\n# shipyard: end\n")
     sb.add_study("notasks", HEAD + "[axes]\nn = [1, 2]\n",
                  "#!/bin/bash\n#SBATCH --gpus=4\n{env}\nmpirun -n {ntasks} {prefix}/bin/demo --n {n}\n")
+    sb.add_study("notasks2", 'code = "demo"\ntargets = ["local%default", "local%other"]\nscript = "job.sh"\n[axes]\nn = [1]\n'
+                             '[[job]]\nmachines = ["local%other"]\nscript = "job2.sh"\n', JOB)
+    (sb.studies / "notasks2" / "job2.sh").write_text("#!/bin/bash\n#SBATCH --gpus=4\n{env}\nmpirun -n {ntasks} {prefix}/bin/demo --n {n}\n")
     sb.add_study("noenv", HEAD + "[axes]\nn = [1, 2]\n", "#!/bin/bash\n#SBATCH --nodes=1\n{launcher} {prefix}/bin/demo --n {n}\n")
     sb.add_study("placeholder", HEAD + "[axes]\nn = [1, 2]\n", JOB.replace("--n {n}", "--n {n} {nosuch}"))
     sb.add_study("reread", HEAD + "[axes]\nn = [1]\n", JOB)
@@ -865,6 +899,12 @@ class StudyPlanTest(unittest.TestCase):
     self.assertTrue(all("needs the number of tasks" in r["problem"] for r in p["runs"]))
     self.assertEqual((p["builds"], p["node_hours"], p["arrays"]), ([], {}, 0))
     self.assertEqual(len(p["problems"]), 2)
+
+  def test_nothing_gives_the_tasks_of_one_job_script(self):
+    """Two job scripts: the problem says whose number of tasks is missing."""
+    ps = {r["target"]: r["problem"] for r in self.plan("notasks2")["runs"]}
+    self.assertIsNone(ps["local%default"])
+    self.assertIn("the job script for local%other ({ntasks}) needs the number of tasks, and nothing gives it: set *tasks per run* ", ps["local%other"])
 
   def test_a_job_script_problem_is_in_the_plans_problems(self):
     p = self.plan("noenv")

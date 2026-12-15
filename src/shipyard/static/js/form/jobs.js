@@ -139,7 +139,7 @@ export const profWarnHtml = () => app.runPrev && (app.runPrev.warnings || []).le
 function profCheckHtml(k = 0) {
   const o = profOf(k).out;
   if (!o) return '';
-  if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
+  if (o.error) return `<div class="banner err" style="margin:6px 0 0">${errHtml(o.error)}</div>`;
   return `<div style="margin-top:6px">${o.results.map(r => `<div>${r.ok ? '<span class="good">✓</span>' : '<span class="bad">✗</span>'} <b>${esc(tT(r.target))}</b>: ${r.ok ? `<code>${esc(r.path)}</code> <span class="meta">${esc(r.version)}</span>`
     : `<span class="bad">no ${esc(o.tool)} there</span> <span class="meta">— load it in setup (a module), or ask the machine's admins${r.text ? ': ' + esc(r.text) : ''}</span>`}${r.uenv ? ` <span class="meta" title="it looked inside the uenv the runs have (#SBATCH --uenv, --view)">(in <code>${esc(r.uenv)}</code>)</span>` : ''}</div>`).join('')}</div>`;
 }
@@ -169,7 +169,7 @@ export function buildsHtml(f = app.runForm) {
   const o = app.runBuilds.out;
   if (!o && !formRuns(f)) return '<p class="meta">No builds: no runs yet (choose a code and machines).</p>';
   if (!o) return `<p class="meta${app.runBuilds.busy ? ' pulse' : ''}">${app.runBuilds.busy ? 'looking…' : ''}</p>`;
-  if (o.error) return `<div class="banner err">${esc(o.error)}</div><button class="small" data-sbreload>Look again</button>`;
+  if (o.error) return `<div class="banner err">${errHtml(o.error)}</div><button class="small" data-sbreload>Look again</button>`;
   const bs = o.builds || [], todo = bs.filter(b => !['up to date', ...BUILD_BUSY].includes(b.state) && !b.error);
   const n = s => bs.filter(b => b.state === s).length;
   const head = `<div class="row" style="margin:6px 0">
@@ -241,7 +241,7 @@ export function progsHtml() {
   const head = sw + `<div class="row" style="margin-top:6px"><button class="small${app.runProgs.busy ? ' busy' : ''}" data-sprogs ${app.runProgs.busy ? 'disabled' : ''} title="Look on the machine what the build has installed (what a study's snapshot takes)">${o ? 'Look again' : 'Programs in the build'}</button>
     <span class="meta">${o && !o.error ? `${esc(o.instance)} on ${esc(tT(o.target))}` : 'what is in {prefix} of the build on the machine: a click writes it into the job script'}</span></div>`;
   if (!o) return head + wait;
-  if (o.error) return head + wait + `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
+  if (o.error) return head + wait + `<div class="banner err" style="margin:6px 0 0">${errHtml(o.error)}</div>`;
   // (the placeholder in the job script shown: in a run group's, the code's, or the build's when it has several there)
   const u = curUnit(app.runForm || {}), [bc] = (cur || '').split(':');
   const phOf = ph => !cur || u.group === undefined || !u.builds.includes(cur) ? ph : u.builds.filter(x => x.split(':')[0] === bc).length > 1 ? `${cur}.${ph}` : `${bc}.${ph}`;

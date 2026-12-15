@@ -240,9 +240,6 @@ export function wireRunView() {
     const sft = t.closest('[data-sftab]');
     if (sft && $('#study-form')) {
       showFormTab(sft.dataset.sftab);
-      const fe = sft.dataset.sffield && $(`#study-form [data-s="${sft.dataset.sffield}"]`);
-      const jb = fe && fe.closest('.jbody[hidden]'); if (jb) jobToggle(+jb.dataset.jbody, true);
-      if (fe) { fe.scrollIntoView({block: 'center'}); fe.focus(); }
       return;
     }
     if (t.closest('[data-ssrcprev]') && $('#study-form')) {

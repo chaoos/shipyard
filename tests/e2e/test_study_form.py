@@ -147,6 +147,20 @@ class StudyFormTest(PageTest):
     for name in ("twojobs", "rmjobs"):  # (a job script of its own for local%other)
       sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML)
       (sb.studies / name / "job.other.sh").write_text(OTHER_JOB)
+    for name, bad in (("jobline", "--nodes={max(1, nosuch)}"), ("jobtasks", "--nodes=1")):  # (a problem of its own)
+      sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML + ('  tasks = "{n} / 4"\n' if name == "jobtasks" else ""))
+      (sb.studies / name / "job.other.sh").write_text(OTHER_JOB.replace("--nodes=1", bad))
+    for name in ("jobedit", "jobempty"):
+      sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML)
+      (sb.studies / name / "job.other.sh").write_text(OTHER_JOB)
+    sb.add_study("onetasks", TWO_TARGETS.format(name="onetasks").replace(', "local%other"', "").replace("  [axes]", '  tasks = "{n} / 4"\n\n  [axes]'))
+    sb.add_study("inexpr", TWO_TARGETS.format(name="inexpr").replace(', "local%other"', "") + """
+      [[files]]
+      name = "input.txt"
+      source = "input.txt"
+      fill = true
+      """)
+    (sb.studies / "inexpr/input.txt").write_text("a = {n}\nb = ${nosuch} {{nosuch}} {min(n, nosuch)}\n")
 
   # helpers
   def settings(self, study, tab=None):
@@ -426,7 +440,7 @@ class StudyFormTest(PageTest):
     expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).not_to_have_class(HASERR)
     # (the problem in the preview links to the field)
     self.tab(pg, "preview")
-    link = pg.locator('#sf-preview a[data-sffield="tasks"]')
+    link = pg.locator("#sf-preview a", has_text=re.compile("^tasks per run$")).first
     expect(link).to_be_visible()
     link.click()
     expect(tab).to_have_class(ON)
@@ -1243,7 +1257,7 @@ class StudyFormTest(PageTest):
     caret.click()
     expect(body).to_be_hidden()
     self.tab(pg, "preview")
-    link = pg.locator('#sf-preview a[data-sffield="tasks"]')
+    link = pg.locator("#sf-preview a", has_text=re.compile("^tasks per run$")).first
     expect(link).to_be_visible()
     link.click()
     expect(pg.locator('.stabs [data-sftab="script"]')).to_have_class(ON)
@@ -1251,6 +1265,91 @@ class StudyFormTest(PageTest):
     expect(caret).to_have_text("▾")
     expect(field).to_be_focused()
     expect(pg.locator('[data-sfpanel="script"] [data-jbody="1"]')).to_be_hidden()  # (only the one with the field)
+
+  # a problem of one of several job scripts: named, its link, its marks
+  def selected(self, field):
+    return field.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)")
+
+  def test_problem_of_a_job_script_from_the_runs_page(self):
+    """The problem of job script 2 on the Runs tab names it; its link opens that one, its line there selected (the
+    unknown name in it), and only it is marked."""
+    pg = self.open("#/runs/jobline")
+    prob = pg.locator("#run-view td .bad", has_text="nosuch").first
+    expect(prob).to_contain_text("the job script for local%other, line 2: ")
+    prob.locator("a.errgo").click()
+    card = pg.locator('#study-form [data-jcard="1"] textarea[data-j="script"]')
+    expect(card).to_be_focused()
+    self.assertEqual(self.selected(card), "nosuch")
+    expect(card).to_have_class(FERR)
+    expect(pg.locator('#study-form textarea[data-s="script"]')).not_to_have_class(FERR)
+    expect(pg.locator('#study-form .stabs [data-sftab="script"]')).to_have_class(HASERR)
+    expect(pg.locator('#study-form [data-jbody="0"]')).to_be_hidden()
+
+  def test_tasks_per_run_from_the_runs_page(self):
+    """'tasks per run' of a problem on the Runs tab: Settings, Job script, the field focused; of several job scripts
+    the one it is of."""
+    for study, css, other in (("onetasks", '[data-s="tasks"]', None), ("jobtasks", '[data-jcard="1"] [data-j="tasks"]', '[data-s="tasks"]')):
+      with self.subTest(study):
+        pg = self.open(f"#/runs/{study}")
+        pg.locator("#run-view td .bad a", has_text=re.compile("^tasks per run$")).first.click()
+        expect(pg.locator('#study-form .stabs [data-sftab="script"]')).to_have_class(ON)
+        field = pg.locator(f"#study-form {css}")
+        expect(field).to_be_focused()
+        expect(field).to_have_class(FERR)
+        if other:
+          expect(pg.locator(f"#study-form {other}")).not_to_have_class(FERR)
+
+  def test_problem_of_a_job_script_in_the_form(self):
+    """Typed into job script 2 (and, after, script 1): the preview's problem names it, its mark and link are its own."""
+    pg = self.settings("jobedit", "script")
+    one, two = pg.locator('#study-form textarea[data-s="script"]'), pg.locator('[data-jcard="1"] textarea[data-j="script"]')
+    put = "(e, [a, b]) => { e.value = e.value.replace(a, b); e.dispatchEvent(new Event('input', {bubbles: true})); }"
+    two.evaluate(put, ["--nodes=1", "--nodes={nodes}"])
+    expect(two).to_have_class(FERR)
+    expect(one).not_to_have_class(FERR)
+    expect(pg.locator('[data-jcard="1"] .fielderr[data-fmark]')).to_contain_text("the job script for local%other, line 2: {nodes}")
+    self.tab(pg, "preview")
+    pg.locator("#sf-preview a.errgo").first.click()
+    expect(two).to_be_focused()
+    self.assertEqual(self.selected(two), "#SBATCH --nodes={nodes}")
+    two.evaluate(put, ["--nodes={nodes}", "--nodes=1"])
+    expect(two).not_to_have_class(FERR)
+    one.evaluate(put, ["--nodes=1", "--nodes={nodes}"])
+    expect(one).to_have_class(FERR)
+    expect(two).not_to_have_class(FERR)
+    self.tab(pg, "preview")
+    expect(pg.locator("#sf-preview a.errgo").first).to_contain_text("job script for local%default, line 2")
+
+  def test_empty_job_script_refused_by_save(self):
+    """Save of an empty job script 2: refused, its link goes to that one."""
+    pg = self.settings("jobempty", "script")
+    self.refusals_expected(pg)
+    two = pg.locator('[data-jcard="1"] textarea[data-j="script"]')
+    two.evaluate("e => { e.value = ''; e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    self.save(pg)
+    expect(self.banner_err(pg)).to_contain_text("the job script for local%other: what each run runs")
+    self.banner_err(pg).locator("a.errgo").click()
+    expect(two).to_be_focused()
+
+  def test_unknown_name_in_an_expression_is_selected(self):
+    """{min(n, nosuch)} of an input file: the link selects the name in it (not ${nosuch}, {{nosuch}})."""
+    pg = self.settings("inexpr", "preview")
+    pg.locator("#sf-preview a.errgo").first.click()
+    area = pg.locator('#study-form [data-srow="files"] [data-r="text"]')
+    expect(area).to_be_focused()
+    self.assertEqual(self.selected(area), "nosuch")
+    self.assertEqual(area.evaluate("e => e.value.slice(0, e.selectionStart)").split("\n")[-1], "b = ${nosuch} {{nosuch}} {min(n, ")
+
+  def test_programs_error_links_to_its_field(self):
+    """Programs in the build, with no run without a problem: 'tasks per run' is a link there too, no asterisks."""
+    pg = self.settings("onetasks", "script")
+    self.refusals_expected(pg)
+    pg.locator("[data-sprogs]").click()
+    err = pg.locator("#sf-progs .banner.err")
+    expect(err).to_contain_text("tasks per run ({n} / 4)")
+    expect(err).not_to_contain_text("*")
+    err.locator("a", has_text="tasks per run").click()
+    expect(pg.locator('#study-form [data-s="tasks"]')).to_be_focused()
 
   def test_untick_machine_gives_it_back_to_job_script_1(self):
     """A machine unticked in the job script that has it goes back to job script 1 (not saved: the form changed)."""

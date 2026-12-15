@@ -3,6 +3,7 @@
 // remembered per machine and build until the job script, environment or build changes. Run…, Try… and Run again
 // ask first while a machine is not verified (verifyGate)
 import {app} from '../app.js';
+import {errHtml} from '../form/fields.js';
 import {isFailed, placeholder} from '../lib/load.js';
 import {buildT, cT, instT, mT, specWord, tT, targetHtml} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
@@ -90,7 +91,7 @@ function verifyShow(u) {  // (a state clicked: all of it, in a modal)
       <p>Connect it: the page's connections (the machine, Connect), or in a terminal <code>shipyard connect ${esc(specWord('machines', m))}</code>${o.hint ? `; a host that asks for a password or MFA: <code>${esc(o.hint)}</code>` : ''}. Then Verify.</p>`
     : u.result ? `${u.state === 'outdated' ? '<p class="meta">The job script, the environment or the build changed since this check: Verify again.</p>' : ''}${verifyResultHtml(u.result)}`
     : `<p>${esc(VERIFY_TIP[u.state] || '')}${u.not_built.length ? ` It is not built yet (${esc(u.not_built.map(buildT).join(', '))}): build it first (tab Builds).` : ''}</p>
-      ${u.programs.length ? `<p>What it would check: ${u.programs.map(p => `<code>${esc(p.word)}</code> (line ${p.line}${p.why ? ': ' + esc(p.why) : ''})`).join(', ')}</p>` : `<p class="cellerr">${esc(u.problem || 'no program found')}</p>`}`;
+      ${u.programs.length ? `<p>What it would check: ${u.programs.map(p => `<code>${esc(p.word)}</code> (line ${p.line}${p.why ? ': ' + esc(p.why) : ''})`).join(', ')}</p>` : `<p class="cellerr">${esc((u.problem || 'no program found').replace(/\*([^*]+)\*/g, '$1'))}</p>`}`;
   const dl = document.createElement('dialog');
   dl.className = 'ask wide';
   dl.innerHTML = `<form method="dialog"><h4>${targetHtml(u.target)} <span class="mono meta">${esc(instT(u.instance))}</span> <span class="badge ${cls(st)}">${esc(st)}</span> ${last}</h4>
@@ -115,7 +116,7 @@ export function verifyHtml(d) {
     ${us.map((u, i) => {
       const busy = verifyBusy(v, u), st = verifyShown(u, busy);
       return `<tr><td>${targetHtml(u.target)}</td>${multi ? `<td class="mono">${esc(cT(u.code))}</td>` : ''}<td class="mono">${esc(instT(u.instance))}${u.not_built.length ? ` <span class="meta" title="Build it first (tab Builds): nothing to verify before">(not built)</span>` : ''}</td>
-        <td class="mono">${u.programs.map(p => `<span title="the job script, line ${p.line}${p.why ? ': ' + esc(p.why) : ''}">${esc(p.word)}</span>`).join('<br>') || `<span class="cellerr">${esc(u.problem || 'none found')}</span>`}</td>
+        <td class="mono">${u.programs.map(p => `<span title="the job script, line ${p.line}${p.why ? ': ' + esc(p.why) : ''}">${esc(p.word)}</span>`).join('<br>') || `<span class="cellerr">${u.problem ? errHtml(u.problem) : 'none found'}</span>`}</td>
         <td>${busy ? `<span class="badge ${cls(st)}" title="${esc(VERIFY_TIP.checking)}">checking …</span>` : `<a data-vshow="${i}" style="cursor:pointer" title="${esc(VERIFY_TIP[st] || '')}"><span class="badge ${cls(st)}">${esc(st)}</span>${u.result && u.result.warnings && !u.offline ? ` <span class="badge s-not-verified" title="${u.result.warnings} warning(s): click">⚠ ${u.result.warnings}</span>` : ''}</a>`}</td>
         <td class="meta" data-sort="${u.at || 0}">${agoT(u.at)}</td>
         <td><button class="small${busy ? ' busy' : ''}" data-verify="${i}" ${busy ? 'disabled' : ''} title="Verify on ${esc(tT(u.target))} only">Verify</button></td></tr>`;

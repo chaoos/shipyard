@@ -403,7 +403,7 @@ class Submitting:
       what = inside if inside.startswith("(") else (f"its {Path(p).parent.name}/ has: {', '.join(inside.split())}" if inside.split()
                                                     else f"it has no {Path(p).parent.name}/ or it is empty")
       why[p] = (f"{wanted[p]}: not in build {build_id} ({Path(p).name} is not there; {what}). "
-                f"The job script names a program the build does not install: correct its name, or the build")
+                + s.job_said("The job script names a program the build does not install: correct its name, or the build"))
     out = {}
     for row, rr in resolved:
       bad = [why[p] for _, p in program_paths(s, rr["values"]) if p in why]

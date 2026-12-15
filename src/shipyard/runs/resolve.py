@@ -99,7 +99,7 @@ class Resolving:
           commits[(c, v, ref)] = (None, str(e))
       return commits[(c, v, ref)]
     for t in every:
-      settings = {}  # (by the builds: a trial of some has those only)
+      settings, here = {}, g.for_target(t)  # (by the builds: a trial of some has those only)
       for p in points:
         problem, insts, res, every_inst = p["problem"], [], {}, []
         mine = bs
@@ -108,8 +108,8 @@ class Resolving:
           mine = [b for b in bs if b in have] or bs
           left = [c for c in dict.fromkeys(c for c, _ in bs if c not in {x for x, _ in mine}) if c in outside]
           if left and not problem:
-            problem = (f"{', '.join(left)} not tried, but the job script uses {'their' if len(left) > 1 else 'its'} placeholders "
-                       f"outside a # shipyard: for {left[0]} block (put {'their' if len(left) > 1 else 'its'} lines in one to try without {'them' if len(left) > 1 else 'it'})")
+            problem = here.job_said(f"{', '.join(left)} not tried, but the job script uses {'their' if len(left) > 1 else 'its'} placeholders "
+                                    f"outside a # shipyard: for {left[0]} block (put {'their' if len(left) > 1 else 'its'} lines in one to try without {'them' if len(left) > 1 else 'it'})")
         try:
           for c, v in bs:  # (each build's instance: a run of some of the points has those of its points, narrow_run)
             if problem:
@@ -128,7 +128,7 @@ class Resolving:
             if res.get("ntasks_from") is None and (t, k) not in launches:
               launches[(t, k)] = self.ntasks_user(g, t, settings[k])
             if res.get("ntasks_from") is None and launches[(t, k)]:
-              problem = (f"{launches[(t, k)]} needs the number of tasks, and nothing gives it: set *tasks per run*, {TASKS_BY}" + res.get("aside", ""))
+              problem = here.job_said(f"{launches[(t, k)]} needs the number of tasks, and nothing gives it: set *tasks per run*, {TASKS_BY}" + res.get("aside", ""))
         except ValueError as e:
           problem = str(e)
         inst = multi_inst(insts) + ("|" if len(insts) == 1 else "") if not problem else None  # (one: still a group's run)
@@ -176,8 +176,8 @@ class Resolving:
             if res.get("ntasks_from") is None and t not in launches:
               launches[t] = self.ntasks_user(s, t, settings)
             if res.get("ntasks_from") is None and launches[t]:
-              problem = (f"{launches[t]} needs the number of tasks, and nothing gives it: set *tasks per run* "
-                         f"(e.g. {{{(s.scaling or {}).get('over') or 'nodes'}}}), {TASKS_BY}" + res.get("aside", ""))
+              problem = s.for_target(t).job_said(f"{launches[t]} needs the number of tasks, and nothing gives it: set *tasks per run* "
+                                                 f"(e.g. {{{(s.scaling or {}).get('over') or 'nodes'}}}), {TASKS_BY}" + res.get("aside", ""))
           except ValueError as e:
             problem = str(e)
         for rep in range(1, s.repeats + 1):
@@ -422,8 +422,8 @@ class Resolving:
         raise ValueError(f"file {x['name']}: {e}") from None
       vary = s.one_run_dep | ({"point_dir"} if subs else set())
       if x["fill"] and ph_names(text) & vary:
-        raise ValueError(f"file {x['name']}: it uses {', '.join('{' + n + '}' for n in sorted(ph_names(text) & vary))}, which "
-                         "vary within a run (in one run): write what each value needs in the job script, inside its # shipyard: for block")
+        raise ValueError(s.job_said(f"file {x['name']}: it uses {', '.join('{' + n + '}' for n in sorted(ph_names(text) & vary))}, which "
+                                    "vary within a run (in one run): write what each value needs in the job script, inside its # shipyard: for block"))
       files[x["name"]] = fill(text, f"file {x['name']}") if x["fill"] else text
     for name, lines in sc["runtime"]["lines"].items():  # (values used as lines of a file: replaced, or added at its end)
       files[name] = set_lines(files.get(name, ""), lines)
@@ -433,7 +433,8 @@ class Resolving:
     if insts:  # ({CODE.env}: each build's env.sh and run settings)
       blocks = {sl: env_block((snap or {}).get(f"_env_sh:{sl}") or f"{root}/snapshots/b…/env.sh", env_of[sl], req_of[sl], code=sl)
                 for sl in insts}
-      sc["text"] = put_env(sc["text"], {env_token(sl): b for sl, b in blocks.items()})
+      with s.job_named():
+        sc["text"] = put_env(sc["text"], {env_token(sl): b for sl, b in blocks.items()})
       block = blocks[sl0]
       for sl in many:  # (several builds of a code: {CODE.env} as the page shows it, the first's; {CODE:VARIANT.env} each)
         blocks.setdefault(code_at[sl], blocks[sl])
@@ -441,7 +442,8 @@ class Resolving:
       env_sh = (snap or {}).get("_env_sh") or f"{root}/snapshots/b…/env.sh"  # (the plan: the snapshot not made yet)
       block = env_block(env_sh, run_env, req)
       blocks = None
-      sc["text"] = put_env(sc["text"], block)
+      with s.job_named():
+        sc["text"] = put_env(sc["text"], block)
     sc["text"] = add_capture(sc["text"], script_header_end)  # (shipyard_capture: its function, if the script uses it)
     files[RUN_SCRIPT] = sc["text"]
     groups = {"run": list(run_vals), "launch": [*(list(dict.fromkeys([*(f"{c}.env" for c in code_at.values()), *(f"{sl}.env" for sl in many)])) if insts else ["env"]),

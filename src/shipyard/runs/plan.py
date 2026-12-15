@@ -34,7 +34,7 @@ class Planning:
     left = [c for c in run.get("outside") or [] if c not in {x for x, _ in mine}]
     problem = (f"a run of {', '.join(dict.fromkeys(c for c, _ in mine))} only, but the job script uses the placeholders of "
                f"{', '.join(left)} outside a # shipyard: for {left[0]} block (put them in one)") if left else None
-    return multi_inst(mine) + ("|" if len(mine) == 1 else ""), problem
+    return multi_inst(mine) + ("|" if len(mine) == 1 else ""), problem and s.for_target(run["target"]).job_said(problem)
 
   COUNTED = (*UNDER_WAY, "completed")  # (a run that counts for its point: under way, or completed and current)
 
@@ -373,7 +373,7 @@ class Planning:
       for u in s.units:
         sv = j.unit_view(u)
         if isinstance(u, int):  # (two environments in one shell)
-          warnings += [(f"the job script for {s.job_label(j.job)}: " if s.jobs else "") + (f"{s.group_name(u)}: {x}" if len(s.units) > 1 else x)
+          warnings += [j.job_said(f"{s.group_name(u)}: {x}" if len(s.units) > 1 else x, True)
                        for x in env_levels(sv.script_text, sv.several)]
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in out_runs if r["instance"] and not r["problem"]}  # (warm-up repeats: an array per repeat)

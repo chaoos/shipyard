@@ -9,7 +9,7 @@ import {showScriptUnit} from '../runs/events.js';
 import {loadPost, postDirty} from '../runs/post.js';
 import {loadStudyForm, runToml} from '../runs/study.js';
 import {renderRun} from '../runs/view.js';
-import {jobToggle} from './jobs.js';
+import {jobToggle, jobsOf} from './jobs.js';
 import {showFormTab} from './preview.js';
 import {formDirty} from './read.js';
 import {errSpot} from './spots.js';
@@ -20,24 +20,33 @@ export function sfld(label, key, value, o = {}) {
     : `<input type="text" data-s="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}${o.list ? ` list="${o.list}"` : ''}>`;
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;
 }
-// The fields a problem names (*tasks per run*): a link to it (the field marked: form/marks.js)
-const FIELD_LINKS = {'tasks per run': ['script', 'tasks']};
-export const probHtml = text => esc(text).replace(/\*([^*]+)\*/g, (m, n) => FIELD_LINKS[n] ? `<a data-sffield="${FIELD_LINKS[n][1]}" data-sftab="${FIELD_LINKS[n][0]}" title="Go to the field">${n}</a>` : m);
+// The fields a problem names (*tasks per run*): a link to it (only: to it alone, also where what it lacks is named in
+// another; the field marked: form/marks.js)
+const FIELD_LINKS = ['tasks per run'];
+const probHtml = text => esc(text).replace(/\*([^*]+)\*/g, (m, n) => FIELD_LINKS.includes(n) ? `<a data-errgo="${esc(JSON.stringify({...errSpot(text), only: true}))}" title="Go to the field">${n}</a>` : m);
+// What finds an unknown name in a field: {name}, {name[0]}, or the name alone within an expression ({min(n, name)};
+// bare: the field is one, without braces); not ${name} (the shell's) nor {{name}} (as it is)
+function phRe(ph, bare) {
+  const n = ph.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), EXPR = '[\\w \\t[\\]().,+\\-*/%:]*';
+  return new RegExp(bare ? `\\b${n}\\b` : `(?<![\\$\\{])\\{${n}(?:\\[[^\\]]*\\])?\\}|(?<=(?<![\\$\\{])\\{${EXPR})(?<![\\w.:])${n}(?![\\w.:]|\\s*\\()(?=${EXPR}\\})`);
+}
+// The card of a job script a problem names (form/spots.js): 0 the study's own, also of machines that have none
+const jobCard = j => !j ? 0 : j.n ? j.n - 1 : jobsOf(app.runForm).findIndex(x => (x.machines || []).some(m => j.on.includes(m))) + 1;
 // The field of a spot (form/spots.js) in the form shown, and what to select in it: {el, a, b (the line, the placeholder
 // in it), tab}
 export function errField(sp) {
   const form = $('#study-form');
   if (!form) return null;
-  const re = sp.ph ? new RegExp(sp.bare ? `\\b${sp.ph.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b` : `\\{${sp.ph.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\[[^\\]]*\\])?\\}`) : null;
+  const re = sp.ph ? phRe(sp.ph, sp.bare) : null, card = jobCard(sp.job);
   let el = null;
-  if (sp.css) el = form.querySelector(sp.css);
+  if (sp.css) el = form.querySelector(card ? `[data-jcard="${card}"] ${sp.css.replace('data-s=', 'data-j=')}` : sp.css);
   else if (sp.row) {
     const rows = [...form.querySelectorAll(`[data-srow="${sp.row}"]`)], nameOf = x => ((x.querySelector(`[data-r="${sp.key || 'name'}"]`) || {}).value || '').trim();
     const r = (sp.names || [sp.name]).map(n => rows.find(x => nameOf(x) === n)).find(Boolean);
     el = r && (r.querySelector(`[data-r="${sp.field}"]`) || r.querySelector(`[data-r="${sp.key || 'name'}"]`));
   }
   if (!el && sp.or && (!sp.or.over || ((form.querySelector('[data-s="scaling.over"]') || {}).value || '').trim() === sp.or.over)) return errField(sp.or);
-  if ((!el || (re && !sp.line && !re.test(el.value || ''))) && re && !sp.bare) {  // (named nowhere, or not in the field named: the field that has it)
+  if ((!el || (re && !sp.line && !re.test(el.value || ''))) && re && !sp.bare && !sp.only && !sp.job) {  // (named nowhere, or not in the field named: the field that has it)
     el = [...form.querySelectorAll('textarea, input[type=text]')].find(e => re.test(e.value)) || el;
   }
   if (!el) return sp.tab ? {tab: sp.tab} : null;
@@ -50,6 +59,9 @@ export function errField(sp) {
 }
 // A problem's text, with a link to where it is in the form (errSpot)
 export const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp && !sp.soft ? ` <a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: ${sp.pp ? 'Post-process' : 'Settings'}, the field">→ ${esc(sp.label)}</a>` : ''); };
+// The problems of one of several job scripts in a preview whose run shown is another's (its runs', its machines'
+// launch_error): not among its problems
+export const jobErrs = p => !p || p.error ? [] : [...new Set([...(p.runs || []).map(r => r.problem), ...(p.machines || []).map(m => m.launch_error)].filter(x => x && (errSpot(x) || {}).job && !(p.problems || []).includes(x)))];
 export async function errGo(sp) {  // (Settings, the form, the field: the line or the placeholder selected)
   if (sp.pp) return ppGo(sp.pp, sp.ppfile);
   if (app.runTab !== 'settings' && !(app.runData && app.runData.error)) {

@@ -873,12 +873,22 @@ class StudyCheckTest(unittest.TestCase):
       ({"uses": [{"value": "n", "as": "patch", "patches": []}]}, ["uses", 0, "patches"], "varies"),
       ({"jobs": [{"machines": [], "script": "echo"}]}, ["jobs", 0, "machines"], "script"),
       ({"jobs": [{"machines": ["local%default"], "script": " "}]}, ["jobs", 0, "script"], "script"),
+      ({"script": "", "jobs": [{"machines": ["local%default"], "script": "echo"}]}, ["script"], "script"),
     ]
     for change, path, tab in cases:
       with self.subTest(change=change):
         r = self.y.study_check("demo", self.form(**change))
         self.assertEqual([(e["path"], e["tab"]) for e in r["errors"]], [(path, tab)], r["errors"])
         self.assertIsNone(r["toml"])
+
+  def test_an_error_of_the_forms_own_job_script_names_it(self):
+    """Where others are of some machines: its own machines; alone: as ever."""
+    jobs, two = [{"machines": ["local%other"], "script": "echo"}], ["local%default", "local%other"]
+    msg = lambda **change: self.y.study_check("demo", self.form(targets=two, **change))["errors"][0]["msg"]  # noqa: E731
+    self.assertTrue(msg(script="").startswith("the job script: what each run runs"))
+    self.assertTrue(msg(script="", jobs=jobs).startswith("the job script for local%default: what each run runs"))
+    self.assertTrue(msg(tasks="abc(").startswith("tasks per run = abc("))
+    self.assertTrue(msg(tasks="abc(", jobs=jobs).startswith("tasks per run for local%default = abc("))
 
 
 if __name__ == "__main__":

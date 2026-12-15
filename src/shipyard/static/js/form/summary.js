@@ -7,13 +7,14 @@ import {runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {formCheckOf} from './check.js';
 import {TAB_NAME} from './editor.js';
-import {axisValues, errHtml, probHtml, scalingBad, splitVals} from './fields.js';
+import {axisValues, errHtml, jobErrs, scalingBad, splitVals} from './fields.js';
 import {jobMachines, jobsOf, onScriptWide, profOf} from './jobs.js';
 import {countHtml, programSpots} from './marks.js';
 import {USE_KIND, useNames, useText} from './model.js';
 import {ptAdded, ptMark} from './patch.js';
 import {runPrevBusy, schedulePreview} from './preview.js';
 import {axisText, changeHtml, formChanges, normForm, profText, readStudyForm, scalingText} from './read.js';
+import {errSpot} from './spots.js';
 // the summary tab: the study as it is in the form (what runs, how many, with what), its problems, and what changed
 // the values a use selects that it does not use (its text has no {}, {NAME}, {NAME[i]}; a script written here: no $NAME)
 function useRefs(u) {
@@ -157,11 +158,11 @@ export function summaryHtml(f = readStudyForm()) {
   });
   for (const sp of programSpots(f)) missing.push(['script', `the program to run (PROGRAM in ${sp.label}, line ${sp.line})`, sp]);
   for (const [k, P] of Object.entries(app.runProf)) if (P.out && P.out.results && P.out.results.some(r => !r.ok)) missing.push(['script', `${P.out.tool} on ${P.out.results.filter(r => !r.ok).map(r => tT(r.target)).join(', ')}`]);
-  const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || [])] : [];
+  const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || []), ...jobErrs(p)] : [];
   const ck = formCheckOf(), ckErrs = ck ? ck.errors || [] : [];  // (what Save would refuse: form/check.js)
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w, sp]) => sp ? `<a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there">${esc(w)}</a>` : `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
-    : ckErrs.length ? `<div class="banner err">${itemsHtml(ckErrs, e => e.tab ? `${esc(e.msg)} <a class="errgo" data-sftab="${e.tab}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>` : errHtml(e.msg), 6)}</div>`
-    : probs.length ? `<div class="banner err">${itemsHtml(probs, probHtml, 6)}</div>`
+    : ckErrs.length ? `<div class="banner err">${itemsHtml(ckErrs, e => e.tab && !(errSpot(e.msg) || {}).job ? `${esc(e.msg)} <a class="errgo" data-sftab="${e.tab}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>` : errHtml(e.msg), 6)}</div>`
+    : probs.length ? `<div class="banner err">${itemsHtml(probs, errHtml, 6)}</div>`
     : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${app.runTest ? ` · Slurm test: ${esc(app.runTest.ok ? 'accepted' : app.runTest.ok === false ? 'refused' : app.runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
   const warns = !missing.length && p && (p.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(p.warnings, errHtml)}</div>` : '';

@@ -158,8 +158,8 @@ class StudyChecks:
     """Values used as flags: each job script with {args} (where they go)."""
     for c in self.codes:
       if any(u["as"] == "flag" and u.get("code") in (None, c) for u in uses) and "{args}" not in self.scripts[c]:
-        raise ValueError(f"{self.name}: values are used as flags, but the job script{' of ' + c if self.multi else ''} has no "
-                         f"{{args}} (where they go: e.g. {{launcher}} {{prefix}}/bin/program {{args}})")
+        raise ValueError(self.job_said(f"{self.name}: values are used as flags, but the job script{' of ' + c if self.multi else ''} has no "
+                                       f"{{args}} (where they go: e.g. {{launcher}} {{prefix}}/bin/program {{args}})"))
 
   def check_profile(self, d) -> dict | None:
     """[profile]: tool (nsys, ncu, custom), command (the whole: the tool and its options; empty: the tool's default;
@@ -186,8 +186,8 @@ class StudyChecks:
     if not isinstance(collect, list) or not all(isinstance(x, str) for x in collect):
       raise ValueError(f"{self.name}: profile: collect = [patterns of its reports]")
     if any("{profile}" not in x for x in self.scripts.values()):
-      raise ValueError(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
-                       f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)")
+      raise ValueError(self.job_said(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
+                                     f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)"))
     return {"tool": tool, "text": command, "setup": as_lines(d.get("setup")), "runs": runs,
             "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)), "command": command, "exe": exe}
 
@@ -204,7 +204,7 @@ class StudyChecks:
     for j in jobs:
       mine = [r for r in runs if self.job_of(r["target"]) == j.job]
       for w in j.profile_warnings_of(mine, {t: x for t, x in launchers.items() if self.job_of(t) == j.job}):
-        out.append(f"the job script for {self.job_label(j.job)}: {w}")
+        out.append(j.job_said(w, True))
     return out
 
   def profile_warnings_of(self, runs: list[dict], launchers: dict) -> list[str]:

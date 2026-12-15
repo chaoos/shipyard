@@ -145,7 +145,7 @@ class Verifying:
           if path is None or not any(x["path"] == path for x in progs):  # (one program launched several times: once)
             progs.append({"line": p["line"], "word": p["word"], "path": path, "why": why})
         if not progs:
-          u["problem"] = "no program found in the job script ({launcher} PROGRAM, or a line beginning with {prefix}/…)"
+          u["problem"] = vs.job_said("no program found in the job script ({launcher} PROGRAM, or a line beginning with {prefix}/…)")
         u["programs"] = progs
       except ValueError as e:
         u["problem"] = str(e)

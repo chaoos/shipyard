@@ -3,7 +3,9 @@
 from __future__ import annotations
 import copy
 import json
+import re
 from collections import Counter
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from ..capture import capture_problem
@@ -14,6 +16,11 @@ from .envs import build_id, codes_env_problem
 
 if TYPE_CHECKING:
   from .model import Study
+
+
+# the job script of a problem, or its tasks per run, where the text names it first (job_said); said of which already
+JOB_WORDS = re.compile(r"the job script's (#SBATCH lines)|\bjob script\b(?!'s| \d)|\*tasks per run\*|(?<=: )tasks per run(?= uses\b)")
+JOB_SAID = re.compile(r"\b(?:job script|tasks per run\*?) for ")
 
 
 class StudyViews:
@@ -61,6 +68,30 @@ class StudyViews:
     rest = [t for t in root.target_list if root.job_of(t) == 0]
     return ", ".join(rest) if rest else "no machine"
 
+  def job_said(self, text: str, always=False) -> str:
+    """A problem of this job script's runs, said of which where the study has several, once: the job script for MACHINES,
+    line N: …; *tasks per run* for MACHINES …. always: one that names neither begins with it."""
+    root = self.job_root()
+    if not root.jobs or JOB_SAID.search(text):
+      return text
+    who = f" for {self.job_label(self.job)}"
+    out, n = JOB_WORDS.subn(lambda m: f"the {m[1]} of the job script{who}" if m[1] else m[0] + who, text, count=1)
+    if n or not always:
+      return out
+    name = f"{root.name}: " if text.startswith(f"{root.name}: ") else ""
+    return f"{name}the job script{who}: {text[len(name):]}"
+
+  @contextmanager
+  def job_named(self, always=False):
+    """What is raised in it said of which job script (job_said)."""
+    try:
+      yield
+    except ValueError as e:
+      text = self.job_said(str(e), always)
+      if text == str(e):
+        raise
+      raise ValueError(text) from None
+
   def job_root(self) -> Study:
     b = self.base or self
     return b.root or b
@@ -87,9 +118,8 @@ class StudyViews:
     j = copy.copy(root)
     j.root, j.job, j.views, j._jobs, j.script_file = root, k, {}, {}, card["script"]
     j.groups = [dict(g, file=None) for g in root.groups]
-    who = f" for {', '.join(card['machines'])}"
-    try:
-      j.read_scripts(card["script"], who)
+    with j.job_named(True):
+      j.read_scripts(card["script"], f" for {root.job_label(k)}")
       j.tasks = card["tasks"]
       j.check_args(j.uses)
       j.profile = j.check_profile(card["profile"])
@@ -97,10 +127,6 @@ class StudyViews:
         if pat not in root.collect:
           root.collect.append(pat)
       j.check_scripts()
-    except ValueError as e:  # (said of which job script, once: read_script's and "runs nothing" say it already)
-      text = str(e)
-      raise ValueError(text if text.startswith(f"{root.name}: the job script{who}") else
-                       text.replace(f"{root.name}: ", f"{root.name}: the job script{who}: ", 1)) from None
     root._jobs[k] = j
     return j
 

@@ -268,7 +268,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     data["shared"] = shared
   if t("tasks"):
     try:
-      check_calc(ANY_PH.sub("1", t("tasks")), "tasks per run")  # (as the study checks it: placeholders and arithmetic)
+      check_calc(ANY_PH.sub("1", t("tasks")), f"tasks per run{own_machines(f)}")  # (as the study checks it: placeholders and arithmetic)
     except ValueError as e:
       raise FieldError(str(e), ["tasks"], "script") from None
     data["tasks"] = int(t("tasks")) if t("tasks").isdigit() else t("tasks")
@@ -331,7 +331,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     script = str((f.get("scripts") or {}).get(tabs[0]) if isinstance(f.get("scripts"), dict) and not f.get("one_script") and (f.get("scripts") or {}).get(tabs[0])
                  else f.get("script") or "").replace("\r\n", "\n")
     if not script.strip():
-      raise FieldError("the job script: what each run runs (e.g. {launcher} {prefix}/bin/program)", ["script"], "script")
+      raise FieldError(f"the job script{own_machines(f)}: what each run runs (e.g. {{launcher}} {{prefix}}/bin/program)", ["script"], "script")
     old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("run_groups") or []]
     old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
     was = old_sc.get(tabs[0]) if not together else old_tg[0] if len(together) == 1 and old_tg and old_tg[0] else None
@@ -577,6 +577,13 @@ def profile_from_form(pr: dict) -> dict | None:
   if t("runs") and t("runs") != "first":
     item["runs"] = t("runs")
   return item
+
+
+def own_machines(f: dict) -> str:
+  """' for MACHINES' of the form's own job script where others are of some machines (as Study.job_said), else ''."""
+  theirs = {str(m).strip() for j in f.get("jobs") or [] for m in j.get("machines") or []}
+  mine = [x for x in f.get("targets") or [] if x and x not in theirs and x.partition("%")[0] not in theirs]
+  return f" for {', '.join(mine) or 'no machine'}" if f.get("jobs") else ""
 
 
 def jobs_from_form(rows: list, old: dict, files: dict) -> list[dict]:

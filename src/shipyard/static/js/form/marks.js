@@ -3,7 +3,7 @@
 import {app} from '../app.js';
 import {$, esc} from '../lib/util.js';
 import {formCheckOf} from './check.js';
-import {curUnit, errField, formUnits, pointCount, rangeVals, scalingBad, scalingBadText, splitRaw} from './fields.js';
+import {curUnit, errField, formUnits, jobErrs, pointCount, rangeVals, scalingBad, scalingBadText, splitRaw} from './fields.js';
 import {readStudyForm} from './read.js';
 import {errSpot} from './spots.js';
 let marks = [];  // ([{el (null: only the tab), tab, msg, blocking (Save would refuse it)}] as marked last)
@@ -40,7 +40,7 @@ function collect(root, f) {  // (the first message of a field wins: the check's,
   const d = formCheckOf(), p = app.runPrev;
   for (const e of (d && d.errors) || []) add(fieldOfPath(root, e.path, e.tab), e.msg, true);
   if (p && p.error) add(spotOf(p.error), p.error, true);
-  for (const x of p ? [...(p.problems || []), ...(p.runs || []).map(r => r.problem)] : []) if (x) add(spotOf(x), x, false);
+  for (const x of p ? [...(p.problems || []), ...(p.runs || []).map(r => r.problem), ...jobErrs(p)] : []) if (x) add(spotOf(x), x, false);
   const shown = f && curUnit(f).key;
   for (const fn of clientMarks) for (const sp of fn(f)) add((sp.unit && sp.unit !== shown ? null : errField(sp)) || (sp.tab ? {tab: sp.tab} : null), sp.msg, false);
   return out;
