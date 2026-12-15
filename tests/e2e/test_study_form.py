@@ -673,6 +673,7 @@ class StudyFormTest(PageTest):
     held, hold = [], [True]
     pg = self.open("#/runs")
     pg.route("**/api/studies/preview", lambda r: held.append(r) if hold[0] else r.continue_())
+    expect(pg.locator('#run-list a[href="#/runs/demo"]')).to_be_visible()  # (the list in: the only code chosen from it)
     pg.locator("#run-list [data-rnew]").click()
     form = pg.locator("#study-form")
     expect(form.locator("h3")).to_contain_text("New study")

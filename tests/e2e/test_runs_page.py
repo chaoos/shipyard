@@ -585,6 +585,10 @@ class RunsPageTest(Runs, PageTest):
     link.click()
     pg.wait_for_function("location.hash === '#/build/7'")
     self.assertIsNone(pg.evaluate("window.pickAtClick"))
+    for _ in range(100):  # (its 404 said: it can come after the hash)
+      if pg.errors:
+        break
+      pg.wait_for_timeout(50)
     pg.errors = [e for e in pg.errors if "404" not in e]  # (no build 7 here)
 
   def test_log_tabs_still_work(self):
