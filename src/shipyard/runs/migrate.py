@@ -408,13 +408,17 @@ def move_files(db, studies: dict, out: dict):
       if db.execute("SELECT 1 FROM settings WHERE key=?", (key,)).fetchone() and settle(db, name, studies[name]):
         db.execute("DELETE FROM settings WHERE key=?", (key,))
       todo = [r for r in db.execute("SELECT * FROM moves WHERE done=0 ORDER BY id").fetchall() if split_key(r["old_study"])[0] == name]
+      stay = set()
       for r in todo:
         src, dest = root / r["src"], root / r["dest"]
+        if r["run"] in stay:  # (no further copy of them in its place)
+          continue
         try:
           what = move_run(root, src, dest)
         except OSError as e:
           log.warning(f"study {name}: run {r['run']}: its files stay in {src} for now: {e}")
           out["errors"].append(f"{src}: {e}")
+          stay.add(r["run"])
           continue
         n[what] += 1
         if what == "left":
@@ -422,7 +426,7 @@ def move_files(db, studies: dict, out: dict):
           out["left"].append(str(src))
         db.execute("UPDATE moves SET done=? WHERE id=?", (2 if what == "left" else 1, r["id"]))
       for r in todo:  # (files that were not where its row says)
-        if r["run"] == r["old_run"] and not (root / r["dest"]).exists() and db.execute(
+        if r["run"] == r["old_run"] and r["run"] not in stay and not (root / r["dest"]).exists() and db.execute(
             "SELECT 1 FROM runs WHERE id=? AND copying IS NULL AND (state='completed' OR COALESCE(copied, '{}')!='{}')", (r["run"],)).fetchone():
           log.warning(f"study {name}: run {r['run']}: no files of it here ({root / r['src']})")
           out["missing"].append(str(root / r["src"]))

@@ -544,6 +544,22 @@ class Migrate(unittest.TestCase):
     b.migrate()
     self.assertEqual({x.split("/")[2] for x in b.tree("s", "runs")}, {str(a), str(c)})
 
+  def test_no_copy_in_the_place_of_one_that_cannot_move(self):
+    b = self.before()
+    b.study("s")
+    t = b.run("s#trial", 1, 200)
+    b.run("s#kept:1", 1, 200, files={"stdout": "fewer"})
+    put = mig.put
+    def no(src, dest):
+      if "kept" not in src.parts:
+        raise PermissionError(13, "Permission denied")
+      put(src, dest)
+    with mock.patch.object(mig, "put", no), self.assertLogs("shipyard", "WARNING"):
+      self.assertEqual(b.migrate()["missing"], [])  # (they are there: said once, that they cannot move)
+    with self.assertLogs("shipyard", "WARNING"):
+      self.assertEqual(b.migrate()["left"], [str(b.local("s#kept:1", "m", "n=1", 1))])
+    self.assertEqual(b.tree("s", "runs"), {f"m/n=1/{t}/stdout": f"run {t}\n", f"m/n=1/{t}/sub/out": f"{t}"})
+
   def test_copy_back_cut_short(self):
     """A copy back killed as it put the new files in their place: the run's files are those aside."""
     b = self.before()
