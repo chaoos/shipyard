@@ -142,16 +142,19 @@ class Batches:
     return [r for r in self.runs_kept(name)["runs"] if r["id"] in ids]
 
   def machine_states(self, s: Study, plan, rows, states) -> dict:
-    """How the study went on each of its targets, by the newest run of each of its points there: {target: {state, text,
-    run and batch: those of the run that says so (None: none)}}. state: failed, no values (it ran as the study is now:
-    one of them did), else ok (some completed as the study is now), else under way, else outdated (completed, the study
-    changed since) or failed (then too, or cancelled), none (no run of its points)."""
+    """How the study went on each of its targets, by the newest run of each of its points there (a cancelled one only
+    where there is no other): {target: {state, text, run and batch: those of the run that says so (None: none)}}. state:
+    failed, no values (it ran as the study is now: one of them did), else ok (some completed as the study is now), else
+    under way, else outdated (completed, the study changed since) or failed (then too, or cancelled), none (no run of
+    its points)."""
     newest, points = {}, defaultdict(set)
     for run in plan:
       points[run["target"]].add(run["point"]["key"])
     for r in sorted(rows, key=run_order):
       if run := states[r["id"]]["run"]:
-        newest[(r["target"], run["point"]["key"])] = r
+        k = (r["target"], run["point"]["key"])
+        if r["state"] != "cancelled" or k not in newest:  # (cancelled: it says nothing of how the one before it went)
+          newest[k] = r
     kinds = {b["id"]: b["kind"].capitalize() for b in self.q("SELECT id, kind FROM batches WHERE study=?", (s.name,))}
     gone = {r["target"] for r in rows}
     out = {}

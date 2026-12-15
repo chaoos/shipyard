@@ -143,6 +143,18 @@ class MachineStatesTest(Case):
     e = self.run_("n=2", "failed", 4)
     self.assertEqual(self.state()[::2], ("failed", e))
 
+  def test_cancelled(self):
+    """A cancelled run says nothing of how the one before it went; alone: it is what there is."""
+    self.study("repeats = 3")
+    c = self.run_("n=2", "cancelled")
+    self.assertEqual(self.state(), ("failed", "n=2: cancelled", c))
+    a = self.run_("n=2", queued=2)
+    self.run_("n=2", "cancelled", 3)
+    self.assertEqual(self.state(), ("ok", "1 of 2 points completed as the study is now", a))
+    b = self.run_("n=2", "failed", 4, error="exit code 3")
+    self.run_("n=2", "cancelled", 5)
+    self.assertEqual(self.state(), ("failed", "n=2: exit code 3", b))
+
   def test_no_values(self):
     """Completed as the study is now, with none of the values it takes; one that gave them: ok."""
     self.study("repeats = 3", tail=VALUES)
