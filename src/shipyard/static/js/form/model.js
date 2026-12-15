@@ -43,6 +43,9 @@ export const valueSlots = f => {
 // files, the output paths, profiling ({a}, {a[0]}, and $a, ${a} in a script on the source), the computed values,
 // Post-process and the plots
 export function renameValue(f, a, b) {
+  const o = (f.was || {})[a] || a;  // (its name as saved: form/had.js)
+  f.was = {...f.was, [b]: o}; delete f.was[a];
+  if (f.had && a in f.had) { f.had = {...f.had, [b]: f.had[a]}; delete f.had[a]; }
   const q = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const ph = x => typeof x === 'string' ? x.replace(/(?<!\{)\{([^{}]*)\}(?!\})/g, (m, e) => `{${e.replace(new RegExp(`(?<![\\w.:])${q}(?![\\w(.])`, 'g'), b)}}`) : x;  // ({a}, {a[0]}, {prod(a)}, {a * b}: not {{a}}, {x.a}, {a.env}, {sbatch:a})
   const nm = x => typeof x === 'string' ? ph(x).replace(new RegExp(`(?<![\\w.:])${q}(?![\\w(])`, 'g'), b) : x;

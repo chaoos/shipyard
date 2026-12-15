@@ -257,7 +257,10 @@ class Submitting:
         return
       step("writing the job scripts")
       shapes, resolved = defaultdict(list), []
+      given = self.run_states(s) if any(row["assumed"] for row in rows) else {}
       for row in rows:
+        if row["assumed"]:  # (a value added since it was queued, what it has of it given: the study's point with it)
+          row = {**self.row_now(row, given.get(row["id"])), "own_points": row["points"]}
         run = {"id": row["id"], "target": target, "instance": inst, "rep": row["rep"], "build": build_id,
                "point": {"slug": row["slug"], "values": json.loads(row["point"]), "subs": json.loads(row["points"] or "null")}}
         if row["group_inst"] and split_multi(row["group_inst"]):  # (a run of some of a group's builds: {shared_dir} the group's, of its first build)

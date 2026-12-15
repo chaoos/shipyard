@@ -158,6 +158,9 @@ dialog.ask.wide { max-width: min(760px, calc(100vw - 32px)); width: 760px; }
 #old-dlg .oldwhy { font-weight: 600; margin-bottom: 4px; }
 #old-dlg .vhfile { margin: 6px 0; }
 #old-dlg .oldbetween { margin: 4px 0; }
+dialog.ask .agive { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 4px 0 12px; }
+dialog.ask .agive > div { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+dialog.ask .agive input[type=text] { width: 200px; max-width: 100%; }
 dialog.ask .picklist { max-height: 34vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 4px 0 10px; }
 dialog.ask .picklist label { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; cursor: pointer; }
 dialog.ask .picklist label.off { opacity: .5; cursor: default; }

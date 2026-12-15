@@ -20,6 +20,7 @@ import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
+import {givenLine} from './assume.js';
 import {batchBarHtml, batchLink, machinesHtml} from './batches.js';
 import {DONE_CHIP, countChips} from './chips.js';
 import {RUN_FAILED, asideOf, batchOf, buildLinks, isOutdated, neverRan, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, studyMatch, studyRuns} from './facts.js';
@@ -340,9 +341,9 @@ function runLogHtml(d) {
         ${countBtn(r)}
         <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : 'Delete this run: its directory on the machine, its files copied back, its row in the results and its state go (asks first); the other runs of its point stay'}">Delete</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}
         ${closeBtn('data-run="closelog"', 'Close the run', 'small', 'Close (Esc)')}</span></div>
-    ${historyLine(x)}${nowLine(r)}${placesLine(r)}${runValsHtml(x)}
+    ${historyLine(x)}${givenLine(r)}${nowLine(r)}${placesLine(r)}${runValsHtml(x)}
     ${copyingBack(x) ? `<div class="banner info" style="margin:6px 0">It ended ${agoT(x.finished || x.copying)}: its files are being copied back (since ${fmtSecs(Date.now() / 1000 - x.copying)}), its values taken then. Until they are here: as they are on the machine.</div>` : ''}
-    ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files) until Delete; it cannot be run again as it is.</div>` : ''}
+    ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files) until Delete; it cannot be run again as it is${x.lacks ? ', unless it is given what it had (above)' : ''}.</div>` : ''}
     ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true, x.after)}${x.reason && !x.reason.startsWith('for the warm-up run') ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}
     ${x.state === 'submitting' ? `<div class="banner info pulse" style="margin:6px 0">Submitting: <span${submitTick(x)}>${esc(submitStep(x))}</span></div>` : ''}
     ${x.run_dir ? `<div class="meta mono">${esc(x.run_dir)}${r.instance ? ' · ' + esc(instT(r.instance)) : ''}</div>` : ''}

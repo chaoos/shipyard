@@ -11,6 +11,7 @@ import {go, view} from '../nav.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
 import {renderRun, renderRunInnerKeep} from '../runs/view.js';
 import {buildIds, curUnit, errHtml, formCodes, formRuns, sfld, sselect, tasksHint} from './fields.js';
+import {hadOf, renamedOf} from './had.js';
 import {USE_KIND} from './model.js';
 import {phBadText} from './phcheck.js';
 import {formDirty, readStudyForm} from './read.js';
@@ -287,10 +288,10 @@ export async function saveStudy(btn, force = false) {  // (force: Save mine anyw
   btn.disabled = true; btn.classList.add('busy');
   try {
     const r = created ? await api('/api/studies', {location: app.runLoc, form: app.runForm, restore: app.runRestore, restore_of: app.runRestoreOf})
-      : await api(`/api/study/${encodeURIComponent(app.runSel)}/form`, {form: app.runForm, restore: app.runRestore, base: app.runFormInfo.base, force});
+      : await api(`/api/study/${encodeURIComponent(app.runSel)}/form`, {form: app.runForm, restore: app.runRestore, base: app.runFormInfo.base, force, had: hadOf(sent), renamed: renamedOf(sent)});
     if (gone()) { toast(`${r.name}: ${created ? 'created' : 'saved'}`); return loadRun(true); }
     app.runFormDirty = false; app.runFormErr = null; app.runNew = false;
-    toast(created ? `Study ${r.name} created: ${r.path.replace(/\/[^/]*$/, '')}` : 'Saved');
+    toast(created ? `Study ${r.name} created: ${r.path.replace(/\/[^/]*$/, '')}` : `Saved${r.assumed ? `: ${r.assumed} run${r.assumed > 1 ? 's' : ''} taken to have had ${Object.entries(hadOf(sent)).map(([n, v]) => `${n} = ${v}`).join(', ')}` : ''}`);
     if (created) app.runTab = 'runs';
     if (r.name !== app.runSel) { go({view: 'runs', study: r.name, tab: app.runTab}, {push: false}); return; }  // (created: in place of the new one)
     await loadStudyForm({form: sent}); renderRun();

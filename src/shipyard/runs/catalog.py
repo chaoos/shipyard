@@ -141,7 +141,7 @@ class Catalog:
     form["name"] = name
     return {"form": form, "raw": raw, "toml_error": parse, "base": self.study_base(name), "mtime": study_mtime(s),
             "error": None if isinstance(s, Study) else s["error"], "path": str(f), "dir": str(f.parent),
-            "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,)))}
+            "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,))), "runs_had": self.runs_had(name)}
 
   def study_base(self, name) -> str:
     """What a page had when it opened a study: the first 16 hex digits of the sha256 of its study.toml and of the files
@@ -220,24 +220,27 @@ class Catalog:
       shutil.rmtree(check, ignore_errors=True)
 
   def save_study(self, name, form, location=None, results=True, origin="form", restore=None, restore_of=None,
-                 base=None, force=False) -> dict:
+                 base=None, force=False, had=None, renamed=None) -> dict:
     """Create (name None: in location, a studies glob) or change a study from the page's form: its study.toml, job
     script, files and hooks. Checked as a whole first (in a scratch directory); nothing is written if it is wrong.
     Each save is a version of it (history): origin, restore (the version it restores; restore_of: of a removed
     study, its history's key: the new one's history goes on from it). base: what the page had when it opened it
-    (study_base): changed since, a Conflict, unless force. Its base after it, in the reply."""
+    (study_base): changed since, a Conflict, unless force. Its base after it, in the reply. had: what the runs there
+    are had of the names this save adds ({NAME: value}), renamed: the names it renames ({old: new}); both kept with the
+    runs (assume_saved), assumed: how many were given one."""
     if name and base and not force:
       self.check_study_base(name, base)
     if restore_of:
       self.history_check_restore_of("studies", restore_of)
     dr = self.study_draft(name, form, location)
     with self.history_hold("studies", dr["new"]):
-      return self.save_study_held(name, dr, results, origin, restore, restore_of)
+      return self.save_study_held(name, dr, results, origin, restore, restore_of, had, renamed)
 
-  def save_study_held(self, name, dr, results, origin, restore, restore_of) -> dict:
+  def save_study_held(self, name, dr, results, origin, restore, restore_of, had=None, renamed=None) -> dict:
     f, target, data, files, old = dr["f"], dr["target"], dr["data"], dr["files"], dr["old"]
     with self.draft_study(dr) as s:
       s.points()
+      had = self.assumed_values(s, had, strict=False)
     if name:
       self.history_sync("studies", name)  # (as it was: if the history does not have it yet)
     if target != f:
@@ -258,13 +261,14 @@ class Catalog:
         self.history_aside("studies", dr["new"])
     self.history_saved("studies", dr["new"], "restore" if restore else origin if name else "created",
                        f"restored version {int(restore)}" + (f" of removed study {restore_of.split('~')[0]}" if restore_of else "") if restore else None)
+    assumed = self.assume_saved(name, had, renamed) if name else 0
     self.changed()
     if name and results:  # (the values taken may have changed: anew from the runs' files)
       try:
         self.write_results(self.study(dr["new"]), again=True)
       except Exception as e:
         log.warning(f"study {dr['new']}: results not rewritten: {e}")
-    return {"name": dr["new"], "path": str(target), "base": self.study_base(dr["new"])}
+    return {"name": dr["new"], "path": str(target), "base": self.study_base(dr["new"]), "assumed": assumed}
 
   @contextlib.contextmanager
   def raw_study(self, name, raw: str):

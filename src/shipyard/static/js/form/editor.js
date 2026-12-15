@@ -9,6 +9,7 @@ import {loadOutMatches, outMatchHead, outMatchHtml, scriptOutPaths} from '../run
 import {conflictBox, restoreBanner, runList, runMeta, runToml, studyHistHtml, studyTomlHtml, studyTomlSeg} from '../runs/study.js';
 import {prereqHtml} from '../runs/view.js';
 import {ONE_TIP, axisValues, buildIds, codeSelHtml, curUnit, errHtml, formCodes, formUnits, rangeNoteHtml, runGroupsHtml, scalingBad, scalingBadText, scriptCodesHtml, sfld, sselect, tasksHint, unitCodes, zipOf} from './fields.js';
+import {hadHtml} from './had.js';
 import {PROFILERS, buildTargetHtml, buildsHtml, jobAddHtml, jobCardsHtml, jobCaret, jobIsOpen, jobPickHtml, jobProfiles, jobsOf, profCommand, profWarnHtml, profileHtml, progsHtml, runBuildsIntro, runShared, sharedHtml} from './jobs.js';
 import {countHtml} from './marks.js';
 import {PH_HELP, USE_KIND, USE_KINDS, callPreviewHtml, srcCheckHtml, useDefault, useNames} from './model.js';
@@ -65,7 +66,7 @@ export function studyEditorHtml(isNew) {
     <span class="vextra"><select data-r="zip" class="zipsel${zipOf(a) ? ' on' : ''}" title="Paired: goes through its values together with the others of its group (1st with 1st, 2nd with 2nd …) instead of every combination; the groups (A, B …) are crossed with each other and with the values not paired. E.g. v1, v2 in A and v3, v4 in B: each pair of v1, v2 with each pair of v3, v4">${
       [...new Set(['', 'A', 'B', 'C', 'D', ...(f.axes || []).map(zipOf).filter(Boolean)])].map(g => `<option value="${esc(g)}" ${g === zipOf(a) ? 'selected' : ''}>${g ? 'paired ' + esc(g) : 'not paired'}</option>`).join('')}</select>
     <label class="onerun${a.one_run ? ' on' : ''}" title="${esc(ONE_TIP)}"><input type="checkbox" data-r="one_run" ${a.one_run ? 'checked' : ''}>in one run</label>
-    <button class="small" data-srm="axes" data-i="${i}">Remove</button></span></div>`;
+    <button class="small" data-srm="axes" data-i="${i}">Remove</button></span>${hadHtml(f, a.name.trim())}</div>`;
   const computedRow = (c, i) => `<div class="vrow" data-srow="computed"><span class="vdesc"><input type="text" data-r="about" value="${esc(c.about || '')}" placeholder="what it is (optional)" spellcheck="false" title="what the value is: shown with it"></span>
     <span class="vname"><input type="text" data-r="name" value="${esc(c.name)}" placeholder="ranks_grid" spellcheck="false" class="mono" title="a name: {NAME} is its value in the job script and the files"></span>
     <span class="vfield"><input type="text" data-r="expr" value="${esc(c.expr)}" placeholder="nodes_grid * node_ranks" spellcheck="false" class="mono" title="how it is worked out: values, numbers, grids (2x2x1), + - * / // % **, ( ), x[0], prod, sum, len, mean, min, max, abs, round, sqrt …"></span>
@@ -146,19 +147,19 @@ export function studyEditorHtml(isNew) {
   const radio = (v, label, help) => `<label class="choice${(sc.kind || '') === v ? ' on' : ''}"><input type="radio" name="sf-kind" data-s="scaling.kind" value="${v}" ${(sc.kind || '') === v ? 'checked' : ''}><b>${label}</b><span>${help}</span></label>`;
   const vhead = `<div class="vrow vhead meta"><span>description</span><span>name</span><span>values</span><span></span></div>`;
   const chead = `<div class="vrow vhead meta"><span>description</span><span>name</span><span>worked out as</span><span>this run</span></div>`;
-  const vrow = (desc, name, field, hint, extra = '') => `<div class="vrow"><span class="vdesc">${desc}</span><span class="vname">${name}</span><span class="vfield">${field}</span><span class="vextra">${extra}</span>${hint ? `<div class="hint vhint">${hint}</div>` : ''}</div>`;
+  const vrow = (desc, name, field, hint, extra = '', had = '') => `<div class="vrow"><span class="vdesc">${desc}</span><span class="vname">${name}</span><span class="vfield">${field}</span><span class="vextra">${extra}</span>${hint ? `<div class="hint vhint">${hint}</div>` : ''}${had ? hadHtml(f, had) : ''}</div>`;
   const scaling = `<div class="choices">${radio('', 'No scaling', 'only the values below')}${radio('strong', 'Strong scaling', 'the same problem on more and more resources: the time should drop')}${radio('weak', 'Weak scaling', 'the problem grows with the resources: the time should stay the same')}</div>
     ${sc.kind ? `<div class="vtab">
       ${vhead}
       ${vrow('scaled resource', '<span class="meta">its name: the placeholder below</span>', comboHtml('sf-over', sc.over || 'nodes', [...['nodes', 'ntasks', 'gpus', 'threads'].map(x => [x, 'usual']), ...(f.axes || []).map(a => a.name.trim()).filter(n => n && !['nodes', 'ntasks', 'gpus', 'threads'].includes(n)).map(n => [n, 'values of the study'])], 'nodes', false, {attrs: 'data-s="scaling.over"', width: '160px'}),
         `what grows from run to run: <code>nodes</code>, <code>ntasks</code>, <code>gpus</code>, <code>threads</code> …; use its placeholder in the job script, e.g. <code>#SBATCH --nodes={nodes}</code>`)}
       ${vrow(`how many ${esc(over)}`, `${phChip(over)} ${phChip(over + '_grid')}`, `<input type="text" data-s="scaling.counts" value="${esc(sc.counts || '')}" placeholder="1, 2, 4, 8, 16" spellcheck="false" class="mono${scalingBad(sc.counts, 'counts').length ? ' invalid' : ''}"><div class="err-inline" style="margin-top:4px" data-scbad="counts">${scalingBadText(scalingBad(sc.counts, 'counts'), 'counts')}</div>`,
-        `one run each (times the other values). A problem split per direction: grids like <code>1x1x1, 2x1x1, 2x2x1</code>; then <code>{${esc(over)}}</code> is the product and <code>{${esc(over)}_grid}</code> the grid (a count alone: the count)`)}
+        `one run each (times the other values). A problem split per direction: grids like <code>1x1x1, 2x1x1, 2x2x1</code>; then <code>{${esc(over)}}</code> is the product and <code>{${esc(over)}_grid}</code> the grid (a count alone: the count)`, '', over)}
       ${sc.kind === 'strong'
         ? vrow('problem size (the whole)', `${phChip('size')} ${phChip('local_size')}`, `<input type="text" data-s="scaling.size" value="${esc(sc.size || '')}" placeholder="1000000  or  256x256x256" spellcheck="false" class="mono${scalingBad(sc.size, 'size').length ? ' invalid' : ''}"><div class="err-inline" style="margin-top:4px" data-scbad="size">${scalingBadText(scalingBad(sc.size, 'size'), 'size')}</div>`,
-          `the same in every run (several: a curve each): <code>{size}</code>. Shipyard works out the part of each one of ${esc(over)}: <code>{local_size}</code> = size / ${esc(over)} (per direction for grids; it must divide)`)
+          `the same in every run (several: a curve each): <code>{size}</code>. Shipyard works out the part of each one of ${esc(over)}: <code>{local_size}</code> = size / ${esc(over)} (per direction for grids; it must divide)`, '', 'size')
         : vrow(`size per one of ${esc(over)}`, `${phChip('local_size')} ${phChip('size')}`, `<input type="text" data-s="scaling.size" value="${esc(sc.size || '')}" placeholder="100000  or  64x64x64" spellcheck="false" class="mono${scalingBad(sc.size, 'size').length ? ' invalid' : ''}"><div class="err-inline" style="margin-top:4px" data-scbad="size">${scalingBadText(scalingBad(sc.size, 'size'), 'size')}</div>`,
-          `the same in every run (several: a curve each): <code>{local_size}</code>. Shipyard works out the whole problem: <code>{size}</code> = local size × ${esc(over)} (per direction for grids)`)}
+          `the same in every run (several: a curve each): <code>{local_size}</code>. Shipyard works out the whole problem: <code>{size}</code> = local size × ${esc(over)} (per direction for grids)`, '', 'local_size')}
     </div>` : ''}`;
   const sections = [
     ['where', 'Where', 'What runs where', 'A study runs a program that shipyard builds, on the machines you choose, once for every combination of the values in <i>What varies</i>.', `<div class="fields">

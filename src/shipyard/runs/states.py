@@ -30,6 +30,20 @@ def key_values(key) -> tuple[dict, str]:
   return (v, str(key or "{}")[n:]) if isinstance(v, dict) else ({}, str(key))
 
 
+LEAD = {"code", "variant", "run_group"}  # (of a point: what a run's own build says)
+
+
+def own_names(r) -> set:
+  """The names a run (row) has a value of itself: of its point, and of those of a run of several points."""
+  return set(key_values(r["pkey"])[0]) | {k for x in json.loads(r["points"] or "null") or [] for k in x["values"]}
+
+
+def own_value(values, v):
+  """One of the values that is v, or reads as it (2 and "2", 2 and 2.0); else v."""
+  num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
+  return next((a for a in values if a == v and num(a) == num(v)), None) or next((a for a in values if value_text(a) == value_text(v) or num(a) and num(v) and a == v), v)
+
+
 class States:
   """Yard: what each run of a study is now."""
 
@@ -38,6 +52,8 @@ class States:
     run: the run of the plan (runs_of: runs) that is its point now (None: none), point: that point, with the run's
       own name and, of a run of several points, its own points (their names; key None: no longer the study's), instance
       (the builds it would run now), problem,
+    lacks: {name: what it was given of it (assumed), None: nothing} of those the study varies since it ran, where its
+      own names are all still the study's (else a value of them does not make it one of its points),
     current: yes, files missing (missing: [{what, why}]), outdated or not in the study (why: [reasons]); None: it
       never got as far (waiting, submitting, its build failed); gone: why its point is not the study's now,
     points: {name of its point, or of each it has: {key: the study's point now (None), counts: it is one of the
@@ -80,7 +96,7 @@ class States:
     """run_states of one run, but for its place."""
     run, extra = points.of(self, r)
     subs = json.loads(r["points"] or "null")
-    e = {"run": run, "point": None, "instance": None, "problem": None, "current": None, "why": [], "missing": [], "gone": None}
+    e = {"run": run, "point": None, "instance": None, "problem": None, "current": None, "why": [], "missing": [], "gone": None, "lacks": points.lacks(r)}
     if run is None:
       e["gone"] = self.gone_why(s, r, runs)
       e["points"] = {x["slug"]: {"key": None} for x in subs or [r]}
@@ -164,8 +180,8 @@ class States:
 
   @staticmethod
   def gone_why(s: Study, row, runs) -> str:
-    """Why a run kept is not one of the study's now: its machine, its run group, a value (no longer varied, or not
-    one of its values)."""
+    """Why a run kept is not one of the study's now: its machine, its run group, a value (no longer varied, not one of
+    its values, or varied since: what it had of it not given, or given and none of its points)."""
     why = []
     if row["target"] not in {r["target"] for r in runs}:
       why.append(f"{row['target']} is not one of its machines now")
@@ -183,10 +199,15 @@ class States:
         why.append(f"{k} is no longer one of what varies")
       elif not any(x.get(k) == v for x in now):
         why.append(f"{k} = {value_text(v)} is no longer one of its values")
-    if not group:
-      more = sorted(names - set(key) - {"code", "variant"})
-      if more:
-        why.append(f"the study now varies {', '.join(more)} too")
+    given = {k: v for k, v in json.loads(row["assumed"] or "{}").items() if k in names and k not in key}
+    for k, v in given.items():
+      if not any(k in x and own_value([x[k]], v) == x[k] for x in now):
+        why.append(f"{k} = {value_text(v)} (given) is not one of its values")
+    more = sorted(names - set(key) - set(given) - LEAD)
+    if more and (not group or not why):
+      why.append(f"the study now varies {', '.join(more)} too")
+    if given and not why:
+      why.append(f"with {', '.join(f'{k} = {value_text(v)}' for k, v in given.items())} (given) it is not one of its points")
     return "; ".join(why) or "its point is not one of the study's now (what varies, or how its runs are made, changed)"
 
 
@@ -196,7 +217,7 @@ class Points:
 
   def __init__(self, s: Study, runs: list[dict]):
     self.s, self.at, self.by, self.memo, self.names = s, {}, defaultdict(dict), {}, set()
-    self.lead = {"code", "variant", "run_group"}
+    self.values = s.all_values()
     for run in runs:
       t, key = run["target"], run["point"]["key"]
       if (t, key) not in self.at:
@@ -210,8 +231,8 @@ class Points:
     run = self.at.get((r["target"], r["pkey"]))
     names = self.names
     have, more = key_values(r["pkey"])
-    extra = {k: v for k, v in json.loads(r["assumed"] or "{}").items() if k in names and k not in have}
-    if self.lead & names - set(have):
+    extra = {k: own_value(self.values.get(k, ()), v) for k, v in json.loads(r["assumed"] or "{}").items() if k in names and k not in have}
+    if LEAD & names - set(have):
       extra.update({k: v for k, v in self.own_lead(yard, r).items() if k in names and k not in have})
     if run is None and extra:
       for (t, ks), at in self.by.items():
@@ -220,6 +241,14 @@ class Points:
           if ks <= set(v) and (run := at.get((json.dumps({k: v[k] for k in ks}, sort_keys=True), more))):
             break
     return run, extra if run else {}
+
+  def lacks(self, r) -> dict:
+    """What a run lacks of what the study varies (run_states)."""
+    key, given = set(key_values(r["pkey"])[0]), json.loads(r["assumed"] or "{}")
+    if key - self.names - LEAD:
+      return {}
+    need = (self.names if r["points"] else {n for _, ks in self.by for n in ks}) - own_names(r) - LEAD
+    return {k: given.get(k) for k in self.values if k in need}
 
   def own_lead(self, yard, r) -> dict:
     """What a run's own build says of its point: {code, variant}, or the run group it is of."""

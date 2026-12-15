@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {formCheck, formCheckReset, tomlCheckHtml, tomlLineGo} from '../form/check.js';
 import {NOT_SAVED} from '../form/editor.js';
 import {errHtml} from '../form/fields.js';
+import {hadOf} from '../form/had.js';
 import {saveStudy, studySaveFailed} from '../form/jobs.js';
 import {takeOnlyCode} from '../form/model.js';
 import {resetKnown} from '../form/phcheck.js';
@@ -152,7 +153,8 @@ export async function loadStudyForm(sent = {}) {
     if (late()) return;
     const typed = sent.form && $('#study-form') && readStudyForm(), raw = sent.raw !== undefined && $('#study-raw') ? $('#study-raw').value : sent.raw;
     const more = typed && !same(normForm(typed), normForm(sent.form)) || raw !== sent.raw;
-    app.runForm = typed && more ? typed : r.form; app.runFormInfo = r; app.runFormDirty = more; app.runFormOrig = JSON.parse(JSON.stringify(r.form));
+    app.runForm = typed && more ? {...typed, was: {}} : r.form;  // (renamed since the study was saved: none)
+    app.runFormInfo = r; app.runFormDirty = more; app.runFormOrig = JSON.parse(JSON.stringify(r.form));
     runToml = {name: app.runSel, on: tomlOn || !!r.toml_error, text: more && !typed ? raw : r.raw || '', orig: r.raw || ''};
     if (app.runHistOpen === app.runSel) { app.runHistOpen = null; runToml.hist = true; runToml.on = false; vhistLoad('studies', app.runSel); }
   }
@@ -232,6 +234,8 @@ async function carryOver(to) {
     const toml = (app.runFormInfo.path || 'study.toml').split('/').pop(), other = [...new Set((r.files || []).map(x => x.file).filter(f => f !== toml))];
     if (e) return ask(`The form does not give a study.toml (${e.msg}): the TOML is the file as saved. Discard the changes?`);
     if (other.length) return ask(`The form also changes ${other.join(', ')}, which the TOML does not hold: Save the form first. Discard the changes?`);
+    const had = Object.entries(hadOf(body.form)).map(([n, v]) => `${n} = ${v}`);
+    if (had.length) toast(`What the runs there are had (${had.join(', ')}) is not in the TOML: give it to them once saved (Runs: Give them a value…)`, 8000);
     T.on = true; T.text = r.toml; T.fromForm = true;  // (orig: still the file)
   } else {
     if (e) return ask(`The TOML does not read (${e.msg}). Discard the changes?`);

@@ -165,7 +165,7 @@ class Arrays:
       for i, (row, rr) in enumerate(items):
         if row["points"] and rr.get("point_computed"):  # (each point's computed values, as submitted)
           self.db.execute("UPDATE runs SET points=? WHERE id=?", (json.dumps(
-            [{**x, "computed": c} if c else x for x, c in zip(json.loads(row["points"]), rr["point_computed"])]), row["id"]))
+            [{**x, "computed": c} if c else x for x, c in zip(json.loads(row.get("own_points") or row["points"]), rr["point_computed"])]), row["id"]))
         self.db.execute("UPDATE runs SET array=?, task=?, run_dir=?, run_env=?, computed=? WHERE id=?", (
           aid, i, rr["run_dir"],
           json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True, "fp": rr.get("fp"), "fp_src": rr.get("fp_src"),

@@ -162,6 +162,7 @@ class Previews:
                                         study_sources(dr["old"]) - set(dr["files"]))
         with self.draft_study(dr) as s:
           out["problems"] = s.points()[1]
+          self.assumed_values(s, form.get("had"), strict=False)
     except ValueError as e:  # (a FieldError: where in the form, its tab)
       out["errors"].append({"msg": str(e), "path": getattr(e, "path", None), "tab": getattr(e, "step", None)})
     out["changed"] = any(not x.get("same") for x in out["files"])

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from ..common import POLL_SECONDS
 from ..names import base_of
+from ..params import value_text
 from ..studies import split_multi
 from .text import batch_text, counts_text, first_line, gb, paint, rpaint, rep_text, run_text, plan_factors, print_runs, label, spec_text, spec_word
 from .builds import follow, start_engine, run_jobs, waits_for
@@ -287,6 +288,33 @@ def cmd_study_batches(y: Yard, args):
   return 0
 
 
+def cmd_study_assume(y: Yard, args):
+  """What runs had of a value the study varies since they ran (Q=1); no value: the runs that lack one."""
+  titles = y.config().titles()
+  if not args.values:
+    rows = y.runs_lacking(args.study)
+    for r in rows:
+      had = ", ".join(f"{k} = {value_text(v)} (given)" if v is not None else f"{k}: not known" for k, v in r["lacks"].items())
+      print(f"#{r['id']:<6} {label(titles, 'targets', r['target'])}  {r['slug']}  {rpaint(r['state'], r['state'])}" + (f" ({r['current']})" if r["current"] not in (None, "yes") else "") + f"  {had}")
+    none = sum(None in r["lacks"].values() for r in rows)
+    print(f"{len(rows)} run{'s' if len(rows) != 1 else ''} from before the study varied a value" + (f", {none} given none: shipyard study assume {args.study} NAME=VALUE" if none else ""))
+    return 0
+  values = {}
+  for x in args.values:
+    n, eq, v = x.partition("=")
+    if not eq or not n.strip():
+      raise ValueError(f"{x}: NAME=VALUE (NAME=: not known again)")
+    values[n.strip()] = v.strip() or None
+  if None in values.values() and not args.run and args.batch is None:
+    raise ValueError(f"{next(n for n, v in values.items() if v is None)}=: of which runs? (--run, --batch)")
+  r = y.assume(args.study, values, args.run or None, args.batch)
+  print(f"{r['runs']} run{'s' if r['runs'] != 1 else ''}: " + ", ".join(f"{n} = {v}" if v is not None else f"{n} not known" for n, v in values.items()) + (
+    " (now: " + ", ".join(f"{n} {'current' if k == 'yes' else k}" for k, n in r["now"].items()) + ")" if r["runs"] else " (nothing changed)"))
+  for why, n in r["gone"].items():
+    print(f"  {n} not in the study: {why}")
+  return 0
+
+
 def cmd_study_results(y: Yard, args):
   s = y.study(args.study)
   changed = y.write_results(s, again=True)
@@ -411,6 +439,14 @@ def add_study_parser(sub):
   q.add_argument("--delete", type=int, metavar="N", help="Delete the runs of #N (as study reset does each), after showing what goes.")
   q.add_argument("-y", "--yes", action="store_true", help="With --delete: without asking.")
   q.set_defaults(fn=cmd_study_batches)
+  q = ss.add_parser("assume", help="What the runs there are had of a value the study varies since they ran (Q=1): they are then "
+                    "runs of its points with it, current or outdated; their own values stay as they ran. No value: the runs that lack one.")
+  q.add_argument("study")
+  q.add_argument("values", nargs="*", metavar="NAME=VALUE", help="One value each (NAME=: not known again).")
+  q.add_argument("--run", type=int, action="append", metavar="ID", help="Only this run, also if it was given one before (its id; several: "
+                 "repeat; default: all that lack the name and were given none).")
+  q.add_argument("--batch", type=int, metavar="N", help="Only the runs of this Try or Run (its number in study batches), also if given one before.")
+  q.set_defaults(fn=cmd_study_assume)
   q = ss.add_parser("results", help="Write its results table (if it changed) and print it.")
   q.add_argument("study")
   q.add_argument("--trial", action=NoTrial)
