@@ -155,6 +155,19 @@ class StatesTest(Case):
     self.assertEqual(len([r for r in self.y.study_plan(self.name)["runs"] if r["run"] and r["run"]["id"] == a]
                          + [r for r in self.y.study_plan(self.name)["gone"] if r["run"]["id"] == a]), 1)
 
+  def test_of_values_no_longer_put_in_one_run(self):
+    """A run of several values the study varies no more (the point of what is left is the same): outdated, none of its
+    points the study's; the plan, the results and Run again work."""
+    self.study('one_run = ["n"]', script=ONE_RUN)
+    a = self.run_(self.y.runs_of(self.y.study(self.name))[0][0]["point"]["slug"])
+    self.study(axes="", script=ONE_RUN.replace("# shipyard: for n\n", "").replace("# shipyard: end\n", "").replace("{n}", "1"))
+    e = self.states()[a]
+    self.assertEqual((e["current"], e["counts"], sorted(e["points"]), e["subs_gone"]), ("outdated", False, ["n=1", "n=2"], ["n=1", "n=2"]))
+    self.assertEqual([r["run"] and r["run"]["id"] for r in self.y.study_plan(self.name)["runs"]], [a, None])
+    self.y.write_results(self.y.study(self.name), again=True)
+    self.assertEqual(len(self.y.process_preview(self.name, {}, outdated=True)["runs"]), 2)
+    self.assertEqual(self.new(ids={a}), [("point", [], 0, 1)])
+
   def test_files_missing(self):
     """A completed run without a file the study copies back: said so, with why; it counts."""
     self.study()

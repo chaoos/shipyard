@@ -85,8 +85,9 @@ class States:
       e["gone"] = self.gone_why(s, r, runs)
       e["points"] = {x["slug"]: {"key": None} for x in subs or [r]}
     elif run["point"].get("subs") is None or subs is None:  # (a run of before its values were put in one run: of what the run is now)
-      e["point"] = dict(run["point"], slug=r["slug"])
-      e["points"], (e["instance"], e["problem"]) = {r["slug"]: {"key": run["point"]["key"]}}, (run["instance"], run["problem"])
+      e["point"], e["instance"], e["problem"] = dict(run["point"], slug=r["slug"]), run["instance"], run["problem"]
+      # (or of several values that the study no longer puts in one run: none of its points is the study's)
+      e["points"] = {x["slug"]: {"key": None} for x in subs} if subs else {r["slug"]: {"key": run["point"]["key"]}}
     else:  # (its points: the study's of the same name; one the study no longer has, as it ran)
       now = points.subs(run, extra)
       have = [{**now[x["slug"]], "slug": x["slug"]} if x["slug"] in now else {"values": x["values"], "slug": x["slug"], "key": None} for x in subs or []]
