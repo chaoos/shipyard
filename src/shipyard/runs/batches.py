@@ -130,16 +130,18 @@ class Batches:
     b = self.batch_of(s, bid)
     return {k: b[k] for k in ("id", "kind", "created", "note")} | {"counts": bool(b["counts"])}
 
-  def batch_runs_kept(self, name, bid) -> list[dict]:
-    """The runs of a batch with what each takes, to delete them (runs_kept); none of them under way."""
+  def batch_runs_kept(self, name, bid) -> dict:
+    """The runs of a batch with what each takes, to delete them, and its machines not reached (runs_kept: {runs,
+    machines}); none of them under way."""
     s = self.study(name)
     self.batch_of(s, bid)
     rows = self.q("SELECT id, state FROM runs WHERE study=? AND batch=?", (s.name, int(bid)))
     busy = sum(r["state"] in UNDER_WAY for r in rows)
     if busy:
       raise ValueError(f"{name}: #{bid} has {busy} run{'s' if busy > 1 else ''} under way: cancel {'them' if busy > 1 else 'it'} first")
-    ids = {r["id"] for r in rows}
-    return [r for r in self.runs_kept(name)["runs"] if r["id"] in ids]
+    ids, kept = {r["id"] for r in rows}, self.runs_kept(name)
+    runs = [r for r in kept["runs"] if r["id"] in ids]
+    return {"runs": runs, "machines": [m for m in kept["machines"] if m["machine"] in {base_of(r["target"]) for r in runs}]}
 
   def machine_states(self, s: Study, plan, rows, states) -> dict:
     """How the study went on each of its targets, by the newest run of each of its points there (a cancelled one only
@@ -211,7 +213,7 @@ class Batches:
   def delete_batch(self, name, bid) -> dict:
     """The runs of a batch deleted (runs_kept: by hand only, none under way), and it. {deleted, machines: [{machine,
     error}]}."""
-    ids = [r["id"] for r in self.batch_runs_kept(name, bid)]
+    ids = [r["id"] for r in self.batch_runs_kept(name, bid)["runs"]]
     out = self.runs_kept(name, ids) if ids else {"deleted": 0, "machines": []}
     self.x("DELETE FROM batches WHERE id=? AND study=? AND id NOT IN (SELECT batch FROM runs WHERE batch IS NOT NULL)", (int(bid), name))
     log.info(f"study {name}: batch #{bid} deleted ({out['deleted']} runs)")

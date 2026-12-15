@@ -4,6 +4,7 @@ runs went."""
 import json
 import re
 import unittest
+from unittest import mock
 
 from tests.unit.test_states import ONE_RUN, Case, T
 
@@ -114,7 +115,11 @@ class BatchesTest(Case):
     with self.assertRaisesRegex(ValueError, "1 run under way: cancel it first"):
       self.y.delete_batch(self.name, b)
     self.y.x("UPDATE runs SET state='completed' WHERE id=?", (a,))
-    self.assertEqual([x["id"] for x in self.y.batch_runs_kept(self.name, b)], [a])
+    self.assertEqual([x["id"] for x in self.y.batch_runs_kept(self.name, b)["runs"]], [a])
+    with mock.patch.object(type(self.y.machine("local")), "sh", side_effect=ValueError("no route")):
+      self.y.x("UPDATE runs SET run_dir='/nowhere/r' WHERE id=?", (a,))
+      self.assertEqual(self.y.batch_runs_kept(self.name, b)["machines"], [{"machine": "local", "error": "no route"}])  # (said before it is deleted)
+    self.y.x("UPDATE runs SET run_dir=NULL WHERE id=?", (a,))
     self.assertEqual(self.y.delete_batch(self.name, b), {"deleted": 1, "machines": []})
     self.assertFalse(d.exists())
     self.assertEqual([r["id"] for r in self.y.q("SELECT id FROM runs WHERE study=?", (self.name,))], [c])

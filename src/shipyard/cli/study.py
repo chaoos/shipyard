@@ -261,10 +261,13 @@ def cmd_study_batches(y: Yard, args):
   """The study's Tries and Runs, the newest first; their notes, whether they count; one deleted."""
   if args.delete is not None:
     b = next((b for b in y.study_batches(args.study) if b["id"] == args.delete), None)
-    runs = y.batch_runs_kept(args.study, args.delete)
+    kept = y.batch_runs_kept(args.study, args.delete)
+    runs = kept["runs"]
     print(batch_text(b) if b else f"#{args.delete}: no runs")
     kb = lambda k: gb(sum(r[k] or 0 for r in runs))  # noqa: E731
     print(f"Deleted: its {len(runs)} run{'s' if len(runs) != 1 else ''}, {kb('kb')} here (their files copied back), {kb('remote_kb')} on the machines (their directories). It cannot be undone.")
+    for m in kept["machines"]:  # (what they take there is not known, and cannot be deleted)
+      print(paint(f"{m['machine']}: {m['error']}: its directories there stay", "failed"))
     if not args.yes and (not sys.stdin.isatty() or input("Delete them? [y/N] ").strip().lower() not in ("y", "yes")):
       print("Nothing deleted.")
       return 0
