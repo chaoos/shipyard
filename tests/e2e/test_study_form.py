@@ -162,6 +162,59 @@ class StudyFormTest(PageTest):
       """)
     (sb.studies / "inexpr/input.txt").write_text("a = {n}\nb = ${nosuch} {{nosuch}} {min(n, nosuch)}\n")
 
+    sb.add_study("sumcalc", """\
+      name = "sumcalc"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [axes]
+      n = [1, 2]
+      k = [3]
+
+      [computed]
+      w = "n + 1"
+
+      [[use]]
+      value = "n"
+      as = "flag"
+      text = "--n {n * k}"
+      """, DEMO_JOB.replace("--n {n}", "{args}"))
+    sb.add_study("sumuse", """\
+      name = "sumuse"
+      code = "demo"
+      targets = ["local%default", "local%other"]
+      script = "job.sh"
+      tasks = "{tt} * 2"
+
+      [axes]
+      gp = [1, 2]
+      tt = [4]
+      c = [1]
+      d = [1]
+      g = ["2x3"]
+      o = [1]
+      p = [2]
+      z = [1]
+
+      [computed]
+      v = "c * 2"
+      w = "d + 1"
+      plotted = "c + 1"
+
+      [[files]]
+      name = "input.txt"
+      source = "input.txt"
+
+      [[plot]]
+      name = "p1"
+      x = "plotted"
+      y = ["elapsed_s"]
+      """ + OTHER_JOB_TOML + '  tasks = "p * 2"\n',
+      DEMO_JOB.replace("--nodes=1", "--ntasks-per-node={min(gp, 8)}").replace("{n}", "{v} {g[0]} {prod(g)} ${z}"))
+    (sb.studies / "sumuse/job.other.sh").write_text(OTHER_JOB.replace("{n}", "{o * 2} input.txt"))
+    (sb.studies / "sumuse/input.txt").write_text("a = 1\n")
+
   # helpers
   def settings(self, study, tab=None):
     """A page at the study's Settings (the form), on tab (its data-sftab)."""
@@ -787,6 +840,37 @@ class StudyFormTest(PageTest):
     expect(box.locator(".ckfile pre")).to_contain_text("+n = [1, 2, 7]")
     expect(pg.locator("#sf-summary")).to_contain_text("Save changes these files")
     self.assertEqual(f.read_text(), before)
+
+  def test_summary_where_each_value_is_used(self):
+    """Summary: a value within arithmetic, in tasks per run, in a computed value, only in another machine's job script is
+    used; 'Not used anywhere': one only ${z} names, and a computed value nothing uses (its own values are used there)."""
+    pg = self.settings("sumuse", "summary")
+    box = pg.locator("#sf-summary")
+    warn = box.locator(".banner.warn", has_text="Not used anywhere")
+    expect(warn).to_have_count(1)
+    self.assertEqual(warn.locator('a[title]').all_inner_texts(), ["{z}", "{w}"])
+    expect(warn).to_contain_text("A computed value not used is only a column of the results.")
+    table = box.locator("table.vplaces").first
+    row = lambda n: table.locator("tr", has=pg.locator("th code", has_text=re.compile(rf"^{{{n}}}$"))).locator("td")  # noqa: E731
+    for n, where in (("gp", "job script 1, line 2: #SBATCH --ntasks-per-node={min(gp, 8)}"), ("tt", "tasks per run of job script 1: {tt} * 2"),
+                     ("c", "computed value v: v = c * 2"), ("d", "computed value w: w = d + 1"), ("v", "job script 1, line 5: "),
+                     ("o", "job script 2, line 6: "), ("p", "tasks per run of job script 2: p * 2"), ("plotted", "plot p1")):
+      with self.subTest(value=n):
+        expect(row(n)).to_contain_text(where)
+        expect(row(n)).not_to_contain_text("not used anywhere")
+    for n in ("z", "w"):
+      expect(row(n)).to_have_text("not used anywhere")
+    expect(box).not_to_contain_text("Only partly used")  # ({prod(g)}: the whole grid, beside {g[0]})
+    expect(box).not_to_contain_text("never named")  # (input.txt: in job script 2)
+
+  def test_summary_only_a_computed_value_unused(self):
+    """Only a computed value not used: what it is then, not that the runs differ only in their names; a value in one
+    use's text that another is chosen in is used (the table as the banner)."""
+    pg = self.settings("sumcalc", "summary")
+    warn = pg.locator("#sf-summary .banner.warn", has_text="Not used anywhere")
+    expect(warn).to_have_text("Not used anywhere: {w}.\nA computed value not used is only a column of the results.")
+    row = pg.locator("#sf-summary table.vplaces tr", has_text="{k}").first
+    expect(row).to_contain_text("--n {n * k}")
 
   # the TOML tab
   def test_toml_tab_checked_as_typed(self):

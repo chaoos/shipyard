@@ -5,12 +5,12 @@ import {$, api, esc} from '../lib/util.js';
 import {formCodes} from './fields.js';
 import {gitDiffHtml} from './preview.js';
 import {readStudyForm, updateFormTabs} from './read.js';
-import {valuePlaces} from './summary.js';
+import {studyValues} from './summary.js';
 // --- tab Patch: the study's edits of the code's files (git diffs of the source at the commit its builds use) -----
 // A patch's added lines, and the placeholders in them: {NAME}, {NAME[i]} of the study's values are filled in for each
 // point (a build per value: compile time); other braces stay as they are.
 export const ptAdded = d => String(d || '').split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++ ')).map(l => l.slice(1));
-const ptValueNames = f => valuePlaces(f).map(v => v.name);
+const ptValueNames = f => studyValues(f).map(v => v.name);
 // (the values filled into the edit of a file: a value used as "patch the code" only into the edits it names)
 export const ptNamesFor = (f, file) => ptValueNames(f).filter(n => (us => !us.length || us.some(u => (u.patches || []).includes(file)))((f.uses || []).filter(u => u.as === 'patch' && u.value === n)));
 function ptPlaceholders(diff, names) {  // ({used: ['{size[1]}', …], other: ['{i}', …]})

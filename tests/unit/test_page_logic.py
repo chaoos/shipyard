@@ -2,13 +2,17 @@
 Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the outdated runs counted, the studies' filter), a study's counts as chips (runs/chips.js), where a code is built and what its by tables are for (config/where.js), a path shortened
 and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js), where a problem is in the study's
-form (form/spots.js), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js)."""
+form (form/spots.js), the values a text uses (form/phnames.js, as the server), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js)."""
 
 import json
 import re
 import unittest
+from types import SimpleNamespace
 
+from tests import support  # noqa: F401  (src on the path)
 from tests.jsrun import need_node, run_js
+
+from shipyard.studies import Study, calc_names, patch_names, ph_names
 
 
 class NamesTest(unittest.TestCase):
@@ -556,6 +560,55 @@ DRAFT_ENV = """(() => {
   D.d = m.drafter({url: () => '/api/x', body: () => D.body, apply: (r, sent) => D.applied.push([r, sent]), ms: 50});
   return D;
 })()"""
+
+
+class PhNamesTest(unittest.TestCase):
+  """The names of values a text uses (form/phnames.js), the same cases read by the server (studies: ph_names, calc_names)."""
+  TEXTS = {
+    "#SBATCH --ntasks-per-node={min(gp, 8)}": ["gp"], "{a} {b[1]} {a}": ["a", "b"], "{a[0] * b[0]} {prod(g)}": ["a", "b", "g"],
+    "{max ( a , min(b[1],2) ) // 2x2x1}": ["a", "b"], "{-a}": ["a"], "{a%2}": ["a"], "{(a)}": ["a"], "{a[-1]}": ["a"],
+    "{min} {min + 1}": ["min"],  # (a value of a function's name)
+    "{sbatch:gp} {sbatch:gp * 2} {a + sbatch:cpus_per_task}": ["a"], "{demo.prefix} {7.prefix} {demo:dbg.env} {demo-x:dbg.prefix}": [],
+    "{{a}} {{a * b}} ${a} ${a * b}": [], "${{a}}": ["a"], "{{{a}}}": [], "{{a} {b}": ["a", "b"], "{a}} {b * 2}}": ["a"],
+    "{a-1,b-2} {a,b} {1..3} {a b} {} { a } {x-y}": ["a", "b", "x", "y"], "awk '{print $1 * a}'": [], "awk '{print a-1}'": ["a", "print"],
+    "{gp2 * 1e5} {2 * gp_2} {3x3 * a}": ["a", "gp2", "gp_2"], "{a *\n b}": [], "{größe} {größe * 2} {n_é[0]}": ["größe", "n_é"], "": [], "gp * 2": [],
+  }
+  EXPRS = {"c * 2": ["c"], "prod(g) / n[0] + 2x2x1": ["g", "n"], "2": [], "min * 2": ["min"],
+           "sbatch:gp + a": ["a"], "größe // 2": ["größe"]}
+  TASKS = {"{tt} * 2": ["tt"], "tt * 2": ["tt"], "min({n}, prod(g)) * {a[0] * b}": ["a", "b", "g", "n"], "{sbatch:x} * 8": [], "": [], "8": []}
+
+  def setUp(self):
+    need_node(self)
+
+  def both(self, js, cases, py):
+    """The page's names of each text, and the server's, are those told (sbatch:NAME, CODE.prefix: not values)."""
+    got = run_js("form/phnames.js", f"{json.dumps(list(cases))}.map(t => [...new Set(m.{js}(t).map(u => u.name))].sort())")
+    for (t, want), page in zip(cases.items(), got):
+      with self.subTest(text=t):
+        self.assertEqual(page, want)
+        self.assertEqual(sorted(n for n in py(t) if not re.search("[.:]", n)), want)
+
+  def test_names_of_a_text(self):
+    self.both("phUses", self.TEXTS, ph_names)
+
+  def test_names_of_an_expression(self):
+    """A computed value, without braces."""
+    self.both("calcUses", self.EXPRS, calc_names)
+
+  def test_names_of_tasks_per_run(self):
+    self.both("tasksUses", self.TASKS, lambda t: Study.tasks_names(SimpleNamespace(tasks=t)))
+
+  def test_names_of_a_patch(self):
+    """{a}, {a[0]} only, also in other braces (a patch's lines: no arithmetic)."""
+    self.both("patchUses", {"int n[] = {{a}, {b[1]}}; f{c * 2} {d, e} ${g}": ["a", "b", "g"]}, lambda t: patch_names("+" + t))
+
+  def test_parts(self):
+    """Its [i] each time, null: the whole (an index worked out too)."""
+    self.assertEqual(run_js("form/phnames.js", "m.phUses('{g[1]} {g} {g[0] * h[2]} {prod(g)} {g[i]}').map(u => [u.name, u.part])"),
+                     [["g", 1], ["g", None], ["g", 0], ["h", 2], ["g", None]])
+
+  def test_nothing(self):
+    self.assertEqual(run_js("form/phnames.js", "[undefined, null, ''].flatMap(t => [m.phUses(t), m.calcUses(t), m.tasksUses(t), m.patchUses(t)].flat())"), [])
 
 
 class DraftTest(unittest.TestCase):

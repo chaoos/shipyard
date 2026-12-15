@@ -8,24 +8,26 @@ import {renderRunInnerKeep} from '../runs/view.js';
 import {formCheckOf} from './check.js';
 import {TAB_NAME} from './editor.js';
 import {axisValues, errHtml, jobErrs, scalingBad, splitVals} from './fields.js';
-import {jobMachines, jobsOf, onScriptWide, profOf} from './jobs.js';
-import {countHtml, programSpots} from './marks.js';
+import {jobMachines, jobProfiles, jobsOf, onScriptWide, profOf} from './jobs.js';
+import {countHtml, jobScripts, programSpots} from './marks.js';
 import {USE_KIND, useNames, useText} from './model.js';
 import {ptAdded, ptMark} from './patch.js';
+import {calcUses, patchUses, phUses, tasksUses} from './phnames.js';
 import {runPrevBusy, schedulePreview} from './preview.js';
 import {axisText, changeHtml, formChanges, normForm, profText, readStudyForm, scalingText} from './read.js';
 import {errSpot} from './spots.js';
 // the summary tab: the study as it is in the form (what runs, how many, with what), its problems, and what changed
-// the values a use selects that it does not use (its text has no {}, {NAME}, {NAME[i]}; a script written here: no $NAME)
+// the values a use selects that it does not use (its text has no {}, {NAME}, {NAME[i]}, nor it in arithmetic; a script written here: no $NAME)
+const has = (us, n) => us.some(u => u.name === n);
 function useRefs(u) {
   const names = useNames(u).filter(Boolean), t = String(u.text || ''), k = n => n.replace(/\W/g, '');
   if (['env', 'template'].includes(u.as)) return names;  // (the whole value, always)
   if (u.as === 'patch')  // (in the lines the edits chosen add)
-    return names.filter(n => ((app.runForm && app.runForm.patches) || []).filter(p => (u.patches || []).includes(p.file)).some(p => ptAdded(p.diff).some(l => new RegExp(`\\{${k(n)}(\\[\\d+\\])?\\}`).test(l))));
+    return names.filter(n => ((app.runForm && app.runForm.patches) || []).filter(p => (u.patches || []).includes(p.file)).some(p => ptAdded(p.diff).some(l => has(patchUses(l), n))));
   if (u.as === 'script' && u.src !== 'repo')  // (its environment: $NAME, ${NAME}, os.environ["NAME"], getenv("NAME"); the first also $VALUE)
     return names.filter((n, j) => new RegExp(`(\\$\\{?${k(n)}\\b|["']${k(n)}["'])`).test(t) || (j === 0 && /(\$\{?VALUE\b|["']VALUE["'])/.test(t)));
   if (!t.trim()) return names.slice(0, 1);  // (the default text: the value)
-  return names.filter((n, j) => new RegExp(`\\{${k(n)}(\\[\\d+\\])?\\}`).test(t) || (j === 0 && t.includes('{}')));
+  return names.filter((n, j) => has(phUses(t), n) || (j === 0 && t.includes('{}')));
 }
 export function useWarnHtml(u) {
   if (u.as === 'patch' && u.value) {
@@ -44,72 +46,82 @@ export function usePatchLinesHtml(u) {  // (the lines of the edits chosen that h
   const ls = ((app.runForm && app.runForm.patches) || []).filter(p => (u.patches || []).includes(p.file)).flatMap(p => ptAdded(p.diff).filter(l => u.value && re.test(l)).map(l => [p.file, l.trim()]));
   return ls.length ? `<pre class="log" style="max-height:9em;margin:4px 0">${ls.slice(0, 12).map(([fl, l]) => `<span class="meta">${esc(fl)}:</span> ${ptMark(esc(l), [u.value])}`).join('\n')}${ls.length > 12 ? `\n… ${ls.length - 12} more` : ''}</pre>` : '';
 }
-// where each input file is named (the job script, a use's text, another input file, profiling): [{name, places}]
+const ofJob = (f, k) => jobsOf(f).length ? ` of job script ${k + 1}` : '';  // (of several)
+// where each input file is named (the job scripts, a use's text, another input file, profiling): [{name, places}]
 function inputFilePlaces(f) {
   return (f.files || []).filter(x => (x.name || '').trim()).map(x => {
     const n = x.name.trim(), q = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(`(^|[\\s'"=:,(<>|])(\\./)?${q}($|[\\s'"),;:<>|])`), places = [];
     const lines = (tab, label, text) => String(text || '').split('\n').forEach((l, i) => { if (re.test(l)) places.push({tab, label: `${label}, line ${i + 1}`, line: l.trim()}); });
-    lines('script', 'job script', f.script);
+    for (const j of jobScripts(f)) lines('script', j.label.replace(/^the /, ''), j.text);
     for (const u of f.uses || []) if (u.as !== 'file' && re.test(String(u.text || ''))) places.push({tab: 'varies', label: (USE_KIND[u.as] || USE_KIND.flag)[2], line: useText(u)});
     for (const y of f.files || []) if (y !== x) lines('files', `input file ${y.name}`, y.text);
-    lines('script', 'profiling command', (f.profile || {}).command);
-    lines('script', 'profiling setup', (f.profile || {}).setup);
+    jobProfiles(f).forEach((pr, k) => { lines('script', 'profiling command' + ofJob(f, k), pr.command); lines('script', 'profiling setup' + ofJob(f, k), pr.setup); });
     return {name: n, places};
   });
 }
-// where each of the study's own values is used: [{name, what, places: [{tab, label, line}]}]
-export function valuePlaces(f) {
-  const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes', k = n => n.replace(/\W/g, '');
-  const names = [...(sc.kind ? [[over, 'scaling'], [over + '_grid', 'scaling'], ['size', 'scaling'], ['local_size', 'scaling']] : []),
-    ...(f.axes || []).map(a => [a.name.trim(), (a.about || '').trim() || 'yours']).filter(([n]) => n)];
-  return names.map(([n, what]) => {  // (a place with warn: chosen, but not used there)
-    const re = new RegExp(`\\{${k(n)}(\\[\\d+\\])?\\}`), places = [];
-    const lines = (tab, label, text) => String(text || '').split('\n').forEach((l, i) => { if (re.test(l)) places.push({tab, label: `${label}, line ${i + 1}`, line: l.trim()}); });
+// the study's own values (the scaling's, those of What varies): [{name, what}]
+export function studyValues(f) {
+  const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
+  return [...(sc.kind ? [over, over + '_grid', 'size', 'local_size'].map(n => [n, 'scaling']) : []),
+    ...(f.axes || []).map(a => [a.name.trim(), (a.about || '').trim() || 'yours']).filter(([n]) => n)].map(([name, what]) => ({name, what}));
+}
+// the form's texts the server fills in, with the values each line uses (form/phnames.js): [{tab, label, line, uses}]
+function phSpots(f) {
+  const out = [], add = (tab, label, line, uses) => { if (uses.length) out.push({tab, label, line: line.trim(), uses}); };
+  const lines = (tab, label, text) => String(text || '').split('\n').forEach((l, i) => add(tab, `${label}, line ${i + 1}`, l, phUses(l)));
+  for (const j of jobScripts(f)) lines('script', j.label.replace(/^the /, ''), j.text);
+  [f, ...jobsOf(f)].forEach((j, k) => add('script', 'tasks per run' + ofJob(f, k), String(j.tasks || ''), tasksUses(j.tasks)));
+  for (const c of f.computed || []) add('varies', `computed value ${c.name.trim() || '(no name)'}`, `${c.name.trim()} = ${c.expr || ''}`, calcUses(c.expr).filter(u => u.name !== c.name.trim()));
+  for (const x of f.files || []) if (x.fill !== false) lines('files', `input file ${x.name || '(no name)'}`, x.text);
+  for (const o of f.outputs || []) add('outputs', `output file ${o.name || o.path}`, o.path || '', phUses(o.path));
+  jobProfiles(f).forEach((pr, k) => { lines('script', 'profiling command' + ofJob(f, k), pr.command); lines('script', 'profiling setup' + ofJob(f, k), pr.setup); });
+  return out;
+}
+// where a computed value, a column of the results, is used once the runs are there (no tab of the form)
+const afterRuns = (f, n) => [...(f.extract || []).filter(e => has(phUses(e.where), n)).map(e => `value taken ${e.name} (Post-process)`),
+  ...(f.derive || []).filter(d => has([...calcUses(d.expr), ...phUses(d.expr)], n)).map(d => `derived column ${d.name} (Post-process)`),
+  ...(f.plots || []).filter(p => Object.values(p).flat().some(x => x === n || (typeof x === 'string' && has(phUses(x), n))) || n in (p.fixed || {})).map(p => `plot ${p.name || p.title || ''}`.trim())]
+  .map(label => ({tab: '', label, line: ''}));
+// where each of them and each computed value is used: [{name, what, computed, places: [{tab, label, line}], used}]
+function valuePlaces(f) {
+  const spots = phSpots(f), k = n => n.replace(/\W/g, '');
+  const computed = (f.computed || []).filter(c => c.name.trim()).map(c => ({name: c.name.trim(), what: (c.about || '').trim() || 'computed', computed: true}));
+  return [...studyValues(f), ...computed].map(v => {  // (a place with warn: chosen, but not used there)
+    const n = v.name, places = [];
     for (const u of f.uses || []) {
-      if (useRefs(u).includes(n)) places.push({tab: 'varies', label: (USE_KIND[u.as] || USE_KIND.flag)[2], line: useText(u)});
+      if (useRefs(u).includes(n) || (['flag', 'file'].includes(u.as || 'flag') && has(phUses(u.text), n))) places.push({tab: 'varies', label: (USE_KIND[u.as] || USE_KIND.flag)[2], line: useText(u)});
       else if (useNames(u).includes(n)) places.push({tab: 'varies', label: `chosen in a ${(USE_KIND[u.as] || USE_KIND.flag)[2]}, but not in its ${u.as === 'script' && u.src === 'repo' ? 'arguments' : 'text'}`, line: useText(u), warn: true});
     }
-    for (const p of f.patches || []) for (const l of ptAdded(p.diff)) if (re.test(l)) places.push({tab: 'patch', label: `patch of ${p.file} (compile time)`, line: l.trim()});
-    lines('script', 'job script', f.script);
-    for (const x of f.files || []) if (x.fill !== false) lines('files', `input file ${x.name || '(no name)'}`, x.text);
-    for (const o of f.outputs || []) if (re.test(o.path || '')) places.push({tab: 'outputs', label: `output file ${o.name || o.path}`, line: o.path});
-    lines('script', 'profiling command', (f.profile || {}).command);
-    lines('script', 'profiling setup', (f.profile || {}).setup);
+    if (!v.computed) for (const p of f.patches || []) for (const l of ptAdded(p.diff)) if (has(patchUses(l), n)) places.push({tab: 'patch', label: `patch of ${p.file} (compile time)`, line: l.trim()});
+    for (const {uses, ...x} of spots) if (has(uses, n)) places.push(x);
     if (new RegExp(`["']${k(n)}["']`).test(String(f.hooks || ''))) places.push({tab: 'where', label: 'hooks', line: ''});
-    return {name: n, what, places, used: places.some(x => !x.warn)};
+    if (v.computed) places.push(...afterRuns(f, n));
+    return {...v, places, used: places.some(x => !x.warn)};
   });
 }
-function valuePlacesHtml(f) {
-  const vs = valuePlaces(f), sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
+function valuePlacesHtml(f, vs) {
+  const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const partner = {[over]: over + '_grid', [over + '_grid']: over, size: 'local_size', local_size: 'size'};
   const via = v => sc.kind && partner[v.name] && (vs.find(w => w.name === partner[v.name]) || {}).used ? partner[v.name] : '';
   if (!vs.length) return '<p class="meta">No values yet (What varies).</p>';
-  return `<table class="kv vplaces">${vs.map(v => `<tr><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : v.what === 'yours' ? 'your value' : esc(v.what)}</div></th><td>${(v.used ? '' : via(v) ? `<div class="meta">not itself: {${esc(via(v))}} is used (the same, another way)</div>` : '<div class="warnt">not used anywhere</div>') + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}><a data-sftab="${x.tab}" title="Go to it">${esc(x.label)}</a>${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
+  return `<table class="kv vplaces">${vs.map(v => `<tr><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : v.what === 'yours' ? 'your value' : v.what === 'computed' ? 'a computed value' : esc(v.what)}</div></th><td>${(v.used ? '' : via(v) ? `<div class="meta">not itself: {${esc(via(v))}} is used (the same, another way)</div>` : '<div class="warnt">not used anywhere</div>') + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}>${x.tab ? `<a data-sftab="${x.tab}" title="Go to it">${esc(x.label)}</a>` : esc(x.label)}${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
 }
-// the study's own placeholders (its values, the scaling's) that nothing uses: runs that differ only in name
-function unusedValues(f) {
-  const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
-  const texts = [f.script, ...(f.files || []).filter(x => x.fill !== false).map(x => x.text), ...(f.uses || []).flatMap(u => [u.text, u.file]),
-    ...(f.outputs || []).map(o => o.path), (f.profile || {}).command, (f.profile || {}).setup,
-    ...(f.patches || []).flatMap(p => ptAdded(p.diff))].map(t => String(t || '')).join('\n');
-  const used = n => (f.uses || []).some(u => useRefs(u).includes(n))
-    || new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(texts)
-    || new RegExp(`["']${n.replace(/\W/g, '')}["']`).test(String(f.hooks || ''));  // (hooks: p["NAME"])
-  const out = [];  // [name, what, its partner (the same thing another way)]
-  if (sc.kind) out.push([over, `how many ${over} (the scaling)`, over + '_grid'], [over + '_grid', `how the ${over} are split per direction (the scaling)`, over],
-    ['size', 'the whole problem (the scaling)', 'local_size'], ['local_size', `the problem per one of the ${over} (the scaling)`, 'size']);
-  for (const a of f.axes || []) if (a.name.trim()) out.push([a.name.trim(), 'a value of yours', null]);
+// the values (and computed values) that nothing uses: runs that differ only in name (vs: valuePlaces)
+function unusedValues(f, vs) {
+  const over = ((f.scaling || {}).over || 'nodes').trim() || 'nodes';
+  const sc = (f.scaling || {}).kind ? {  // (what it is, its partner: the same thing another way)
+    [over]: [`how many ${over} (the scaling)`, over + '_grid'], [over + '_grid']: [`how the ${over} are split per direction (the scaling)`, over],
+    size: ['the whole problem (the scaling)', 'local_size'], local_size: [`the problem per one of the ${over} (the scaling)`, 'size']} : {};
+  const used = n => vs.some(v => v.name === n && v.used);
   // (a scaling value whose partner is used: the same thing another way, it changes with it; not unused)
-  return out.filter(([n, , partner]) => !used(n) && !(partner && used(partner))).map(([n, what]) => ({names: [n], what}));
+  return vs.filter(v => !v.used && !(sc[v.name] && used(sc[v.name][1]))).map(v => ({names: [v.name], what: v.computed ? 'a computed value' : (sc[v.name] || ['a value of yours'])[0], computed: v.computed}));
 }
 // values like 1x2x3x4 of which only some parts are used ({NAME[1]}) and never the whole: [{name, parts, used}]
 function partlyUsedValues(f) {
-  const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
-  const names = [...(sc.kind ? [over, over + '_grid', 'size', 'local_size'] : []), ...(f.axes || []).map(a => a.name.trim()).filter(Boolean)];
-  const texts = [f.script, ...(f.files || []).filter(x => x.fill !== false).map(x => x.text), ...(f.uses || []).flatMap(u => [u.text, u.file]),
-    ...(f.outputs || []).map(o => o.path), (f.profile || {}).command, (f.profile || {}).setup,
-    ...(f.patches || []).flatMap(p => ptAdded(p.diff))].map(t => String(t || '')).join('\n');
+  const textual = u => ['flag', 'file', 'cmake', 'make'].includes(u.as) || (u.as === 'script' && u.src === 'repo');
+  const uses = [...phSpots(f).flatMap(x => x.uses), ...(f.uses || []).filter(textual).flatMap(u => phUses(u.text)),
+    ...(f.patches || []).flatMap(p => ptAdded(p.diff)).flatMap(patchUses)];
   const nparts = n => {  // (the most parts its values have: as typed, else the preview's runs)
     const ax = (f.axes || []).find(a => a.name.trim() === n);
     const vals = ax ? axisValues(ax) : ((app.runPrev && app.runPrev.runs) || []).map(r => r.values && r.values[n]).filter(v => v !== undefined && v !== null).map(valText);
@@ -117,16 +129,15 @@ function partlyUsedValues(f) {
   };
   const wholeUse = n => (f.uses || []).some(u => {
     if (!useNames(u).includes(n)) return false;
-    const textual = ['flag', 'file', 'cmake', 'make'].includes(u.as) || (u.as === 'script' && u.src === 'repo');
-    if (!textual) return true;  // (env, template, branch, a script written here: the whole value)
+    if (!textual(u)) return true;  // (env, template, branch, a script written here: the whole value)
     const t = String(u.text || '').trim();
     return !t || (useNames(u)[0] === n && t.includes('{}'));
   });
   const out = [];
-  for (const n of names) {
-    const k = n.replace(/\W/g, '');
-    if (new RegExp(`\\{${k}\\}`).test(texts) || wholeUse(n)) continue;
-    const used = [...new Set([...texts.matchAll(new RegExp(`\\{${k}\\[(\\d+)\\]\\}`, 'g'))].map(m => +m[1]))].sort((a, b) => a - b);
+  for (const {name: n} of studyValues(f)) {
+    const its = uses.filter(u => u.name === n);
+    if (its.some(u => u.part === null) || wholeUse(n)) continue;
+    const used = [...new Set(its.map(u => u.part))].sort((a, b) => a - b);
     const parts = nparts(n);
     if (used.length && parts > 1 && used.length < parts) out.push({name: n, parts, used});
   }
@@ -192,9 +203,9 @@ export function summaryHtml(f = readStudyForm()) {
   const changes = app.runNew ? '<p class="meta">A new study: nothing is saved yet. <b>Create</b> writes it (its study.toml, job script and files); nothing is submitted.</p>'
     : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${app.runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
     : '<p class="meta">None: the form is as it was saved.</p>';
-  const unused = unusedValues(f);
+  const vs = valuePlaces(f), unused = unusedValues(f, vs);
   const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>`).join(', ')}.
-Each value should change something in the runs, else they differ only in their names. Use it in <a data-sftab="varies">What varies</a> (how it gets into the runs), or write it in the <a data-sftab="script">job script</a>, an <a data-sftab="files">input file</a> or a build parameter.</div>` : '';
+${unused.every(x => x.computed) ? '' : `Each value should change something in the runs, else they differ only in their names. Use it in <a data-sftab="varies">What varies</a> (how it gets into the runs), or write it in the <a data-sftab="script">job script</a>, an <a data-sftab="files">input file</a> or a build parameter.`}${unused.some(x => x.computed) ? ' A computed value not used is only a column of the results.' : ''}</div>` : '';
   const notInUse = (f.uses || []).map(u => [u, useNames(u).filter(Boolean).filter(n => !useRefs(u).includes(n))]).filter(([, m]) => m.length);
   const warn3 = notInUse.length ? `<div class="banner warn">Chosen in a use, but not used by it: ${notInUse.map(([u, m]) => `${m.map(n => `<code>${esc(n)}</code>`).join(', ')} in <a data-sftab="varies"><code>${esc(useText(u))}</code></a>`).join('; ')}.
 Write it in the use's text (<code>{NAME}</code>, <code>{NAME[0]}</code> …, <code>{}</code> for the first), or leave it out of the use.</div>` : '';
@@ -210,7 +221,7 @@ ${forced.some(m => m.launcher === 'slurm') ? 'Without Slurm there, the runs cann
   const partly = partlyUsedValues(f);
   const warn2 = partly.length ? `<div class="banner warn">Only partly used: ${partly.map(x => `<a data-sftab="varies"><code>{${esc(x.name)}}</code></a> has ${x.parts} parts, only ${x.used.map(i => `<code>{${esc(x.name)}[${i}]}</code>`).join(', ')} ${x.used.length > 1 ? 'are' : 'is'} used (not ${[...Array(x.parts).keys()].filter(i => !x.used.includes(i)).map(i => `[${i}]`).join(', ')})`).join('; ')}.
 Runs whose values differ only in the other parts would be the same. Use the other parts too (parts count from 0), or the whole value.</div>` : '';
-  return `${status}${warns}${warn3}${warn}${warn2}${warn4}${warn5}${warn6}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f)}${inputFilePlaces(f).length ? `<div class="subhead">Where each input file is named</div><table class="kv vplaces">${inputFilePlaces(f).map(x => `<tr><th><code>${esc(x.name)}</code></th><td>${x.places.length ? x.places.map(y => `<div><a data-sftab="${y.tab}" title="Go to it">${esc(y.label)}</a>${y.line ? `: <code>${esc(y.line.length > 140 ? y.line.slice(0, 140) + '…' : y.line)}</code>` : ''}</div>`).join('') : '<span class="warnt">never named</span>'}</td></tr>`).join('')}</table>` : ''}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}<div class="subhead">${app.runNew ? 'Create writes these files' : 'Save changes these files'}</div><div id="sf-ckfiles">${ckFilesHtml()}</div>`;
+  return `${status}${warns}${warn3}${warn}${warn2}${warn4}${warn5}${warn6}<div class="subhead">The study</div>${study}<div class="subhead">Where each value is used</div>${valuePlacesHtml(f, vs)}${inputFilePlaces(f).length ? `<div class="subhead">Where each input file is named</div><table class="kv vplaces">${inputFilePlaces(f).map(x => `<tr><th><code>${esc(x.name)}</code></th><td>${x.places.length ? x.places.map(y => `<div><a data-sftab="${y.tab}" title="Go to it">${esc(y.label)}</a>${y.line ? `: <code>${esc(y.line.length > 140 ? y.line.slice(0, 140) + '…' : y.line)}</code>` : ''}</div>`).join('') : '<span class="warnt">never named</span>'}</td></tr>`).join('')}</table>` : ''}<div class="subhead">Changes${ch.length ? ` (${ch.length})` : ''}</div>${changes}<div class="subhead">${app.runNew ? 'Create writes these files' : 'Save changes these files'}</div><div id="sf-ckfiles">${ckFilesHtml()}</div>`;
 }
 // What Save (Create) writes, as the draft check says (form/check.js): each file, its diff folded
 export function ckFilesHtml() {

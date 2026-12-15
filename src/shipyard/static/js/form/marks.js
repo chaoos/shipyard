@@ -102,14 +102,18 @@ export function paintCounts(f = readStudyForm()) {  // (What varies', Repeats')
 // a unit not shown: only its tab marked)
 const PROGRAM_MSG = 'PROGRAM: the program to run (e.g. {prefix}/bin/app; the build’s programs are listed under the script)';
 export function programSpots(f) {
-  if (!f) return [];
-  const us = formUnits(f), many = !!f.scripts && us.length > 1 && !f.one_script, cur = curUnit(f), jobs = f.jobs || [];
-  const label = u => `the job script of ${u.label}`;
-  const scripts = [{text: f.script, css: '[data-s="script"]', unit: many ? cur.key : undefined, label: many ? label(cur) : jobs.length ? 'job script 1' : 'the job script'},
-    ...(many ? us.filter(u => u.key !== cur.key).map(u => ({text: f.scripts[u.key], css: '[data-s="script"]', unit: u.key, label: label(u)})) : []),
-    ...jobs.map((j, i) => ({text: j.script, css: `[data-jcard="${i + 1}"] [data-j="script"]`, label: `job script ${i + 2}`}))];
-  return scripts.flatMap(({text, ...sp}) => {
+  return jobScripts(f).flatMap(({text, k, ...sp}) => {
     const i = String(text || '').split('\n').findIndex(l => !/^\s*#/.test(l) && /\bPROGRAM\b/.test(l));
     return i < 0 ? [] : [{...sp, line: i + 1, ph: 'PROGRAM', bare: true, tab: 'script', msg: PROGRAM_MSG}];
   });
+}
+// Every job script of the form: the study's own (one per code and run group: the one shown first, the others by unit),
+// then those of some machines ([[job]]: k, from 1): [{text, css (its field), unit, label, k}]
+export function jobScripts(f) {
+  if (!f) return [];
+  const us = formUnits(f), many = !!f.scripts && us.length > 1 && !f.one_script, cur = curUnit(f), jobs = f.jobs || [];
+  const label = u => `the job script of ${u.label}`;
+  return [{text: f.script, css: '[data-s="script"]', unit: many ? cur.key : undefined, label: many ? label(cur) : jobs.length ? 'job script 1' : 'the job script'},
+    ...(many ? us.filter(u => u.key !== cur.key).map(u => ({text: f.scripts[u.key], css: '[data-s="script"]', unit: u.key, label: label(u)})) : []),
+    ...jobs.map((j, i) => ({text: j.script, css: `[data-jcard="${i + 1}"] [data-j="script"]`, label: `job script ${i + 2}`, k: i + 1}))];
 }

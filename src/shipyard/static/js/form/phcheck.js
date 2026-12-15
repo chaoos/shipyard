@@ -6,6 +6,7 @@ import {cedRepaint, hlMarks, hlPieces} from '../lib/widgets.js';
 import {phCatalog} from './editor.js';
 import {buildIds, formCodes} from './fields.js';
 import {PH_HELP} from './model.js';
+import {exprUses} from './phnames.js';
 let known = null, base = null, badNamed = null;  // (the names known; the preview's last list; the one it refused)
 const RUN_OWN = ['code', 'variant', 'args', 'repeat', 'point_dir', 'shared_dir', 'profile', 'ntasks'];
 const BLOCK_FOR = /^[ \t]*#[ \t]*shipyard:[ \t]*for[ \t]+(.*?)[ \t]*$/gm;  // (its names: values or codes)
@@ -24,7 +25,7 @@ export function setKnown(f, p) {  // (after each preview)
 // (not a function, not after a dot), none when it has no value known, no sbatch option and no [i] (as the server:
 // {x-y} of a text, as written), nor the one the server refused. Its index: checked by the server
 const PLAIN = /^((?:[A-Za-z_][\w-]*|\d+):[\w-]+\.\w+|(?:(?:[A-Za-z_]\w*|\d+)\.|sbatch:)?[A-Za-z_]\w*)(?:\[\d+\])?$/;
-const phExprNames = x => (ns => /\[\d+\]/.test(x) || ns.some(n => known.has(n) || n === badNamed || n.startsWith('sbatch:')) ? ns : [])([...x.matchAll(/(?<![\w.:])(?:sbatch:)?[A-Za-z_]\w*(?![\w:]|\s*\()/g)].map(y => y[0]));
+const phExprNames = x => (ns => /\[\d+\]/.test(x) || ns.some(n => known.has(n) || n === badNamed || n.startsWith('sbatch:')) ? ns : [])(exprUses(x).map(u => u.name));
 const phNames = t => (x => (m => m ? [m[1]] : phExprNames(x))(PLAIN.exec(x)))(t.slice(1, -1));
 // (an sbatch option: each machine sets its own, the list is of the run previewed: red only once the server refuses it)
 const asWritten = n => n.startsWith('sbatch:') || (c => /^\d+$/.test(c) && ![...known].some(k => k.startsWith(c + '.') || k.startsWith(c + ':')))(n.split(/[.:]/)[0]);  // ({0.real}: no code 0, left as it is)
