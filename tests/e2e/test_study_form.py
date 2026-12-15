@@ -1408,6 +1408,19 @@ class StudyFormTest(PageTest):
     self.tab(pg, "preview")
     expect(pg.locator("#sf-preview a.errgo").first).to_contain_text("job script for local%default, line 2")
 
+  def test_machine_of_the_job_script_previewed(self):
+    """Preview of a study on two machines: which one's job script is shown is seen; another chosen, its own is."""
+    pg = self.settings("twojobs", "preview")
+    ms = pg.locator("#sf-preview .xhead .segs a")
+    expect(ms).to_have_count(2)
+    shown, other = pg.locator("#sf-preview .xhead .segs a.on"), ms.nth(1)
+    expect(shown).to_have_text("local%default")
+    back = "e => getComputedStyle(e).backgroundColor"
+    self.assertNotEqual(shown.evaluate(back), other.evaluate(back))
+    other.click()
+    expect(shown).to_have_text("local%other")
+    expect(pg.locator("#sf-preview pre.jobscript")).to_contain_text("# for local%other")
+
   def test_empty_job_script_refused_by_save(self):
     """Save of an empty job script 2: refused, its link goes to that one."""
     pg = self.settings("jobempty", "script")
