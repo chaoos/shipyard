@@ -199,6 +199,11 @@ class ConnTest(PageTest):
   def forget(self, pg, what="net::ERR_FAILED"):  # (and the events' aborted requests)
     pg.errors[:] = [e for e in pg.errors if not re.fullmatch(rf"console: Failed to load resource: .*(net::ERR_FAILED|{what}).*", e)]
 
+  def tearDown(self):
+    for pg in self.pages:  # (the events asked for again, and aborted, after a test's last look)
+      self.forget(pg)
+    super().tearDown()
+
   def test_no_answer_then_back(self):
     pg = self.open("#/runs/demo")
     expect(pg.locator("#run-view h3")).to_contain_text("demo")
