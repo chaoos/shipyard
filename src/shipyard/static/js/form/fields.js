@@ -42,7 +42,8 @@ export function errField(sp) {
   if (sp.css) el = form.querySelector(card ? `[data-jcard="${card}"] ${sp.css.replace('data-s=', 'data-j=')}` : sp.css);
   else if (sp.row) {
     const rows = [...form.querySelectorAll(`[data-srow="${sp.row}"]`)], nameOf = x => ((x.querySelector(`[data-r="${sp.key || 'name'}"]`) || {}).value || '').trim();
-    const r = (sp.names || [sp.name]).map(n => rows.find(x => nameOf(x) === n)).find(Boolean);
+    const pathOf = x => ((x.querySelector('[data-r="path"]') || {}).value || '').trim();  // (an output file named by its path)
+    const r = (sp.names || [sp.name]).map(n => rows.find(x => nameOf(x) === n) || rows.find(x => pathOf(x) === n)).find(Boolean);
     el = r && (r.querySelector(`[data-r="${sp.field}"]`) || r.querySelector(`[data-r="${sp.key || 'name'}"]`));
   }
   if (!el && sp.or && (!sp.or.over || ((form.querySelector('[data-s="scaling.over"]') || {}).value || '').trim() === sp.or.over)) return errField(sp.or);

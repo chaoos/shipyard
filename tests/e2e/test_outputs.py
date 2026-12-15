@@ -101,6 +101,19 @@ class OutputsElsewhereTest(PageTest, Runs):
     expect(note).to_have_text("")
     row.locator('[data-r="path"]').fill("$SCR/res_{n}.log")
 
+  def test_a_problem_named_by_its_path_leads_to_it(self):  # (the output has a name of its own)
+    pg = self.open("#/runs/oe/settings/outputs")
+    pg.locator('[data-srow="outputs"] [data-r="path"]').fill("$SCR/a_{n}.log")
+    pg.keyboard.press("Tab")
+    pg.locator('[data-sadd="outputs"]').click()
+    pg.locator('[data-srow="outputs"]').nth(1).locator('[data-r="path"]').fill("/x/a_{n}.log")
+    pg.locator('.stabs [data-sftab="summary"]').click()
+    pg.locator("#sf-summary a.errgo", has_text="$SCR/a_{n}.log").first.click()
+    path = pg.locator('[data-srow="outputs"] [data-r="path"]').first
+    expect(path).to_be_focused()
+    expect(path).to_have_value("$SCR/a_{n}.log")
+    pg.errors = [e for e in pg.errors if "400 (Bad Request)" not in str(e)]  # (the form refused: asked for)
+
   def test_post_process(self):
     pg = self.open("#/runs/oe/process")
     file = pg.locator('#pp-editor [data-r="file"]')
