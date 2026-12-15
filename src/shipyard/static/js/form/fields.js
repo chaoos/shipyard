@@ -99,8 +99,8 @@ async function ppGo(name, file) {  // (Post-process, the value taken of this nam
   row.scrollIntoView({block: 'center'});
   row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
 }
-// what tasks per run could be: one per GPU of the scaling, else from the #SBATCH lines
-export const tasksHint = f => { const o = ((f.scaling || {}).over || '').trim(); return o && o !== 'nodes' && o !== 'ntasks' ? `{${o}}  (empty: from the #SBATCH lines)` : 'empty: from the #SBATCH lines'; };
+// what tasks per run could be: one per GPU of the scaling, else from the sbatch options
+export const tasksHint = f => { const o = ((f.scaling || {}).over || '').trim(); return o && o !== 'nodes' && o !== 'ntasks' ? `{${o}}  (empty: from the sbatch options)` : 'empty: from the sbatch options'; };
 export const sselect = (key, value, opts) => `<select data-s="${key}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
 // values as typed (as the server's parse_list): separated by commas or new lines (else spaces); start:stop:step (or
 // start:stop) its whole numbers, stop included (4:16:4: 4, 8, 12, 16); one in quotes as it is

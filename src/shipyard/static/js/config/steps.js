@@ -276,7 +276,7 @@ function cfgFlowHtml(k) {
     by: [row('defines', own() ? own() + ' ' + m('(for those machines: over those of the code)') : m('the vars of its blocks, for those machines')), row('can use', all)],
     on: [row('defines', own() ? own() + ' ' + m('(on that machine: over those of the code)') : m('the vars of its blocks, on that machine')), row('can use', all)],
     variants: [row('defines', chips(['variant']) + ' ' + (own() ? own() + ' ' + m('(in that variant)') : m('and the vars of each variant'))), row('can use', all)],
-    run: [row('defines', m('no placeholders')), row('can use', m("a study run's: its values and those of its build (<code>{prefix}</code> …); the launcher also <code>{nodes}</code> <code>{ntasks}</code> of the job script's #SBATCH lines"))]};
+    run: [row('defines', m('no placeholders')), row('can use', m("a study run's: its values and those of its build (<code>{prefix}</code> …); the launcher also <code>{nodes}</code> <code>{ntasks}</code> of the job script's #SBATCH lines and the sbatch options"))]};
   const r = flows[k] || [];
   return r.length ? `<div class="phflow">${r.join('')}</div>` : '';
 }

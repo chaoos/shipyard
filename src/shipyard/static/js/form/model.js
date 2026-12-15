@@ -107,7 +107,7 @@ export function exampleFile(f) {
 export const PH_HELP = {launcher: 'the launch command of the machine and code (Configuration → Runs): srun by default, empty without Slurm; {srun} is its old name',
   args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
   profile: 'the profiler\'s command (Job script → Profiling) in the runs profiled (repeat 1, or every run), empty in the others and without a profiler: {launcher} {profile} {prefix}/bin/app',
-  nodes: 'nodes of the run (its #SBATCH lines, unless a value of yours is called nodes)', ntasks: 'tasks of the run (its #SBATCH lines: --ntasks, or nodes × --ntasks-per-node)',
+  nodes: 'nodes of the run (its #SBATCH lines, else the configuration\'s sbatch options; unless a value of yours is called nodes)', ntasks: 'tasks of the run (tasks per run; else its #SBATCH lines and the configuration\'s sbatch options: --ntasks, or nodes × --ntasks-per-node)',
   size: 'the whole problem (a grid, 64x64x32: its parts are {size[0]}, {size[1]}, …)', local_size: 'the problem per one of the scaled resource (a grid: {local_size[0]}, …)',
   nodes_grid: 'how the nodes are split per direction, 2x3x4 (a count alone: the count); its parts: {nodes_grid[0]}, {nodes_grid[1]}, …',
   study: 'the name of the study', study_dir: "the study's directory on the machine", target: 'the machine (and environment)',

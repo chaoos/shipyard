@@ -85,7 +85,7 @@ class RunSettingsTest(unittest.TestCase):
     self.agree("head", 1, 2, "--ntasks={cv}", "{ntasks}")
     self.agree("option", 2, 4, "--ntasks-per-node={sbatch:ntasks_per_node}", "{ntasks}", 'tasks = "sbatch:ntasks_per_node * 2"\n|', env="opt")
     self.agree("pernode", 4, 8, "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}", "", "tasks = 8\n|", env="opt")
-    rr = self.agree("runvar", 2, 2, "--nodes={rv}", "{threads}", env="opt")
+    rr = self.agree("runvar", 2, 4, "--nodes={rv}", "{threads}", env="opt")
     self.assertIn("/bin/demo 16\n", rr["script"])  # (the run var of the sbatch option: the code's, over the machine's)
 
   def test_tasks_are_never_guessed(self):
@@ -95,7 +95,7 @@ class RunSettingsTest(unittest.TestCase):
                            ("alone", {"env": "guess"}, r"the sbatch option --ntasks-per-node=\{min\(ntasks, 4\)\}")):
       with self.subTest(name):
         self.assertRegex(self.both(name, "--gpus=4", **kw)[0]["problem"] or "", what + ".* needs the number of tasks, and nothing gives it")
-    self.agree("given", 1, 8, "", "{sbatch:ntasks_per_node}", "tasks = 8\n|", env="guess")
+    self.agree("given", 2, 8, "", "{sbatch:ntasks_per_node}", "tasks = 8\n|", env="guess")
     plan, rr = self.both("value", "--gpus=4", "{x}", toml='|ntasks = [5]\n[computed]\nx = "ntasks * 2"\n')  # (a value of the name: no guess)
     self.assertIsNone(plan["problem"])
     self.assertIn("/bin/demo 10\n", rr["script"])

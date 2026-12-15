@@ -121,6 +121,12 @@ def script_header_end(lines: list[str]) -> int:
 def sbatch_options(head: str) -> tuple[list[str], list[str]]:
   """(options, left out) of the #SBATCH lines of a script's header, each as --name=value (or --flag); left out: what
   shipyard sets itself (OWN_OPTIONS)."""
+  out, dropped = _sbatch_options(head)
+  return list(out), list(dropped)
+
+
+@functools.lru_cache(maxsize=1024)  # (the same lines, for every point and each round of fill_head)
+def _sbatch_options(head: str) -> tuple[tuple, tuple]:
   out, dropped = [], []
   for m in re.finditer(r"^#SBATCH\s+(.*)$", head, re.M):
     try:
@@ -145,7 +151,7 @@ def sbatch_options(head: str) -> tuple[list[str], list[str]]:
         val = shlex.quote(val)
       o = f"{name}={val}" if eq else name
       (dropped if name in OWN_OPTIONS else out).append(o)
-  return out, dropped
+  return tuple(out), tuple(dropped)
 
 
 def sbatch_templates(head: str) -> list[str]:

@@ -235,9 +235,10 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   runs share it, so nothing runs beside a timed run; *runs at once* (`parallel`, default 1) allows more),
   the *launcher*, the launch command a job script gets as `{launcher}` (`launch = "…"`: default `srun` with
   Slurm, none without; e.g. `mpirun -n {ntasks}`, with `{nodes}` and `{ntasks}` of the job script's
-  `#SBATCH` lines; plus a rank wrapper), env lines before a run,
+  `#SBATCH` lines and these sbatch options; plus a rank wrapper), env lines before a run,
   sbatch options that come before the job script's own (`--account=s1234`; `{sbatch:account}` in the job
-  script is its value), variables the run must have, and run vars (`vars = { ranks_per_gpu = 2, input = "{root}/inputs" }`: placeholders of the
+  script is its value; `--nodes`, `--ntasks-per-node`, `--time` … count for the run's `{nodes}`, `{ntasks}` and
+  node-hours where the script sets none), variables the run must have, and run vars (`vars = { ranks_per_gpu = 2, input = "{root}/inputs" }`: placeholders of the
   job script, input files and run settings; they may use the build's and the run's placeholders, also the sbatch
   options, `{ntasks}` and arithmetic (`threads = "{sbatch:cpus_per_task * 2}"`; a text in braces that is nothing of
   the run, `{print}`, stays as it is, `{{n}}` is `{n}`), win over a build var of the same name, and may not have the name of one of shipyard's).
@@ -769,13 +770,18 @@ examples:
    machine, e.g. in a launch command
    `mpirun -n {ntasks}` on one and `srun` on another; with Slurm shipyard asks for `--ntasks` unless the
    script does (if the script's `#SBATCH` lines give another number, that is an error). A strong scaling
-   over GPUs fills in `{gpus}` (one task per GPU). Empty: from the `#SBATCH` lines, as Slurm counts:
+   over GPUs fills in `{gpus}` (one task per GPU). Empty: from the `#SBATCH` lines and, with Slurm, the sbatch
+   options of the configuration (machine, environment, codes) that the script does not set, as Slurm counts them:
    `--ntasks`, `--nodes × --ntasks-per-node`, `--gpus` (or `--gpus-per-node × --nodes`) / `--gpus-per-task`,
-   or one per node with `--nodes` alone. When nothing gives it and the launch command, a rank wrapper, the
+   or one per node with `--nodes` alone (`--nodes=2` in the script, `--ntasks-per-node=4` in the environment:
+   8). `--nodes` and `--time` of the configuration count too, for `{nodes}` and the node-hours. An option of the
+   configuration that needs the number itself (`--ntasks-per-node={min(ntasks, 4)}` with nothing else giving
+   it) does not count; the preview says so. When nothing gives it and the launch command, a rank wrapper, the
    script, a run env line, an input file or an sbatch option uses `{ntasks}`, the runs are not submitted (the preview says why) — never a guess.
-   The `#SBATCH` lines can use `{ntasks}` and `{nodes}` too, when tasks per run or another line gives
-   them: with `tasks = 8`, `#SBATCH --ntasks-per-node={min(ntasks, prod(node_ranks))}`. With a number of
-   tasks and `--ntasks-per-node` but no `--nodes`, `{nodes}` is the nodes those tasks need.
+   The `#SBATCH` lines can use `{ntasks}` and `{nodes}` too, when tasks per run, another line or an
+   option of the configuration gives them: with `tasks = 8`, `#SBATCH --ntasks-per-node={min(ntasks, prod(node_ranks))}`. With a number of
+   tasks and `--ntasks-per-node` but no `--nodes` (wherever they are set), `{nodes}` is the nodes those tasks need; *tasks per run*
+   wins over the configuration's `--ntasks` and `--ntasks-per-node` (a maximum per node then).
    `{sbatch:NAME}` is the value of an sbatch option of the configuration (machine, environment, codes; the more
    specific wins), the `-` of its name as `_`: `{sbatch:ntasks_per_node}`, `{sbatch:cpus_per_task}` (also of `-c 8`),
    `{sbatch:account}`. It goes wherever the run's placeholders do, in arithmetic too, also in the script's own
@@ -945,7 +951,7 @@ point of a run: *→ value t (Post-process)*, that value opened. One in the conf
 settings) says so.
 
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
-previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
+previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, the configuration's sbatch options and tasks per run, unless a value
 of yours has the name), `{launcher}`, the run's `{study}`, `{target}`, `{repeat}`, `{point}`,
 `{run_dir}`, `{point_dir}` (the point's own directory: Output), the build's `{prefix}`, `{src}`, …, the machine's `{machine}`, `{root}`, flags and sbatch options (`{sbatch:NAME}`), the build vars and the
 run vars (each with where it is set). `{NAME[0]}` is the first part of

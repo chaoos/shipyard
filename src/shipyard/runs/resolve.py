@@ -19,6 +19,8 @@ from ..studies import (outside_blocks_of, build_id, build_slots, env_block, env_
 from .helpers import view_of, unit_label, run_layer_name
 
 RUN_NAMES = ("study", "study_dir", "target", "repeat", "point", "run_dir", "point_dir", "shared_dir", "instance")  # (of the run: no build var's)
+TASKS_BY = ("or #SBATCH --ntasks (or --ntasks-per-node, or --gpus with --gpus-per-task) in the job script, "
+            "or with Slurm in the configuration's sbatch options")
 VAR_PH = re.compile(r"(?<!\$)\{\{[\w.]+\}\}|" + PLACEHOLDER.pattern)  # (a placeholder, or {{NAME}}: no group)
 
 if TYPE_CHECKING:
@@ -126,8 +128,7 @@ class Resolving:
             if res.get("ntasks_from") is None and (t, k) not in launches:
               launches[(t, k)] = self.ntasks_user(g, t, settings[k])
             if res.get("ntasks_from") is None and launches[(t, k)]:
-              problem = (f"{launches[(t, k)]} needs the number of tasks, and nothing gives it: set *tasks per run*, "
-                         f"or #SBATCH --ntasks (or --ntasks-per-node, or --gpus with --gpus-per-task)")
+              problem = (f"{launches[(t, k)]} needs the number of tasks, and nothing gives it: set *tasks per run*, {TASKS_BY}" + res.get("aside", ""))
         except ValueError as e:
           problem = str(e)
         inst = multi_inst(insts) + ("|" if len(insts) == 1 else "") if not problem else None  # (one: still a group's run)
@@ -176,8 +177,7 @@ class Resolving:
               launches[t] = self.ntasks_user(s, t, settings)
             if res.get("ntasks_from") is None and launches[t]:
               problem = (f"{launches[t]} needs the number of tasks, and nothing gives it: set *tasks per run* "
-                         f"(e.g. {{{(s.scaling or {}).get('over') or 'nodes'}}}), "
-                         f"or #SBATCH --ntasks (or --ntasks-per-node, or --gpus with --gpus-per-task)")
+                         f"(e.g. {{{(s.scaling or {}).get('over') or 'nodes'}}}), {TASKS_BY}" + res.get("aside", ""))
           except ValueError as e:
             problem = str(e)
         for rep in range(1, s.repeats + 1):
@@ -311,11 +311,12 @@ class Resolving:
 
   @classmethod
   def run_resources(cls, s: Study, target, values, settings: dict) -> dict:
-    """{nodes, ntasks, time} of a point's job script (its #SBATCH lines; placeholders not known yet stay). settings:
-    run_settings of its builds there."""
+    """{nodes, ntasks, time} of a point's job (its #SBATCH lines, with Slurm the configuration's options too; placeholders
+    not known yet stay). settings: run_settings of its builds there."""
     s = s.for_target(target)
     rv = {k: v for k, v in settings["vars"].items() if k not in values}
-    sc = s.script_of({**settings["values"], **rv, **values}, lenient=True, options=settings["options"], runvars=list(rv))
+    sc = s.script_of({**settings["values"], **rv, **values}, lenient=True, options=settings["options"], runvars=list(rv),
+                     slurm=(s.launcher or settings["run"]["launcher"] or "slurm") == "slurm")
     if sc["problem"]:
       raise ValueError(sc["problem"])
     return sc["res"]
@@ -371,7 +372,7 @@ class Resolving:
     merged, merged_of = g["runs"][0], dict(zip(renders, g["runs"]))
     launcher = s.launcher or merged["launcher"] or "slurm"
     srun = merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
-    values["launcher"] = ""  # (filled with the job script: {nodes}, {ntasks} of its #SBATCH lines, e.g. mpirun -n {ntasks})
+    values["launcher"] = ""  # (filled with the job script: {nodes}, {ntasks} of the job's options, e.g. mpirun -n {ntasks})
     # run vars ([... .run] vars of the machine, environment, codes): over a build var of the name, not over shipyard's own
     own = (set(values) - set(r["var_src"])) | {"nodes", "ntasks", "args", "profile"}
     for m in g["runs"]:
@@ -398,7 +399,8 @@ class Resolving:
         return y
       subs = [own(x) for x in subs]
     tree = [] if explain else None  # (the page: the job script's blocks with their copies)
-    sc = s.script_of(values, late={"launcher": launch}, subs=subs, tree=tree, options=[o for *_, o in g["options"]], runvars=list(rv))
+    sc = s.script_of(values, late={"launcher": launch}, subs=subs, tree=tree, options=[o for *_, o in g["options"]], runvars=list(rv),
+                     slurm=launcher == "slurm")
     inner = {n for names in g["names"] for n in names.values()}  # (the vars of a later build that differ from the first's)
     values, its = {k: x for k, x in sc["values"].items() if k not in inner}, [{k: sc["values"][n] for k, n in names.items()} for names in g["names"]]
     rv = {k: x for k, x in rv.items() if k not in inner}
@@ -619,6 +621,10 @@ class Resolving:
                 "shared_dir": "a directory runs share (a tune cache …): [shared] scope, by default the repeats of the point on this machine, a new one per build; made by the job, never emptied by shipyard, not copied back",
                 "instance": "the build the study runs (its variant, commit, parameters)"}
     scaling = (s.scaling or {}).get("over")
+    given = {}  # (the configuration's options that count for {nodes}, {ntasks}: {--name: (where it is set, its layer)})
+    for o in sc["counted"]:
+      w = opt_src[option_values([o]).popitem()[0]]
+      given[option_key(o)] = (f"{option_key(o)} of {run_layer_name(cfg, w)} ({w}.sbatch)", next((c for (wh, _), c in zip(layers, cl) if wh == w), None))
     used = set()
     for e in [*(x for o in opts for x in o["tokens"]), *(x for e in env_lines for x in e["tokens"])]:
       if "ph" in e:
@@ -639,11 +645,18 @@ class Resolving:
                else "a value of the study, worked out for this point")
       elif k in s.computed:
         src, n = f"computed (What varies): {k} = {s.computed[k]}", pl
+      elif k == "nodes" and "--nodes" in given:
+        src, n = given["--nodes"]
+      elif k == "nodes" and "--ntasks-per-node" in given and v not in ("1", 1) and not any(o.startswith("--nodes=") for o in sc["sbatch"]):
+        src, n = f"the nodes the run's tasks need, by {given['--ntasks-per-node'][0]}", js
       elif k == "nodes":
         src, n = ("the job script: the nodes its tasks need (--ntasks / --ntasks-per-node)" if v not in ("1", 1) and not any(o.startswith("--nodes=") for o in sc["sbatch"])
-                  else "--nodes of the job script's #SBATCH lines (1 without)"), js
+                  else "--nodes of the job script's #SBATCH lines, else of the configuration's sbatch options (1 without)"), js
       elif k == "ntasks":
-        src, n = (f"the job script: {res['ntasks_from']}" if res.get("ntasks_from") else "a guess: nothing gives the number of tasks (tasks per run, or --ntasks …)"), js
+        of = [x[0] for o, x in given.items() if o in re.findall(r"--[a-z-]+", (res.get("ntasks_from") or "").split(";")[0])]
+        by = re.sub(r" \(the configuration's [^)]*\)", "", res.get("ntasks_from") or "") if of else res.get("ntasks_from")  # (named here)
+        src, n = (f"{'the job' if of else 'the job script'}: {by}" + "".join(f"; {x}" for x in of) if res.get("ntasks_from")
+                  else "a guess: nothing gives the number of tasks (tasks per run, or --ntasks …)" + res.get("aside", "")), js
       elif k == "launcher":
         src, n = launch_src, srun_l if srun_l is not None else rw_l
       elif k == "args":
