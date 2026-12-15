@@ -9,7 +9,8 @@ import {formatRoute} from '../lib/route.js';
 import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {RUN_FAILED, batchOf, buildLinks, countsOf, neverRan, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel} from './facts.js';
+import {RUN_FAILED, batchOf, buildLinks, countsOf, fetching, missingText, neverRan, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel} from './facts.js';
+import {fetchBtn} from './fetch.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
 const isUnderWay = r => UNDER_WAY.includes(r.run.state);
@@ -59,7 +60,7 @@ function pointCell(d, target, row) {
 // all the runs of a point on a machine, a row each, the newest first
 function olderHtml(d, target, row, b) {
   const runs = row.by[target].runs, several = runs.some(r => r.run.points);
-  return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, the newest first</div>
+  return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, the newest first ${fetchBtn(runs)}</div>
     <table class="runs"><tr><th>run</th><th>of</th><th>state</th><th>now</th><th>when</th>${several ? '<th>points</th>' : ''}<th>values</th></tr>
     ${runs.map(r => { const x = r.run, t = x.finished || x.started || x.submitted || x.queued; return `<tr class="rc${app.runPick === x.id ? ' sel' : ''}${isWarm(r) ? ' warmrow' : ''}" data-rid="${x.id}" title="${esc(runTip(x))}"><td data-sort="${x.id}">${runLink(r)}${warmBadge(r)}</td><td>${batchLink(d, batchOf(d, x))}</td>
       <td>${runBadge(x.state)} ${infoHtml(r)}</td><td>${nowHtml(r)}</td><td data-sort="${t || ''}" title="${esc(runWhen(x)[1])}">${t ? ago(t) : ''}</td>${several ? `<td class="meta" title="${esc((x.points || []).map(p => p.slug).join('\n'))}">${(x.points || []).length || ''}</td>` : ''}<td>${valuesHtml(r) || ((x.points || []).some(p => Object.keys(p.metrics || {}).length) ? '<span class="meta">of its points: in Results</span>' : '')}</td></tr>`; }).join('')}</table>`;
@@ -68,7 +69,7 @@ function olderHtml(d, target, row, b) {
 function goneHtml(d) {
   const g = d.gone || [];
   if (!g.length) return '';
-  return `<div class="subhead" style="margin-top:14px">Runs no longer in the study (${g.length}) <span class="help">runs of a point, a machine or a run group the study does not have now (it changed since they ran, e.g. a value was added that they were given none of): not in results.csv (Results, Post-process and Plot: when ticked); click one for its output, its files and Delete. The study as it is now: <b>Run…</b></span>${giveBtn(g)}</div>
+  return `<div class="subhead" style="margin-top:14px">Runs no longer in the study (${g.length}) <span class="help">runs of a point, a machine or a run group the study does not have now (it changed since they ran, e.g. a value was added that they were given none of): not in results.csv (Results, Post-process and Plot: when ticked); click one for its output, its files and Delete. The study as it is now: <b>Run…</b></span>${giveBtn(g)}${fetchBtn(g)}</div>
     <table class="runs gone"><tr><th>machine</th><th>point</th><th>run</th><th>state</th><th>why it is not in the study now</th></tr>
     ${g.map(r => `<tr class="rc${app.runPick === r.run.id ? ' sel' : ''}" data-rid="${r.run.id}" title="${esc(runTip(r.run))}"><td>${esc(tT(r.target))}</td><td class="mono" title="${esc(Object.entries(r.values || {}).map(([k, v]) => `${k} = ${valText(v)}`).join('\n'))}">${esc(r.slug)}${r.run.points ? ` <span class="meta">(${r.run.points.length} points)</span>` : ''}${String(r.variant || '').includes('|') ? `<div class="meta">${esc(r.variant.split('|').filter(Boolean).map(buildT).join(' + '))}</div>` : ''}</td><td>${runLink(r)}</td><td>${stateHtml(r)}${valuesHtml(r)}</td><td class="meta">${esc(r.gone)}</td></tr>`).join('')}</table>`;
 }
@@ -102,29 +103,30 @@ export function runWhen(x) {
 }
 const runTip = x => `run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}${(w => w ? `, ${w}` : '')(runWhen(x)[0])}: ${neverRan(x) ? 'it never ran' : 'click for its output'}`;
 // What a run is against the study as it is now, where that is not simply current: outdated (why; a click: what changed),
-// files missing, or not to count
+// files missing (of one outdated, or not in the study, its view says it), or not to count
 const NO_COUNT = 'no repeat of its point, not in the results: ';
 export const noCountWhy = r => NO_COUNT + (r.run.aside || 'set so by hand (Don\'t count, or its tick in Post-process)');
-export const missingText = x => (x.missing || []).map(m => `${m.what}: ${m.why}`);
 function nowHtml(r) {
-  const x = r.run, n = (x.missing || []).length;
+  const x = r.run, n = x.current === 'files missing' ? x.missing.length : 0;
   return [outdatedOf(r).length ? oldBadge(x.id, outdatedOf(r)) : '',
     n ? `<span class="badge s-stale" title="${esc('What the study copies back, and this run has not here:\n' + missingText(x).join('\n'))}">${n} file${n > 1 ? 's' : ''} missing</span>` : '',
     notCounted(r) ? `<span class="badge gone" title="${esc(noCountWhy(r))}">does not count</span>` : ''].filter(Boolean).join(' ');
 }
 const stateHtml = r => `${runBadge(r.run.state)}${warmBadge(r)}${(b => b ? ' ' + b : '')(nowHtml(r))}
     ${infoHtml(r)}`;
+const FETCHING = 'fetching its missing files…';
 // how far a run is, how long it took, or why it failed
 function infoHtml(r) {
   const x = r.run, failed = RUN_FAILED.includes(x.state);
   if (x.state === 'waiting') return `<span class="why waits">${waitsHtml(x.waits, false, x.after)}</span>`;
   const info = copyingBack(x) ? `copying its files back… (${fmtSecs(Date.now() / 1000 - x.copying)})`
+    : fetching(x) ? `${fmtSecs(Date.now() / 1000 - x.fetching)} · ${FETCHING}`
     : x.state === 'running' ? (x.started ? fmtSecs(Date.now() / 1000 - x.started) : '') + (x.nodelist ? ' · ' + x.nodelist : '')
     : x.state === 'submitting' ? submitStep(x)
     : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours ? ` · ${fmtH(x.node_hours)} nh` : '')
     : x.error || (x.exit_code != null ? `exit ${String(x.exit_code).split(':')[0]}` : '');
-  return `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : failed ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${failed ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
+  return `<span class="${copyingBack(x) || fetching(x) || x.state === 'submitting' ? 'why pulse' : failed ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}${fetching(x) ? ` data-since="${x.fetching}" data-post="${FETCHING}"` : ''}>${failed ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
 }
 // the values a run gave, and those that could not be taken
 function valuesHtml(r) {

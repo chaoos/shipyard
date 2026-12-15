@@ -49,6 +49,10 @@ export const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...outWhy(r)
 // how many runs are not as they would run now (why: outWhy, or oldWhy), each once: of the rows of /process (a row
 // per point: id) or of the plan (pointsOf's too: run.id)
 export const oldRunCount = (rows, why = outWhy) => new Set(rows.filter(r => why(r).length).map(r => r.id ?? (r.run && r.run.id))).size;
+// what the study copies back and a completed run has not here: each with why (of how many of its points, when not all)
+export const missingText = x => (x.missing || []).map(m => `${m.what}: ${m.why}${m.points ? ` (${m.points[0]} of its ${m.points[1]} points)` : ''}`);
+// (Fetch is at its missing files)
+export const fetching = x => !!(x && x.fetching);
 // the order of a study's counts (the list and its header): under way, ended, then those not run yet, those it no longer has
 const COUNT_ORDER = ['running', 'pending', 'submitting', 'waiting', 'completed', 'files missing', 'outdated', ...RUN_FAILED, 'problem', 'new', 'gone'];
 const countRank = k => COUNT_ORDER.includes(k) ? COUNT_ORDER.indexOf(k) : COUNT_ORDER.length;  // (a state it does not know: last)

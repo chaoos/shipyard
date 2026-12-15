@@ -30,6 +30,7 @@ import {wirePlot} from './plot/tab.js';
 import {wireAssume} from './runs/assume.js';
 import {wireBatches} from './runs/batches.js';
 import {closeRun, wireFormFocus, wireRunView} from './runs/events.js';
+import {wireFetch} from './runs/fetch.js';
 import {wirePost} from './runs/post.js';
 import {loadRun, wireStudy} from './runs/study.js';
 import {wireRunList} from './runs/view.js';
@@ -82,6 +83,7 @@ wireVerify();
 wireRunView();
 wireBatches();
 wireAssume();
+wireFetch();
 wireRetry();  // ([data-retry]: a view's load again, as registered here)
 onRetry('studies', () => loadRun(true));
 onRetry('verify', () => loadVerify());

@@ -452,7 +452,7 @@ export function wireRunView() {
       return;
     }
     if (act === 'reset1') {
-      if (!one || !confirm(`Delete the run ${name1}? It cannot be undone. Deleted: its directory on ${mT(one.target.split('%')[0])} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.`)) return;
+      if (!one || !confirm(`Delete the run ${name1}? It cannot be undone. Deleted: its directory on ${mT(one.target.split('%')[0])} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.${one.run.fetchable ? ` It still misses files that Fetch could copy back: ${one.run.missing.map(m => m.what).join(', ')}.` : ''}`)) return;
       runBusy.add(act); renderRun();
       try {
         const r = await api(`/api/run/${one.run.id}/reset`, {});

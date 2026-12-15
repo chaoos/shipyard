@@ -12,7 +12,7 @@ from ..names import base_of
 from ..params import recipe_id, split_instance
 from ..studies import ENV_FILE, uenv_start
 from .helpers import UNDER_WAY, dir_kb, on_target
-from .states import run_order
+from .states import fetchable, run_order
 
 
 class Managing:
@@ -60,7 +60,7 @@ class Managing:
   def runs_kept(self, name, delete=None) -> dict:
     """The study's runs that are not under way, with what each takes: {runs: [{id, target, slug, rep (its place; None: it
     does not count), state, warm, outdated: why it is not as it would run now, npoints, kb: its files copied back,
-    remote_kb: its directory on the machine}], machines: [{machine, error}]}. delete: [run ids]: those deleted first, each as reset_run (its
+    remote_kb: its directory on the machine, fetchable: it misses files that Fetch could copy back}], machines: [{machine, error}]}. delete: [run ids]: those deleted first, each as reset_run (its
     directory on the machine, its files copied back, its row in the results and its state; the shared directory
     stays), one command per machine, the results written anew once; deleted: how many. A machine not reached keeps
     their directories (said)."""
@@ -121,7 +121,7 @@ class Managing:
       except Exception as e:
         errors.setdefault(base_of(t), str(e))
     out = [{"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": states[r["id"]]["rep"], "state": r["state"], "warm": states[r["id"]]["warm"],
-            "outdated": states[r["id"]]["why"], "npoints": len(json.loads(r["points"])) if r["points"] else None,
+            "outdated": states[r["id"]]["why"], "fetchable": fetchable(states[r["id"]]["missing"]), "npoints": len(json.loads(r["points"])) if r["points"] else None,
             "kb": dir_kb(self.local_run_dir(s, r)), "remote_kb": None if r["dir_gone"] else there.get((r["target"], r["run_dir"]))} for r in rows]
     return {"runs": out, "deleted": n, "machines": [{"machine": k, "error": v} for k, v in errors.items()]}
 

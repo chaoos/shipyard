@@ -58,6 +58,7 @@ class Collecting:
           self.run_finished(m, r["id"])
       except Exception as e:
         log.warning(f"run {r['id']}: copying its files back: {e}")
+    self.fetch_left()
     for name, rs in by_machine.items():
       forced = force_study and any(r["study"] == force_study for r in rs)
       if not forced and now < due.get(name, 0):
@@ -245,6 +246,20 @@ class Collecting:
     shutil.rmtree(local, ignore_errors=True)
     self.rmdir_empty(local)
 
+  @contextlib.contextmanager
+  def beside(self, local: Path):
+    """A directory beside a run's files here (.ID.copying-…) to unpack into, away after; its lock held: no leftover."""
+    local.parent.mkdir(parents=True, exist_ok=True)
+    top = Path(tempfile.mkdtemp(prefix=f".{local.name}.copying-", dir=local.parent))
+    try:
+      with open(top / "lock", "w") as lock:
+        with contextlib.suppress(OSError):
+          fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield top
+    finally:
+      shutil.rmtree(top, ignore_errors=True)
+      self.rmdir_empty(local)
+
   def collect_run(self, m, s: Study, r, problems: list | None = None) -> Path:
     """The run's files (stdout, stderr, what collect names) into <study dir>/runs/TARGET/POINT/ID/, unpacked as they
     come into a directory of its own beside it (.ID.copying-…), in its place once all are there: a copy that fails
@@ -273,26 +288,18 @@ class Collecting:
           except tarfile.FilterError as e:  # (a link that leads out of its directory, or is absolute: the others still)
             missing.append(f"{f.name}: a link to {f.linkname} (only relative ones within the run's directory are)" if f.islnk() or f.issym() else str(e))
     self.copy_leftovers(local)
-    local.parent.mkdir(parents=True, exist_ok=True)
-    top = Path(tempfile.mkdtemp(prefix=f".{local.name}.copying-", dir=local.parent))
-    try:
-      with open(top / "lock", "w") as lock:  # (held while this copies: no leftover)
-        with contextlib.suppress(OSError):
-          fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        new = top / "files"
-        new.mkdir()
-        said = m.sh_stream(script, lambda out: unpack(out, new), timeout=COPY_STALL)
-        if local.exists():
-          local.rename(top / "was")
-        try:
-          new.rename(local)
-        except OSError:
-          if (top / "was").exists():
-            (top / "was").rename(local)
-          raise
-    finally:
-      shutil.rmtree(top, ignore_errors=True)
-      self.rmdir_empty(local)
+    with self.beside(local) as top:
+      new = top / "files"
+      new.mkdir()
+      said = m.sh_stream(script, lambda out: unpack(out, new), timeout=COPY_STALL)
+      if local.exists():
+        local.rename(top / "was")
+      try:
+        new.rename(local)
+      except OSError:
+        if (top / "was").exists():
+          (top / "was").rename(local)
+        raise
     missing += [f"{x[1]}: {x[2]}" for ln in said.splitlines() if (x := NOT_READ.match(ln)) and "No such file" not in x[2]]
     missing = list(dict.fromkeys(missing))  # (a directory two patterns match: said once)
     if missing and problems is not None:

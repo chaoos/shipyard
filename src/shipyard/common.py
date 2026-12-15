@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS verifications (
 
 # Printed on the machine after its environment is loaded: what a build was made with.
 COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back since (NULL: not, or done)
+           ("runs", "fetching", "REAL"),  # Fetch is at its missing files since (NULL: not, or done)
            ("runs", "copied", "TEXT"),  # JSON {path: [size, mtime]}: the files shipyard copied back (NULL: copied before it kept them)
            ("runs", "copied_at", "REAL"),  # when that was
            ("runs", "computed", "TEXT"),  # JSON: the study's computed values of the run (as submitted), for the results

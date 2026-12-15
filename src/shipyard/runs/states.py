@@ -8,8 +8,8 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from ..params import split_instance, value_text
-from ..studies import (ALWAYS_COLLECT, FINAL, STD_FILES, build_id, collect_globs, file_pattern, listing_cache, point_dir_of,
-                       point_rows, run_files, split_multi)
+from ..studies import (ALWAYS_COLLECT, FINAL, PROFILERS, STD_FILES, build_id, collect_globs, file_pattern, glob_re, listing_cache, path_matches,
+                       point_dir_of, point_rows, run_files, split_multi)
 from .helpers import UNDER_WAY, code_of
 
 if TYPE_CHECKING:
@@ -28,6 +28,20 @@ def key_values(key) -> tuple[dict, str]:
   except ValueError:
     return {}, str(key)
   return (v, str(key or "{}")[n:]) if isinstance(v, dict) else ({}, str(key))
+
+
+def copy_failed(problem: str) -> bool:
+  """Whether a problem of a run is that its copy back failed (nothing of it is here), not that some file could not be read."""
+  return problem.startswith("collect: ") and not problem.startswith("collect: not copied back")
+
+
+# (why a file is missing that a Fetch would say again)
+NO_USE = ("not there", "directory gone", "changed after this run", "may be another run's")
+
+
+def fetchable(missing: list[dict]) -> bool:
+  """Whether Fetch could copy back one of the files a run misses (missing_files), as far as is known."""
+  return any(not x["why"].startswith(NO_USE) for x in missing)
 
 
 LEAD = {"code", "variant", "run_group"}  # (of a point: what a run's own build says)
@@ -54,8 +68,9 @@ class States:
       (the builds it would run now), problem,
     lacks: {name: what it was given of it (assumed), None: nothing} of those the study varies since it ran, where its
       own names are all still the study's (else a value of them does not make it one of its points),
-    current: yes, files missing (missing: [{what, why}]), outdated or not in the study (why: [reasons]); None: it
-      never got as far (waiting, submitting, its build failed); gone: why its point is not the study's now,
+    current: yes, files missing, outdated or not in the study (why: [reasons]); None: it never got as far (waiting,
+      submitting, its build failed); gone: why its point is not the study's now,
+    missing: the files it lacks (missing_files), of a completed one, whatever it is else,
     points: {name of its point, or of each it has: {key: the study's point now (None), counts: it is one of the
       study's repeats, off: it is not to count (dont_count), use: it is in the results, rep: its place
       among those that count (None: it does not), warm}},
@@ -113,13 +128,13 @@ class States:
       e["points"] = {x["slug"]: {"key": x["key"]} for x in have} or {r["slug"]: {"key": None}}
     if r["state"] in ("waiting", "submitting") or r["state"] in FINAL and not r["run_env"]:
       return e
+    if r["state"] == "completed" and not r["copying"]:
+      e["missing"] = self.missing_files(s, self.row_now(r, e))
     if run is None:
       return {**e, "current": "not in the study", "why": [f"no longer in the study: {e['gone']}"]}
     e["why"] = self.run_outdated(s, r, e["instance"], point=e["point"])
     if e["why"]:
       return {**e, "current": "outdated"}
-    if r["state"] == "completed" and not r["copying"]:
-      e["missing"] = self.missing_files(s, self.row_now(r, e))
     return {**e, "current": "files missing" if e["missing"] else "yes"}
 
   @staticmethod
@@ -139,44 +154,75 @@ class States:
 
   def missing_files(self, s: Study, r) -> list[dict]:
     """The files the study copies back that a completed run (row_now) has none of here: [{what: an output file's name,
-    or the pattern, why: what Fetch said of it, else not written (it was asked for), not asked for then, or not
-    known (a run from before that was kept)}]."""
+    or the pattern, why: removed here since, what Fetch said of it, else directory gone (another run's now), not written (it was asked for), not
+    asked for then, or not known (a run from before that was kept); points: (of a run of several points) of how many of them, when not all}]."""
     local, memo = self.local_run_dir(s, r), self.__dict__.setdefault("_missing", {})
     try:
       stamp = local.stat().st_mtime_ns
     except OSError:
       stamp = None
-    sig = (s.mtime, r["copied"], r["fetched"], r["asked"], r["point"], r["points"] and len(r["points"]), stamp)
+    failed = r["copied"] is None and any(map(copy_failed, json.loads(r["problems"] or "[]")))
+    sig = (s.mtime, r["copied"], r["fetched"], r["asked"], r["dir_gone"], failed, r["point"], r["points"] and len(r["points"]), stamp)
     if (hit := memo.get(r["id"])) and hit[0] == sig and time.time() - hit[1] < self.MISSING_KEPT:
       return hit[2]
     asked, fetched, out = json.loads(r["asked"] or "null"), json.loads(r["fetched"] or "{}"), []
-    with listing_cache():
-      rows = point_rows(r)
-      for what, path, code in self.copied_back(s, r):
-        mine = [x for x in rows if code in (None, code_of(x))]
-        if all(run_files(local, file_pattern(path, {**json.loads(x["point"] or "{}"), **json.loads(x["computed"] or "{}")}, point_dir_of(x))) for x in mine):
-          continue
-        said = (fetched.get(what) or {}).get("what")
-        why = said if said and said != "copied" else "not known" if asked is None else \
-          "not written" if any(g in asked for g in collect_globs(path)) else "not asked for then"
-        out.append({"what": what, "why": why})
+    had = json.loads(r["copied"] or "{}")
+    for x, lack, n in self.lacking(s, r):
+      said = fetched.get(x["what"]) or {}
+      if had and any(path_matches(glob_re(p), f, p) for p in self.paths_of(x, lack) for f in had):
+        why = "removed here since"
+      elif said and said["what"] != "copied" and said.get("of") == x["of"]:  # (of the path it has now)
+        why = said["what"] + (f" ({said['more']})" if said.get("more") else "")
+      elif r["dir_gone"] and not x["there"]:
+        why = "directory gone"
+      elif failed or asked is None:
+        why = "its copy back failed" if failed else "not known"
+      else:
+        why = "not written" if any(g in asked for p in x["paths"] for g in collect_globs(p)) else "not asked for then"
+      out.append({"what": x["what"], "why": why, **({"points": [len(lack), n]} if len(lack) < n else {})})
     memo[r["id"]] = (sig, time.time(), out)
     return out
 
+  def lacking(self, s: Study, r) -> list[tuple]:
+    """Of what the study copies back of a run (row_now; copied_back) what is not here: [(it, the points (point_rows) it
+    lacks it of, how many of them have it)]."""
+    local, out = self.local_run_dir(s, r), []
+    with listing_cache():
+      rows = point_rows(r)
+      for x in self.copied_back(s, r):
+        mine = [y for y in rows if x["code"] in (None, code_of(y))]
+        lack = [y for y in mine if not any(run_files(local, p) for p in self.paths_of(x, [y]))]
+        if lack:
+          out.append((x, lack, len(mine)))
+    return out
+
   @staticmethod
-  def copied_back(s: Study, r) -> list[tuple]:
-    """What the study copies back of a run: [(name, path or pattern, the code whose runs have it (None: all))]: its
-    output files, the files values are taken from, its further patterns; its own output always is."""
-    out = {o["path"]: (o["name"], o["path"], None) for o in s.outputs}
+  def paths_of(x, rows) -> list[str]:
+    """Where one of what the study copies back (copied_back) is in a run's directory, of its points rows: its patterns filled in."""
+    return [file_pattern(p, {**json.loads(y["point"] or "{}"), **json.loads(y["computed"] or "{}")}, point_dir_of(y)) for y in rows for p in x["paths"]]
+
+  @staticmethod
+  def copied_back(s: Study, r) -> list[dict]:
+    """What the study copies back of a run: [{what: an output's name, or the pattern, paths: where it is in the run's
+    directory (several: any of them will do), there: its path of one written elsewhere, code: whose runs have it (None:
+    all), of: what it is, as study.toml has it}]: its output files, the files values are taken from, its further
+    patterns, the reports of the profiler it ran in; its own output (stdout) only where its copy back failed."""
+    it = lambda what, *paths, code=None, there=None: {"what": what, "paths": list(paths), "there": there, "code": code, "of": there or paths[0]}  # noqa: E731
+    out = {o["path"]: it(o["name"], o["path"], there=o.get("there")) for o in s.outputs}
     for e in s.extract:
       f = e.get("file") or "stdout"
       path = s.output_paths.get(f, f)
       if f not in STD_FILES and path not in out:
-        out[path] = (f, path, e.get("code"))
+        out[path] = it(f, path, code=e.get("code"))
     known = {g for p in out for g in collect_globs(p)} | set(ALWAYS_COLLECT)
-    view = s.for_target(r["target"])  # (the reports of a profiler: of the runs it ran in)
-    known |= set((s.profile or {}).get("collect", [])) - set((view.profile or {}).get("collect", []) if view.profiled(r["rep"]) else [])
-    return [*out.values(), *((p, p, None) for p in s.collect if p not in known)]
+    mine = s.for_target(r["target"])
+    mine = mine.profile if mine.profiled(r["rep"]) else None
+    reports = [p for p in (mine or {}).get("collect", []) if p not in known]
+    tool = [p for p in reports if p in PROFILERS[mine["tool"]]["collect"]]  # (as its version names them: one of them)
+    known |= {p for j in s.all_jobs() for p in (j.profile or {}).get("collect", [])}  # (another machine's, or of runs not profiled: not missing)
+    more = [p for p in s.collect if p not in known] + [p for p in reports if p not in tool]
+    own = [it("stdout", "stdout")] if r["copied"] is None and any(map(copy_failed, json.loads(r["problems"] or "[]"))) else []
+    return [*own, *out.values(), *([it(" or ".join(tool), *tool)] if tool else []), *(it(p, p) for p in more)]
 
   @staticmethod
   def gone_why(s: Study, row, runs) -> str:

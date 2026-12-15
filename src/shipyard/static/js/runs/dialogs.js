@@ -88,6 +88,7 @@ export function askDeleteRuns(d) {
     const dl = document.createElement('dialog');
     dl.className = 'ask wide';
     dl.innerHTML = `<form method="dialog"><h4>Delete runs of ${esc(d.title || d.name)}</h4><div data-dlist><p class="meta pulse">looking here and on the machines…</p></div>
+      <div class="banner warn" data-dmiss style="margin:8px 0 0" hidden></div>
       <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-dsum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary" data-ddel disabled>Delete</button></div></form>`;
     let runs = [];
     const chosen = () => [...dl.querySelectorAll('[data-did]:checked')].map(x => +x.dataset.did);
@@ -96,6 +97,8 @@ export function askDeleteRuns(d) {
       b.disabled = !sel.length; b.textContent = `Delete ${sel.length || ''}`.trim();
       const kb = sel.reduce((a, r) => a + (r.kb || 0), 0), rk = sel.reduce((a, r) => a + (r.remote_kb || 0), 0);
       dl.querySelector('[data-dsum]').textContent = sel.length ? `${sel.length} run${sel.length > 1 ? 's' : ''}: ${kbText(kb) || '0'} here, ${kbText(rk) || '0'} on the machines` : 'tick the runs to delete';
+      const n = sel.filter(r => r.fetchable).length, w = dl.querySelector('[data-dmiss]');
+      w.hidden = !n; w.textContent = n ? `${n} of them still miss${n > 1 ? '' : 'es'} files that Fetch could copy back: gone with their directories then` : '';
     };
     const KINDS = [['outdated', 'outdated', isOutdated], ['failed', 'failed', r => RUN_FAILED.includes(r.state)], ['warm', 'warm-up', r => r.warm], ['all', 'all', () => true]];
     dl.addEventListener('change', upd);

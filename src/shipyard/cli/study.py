@@ -267,6 +267,8 @@ def cmd_study_batches(y: Yard, args):
     print(batch_text(b) if b else f"#{args.delete}: no runs")
     kb = lambda k: gb(sum(r[k] or 0 for r in runs))  # noqa: E731
     print(f"Deleted: its {len(runs)} run{'s' if len(runs) != 1 else ''}, {kb('kb')} here (their files copied back), {kb('remote_kb')} on the machines (their directories). It cannot be undone.")
+    if n := sum(r["fetchable"] for r in runs):
+      print(paint(f"{n} run{'s' if n > 1 else ''} still miss{'es' if n == 1 else ''} files that Fetch could copy back: shipyard study fetch {args.study} --batch {args.delete}", "outdated"))
     for m in kept["machines"]:  # (what they take there is not known, and cannot be deleted)
       print(paint(f"{m['machine']}: {m['error']}: its directories there stay", "failed"))
     if not args.yes and (not sys.stdin.isatty() or input("Delete them? [y/N] ").strip().lower() not in ("y", "yes")):
@@ -286,6 +288,24 @@ def cmd_study_batches(y: Yard, args):
   if not batches:
     print(f"{args.study}: nothing submitted yet (shipyard study plan {args.study})")
   return 0
+
+
+def cmd_study_fetch(y: Yard, args):
+  """The files completed runs miss (the study copies them back) copied back, now; what came of each."""
+  titles = y.config().titles()
+  got = y.fetch_runs(args.study, args.run or None, args.batch, args.point, ons(y, args.on), wait=True)
+  rows = [r for r in y.study_runs(args.study) if r["id"] in got["runs"]]
+  for r in rows:
+    said = r["fetched"] or {"copied": 0, "kept": []}
+    miss = "; ".join(f"{x['what']}: {x['why']}" + (f" ({x['points'][0]} of its {x['points'][1]} points)" if "points" in x else "") for x in r["missing"])
+    print(f"#{r['id']:<6} {label(titles, 'targets', r['target'])}  {r['slug']}  " + ", ".join(x for x in (
+      said["copied"] and rpaint(f"{said['copied']} copied", "completed"), r["missing"] and rpaint(f"{len(r['missing'])} missing", "outdated") + f" ({miss})",
+      said["kept"] and f"the one here kept: {', '.join(said['kept'])}") if x))
+  for m in got["machines"]:
+    print(paint(f"{label(titles, 'machines', m['machine'])}: {m['error']}", "failed"))
+  n = sum(not r["missing"] for r in rows)
+  print(f"{n} of {len(rows)} run{'s' if len(rows) > 1 else ''} with files missing {'have' if n != 1 else 'has'} them all now" if rows else "Nothing asked." if got["machines"] else "No files missing.")
+  return 1 if got["machines"] or n < len(rows) else 0
 
 
 def cmd_study_assume(y: Yard, args):
@@ -439,6 +459,15 @@ def add_study_parser(sub):
   q.add_argument("--delete", type=int, metavar="N", help="Delete the runs of #N (as study reset does each), after showing what goes.")
   q.add_argument("-y", "--yes", action="store_true", help="With --delete: without asking.")
   q.set_defaults(fn=cmd_study_batches)
+  q = ss.add_parser("fetch", help="Copy back the files its completed runs miss (files missing: e.g. an output added since they "
+                    "ran), from their directories on the machines, and take their values anew. Nothing here is replaced.")
+  q.add_argument("study")
+  q.add_argument("--batch", type=int, metavar="N", help="Only of the runs of this Try or Run (its number in study batches).")
+  q.add_argument("--run", type=int, action="append", metavar="ID", help="Only of this run (its id; several: repeat).")
+  q.add_argument("--point", action="append", help="Only of the runs of this point (its name in status; several: repeat).")
+  q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (its id or title; several: repeat; "
+                 "default: all).")
+  q.set_defaults(fn=cmd_study_fetch)
   q = ss.add_parser("assume", help="What the runs there are had of a value the study varies since they ran (Q=1): they are then "
                     "runs of its points with it, current or outdated; their own values stay as they ran. No value: the runs that lack one.")
   q.add_argument("study")

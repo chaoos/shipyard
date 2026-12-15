@@ -423,6 +423,9 @@ class Handler(BaseHandler):
   def post_study_dont_count(self, arg, name):  # (runs: [[id, a point of it or null]]; off: not to count any more)
     self.send_json({"changed": self.hub.dont_count(name, arg.get("runs") or [], bool(arg.get("off", True)))})
 
+  def post_study_fetch(self, arg, name):  # (the files completed runs miss, copied back in the background; runs: ids, null: all)
+    self.send_json(self.hub.fetch_runs(name, arg.get("runs"), arg.get("batch")))
+
   def post_study_assume(self, arg, name):  # (what runs had of a value added since: {NAME: value, null: not known}; runs: ids, null: all that lack it)
     self.send_json(self.hub.assume(name, arg.get("values") or {}, arg.get("runs")))
 
@@ -519,6 +522,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/shared", Handler.post_study_shared),
   ("POST", r"/api/study/([\w.-]+)/runs", Handler.post_study_runs),
   ("POST", r"/api/study/([\w.-]+)/dont_count", Handler.post_study_dont_count),
+  ("POST", r"/api/study/([\w.-]+)/fetch", Handler.post_study_fetch),
   ("POST", r"/api/study/([\w.-]+)/assume", Handler.post_study_assume),
   ("GET", r"/api/study/([\w.-]+)/batches", Handler.get_study_batches),
   ("POST", r"/api/study/([\w.-]+)/batches", Handler.post_study_batches),

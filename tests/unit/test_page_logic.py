@@ -259,6 +259,11 @@ class RunFactsTest(unittest.TestCase):
     self.assertRegex(run_js("runs/chips.js", "m.countChips({outdated: 1, 'files missing': 2, completed: 3})"),
                      r"3 completed</span><span class=\"badge s-stale\" title=\"[^\"]+\">2 with files missing</span><span [^>]+>1 outdated<")
 
+  def test_missing_text(self):
+    """A run's missing files in words, the points it is about only where not all."""
+    self.assertEqual(run_js("runs/facts.js", "[m.missingText({}), m.missingText({missing: [{what: 'csv', why: 'not written', points: [4, 6]}, {what: 'err', why: 'directory gone'}]})]"),
+                     [[], ["csv: not written (4 of its 6 points)", "err: directory gone"]])
+
   def test_old_run_count(self):
     """Runs, not rows: a run of several points once; either shape (process rows: id; the plan's: run.id)."""
     self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([{id: 1, outdated: ['x']}, {id: 1, outdated: ['x']}, {id: 2, outdated: []}])"), 1)

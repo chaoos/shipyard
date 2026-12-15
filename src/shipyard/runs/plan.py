@@ -13,7 +13,7 @@ from ..render import recipe_text
 from ..studies import (column_units, col_of, split_names, build_id, env_levels, multi_inst, split_multi, failure_reason, derive_values,
                        row_env, FAILED, FINAL)
 from .helpers import UNDER_WAY, cells_of, code_of, on_target, view_of
-from .states import run_order
+from .states import fetchable, run_order
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -386,6 +386,7 @@ class Planning:
   def run_shown(self, row, e) -> dict:
     """A run as the page has it: run_brief, and what it is now (run_states)."""
     return {**self.run_brief(self.row_now(row, e)), "warm": e["warm"], "counts": e["counts"], "aside": e["aside"], "off": all(x["off"] for x in e["points"].values()), "current": e["current"], "missing": e["missing"],
+            "fetched": self.fetched_said(row), "fetchable": fetchable(e["missing"]),
             "outdated": e["why"] if not e["gone"] else [], "subs_gone": e["subs_gone"],
             **({"lacks": e["lacks"]} if e["lacks"] else {})}
 
@@ -416,6 +417,6 @@ class Planning:
   def run_brief(r) -> dict:
     return {k: r[k] for k in ("id", "state", "reason", "build", "array", "task", "job", "attempt", "queued", "submitted",
                               "started", "finished", "exit_code", "nodelist", "nnodes", "elapsed", "node_hours", "est_start",
-                              "error", "run_dir", "settings", "copying", "copied_at", "batch", "dir_gone")} | {"metrics": json.loads(r["metrics"] or "{}"),
+                              "error", "run_dir", "settings", "copying", "copied_at", "fetching", "batch", "dir_gone")} | {"metrics": json.loads(r["metrics"] or "{}"),
                                                      "problems": json.loads(r["problems"] or "[]"),
                                                      **({"points": json.loads(r["points"])} if r["points"] else {})}
