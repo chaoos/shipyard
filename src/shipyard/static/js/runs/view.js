@@ -8,7 +8,7 @@ import {buildInfo, buildKey} from '../form/jobs.js';
 import {markFields} from '../form/marks.js';
 import {startNewStudy} from '../form/model.js';
 import {runPrevBusy, schedulePreview, showFormTab} from '../form/preview.js';
-import {updateFormHead} from '../form/read.js';
+import {formDirty, updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, oldHtml, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
 import {buildT, cT, instT, mT, nameHtml, shownVal, tT} from '../lib/names.js';
@@ -68,15 +68,17 @@ export async function loadRunLog() {
 // The list and the study, drawn anew after a click or an answer, which may come once the user is elsewhere in it: its form,
 // being filled in, is left alone. What changes the form itself draws it: renderRunInnerKeep
 export function renderRun() { renderRunList(); if (!renderRunAround()) renderRunInnerKeep(); }
-let formOf = '', formSt = '';  // (the form drawn last, and its study)
+let formOf = '', formSt = '', formCfg = '';  // (the form drawn last, its study, the configuration it chooses from)
 const formKey = () => JSON.stringify([app.runSel, app.runNew, app.runFormSeq, !!(runToml && runToml.on), !!(runToml && runToml.hist)]);
 const studyKey = () => JSON.stringify([app.runSel, app.runNew]);
+const cfgKey = () => JSON.stringify([runMeta.machines, runMeta.codes, runMeta.titles, runMeta.order, runMeta.locations]);
 // The form drawn is that of the study shown (a field's change comes as its form goes, or is hidden: nobody's then)
 export const formHere = () => view === 'run' && !!app.runForm && studyKey() === formSt;
 // What is around the study's form (or its TOML, its History), that form left as it is; false: not shown, or another now
 export function renderRunAround() {
   const v = $('#run-view'), form = v.querySelector('#study-form, #study-toml, #study-hist');
   if (!form || formKey() !== formOf) return false;
+  if (formCfg !== cfgKey() && !formDirty()) return false;  // (a code or machine added, renamed …: there to choose)
   if (!app.runNew && !paintAround(v, runInnerHtml(() => '<i data-slot></i>'), form)) return false;  // (a new one: nothing around it)
   const step = form.querySelector('.stabs [data-sftab].on');
   if (step && step.dataset.sftab !== app.runFormTab) showFormTab(form.querySelector(`.stabs [data-sftab="${app.runFormTab}"]`) ? app.runFormTab : 'where');  // (a route to another of its tabs)
@@ -142,7 +144,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
     if (f && lk.a != null && f !== document.activeElement) try { f.setSelectionRange(lk.a, lk.b, lk.dir || 'none'); } catch { }
   };
   if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk})) return false;
-  formOf = formKey(); formSt = studyKey();
+  formOf = formKey(); formSt = studyKey(); formCfg = cfgKey();
   sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
   logFollow(v);
   // (a run opened: its detail in sight once it has its height (its output loaded, or failed; a file copied back shown in

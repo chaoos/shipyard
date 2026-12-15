@@ -331,6 +331,18 @@ class LateTest(PageTest):
     expect(pg.locator("#v-builds")).to_be_visible()
     self.assertEqual(len(asked), 3, asked)
 
+  def test_configuration_changed_meanwhile(self):
+    """A code added in the configuration while a study's Settings are open: there to choose on coming back."""
+    pg = self.open("#/runs/one/settings", wait=TITLE)
+    added = pg.locator('#study-form input[type="checkbox"][value="late"]')
+    expect(added).to_have_count(0)
+    pg.locator("#nav-config").click()
+    expect(pg.locator("#v-config")).to_be_visible()
+    pg.evaluate("""async () => { const r = await fetch('/api/config/codes', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({raw: '[codes.late]\\npath = "/tmp"\\nmachines = ["local"]\\nbuild = "true"\\n'})}); if (!r.ok) throw new Error(await r.text()); }""")
+    pg.go_back()
+    expect(added).to_be_visible()
+
   def test_preview_after_plot(self):
     """Plot first, then Post-process: its Live preview is there, without Refresh; by the URL too."""
     pg = self.open("#/runs/one/plot", wait="#pl .plotcard")
