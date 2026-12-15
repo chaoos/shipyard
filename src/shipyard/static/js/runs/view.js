@@ -327,7 +327,7 @@ const historyLine = x => (h => h.length ? `<div class="meta runhist">${h.map(([k
 function countBtn(r) {
   const off = r.run.off && !asideOf(r), why = asideOf(r) ? `It does not count: ${asideOf(r)} (tick “counts” of it, above the table)`
     : off ? 'Count it again: a repeat of its point when it is current, in the results' : 'It stays, but is no repeat of its point and not in the results: Run… then runs what is missing';
-  return `<button class="small" data-run="count1" ${asideOf(r) || runBusy.has('count1') ? 'disabled' : ''} title="${esc(why)}">${off ? 'Count' : 'Don\'t count'}</button>`;
+  return `<button class="small" data-run="count1" ${asideOf(r) ? 'disabled' : ''} title="${esc(why)}">${off ? 'Count' : 'Don\'t count'}</button>`;
 }
 function runLogHtml(d) {
   const r = runById(d, app.runPick);

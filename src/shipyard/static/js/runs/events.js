@@ -444,8 +444,8 @@ export function wireRunView() {
       return;
     }
     if (act === 'count1') {  // (it is to count, or not any more)
-      if (!one) return;
-      runBusy.add(act); renderRun();
+      if (!one || runBusy.has(act)) return;
+      runBusy.add(act);  // (its button not disabled: the focus stays on it)
       try { await api(`/api/study/${encodeURIComponent(app.runSel)}/dont_count`, {runs: [[one.run.id, null]], off: !one.run.off}); resultsAnew(); }
       catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }
