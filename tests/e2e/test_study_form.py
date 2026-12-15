@@ -1042,6 +1042,7 @@ class StudyFormTest(PageTest):
     pg = self.open("#/runs")
     self.refusals_expected(pg)  # (the preview of the form before a machine is ticked: no runs)
     before = {p.name for p in self.sb.studies.iterdir()}
+    expect(pg.locator('#run-list a[href="#/runs/demo"]')).to_be_visible()  # (the list in: the only code chosen from it)
     pg.locator("#run-list [data-rnew]").click()
     form = pg.locator("#study-form")
     expect(form.locator("h3")).to_contain_text("New study")
