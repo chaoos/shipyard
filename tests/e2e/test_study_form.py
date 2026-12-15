@@ -150,7 +150,7 @@ class StudyFormTest(PageTest):
     for name, bad in (("jobline", "--nodes={max(1, nosuch)}"), ("jobtasks", "--nodes=1")):  # (a problem of its own)
       sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML + ('  tasks = "{n} / 4"\n' if name == "jobtasks" else ""))
       (sb.studies / name / "job.other.sh").write_text(OTHER_JOB.replace("--nodes=1", bad))
-    for name in ("jobedit", "jobempty"):
+    for name in ("jobedit", "jobempty", "jobsave"):
       sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML)
       (sb.studies / name / "job.other.sh").write_text(OTHER_JOB)
     sb.add_study("onetasks", TWO_TARGETS.format(name="onetasks").replace(', "local%other"', "").replace("  [axes]", '  tasks = "{n} / 4"\n\n  [axes]'))
@@ -1418,6 +1418,22 @@ class StudyFormTest(PageTest):
     expect(self.banner_err(pg)).to_contain_text("the job script for local%other: what each run runs")
     self.banner_err(pg).locator("a.errgo").click()
     expect(two).to_be_focused()
+
+  def test_job_script_stays_open_on_save(self):
+    """Ctrl+S within job script 2: saved, it stays open, the caret there, what is typed next goes in."""
+    pg = self.settings("jobsave", "script")
+    two = pg.locator('[data-jcard="1"] textarea[data-j="script"]')
+    if two.is_hidden():
+      pg.locator('.jcaret[data-jtoggle="1"]').click()
+    two.click()
+    pg.keyboard.press("Control+End")
+    pg.keyboard.type("# a")
+    pg.keyboard.press("Control+s")
+    expect(pg.locator("#toasts .tmsg")).to_have_text("Saved")
+    expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("")
+    expect(two).to_be_focused()
+    pg.keyboard.type("b")
+    self.assertTrue(two.input_value().rstrip().endswith("# ab"), two.input_value())
 
   def test_unknown_name_in_an_expression_is_selected(self):
     """{min(n, nosuch)} of an input file: the link selects the name in it (not ${nosuch}, {{nosuch}})."""

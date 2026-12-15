@@ -185,7 +185,8 @@ export async function loadStudyForm(sent = {}) {
   const want = app.runSel, seq = ++app.runFormSeq, late = () => app.runSel !== want || app.runFormSeq !== seq;  // (another study chosen meanwhile, or loaded anew: that one's)
   app.runFormFor = want; if (!sent.form) app.runForm = null; app.runFormInfo = {}; app.runFormDirty = false; app.runFormErr = null; app.runConflict = null; app.runRestore = null; app.runRestoreOf = null;
   app.runPrev = null; app.runPrevPick = null; app.runTest = null;
-  app.runProf = {}; app.jobOpen = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
+  if (!sent.form) app.jobOpen = {};  // (saved: the job scripts opened stay so, one being typed in)
+  app.runProf = {}; app.runSrc = {busy: false, out: null, sent: null}; app.runProgs = {busy: false, out: null}; app.runPatch = {busy: false, files: null, key: null, err: null, find: '', open: null, browse: false, dirs: new Set(), tree: null}; clearTimeout(app.runBuilds.timer); app.runBuilds = {busy: false, out: null, sent: null, timer: null};
   const tomlOn = !!(runToml && runToml.on && runToml.name === app.runSel);
   runToml = null; formCheckReset(); resetKnown();
   try {
