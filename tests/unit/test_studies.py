@@ -93,6 +93,8 @@ class HelperTest(unittest.TestCase):
     cases = [
       (["--nodes=2", "--ntasks=6"], 2, 6, "--ntasks"),
       (["--nodes=2", "--ntasks-per-node=4"], 2, 8, "--nodes × --ntasks-per-node"),
+      (["--ntasks=9", "--ntasks-per-node=4"], 3, 9, "--ntasks"),  # (no --nodes: those the tasks need)
+      (["--nodes=4", "--ntasks=8", "--ntasks-per-node=4"], 4, 8, "--ntasks"),
       (["--gpus=8", "--gpus-per-task=2"], 1, 4, "--gpus / --gpus-per-task"),
       (["--nodes=2", "--gpus-per-node=4", "--gpus-per-task=1"], 2, 8, "--nodes × --gpus-per-node / --gpus-per-task"),
       (["--nodes=3"], 3, 3, "--nodes (one task per node)"),
@@ -388,6 +390,63 @@ class StudyDefinitionTest(unittest.TestCase):
     self.assertEqual(sc["runtime"]["env"], ["export N_VAL=3"])
     self.assertEqual(Study.node_hours(sc["res"]), 3.0)
 
+  def head_of(self, sbatch, toml="", lenient=False, **values):
+    """The job script of a run of grids g, k with these #SBATCH lines: (its options, nodes, ntasks)."""
+    s = self.load(HEAD + toml + '[axes]\nn = [8]\ng = ["2x2x2x2"]\nk = ["1x1x2x2"]\n'
+                  + ('[computed]\nppn = "min(ntasks, prod(k))"\n' if "{ppn}" in sbatch else ""),
+                  "#!/bin/bash\n" + "".join(f"#SBATCH {x}\n" for x in sbatch.split(";")) + "{env}\n{launcher} {prefix}/bin/demo\n")
+    sc = s.script_of({"n": 8, "g": "2x2x2x2", "k": "1x1x2x2", "launcher": "srun", "prefix": "/p", **values}, lenient=lenient)
+    return sc["sbatch"], sc["res"]["nodes"], sc["res"]["ntasks"]
+
+  def test_sbatch_lines_with_nodes_and_ntasks_of_the_others(self):
+    """{ntasks}, {nodes} in an #SBATCH line: of tasks per run or another line (before or after it); nested arithmetic."""
+    t8 = "tasks = 8\n"
+    cases = [
+      ("--ntasks-per-node={min(ntasks,prod(g))}", t8, ["--ntasks-per-node=8", "--ntasks=8"], 1, 8),
+      ("--ntasks-per-node={min(ntasks, prod(k))}", t8, ["--ntasks-per-node=4", "--ntasks=8"], 2, 8),
+      ("--ntasks-per-node={min(ntasks, 4)}", t8, ["--ntasks-per-node=4", "--ntasks=8"], 2, 8),  # (no other value in it)
+      ("--ntasks-per-node={ntasks}", t8, ["--ntasks-per-node=8", "--ntasks=8"], 1, 8),
+      ("--ntasks-per-node={ppn}", t8, ["--ntasks-per-node=4", "--ntasks=8"], 2, 8),  # (a computed value of {ntasks})
+      ("--ntasks-per-node={min(ntasks, prod(k))};--ntasks={n}", "", ["--ntasks-per-node=4", "--ntasks=8"], 2, 8),
+      ("--nodes={ntasks // prod(k)};--ntasks-per-node={prod(k)}", t8, ["--nodes=2", "--ntasks-per-node=4", "--ntasks=8"], 2, 8),
+      ("--ntasks={nodes * prod(k)};--nodes=2", "", ["--ntasks=8", "--nodes=2"], 2, 8),
+      ("--nodes=2;--ntasks-per-node=4;--cpus-per-task={64 // (ntasks // nodes)}", "",
+       ["--nodes=2", "--ntasks-per-node=4", "--cpus-per-task=16"], 2, 8),
+      ("--nodes={max(1, (n + prod(g)) // (2 * (min(n, 3) + 1)))}", "", ["--nodes=3"], 3, 3),
+    ]
+    for sbatch, toml, opts, nodes, ntasks in cases:
+      for lenient in (False, True):  # (the run as submitted; the plan's count of nodes)
+        with self.subTest(sbatch=sbatch, lenient=lenient):
+          self.assertEqual(self.head_of(sbatch, toml, lenient), (opts, nodes, ntasks))
+    self.assertEqual(self.head_of("--ntasks-per-node={min(ntasks, prod(g))}", t8, ntasks=2)[0][0], "--ntasks-per-node=2")  # (a value of the name: it)
+
+  def test_sbatch_lines_that_nothing_gives_the_tasks_of(self):
+    for sbatch, why in (("--ntasks-per-node={min(ntasks, prod(g))}", r"line 2: \{ntasks\}: nothing else gives the number of tasks"),
+                        ("--time=5;--ntasks={nodes * 4}", r"line 3: \{nodes\}: nothing else gives the number of nodes"),
+                        ("--nodes={ntasks // 4};--ntasks={nodes * 4}", "nothing else gives"),
+                        ("--ntasks-per-node={ppn}", r"\{ppn\} is computed from \{ntasks\}, and nothing else gives"),
+                        ("--nodes={max(nosuch, 4)}", r"unknown placeholder \{nosuch\}")):
+      with self.subTest(sbatch=sbatch), self.assertRaisesRegex(ValueError, why):
+        self.head_of(sbatch)
+
+  def test_tasks_per_run_is_the_arithmetic_of_placeholders(self):
+    for tasks, want in (("{min(n, prod(g))}", 8), ("min({n}, prod({g}))", 8), ("min(n, prod(g)) * 2", 16), ("prod({k}) * {n} / 2", 16),
+                        ("max(1, min({n}, prod({k})) // ({n} - (3 + 1)))", 1)):
+      with self.subTest(tasks=tasks):
+        self.assertEqual(self.head_of("--time=5", f'tasks = "{tasks}"\n')[2], want)
+    for tasks, why in (("{g}", "not a whole number"), ("{n} - 8", "not a whole number"), ("{n} * m", "m")):
+      with self.subTest(tasks=tasks), self.assertRaisesRegex(ValueError, why):
+        self.head_of("--time=5", f'tasks = "{tasks}"\n')
+
+  def test_nested_arithmetic_in_the_script_computed_values_and_paths(self):
+    s = self.load(HEAD + '[axes]\nn = [8]\ng = ["2x3x4x5"]\n[computed]\na = "g[n - 7]"\nb = "max(min(n, prod(g)), 2 * (a + 1))"\n'
+                  '[[output]]\nname = "o"\npath = "o_{g[n - 7]}_{max(1, min(n, prod(g)))}.txt"\n',
+                  JOB.replace("--n {n}", "--n {b} {g[min(n, 3)]} {prod(g * g) // (n - (3 + 1))} {(g * 2)[len(g) - 1]}"))
+    sc = s.script_of({"n": 8, "g": "2x3x4x5", "launcher": "srun", "prefix": "/p"})
+    self.assertIn("--n 8 5 3600 10", sc["text"])
+    with self.assertRaisesRegex(ValueError, "nosuch"):  # (a name after a part that cannot be checked yet)
+      self.load(HEAD + '[axes]\ng = ["2x3"]\nn = [1]\n[[output]]\nname = "o"\npath = "o_{g[n - 1]}_{nosuch}.txt"\n')
+
   def test_tasks_per_run_over_the_sbatch_lines(self):
     s = self.load(HEAD + 'tasks = "{n} * 2"\n[axes]\nn = [1, 2]\n')
     sc = s.script_of({"n": 2, "launcher": "srun", "prefix": "/p"})
@@ -527,6 +586,8 @@ class StudyPlanTest(unittest.TestCase):
                              '[computed]\nloc = "L / n"\n', JOB.replace("--n {n}", "--n {n} --loc {loc}"))
     sb.add_study("tasks", 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\ntasks = "{n} * 2"\n[axes]\nn = [1, 2]\n',
                  JOB.replace("--nodes=1", "--ntasks=2").replace("00:05:00", "30"))
+    sb.add_study("pernode", 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\ntasks = 8\n[axes]\nk = ["1x1x2x2"]\n',
+                 JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, prod(k))}").replace("--n {n}", "").replace("00:05:00", "30"))
     sb.add_study("notasks", HEAD + "[axes]\nn = [1, 2]\n",
                  "#!/bin/bash\n#SBATCH --gpus=4\n{env}\nmpirun -n {ntasks} {prefix}/bin/demo --n {n}\n")
     sb.add_study("noenv", HEAD + "[axes]\nn = [1, 2]\n", "#!/bin/bash\n#SBATCH --nodes=1\n{launcher} {prefix}/bin/demo --n {n}\n")
@@ -622,6 +683,16 @@ class StudyPlanTest(unittest.TestCase):
     self.assertIn("make them agree", by["n=2"]["problem"])
     self.assertIsNone(by["n=2"]["instance"])
     self.assertAlmostEqual(p["node_hours"]["local"], 0.5)  # (#SBATCH --time=30: minutes)
+
+  def test_tasks_per_node_worked_out_of_the_tasks(self):
+    p = self.plan("pernode")
+    self.assertEqual((p["problems"], p["runs"][0]["problem"]), ([], None))
+    self.assertEqual((p["runs"][0]["res"]["nodes"], p["runs"][0]["res"]["ntasks"]), (2, 8))
+    self.assertAlmostEqual(p["node_hours"]["local"], 1.0)
+    with self.sb.patched_env():
+      _, rr, *_ = self.y.preview_run(self.y.study("pernode"), None)
+    self.assertIn("--ntasks-per-node=4", rr["sbatch"])
+    self.assertIn("{min(ntasks, prod(k))}", str(rr["explain"]), "the option as written, the spaces in it too")
 
   def test_tasks_nothing_gives_is_a_problem(self):
     p = self.plan("notasks")

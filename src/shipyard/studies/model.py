@@ -11,7 +11,7 @@ from ..capture import capture_problem
 from .keys import (STUDY_KEYS, STD_FILES, COMBINE, NAME_RE, ANY_PH, SCALING_KINDS, SHARED_SCOPES, RESERVED_FILES,
                    ALWAYS_COLLECT)
 from .values import zip_groups, number, grid_parts, counts_of, axis_values
-from .exprs import computed_order, parse_expr, check_derive
+from .exprs import computed_order, check_calc, check_derive
 from .plots import SHOW_REPEATS, check_plots
 from .script import script_header_end
 from .envs import build_id, env_problem
@@ -57,7 +57,7 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     self.tasks = str(d.get("tasks", "")).strip()
     if self.tasks:
       try:
-        parse_expr(ANY_PH.sub("1", self.tasks), "tasks")  # (checked: placeholders and arithmetic)
+        check_calc(ANY_PH.sub("1", self.tasks), "tasks")  # (checked: placeholders and arithmetic)
       except ValueError as e:
         raise ValueError(f"{self.path}: {e}") from None
     # the codes it runs (code = [several]: a run of each, its value {code}, unless in one run; variants and job

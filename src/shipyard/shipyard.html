@@ -6912,6 +6912,7 @@ const valueSlots = f => {
 function renameValue(f, a, b) {
   const q = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const ph = x => typeof x === 'string' ? x.replace(/(?<!\{)\{([^{}]*)\}(?!\})/g, (m, e) => `{${e.replace(new RegExp(`(?<![\\w.])${q}(?![\\w(.])`, 'g'), b)}}`) : x;  // ({a}, {a[0]}, {prod(a)}, {a * b}: not {{a}}, {x.a}, {a.env})
+  const nm = x => typeof x === 'string' ? ph(x).replace(new RegExp(`(?<![\\w.])${q}(?![\\w(])`, 'g'), b) : x;
   const sh = x => typeof x === 'string' ? ph(x).replace(new RegExp(`\\$(\\{${q}\\}|${q}(?!\\w))`, 'g'), m => m[1] === '{' ? '${' + b + '}' : '$' + b) : x;
   for (const u of f.uses || []) {
     if (u.value === a) u.value = b;
@@ -6919,14 +6920,13 @@ function renameValue(f, a, b) {
     u.text = u.as === 'script' ? sh(u.text) : ph(u.text);
   }
   f.script = ph(f.script).replace(/^([ \t]*#[ \t]*shipyard:[ \t]*for[ \t]+)(.*)$/gm, (m, s, ns) => s + ns.split(/([,\s]+)/).map(x => x === a ? b : x).join(''));  // (a block over it)
-  f.tasks = ph(f.tasks);
+  f.tasks = nm(f.tasks);  // (its values in braces or not: {gpus} * 2, gpus * 2)
   if (f._tmpl !== undefined) f._tmpl = ph(f._tmpl);
   for (const x of f.files || []) { x.text = ph(x.text); x.name = ph(x.name); }
   for (const o of f.outputs || []) o.path = ph(o.path);
   if (f.profile) f.profile.command = ph(f.profile.command);
   // Post-process and the plots: the files values are taken from, a CSV value's condition ({a}: not its columns), the
   // derived columns (a, {a}), the plots' x, series, panels, fixed values and texts ({a})
-  const nm = x => typeof x === 'string' ? ph(x).replace(new RegExp(`(?<![\\w.])${q}(?![\\w(])`, 'g'), b) : x;
   for (const e of f.extract || []) { e.file = ph(e.file); e.where = ph(e.where); }
   for (const x of [...(f.derive || []), ...(f.computed || [])]) x.expr = nm(x.expr);  // (and the computed values)
   for (const p of f.plots || []) {
@@ -7579,7 +7579,7 @@ function studyEditorHtml(isNew) {
         a value (What varies): <i>in one run</i> a copy per value, <code>{NAME}</code> that value; otherwise written once, with the run's; or
         a code: written into the runs that have a build of it and left out of the others; in a run group a copy per build of the code (e.g. <code>kronos:a</code> and <code>kronos:b</code>), <code>{code}</code>, <code>{variant}</code>, <code>{kronos.env}</code>, <code>{kronos.prefix}</code>, <code>{kronos.build}</code>, <code>{kronos.src}</code>, <code>{kronos.variant}</code> that build's (each copy starts with a comment <code># kronos:a</code>); in the runs of a build alone written once, <code>{kronos.env}</code>, <code>{kronos.prefix}</code> its <code>{env}</code>, <code>{prefix}</code>. So one job script serves every run of a study of several codes, each code's lines in its block. Instead of a block: each build by name, <code>{kronos:a.env}</code>, <code>{kronos:a.prefix}</code> …. A study of one code needs no block (<code>{env}</code>, <code>{prefix}</code>).</li></ul>`,
       `${jobsOf(f).length ? `<div class="row jhead">${jobCaret(f, 0)}<b class="jtitle" data-jtoggle="0">Job script 1</b>${jobPickHtml(f, 0)}</div>` : ''}<div class="jbody" data-jbody="0" ${jobIsOpen(f, 0) ? '' : 'hidden'}>${scriptCodesHtml(f)}<textarea data-s="script" data-unit="${esc(curUnit(f).key)}" data-lang="sh" class="mono" rows="${Math.max(10, Math.min(30, (f.script || '').split('\n').length + 2))}" spellcheck="false">${esc(f.script || '')}</textarea>
-      <div class="fields" style="margin-top:8px">${sfld('tasks per run', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: `<div class="fielderr" data-ferr="tasks"></div>the number of tasks (MPI ranks) of a run: <code>{ntasks}</code> in the launch command (<code>mpirun -n {ntasks}</code>) and the script, and <code>--ntasks</code> for Slurm unless the script sets it. A number, or with the values: <code>{gpus}</code> (one per GPU), <code>{nodes} * 4</code>. Empty: from the <code>#SBATCH</code> lines (<code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--gpus</code> with <code>--gpus-per-task</code>)`})}</div>
+      <div class="fields" style="margin-top:8px">${sfld('tasks per run', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: `<div class="fielderr" data-ferr="tasks"></div>the number of tasks (MPI ranks) of a run: <code>{ntasks}</code> in the launch command (<code>mpirun -n {ntasks}</code>) and the script, and <code>--ntasks</code> for Slurm unless the script sets it. A number, or with the values: <code>{gpus}</code> (one per GPU), <code>{nodes} * 4</code>, <code>min({n}, prod({grid}))</code>. Empty: from the <code>#SBATCH</code> lines (<code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--gpus</code> with <code>--gpus-per-task</code>)`})}</div>
       <div id="sf-progs">${progsHtml()}</div>
       ${profileHtml(f)}</div>
       ${jobCardsHtml(f)}
@@ -7671,7 +7671,7 @@ function phFlowHtml(key, f) {
     where: [row('defines', chips(of('where')) + ' <span class="meta">(of the run and its build)</span>'), row('can use', '<span class="meta">no placeholders: it decides what the others have</span>')],
     varies: [row('defines', chips(of('varies')) + (values.length ? '' : ' <span class="meta">and a placeholder for each value you add</span>')),
              row('can use', '<span class="meta">in the text of a use: <code>{}</code>, its value; a flag or a line of a file also any value of the run; a compile-time use only its own value (a script: the values it sets, chosen in its first field)</span>')],
-    script: [row('defines', chips(of('script')) + ' <span class="meta">({nodes} and {ntasks} from its #SBATCH lines, unless a value has the name; {profile} from Profiling)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
+    script: [row('defines', chips(of('script')) + ' <span class="meta">({nodes} and {ntasks} from its #SBATCH lines and tasks per run, in those lines too, unless a value has the name; {profile} from Profiling)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
     files: [row('defines', '<span class="meta">no placeholders: files in the run\'s directory</span>'), row('can use', '<span class="meta">every placeholder on the right (with <i>fill in placeholders</i>)</span>')],
     preview: [row('shows', '<span class="meta">every placeholder with the value of the run chosen</span>')],
     outputs: [row('defines', '<span class="meta">no placeholders: the files Post-process reads, and the results folder keeps</span>'), row('can use', `<span class="meta">in a path: the run's values</span> ${chips(values) || '<span class="meta">(the values of What varies)</span>'} <span class="meta">and wildcards <code>*</code> <code>?</code> <code>**/</code>; relative to the run's directory</span>`)],

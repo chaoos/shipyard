@@ -128,6 +128,17 @@ def sbatch_options(head: str) -> tuple[list[str], list[str]]:
   return out, dropped
 
 
+def sbatch_templates(head: str) -> list[str]:
+  """The options of a script's #SBATCH lines as written, their placeholders whole ({min(a, b)}: the spaces in it do not
+  end the option)."""
+  phs = []
+
+  def keep(m):
+    phs.append(m[0])
+    return f"\x02{len(phs) - 1}\x02"
+  return [re.sub(r"\x02(\d+)\x02", lambda m: phs[int(m[1])], o) for o in sbatch_options(ANY_PH.sub(keep, head))[0]]
+
+
 def merge_options(opts: list[str]) -> list[str]:
   """sbatch options in order: an option given again replaces the earlier one."""
   out = {}
@@ -142,7 +153,8 @@ def merge_options(opts: list[str]) -> list[str]:
 def resources_of(opts: list[str]) -> dict:
   """{nodes, ntasks, ntasks_from, time} of sbatch options (what the node-hours are estimated from, and {nodes},
   {ntasks}). ntasks_from: what gives the number of tasks, as Slurm counts them; None: nothing does (then ntasks is
-  the nodes, a guess: with GPUs but no tasks per GPU, or no #SBATCH lines at all)."""
+  the nodes, a guess: with GPUs but no tasks per GPU, or no #SBATCH lines at all). --ntasks and --ntasks-per-node
+  without --nodes: as many nodes as those tasks need."""
   d = {}
   for o in opts:
     k, _, v = o.partition("=")
@@ -153,6 +165,8 @@ def resources_of(opts: list[str]) -> dict:
   tpn, gpus, gpn, gpt = whole(d.get("--ntasks-per-node")), count(d.get("--gpus")), count(d.get("--gpus-per-node")), whole(d.get("--gpus-per-task"))
   if whole(d.get("--ntasks")):
     ntasks, src = whole(d["--ntasks"]), "--ntasks"
+    if tpn and "--nodes" not in d:
+      nodes = -(-ntasks // tpn)
   elif tpn:
     ntasks, src = nodes * tpn, "--nodes × --ntasks-per-node"
   elif gpt and gpus:

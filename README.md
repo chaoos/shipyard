@@ -570,6 +570,7 @@ examples:
      Grids go part by part: `2x3x4 * 3` = `6x9x12`, `2x3x4 * 5x6x7` = `10x18x28` (grids of
      different lengths: an error); `/` must divide (`//` rounds down); `prod(g)`, `sum(g)`,
      `len(g)`, `mean(g)` give one number, `min`, `max` of a grid or part by part, `g[0]` a part.
+     They nest as deep as needed: `{max(1, min(ntasks, prod(node_ranks)) // (gpus + 1))}`.
      The same arithmetic works in output file paths and the files values are taken from
      (`out_{prod(lattice)}.txt`), plot titles and labels (`V = {prod(lattice)}`) and derived
      columns (Post-process: `volume = prod(lattice)`, there `/` as usual).
@@ -584,8 +585,7 @@ examples:
      local_lattice = "size / ranks_grid"   # (a point where it does not divide: a problem, in red)
      ranks = "prod(ranks_grid)"
      ```
-     with `--rx {ranks_grid[0]}` … in the job script. One computed from `{ntasks}` (which the
-     `#SBATCH` lines give) cannot be used in those lines.
+     with `--rx {ranks_grid[0]}` … in the job script. One may use `{nodes}` and `{ntasks}`.
    - Other values: a description (optional: what it is, shown with it), a name and its values
      (`SOLVER`: `cg, gmres`); every combination is a point. Whole numbers also as a range,
      `start:stop:step` or `start:stop` (step 1), the stop included: `L`: `4:16:4` is 4, 8, 12, 16,
@@ -754,14 +754,18 @@ examples:
    environment's name (`MACHINE%ENV`) is `{env_name}` in the job script (`{env}` in the
    configuration's texts). The configuration's sbatch options come first: the script's win.
    Shipyard sets `--array`, `--job-name` and `--output` itself; its exit code is the run's.
-   *Tasks per run* (`tasks = "{gpus}"`, a number or arithmetic with the values: `{nodes} * 4`): the
-   number of tasks (MPI ranks) of a run, `{ntasks}`, the same on every machine, e.g. in a launch command
+   *Tasks per run* (`tasks = "{gpus}"`, a number or arithmetic with the values: `{nodes} * 4`,
+   `min({n}, prod({grid}))`): the number of tasks (MPI ranks) of a run, `{ntasks}`, the same on every
+   machine, e.g. in a launch command
    `mpirun -n {ntasks}` on one and `srun` on another; with Slurm shipyard asks for `--ntasks` unless the
    script does (if the script's `#SBATCH` lines give another number, that is an error). A strong scaling
    over GPUs fills in `{gpus}` (one task per GPU). Empty: from the `#SBATCH` lines, as Slurm counts:
    `--ntasks`, `--nodes × --ntasks-per-node`, `--gpus` (or `--gpus-per-node × --nodes`) / `--gpus-per-task`,
    or one per node with `--nodes` alone. When nothing gives it and the launch command, a rank wrapper or
    the script uses `{ntasks}`, the runs are not submitted (the preview says why) — never a guess.
+   The `#SBATCH` lines can use `{ntasks}` and `{nodes}` too, when tasks per run or another line gives
+   them: with `tasks = 8`, `#SBATCH --ntasks-per-node={min(ntasks, prod(node_ranks))}`. With a number of
+   tasks and `--ntasks-per-node` but no `--nodes`, `{nodes}` is the nodes those tasks need.
    What differs between machines (an account, a partition, modules, the launch command: `mpirun -n
    {ntasks}` on a machine without Slurm) goes in the configuration, the machine's or its environment's run
    settings (Configuration → *Runs*), or in the script by `{machine}` (`case {machine} in …`), or in a

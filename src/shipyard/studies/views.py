@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from ..capture import capture_problem
 from ..params import value_text
 from .keys import JOB_KEYS, TRIAL, KEPT, ANY_PH
-from .exprs import parse_expr
+from .exprs import check_calc
 from .envs import build_id, codes_env_problem
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ class StudyViews:
       t = str(t).strip()
       if t:
         try:
-          parse_expr(ANY_PH.sub("1", t), "tasks")
+          check_calc(ANY_PH.sub("1", t), "tasks")
         except ValueError as e:
           raise ValueError(f"{w}: {e}") from None
       out.append({"machines": list(dict.fromkeys(ms)), "script": x["script"].strip(), "tasks": t, "profile": x.get("profile")})

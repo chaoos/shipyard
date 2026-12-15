@@ -14,7 +14,7 @@ from ..params import value_text
 from ..render import BUILTIN
 from ..studies import (outside_blocks_of, build_id, build_slots, env_block, env_token, multi_inst, split_multi, put_env,
                        ph_names, ANY_PH, EXPR_NAME, calc_names, RUN_SCRIPT, merge_options, merge_run, run_dir_name,
-                       run_layers, set_lines, ph_tokens, sbatch_options, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
+                       run_layers, set_lines, ph_tokens, sbatch_templates, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
                        drop_skipped)
 from .helpers import view_of, unit_label, run_layer_name
 
@@ -497,7 +497,7 @@ class Resolving:
       for o in run_table(tbl, where).get("sbatch", []):
         opt(o, fill(o, "sbatch"), n)
     lines = s.script_text.splitlines(keepends=True)
-    tpls, _ = sbatch_options("".join(lines[:script_header_end(lines)]))
+    tpls = sbatch_templates("".join(lines[:script_header_end(lines)]))
     own_js = [o for o in sc["sbatch"] if o not in sc["added"]]
     for i, o in enumerate(own_js):
       opt(tpls[i] if len(tpls) == len(own_js) else None, o, js)
@@ -567,7 +567,8 @@ class Resolving:
       elif k in s.computed:
         src, n = f"computed (What varies): {k} = {s.computed[k]}", pl
       elif k == "nodes":
-        src, n = "--nodes of the job script's #SBATCH lines (1 without)", js
+        src, n = ("the job script: the nodes its tasks need (--ntasks / --ntasks-per-node)" if v not in ("1", 1) and not any(o.startswith("--nodes=") for o in sc["sbatch"])
+                  else "--nodes of the job script's #SBATCH lines (1 without)"), js
       elif k == "ntasks":
         src, n = (f"the job script: {res['ntasks_from']}" if res.get("ntasks_from") else "a guess: nothing gives the number of tasks (tasks per run, or --ntasks …)"), js
       elif k == "launcher":

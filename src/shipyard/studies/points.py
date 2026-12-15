@@ -9,9 +9,14 @@ import re
 from ..params import instance_name, value_text
 from .keys import REF_RE, ANY_PH, EXPR_NAME, ENV_TOKEN
 from .values import parts_of, number, size_value, grid_parts, counts_of, time_hours_or_none
-from .exprs import UnknownName, grid_text, calc, expr_value, parse_expr, eval_expr
-from .script import script_blocks, SKIP_LINE, drop_skipped, script_header_end, sbatch_options, resources_of, ph_tokens
+from .exprs import UnknownName, grid_text, calc, calc_names, expr_value
+from .script import (script_blocks, SKIP_LINE, drop_skipped, script_header_end, sbatch_options, sbatch_templates, resources_of,
+                     ph_names, ph_tokens)
 from .envs import env_token
+
+
+# what the number of tasks is counted from (resources_of)
+TASK_OPTIONS = {"--nodes", "--ntasks", "--ntasks-per-node", "--gpus", "--gpus-per-node", "--gpus-per-task"}
 
 
 class StudyPoints:
@@ -151,6 +156,54 @@ class StudyPoints:
               **{f"{c}:{x}.env": env_token(f"{c}:{x}") for c, x in self.unit if c in self.several}}  # ({CODE:VARIANT.env})
     return {"env": ENV_TOKEN}
 
+  def fill_head(self, text: str, values: dict, skip=(), lenient=False) -> tuple[str, dict, dict]:
+    """The #SBATCH lines filled in, with (computed_of) the computed values and those still waiting. {nodes} and {ntasks}
+    in one of them, or a value computed from them: what the other lines and tasks per run give, in any order
+    (tasks = 8: --ntasks-per-node={min(ntasks, prod(g))}); never a guess: nothing gives it, an error."""
+    lines, known = text.splitlines(keepends=True), {}
+    sb = [(i, x) for i, x in enumerate(lines) if x.startswith("#SBATCH")]
+    while True:
+      pre, waiting = self.computed_of({**known, **values}, partial=True, skip=skip)
+      vals = {**known, **values, **pre}
+      left = [(i, x) for i, x in sb if ph_names(x) - set(vals)]  # (lines that need a value not known yet)
+      opts = sbatch_options("".join(self.fill(x, vals, "job script (#SBATCH lines)", lenient) for i, x in sb if (i, x) not in left))[0]
+      more = {k: v for k, v in self.given_by(opts, sbatch_templates("".join(x for _, x in left)), vals).items()
+              if k not in known and k not in self.computed}
+      if not more:
+        break
+      known.update(more)
+    if not left:  # (a comment there may name them too: as in the script's body)
+      res = resources_of(opts)
+      vals = {"nodes": res["nodes"], "ntasks": res["ntasks"], **vals}
+    elif not lenient:
+      for i, x in left:
+        for n in sorted(ph_names(x) - set(vals)):
+          need = waiting.get(n, n)
+          if need in ("nodes", "ntasks"):
+            raise ValueError(f"the job script, line {i + 1}: {{{n}}}" + (f" is computed from {{{need}}}, and" if need != n else ":") + " nothing else gives "
+                             + ("the number of nodes: #SBATCH --nodes in another line" if need == "nodes" else
+                                "the number of tasks: set *tasks per run*, or #SBATCH --ntasks in another line"))
+          m = next((m for m in ANY_PH.finditer(x) if m[2] is not None and re.search(r"[A-Za-z_]\w*\s*\(", m[2]) and n in ph_names(m[0])), None)
+          if m:  # (a function of no value of the run: else it went to Slurm as written)
+            raise ValueError(f"the job script, line {i + 1}: {m[0]}: unknown placeholder {{{n}}}")
+    return self.fill("".join(lines), vals, "job script (#SBATCH lines)", lenient), pre, waiting
+
+  def given_by(self, opts: list[str], left: list[str], vals: dict) -> dict:
+    """What some of the #SBATCH options (opts; left: those not known yet) and tasks per run say for sure: {nodes, ntasks}."""
+    names = lambda os: {o.split("=", 1)[0] for o in os}  # noqa: E731
+    have, rest, out = names(opts), names(left), {}
+    if self.tasks:
+      n = self.tasks_of(vals if "--nodes" in have | rest else {"nodes": 1, **vals}, True)
+      if n is not None:
+        out["ntasks"] = n
+        opts = opts + [f"--ntasks={n}"]
+    res = resources_of(opts)
+    if "ntasks" not in out and ("--ntasks" in have or res["ntasks_from"] and not rest & TASK_OPTIONS):
+      out["ntasks"] = res["ntasks"]
+    if "--nodes" in have or "--nodes" not in rest and "ntasks" in out and "--ntasks-per-node" in have and "--ntasks" in names(opts):
+      out["nodes"] = res["nodes"]
+    return out
+
   def script_of(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None, tree: list | None = None) -> dict:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
     res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them,
@@ -161,18 +214,15 @@ class StudyPoints:
     i = script_header_end(lines)
     head_text = "".join(lines[:i])
     per_point = (self.one_run_dep - self.one_run) if getattr(self, "one_run_dims", None) else set()  # (worked out per point)
-    pre, waiting = self.computed_of(values, partial=True, skip=per_point)  # (those that need {nodes}, {ntasks}: after the #SBATCH lines)
+    head, pre, waiting = self.fill_head(head_text, values, per_point, lenient)  # (waiting: computed from {nodes}, {ntasks}, not known in the #SBATCH lines)
     values = {**values, **pre}
-    for k, need in waiting.items():
-      if need in ("nodes", "ntasks") and re.search(r"(?<!\$)\{" + k + r"\b", head_text) and not lenient:
-        raise ValueError(f"job script (#SBATCH lines): {{{k}}} is computed from {{{need}}}, which the #SBATCH lines give: "
-                         f"not usable in them")
-    head = self.fill(head_text, values, "job script (#SBATCH lines)", lenient)
     opts, dropped = sbatch_options(head)
     res = resources_of(opts)
     added = []  # (options of the job script not in its #SBATCH lines: --ntasks of tasks per run)
     if self.tasks:  # (the study says how many: over the #SBATCH lines; Slurm is asked for them too)
       n = self.tasks_of({"nodes": res["nodes"], **values}, lenient)
+      if n is not None and "nodes" not in self.tasks_names() and not any(o.startswith("--nodes=") for o in opts):
+        res = resources_of(opts + ([] if any(o.startswith("--ntasks=") for o in opts) else [f"--ntasks={n}"]))  # (--ntasks-per-node alone: the nodes those tasks need)
       src = res["ntasks_from"]
       if n is not None and src and not src.startswith("--nodes (") and res["ntasks"] != n:
         raise ValueError(f"*tasks per run* ({self.tasks}) gives {n} tasks, the job script's #SBATCH lines {res['ntasks']} ({src}): "
@@ -329,15 +379,20 @@ class StudyPoints:
         raise ValueError(f"computed value {k} = {expr}: {e}") from None
     return out, late
 
+  def tasks_names(self) -> set[str]:
+    """The values tasks per run uses ({gpus} * 2, or gpus * 2)."""
+    return ph_names(self.tasks) | set(calc_names(ANY_PH.sub("1", self.tasks)))
+
   def tasks_of(self, values: dict, lenient=False) -> int | None:
-    """The number of tasks of a run (tasks = "{gpus} * 2"); None if it cannot be worked out yet (lenient)."""
+    """The number of tasks of a run (tasks = "{gpus} * 2", "min({n}, prod({g}))": the arithmetic of placeholders, in
+    the braces or around them); None if it cannot be worked out yet (lenient)."""
     text = self.fill(self.tasks, values, "*tasks per run*", lenient)
     try:
       if ANY_PH.search(text):
         raise ValueError(f"{text}: a value not known")
-      v = eval_expr(parse_expr(text, "tasks"), {})
-      if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v) or v < 1:
-        raise ValueError(f"{text} = {v}: not a whole number of 1 or more")
+      v = calc(text, values)
+      if not isinstance(v, (int, float)) or v != int(v) or v < 1:
+        raise ValueError(f"{text} = {grid_text(v)}: not a whole number of 1 or more")
     except (ValueError, ZeroDivisionError, TypeError) as e:
       if lenient:
         return None

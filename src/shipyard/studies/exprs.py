@@ -200,82 +200,8 @@ def expr_value(expr: str, values: dict, where: str, lenient=False) -> str | None
     raise ValueError(f"{where}: {{{expr.strip()}}}: {e}") from None
 
 
-def parse_expr(expr, where: str) -> ast.Expression:
-  """A derived column's expression, checked: numbers, names, + - * / // % **, ( ), x[0] and the functions of
-  DERIVE_FUNCS (nothing else of Python)."""
-  try:
-    tree = ast.parse(str(expr).strip(), mode="eval")
-  except SyntaxError as e:
-    raise ValueError(f"{where}: {str(expr).strip()!r}: {e.msg}") from None
-  allowed = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Name, ast.Load, ast.Call, ast.Subscript, ast.Add,
-             ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow, ast.USub, ast.UAdd)
-  for n in ast.walk(tree):
-    bad = not isinstance(n, allowed)
-    bad = bad or (isinstance(n, ast.Constant) and (isinstance(n.value, bool) or not isinstance(n.value, (int, float))))
-    bad = bad or (isinstance(n, ast.Call) and (not isinstance(n.func, ast.Name) or n.func.id not in DERIVE_FUNCS or n.keywords))
-    if bad:
-      raise ValueError(f"{where}: {str(expr).strip()!r}: only numbers, names, + - * / // % **, ( ), x[0] and "
-                       f"{', '.join(DERIVE_FUNCS)}")
-  return tree
-
-
-def number_of(v, name):
-  """A value of a derived column's: a number, or a list (taken with "all"; a grid, 16x16x8: its parts, 16, 16, 8)."""
-  if isinstance(v, bool):
-    raise ValueError(f"{name} is not a number")
-  if isinstance(v, (int, float)):
-    return v
-  if isinstance(v, list):
-    return [number_of(x, name) for x in v]
-  if GRID_FULL.fullmatch(str(v).strip()):
-    return [number(x, name) for x in str(v).strip().split("x")]
-  try:
-    return float(str(v))
-  except ValueError:
-    raise ValueError(f"{name} = {v!r} is not a number") from None
-
-
-def eval_expr(tree: ast.Expression, env: dict):
-  """The value of a checked expression (parse_expr) with the names of env."""
-  def ev(n):
-    if isinstance(n, ast.Expression):
-      return ev(n.body)
-    if isinstance(n, ast.Constant):
-      return n.value
-    if isinstance(n, ast.Name):
-      if n.id not in env:
-        raise ValueError(f"no {n.id} (in this run)")
-      return number_of(env[n.id], n.id)
-    if isinstance(n, ast.UnaryOp):
-      v = ev(n.operand)
-      return -v if isinstance(n.op, ast.USub) else v
-    if isinstance(n, ast.Subscript):
-      v, i = ev(n.value), ev(n.slice)
-      if not isinstance(v, list) or not isinstance(i, int) or not -len(v) <= i < len(v):
-        raise ValueError("[i]: of a list (a value taken with \"all\") or a grid (16x16x8), within it")
-      return v[i]
-    if isinstance(n, ast.Call):
-      args = [ev(a) for a in n.args]
-      try:
-        return DERIVE_FUNCS[n.func.id](*args)
-      except (TypeError, ValueError, ZeroDivisionError) as e:
-        raise ValueError(f"{n.func.id}(): {e}") from None
-    a, b = ev(n.left), ev(n.right)
-    if isinstance(a, list) or isinstance(b, list):
-      raise ValueError("arithmetic on a list (a value taken with \"all\") or a grid (16x16x8): prod(x), mean(x), sum(x), x[0] …")
-    try:
-      op = type(n.op)
-      if op is ast.Pow:
-        return float(a) ** float(b)
-      return {ast.Add: lambda: a + b, ast.Sub: lambda: a - b, ast.Mult: lambda: a * b, ast.Div: lambda: a / b,
-              ast.FloorDiv: lambda: a // b, ast.Mod: lambda: a % b}[op]()
-    except ZeroDivisionError:
-      raise ValueError("division by zero") from None
-  return ev(tree)
-
-
 def check_derive(rows, where: str) -> list[dict]:
-  """[[derive]]: columns worked out of a run's values: name, expr (parse_expr), unit, code (of that code's runs only;
+  """[[derive]]: columns worked out of a run's values: name, expr (calc), unit, code (of that code's runs only;
   a name of each code, or of a value taken of another code: one column, check_columns)."""
   if not isinstance(rows, list):
     raise ValueError(f"{where}: [[derive]] tables (name, expr)")

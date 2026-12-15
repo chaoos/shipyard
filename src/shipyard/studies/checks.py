@@ -11,7 +11,7 @@ from pathlib import Path
 from ..config import as_lines
 from ..params import value_text
 from .keys import (RUNTIME_USES, COMPILE_USES, USE_KEYS, USE_DEFAULT_TEXT, PROFILERS, PROFILE_KEYS, PER_RANK,
-                   profile_command, ENV_NAME, RESERVED_FILES)
+                   profile_command, ENV_NAME, RESERVED_FILES, ANY_PH)
 from .exprs import calc_names
 from .patches import source_path, fill_patch
 from .script import script_blocks, block_names, ph_names, script_header_end
@@ -25,11 +25,13 @@ class StudyChecks:
 
   def check_ph(self, text: str, where: str):
     """A text's placeholders checked: each a value of the study ({N}, {N[0]}), or arithmetic of them ({prod(N)})."""
-    try:
-      self.fill(text, {**{n: "1x1x1x1x1x1x1x1" for n in self.value_names()}, "point_dir": "p"}, where)
-    except ValueError as e:
-      if not re.search(r"divi|grids of|part\(s\)", str(e)):
-        raise
+    vals = {**{n: "1x1x1x1x1x1x1x1" for n in self.value_names()}, "point_dir": "p"}
+    for m in ANY_PH.finditer(text):
+      try:
+        self.fill(m[0], vals, where)
+      except ValueError as e:
+        if not re.search(r"divi|grids of|part\(s\)|\[i\]", str(e)):  # (with the run's own values it may well work out)
+          raise
 
   def stale_extract(self, extract) -> dict:
     """{index: why} of the values taken whose file has a placeholder the study has not (a value renamed or removed since):
@@ -400,7 +402,7 @@ class StudyChecks:
     if bad:
       raise ValueError(f"{self.name}: the job script's #SBATCH lines use {', '.join('{' + b + '}' for b in bad)}, which "
                        "vary within a run (in one run): a job's size and options are the run's")
-    bad = sorted(ph_names(self.tasks) & dep)
+    bad = sorted(self.tasks_names() & dep)
     if bad:
       raise ValueError(f"{self.name}: tasks per run uses {', '.join('{' + b + '}' for b in bad)}, which vary within a run (in one run)")
 
