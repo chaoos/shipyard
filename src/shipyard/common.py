@@ -94,7 +94,8 @@ TABLES = [
   dir_gone INTEGER)        -- 1: run_dir is another run's now""",
   # a job array (Slurm) or a sequence of runs (the shell launcher)
   """CREATE TABLE IF NOT EXISTS arrays (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, target TEXT, variant TEXT, build INTEGER, launcher TEXT, job TEXT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, target TEXT, variant TEXT, build INTEGER, launcher TEXT,
+  job TEXT,                -- NULL with a jobdir: not known yet whether it went in (jobdir/job says); '': it did not
   jobdir TEXT, script TEXT, submitted REAL)""",
   # a change accepted for a run (Accept as current)
   "CREATE TABLE IF NOT EXISTS accepted (run INTEGER, fp_then TEXT, fp_now TEXT, at REAL, PRIMARY KEY (run, fp_now))",
@@ -190,5 +191,6 @@ COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back
            # (as submitted) its study's version id
            ("builds", "settings", "TEXT"), ("runs", "settings", "INTEGER"),
            ("runs", "warm", "INTEGER"),  # 1: submitted as a warm-up run; 2: an extra one, asked for; what it is now: run_states
+           ("runs", "after", "TEXT"),  # JSON [run ids]: the warm-up runs of its point it waits for, under way when it was submitted
            ("runs", "group_inst", "TEXT")]  # a run of some of a run group's builds (some of its points): the group's instance ({shared_dir}: the group's)
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last

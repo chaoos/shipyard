@@ -353,6 +353,9 @@ def job_script(study: Study, a: dict) -> str:
     lines += [f"#SBATCH {o}" for o, _ in own_options(study, a)]
     lines += [f"#SBATCH {o}" for o in a["sbatch"]]
   lines.append(f"""
+# 0. (its submission was cut off and given up, its runs went in again as another job: nothing to do)
+[ -s {q(jd)}/job ] || ln -s "${{SLURM_ARRAY_JOB_ID:-shell0}}" {q(jd)}/claim 2>/dev/null
+[ "$(readlink {q(jd)}/claim 2>/dev/null)" != again ] || exit 0
 # 1. the run's own settings (task table: tasks/INDEX.sh, sourced by the array index)
 task=${{SLURM_ARRAY_TASK_ID:-${{SHIPYARD_TASK:-0}}}}
 source {q(jd)}/tasks/$task.sh

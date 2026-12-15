@@ -1,4 +1,4 @@
-"""Submitting runs: their builds, job arrays, snapshots of builds."""
+"""Submitting runs: the new ones of a Try or a Run, their builds, snapshots of builds (the job arrays: arrays.py)."""
 
 from __future__ import annotations
 import hashlib
@@ -9,17 +9,17 @@ import time
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
 
-from ..hub import EOF, TIMESTAMPER, job_script as detached_script
+from ..hub import EOF
 from ..common import ACTIVE, BAD, log
 from ..names import base_of
 from ..params import split_instance
 from ..render import build_paths
-from ..studies import build_slots, split_multi, ENV_FILE, env_file, Study, job_script, shell_runner, task_file, is_warm
-from .helpers import cells_of, view_of, code_of, program_paths, batch_arrays, run_fp, run_texts, on_target
+from ..studies import build_slots, split_multi, Study, is_warm
+from .helpers import cells_of, view_of, code_of, program_paths, run_fp, run_texts, on_target
 
 
 class Submitting:
-  """Yard: submitting runs, job arrays, snapshots of builds."""
+  """Yard: submitting runs, snapshots of builds."""
 
   # submit
   @staticmethod
@@ -115,16 +115,26 @@ class Submitting:
         kind = "try" if kinds == {"try"} else "run"
       new = self.new_runs(s, runs, rows, self.run_states(s, rows, runs), mode, ids, batch, only, on, values)
       chosen, want, now, bid = [r for r in new if not r["problem"]], set(), time.time(), None
-      if chosen:
-        bid = self.x("INSERT INTO batches (study, kind, created) VALUES (?, ?, ?)", (s.name, kind, now))[0]
-      for run in chosen:
-        p = run["point"]
-        self.x("INSERT INTO runs (study, target, pkey, rep, slug, point, points, variant, state, attempt, queued, warm, group_inst, batch) "
-               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 1, ?, ?, ?, ?)",
-               (s.name, run["target"], p["key"], run["rep"], p["slug"], json.dumps(p["values"]),
-                json.dumps([{"slug": x["slug"], "values": x["values"]} for x in p["subs"]]) if p.get("subs") else None,
-                run["instance"], now, run["warm"], run["group_inst"] if run["group_inst"] != run["instance"] else None, bid))
-        want.update(cells_of(run["code"], run["target"], run["instance"]))
+      warm = defaultdict(list)  # ((target, point): the warm-up runs of this batch)
+      try:  # (all of them, or none)
+        if chosen:
+          bid = self.db.execute("INSERT INTO batches (study, kind, created) VALUES (?, ?, ?)", (s.name, kind, now)).lastrowid
+        for run in chosen:
+          p, keys = run["point"], [(run["target"], k) for k in run["keys"]]
+          rid = self.db.execute(
+            "INSERT INTO runs (study, target, pkey, rep, slug, point, points, variant, state, attempt, queued, warm, group_inst, batch, after) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 1, ?, ?, ?, ?, ?)",
+            (s.name, run["target"], p["key"], run["rep"], p["slug"], json.dumps(p["values"]),
+             json.dumps([{"slug": x["slug"], "values": x["values"]} for x in p["subs"]]) if p.get("subs") else None,
+             run["instance"], now, run["warm"], run["group_inst"] if run["group_inst"] != run["instance"] else None, bid,
+             json.dumps(sorted({*run["after"], *(i for k in keys for i in warm[k])})))).lastrowid
+          for k in run["warm_of"]:
+            warm[(run["target"], k)].append(rid)
+          want.update(cells_of(run["code"], run["target"], run["instance"]))
+        self.db.commit()
+      except BaseException:
+        self.db.rollback()
+        raise
       memo, requested = {}, []
       for key in sorted(want):
         c = self.cell(*key, memo)
@@ -135,9 +145,9 @@ class Submitting:
     return {"runs": len(chosen), "batch": bid, "skipped": len(new) - len(chosen), "builds": builds, "problems": problems}
 
   def advance_studies(self):
-    """(scheduler) Runs waiting for their build: once it is done, snapshot it and submit their arrays; if it
-    failed, they fail. Runs left submitting by a submission that is no more (shipyard stopped in between, or it
-    died): waiting again, so they go in."""
+    """(scheduler) Runs waiting for their build: once it is done (and their warm-up run has a job: hold_back), snapshot it
+    and submit their arrays; if it failed, they fail. Runs left submitting by a submission that is no more (shipyard
+    stopped in between, or it died): their job is adopted, or they go in anew (recover_submitting)."""
     self.recover_submitting()
     self.results_anew()
     waiting = self.q("SELECT * FROM runs WHERE state='waiting' ORDER BY id")
@@ -174,16 +184,21 @@ class Submitting:
       if not all(outs.values()):
         self.request([k for k, o in outs.items() if not o])  # (e.g. it was never requested: shipyard restarted in between)
         continue
-      ids = [r["id"] for r in rs]
+      rs = self.hold_back(s, target, rs)  # (a warm-up run of an earlier Try or Run first)
+      if not rs:
+        continue
+      ids, began = [r["id"] for r in rs], time.time()
       first = outs[cells[0]]["id"]
       by_code = ({sl: outs[k]["id"] for (sl, _, _), k in zip(build_slots([(k[0], k[2]) for k in cells], getattr(s, "several", ())), cells)}
                  if split_multi(inst) else None)  # (each build by its slot: the code, or CODE:VARIANT)
       self.submitting_ids.update(ids)
       if self.x(f"UPDATE runs SET state='submitting', reason='preparing', build=?, builds=?, submitted=?, settings=? WHERE state='waiting' AND id IN ({','.join('?' * len(ids))})",
-                (first, json.dumps(by_code) if by_code else None, time.time(), self.history_current_id("studies", s.name), *ids))[1]:
-        t = threading.Thread(target=self.submit_group, args=(s, target, inst, by_code or first, ids), daemon=True)
+                (first, json.dumps(by_code) if by_code else None, began, self.history_current_id("studies", s.name), *ids))[1]:
+        t = threading.Thread(target=self.submit_group, args=(s, target, inst, by_code or first, ids, began), daemon=True)
         self.starting = [x for x in self.starting if x.is_alive()] + [t]
         t.start()
+      else:
+        self.submitting_ids.difference_update(ids)  # (another process took them)
 
   def submit_step(self, ids, text: str) -> None:
     """What a submission is doing now (the runs' reason while submitting: shown beside them)."""
@@ -207,28 +222,17 @@ class Submitting:
       self._submitting_ids, self._started_at = set(), time.time()
     return self._submitting_ids
 
-  def recover_submitting(self):
-    """Runs submitting with no submission of this process under way: one of an earlier process (stopped in
-    between: at once) or one that died (after SUBMIT_STUCK) is cut off; they wait again, to be submitted anew."""
-    live, now = self.submitting_ids, time.time()
-    for r in self.q("SELECT id, study, submitted FROM runs WHERE state='submitting'"):
-      began = r["submitted"] or 0
-      if r["id"] in live or not (began < self._started_at - 5 and now - began > 60 or now - began > self.SUBMIT_STUCK):
-        continue
-      if self.x("UPDATE runs SET state='waiting', submitted=NULL, reason=? WHERE id=? AND state='submitting'",
-                ("submitted anew: its submission was cut off (shipyard stopped while it went in)", r["id"]))[1]:
-        log.warning(f"study {r['study']}: run {r['id']} was left submitting: submitted anew")
-
   def fail_runs(self, rs, error):
     for r in rs:
       self.x("UPDATE runs SET state='failed', error=?, finished=? WHERE id=? AND state IN ('waiting', 'submitting')",
              (error, time.time(), r["id"]))
 
-  def submit_group(self, s: Study, target, inst, build_id, ids):
+  def submit_group(self, s: Study, target, inst, build_id, ids, began):
     """Snapshot the build, write the job script, the task table and the inputs, submit (an array per resource shape).
+    began: when these runs were taken to submit them (their submitted: another process may have taken others of them).
     build_id: {slot: build} for runs of several builds (a snapshot of each: {CODE.prefix}, {CODE.build}, {CODE.env}; the
     slot: the code, or CODE:VARIANT of a code with several builds there)."""
-    rows = self.q(f"SELECT * FROM runs WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id", ids)
+    rows = self.q(f"SELECT * FROM runs WHERE id IN ({','.join('?' * len(ids))}) AND submitted=? ORDER BY id", (*ids, began))
     step = lambda text: self.submit_step(ids, text)  # noqa: E731
     try:
       step(f"connecting to {base_of(target)}")
@@ -283,26 +287,14 @@ class Submitting:
           self.fail_runs([row], missing[row["id"]])
           continue
         shapes[(rr["launcher"], tuple(rr["sbatch"]), tuple(rr["requires_run_env"]))].append((row, rr))
-      for (launcher, sbatch, req), items in shapes.items():
-        arrays, warm = [(items, None)], is_warm
-        if any(warm(it[0]) for it in items) and launcher == "slurm":
-          arrays = batch_arrays(items, warm)
-        elif any(warm(it[0]) for it in items):  # (the shell launcher runs its tasks one after another: the warm-up runs first)
-          arrays = [(sorted(items, key=lambda it: (not warm(it[0]), it[0]["rep"])), None)]
-        jobs = []
-        for its, after in arrays:
-          now = {r["id"] for r in self.still_submitting([row for row, _ in its])}
-          its = [it for it in its if it[0]["id"] in now]
-          if not its:
-            jobs.append(None)
-            continue
-          dep = f"{after[1]}:{jobs[after[0]]}" if after and jobs[after[0]] else None
-          step(f"writing the run directories, submitting ({'sbatch' if launcher == 'slurm' else 'shell launcher'})")
-          jobs.append(self.submit_array(m, s, target, inst, build_id, launcher, list(sbatch), list(req),
-                                                     f"{snap_dir}/env.sh", its, dep))
+      for (launcher, sbatch, req), items in sorted(shapes.items(), key=lambda x: min((not is_warm(row), row["rep"]) for row, _ in x[1])):  # (warm-up runs first)
+        self.submit_runs(m, s, target, inst, build_id, launcher, list(sbatch), list(req), f"{snap_dir}/env.sh", items)
     except Exception as e:
       log.warning(f"study {s.name}: submitting {target} {inst}: {e}")
-      self.fail_runs(rows, f"submit: {e}")
+      # (not those of an array of which it is not known whether it went in: recover_submitting)
+      left = self.still_submitting(rows)
+      known = {r["id"] for r in self.q(f"SELECT id FROM runs WHERE array IS NULL AND id IN ({','.join('?' * len(left))})", [r["id"] for r in left])}
+      self.fail_runs([r for r in left if r["id"] in known], f"submit: {e}")
     finally:
       self.submitting_ids.difference_update(ids)
       self.wake.set()
@@ -357,69 +349,6 @@ class Submitting:
     if out and not broken:
       log.warning(f"study {s.name}: {len(out)} runs not submitted: {next(iter(why.values()))}")
     return out, broken
-
-  def submit_array(self, m, s: Study, target, inst, build_id, launcher, sbatch, req, env_sh, items, after=None) -> str:
-    """after: a Slurm dependency (aftercorr:JOB, afterok:JOB): the array waits for it; never satisfied, it is
-    cancelled."""
-    q = shlex.quote
-    aid = self.x("INSERT INTO arrays (study, target, variant, build, launcher, submitted) VALUES (?, ?, ?, ?, ?, ?)",
-                 (s.name, target, inst, build_id, launcher, time.time()))[0]
-    root = self.root(m)
-    jobdir = f"{root}/studies/{s.name}/jobs/a{aid}"
-    a = {"id": aid, "jobdir": jobdir, "ntasks": len(items), "target": target, "sbatch": sbatch, "env_sh": env_sh,
-         "requires_run_env": req, "launcher": launcher}
-    script = job_script(s, a)
-    w = [f"set -e\nd={q(jobdir)}\nmkdir -p \"$d/tasks\"",
-         f"cat > \"$d/job.sh\" <<'{EOF}'\n{script}\n{EOF}"]
-    for i, (row, rr) in enumerate(items):
-      w.append(f"cat > \"$d/tasks/{i}.sh\" <<'{EOF}'\n{task_file(rr)}{EOF}")
-      rd = q(rr["run_dir"])
-      # (its own directory, by its id; one a cut off submission of it left: written again)
-      there = q(f"its directory exists already (another shipyard's?): {rr['run_dir']}")
-      w.append(f"if [ -e {rd}/shipyard.started ] || [ -e {rd}/shipyard.exit ]; then echo {there} >&2; exit 1; fi\n"
-               f"mkdir -p {rd}" + "".join(f" {q(x)}" for x in rr.get("point_dirs") or []))
-      for name, text in rr["files"].items():
-        w.append(f"mkdir -p \"$(dirname {rd}/{q(name)})\"; cat > {rd}/{q(name)} <<'{EOF}'\n{text}{'' if text.endswith(chr(10)) else chr(10)}{EOF}")
-      w.append(f"cat > {rd}/{ENV_FILE} <<'{EOF}'\n{env_file(row['id'], s.name, target, row['slug'], row['rep'], rr, env_sh)}{EOF}")
-    if launcher == "slurm":
-      w.append(f'cd "$d" && sbatch --parsable {f"--dependency={after} --kill-on-invalid-dep=yes " if after else ""}job.sh')
-    else:  # (the shell launcher: the tasks one after another, detached, with a heartbeat)
-      w.append(f"""mkdir -p "$d/runner"
-cat > "$d/runner/cmd.sh" <<'{EOF}'
-{shell_runner(jobdir, len(items), f"{root}/studies/.slots", max(rr.get("parallel") or 1 for _, rr in items))}{EOF}
-cat > "$d/runner/ts.py" <<'{EOF}'
-{TIMESTAMPER}{EOF}
-cat > "$d/runner/job.sh" <<'{EOF}'
-{detached_script("")}{EOF}
-cd "$d/runner" && touch heartbeat && {{ setsid nohup bash job.sh shipyard_study_{aid}. </dev/null >/dev/null 2>&1 & }}
-echo "shell$!" """)
-    out = m.sh("\n".join(w) + "\n", timeout=300).decode("utf-8", "replace").strip().splitlines()
-    job = (out[-1] if out else "").split(";")[0].strip()
-    if launcher == "slurm" and not job.isdigit():
-      raise RuntimeError(f"sbatch said: {' '.join(out)[-300:] or 'nothing'}")
-    self.x("UPDATE arrays SET job=?, jobdir=?, script=? WHERE id=?", (job, jobdir, script, aid))
-    gone = []
-    for i, (row, rr) in enumerate(items):
-      if row["points"] and rr.get("point_computed"):  # (each point's computed values, as submitted)
-        pts = json.loads(row["points"])
-        self.x("UPDATE runs SET points=? WHERE id=?", (json.dumps([{**x, "computed": c} if c else x for x, c in zip(pts, rr["point_computed"])]), row["id"]))
-      args = (aid, i, f"{job}_{i}" if launcher == "slurm" else job, rr["run_dir"],
-              json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True, "fp": rr.get("fp"), "fp_src": rr.get("fp_src"),
-                         **({"shared_dir": rr["shared_dir"]} if rr["shared_used"] else {})}), time.time(),
-              json.dumps({k: rr["values"][k] for k in rr["groups"]["computed"]}) if rr["groups"]["computed"] else None, row["id"])
-      if not self.x("UPDATE runs SET state='pending', reason=NULL, array=?, task=?, job=?, run_dir=?, run_env=?, submitted=?, computed=? "
-                    "WHERE id=? AND state='submitting' AND submitted=?", (*args, row["submitted"]))[1]:
-        gone.append(f"{job}_{i}" if launcher == "slurm" else None)
-    if gone:  # (cancelled while it went in)
-      log.warning(f"study {s.name}: array {aid}: {len(gone)} runs cancelled while submitted: their tasks cancelled")
-      if launcher == "slurm":
-        try:
-          m.sh("scancel " + " ".join(q(j) for j in gone), timeout=60)
-        except Exception as e:
-          log.warning(f"study {s.name}: array {aid}: scancel: {e}")
-    self._run_poll_at = {**getattr(self, "_run_poll_at", {}), m.name: 0}  # (look soon)
-    log.info(f"study {s.name}: array {aid} ({len(items)} runs on {target}) submitted: {job}" + (f" ({after})" if after else ""))
-    return job
 
   # snapshots of builds (§5.3): what a job runs, immutable
   def snapshot_build(self, m, root, build_id, done=None, anew=(), step=None) -> tuple[str, dict]:

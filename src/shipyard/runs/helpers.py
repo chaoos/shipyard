@@ -3,6 +3,7 @@
 from __future__ import annotations
 import difflib
 import hashlib
+import itertools
 import json
 import multiprocessing
 import re
@@ -162,58 +163,30 @@ def sacct_time(t) -> float | None:
     return None
 
 
-
-def warmup_arrays(warmup: int, items: list, rep_of=lambda it: it[0]["rep"]) -> list:
-  """The runs of a study with warm-up repeats as job arrays, in the order they are submitted: [(items, (index of the
-  array it waits for, dependency kind) or None)], an array per repeat. Repeat r of a point waits for its repeat r-1
-  while that is a warm-up, the later ones for the last warm-up. Task i of an array waits for task i of the other
-  (aftercorr: the same points in the same order); if this submission has not the same points in both (failed ones
-  again), for the whole of it (afterok). A run whose warm-up is not in this submission (done) does not wait."""
-  by_rep = defaultdict(list)
+def waiting_arrays(items: list, tasks_of) -> list:
+  """Runs as Slurm job arrays by the tasks (JOB_INDEX) each waits for (tasks_of(it)): [(items, kind, job)]. Those that
+  wait for none: one array (kind None). Of those that wait for one task each, 0, 1, 2 … of a job: task i for task i
+  (aftercorr, that job); the others: an array of each set of tasks waited for (afterok). So a warm-up run that fails
+  takes only the runs of its own point with it."""
+  free, by, rest = [], defaultdict(dict), defaultdict(list)
   for it in items:
-    by_rep[rep_of(it)].append(it)
-  out, where = [], {}  # where: repeat -> (index of its array, [its points in order])
-  for rep in sorted(by_rep):
-    prev = where.get(min(rep - 1, warmup))
-    wait = [it for it in by_rep[rep] if prev and it[0]["pkey"] in prev[1]]
-    free = [it for it in by_rep[rep] if not (prev and it[0]["pkey"] in prev[1])]
-    if free:
-      out.append((free, None))
-    if wait:
-      if sorted(it[0]["pkey"] for it in wait) == sorted(prev[1]):
-        pos = {k: i for i, k in enumerate(prev[1])}
-        out.append((sorted(wait, key=lambda it: pos[it[0]["pkey"]]), (prev[0], "aftercorr")))
-      else:
-        out.append((wait, (prev[0], "afterok")))
-    if rep <= warmup:  # (only a warm-up is waited for: one array of it)
-      its = wait + free
-      if wait and free:  # (both: one array waited for, those without theirs one too; keep them together)
-        out[-2:] = [(its, (out[-1][1][0], "afterok"))]
-      where[rep] = (len(out) - 1, [it[0]["pkey"] for it in out[-1][0]])
-  return out
-
-def batch_arrays(items: list, warm_of) -> list:
-  """warmup_arrays of the runs of a submission by their warm-up flags (warm_of(row)): each point's runs in order, its
-  warm-up runs first (a batch: those of a Run, a Run again); the points with as many warm-up runs together, each
-  run's place among its point's the repeat warmup_arrays goes by. A point without warm-up runs: one array."""
-  by_point, pos, nwarm = defaultdict(list), {}, {}
-  for it in items:
-    by_point[it[0]["pkey"]].append(it)
-  for k, its in by_point.items():
-    its.sort(key=lambda it: (not warm_of(it[0]), it[0]["rep"]))
-    nwarm[k] = sum(1 for it in its if warm_of(it[0]))
-    for i, it in enumerate(its):
-      pos[id(it)] = i + 1
-  groups, out = defaultdict(list), []
-  for it in items:
-    groups[nwarm[it[0]["pkey"]]].append(it)
-  for w, its in sorted(groups.items()):
-    if not w:
-      out.append((its, None))
-      continue
-    off = len(out)
-    out += [(a, (d[0] + off, d[1]) if d else None) for a, d in warmup_arrays(w, its, lambda it: pos[id(it)])]
-  return out
+    ts = sorted(tasks_of(it))
+    job, _, i = ts[0].rpartition("_") if ts else ("", "", "")
+    if not ts:
+      free.append(it)
+    elif len(ts) == 1 and job and i.isdigit():
+      n = next(k for k in itertools.count() if int(i) not in by[(job, k)])  # (several of a task: an array each)
+      by[(job, n)][int(i)] = it
+    else:
+      rest[tuple(ts)].append(it)
+  out = [(free, None, None)] if free else []
+  for (job, _), at in by.items():
+    n = next(k for k in itertools.count() if k not in at)
+    if n > 1:
+      out.append(([at.pop(i) for i in range(n)], "aftercorr", job))
+    for i, it in sorted(at.items()):
+      rest[(f"{job}_{i}",)].append(it)
+  return out + [(its, "afterok", None) for its in rest.values()]
 
 
 # What makes a run what it is, beside its build (a fingerprint at submission, compared with what it would be now:

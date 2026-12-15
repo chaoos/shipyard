@@ -284,9 +284,11 @@ function goneHtml(d) {
     ${g.map(r => `<tr><td>${esc(tT(r.target))}</td><td class="mono" title="${esc(Object.entries(r.values || {}).map(([k, v]) => `${k} = ${valText(v)}`).join('\n'))}">${esc(r.slug)}${r.run.points ? ` <span class="meta">(${r.run.points.length} points)</span>` : ''}${String(r.variant || '').includes('|') ? `<div class="meta">${esc(r.variant.split('|').filter(Boolean).map(buildT).join(' + '))}</div>` : ''}</td><td>#${r.run.id}</td>${runCell(r)}<td class="meta">${esc(r.gone)}</td></tr>`).join('')}</table>`;
 }
 // what a run waiting for its builds waits for (waits: of the server): each build, its state (building: how far),
-// linked to it in Builds; long: a sentence (the run's view), else short (its cell)
+// linked to it in Builds; once they are done, the warm-up runs of its point it waits for (after); long: a sentence (the run's view), else short (its cell)
 const WAIT_STATE = {queued: 'queued', starting: 'starting', done: 'built: it goes in next', none: 'not requested yet'};
-function waitsHtml(ws, long = false) {
+const warmUps = (xs, state = false) => `the warm-up run${xs.length > 1 ? 's' : ''} ${xs.map(a => `<a href="#/runs/${encodeURIComponent(app.runSel)}/run/${a.id}">#${a.id}</a>${state ? ` (${esc(runStateLabel(a.state))})` : ''}`).join(', ')}`;
+function waitsHtml(ws, long = false, after = []) {
+  if (after.length && (ws || []).every(w => w.state === 'done')) return `${long ? 'Waiting' : 'waiting'} for ${warmUps(after, true)}${long ? ' of its point: it goes in after it.' : ''}`;
   if (!ws || !ws.length) return long ? 'Waiting for its build.' : 'its build';
   const one = w => {
     const st = w.state === 'running' ? progText(w.progress) || 'building' : WAIT_STATE[w.state] || w.state;
@@ -321,7 +323,7 @@ function runCell(r, warm) {  // (warm: a warm-up run marked)
   const id = r.rep == null && !r.gone ? `<span class="meta">#${x.id}</span> ` : '', off = no ? ` <span class="badge gone" title="${esc(NO_COUNT)}">does not count</span>` : '';
   const old = outdatedOf(r).length ? ' ' + oldBadge(x.id, outdatedOf(r)) : '', never = neverRan(x);
   return `<td class="rc${app.runPick === x.id ? ' sel' : ''}" data-rid="${x.id}" title="run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}: ${never ? 'it never ran' : 'click for its output'}">${id}${runBadge(x.state)}${warm ? warmBadge(r) : ''}${off}${old}
-    ${info === null ? `<span class="why waits">${waitsHtml(x.waits)}</span>` : `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${RUN_FAILED.includes(x.state) ? buildLinks(esc(info)) : esc(info)}</span>`}${metrics ? `<span class="why mono" title="${esc(mv.map(([k, v]) => `${k} = ${v}`).join('\n'))}">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !never && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
+    ${info === null ? `<span class="why waits">${waitsHtml(x.waits, false, x.after)}</span>` : `<span class="${copyingBack(x) || x.state === 'submitting' ? 'why pulse' : RUN_FAILED.includes(x.state) ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}>${RUN_FAILED.includes(x.state) ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`}${metrics ? `<span class="why mono" title="${esc(mv.map(([k, v]) => `${k} = ${v}`).join('\n'))}">${esc(metrics)}</span>` : ''}${(x.problems || []).length && !never && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}</td>`;
 }
 // the tabs Runs and Builds: their machine select is the study's "on" (what the actions act on: they show that)
 function onFilter(items, what) {
@@ -394,7 +396,7 @@ function runLogHtml(d) {
     ${runValsHtml(x)}
     ${copyingBack(x) ? `<div class="banner info" style="margin:6px 0">It ended ${agoT(x.finished || x.copying)}: its files are being copied back (since ${fmtSecs(Date.now() / 1000 - x.copying)}), its values taken then. Until they are here: as they are on the machine.</div>` : ''}
     ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files) until Delete; it cannot be run again as it is.</div>` : ''}
-    ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true)}${x.reason ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}
+    ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true, x.after)}${x.reason && !x.reason.startsWith('for the warm-up run') ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}
     ${x.state === 'submitting' ? `<div class="banner info pulse" style="margin:6px 0">Submitting: <span${submitTick(x)}>${esc(submitStep(x))}</span></div>` : ''}
     ${x.run_dir ? `<div class="meta mono">${esc(x.run_dir)}${r.instance ? ' · ' + esc(instT(r.instance)) : ''}</div>` : ''}
     ${never ? '' : runSourceHtml(r, L.source, L)}

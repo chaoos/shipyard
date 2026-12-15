@@ -107,7 +107,8 @@ SCALING_KINDS = ("strong", "weak")
 RUN_SCRIPT = "job.sh"  # (the job script of a run, in its directory)
 SHARED_SCOPES = ("point", "target", "study")  # ({shared_dir}: the repeats of a point on a machine; its points; the study's runs there)
 ENV_FILE = "shipyard.env.sh"  # (in a run's directory: its environment, to source by hand on the machine)
-RESERVED_FILES = {RUN_SCRIPT, "stdout", "stderr", "shipyard-run.txt", "shipyard.exit", "shipyard.started", "shipyard.cancel", ENV_FILE, CAPTURES}
+OWNER_FILE = "shipyard.owner"  # (in the directory of a run and of a job on the machine: whose it is, Yard.owner)
+RESERVED_FILES = {RUN_SCRIPT, OWNER_FILE, "stdout", "stderr", "shipyard-run.txt", "shipyard.exit", "shipyard.started", "shipyard.cancel", ENV_FILE, CAPTURES}
 # sbatch options of the job script that shipyard sets itself (an array per group of runs): left out
 OWN_OPTIONS = {"--array", "--output", "--error", "--job-name", "--chdir", "--comment", "--parsable", "--wait", "--test-only"}
 SHORT_OPTIONS = {"-N": "--nodes", "-n": "--ntasks", "-t": "--time", "-c": "--cpus-per-task", "-p": "--partition",

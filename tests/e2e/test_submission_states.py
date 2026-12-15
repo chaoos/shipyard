@@ -62,9 +62,9 @@ def install_gates(sb):
     # (only a copy into a snapshot: the build, git and the copy back go on)
     "cp": GATED.format(name="cp", gates=gates, only=" and it copies into a snapshot",
                        check='case "$*" in */snapshots/*) ;; *) exec ' + cp + ' "$@";; esac\n', run=f'exec {cp} "$@"'),
-    # (one sbatch at a time: the fake one numbers its jobs from a file)
+    # (one sbatch at a time: the fake one numbers its jobs from a file; -o: not held by the tasks it starts)
     "sbatch": GATED.format(name="sbatch", gates=gates, only="", check="",
-                           run=(f'exec {flock} "$G/sbatch.lock" {FAKESLURM}/sbatch "$@"' if flock else f'exec {FAKESLURM}/sbatch "$@"')),
+                           run=(f'exec {flock} -o "$G/sbatch.lock" {FAKESLURM}/sbatch "$@"' if flock else f'exec {FAKESLURM}/sbatch "$@"')),
   }
   for name, text in scripts.items():
     p = wrap / name
@@ -459,6 +459,9 @@ class SubmissionPageTest(Runs, PageTest):
     for name in ("psub", "prun", "ppend"):
       sb.add_study(name)
     sb.add_study("pfail", script=FAIL_JOB)
+    d = sb.add_study("pwarm", script=DEMO_JOB + "echo x >> {shared_dir}/cache\n")
+    f = d / "study.toml"
+    f.write_text(f.read_text().replace('script = "job.sh"\n', 'script = "job.sh"\nrepeats = 2\nwarmup = 1\n'))
 
   @classmethod
   def setUpClass(cls):
@@ -574,6 +577,53 @@ class SubmissionPageTest(Runs, PageTest):
     self.assertEqual(self.run_of("ppend", "n=2")["state"], "pending", "only the run of that view")
     self.assertIsNotNone(self.task_file("run", x2["job"]))
     expect(self.cell(pg, x2["id"]).locator(".badge")).to_have_text("pending")
+
+  def test_waiting_for_the_warm_up_of_an_earlier_try(self):
+    """Run… while the Try of the point, its warm-up run, is at sbatch: the repeat waits for it, its cell and its view say
+    so (linked to it); both in the queue: pending after it. A new build after (a new shared directory): the dialog counts
+    an extra warm-up run, and so many go in."""
+    (self.sb.slurm / "gate").touch()
+    self.addCleanup(lambda: (self.sb.slurm / "gate").unlink(missing_ok=True))
+    self.cancel_at_end("pwarm")
+    self.close_gate("sbatch")
+    self.try_("pwarm", "n=1")
+    w = self.wait_run("pwarm", "n=1", lambda x: x["state"] == "submitting" and "sbatch" in (x["reason"] or ""), timeout=60, msg="pwarm: at sbatch")
+    r = self.sb.post("/api/study/pwarm/submit", {"mode": "fill", "points": ["n=1"]})
+    self.assertEqual(r["runs"], 1, r)
+    x = self.wait_run("pwarm", "n=1", lambda x: x["id"] > w["id"] and x["state"] == "waiting" and x["reason"], timeout=60, msg="pwarm: waiting")
+    self.assertEqual((x["reason"], x["after"]), (f"for the warm-up run #{w['id']}", [{"id": w["id"], "state": "submitting"}]))
+    pg = self.open_runs("pwarm")
+    cell = self.cell(pg, x["id"])
+    expect(cell.locator(".why")).to_have_text(f"waiting for the warm-up run #{w['id']} (submitting)")
+    cell.locator(".badge").first.click()
+    expect(pg.locator(".banner.waits")).to_have_text(f"Waiting for the warm-up run #{w['id']} (submitting) of its point: it goes in after it.")
+    pg.locator(".banner.waits a").click()
+    expect(pg.locator(".banner.info", has_text="Submitting:")).to_be_visible()
+    self.assertEqual(pg.evaluate("location.hash"), f"#/runs/pwarm/run/{w['id']}")
+
+    self.open_gate("sbatch")
+    self.wait_run("pwarm", "n=1", lambda x: x["state"] == "pending" and x["reason"] == "Dependency", timeout=60, msg="pwarm: pending")
+    expect(cell.locator(".why")).to_have_text(f"Dependency · after the warm-up run #{w['id']}", timeout=30000)
+    (self.sb.slurm / "gate").unlink()
+    self.assertEqual(self.wait_final("pwarm", "n=1")["state"], "completed", self.sb.server_log()[-3000:])
+    expect(cell.locator(".badge").first).to_have_text("completed", timeout=30000)
+
+    self.build_demo()
+    dl = pg.locator("dialog.ask")
+    for n, text in (("n=1", "1/1 +2"), ("n=2", "0/1 +2")):  # (n=2: its first warm-up, no extra one)
+      with self.subTest(point=n):
+        self.sb.wait_for(lambda: all(r["cold"] == ([""] if r["slug"] == "n=1" else []) for r in self.plan("pwarm")["runs"]), 30, msg="cold")
+        pg.reload()
+        pg.locator('button[data-run="run"]').click()
+        dl.locator("[data-rpall]").uncheck()
+        dl.locator(f'[data-rpt="{n}"]').check()
+        dl.locator("[data-rn]").fill("1")
+        expect(dl.locator("[data-rgo]")).to_have_text("Run 2")
+        expect(dl.locator("tr", has_text=n).locator("[data-rc]")).to_have_text(text)
+        dl.locator('button[value="no"]').click()
+    r = self.sb.post("/api/study/pwarm/submit", {"mode": "again", "points": ["n=1"], "batch": {"runs": 1}})
+    self.assertEqual(r["runs"], 2, r)
+    self.assertEqual(self.wait_final("pwarm", "n=1")["state"], "completed", self.sb.server_log()[-3000:])
 
   def test_failed_shown_with_why(self):
     """A failed run: its cell says failed and why; its view the same in an error banner."""

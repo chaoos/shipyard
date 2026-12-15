@@ -12,7 +12,7 @@ from ..params import instance_name, split_instance, value_text
 from .keys import (STUDY_KEYS, JOB_KEYS, OUTPUT_KEYS, STD_FILES, EXTRACT_KEYS, EXTRACT_FILES, BIG_FILE, EXTRACT_HOW,
                    COMBINE, RUNTIME_USES, COMPILE_USES, REF_RE, USE_KEYS, USE_DEFAULT_TEXT, PROFILERS, PROFILE_KEYS,
                    PER_RANK, profile_command, ENV_NAME, NAME_RE, TRIAL, KEPT, split_key, kept_of, BUILD_NAME, STUDY_PH,
-                   EXPR_IN, ANY_PH, EXPR_NAME, SCALING_KINDS, RUN_SCRIPT, SHARED_SCOPES, ENV_FILE, RESERVED_FILES,
+                   EXPR_IN, ANY_PH, EXPR_NAME, SCALING_KINDS, RUN_SCRIPT, SHARED_SCOPES, ENV_FILE, OWNER_FILE, RESERVED_FILES,
                    OWN_OPTIONS, SHORT_OPTIONS, ALWAYS_COLLECT, ENV_TOKEN, ENV_PH, CODE_ENV_PH, BUILD_PH, SLOT_ENV_PH,
                    ONE_BUILD_PH, FINAL, FAILED, study_files)
 from .values import (time_hours, zip_groups, parts_of, number, size_value, GRID_RE, grid_parts, counts_of,

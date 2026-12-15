@@ -20,7 +20,7 @@ take about 4–5 minutes (without Playwright, about 3: the page tests are skippe
   `~/.shipyard`, `~/.config/shipyard` or `~/.ssh`.
 - `fakeslurm/`: `sbatch`, `squeue`, `sacct`, `scancel`, `srun` for the sandbox. `sbatch` runs the
   tasks of an array at once in the background; a file `pend` or `hold` in `$FAKESLURM_STATE`
-  keeps them pending or running.
+  keeps them pending or running, a file `gate` pending until it is removed; `--dependency` (aftercorr, afterok) as Slurm does.
 - The page: `src/shipyard/static/` (`index.html`, the shell; `css/`; `js/`, ES modules, no build step;
   `js/main.js` wires them up in order and starts the page). `unit/test_page_script.py`: each module parses
   (`node --input-type=module --check`). `unit/test_page_modules.py` (with `jsscan.py`, a small JavaScript

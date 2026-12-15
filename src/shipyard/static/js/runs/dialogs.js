@@ -159,7 +159,7 @@ export function askRun(d, how, toBuild) {
     const slots = new Map(), pts = new Map(), one = d.one_run || [], axes = Object.keys(d.axes || {});
     for (const r of d.runs) {
       const k = r.target + '\u0000' + r.key;
-      if (!slots.has(k)) slots.set(k, {target: r.target, slug: r.slug, have: r.have || {'': 0}, warmed: r.warmed || {}, problem: r.problem, pins: r.pins || []});
+      if (!slots.has(k)) slots.set(k, {target: r.target, slug: r.slug, have: r.have || {'': 0}, warmed: r.warmed || {}, cold: r.cold || [], problem: r.problem, pins: r.pins || []});
       if (!pts.has(r.slug)) pts.set(r.slug, r);
     }
     const valsOf = r => (axes.length ? axes : Object.keys(r.values || {})).filter(n => !one.includes(n)).map(n => `${n}=${r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n]))}`).join('  ') || r.slug;
@@ -188,8 +188,8 @@ export function askRun(d, how, toBuild) {
     const runsOf = (x, c) => {  // (how many runs go in of a point on a machine)
       if (x.problem) return 0;
       const of = Object.keys(x.have), most = f => Math.max(...of.map(f));  // (as the server's new_runs: of a run of several points, those lacking most)
-      if (c.how === 'more') return most(k => Math.max(0, c.w - cold(x, k))) + most(k => cold(x, k) + c.n);
-      return most(k => cold(x, k) + Math.max(0, R - (anew(x) ? 0 : x.have[k])));
+      const need = k => cold(x, k) + (c.how === 'more' ? c.n : Math.max(0, R - (anew(x) ? 0 : x.have[k])));
+      return most(k => Math.max(c.how === 'more' ? c.w - cold(x, k) : 0, need(k) && !cold(x, k) && x.cold.includes(k) ? 1 : 0)) + most(need);
     };
     const upd = () => {
       const c = pick(), P = new Set(c.points), T = new Set(c.on);
@@ -212,7 +212,7 @@ export function askRun(d, how, toBuild) {
       const all = dl.querySelector('[data-rpall]');
       all.checked = c.points.length === pts.size; all.indeterminate = !!c.points.length && c.points.length < pts.size;
     };
-    dl.addEventListener('input', ev => { if (ev.target.matches('[data-rn], [data-rw]')) dl.querySelector('[name=rhow][value=more]').checked = true; upd(); });
+    dl.addEventListener('input', ev => { if (ev.target.matches('[data-rn], [data-rw]')) dl.querySelector('[name=rhow][value=more]').checked = true; if (!ev.target.matches('[data-rpall]')) upd(); });  // (the box of all: on change, else put back here)
     dl.addEventListener('change', ev => {
       if (ev.target.matches('[data-rpall]')) dl.querySelectorAll('[data-rpt]').forEach(x => { x.checked = ev.target.checked; });
       upd();

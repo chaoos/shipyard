@@ -10,9 +10,9 @@ from ..common import ACTIVE, log
 from ..names import base_of
 from ..params import recipe_id, split_instance
 from ..render import recipe_text
-from ..studies import (column_units, col_of, split_names, build_id, env_levels, multi_inst, failure_reason, derive_values,
+from ..studies import (column_units, col_of, split_names, build_id, env_levels, multi_inst, split_multi, failure_reason, derive_values,
                        row_env, FAILED, FINAL)
-from .helpers import cells_of, code_of, on_target
+from .helpers import UNDER_WAY, cells_of, code_of, on_target, view_of
 from .states import run_order
 
 if TYPE_CHECKING:
@@ -49,35 +49,76 @@ class Planning:
             out[(r["target"], x["key"])][2 if r["warm"] == 2 else int(x["warm"])] += 1
     return out
 
+  def cold_shared(self, s: Study, rows, states):
+    """f(run of the plan, a point's key): whether its next run gets a shared directory ({shared_dir}) none of the point's
+    runs that count used (a new build: a new directory), though the study has a warm-up: the first there is one. A run
+    that waits gets the same directory as the next."""
+    used, soon, memo = defaultdict(set), set(), {}
+    for r in rows if s.warmup else []:
+      for x in states[r["id"]]["points"].values() if r["id"] in states else []:
+        if x["counts"]:
+          k, d = (r["target"], x["key"]), json.loads(r["run_env"] or "{}").get("shared_dir")
+          used[k] |= {d} if d else set()
+          if r["state"] in ("waiting", "submitting"):
+            soon.add(k)
+
+    def there(run):
+      v, t, (c, i) = view_of(s, run), run["target"], (split_multi(run["instance"]) or [(run["code"] or s.code, run["instance"])])[0]
+      b = self.output(c, t, i) if v.shared["per_build"] and self.cell(c, t, i, memo)["state"] == "up to date" else None
+      root = self.root(self.machine(t), resolve=False)
+      return self.shared_dir(v, f"{root}/studies/{s.name}", t, i, run["point"]["slug"], b["id"] if b else "NEW")
+
+    def cold(run, key) -> bool:
+      k = (run["target"], key)
+      if not used[k] or k in soon or not run["instance"]:
+        return False
+      try:
+        return there(run) not in used[k]
+      except Exception:  # (said where the run is worked out)
+        return False
+    return cold
+
   def new_runs(self, s: Study, runs: list, rows: list, states: dict, mode="fill", ids=None, batch=None, only=None, on=None,
                values=None) -> list[dict]:
     """The runs that would go in, of the points only and the targets on (default: all), each a run of the plan (runs_of)
-    with warm (2: an extra warm-up run asked for; 1: the point's warm-up, for one of its points at least; 0) and rep: the
-    place it will have among those of its point that count (of several points: the last of theirs). mode: fill: each
+    with warm (2: an extra warm-up run; 1: the point's warm-up, for one of its points at least; 0), rep: the place it will
+    have among those of its point that count (of several points: the last of theirs), keys: of its points, warm_of: those
+    of them it is a warm-up of, after: [the warm-up runs of its points under way: it waits for them]. mode: fill: each
     point (of a run of several: each of its points) up to the study's repeats; again: N more of each after W warm-up
     runs (batch: {runs: N, warmup: W}; a warm-up the point has not yet is one of them); try: one of each, of a run of
     several points those with the values ({name: [values]}; None: all); None: none. ids: these runs again, one each, of
-    the points the study has (nothing else)."""
-    have, out, slots = self.counting(states, rows), [], {}
+    the points the study has (nothing else). Repeats that get a new shared directory (cold_shared): an extra warm-up run
+    first (of try and ids, one run each: that run is it)."""
+    have, out, slots, cold, warming = self.counting(states, rows), [], {}, self.cold_shared(s, rows, states), defaultdict(list)
+    for r in rows:
+      for x in states[r["id"]]["points"].values() if r["state"] in UNDER_WAY and r["id"] in states else []:
+        if x["counts"] and x["warm"]:
+          warming[(r["target"], x["key"])].append(r["id"])
     for run in runs:
       slots.setdefault((run["target"], run["point"]["key"]), run)
 
     def add(run, subs, extra=False):
       keys = [(run["target"], x["key"]) for x in subs] if subs is not None else [(run["target"], run["point"]["key"])]
-      warm, rep = 2 if extra else int(any(have[k][1] < s.warmup for k in keys)), 1 + max(sum(have[k]) for k in keys)
+      warm_of = [k for k in keys if extra or have[k][1] < s.warmup]
+      warm, rep = 2 if extra else int(bool(warm_of)), 1 + max(sum(have[k]) for k in keys)
       for k in keys:
         have[k][2 if extra else int(have[k][1] < s.warmup)] += 1
       inst, problem = self.narrow_run(s, run, subs) if subs is not None else (run["instance"], None)
       problem = run["problem"] or problem
-      out.append(dict(run, rep=rep, warm=warm, instance=None if problem else inst, group_inst=run["instance"], problem=problem,
+      out.append(dict(run, rep=rep, warm=warm, keys=[k for _, k in keys], warm_of=[k for _, k in warm_of],
+                      after=sorted({i for k in keys for i in warming[k]}), instance=None if problem else inst, group_inst=run["instance"], problem=problem,
                       point=dict(run["point"], subs=subs) if subs is not None else run["point"]))
+
+    def chill(run, subs):  # (one run of each: the extra warm-up itself, if it needs one)
+      return any(have[(run["target"], k)][1] >= s.warmup and cold(run, k) for k in ([x["key"] for x in subs] if subs is not None else [run["point"]["key"]]))
     if ids is not None:
       for r in sorted((r for r in rows if r["id"] in ids), key=run_order):
         e = states[r["id"]]
         subs = [x for x in e["point"]["subs"] if x["key"] is not None] if e["run"] and e["run"]["point"].get("subs") is not None else None
         if e["run"] and subs != []:  # (by the names its points have now)
           now = {x["key"]: x for x in e["run"]["point"].get("subs") or []}
-          add(e["run"], None if subs is None else [now[x["key"]] for x in subs], r["warm"] == 2)
+          subs = None if subs is None else [now[x["key"]] for x in subs]
+          add(e["run"], subs, r["warm"] == 2 or chill(e["run"], subs))
       return out
     has = lambda axes: all(axes[n] in vs for n, vs in (values or {}).items() if n in axes)  # noqa: E731
     more, want = int((batch or {}).get("runs") or s.repeats - s.warmup), int((batch or {}).get("warmup") or 0)
@@ -88,14 +129,14 @@ class Planning:
       if mode == "try":
         subs = None if planned is None else [x for x in planned if has(x["axes"])]
         if has(run["point"]["axes"]) and subs != []:
-          add(run, subs)
+          add(run, subs, chill(run, subs))
         continue
       need, extra = {}, {}
       for k in [x["key"] for x in planned] if planned is not None else [key]:
         past, warmed, _ = have[(t, k)]
         lacks = max(0, s.warmup - warmed)
         need[k] = lacks + (more if mode == "again" else max(0, s.repeats - s.warmup - past))
-        extra[k] = max(0, want - lacks) if mode == "again" else 0
+        extra[k] = max(max(0, want - lacks) if mode == "again" else 0, int(need[k] > 0 and not lacks and cold(run, k)))
       for n, x in [(n, True) for n in range(max(extra.values(), default=0))] + [(n, False) for n in range(max(need.values(), default=0))]:
         of = extra if x else need
         add(run, None if planned is None else [p for p in planned if of[p["key"]] > n], x)
@@ -151,7 +192,7 @@ class Planning:
           rows[k] = {**r, "error": why}
     states = self.run_states(s, rows.values(), plan)
     runs, gone_rows = self.plan_rows(s, plan, rows.values(), states)
-    have = self.counting(states, rows.values())
+    have, cold = self.counting(states, rows.values()), self.cold_shared(s, rows.values(), states)
     builds, memo, hours, checked, waits = {}, {}, defaultdict(float), set(), {}
     out_runs, shared_used, failed = [], False, {}
     for run in runs:
@@ -195,6 +236,7 @@ class Planning:
                        "rep": e["rep"] if e else run["rep"], "ran_rep": run["rep"], "warm": bool(run["warm"]), "instance": run["instance"], "problem": run["problem"],
                        # (of the point, or of each it has: the runs that count, past the warm-up and those)
                        "have": {k: have[(t, x)][0] for k, x in keys.items()}, "warmed": {k: have[(t, x)][1] for k, x in keys.items()},
+                       "cold": [k for k, x in keys.items() if cold(run, x)],  # (its next repeats: an extra warm-up run first)
                        "pins": self.run_pins(s, code, run), "res": run["res"], "node_hours": run["node_hours"],
                        "in": self.run_in_results(s, row, e, p["slug"]) if row else s.run_in(t, p["slug"], run["rep"]),
                        "run": self.run_shown(row, e) if row else None, "row": row})
@@ -221,6 +263,8 @@ class Planning:
           x["problems"] = [*(x.get("problems") or []), *why]
       if row["state"] == "waiting":  # (what it waits for: its builds)
         r["run"]["waits"] = self.run_waits(row, r["code"] or code_of(row) or s.code, waits)
+      if row["state"] in ("waiting", "pending"):  # (and the warm-up runs under way)
+        r["run"]["after"] = [{"id": a, "state": rows[a]["state"]} for a in json.loads(row["after"] or "[]") if a in rows and rows[a]["state"] in UNDER_WAY]
       for x in r["run"].get("points") or []:  # (a run of several points: its place by each, whether each is in the results)
         own = e["points"][x["slug"]]
         x.update({k: own[k] for k in ("rep", "warm", "counts")}, **{"in": self.run_in_results(s, row, e, x["slug"])})

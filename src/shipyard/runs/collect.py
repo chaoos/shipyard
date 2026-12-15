@@ -24,6 +24,7 @@ from ..studies import (col_of, ph_names, point_metrics, point_rows, ALWAYS_COLLE
                        RESERVED_FILES, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv,
                        FAILED, FINAL, extract_metrics, results_csv, run_dir_name, write_if_changed, point_dir_of)
 from .helpers import SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, sacct_ids, sacct_time
+from .arrays import not_warm
 from .states import run_order
 
 if TYPE_CHECKING:
@@ -134,8 +135,11 @@ class Collecting:
           a = SLURM_STATES.get(e["state"], "failed")
           if a == "completed" and mk["exit"] not in ("", "0"):
             a = "failed"
-          if a == "cancelled" and not e["start"] and (r["reason"] or "").startswith("Dependency"):
-            upd["error"] = "not run: the warm-up repeat it waited for did not complete (Rerun failed runs both)"
+          if a == "cancelled" and not e["start"] and not mk["cancel"]:  # (Slurm: what it waited for did not complete)
+            after = json.loads(r["after"] or "[]")
+            bad = self.q(f"SELECT id FROM runs WHERE id IN ({','.join('?' * len(after))}) AND state IN ({','.join('?' * len(FAILED))}) ORDER BY id", (*after, *FAILED))
+            if bad or after and (r["reason"] or "").startswith("Dependency"):
+              upd["error"] = not_warm(bad[0]["id"] if bad else after[-1])
           upd = {**upd, "state": a, "exit_code": e["exit"], "started": e["start"] or started, "finished": e["end"] or now,
                  "elapsed": e["elapsed"], "nodelist": e["nodes"], "nnodes": e["nnodes"],
                  "node_hours": (e["nnodes"] or 0) * (e["elapsed"] or 0) / 3600}

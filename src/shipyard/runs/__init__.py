@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .helpers import (UNDER_WAY, RUN_FILES_SHOWN, SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, run_limited,
                       PROGRAM_RE, dir_kb, cells_of, view_of, one_build_of, unit_label, code_of, program_paths,
-                      sacct_ids, sacct_time, warmup_arrays, batch_arrays, FP_PARTS, run_norm, run_fp, files_fp, own_files,
+                      sacct_ids, sacct_time, waiting_arrays, FP_PARTS, run_norm, run_fp, files_fp, own_files,
                       run_texts, udiff, recipe_lines, mtime_of, on_target, run_layer_name)
 from .catalog import Catalog
 from .preview import Previews
@@ -13,6 +13,7 @@ from .outdated import Outdated
 from .states import States
 from .plan import Planning
 from .submit import Submitting
+from .arrays import Arrays
 from .collect import Collecting
 from .post import PostProcessing
 from .manage import Managing
@@ -20,5 +21,5 @@ from .browse import Browsing
 from .verify import Verifying
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, States, Planning, Submitting, Collecting, PostProcessing, Managing, Browsing, Verifying):
+class Runs(Catalog, Previews, Resolving, Outdated, States, Planning, Submitting, Arrays, Collecting, PostProcessing, Managing, Browsing, Verifying):
   """Yard: studies."""

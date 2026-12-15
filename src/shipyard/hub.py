@@ -108,6 +108,10 @@ class Disconnected(RuntimeError):
   """The target was disconnected in the hub: no ssh calls until it is connected again."""
 
 
+class NoAnswer(RuntimeError):
+  """ssh itself failed (no connection, or it broke): what the script did is not known."""
+
+
 def git(*args, cwd=None, timeout=120, env=None) -> str:
   env = dict(os.environ, GIT_TERMINAL_PROMPT="0", **(env or {}))
   r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
@@ -176,6 +180,7 @@ class SshTarget:
       err = r.stderr.decode(errors="replace").strip() or f"exit code {r.returncode}"
       if not self.local and r.returncode == 255:  # ssh itself failed (a command failing is no connection problem)
         self.hub.contact_failed(self.name, err)
+        raise NoAnswer(f"{self.name}: {err}")
       raise RuntimeError(f"{self.name}: {err}")
     if not self.local:
       self.hub.contact_ok(self.name)

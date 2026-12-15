@@ -77,6 +77,7 @@ class Managing:
       rows = [r for r in rows_of() if r["id"] in ids]
       if len(rows) < len(ids):
         raise ValueError(f"{len(ids) - len(rows)} of the runs: not runs of {name}, or under way (cancel them first)")
+      self.settled(rows)
       for t in dict.fromkeys(r["target"] for r in rows):
         dirs = [d for r in rows if r["target"] == t and (d := self.own_dir(r, ids))]
         if not dirs:
@@ -123,6 +124,12 @@ class Managing:
             "outdated": states[r["id"]]["why"], "npoints": len(json.loads(r["points"])) if r["points"] else None,
             "kb": dir_kb(self.local_run_dir(s, r)), "remote_kb": None if r["dir_gone"] else there.get((r["target"], r["run_dir"]))} for r in rows]
     return {"runs": out, "deleted": n, "machines": [{"machine": k, "error": v} for k, v in errors.items()]}
+
+  def settled(self, rows) -> None:
+    """Raises ValueError: of these runs one was cancelled while it went in, and its job is still looked for."""
+    for r in rows:
+      if r["array"] and self.q("SELECT 1 FROM arrays WHERE id=? AND job IS NULL AND jobdir IS NOT NULL", (r["array"],)):
+        raise ValueError(f"run {r['id']} was cancelled while it went in, and {base_of(r['target'])} is still asked for its job: delete it in a moment")
 
   def own_dir(self, r, ids=()) -> str | None:
     """A run's directory on the machine, to delete it: none if it is another run's now (dir_gone), or another's too (not
@@ -187,6 +194,7 @@ class Managing:
     r = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),), f"No run {run_id}")
     if r["state"] in UNDER_WAY:
       raise ValueError(f"run {run_id} is {r['state']}: cancel it first")
+    self.settled([r])
     s = self.study(r["study"])
     error = None
     if self.own_dir(r):  # (not one that is another run's now)

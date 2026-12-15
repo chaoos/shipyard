@@ -277,6 +277,8 @@ def run_text(r) -> str:
   st, out = r["state"], r["state"]
   if st == "pending" and r.get("reason"):
     out += f" ({r['reason']}" + (f", ~{r['est_start'][11:16]}" if r.get("est_start") and "T" in r["est_start"] else "") + ")"
+  elif st == "waiting" and r.get("reason"):
+    out += f" ({r['reason']})"
   elif st == "running" and r.get("started"):
     out += f" {fmt_s(time.time() - r['started'])}" + (f" on {r['nodelist']}" if r.get("nodelist") else "")
   elif st == "cancelled" and r.get("error"):
