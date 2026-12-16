@@ -95,6 +95,7 @@ export function subToggle(sub, open) {
   if (open === !sub.classList.contains('closed')) return;
   if (!open) subSumSet(sub);  // (its line: what it says now)
   sub.classList.toggle('closed', !open);
+  sub.querySelector(':scope > .row [data-subtog]').setAttribute('aria-expanded', open);
   const k = sub.querySelector(':scope > .row [data-key]'), k2 = sub.querySelector(':scope > .row [data-key2]');
   const key = subKey(sub.dataset.layer, sub.dataset.layer === 'runenvs' ? sub.dataset.subname : (k ? k.dataset.orig || k.value : '') + (k2 ? '=' + k2.value : ''));
   open ? subOpen.add(key) : subOpen.delete(key);
@@ -197,7 +198,7 @@ export function wireCommands() {
   });
   document.addEventListener('focusin', ev => {  // (once per block, until another is opened or has the focus)
     const sub = ev.target.closest('#cfg-editor .sub');
-    if (sub === cmdSub || ev.target.closest('[data-cfg-rm]')) return;
+    if (sub === cmdSub || ev.target.closest('[data-cfg-rm], [data-subtog]')) return;  // (its ▸: once it opens it, above)
     cmdSub = sub;
     if (sub) cmdFollow(sub);
   });

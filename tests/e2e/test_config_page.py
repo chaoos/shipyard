@@ -1410,6 +1410,64 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(tab("form")).to_be_focused()
     expect(pg.locator(f'{EDITOR} [data-f="description"]').first).to_have_value("typed")
 
+  def test_keyboard_reaches_tabs_and_blocks(self):
+    """By Tab: the step on, from the title back, and a block's ▸, a button that says whether it is open (by whatever
+    opened it, also drawn anew); Enter opens and closes it. Ctrl+S in the TOML saves."""
+    f = self.cfg("machines/spare.toml")
+    pg = self.edit("#/config/machines/spare")
+    downloads = []
+    pg.on("download", lambda d: downloads.append(d))
+    on = lambda sel: pg.evaluate("sel => document.activeElement.matches(sel)", sel)
+
+    def tab_to(sel, key="Tab", most=10):  # (key until the focus is on sel)
+      for _ in range(most):
+        pg.keyboard.press(key)
+        if on(sel):
+          return
+      self.fail(f"{most} times {key}: {sel} not reached")
+
+    self.field(pg, "machine", "title").focus()
+    tab_to(f'{EDITOR} button[role="tab"][data-cstep="machine"]', "Shift+Tab")
+    tab_to('[data-cstep="envs"]', "ArrowRight")
+    expect(pg.locator(f'{EDITOR} [data-cpanel="envs"]')).to_be_visible()
+    block = pg.locator("#cfg-envs .sub", has=pg.locator('[data-orig="default"]'))
+    tog, shut = block.locator(".subtog"), re.compile(r"\bclosed\b")
+    expect(tog).to_have_attribute("aria-expanded", "false")
+    tab_to("#cfg-envs .sub .subtog")
+    expect(tog).to_be_focused()
+    self.assertNotEqual(tog.evaluate("e => getComputedStyle(e).outlineStyle"), "none")
+    pg.keyboard.press("Enter")
+    expect(tog).to_have_attribute("aria-expanded", "true")
+    expect(block).not_to_have_class(shut)
+    expect(tog).to_be_focused()
+    pg.keyboard.press("Tab")
+    expect(block.locator("[data-key]")).to_be_focused()
+    self.tab(pg, "toml")
+    self.tab(pg, "form")  # (drawn anew: open as it was)
+    expect(tog).to_have_attribute("aria-expanded", "true")
+    expect(block).not_to_have_class(shut)
+    tog.press("Space")
+    expect(tog).to_have_attribute("aria-expanded", "false")
+    expect(block).to_have_class(shut)
+    block.locator(".row b").click()  # (its line)
+    expect(tog).to_have_attribute("aria-expanded", "true")
+    tog.click()
+    expect(block).to_have_class(shut)
+    expect(tog).to_have_attribute("aria-expanded", "false")
+    pg.locator(f'{EDITOR} [data-cfg-add="envs"]').click()  # (a new one: open)
+    expect(pg.locator("#cfg-envs .sub").last.locator(".subtog")).to_have_attribute("aria-expanded", "true")
+    pg.locator("#cfg-envs .sub").last.locator("[data-cfg-rm]").click()
+
+    self.tab(pg, "toml")
+    raw = pg.locator("#cfg-raw")
+    raw.fill(f.read_text() + "# by its key\n")
+    with pg.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/config/machines/spare"), timeout=30000) as resp:
+      raw.press("Control+s")
+    self.assertTrue(resp.value.ok, resp.value.text())
+    self.assertTrue(f.read_text().endswith("# by its key\n"), f.read_text())
+    expect(pg.locator("#cfg-unsaved")).to_be_hidden()
+    self.assertEqual(downloads, [])
+
   def test_step_kept_across_machines(self):
     """Another machine (another code) clicked in the list: on the same step, the URL too, Back and Forward each as it
     was; a code after a machine, a new one, a link without a step: the first step."""

@@ -1,6 +1,7 @@
 /* the page's styles, part 4 of 4, in their original order (later rules win) */
 /* an environment of a machine, a variant of a code: closed, a line with its name (caret or the line: open) */
 .sub.coll > .row { cursor: pointer; }
+button.subtog { border: 0; border-radius: 2px; background: none; padding: 0; }
 .sub.coll > .row .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; }
 .sub.coll:not(.closed) > .row .subtog { transform: rotate(90deg); }
 .sub.coll.closed > :not(.row) { display: none; }

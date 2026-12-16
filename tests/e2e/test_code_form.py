@@ -499,7 +499,7 @@ class CodeFormTest(ConfigHelpers, PageTest):
 
   def test_values_follow_the_open_block(self):
     """Opening a by, on or variant block: the values shown are of a build it is for (not with its Remove
-    focused), also once what it is for changes; a build chosen by hand stays, until another code is opened."""
+    or its ▸ focused), also once what it is for changes; a build chosen by hand stays, until another code is opened."""
     pg = self.edit("#/config/codes/bycode")
     shown = pg.locator("#cph-target")
     expect(shown).to_have_value('["gpua%default","default"]')
@@ -513,9 +513,10 @@ class CodeFormTest(ConfigHelpers, PageTest):
     expect(shown).to_have_value('["gpun%default","default"]')
     self.by(pg, 0).locator("[data-key2]").fill("amd")
     expect(shown).to_have_value('["gpua%default","default"]')
-    self.by(pg, 1).locator("[data-cfg-rm]").focus()
-    pg.wait_for_timeout(300)
-    expect(shown).to_have_value('["gpua%default","default"]')
+    for e in (self.by(pg, 1).locator("[data-cfg-rm]"), row(1)):
+      e.focus()
+      pg.wait_for_timeout(300)
+      expect(shown).to_have_value('["gpua%default","default"]')
     self.by(pg, 1).locator('[data-sys="cmake"] [data-c="options"]').focus()  # (into a block already open)
     expect(shown).to_have_value('["gpun%default","default"]')
     row(0).click()  # (closed, opened: the focus in none; then back into the one that had it)

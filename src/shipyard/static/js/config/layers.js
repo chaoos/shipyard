@@ -148,7 +148,7 @@ const tHint = c => cT(c) !== c ? cT(c) : '';
 const needsIds = () => (ids => ids.length ? `; by id: ${ids.map(([c]) => `${esc(c)} = ${esc(cT(c))}`).join(', ')} (a title typed is saved as the id)` : '')(needCodes().filter(([c]) => tHint(c)));
 // machines and environments (M%E) of a code's on tables: by title, the values ids
 export const onChoices = () => machineIds().flatMap(m => envsOf(m).length ? [m, ...targetsOf(m)] : [m]);
-export const onBlock = (m, l, isNew) => `<div class="${subCls('on', isNew ? '' : m)}" data-layer="on"><div class="row">${subHead(l)}<b>on</b><select data-key>${[...new Set([...onChoices(), m])].map(x =>
+export const onBlock = (m, l, isNew) => `<div class="${subCls('on', isNew ? '' : m)}" data-layer="on"><div class="row">${subHead('on', isNew ? '' : m)}<b>on</b><select data-key>${[...new Set([...onChoices(), m])].map(x =>
   `<option value="${esc(x)}" ${x === m ? 'selected' : ''}>${esc(tT(x))}</option>`).join('')}</select><span class="meta subsum"></span><span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${layerFields(l, true)}</div></div>`;
 // What is built: a branch, tag or commit of the local clone, or (checkbox, instead) its current state.
@@ -171,7 +171,8 @@ export function syncSource(fields) {
 // (an environment, a variant: closed but for those opened before, in this machine or code; a new one open)
 export const subOpen = new Set();
 export const subKey = (layer, n) => `${app.cfgSel ? app.cfgSel.kind + '/' + app.cfgSel.name : ''}/${layer}/${n}`;
-const subCls = (layer, n) => `sub coll${n && !subOpen.has(subKey(layer, n)) ? ' closed' : ''}`;
+const subShut = (layer, n) => !!n && !subOpen.has(subKey(layer, n));
+const subCls = (layer, n) => `sub coll${subShut(layer, n) ? ' closed' : ''}`;
 // A closed block's line: its description, then what it sets (its fields that have something, with the first line of
 // each, a value over 40 characters cut; an environment's build block not its run settings, its run block only those);
 // full: one per line, nothing cut (the line's title)
@@ -198,14 +199,14 @@ export function subSumSet(s) {  // (from the fields as they are)
 }
 export const subSumAll = root => root.querySelectorAll('.sub.coll').forEach(subSumSet);
 const subName = (n, ph, orig = n) => `<input type="text" data-key data-orig="${esc(orig)}" value="${esc(n)}" size="${Math.max(14, n.length + 1)}" class="subname" placeholder="${ph}"`;
-const subHead = l => `<a class="subtog" data-subtog title="open / close">▸</a>`;
-export const variantBlock = (v, l) => `<div class="${subCls('variants', v)}" data-layer="variants"><div class="row">${subHead(l)}<b>variant</b>${subName(v, 'debug')} title="letters, digits, _, -, ., : and / (e.g. feature/x)"><span class="meta subsum"></span>
+const subHead = (layer, n) => `<button type="button" class="subtog" data-subtog aria-expanded="${!subShut(layer, n)}" aria-label="open or close" title="open / close">▸</button>`;  // (layer, n: as of subCls)
+export const variantBlock = (v, l) => `<div class="${subCls('variants', v)}" data-layer="variants"><div class="row">${subHead('variants', v)}<b>variant</b>${subName(v, 'debug')} title="letters, digits, _, -, ., : and / (e.g. feature/x)"><span class="meta subsum"></span>
   <span style="margin-left:auto"><button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '', {hint: 'shown as a tooltip on the variant'})}${fld('machines', 'machines', '', {html: machineChecks('machines', l.machines || []), hint: 'none checked: those of the code'})}${envChecks(l.envs, true)}<div class="meta wherecount"></div>${sourceFields(l, true)}${layerFields(l, true)}</div></div>`;
 // An environment of a machine ([machines.M.envs.E]); adopt: the first one added to a machine that had none can take
 // over its builds so far (stale: they were built without it, in other directories). fresh: a new one (a copy), not
 // a rename of n.
-export const envBlock = (n, l, adopt, id = ++app.envSeq, fresh = false) => `<div class="${subCls('envs', n)}" data-layer="envs" data-envid="${id}"><div class="row">${subHead(l)}<b>environment</b>${subName(n, 'gnu', fresh ? '' : n)} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="help envren" hidden></span><span class="meta subsum"></span>
+export const envBlock = (n, l, adopt, id = ++app.envSeq, fresh = false) => `<div class="${subCls('envs', n)}" data-layer="envs" data-envid="${id}"><div class="row">${subHead('envs', n)}<b>environment</b>${subName(n, 'gnu', fresh ? '' : n)} title="letters, digits, _, -, ., : and / (e.g. gnu/12, gnu:12)"><span class="help envren" hidden></span><span class="meta subsum"></span>
   ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
   <span style="margin-left:auto"><button class="small" data-cfg-copy title="a new environment with these settings">Copy</button> <button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
@@ -224,7 +225,7 @@ function envRenameHelp(b) {
 }
 // The same environment in Run environments: how runs start in it ([machines.M.envs.E.run]); its name is the build
 // environment's (renamed, added and removed there)
-export const runEnvBlock = (n, l, id) => `<div class="${subCls('runenvs', n)}" data-layer="runenvs" data-envid="${id}" data-subname="${esc(n)}"><div class="row">${subHead(l)}<b>environment</b>
+export const runEnvBlock = (n, l, id) => `<div class="${subCls('runenvs', n)}" data-layer="runenvs" data-envid="${id}" data-subname="${esc(n)}"><div class="row">${subHead('runenvs', n)}<b>environment</b>
   <span class="mono renvname">${n ? esc(n) : '<i class="meta">(no name yet)</i>'}</span><span class="meta subsum"></span></div>
   <div class="fields">${runFields(l, 'of the machine (Runs)', true)}</div></div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
@@ -289,7 +290,7 @@ function machineVarMap() {  // {var: Set of its values} of all machines (and the
   for (const t of Object.keys(ms).flatMap(m => targetsOfMachine(ms, m))) for (const [k, v] of Object.entries(targetVars(ms, t))) (vars[k] = vars[k] || new Set()).add(String(v));
   return vars;
 }
-export const byBlock = (v, val, l) => (vars => `<div class="${subCls('by', val ? `${v}=${val}` : '')}" data-layer="by"><div class="row">${subHead(l)}<b>by</b>
+export const byBlock = (v, val, l) => (vars => `<div class="${subCls('by', val ? `${v}=${val}` : '')}" data-layer="by"><div class="row">${subHead('by', val ? `${v}=${val}` : '')}<b>by</b>
   ${comboHtml('cfg-byvar-' + (++comboSeq), v, Object.keys(vars).map(k => [k, 'vars of the machines']), 'gpu', false, {attrs: 'data-key', width: '140px', title: 'a var of the machines'})}
   <b>=</b>${comboHtml('cfg-byval-' + (++comboSeq), val, [...Object.entries(vars).flatMap(([k, s]) => [...s].map(x => [x, k])), ['unset', 'the machines that do not set it'], ['default', 'the others']], 'nvidia', false,
     {attrs: 'data-key2', width: '160px', title: 'its value; unset: for the machines (environments) that do not set the var at all; default: for the machines without a table of their own'})}
