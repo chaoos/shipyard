@@ -72,6 +72,9 @@ class Fetching:
     on: of those of a Try or Run, of points, on machines): {runs: [ids], those it is for, machines: [{machine, error}] not
     asked}. In the background (wait: here, until it is done); what came of it: each run's fetched."""
     s, ids = self.study(name), None if ids is None else {int(x) for x in ids}
+    if s.name in self.pool_left:  # (runs/migrate.py: what it copied would be in their place)
+      raise ValueError(f"files of {s.name}'s runs of before are still to be put in their place, which failed (shipyard's log says why): "
+                       "then start shipyard again, and Fetch")
     rows = {r["id"]: r for r in self.q("SELECT * FROM runs WHERE study=?", (s.name,))}
     if batch is not None:
       self.batch_of(s, batch)

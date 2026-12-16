@@ -192,7 +192,7 @@ class Collecting:
     try:
       s = self.study(r["study"])
     except (ValueError, NotFound) as e:
-      self.x("UPDATE runs SET problems=? WHERE id=?", (json.dumps([str(e)]), run_id))
+      self.x("UPDATE runs SET problems=? WHERE id=?", (json.dumps([f"collect: {e}"]), run_id))  # (its copy back failed: Fetch, once the study is there)
       return
     problems, metrics = [], {}
     try:

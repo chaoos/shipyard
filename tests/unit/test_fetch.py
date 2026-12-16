@@ -211,6 +211,25 @@ class FetchTest(FetchCase):
     self.assertEqual((set(self.here(a)), self.why(a)), ({"stdout", "job.sh", "out.json"}, {}))
     self.assertEqual((json.loads(self.row(a)["problems"]), set(json.loads(self.row(a)["copied"]))), ([], {"stdout", "job.sh", "out.json"}))
 
+  def test_its_study_was_away(self):
+    """Its job ended while the study was not there (not mounted, its study.toml broken): nothing of it was copied back, its
+    stdout too; Fetch brings it all once the study is there."""
+    tail = OUT.format("out.json") + "\n[[extract]]\nname = \"t\"\nregex = 'time: (.*)'"
+    self.study(tail=tail)
+    d = self.sb.root / "studies" / self.name / "r1"
+    d.mkdir(parents=True)
+    for n, text in (("stdout", "time: 7\n"), ("job.sh", "#!/bin/bash\n"), ("out.json", "1")):
+      (d / n).write_text(text)
+    a = self.run_(run_dir=str(d), started=NOW - 1000, finished=NOW - 900, copying=NOW)
+    f = self.sb.studies / self.name / "study.toml"
+    for away in (lambda: f.rename(f.with_suffix(".away")), lambda: f.write_text("= broken")):
+      away()
+      self.y.run_finished(self.y.machine("local"), a)
+      self.study(tail=tail)
+      self.assertEqual(self.why(a), dict.fromkeys(("stdout", "o"), "its copy back failed"))
+    self.fetch(a)
+    self.assertEqual((set(self.here(a)), json.loads(self.row(a)["metrics"]), self.row(a)["problems"]), ({"stdout", "job.sh", "out.json"}, {"t": 7}, "[]"))
+
   def test_many_files_in_parts(self):
     """More names than one command may have; nothing is left out."""
     self.study()

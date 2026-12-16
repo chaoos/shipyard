@@ -11,6 +11,7 @@ from unittest import mock
 from tests.support import Sandbox
 from tests.unit.test_migrate import BEFORE, NEWER
 
+from shipyard.runs import migrate
 from shipyard.yard import Yard
 
 STUDY = 'name = "{0}"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n{1}\n\n[axes]\n{2}\n{3}\n'
@@ -362,6 +363,20 @@ class OpeningTest(unittest.TestCase):
     y.results_anew()
     self.assertIsNone(y.setting("results:demo"))
     self.assertTrue(y.study("demo").results.is_file())
+
+  def test_files_that_cannot_move(self):
+    """They stay where they were, the run as it was, and Fetch (it would put others in their place) says so; then they move."""
+    self.before("demo").close()
+    d = self.sb.studies / "demo/runs/local@default/n=1"
+    with mock.patch.object(migrate, "put", side_effect=PermissionError(13, "Permission denied")), self.assertLogs("shipyard", "WARNING"):
+      y = self.yard()
+      y.study("demo")  # (tried once more as it is listed)
+    self.assertEqual(y.pool_left, {"demo"})
+    with self.assertRaisesRegex(ValueError, "start shipyard again"):
+      y.fetch_runs("demo", [1])
+    self.assertTrue((d / "r1/stdout").is_file())
+    y = self.yard()
+    self.assertEqual((y.pool_left, (d / "1/stdout").read_text(), y.fetch_runs("demo", [1], wait=True)["runs"]), (set(), "demo\n", []))
 
   def test_where_its_files_are_now(self):
     """A path of before (a note has it): of a run, a file in it, all below one; a trial kept since was at the trial's place."""
