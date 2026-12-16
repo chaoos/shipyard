@@ -168,6 +168,14 @@ class FillTest(SubmitCase):
     self.end()
     self.assertEqual((self.state(a, b), self.row(b)["error"]), (["failed", "cancelled"], not_warm(a)))
 
+  def test_many_runs_here(self):
+    """More of them than one argument of a command holds (128 KB): submitted on this machine as anywhere."""
+    self.study("repeats = 4", script=JOB + "# " + "x" * 20000 + "\n")
+    ids = self.submit()
+    self.go()
+    self.end()
+    self.assertEqual(self.state(*ids), ["completed"] * 8, self.row(ids[0])["error"])
+
   def test_a_failed_warm_up_takes_only_its_own_points(self):
     self.study("repeats = 3\nwarmup = 1", script=FAILS_FIRST)
     d = self.sb.root / "studies" / self.name

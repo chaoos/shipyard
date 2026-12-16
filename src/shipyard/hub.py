@@ -31,6 +31,7 @@ CONTROL_PATH = "~/.ssh/plot_hub-%C"  # (the name from before there were several 
 SSH_BASE = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30",
             "-o", f"ControlPath={CONTROL_PATH}"]
 SSH = [*SSH_BASE, "-o", "ControlMaster=auto", "-o", "ControlPersist=30m"]  # shares (or opens) one connection
+ARG_MAX = 131072  # bytes of one argument of a command (Linux): a longer script goes to bash's stdin here too, as over ssh
 MASTER_HINT = f"ssh -o ControlMaster=yes -o ControlPath={CONTROL_PATH} -o ControlPersist=yes -fN"
 EOF = "PLOT_HUB_EOF"  # here-document delimiter in the scripts sent to the machines
 HEARTBEAT_STALE = 90  # s without a heartbeat: the job is lost (killed, machine rebooted)
@@ -164,6 +165,8 @@ class SshTarget:
       script = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()) + script
     if self.local:
       cmd, inp = ["bash", "-c", script], data
+      if data is None and len(script) * 4 >= ARG_MAX and len(script.encode()) >= ARG_MAX:
+        cmd, inp = ["bash", "-s"], script.encode()
     elif data is None:
       cmd, inp = [*SSH, self.host, "bash -s"], script.encode()
     else:
