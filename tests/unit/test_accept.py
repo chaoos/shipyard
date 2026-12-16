@@ -128,6 +128,19 @@ class AcceptTest(Case):
       self.assertEqual(self.accept(a)["unknown"], [a])
     self.y._fp_now.clear()
 
+  def test_list_once_built(self):
+    """The list of studies, looked at while a build goes on: it says what its end makes outdated, as the study does."""
+    self.addCleanup(self.y.x, "DELETE FROM builds")
+    one = self.built("host a\nmpi 1\n")
+    self.study()
+    self.run_(build=one)
+    two = self.built("host a\nmpi 2\n")
+    self.y.x("UPDATE builds SET state='running' WHERE id=?", (two,))
+    counts = lambda: next(s for s in self.y.study_list() if s["name"] == self.name)["counts"]  # noqa: E731
+    self.assertEqual(counts(), {"completed": 1, "new": 1})
+    self.y.x("UPDATE builds SET state='done' WHERE id=?", (two,))
+    self.assertEqual((counts(), self.y.study_plan(self.name)["counts"]), ({"outdated": 1, "new": 2},) * 2)
+
   def test_builds(self):
     """Built anew in another environment: accepted; the same built again, its login node another: still; one more: not;
     cleaned: as it was."""

@@ -373,7 +373,7 @@ class Catalog:
     sig = (s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), id(cfg), cfg.mtime,
            tuple(tuple(r[k] for k in ("id", "state", "warm", "variant", "batch", "dont_count", "assumed", "fetched", "copying", "fetching")) + (hash(r["copied"]),) for r in rows),
            tuple((b["id"], b["counts"]) for b in self.q("SELECT id, counts FROM batches WHERE study=?", (s.name,))),
-           json.dumps(self.accepted_changes(s.name), sort_keys=True), self.one("SELECT MAX(id) AS n FROM builds")["n"],
+           json.dumps(self.accepted_changes(s.name), sort_keys=True), repr(self.q("SELECT state, COUNT(*), MAX(id) FROM builds GROUP BY state")),
            json.dumps(self.pins(s.name), sort_keys=True) if s.commit == "pin" else None)
     cache = self.__dict__.setdefault("_summary", {})
     hours = sum(r["node_hours"] or 0 for r in rows)
