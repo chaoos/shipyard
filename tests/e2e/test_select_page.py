@@ -256,6 +256,18 @@ class SelectPageTest(PageTest):
     expect(pg.locator("#databar .banner.warn")).to_have_text("no Try or Run #999 (deleted?)")
     expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(2)
 
+  def test_no_answer(self):
+    """The results of what is chosen not answered: said, Retry asks again."""
+    pg = self.open(f"#/runs/{NAME}/results", wait="#run-view a[download]")
+    pg.route("**/results?data=*", lambda r: r.fulfill(status=500, content_type="application/json", body='{"error": "no luck"}'))
+    pg.select_option("#data-use", "all")
+    expect(pg.locator("#run-view .banner.err")).to_contain_text("no luck")
+    pg.unroute("**/results?data=*")
+    pg.locator("#run-view .banner.err button", has_text="Retry").click()
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(4)
+    self.assertEqual([e for e in pg.errors if "500" not in e], [])
+    pg.errors.clear()
+
   def test_series_by_version_and_batch(self):
     """Old and new beside each other: a line per version, or per Try or Run, by the names they have."""
     pg = self.open(f"#/runs/{NAME}/plot?data=all", wait="#pl .plotcard")

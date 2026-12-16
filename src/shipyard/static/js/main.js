@@ -30,7 +30,7 @@ import {wirePlot} from './plot/tab.js';
 import {wireAccept} from './runs/accept.js';
 import {wireAssume} from './runs/assume.js';
 import {wireBatches} from './runs/batches.js';
-import {wireData} from './runs/data.js';
+import {loadDataTab, wireData} from './runs/data.js';
 import {closeRun, wireFormFocus, wireRunView} from './runs/events.js';
 import {wireFetch} from './runs/fetch.js';
 import {wirePost} from './runs/post.js';
@@ -91,6 +91,7 @@ wireAccept();
 wireRetry();  // ([data-retry]: a view's load again, as registered here)
 onRetry('studies', () => loadRun(true));
 onRetry('verify', () => loadVerify());
+onRetry('results', () => loadDataTab());
 onRetry('config', () => loadConfig());
 onRetry('refresh', () => refresh());  // (the connection's banner: Retry now)
 
