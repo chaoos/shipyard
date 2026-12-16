@@ -383,10 +383,11 @@ is kept while the page refreshes, and in the browser.
   study's *Settings* → *History*) lists them, newest first: when, how (form, TOML, Post-process,
   Plot, build type, restored, …) and what changed, key by key (`targets: + benchmarks`,
   `vars.n: "4" → "8"`, `job.sh: +2 −0 lines`); a version shows what it changed (against the one
-  before it) or itself against now, as diffs (long lines wrapped; *line numbers*: the file's, the same
+  before it), itself against now or against any other version (*against v…*), as diffs (long lines wrapped; *line numbers*: the file's, the same
   choice as the logs'). *Restore…* loads a version into the TOML tab (a
   study: into its form; into its TOML if only study.toml differs, its comments stay), not saved:
-  *Save* makes it the current one, checked as a whole as any change. A machine or code renamed by
+  *Save* makes it the current one, checked as a whole as any change. A *note for History* beside a
+  machine's or code's Save (Summary, the TOML tab) is kept with the version it makes. A machine or code renamed by
   hand takes its history along with `shipyard renamed` (a version from before is restored under its id now). A removed one's
   history ends with *deleted*; *Deleted* at the end of the configuration's list (machines, codes)
   and of the studies' list shows it, and *Restore…* there loads a version into a new one, not

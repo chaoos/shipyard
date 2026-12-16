@@ -205,12 +205,13 @@ class Handler(BaseHandler):
 
   def post_config_create(self, arg, kind):
     self.send_json(self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), create=True,
-                                        restore=arg.get("restore") or None, restore_of=arg.get("restore_of") or None))
+                                        restore=arg.get("restore") or None, restore_of=arg.get("restore_of") or None,
+                                        note=arg.get("note")))
 
   def post_config_save(self, arg, kind, name):  # (renames: of the form, or of the form carried into the TOML)
     self.send_json(self.hub.save_entity(kind, name, form=arg.get("form"), raw=arg.get("raw"),
                                         renames=arg.get("renames") or (arg.get("form") or {}).get("renames"), restore=arg.get("restore") or None,
-                                        base=arg.get("base") or None, force=bool(arg.get("force"))))
+                                        base=arg.get("base") or None, force=bool(arg.get("force")), note=arg.get("note")))
 
   def post_cmake_cache(self, arg):
     """Read CMake's cache in a build's directory on the machine now."""

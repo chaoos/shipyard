@@ -28,7 +28,7 @@ export const buildBadge = (state, code, machine, variant, reasons) => state === 
   ? `<span class="badge ${cls('stale')} staleb" data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).map(reasonText).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
 export const oldBadge = (id, why) => `<span class="badge s-stale oldb" data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
 // --- History: the versions of a machine, code or study (a save each), what each changed, restoring one ----------------
-// vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now), diff, err}
+// vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now; n: version n against it), diff, err}
 let vhist = null;
 // from the dialog to its History tab (the version shown there too)
 function vhistGoto() {
@@ -62,12 +62,18 @@ export async function vhistLoad(kind, name, box) {
   vhistRender();
   if (h.sel) vhistDiff();
 }
+// what the version chosen is shown against: as asked, where there is that (the newest: not against now, nor one against itself)
+function vhistAgainst(h) {
+  const vs = h.data ? h.data.versions : [];
+  if (h.against === 'now') return h.data && (h.data.deleted || (vs.length && vs[0].n === h.sel)) ? 'prev' : 'now';
+  return h.against !== 'prev' && +h.against !== h.sel && vs.some(v => v.n === +h.against) ? h.against : 'prev';
+}
 async function vhistDiff() {
-  const h = vhist, want = `${h.sel}/${h.against}`;
+  const h = vhist, against = vhistAgainst(h), want = `${h.sel}/${against}`;
   h.want = want;
   if (!h.diff || h.diff.key !== want) { h.diff = null; vhistRender(); }
   let d;
-  try { d = await api(`/api/history/${h.kind}/${encodeURIComponent(h.name)}/${h.sel}/diff?against=${h.against}`); } catch (e) { d = {error: e.message}; }
+  try { d = await api(`/api/history/${h.kind}/${encodeURIComponent(h.name)}/${h.sel}/diff?against=${against}`); } catch (e) { d = {error: e.message}; }
   if (vhist !== h || h.want !== want) return;
   h.diff = {...d, key: want};
   vhistRender();
@@ -88,24 +94,27 @@ export function vhistHtml(kind, name) {
   const sum = v => v.origin === 'deleted' ? 'removed' : !v.changes.length ? '' : esc(v.changes.slice(0, 3).join(' · ')) + (v.changes.length > 3 ? ` <span class="meta">+${v.changes.length - 3} more</span>` : '');
   const list = `<div class="vhbox"><table class="vhlist">${vs.map(v => `<tr data-hv="${v.n}" class="${v.n === h.sel ? 'on' : ''}" title="${esc(v.changes.join('\n'))}">
     <td class="vn">${vhistN(v)}</td><td class="meta" style="white-space:nowrap">${esc(fmtWhen(v.at))}</td>
-    <td style="white-space:nowrap">${esc(v.how)}${v.n === newest && !gone ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta">· ${esc(v.note)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
+    <td style="white-space:nowrap">${esc(v.how)}${v.n === newest && !gone ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta vhnote" title="${esc(v.note)}">· ${esc(v.note)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
   const v = vs.find(x => x.n === h.sel);
   if (!v) return list;
+  const against = vhistAgainst(h), isNow = v.n === newest && !gone, others = vs.filter(x => x.n !== v.n && x.origin !== 'deleted');  // (the removal: no files)
   const label = f => f === 'TOML' ? `${v.as_name || h.data.shown}.toml` : f;
   const d = h.diff;
   let body = '<p class="meta pulse">loading…</p>';
   if (d && d.error) body = `<div class="err-inline">${esc(d.error)}</div>`;
   else if (d) {
     const ch = d.files.filter(f => f.status !== 'same'), same = d.files.filter(f => f.status === 'same');
-    body = (ch.length ? ch.map(f => `<div class="vhfile"><code>${esc(label(f.name))}</code> <span class="meta">${f.status}${f.status === 'added' && d.a === 'nothing' ? '' : ''}</span>
+    body = (ch.length ? (against === 'prev' ? '' : `<p class="meta" style="margin:8px 0 0">${against === 'now' ? `− v${v.n}, + now` : `− v${esc(against)}, + v${v.n}`}</p>`) + ch.map(f => `<div class="vhfile"><code>${esc(label(f.name))}</code> <span class="meta">${f.status}${f.status === 'added' && d.a === 'nothing' ? '' : ''}</span>
         ${udiffBox(f.diff)}</div>`).join('')
-      : `<p class="meta">${h.against === 'now' ? 'The same as now.' : 'Nothing changed in its files.'}</p>`)
+      : `<p class="meta">${against === 'now' ? 'The same as now.' : against !== 'prev' ? `The same as version ${esc(against)}.` : 'Nothing changed in its files.'}</p>`)
       + (same.length ? `<p class="meta">unchanged: ${same.map(f => esc(label(f.name))).join(', ')}</p>` : '');
   }
   const first = d && d.a === 'nothing';
   return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b>${h.kind === 'studies' && !gone ? `<input type="text" data-hname value="${esc(h.typed && h.typed.n === v.n ? h.typed.text : v.name || '')}" placeholder="a name, e.g. added Q" aria-label="name of version ${v.n}" title="A name for this version, shown where its runs say which they ran with (saved as you leave the field or press Enter; Escape: as it was; empty: none)">` : v.name ? `<b>${esc(v.name)}</b>` : ''}<span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${agoT(v.at)})${v.note ? ' · ' + esc(v.note) : ''}</span>
-      ${gone ? '' : `<span class="segs" style="margin:0"><a class="${h.against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && h.against === 'prev' ? 'Its files' : 'What it changed'}</a><a class="${h.against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a></span>`}
-      <span style="margin-left:auto">${h.box.startsWith('#vhist-dlg') && !gone ? `<button data-hgoto title="The ${h.kind === 'studies' ? 'study' : h.kind.slice(0, -1)}'s History, this version shown">Open in History →</button>` : `<button data-hrestore="${v.n}" ${(v.n === newest && !gone) || v.origin === 'deleted' ? `disabled title="${v.origin === 'deleted' ? 'The removal: restore the one before it' : 'This is how it is now'}"` : `title="${gone ? `Load it into a new ${h.kind.slice(0, -1)}'s editor, not saved: creating it makes it again` : 'Load it into the editor, not saved: Save makes it the current one'}"`}>Restore…</button>`}</span></div>
+      <span class="segs" style="margin:0"><a class="${against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && against === 'prev' ? 'Its files' : 'What it changed'}</a>${gone || isNow ? '' : `<a class="${against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a>`}</span>
+      ${others.length ? `<select data-hagainst-n aria-label="against version" title="Against another version: what this one has that it did not"><option value="">against v…</option>${others.map(x => `<option value="${x.n}" ${String(x.n) === against ? 'selected' : ''}>against v${x.n}${x.name ? ' ' + esc(x.name) : ''}${x.n === newest && !gone ? ' (now)' : ''}</option>`).join('')}</select>` : ''}
+      <span style="margin-left:auto">${h.box.startsWith('#vhist-dlg') && !gone ? `<button data-hgoto title="The ${h.kind === 'studies' ? 'study' : h.kind.slice(0, -1)}'s History, this version shown">Open in History →</button>` : isNow ? ''
+        : `<button data-hrestore="${v.n}" ${v.origin === 'deleted' ? 'disabled title="The removal: restore the one before it"' : `title="${gone ? `Load it into a new ${h.kind.slice(0, -1)}'s editor, not saved: creating it makes it again` : 'Load it into the editor, not saved: Save makes it the current one'}"`}>Restore…</button>`}</span></div>
     ${body}</div>`;
 }
 async function vhistName() {  // (the name typed, left or Enter: once)
@@ -274,7 +283,7 @@ function openDeletedHist(kind, key, label, sel, against) {  // (a removed one's 
   vhistLoad(kind, key, '#vhist-dlg .vhist');
 }
 // a version a build or run was made from: vN (now vM), a link to it in its history
-export const versionRef = (v, what) => !v ? '' : `<a data-hopen="${v.kind}" data-hkey="${esc(v.key)}" data-hn="${v.n}" data-hlabel="${esc(`${{machines: 'Machine', codes: 'Code', studies: 'Study'}[v.kind]} ${v.title || v.shown}: version ${v.n}`)}" title="${(v.title || v.shown) !== v.shown ? `id ${esc(v.shown)}; ` : ''}${v.deleted ? 'Removed since' : v.n === v.now ? 'As it is now' : `Changed since: now version ${v.now}`}: its history, this version against now">${esc(what || v.title || v.shown)} v${v.n}${v.name ? ` “${esc(v.name)}”` : ''}</a>${v.deleted ? ' <span class="meta">(removed)</span>' : v.n !== v.now ? ` <span class="meta">(now v${v.now})</span>` : ''}`;
+export const versionRef = (v, what) => !v ? '' : `<a data-hopen="${v.kind}" data-hkey="${esc(v.key)}" data-hn="${v.n}" data-hlabel="${esc(`${{machines: 'Machine', codes: 'Code', studies: 'Study'}[v.kind]} ${v.title || v.shown}: version ${v.n}`)}" title="${(v.title || v.shown) !== v.shown ? `id ${esc(v.shown)}; ` : ''}${v.deleted ? 'Removed since: its history' : v.n === v.now ? 'As it is now: its history' : `Changed since: now version ${v.now}: its history, this version against now`}">${esc(what || v.title || v.shown)} v${v.n}${v.name ? ` “${esc(v.name)}”` : ''}</a>${v.deleted ? ' <span class="meta">(removed)</span>' : v.n !== v.now ? ` <span class="meta">(now v${v.now})</span>` : ''}`;
 export function wireHistory() {
   const named = ev => ev.target.matches && ev.target.matches('[data-hname]') && vhist;
   document.addEventListener('input', ev => { if (named(ev)) vhist.typed = {n: vhist.sel, text: ev.target.value}; });
@@ -283,6 +292,10 @@ export function wireHistory() {
     if (!named(ev)) return;
     if (ev.key === 'Enter') { ev.preventDefault(); vhistName(); }
     else if (ev.key === 'Escape' && vhist.typed) { ev.stopPropagation(); ev.preventDefault(); ev.target.value = (vhist.data.versions.find(x => x.n === vhist.sel) || {}).name || ''; vhist.typed = null; }
+  });
+  document.addEventListener('change', ev => {
+    const t = ev.target;
+    if (vhist && t.matches && t.matches('.vhist [data-hagainst-n]')) { vhist.against = t.value || 'prev'; vhistDiff(); }
   });
   document.addEventListener('click', ev => {
     const t = ev.target, hd = t.closest('[data-hdel]');

@@ -1439,7 +1439,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     diff = pg.locator(f"{EDITOR} .vhist .vdiff")
     expect(diff.locator(".da")).to_contain_text(["+jobs = 2"])
     expect(diff.locator(".dr")).to_contain_text(["-jobs = 1"])
-    expect(pg.locator(f'{EDITOR} button[data-hrestore="2"]')).to_be_disabled()  # (how it is now)
+    expect(pg.locator(f'{EDITOR} button[data-hrestore], {EDITOR} [data-hagainst="now"]')).to_have_count(0)  # (how it is now)
     # version 1: against now; then restored into the TOML tab, saved
     pg.locator(f'{EDITOR} .vhist tr[data-hv="1"]').click()
     expect(pg.locator(f'{EDITOR} .vhist tr[data-hv="1"]')).to_have_class(ON)
@@ -1458,6 +1458,77 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertEqual(vs[0]["note"], "restored version 1")
     self.assertIn("jobs: 2 → 1", vs[0]["changes"])
     self.assertEqual(self.sb.get("/api/config")["machines"]["spare"]["form"]["jobs"], "1")
+
+  def test_history_compare_two_versions(self):
+    """Any two versions: 'against v…' of a version. The newest, how it is now: nothing to restore, no Against now."""
+    self.sb.post("/api/config/codes", {"raw": f'[codes.cmpcode]\npath = "{self.sb.code}"\nmachines = ["local"]\nbuild_system = "cmake"\n'})
+    pg = self.edit("#/config/codes/cmpcode/build")
+    for bt in ("Debug", "Release"):
+      self.field(pg, "build", "build_type").fill(bt)
+      expect(pg.locator("#cfg-unsaved")).to_be_visible()
+      self.save(pg)
+      expect(pg.locator("#cfg-unsaved")).to_be_hidden()  # (drawn anew, as saved)
+    self.assertEqual([v["n"] for v in self.history("codes", "cmpcode")], [3, 2, 1])
+    self.tab(pg, "history")
+    hist = pg.locator(f"{EDITOR} .vhist")
+    row = lambda n: hist.locator(f'tr[data-hv="{n}"]')  # noqa: E731
+    against = hist.locator("select[data-hagainst-n]")
+    expect(row(3)).to_have_class(ON)
+    expect(against.locator("option")).to_have_text(["against v…", "against v2", "against v1"])
+    expect(hist.locator("[data-hagainst=now], [data-hrestore]")).to_have_count(0)
+    expect(hist.locator("[data-hagainst=prev]")).to_have_class(ON)
+    # the newest against the first: Debug is not in between
+    against.select_option("1")
+    expect(hist.locator(".vdiff .da")).to_contain_text(['build_type = "Release"'])
+    expect(hist.locator(".vdiff")).not_to_contain_text("Debug")
+    # (the first itself, chosen then: what it changed)
+    row(1).click()
+    expect(hist.locator("[data-hagainst=prev]")).to_have_class(ON)
+    expect(hist.locator("[data-hagainst=now], [data-hrestore]")).to_have_count(2)
+    row(2).click()
+    with pg.expect_request(lambda r: "/codes/cmpcode/2/diff" in r.url and "against=3" in r.url):
+      against.select_option("3")
+    expect(hist.locator(".segs .on")).to_have_count(0)
+    expect(against).to_have_value("3")
+    expect(hist).to_contain_text("− v3, + v2")
+    expect(hist.locator(".vdiff .dr")).to_contain_text(['build_type = "Release"'])
+    expect(hist.locator(".vdiff .da")).to_contain_text(['build_type = "Debug"'])
+    # now, then the newest: there is no against now
+    hist.locator("[data-hagainst=now]").click()
+    expect(against).to_have_value("")
+    expect(hist).to_contain_text("− v2, + now")
+    row(3).click()
+    expect(hist.locator("[data-hagainst=prev]")).to_have_class(ON)
+    expect(hist.locator(".vdiff .dr")).to_contain_text(['build_type = "Debug"'])
+    self.assertNoPageErrors(pg)
+
+  def test_note_survives_summary_refresh(self):
+    """The note beside Save in the Summary: there after a change elsewhere and on the TOML tab, no change by itself;
+    with Save in the version. A Save that changes nothing makes none: said."""
+    self.sb.post("/api/config/codes", {"raw": f'[codes.notecode]\npath = "{self.sb.code}"\nmachines = ["local"]\nbuild_system = "cmake"\n'})
+    pg = self.edit("#/config/codes/notecode/summary")
+    note = pg.locator("#cfg-note")
+    note.fill("Kokkos 4.5")
+    pg.wait_for_timeout(400)  # (the marks' timer)
+    expect(pg.locator("#cfg-unsaved")).to_be_hidden()
+    self.step(pg, "build")
+    self.field(pg, "build", "build_type").fill("Debug")
+    self.step(pg, "summary")
+    expect(pg.locator("#cfg-summary pre[data-lang=toml]")).to_contain_text('build_type = "Debug"')
+    expect(note).to_have_value("Kokkos 4.5")
+    self.tab(pg, "toml")
+    expect(note).to_have_value("Kokkos 4.5")
+    self.save(pg)
+    expect(note).to_have_value("")
+    self.assertEqual(self.history("codes", "notecode")[0]["note"], "Kokkos 4.5")
+    self.tab(pg, "history")
+    expect(pg.locator(f'{EDITOR} .vhist tr[data-hv="2"] .vhnote')).to_have_text("· Kokkos 4.5")
+    self.tab(pg, "toml")
+    note.fill("nothing new")
+    self.save(pg)
+    expect(pg.locator(".toast", has_text="the note is not kept")).to_be_visible()
+    self.assertEqual(len(self.history("codes", "notecode")), 2)
+    self.assertNoPageErrors(pg)
 
   def test_history_restore_back_to_now(self):
     """A version loaded and not wanted: Back to how it is now (nothing written)."""

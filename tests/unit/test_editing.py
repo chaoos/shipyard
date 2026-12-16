@@ -221,6 +221,21 @@ class SaveEntityTest(YardCase):
         self.y.save_entity("machines", "local", raw=bad)
     self.assertEqual((self.sb.cfg_dir / "machines" / "local.toml").read_text(), raw)
 
+  def test_save_with_a_note(self):
+    """The note given with a save, its first line, with the version it makes (beside shipyard's own); none made: none."""
+    raw = (self.sb.cfg_dir / "codes" / "demo.toml").read_text()
+    r = self.y.save_entity("codes", "demo", raw=raw + "# 1\n", note="  Kokkos 4.5\nmore of it")
+    v = self.versions("codes", "demo")[-1]
+    self.assertEqual((r["version"], v["n"], v["note"]), (2, 2, "Kokkos 4.5"))
+    self.assertIsNone(self.y.save_entity("codes", "demo", raw=raw + "# 1\n", note="nothing new")["version"])
+    self.assertEqual(len(self.versions("codes", "demo")), 2)
+    self.y.save_entity("codes", "demo", raw=raw, restore=1, note="x" * 300)
+    self.assertEqual(self.versions("codes", "demo")[-1]["note"], "restored version 1; " + "x" * 200)
+    for note in (None, "", " \n "):
+      raw += "# 2\n"
+      self.y.save_entity("codes", "demo", raw=raw, note=note)
+      self.assertIsNone(self.versions("codes", "demo")[-1]["note"])
+
   def test_whole_configuration_checked_before_writing(self):
     before = (self.sb.cfg_dir / "codes" / "demo.toml").read_text()
     bad = f'[codes.demo]\npath = "{self.sb.code}"\nmachines = ["nope"]\nbuild_system = "cmake"\n'

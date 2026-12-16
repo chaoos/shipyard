@@ -335,11 +335,10 @@ class History:
     if not last or last["origin"] != "deleted":
       raise ValueError(f"no removed {kind[:-1]} {key} to restore")
 
-  def history_saved(self, kind, name, origin, note=None, files=None):
-    """After a save: the version it made (files: as written; else read)."""
+  def history_saved(self, kind, name, origin, note=None, files=None) -> int | None:
+    """After a save: the version it made, its number (none: nothing changed). files: as written; else read."""
     files = files if files is not None else self.history_now(kind, name)
-    if files is not None:
-      self.history_record(kind, name, files, origin, note)
+    return self.history_record(kind, name, files, origin, note) if files is not None else None
 
   # what builds and runs were made from
   def history_current_id(self, kind, name) -> int | None:

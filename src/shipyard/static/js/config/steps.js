@@ -40,6 +40,8 @@ const CFG_STEPS = isNew => ({
       '<button class="small" data-cfg-add="variants">+ Add</button>'],
     ['run', 'Runs', 'Runs', 'How studies start its programs: scheduler, launcher, sbatch options, environment, over those of the machine and environment. Optional.'],
     ['summary', 'Summary', 'Summary', isNew ? 'The code as it will be added, what is still missing, and its TOML.' : 'The code as it will be saved, what is wrong, and its TOML.']]});
+// a note for the version a Save makes (Summary, the TOML tab): no field of the form (no data-f), nor a change by itself
+export const noteHtml = () => '<input type="text" id="cfg-note" placeholder="note for History (optional)" aria-label="note for History" maxlength="200" title="Why, in a line: kept with the version that Save makes, shown in History">';
 export function cfgStepsHtml(kind, isNew, parts) {
   const S = CFG_STEPS(isNew)[kind];
   if (!S.some(x => x[0] === app.cfgStep)) app.cfgStep = S[0][0];
@@ -47,7 +49,7 @@ export function cfgStepsHtml(kind, isNew, parts) {
   const save = `<button class="primary" data-cfg="save" title="${isNew ? 'Add' : 'Save'} (Ctrl+S)">${isNew ? 'Add' : 'Save'}</button>`;
   return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === app.cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="chg" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
     + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === app.cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, (kind === 'codes' ? `<div data-cflow="${k}"></div>` : '') + (k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || ''), (typeof extra === 'function' ? extra() : extra) || '')}
-      <div class="row" style="margin-top:14px">${i ? nav(i - 1, '← ' + S[i - 1][1]) : ''}<span style="margin-left:auto"></span>${i + 1 < S.length ? nav(i + 1, S[i + 1][1] + ' →') : save}</div></div>`).join('');
+      <div class="row" style="margin-top:14px">${i ? nav(i - 1, '← ' + S[i - 1][1]) : ''}<span style="margin-left:auto"></span>${i + 1 < S.length ? nav(i + 1, S[i + 1][1] + ' →') : noteHtml() + save}</div></div>`).join('');
 }
 export function cfgGoStep(k, quiet) {
   const ed = $('#cfg-editor .editor');
@@ -290,7 +292,7 @@ export function wireSteps() {
 
   document.addEventListener('focusin', ev => {
     const t = ev.target;
-    if (t.closest('#cfg-editor') && !t.closest('#cfg-ph, #cmdpanel') && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'))) cfgLastField = t;
+    if (t.closest('#cfg-editor') && !t.closest('#cfg-ph, #cmdpanel, #cfg-note') && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'))) cfgLastField = t;
   });
   document.addEventListener('mousedown', ev => { if (ev.target.closest('#cfg-editor [data-ph]') && !ev.target.closest('[data-cstep]')) ev.preventDefault(); });  // (the field keeps its cursor)
   document.addEventListener('click', ev => {

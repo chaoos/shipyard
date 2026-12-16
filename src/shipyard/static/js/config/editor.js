@@ -16,7 +16,7 @@ import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, parallelMarks, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
-import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet} from './steps.js';
+import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet, noteHtml} from './steps.js';
 import {staleNote} from './summary.js';
 import {cfgRootIs, cfgTest} from './test.js';
 export function renderCfgEditor() {
@@ -60,7 +60,8 @@ export function renderCfgEditor() {
       ${carry ? `<div class="banner info" style="margin:8px 0">From the form, not saved${comments ? ': the file\'s comments are not in it' : ''}. <a data-hback>The TOML as saved</a></div>` : ''}
       <p class="help">The ${what} as TOML: comments stay. The tables must all be <code>[${kind}.ID…]</code> of this one ${what}. The id (the table's key) is chosen once and never changes; its title can.</p>
       <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>
-      <div id="cfg-check" class="meta" role="status" aria-live="polite">checking…</div>`;
+      <div id="cfg-check" class="meta" role="status" aria-live="polite">checking…</div>
+      <div class="row" style="margin-top:8px">${noteHtml()}</div>`;
   } else if (kind === 'machines') {
     body = cfgStepsHtml(kind, isNew, {machine: `<div class="fields">
       ${titleFld(kind, id, f.title, isNew)}
@@ -249,13 +250,15 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       if (app.cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: r0.n || c.restore || null, restore_of: r0.of || c.restore_of || null, renames: c.renames || null};
       else body = {form: gatherForm(), restore: c.restore || null, restore_of: c.restore_of || null};
       if (name) Object.assign(body, {base: app.cfgBase, force});
+      const note = body.note = $('#cfg-note')?.value.trim() || null;
       const l = cfgDraft.last, stale = l && JSON.stringify(l.body) === JSON.stringify(cfgDraftBody()) ? staleNote(l.result) : '';  // (the draft of what is saved)
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
       app.cfgDirty = false; app.cfgShown = null; app.cfgRestore = null; app.cfgCarry = null;
       const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
       const some = xs => xs.slice(0, 5).join(', ') + (xs.length > 5 ? ` and ${xs.length - 5} more` : ''), of = k => (r.also || []).filter(a => a.kind === k).map(a => a.title);
       const also = r.also && r.also.length ? ` Also rewritten: ${[of('codes').length ? 'codes ' + some(of('codes')) : '', of('studies').length ? 'studies ' + some(of('studies')) : ''].filter(Boolean).join('; ')}.` : '';
-      toast(`Saved ${r.title}: ${r.file}.` + stale + moved + also, moved || also ? 8000 : stale ? 6000 : 3000);
+      const lost = note && !r.version ? ' Nothing changed: no new version, the note is not kept.' : '';
+      toast(`Saved ${r.title}: ${r.file}.` + stale + moved + also + lost, moved || also ? 8000 : stale || lost ? 6000 : 3000);
       await loadConfig();
       if (r.id !== name) go({view: 'config', kind, name: r.id, tab: app.cfgTab}, {push: false});  // (added: its id given, in place of the new one; on the tab it was saved from)
     } else if (what === 'delete') {
@@ -313,7 +316,11 @@ let cfgCarrying = false;  // (a switch on its way: the clicks meanwhile not)
 async function cfgSwitchTab(to) {
   const from = app.cfgTab, s = app.cfgSel;
   if (to === from || cfgCarrying || !s) return;
-  const go1 = () => { app.cfgTab = to; app.cfgShown = null; renderCfgEditor(); syncRoute(); };
+  const go1 = () => {  // (the note typed: on the other tab too)
+    const note = $('#cfg-note')?.value;
+    app.cfgTab = to; app.cfgShown = null; renderCfgEditor(); syncRoute();
+    if (note && $('#cfg-note')) $('#cfg-note').value = note;
+  };
   if (to === 'history' || from === 'history' || !cfgChanged()) { if (leaveCfg()) { app.cfgCarry = null; go1(); } return; }
   const {kind, name} = s, e = name ? cfgData[kind][name] : null, was = app.cfgCarry;
   const restore = app.cfgRestore ? {restore: app.cfgRestore.n, restore_of: app.cfgRestore.of || null}

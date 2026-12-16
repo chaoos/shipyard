@@ -237,7 +237,7 @@ class Editing(Impact):
                          "ended (or cancel them)")
 
   def save_entity(self, kind, name, form=None, raw=None, create=False, data=None, renames=None,
-                  origin=None, restore=None, restore_of=None, base=None, force=False) -> dict:
+                  origin=None, restore=None, restore_of=None, base=None, force=False, note=None) -> dict:
     """Create or change a machine or code (kind: machines, codes), from the page's form or as TOML.
     It goes into a file of its own, <config dir>/<kind>/<id>.toml (taken out of a file it shares
     with others); the whole configuration is checked before anything is written. Its id never changes (a new one
@@ -246,8 +246,9 @@ class Editing(Impact):
     (rename_history); an environment's runs too, and the codes and studies that name it are rewritten in the same
     write (rename_overrides), each a version of its own. What it would write, without writing: config_draft. Each
     save is a version of it (history): origin (default: TOML or form), restore: the version it restores (restore_of:
-    of a removed one, its history's key: the new one's history goes on from it). base: what the page had when it
-    opened it (entity_base): changed since (its file, another page), a Conflict, unless force."""
+    of a removed one, its history's key: the new one's history goes on from it), note: the user's (its first line,
+    up to 200 characters). base: what the page had when it opened it (entity_base): changed since (its file, another
+    page), a Conflict, unless force."""
     with self.lock:
       if not create and base and not force:
         self.check_base(kind, name, base)
@@ -269,8 +270,9 @@ class Editing(Impact):
         if create and restore_of:  # (restored from a removed one: that one's history goes on)
           self.history_rename(kind, restore_of, new)
         notes = [f"restored version {int(restore)}" + (f" of removed {what} {restore_of.split('~')[0]}" if restore_of else "")] if restore else []
-        self.history_saved(kind, new, "restore" if restore else "created" if create else origin or ("TOML" if raw is not None else "form"),
-                           "; ".join(notes) or None, {"TOML": text})
+        notes += [x[:200] for x in str(note or "").strip().splitlines()[:1]]
+        version = self.history_saved(kind, new, "restore" if restore else "created" if create else origin or ("TOML" if raw is not None else "form"),
+                                     "; ".join(notes) or None, {"TOML": text})
         for a in also:
           self.history_saved(a["kind"], a["name"], "rename", a["note"])
       moved = []
@@ -283,7 +285,7 @@ class Editing(Impact):
         if k or runs["moved"]:
           moved.append(f"{'environment ' + o if o else 'builds without environment'} → {n or '(none)'}: {k} builds, "
                        f"{runs['moved']} runs")
-      return {"name": new, "id": new, "title": after.title(kind, new), "file": str(target), "moved": moved,
+      return {"name": new, "id": new, "title": after.title(kind, new), "file": str(target), "moved": moved, "version": version,
               "also": [{k: a[k] for k in ("file", "kind", "name", "title", "why")} for a in also]}
 
   def renamed_parts(self, cfg: Config, after: Config, kind, name, renames) -> dict:
