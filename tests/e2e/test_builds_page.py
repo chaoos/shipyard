@@ -877,6 +877,7 @@ class StaleShownTest(PageTest):
     pg = self.open("")
     btn = pg.locator("#build-stale")
     expect(btn).to_have_text("Update all stale (3)")
+    expect(btn).to_have_class(re.compile(r"\bprimary\b"))  # (something to update)
     sent = []
     pg.route("**/api/build", lambda r: (sent.append(r.request.post_data_json),
                                         r.fulfill(json={"ids": []})))
@@ -891,6 +892,7 @@ class StaleShownTest(PageTest):
     pg.locator('#mchips [data-mst="failed"]').click()
     expect(btn).to_have_text("Update stale shown")
     expect(btn).to_be_disabled()
+    expect(btn).not_to_have_class(re.compile(r"\bprimary\b"))
 
   def test_recent_follows_the_filter(self):
     pg = self.open("")

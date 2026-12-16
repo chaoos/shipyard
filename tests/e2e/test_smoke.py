@@ -39,6 +39,7 @@ class SmokeTest(PageTest):
     expect(pg.locator("#v-builds")).to_be_visible()
     expect(pg.locator("#v-builds")).to_contain_text("demo")
     self.assertNoJunk(pg, "builds")
+    expect(pg.locator("#build-stale")).not_to_have_class(re.compile(r"\bprimary\b"))  # (nothing stale)
     self.assertNoStraySub(pg, "builds")
     pg.locator("#matrix td.cell").first.click()
     expect(pg.locator("#detail h3")).to_be_visible()

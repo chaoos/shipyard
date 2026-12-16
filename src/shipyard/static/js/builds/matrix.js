@@ -347,6 +347,7 @@ export function renderMatrix({poll = false} = {}) {
   paint($('#rchecked'), remChecking.size ? `checking remotes: ${remCheckTotal - remChecking.size} of ${remCheckTotal}…`
     : s.remotes_checked ? `remotes checked ${agoT(s.remotes_checked)}` : '');  // (anew only when it changed: its tooltip stays)
   $('#build-stale').disabled = !n;
+  $('#build-stale').classList.toggle('primary', n > 0);
   $('#build-stale').textContent = (filtering ? 'Update stale shown' : 'Update all stale') + (n ? ` (${n})` : '');
   // (off until the state is there, with no code to check, and while checking: as pulse left it)
   const rb = $('#check-remotes'), remotes = s.rows.some(x => x.remote && ['branch', 'tag'].includes(x.remote.kind));
