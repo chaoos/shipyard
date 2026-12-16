@@ -145,11 +145,17 @@ def like(titles, kind, id, pat) -> bool:
 
 
 def like_target(titles, t, pat) -> bool:
-  """A target (M%E) matches a glob: its machine's, MACHINE%ENV (the environment as written), or of the whole."""
-  m, _, e = t.partition("%")
-  pm, sep, pe = pat.rpartition("%")
-  return (like(titles, "machines", m, pat) or fnmatch.fnmatchcase(t, pat) or fnmatch.fnmatchcase(target_title(titles, t), pat)
-          or bool(sep) and like(titles, "machines", m, pm) and fnmatch.fnmatchcase(e, pe))
+  """A target (M%E) matches a glob: its machine's, or of the whole, as *alps*gnu: what of it the title has in any case,
+  the environment as written."""
+  m, sep, e = t.partition("%")
+  if like(titles, "machines", m, pat) or fnmatch.fnmatchcase(t, pat):
+    return True
+  title = title_of(titles, "machines", m)
+  if not sep or title == m:
+    return False
+  parts = re.findall(r"\[!?\]?[^\]]*\]|.", pat, re.S)  # (where the title ends in it: before a part that has the %, or within a *)
+  return any(fnmatch.fnmatchcase(title.casefold(), "".join(parts[:i + (x == "*")]).casefold()) and fnmatch.fnmatchcase(sep + e, "".join(parts[i:]))
+             for i, x in enumerate(parts))
 
 
 def t_ok(t, c, titles=None) -> bool:

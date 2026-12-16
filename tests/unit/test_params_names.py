@@ -253,6 +253,10 @@ class TitledSpecTest(unittest.TestCase):
     cell, own = {"code": "7", "machine": "3%gnu", "variant": "dbg"}, {"code": "demo", "machine": "local%gnu", "variant": "dbg"}
     for t in (("quda", None, None), ("qU*", None, None), (None, "daint*", None), (None, "daint gpu%gnu", None), (None, "*gpu%g*", "dbg")):
       self.assertTrue(t_ok(t, cell, titles), t)
+    for pat in ("*daint*gnu", "DAINT*gnu", "daint gpu?g*", "*gpu[%]gnu", "*nu"):  # (into the environment, without a %)
+      self.assertTrue(t_ok((None, pat, None), cell, titles), pat)
+    for t in ((None, "*daint*GNU", None), (None, "*daint*cray", None), (None, "*daint*gnu", None, "3")):
+      self.assertFalse(t_ok(t[:3], {**cell, "machine": t[3]} if t[3:] else cell, titles), t)
     for t in ((None, "daint gpu%GNU", None), (None, "3%GNU", None), ("quda", None, "DBG")):
       self.assertFalse(t_ok(t, cell, titles), t)
     for t in (("Demo", None, None), (None, "Local", None), (None, "LOCAL%gnu", None)):  # (no title: the id)
