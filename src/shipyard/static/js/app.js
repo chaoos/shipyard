@@ -26,7 +26,7 @@ export const app = {
   cmdPicked: false,  // (the build of 'Values of' and Commands chosen by hand: it no longer follows the block being edited, until another code)
   cfgDraftRes: null,  // (the draft check's last answer, of the form or TOML: config/draft.js)
   cfgDraftSteps: new Map(),  // (the steps with what that answer says fails or Save refuses: their '!', step → its first message)
-  cfgFocus: null,  // (the list's item just opened: the focus to its editor's heading once drawn, nav.js focusPicked)
+  cfgFocus: null,  // (the list's item just opened, {a, keys: by keyboard}: the focus to its editor's heading once drawn, nav.js focusPicked)
   cfgPrefill: null,  // (a new machine's first fields, from the first run's Add this computer: {title, focus}, config/editor.js)
   envSeq: 0,  // (an environment's build block and its run block share an id: data-envid)
   titles: {machines: {}, codes: {}},  // (the names shown of machines and codes, by id: lib/names.js)

@@ -400,10 +400,10 @@ export function wireConfigEditor() {
       if (!plainClick(ev)) return;
       ev.preventDefault();
       if (cfgChanged()) { if (!leaveCfg()) return; app.cfgCarry = null; app.cfgShown = null; renderCfgEditor(); }
-      focusPicked(li); return;
+      focusPicked(li, ev); return;
     }
     if (li && !leaveCfg()) { ev.preventDefault(); return; }
-    if (lr && s && s.name && lr.kind === s.kind && plainClick(ev)) { ev.preventDefault(); if (go({...lr, step: app.cfgStep})) focusPicked(li); return; }  // (another machine, another code: on the same step)
+    if (lr && s && s.name && lr.kind === s.kind && plainClick(ev)) { ev.preventDefault(); if (go({...lr, step: app.cfgStep})) focusPicked(li, ev); return; }  // (another machine, another code: on the same step)
     const rh = t.closest('[data-renamed-hide]');
     if (rh) { renamedHide(rh.dataset.renamedHide); return; }
     const first = t.closest('#cfg-editor [data-cfg-first]');

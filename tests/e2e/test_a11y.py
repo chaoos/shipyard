@@ -381,3 +381,130 @@ class TitleCountsTest(PageTest):
     expect(pg).to_have_title("✕1 Builds — Shipyard")
     pg.locator('#matrix td.cell[data-code="slow"] a.cl').click()
     expect(pg).to_have_title("slow@local%default · Builds — Shipyard")  # (looked at)
+
+
+class SidebarTest(PageTest):
+  """The header's tabs and the lists of studies, machines and codes: landmarks with a name, the one open said (aria-current),
+  one stop of the Tab key; one opened by keyboard: the focus on the heading of what it shows, by the mouse: in the list."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study("demo2")
+    sb.add_study("gone1")
+
+  def item(self, pg, at):
+    return pg.locator(f'.list a.item[href="#/{at}"]')
+
+  def inside(self, pg, box):
+    return pg.evaluate("box => document.querySelector(box).contains(document.activeElement)", box)
+
+  def poll(self, pg):
+    page_modules(pg)
+    pg.evaluate("async () => { await shipyard.refresh(true); await shipyard.loadRun(); await shipyard.loadConfig(true); }")
+
+  def test_landmarks(self):
+    pg = self.open("#/runs/demo", wait="#run-list a.item.on")
+    expect(pg.locator('header nav[aria-label="Views"]')).to_have_count(1)
+    for on, off in (("run", "builds"), ("config", "run"), ("builds", "config")):
+      pg.locator(f"#nav-{on}").click()
+      expect(pg.locator(f"#nav-{on}")).to_have_attribute("aria-current", "page")
+      self.assertIsNone(pg.locator(f"#nav-{off}").get_attribute("aria-current"))
+    for name, at, box in (("Studies", "runs/demo", "#run-list"), ("Configuration", "config/codes/demo", "#cfg-list")):
+      pg = self.open(f"#/{at}", wait=f"{box} a.item.on")
+      expect(pg.get_by_role("navigation", name=name, exact=True)).to_have_id(box[1:])
+      expect(pg.locator(f"{box} [aria-current]")).to_have_count(1)
+      expect(self.item(pg, at)).to_have_attribute("aria-current", "page")
+
+  def test_study_by_keyboard(self):
+    """Enter on a study: the focus on its heading (its data in, a poll: there still), Tab goes on in it; Escape: on the item."""
+    pg = self.open("#/runs/demo", wait="#run-view [data-rtab]")
+    self.item(pg, "runs/demo").focus()
+    pg.keyboard.press("ArrowDown")
+    expect(self.item(pg, "runs/demo2")).to_be_focused()
+    expect(pg.locator('#run-list a.item[href][tabindex="0"]')).to_have_count(1)
+    pg.keyboard.press("Enter")
+    expect(pg).to_have_url(re.compile("#/runs/demo2$"))
+    head = pg.locator("#run-view h3").first
+    expect(head).to_contain_text("demo2")
+    expect(head).to_be_focused()
+    pg.wait_for_selector("#run-view [data-rtab]")
+    expect(head).to_be_focused()
+    self.poll(pg)
+    expect(head).to_be_focused()
+    expect(self.item(pg, "runs/demo2")).to_have_attribute("aria-current", "page")
+    pg.keyboard.press("Tab")
+    self.assertTrue(self.inside(pg, "#run-view"))
+    self.poll(pg)
+    self.assertTrue(self.inside(pg, "#run-view"))
+    self.item(pg, "runs/demo2").focus()
+    pg.keyboard.press("Enter")  # (the one open already)
+    expect(head).to_be_focused()
+    pg.keyboard.press("Escape")
+    expect(self.item(pg, "runs/demo2")).to_be_focused()
+
+  def test_by_mouse(self):
+    """A click: the focus stays in the list, on the item as drawn anew, with no frame; the arrows go on from there."""
+    for at, to, after in (("runs/demo", "runs/demo2", "ArrowUp"), ("config/codes/demo", "config/machines/local", "ArrowDown")):
+      pg = self.open(f"#/{at}", wait=".list a.item.on")
+      self.item(pg, to).click()
+      expect(self.item(pg, to)).to_have_attribute("aria-current", "page")
+      pg.wait_for_selector("#run-view [data-rtab]" if "runs" in at else '#cfg-editor h3:has-text("local")')
+      self.poll(pg)
+      expect(self.item(pg, to)).to_be_focused()
+      self.assertEqual(self.item(pg, to).evaluate("e => getComputedStyle(e).outlineStyle"), "none")
+      pg.keyboard.press(after)
+      self.assertEqual(pg.evaluate("document.activeElement.matches('.list a.item[href]:not(.on)')"), True)
+
+  def test_config_by_keyboard(self):
+    pg = self.open("#/config/codes/demo", wait="#cfg-editor .csteps")
+    self.item(pg, "config/machines/local").focus()
+    pg.keyboard.press("Enter")
+    head = pg.locator("#cfg-editor h3").first
+    expect(head).to_contain_text("local")
+    expect(head).to_be_focused()
+    expect(pg.locator("#cfg-list a.item.on")).to_have_attribute("aria-current", "page")
+    pg.keyboard.press("Tab")
+    self.assertTrue(self.inside(pg, "#cfg-editor"))
+
+  def test_pick_refused(self):
+    """Changes not saved, kept: the focus stays in the list, also after the next poll. One gone on from before its data
+    came: the focus where it is."""
+    pg = self.open("#/config/codes/demo", wait="#cfg-editor .csteps")
+    pg.locator('#cfg-editor [data-f="description"]').fill("changed")
+    self.item(pg, "config/machines/local").focus()
+    pg.once("dialog", lambda d: d.dismiss())
+    pg.keyboard.press("Enter")
+    expect(pg).to_have_url(re.compile("#/config/codes/demo$"))
+    self.poll(pg)
+    expect(self.item(pg, "config/machines/local")).to_be_focused()
+
+  def test_pick_overtaken(self):
+    pg = self.open("#/config/codes/demo", wait="#cfg-editor .csteps")
+    held = []
+    pg.route("**/api/config", lambda r: held.append(r))
+    self.item(pg, "config/machines/local").focus()
+    pg.keyboard.press("Enter")
+    expect(pg).to_have_url(re.compile("#/config/machines/local"))
+    pg.locator("#nav-run").focus()
+    pg.evaluate("history.back()")
+    expect(pg).to_have_url(re.compile("#/config/codes/demo$"))
+    self.sb.wait_for(lambda: pg.wait_for_timeout(50) or len(held) > 1, 10, msg="both loads asked for")
+    for r in held:
+      r.continue_()
+    pg.unroute("**/api/config")
+    expect(pg.locator("#cfg-editor h3").first).to_contain_text("demo")
+    self.poll(pg)
+    expect(pg.locator("#nav-run")).to_be_focused()
+
+  def test_deleted(self):
+    """A removed study under Deleted: a stop of its own, Enter opens its history."""
+    self.sb.post("/api/study/gone1/delete", {})
+    pg = self.open("#/runs", wait="#run-list details.cfgdel")
+    pg.locator("#run-list details.cfgdel summary").focus()
+    pg.keyboard.press("Enter")
+    gone = pg.locator('#run-list [data-hdel][data-hkey*="gone1"]').first
+    expect(gone).to_have_attribute("tabindex", "0")
+    pg.keyboard.press("Tab")
+    expect(gone).to_be_focused()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#vhist-dlg h4")).to_contain_text("gone1")

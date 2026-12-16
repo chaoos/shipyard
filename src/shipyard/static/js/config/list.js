@@ -2,7 +2,6 @@
 import {app} from '../app.js';
 import {progBar} from '../builds/detail.js';
 import {deletedHtml} from '../history.js';
-import {focusIn} from '../lib/keys.js';
 import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {isTextEntry, paint} from '../lib/paint.js';
@@ -10,7 +9,7 @@ import {listReveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, agoT, api, asBtn, closeBtn, esc, fileHtml, fmtMem, ico, mdLine, mdPlain, nfmt, setHome, shortPath} from '../lib/util.js';
 import {connLost, outage} from '../live.js';
-import {go, view} from '../nav.js';
+import {go, pickShown, view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
 import {nOf} from './summary.js';
@@ -29,9 +28,9 @@ export async function loadConfig(poll = false, got = null) {  // (poll: from a p
     return go({view: 'config', kind: s.kind}, {push: false});
   }
   renderCfgList(poll); renderCfgEditor();
-  const from = app.cfgFocus;  // (an item of the list opened: nav.js focusPicked)
+  const p = app.cfgFocus;  // (an item of the list opened: nav.js focusPicked)
   app.cfgFocus = null;
-  if (from && view === 'config' && !isTextEntry(document.activeElement)) focusIn($('#cfg-editor'), {opener: from, show: true});
+  if (p && view === 'config' && !isTextEntry(document.activeElement)) pickShown($('#cfg-editor'), p);
 }
 
 let listKey = null;  // (the one chosen when the list was last brought to it: another chosen, the list is again)
@@ -50,7 +49,7 @@ function renderCfgList(poll) {
   // (where Tab stops in the list, the arrows from there: the one chosen, else the first; lib/keys.js)
   const s = app.cfgSel, ms = inOrder(d.machines, d.order.machines), cs = inOrder(d.codes, d.order.codes), isOn = (kind, n) => !!s && s.kind === kind && s.name === n;
   const all = [...ms.map(([n]) => ['machines', n]), ...cs.map(([n]) => ['codes', n])], [sk, sn] = all.find(x => isOn(...x)) || all[0] || [];
-  const item = (kind, n, e) => `<a class="item ${isOn(kind, n) ? 'on' : ''}" tabindex="${kind === sk && n === sn ? 0 : -1}" href="#/config/${kind}/${esc(n)}" title="${esc(tipOf(kind, n, e.form))}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
+  const item = (kind, n, e) => `<a class="item ${isOn(kind, n) ? 'on' : ''}"${isOn(kind, n) ? ' aria-current="page"' : ''} tabindex="${kind === sk && n === sn ? 0 : -1}" href="#/config/${kind}/${esc(n)}" title="${esc(tipOf(kind, n, e.form))}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
       <span class="meta">${esc(metaOf(kind, e.form))}</span></a>`;
   paint($('#cfg-list'), `
     <h4>${ico('machine')}Machines <button class="small" data-cfg-new="machines">+ New</button></h4>

@@ -513,7 +513,7 @@ class KeyboardTest(PageTest):
         pg.keyboard.press("Escape")
         expect(item(other)).to_be_focused()
         expect(item(other)).to_have_attribute("tabindex", "0")
-        item(other).click()  # (the one shown already: its heading too)
+        pg.keyboard.press("Enter")  # (the one shown already: its heading too; by the mouse: test_a11y.py SidebarTest)
         expect(pg.locator(f"{pane} h3").first).to_be_focused()
 
 class ThemeTest(PageTest):

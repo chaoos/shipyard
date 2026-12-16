@@ -8,7 +8,7 @@ import {KINDS, cleanLoad, loadConfig} from './config/list.js';
 import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
-import {focusIn, openedElsehow} from './lib/keys.js';
+import {focusIn, headOf, openedElsehow} from './lib/keys.js';
 import {isFailed} from './lib/load.js';
 import {cT, tT, titleOf} from './lib/names.js';
 import {reveal} from './lib/reveal.js';
@@ -220,7 +220,7 @@ function applyRunId(r) {
 function applyRoute(r, {load = true} = {}) {
   if (r.view === 'unknown') { toast(`No such page: #${r.raw}`, {kind: 'error'}); return go({view: 'builds'}, {push: false, load}); }
   if (r.view === 'runid') return applyRunId(r);
-  app.runIdWait = null;
+  app.runIdWait = null; app.cfgFocus = null;  // (gone on since: the item's opened before takes no focus)
   if ($('#batch-note')) saveNote();  // (being typed, not left: by Back)
   let switched = false, another = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
   app.reveal = null;  // (a cell's route sets it: brought into sight once drawn)
@@ -312,13 +312,20 @@ function onLink(ev) {
   if (!a || a.target) return;
   ev.preventDefault();
   const item = a.matches('.list a.item');  // (asked before: drawn anew, this one is in no list)
-  if (go(parseRoute(a.getAttribute('href'))) && item) focusPicked(a);
+  if (go(parseRoute(a.getAttribute('href'))) && item) focusPicked(a, ev);
 }
-// An item of a list opened: the focus on the heading of what it shows, Tab goes on there (not again from the top, the
-// item as drawn anew). The configuration's is drawn once its data is in: then (config/list.js loadConfig)
-export function focusPicked(a) {
-  if (view === 'config' && !app.cfgShown) app.cfgFocus = a;
-  else focusIn($(view === 'config' ? '#cfg-editor' : '#run-view'), {opener: a, show: true});
+// An item of a list opened by keyboard (a click of no mouse button: ev.detail 0): the focus on the heading of what it
+// shows, Tab goes on there (not again from the top, the item as drawn anew); by the mouse: only that heading in sight, the
+// focus stays in the list. The configuration's is drawn once its data is in: then (config/list.js loadConfig)
+export function focusPicked(a, ev) {
+  if (view === 'config' && !app.cfgShown) app.cfgFocus = {a, keys: !ev.detail};
+  else pickShown($(view === 'config' ? '#cfg-editor' : '#run-view'), {a, keys: !ev.detail});
+}
+export function pickShown(panel, {a, keys}) {
+  if (keys) return focusIn(panel, {opener: a, show: true});
+  openedElsehow(panel.id);
+  const h = headOf(panel);
+  if (h) reveal(h);
 }
 
 export function startNav() {

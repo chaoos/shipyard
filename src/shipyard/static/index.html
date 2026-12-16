@@ -18,7 +18,7 @@
 <body>
 <header>
   <span class="brand"><img src="/icon.svg" alt="">Shipyard</span>
-  <nav><a href="#" id="nav-builds">Builds</a><a href="#/runs" id="nav-run">Runs</a><a href="#/config" id="nav-config">Configuration</a></nav>
+  <nav aria-label="Views"><a href="#" id="nav-builds">Builds</a><a href="#/runs" id="nav-run">Runs</a><a href="#/config" id="nav-config">Configuration</a></nav>
   <span class="cfg" id="cfg"></span>
   <span id="notoken" hidden></span>
   <span id="conns"></span>
@@ -42,12 +42,12 @@
 </main>
 <main id="v-run" hidden>
   <div id="run-banner"></div>
-  <div class="cfg-grid"><div class="list" id="run-list" data-roving="a.item[href]"><div class="lhead"><h4 id="run-h4"></h4><input id="run-q" type="search" placeholder="filter" aria-label="Filter the studies: name, title, code, machine" autocomplete="off" spellcheck="false"></div>
+  <div class="cfg-grid"><div class="list" id="run-list" role="navigation" aria-label="Studies" data-roving="a.item[href]"><div class="lhead"><h4 id="run-h4"></h4><input id="run-q" type="search" placeholder="filter" aria-label="Filter the studies: name, title, code, machine" autocomplete="off" spellcheck="false"></div>
     <div id="run-items"><p class="meta pulse" role="status">loading…</p></div></div><div id="run-view"></div></div>
 </main>
 <main id="v-config" hidden>
   <div id="cfg-banner"></div>
-  <div class="cfg-grid"><div class="list" id="cfg-list" data-roving="a.item[href]"><p class="meta pulse" role="status">loading…</p></div><div id="cfg-editor"></div></div>
+  <div class="cfg-grid"><div class="list" id="cfg-list" role="navigation" aria-label="Configuration" data-roving="a.item[href]"><p class="meta pulse" role="status">loading…</p></div><div id="cfg-editor"></div></div>
 </main>
 <div id="pop"></div>
 <div id="toasts" class="toasts"></div>
