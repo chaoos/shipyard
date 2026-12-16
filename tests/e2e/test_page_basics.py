@@ -478,6 +478,9 @@ class KeyboardTest(PageTest):
       pg.keyboard.press(key)
       expect(rows.first).to_have_attribute("data-id", str(first))
       self.assertEqual(th.get_attribute("aria-sort"), way)
+    self.build()  # (the table drawn anew: still on its header)
+    expect(rows).to_have_count(3)
+    expect(th).to_be_focused()
 
   def test_list_of_studies_and_of_the_configuration(self):
     """The arrows go from item to item, Enter opens one: the focus on its heading; Escape there: back on the item."""
