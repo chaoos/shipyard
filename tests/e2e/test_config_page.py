@@ -1558,8 +1558,9 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     for bt in ("Debug", "Release"):
       self.field(pg, "build", "build_type").fill(bt)
       expect(pg.locator("#cfg-unsaved")).to_be_visible()
+      pg.locator(EDITOR).evaluate("e => { e.dataset.was = 1; }")
       self.save(pg)
-      expect(pg.locator("#cfg-unsaved")).to_be_hidden()  # (drawn anew, as saved)
+      expect(pg.locator(f"{EDITOR}[data-was]")).to_have_count(0)  # (drawn anew, as saved: what is typed before that is lost)
     self.assertEqual([v["n"] for v in self.history("codes", "cmpcode")], [3, 2, 1])
     self.tab(pg, "history")
     hist = pg.locator(f"{EDITOR} .vhist")

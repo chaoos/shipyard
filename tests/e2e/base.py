@@ -97,6 +97,7 @@ class PageTest(ServerTest):
   def tearDown(self):
     for pg in self.pages:
       errors = pg.errors
+      pg.unroute_all(behavior="ignoreErrors")  # (a poll's answer a handler still has: it would fail the next test)
       pg.close()
       self.assertEqual(errors, [], "JavaScript errors on the page")
 
