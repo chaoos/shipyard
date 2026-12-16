@@ -15,14 +15,14 @@ import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc} from '../lib/util.js';
 import {cedPaint} from '../lib/widgets.js';
 import {go, syncRoute, view} from '../nav.js';
-import {plotDirty} from '../plot/data.js';
-import {leavePlot, loadPlotData, rerenderPlot} from '../plot/tab.js';
+import {plotsDirty} from '../plot/data.js';
+import {leavePost, loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {batchShown} from './batches.js';
 import {loadDataTab} from './data.js';
 import {deletable, deleteRuns} from './delete.js';
 import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
 import {ofBatch, repSay} from './facts.js';
-import {leavePost, loadPost, loadPostPreview, postDirty, scheduleOutMatches} from './post.js';
+import {loadPost, loadPostPreview, postDirty, scheduleOutMatches} from './post.js';
 import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
@@ -60,8 +60,7 @@ export function wireFormFocus() {
 export async function showRunTab(tab) {
   if (app.runTab === 'settings' && tab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return false;
   if (app.runTab === 'settings' && tab !== 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
-  if (app.runTab === 'process' && tab !== 'process' && tab !== 'plot' && !leavePost()) return false;
-  if (app.runTab === 'plot' && tab !== 'plot' && tab !== 'process' && !leavePlot()) return false;
+  if (['process', 'plot'].includes(app.runTab) && !['process', 'plot'].includes(tab) && !leavePost()) return false;
   app.runTab = tab; syncRoute();
   if (tab === 'settings' && app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
   if (tab === 'process' && (!app.runPost || app.runPost.name !== app.runSel)) { renderRun(); await loadPost(); return true; }
@@ -486,7 +485,7 @@ export function wireRunView() {
         const chosen = app.runData ? app.runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant, b.code]) : [];
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/build`, chosen.length ? {repin, builds: chosen} : {repin, points, on});
         toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
-        if (app.runSel === name && app.runTab === tab && !formDirty() && !postDirty() && !plotDirty()) { app.runTab = 'builds'; syncRoute(); }  // (gone elsewhere meanwhile, or changes not saved: it stays)
+        if (app.runSel === name && app.runTab === tab && !formDirty() && !postDirty() && !plotsDirty()) { app.runTab = 'builds'; syncRoute(); }  // (gone elsewhere meanwhile, or changes not saved: it stays)
       } else if (act === 'again1') {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'again', runs: [one.run.id]});
         queued(r);

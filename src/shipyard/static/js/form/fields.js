@@ -4,9 +4,9 @@ import {buildT, cT, msgT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {$, esc, mdHtml, same} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
-import {leavePlot} from '../plot/tab.js';
+import {leavePost} from '../plot/tab.js';
 import {showScriptUnit} from '../runs/events.js';
-import {leavePost, loadPost} from '../runs/post.js';
+import {loadPost} from '../runs/post.js';
 import {loadStudyForm, runToml} from '../runs/study.js';
 import {renderRun} from '../runs/view.js';
 import {jobToggle, jobsOf} from './jobs.js';
@@ -75,8 +75,7 @@ export const jobErrs = p => !p || p.error ? [] : [...new Set([...(p.runs || []).
 export async function errGo(sp) {  // (Settings, the form, the field: the line or the placeholder selected)
   if (sp.pp) return ppGo(sp.pp, sp.ppfile);
   if (app.runTab !== 'settings' && !(app.runData && app.runData.error)) {
-    if (app.runTab === 'process' && !leavePost()) return;
-    if (app.runTab === 'plot' && !leavePlot()) return;
+    if (['process', 'plot'].includes(app.runTab) && !leavePost()) return;
     app.runTab = 'settings'; syncRoute();
     if (app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
     renderRun();

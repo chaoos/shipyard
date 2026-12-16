@@ -305,6 +305,53 @@ class LateTest(PageTest):
         self.assertEqual(len(asked), 1, asked)
         self.tab(pg, "process")
 
+  def test_plots_discarded(self):
+    """Plots changed, not saved: leaving for another tab, study or view asks (refused: they stay; discarded: gone, not
+    asked again), not for Post-process and back; those and the post-processing: one question."""
+    pg = self.open("#/runs/one/plot", wait="#pl .plotcard")
+    asked, answer, cards = [], {"accept": False}, pg.locator("#pl .plotcard")
+    pg.on("dialog", lambda d: (asked.append(d.message), d.accept() if answer["accept"] else d.dismiss()))
+    n = cards.count()
+
+    def edit():
+      pg.locator("#pl [data-pladd]").select_option("free")
+      expect(cards).to_have_count(n + 1)
+      asked.clear()
+
+    other = pg.locator('#run-list a.item[href="#/runs/two"]')
+    edit()
+    self.tab(pg, "process")
+    self.tab(pg, "plot")
+    expect(cards).to_have_count(n + 1)
+    self.assertEqual(asked, [])
+    for leave in (other, pg.locator("#nav-builds"), pg.locator('[data-rtab="runs"]')):
+      leave.click()
+      expect(cards).to_have_count(n + 1)
+    self.assertEqual(asked, ["Discard the changes you have not saved?"] * 2 + ["Discard the plots you have not saved?"])
+    self.tab(pg, "process")
+    pg.locator("[data-pptog]").click()
+    pg.locator(NAME).fill("nope")
+    pg.locator('[data-rtab="runs"]').click()
+    self.assertEqual(asked[3:], ["Discard the post-processing and the plots you have not saved?"])
+    answer["accept"] = True
+    for what, leave in (("a tab", lambda: self.tab(pg, "runs")),
+                        ("another study", lambda: (other.click(), expect(pg.locator("#run-view h3").first).to_contain_text("Study two"),
+                                                   pg.go_back(), expect(pg.locator("#run-view h3").first).to_contain_text("Study one"))),
+                        ("another view", lambda: (pg.locator("#nav-builds").click(), expect(pg.locator("#v-builds")).to_be_visible(),
+                                                  pg.go_back(), expect(pg.locator("#v-run")).to_be_visible()))):
+      with self.subTest(way=what):
+        self.tab(pg, "plot") if what == "a tab" else edit()
+        asked.clear()
+        leave()
+        self.assertEqual(len(asked), 1, asked)
+        self.tab(pg, "plot")
+        expect(cards).to_have_count(n)
+        expect(pg.locator("[data-plsave]")).to_be_disabled()
+        self.tab(pg, "process")
+        self.tab(pg, "runs")
+        self.tab(pg, "plot")
+        self.assertEqual(len(asked), 1, asked)
+
   def test_settings_discarded(self):
     """Settings left for another view, or by the URL for another of its tabs, with Discard: as saved on coming back."""
     pg = self.open("#/runs/one/settings", wait=TITLE)

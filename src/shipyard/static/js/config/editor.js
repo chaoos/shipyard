@@ -9,7 +9,7 @@ import {formatRoute, parseRoute} from '../lib/route.js';
 import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} from '../lib/util.js';
-import {canLeave, go, syncRoute, view} from '../nav.js';
+import {canLeave, dirtyHere, go, syncRoute, view} from '../nav.js';
 import {BS, bsDetect, bsMode, bsOfferNow} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
@@ -462,5 +462,5 @@ export function wireConfigEditor() {
       s.remove(); validateCfg(); byMatchAll();
     }
   });
-  window.addEventListener('beforeunload', ev => { if ((view === 'config' && cfgChanged()) || (view === 'run' && app.runFormDirty)) { ev.preventDefault(); ev.returnValue = ''; } });
+  window.addEventListener('beforeunload', ev => { if (dirtyHere()) { ev.preventDefault(); ev.returnValue = ''; } });
 }

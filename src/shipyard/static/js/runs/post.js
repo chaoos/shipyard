@@ -66,12 +66,6 @@ export function discardPost() {
   clearTimeout(P.timer); P.seq++;  // (what is on its way was of them)
   Object.assign(P, {form: {...JSON.parse(P.orig), codes: P.form.codes}, exOpen: [], focus: null, out: null, err: null, busy: false, pending: false});
 }
-// Leaving Post-process: its changes not saved asked first; false: refused
-export function leavePost() {
-  if (postDirty() && !confirm('Discard the post-processing you have not saved?')) return false;
-  discardPost();
-  return true;
-}
 export async function loadPost() {
   const name = app.runSel, P = app.runPost = {name, busy: true, file: 'stdout', run: null, seq: 0};
   try {

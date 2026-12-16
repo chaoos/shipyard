@@ -17,7 +17,6 @@ import {toast, toastError} from '../lib/toast.js';
 import {$, MEANWHILE, agoT, api, badge, conflictHtml, esc, fmtWhen, ico, same} from '../lib/util.js';
 import {connLost, outage, refreshSoon} from '../live.js';
 import {dirtyHere, go, view} from '../nav.js';
-import {plotDirty} from '../plot/data.js';
 import {loadDataTab, loadResults} from './data.js';
 import {RUN_FAILED, pointOf} from './facts.js';
 import {brRefresh, loadRunLog, renderRun, renderRunAround, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
@@ -134,7 +133,7 @@ export async function loadRun(now) {
   renderRunList({poll: !now});  // (now: asked for, not a poll's)
   // (a failure drawn in place of the form, Post-process or Plot, as the poll found it, and they again once it is over:
   // unless changes not saved are there)
-  const failing = (wasFailed || isFailed(app.runData)) && !dirtyHere() && !plotDirty();
+  const failing = (wasFailed || isFailed(app.runData)) && !dirtyHere();
   const form = app.runSel && !failing && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error));  // (the form, Post-process, Plot: only when asked)
   if (!now && !reload && (form || typing || (key === app.runShown && !running))) return;
   app.runShown = key;

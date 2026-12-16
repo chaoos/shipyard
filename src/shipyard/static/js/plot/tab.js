@@ -5,9 +5,9 @@ import {toast, toastError} from '../lib/toast.js';
 import {$, api, badge, closeBtn, esc, itemsHtml} from '../lib/util.js';
 import {dataNow, paintDataBar} from '../runs/data.js';
 import {runsN} from '../runs/facts.js';
-import {dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
+import {discardPost, dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText} from '../runs/study.js';
-import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown} from './data.js';
+import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown, plotsDirty} from './data.js';
 import {plotDownload} from './export.js';
 import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotScale, unitOf} from './svg.js';
 // --- the tab ---
@@ -29,6 +29,7 @@ function plotDefaults(tpl) {  // (new plots from a template: what the study's ru
   if (tpl === 'throughput') return [{...base, name: uniq('throughput'), y: [rate], as: 'per_x', scaling: 'strong', x_scale: 'log', ideal: true}];
   return [{...base, name: uniq('plot'), y: [time], as: 'value', scaling: 'strong', ideal: false}];
 }
+const plotSaid = () => plotsDirty() ? 'not saved yet: saving writes the plots into study.toml' : plotDirty() ? 'shown with other repeats than saved: Save keeps them so' : app.runPlot.plots.length ? 'as saved' : '';
 export function plotTabHtml() {
   if (app.runSel && !app.runNew && (!app.runPost || app.runPost.name !== app.runSel)) setTimeout(loadPost, 0);  // (another study: its own)
   if (!app.runPost || app.runPost.name !== app.runSel || !app.runPost.form || !app.runPlot || app.runPlot.name !== app.runSel) {
@@ -38,7 +39,7 @@ export function plotTabHtml() {
   const o = app.runPlot.out, dirty = plotDirty();
   const head = `<div class="row" style="margin:8px 0"><button class="primary${app.runPlot.saving ? ' busy' : ''}" data-plsave ${dirty && !app.runPlot.saving ? '' : 'disabled'}>Save</button>
     <button data-plrevert ${dirty ? '' : 'disabled'}>Revert</button>
-    <span class="meta">${dirty ? 'not saved yet: saving writes the plots into study.toml' : app.runPlot.plots.length ? 'as saved' : ''}</span>
+    <span class="meta">${plotSaid()}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
     ${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
     <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: ${plotCurrent() ? 'the completed runs in the results' : 'the runs chosen (Data above)'}${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
@@ -155,7 +156,7 @@ function plotCardAnew(i) {
 function updatePlotHead() {
   const sv = $('[data-plsave]'), rv = $('[data-plrevert]'), dirty = plotDirty();
   if (sv) sv.disabled = !dirty || app.runPlot.saving; if (rv) rv.disabled = !dirty;
-  const m = sv && sv.parentElement.querySelector('.meta'); if (m) m.textContent = dirty ? 'not saved yet: saving writes the plots into study.toml' : app.runPlot.plots.length ? 'as saved' : '';
+  const m = sv && sv.parentElement.querySelector('.meta'); if (m) m.textContent = plotSaid();
 }
 export async function loadPlotData() {
   if (!app.runPost || !app.runPost.form || !app.runPlot || app.runPlot.name !== app.runSel) return;
@@ -171,16 +172,15 @@ export async function loadPlotData() {
   if (seq !== app.runPlot.seq || app.runTab !== 'plot') return;
   app.runPlot.busy = false; app.runPlot.out = out; rerenderPlot(); paintDataBar();
 }
-// The changes not saved gone (Revert, or leaving them, asked): the plots and the repeats shown as saved
-function discardPlot() {
-  if (app.runPlot) { app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
-  app.runReps = null;
+// The plots' changes not saved gone (Revert, or leaving them, asked): as saved
+export function discardPlots() {
+  if (plotsDirty()) { app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
 }
-// Leaving Plot: its changes not saved asked first; false: refused
-export function leavePlot() {
-  if (!plotDirty()) return true;
-  if (!confirm('Discard the plots you have not saved?')) return false;
-  discardPlot();
+// Leaving Post-process and Plot (from one to the other: both stay): what is not saved of either asked first; false: refused
+export function leavePost() {
+  const what = [postDirty() && 'post-processing', plotsDirty() && 'plots'].filter(Boolean);
+  if (what.length && !confirm(`Discard the ${what.join(' and the ')} you have not saved?`)) return false;
+  discardPost(); discardPlots();
   return true;
 }
 // --- editing ---
@@ -268,7 +268,7 @@ export function wirePlot() {
     const t = ev.target;
     if (!app.runPlot || !t.closest('#pl')) return;
     if (t.closest('[data-plrefresh]')) return loadPlotData();
-    if (t.closest('[data-plrevert]')) { discardPlot(); return rerenderPlot(); }
+    if (t.closest('[data-plrevert]')) { discardPlots(); app.runReps = null; return rerenderPlot(); }
     if (t.closest('[data-plsave]')) {
       const bad = app.runPlot.plots.find(p => !String(p.name || '').trim());
       if (bad) return toast('Each plot needs a name', 6000);

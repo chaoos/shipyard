@@ -14,6 +14,8 @@ import {DATA_TABS, formatRoute, parseRoute} from './lib/route.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, api, esc, ico, q, tildePath} from './lib/util.js';
 import {refresh, state} from './live.js';
+import {plotsDirty} from './plot/data.js';
+import {discardPlots} from './plot/tab.js';
 import {saveNote} from './runs/batches.js';
 import {discardPost, postDirty} from './runs/post.js';
 import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
@@ -236,13 +238,13 @@ function pageTitle() {
 
 export let view = 'builds';
 
-// leaving what is shown with changes not saved (the configuration's editor, a study's form or post-processing): asked
-export const dirtyHere = () => (view === 'config' && cfgChanged()) || (view === 'run' && (formDirty() || postDirty()));
+// leaving what is shown with changes not saved (the configuration's editor, a study's form, post-processing or plots): asked
+export const dirtyHere = () => (view === 'config' && cfgChanged()) || (view === 'run' && (formDirty() || postDirty() || plotsDirty()));
 export function canLeave() {
   if (!dirtyHere()) return true;
   if (!confirm('Discard the changes you have not saved?')) return false;
   if (view === 'run') {  // (gone: not there, nor asked again, on coming back)
-    discardPost();
+    discardPost(); discardPlots();
     if (formDirty()) { app.runFormDirty = false; app.runFormFor = undefined; app.runNew = false; }  // (a new one: begun anew)
   }
   return true;

@@ -332,6 +332,22 @@ class SelectPageTest(PageTest):
     pg.locator("#run-view [data-reps=warm]").click()
     expect(pg.locator("#run-view")).not_to_contain_text("not shown")
 
+  def test_the_repeats_shown_are_no_change(self):
+    """Ticked in Plot: Save keeps them, but leaving does not ask; the same in the study's other tabs."""
+    pg = self.open(f"#/runs/{NAME}/plot", wait="#pl .plotcard")
+    asked = []
+    pg.on("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    pg.locator("#pl [data-reps=warm]").click()
+    expect(pg.locator("#pl [data-plsave]")).to_be_enabled()
+    expect(pg.locator("#pl")).to_contain_text("shown with other repeats than saved")
+    pg.locator('[data-rtab="results"]').click()
+    expect(pg.locator("#run-view [data-reps=warm]")).to_be_checked()
+    pg.locator('[data-rtab="plot"]').click()
+    expect(pg.locator("#pl [data-reps=warm]")).to_be_checked()
+    pg.locator("#nav-builds").click()
+    expect(pg.locator("#v-builds")).to_be_visible()
+    self.assertEqual(asked, [])
+
 
 if __name__ == "__main__":
   unittest.main()

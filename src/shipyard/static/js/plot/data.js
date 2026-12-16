@@ -97,7 +97,10 @@ export const PLOT_TPL = [['strong', 'strong scaling'], ['weak', 'weak scaling'],
 export const plotNum = v => typeof v === 'number' && isFinite(v);
 const plotCmp = (a, b) => plotNum(a) && plotNum(b) ? a - b : String(a).localeCompare(String(b), undefined, {numeric: true});
 export const plotDark = () => { const c = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); return /^#/.test(c) && parseInt(c.slice(1, 3), 16) < 0x80; };
-export const plotDirty = () => !!(app.runPlot && app.runPlot.orig !== undefined && JSON.stringify(app.runPlot.plots) !== app.runPlot.orig) || repsDirty();
+// the plots changed, not saved (asked before leaving them); what Save and Revert go by: those, or other repeats ticked
+// than saved (looking: not asked for)
+export const plotsDirty = () => !!(app.runPlot && app.runPlot.name === app.runSel && app.runPlot.orig !== undefined && JSON.stringify(app.runPlot.plots) !== app.runPlot.orig);
+export const plotDirty = () => plotsDirty() || repsDirty();
 // A run's value of a name: a value of its point, a derived column, a value taken, its machine, time, nodes, repeat.
 export function plotField(r, k) {
   if (k === 'machine') return r.target;
