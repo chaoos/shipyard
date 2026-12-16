@@ -214,11 +214,11 @@ class Planning:
           kc, _, ki = key
           try:
             c = self.cell(*key, memo)
-            state, reasons, more = c["state"], c.get("reasons") or [], {"ok": c["ok"], "last": c["last"], "active": c["active"]}
+            state, reasons, more = c["state"], c.get("reasons") or [], {"ok": c["ok"], "last": c["last"], "active": c["active"], "error": c.get("error")}
             if c.get("error"):
               problems.append(f"{kc}@{t}:{ki}: {c['error']}")
           except Exception as e:
-            state, reasons, more = "error", [], {}
+            state, reasons, more = "error", [], {"error": str(e)}
             problems.append(f"{kc}@{t}:{ki}: {e}")
           builds[key] = {"code": kc, "target": t, "variant": ki, "state": state,
                          "reasons": reasons, **more, "runs": 0, "params": self.render_params(s, ki)}

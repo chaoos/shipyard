@@ -3,8 +3,10 @@ directory, '…/' and the last two parts of a long one; the full path in a title
 path cut to fit); a narrow window's list of studies (a short box above the study, the study chosen in its sight); class
 names two rules share (the Builds subtitle no box, the heading's buttons not bold, the study flush with the list); a
 time ago with the time itself in its title; what is disabled or counts 0 still readable,
-and what deletes in red; the matrix's environments and variants broken only at '/'; the Builds bar in one size."""
+and what deletes in red; the matrix's environments and variants broken only at '/'; the Builds bar in one size;
+a study's builds as a badge where Build has nothing to do; the marks of the list of studies (an edge of one meaning each)."""
 
+import json
 import shutil
 import unittest
 
@@ -322,6 +324,101 @@ class EnvHeaderTest(PageTest):
     pg = self.open("#", wait="#mchips .chip")
     self.assertEqual(pg.evaluate("[...new Set([...document.querySelectorAll('.mbar .chip, .mbar .mflabel, .mbar .seg a, #mq')].map(e => getComputedStyle(e).fontSize))]"), ["12px"])
     self.assertLess(pg.eval_on_selector(".mbar", "e => e.offsetHeight"), 40)
+
+def patched(pg, glob, change):
+  """The server's answer to glob as change(data) leaves it."""
+  def handle(route):
+    r = route.fetch()
+    d = r.json()
+    change(d)
+    route.fulfill(response=r, body=json.dumps(d))
+  pg.route(glob, handle)
+
+
+class StudyBuiltTest(PageTest):
+  """Build in a study's header: a button while there is something to build, else a badge of how the builds are."""
+  row = "#run-view .detail > .row"
+
+  def test_built(self):
+    pg = self.open("#/runs/demo", wait='#run-view button[data-run="build"]')
+    build = pg.locator('button[data-run="build"]')
+    expect(build).to_be_enabled()
+    self.assertRegex(build.inner_text(), r"^Build \d+$")
+    self.build("demo", "local%default")
+    pg = self.open("#/runs/demo", wait=f"{self.row} .badge.s-up-to-date")
+    expect(pg.locator('button[data-run="build"]')).to_have_count(0)
+    expect(pg.locator(f"{self.row} .badge.s-up-to-date")).to_have_text("✓ built")
+
+  def test_config_error_badge(self):
+    def broken(d):
+      for b in d["builds"]:
+        b.update(state="error", reasons=["config error"])
+    pg = self.open("#/runs/demo", wait=f"{self.row} .badge.s-failed", setup=lambda pg: patched(pg, "**/api/study/demo*", broken))
+    expect(pg.locator(f"{self.row} .badge.s-failed")).to_contain_text("with a config error")
+    expect(pg.locator(f"{self.row} .badge.s-up-to-date")).to_have_count(0)
+
+
+class StudyConfigErrorTest(PageTest):
+  """A build the configuration makes no command of: its runs cannot run, the header says so (not 'built')."""
+
+  @classmethod
+  def prepare(cls, sb):
+    p = sb.config.parent / "codes/demo.toml"
+    p.write_text(p.read_text() + '\n[codes.demo.cmake.options]\nDEMO_X = "{nope}"\n')
+
+  def test_said(self):
+    self.assertIn("{nope}", self.sb.get("/api/study/demo")["builds"][0]["error"])
+    pg = self.open("#/runs/demo", wait="#run-view .detail > .row .badge.s-failed")
+    expect(pg.locator("#run-view .detail > .row .badge.s-failed")).to_have_text("1 with a config error")
+    self.assertIn("{nope}", pg.locator("#run-view .detail > .row .badge.s-failed").get_attribute("title"))
+    expect(pg.locator('button[data-run="build"]')).to_have_count(0)
+
+
+class StudyListMarksTest(PageTest):
+  """demo with all its data and a failed run; long: a title too long for the list."""
+  item = '#run-items a.item[href="#/runs/demo"]'
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study("long")
+    p = sb.studies / "long" / "study.toml"
+    p.write_text(f'title = "{"A title that is " * 6}long"\n' + p.read_text())
+
+  def at(self, hash_, done, wait=None):
+    counts = {"completed": 2, "failed": 1}
+    def setup(pg):
+      patched(pg, "**/api/studies", lambda d: [s.update(done=done, counts=counts) for s in d["studies"]])
+      patched(pg, "**/api/study/demo*", lambda d: d.update(counts=counts))
+    return self.open(hash_, wait=wait or self.item, setup=setup)
+
+  def shadow(self, pg, sel):
+    return pg.eval_on_selector(sel, "e => getComputedStyle(e).boxShadow")
+
+  def color(self, pg, var):
+    return pg.evaluate("""v => { const e = document.body.appendChild(document.createElement('i')); e.style.color = `var(${v})`;
+      const c = getComputedStyle(e).color; e.remove(); return c; }""", var)
+
+  def test_done(self):
+    """A ✓ after the title (in sight after a long one too), no edge; the edge is the chosen study's; failed runs muted."""
+    pg = self.at("#/runs", True)
+    self.assertEqual(self.shadow(pg, self.item), "none")
+    expect(pg.locator(f"{self.item} .donemark")).to_have_text("✓")
+    self.assertTrue(pg.evaluate("""() => { const a = document.querySelector('#run-items a.item[href="#/runs/long"]'), m = a.querySelector('.donemark'), t = a.querySelector('.tcut');
+      return t.scrollWidth > t.clientWidth && m.getBoundingClientRect().right <= a.getBoundingClientRect().right && m.offsetWidth > 5; }"""))
+    expect(pg.locator(f"{self.item} .quiet")).to_have_text("1 failed")
+    pg = self.at("#/runs/demo", True, wait="#run-view .chips.counts")
+    self.assertIn(self.color(pg, "--accent"), self.shadow(pg, "#run-list a.item.on"))
+    pg.evaluate("document.querySelector('#run-list a.item.on').classList.add('new')")  # (over: not seen yet)
+    self.assertIn(self.color(pg, "--accent"), self.shadow(pg, "#run-list a.item.on"))
+    expect(pg.locator("#run-view .chips.counts .badge.quiet")).to_have_text("1 failed")
+    expect(pg.locator("#run-view .badge.donechip")).to_have_count(1)
+    pg = self.open("#/config/codes/demo", wait="#cfg-list a.item.on")
+    self.assertIn(self.color(pg, "--accent"), self.shadow(pg, "#cfg-list a.item.on"))
+
+  def test_not_done(self):
+    pg = self.at("#/runs/demo", False, wait="#run-view .chips.counts")
+    expect(pg.locator(".badge.quiet, .donemark, .donechip")).to_have_count(0)
+    expect(pg.locator("#run-view .chips.counts .badge.s-failed")).to_have_text("1 failed")
 
 
 if __name__ == "__main__":

@@ -164,7 +164,7 @@ export function buildInfo(b) {
 // the builds the form's runs need (tab Build): their state, Build (all, or one), a log each
 export const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && USE_KIND[u.as][1] === 'build')
   ? 'one per combination of the values used at compile time (and per commit, for branches)' : 'no value is used at compile time, so one build per machine';
-export const buildKey = b => (b.code || '') + '\u0000' + b.target + '\u0000' + b.variant;
+const buildKey = b => (b.code || '') + '\u0000' + b.target + '\u0000' + b.variant;
 const BUILD_BUSY = ['queued', 'starting', 'running'];
 export function buildsHtml(f = app.runForm) {
   const o = app.runBuilds.out;

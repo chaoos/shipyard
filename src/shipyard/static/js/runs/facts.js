@@ -30,6 +30,13 @@ export function buildsByPoint(d) {
   const by = new Map(d.runs.map(r => [pointOf(r), (r.variant || '').includes('|') ? r.variant.split('|').filter(Boolean) : [`${r.code || d.code}:${r.variant}`]]));
   return new Set([...by.values()].map(String)).size > 1 ? by : null;
 }
+// The study's builds that the runs ok(r) says are of (of a run group's run: each of the group's)
+export function buildsOf(d, ok) {
+  const key = (c, t, i) => [c || '', t, i].join('\n');
+  const keys = new Set(d.runs.filter(r => r.instance && ok(r)).flatMap(r => r.instance.includes('|')
+    ? r.instance.split('|').filter(Boolean).map(b => key(b.slice(0, b.indexOf(':')), r.target, b.slice(b.indexOf(':') + 1))) : [key(r.code, r.target, r.instance)]));
+  return d.builds.filter(b => keys.has(key(b.code, b.target, b.variant)));
+}
 // How many of a point's runs on a machine count, the warm-up ones aside, of those the study wants (of a run of several
 // points: the fewest of its points'; each: of each)
 export function countsOf(r, d) {

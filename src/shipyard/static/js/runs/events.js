@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {formCheck} from '../form/check.js';
 import {curUnit, errGo, formUnits, markScaling} from '../form/fields.js';
-import {PROFILERS, autoPrograms, buildKey, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, lookPrograms, profCheck, saveStudy, sharedLoad} from '../form/jobs.js';
+import {PROFILERS, autoPrograms, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, lookPrograms, profCheck, saveStudy, sharedLoad} from '../form/jobs.js';
 import {paintCounts} from '../form/marks.js';
 import {callPreviewHtml, exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
 import {paintPhBad} from '../form/phcheck.js';
@@ -21,7 +21,7 @@ import {batchShown} from './batches.js';
 import {loadDataTab} from './data.js';
 import {deletable, deleteRuns} from './delete.js';
 import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
-import {ofBatch, repSay} from './facts.js';
+import {buildsOf, ofBatch, repSay} from './facts.js';
 import {loadPost, loadPostPreview, postDirty, scheduleOutMatches} from './post.js';
 import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
@@ -430,8 +430,7 @@ export function wireRunView() {
     const name1 = one ? `${tT(one.target)} · ${one.slug} · ${repSay(one)}` : '';
     if (act === 'run') {  // (Run…: what goes in, the shared data)
       const d = app.runData, news = d.runs.filter(r => !r.run && !r.problem);
-      const needed = new Set(d.runs.filter(r => r.instance && !r.problem).map(r => (r.code || '') + '\u0000' + r.target + '\u0000' + r.instance));
-      const c = await askRun(d, news.length ? 'fill' : 'more', d.builds.filter(x => needed.has(buildKey(x))).filter(needsBuild).length);
+      const c = await askRun(d, news.length ? 'fill' : 'more', buildsOf(d, r => !r.problem).filter(needsBuild).length);
       if (!c || !(await verifyGate(c.on))) return;
       runBusy.add(act); renderRun();
       try {

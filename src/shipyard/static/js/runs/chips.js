@@ -1,18 +1,32 @@
 // A study's counts as chips, read the same in the list of studies and its header (no DOM: the node harness tests it)
+import {reasonText, tT} from '../lib/names.js';
 import {cls, esc, fmtWhen} from '../lib/util.js';
-import {countEntries, runStateLabel} from './facts.js';
+import {RUN_FAILED, countEntries, runStateLabel} from './facts.js';
 // a study with all the data it asks for (the server's study_done): marked so in the list and its header
-export const DONE_CHIP = '<span class="badge donechip" title="All the data the study asks for: each point of each machine has its repeats (but the warm-up ones) of completed runs that are not outdated">✓ done</span>';
+const DONE_TITLE = 'All the data the study asks for: each point of each machine has its repeats (but the warm-up ones) of completed runs that are not outdated';
+export const DONE_CHIP = `<span class="badge donechip" title="${DONE_TITLE}">✓ done</span>`;
+export const DONE_MARK = `<span class="donemark" title="${DONE_TITLE}">✓</span>`;  // (the list's, after its title)
 const OUTDATED_TIP = 'points none of whose runs count on a machine, their newest one outdated: completed, but not as it would run now (the study, the build or the job script changed); not in results.csv; in Results, Post-process and Plot when chosen there (Data)';
 const MISSING_TIP = 'completed, and they count, but a file the study copies back is not here (the run says which, and why)';
 const GONE_TIP = 'runs kept of a point, a machine or a run group the study no longer has (below the table; those that ended and are not to count: there only)';
-const chip = ([k, n]) => k === 'outdated' ? `<span class="badge s-stale" title="${esc(OUTDATED_TIP)}">${n} outdated</span>`
+const QUIET_TIP = 'failed runs; each point has its data anyway (Delete… clears them)';
+const chip = done => ([k, n]) => k === 'outdated' ? `<span class="badge s-stale" title="${esc(OUTDATED_TIP)}">${n} outdated</span>`
   : k === 'files missing' ? `<span class="badge s-stale" title="${esc(MISSING_TIP)}">${n} with files missing</span>`
   : k === 'gone' ? `<span class="badge gone" title="${esc(GONE_TIP)}">${n} no longer in the study</span>`
+  : done && RUN_FAILED.includes(k) ? `<span class="badge quiet" title="${esc(QUIET_TIP)}">${n} ${esc(runStateLabel(k))}</span>`
   : `<span class="badge ${cls(k)}${k === 'new' ? ' hollow' : ''}">${n} ${esc(runStateLabel(k))}</span>`;
-// a study's runs by state (the server's counts: the list and the header the same) in one order; small: the list's
-export function countChips(counts, {title = '', small = false} = {}) {
-  return `<span class="chips counts${small ? ' small' : ''}"${title ? ` title="${esc(title)}"` : ''}>${countEntries(counts).filter(([, n]) => n).map(chip).join('')}</span>`;
+// a study's runs by state (the server's counts: the list and the header the same) in one order; small: the list's;
+// done: a study with all its data, its failed runs muted
+export function countChips(counts, {title = '', small = false, done = false} = {}) {
+  return `<span class="chips counts${small ? ' small' : ''}"${title ? ` title="${esc(title)}"` : ''}>${countEntries(counts).filter(([, n]) => n).map(chip(done)).join('')}</span>`;
+}
+// What the builds are, in Build's place when none is to build: so many of the study's under way; those of all (the runs',
+// also of runs that cannot run for it) with an error of their configuration; rel (those Build is for) built
+export function buildMark(rel, all, building, chosen) {
+  const bad = all.filter(b => b.state === 'error' || b.error);
+  return building ? `<span class="badge s-running" title="Builds are under way (tab Builds)">building ${building}</span>`
+    : bad.length ? `<span class="badge s-failed" title="${esc(bad.map(b => `${tT(b.target)}: ${b.error || (b.reasons || []).map(reasonText).join(', ') || 'config error'}`).join('\n'))}">${bad.length} with a config error</span>`
+    : rel.length ? `<span class="badge s-up-to-date" title="${chosen ? 'The chosen builds are built' : 'Everything the runs need is built'}">✓ built</span>` : '';
 }
 // A Try or Run in a line: #12 · Try · P=2 · Beverin mi300 · 1 run ✓ · 15 Dec 14:02 · “its note” · does not count
 export const batchLabel = b => [`#${b.id}`, b.kind === 'try' ? 'Try' : 'Run', b.what, fmtWhen(b.created), b.note ? `“${b.note}”` : '', b.counts ? '' : 'does not count'].filter(Boolean).join(' · ');

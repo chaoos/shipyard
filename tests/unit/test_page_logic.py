@@ -419,6 +419,34 @@ class CountChipsTest(unittest.TestCase):
     self.assertNotIn("completed", re.sub(r'title="[^"]*"', "", got))
     self.assertLess(got.index("4 outdated"), got.index("4 to run"))
 
+  def test_failed_of_a_done_study_quiet(self):
+    """Done: its failed runs muted (each point has its data), no other chip changed; else in red."""
+    got = self.chips("{completed: 2, failed: 1, timeout: 3, outdated: 1}, {done: true}")
+    self.assertRegex(got, r'<span class="badge quiet" title="failed runs; each point has its data anyway [^"]+">1 failed</span><span class="badge quiet"[^>]+>3 timeout</span>')
+    self.assertIn('<span class="badge s-completed">2 completed</span>', got)
+    self.assertEqual(got.count("quiet"), 2)
+    self.assertIn('<span class="badge s-failed">1 failed</span>', self.chips("{completed: 2, failed: 1}"))
+
+  def test_build_mark(self):
+    """In Build's place when none is to build: under way, an error of the configuration (also of runs that cannot run for
+    it), built; nothing when the runs need none."""
+    ok, bad = "{target: 'daint', state: 'up to date'}", "{target: 'daint', state: 'stale', reasons: ['code changed'], error: 'unknown {x}'}"
+    mark = lambda args: run_js("runs/chips.js", f"m.buildMark({args})")  # noqa: E731
+    self.assertIn('s-running" title="Builds are under way (tab Builds)">building 2<', mark(f"[{ok}], [{ok}, {bad}], 2, 0"))
+    self.assertEqual(mark(f"[{ok}], [{ok}, {bad}], 0, 0"), '<span class="badge s-failed" title="daint: unknown {x}">1 with a config error</span>')
+    self.assertIn('title="daint: config error">1 with', mark("[], [{target: 'daint', state: 'error', reasons: []}], 0, 0"))
+    self.assertEqual(mark(f"[{ok}], [{ok}], 0, 0"), '<span class="badge s-up-to-date" title="Everything the runs need is built">✓ built</span>')
+    self.assertIn('title="The chosen builds are built"', mark(f"[{ok}], [{ok}], 0, 1"))
+    self.assertEqual(mark("[], [{target: 'daint', state: 'stale'}], 0, 0"), "")  # (its runs cannot run, for another reason)
+
+  def test_builds_of(self):
+    """The builds of the runs asked for: of a run group's run, each of the group's."""
+    d = """{builds: [{code: 'a', target: 't', variant: 'default'}, {code: 'b', target: 't', variant: 'n[x=1:2]'}, {code: 'b', target: 'u', variant: 'n[x=1:2]'}, {code: 'c', target: 't', variant: 'default'}],
+      runs: [{code: null, target: 't', instance: 'a:default|b:n[x=1:2]'}, {code: 'c', target: 't', instance: 'default', problem: 'no'}, {code: 'c', target: 't', instance: null}]}"""
+    of = lambda ok: run_js("runs/facts.js", f"m.buildsOf({d}, {ok}).map(b => b.code + '@' + b.target)")  # noqa: E731
+    self.assertEqual(of("r => !r.problem"), ["a@t", "b@t"])
+    self.assertEqual(of("r => true"), ["a@t", "b@t", "c@t"])
+
   def test_gone(self):
     self.assertIn("1 no longer in the study", self.chips("{gone: 1}"))
 
