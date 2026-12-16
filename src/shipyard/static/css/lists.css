@@ -109,7 +109,7 @@ details.envnames > summary { color: var(--muted); font-size: 12px; cursor: point
 .fields > .wherecount { grid-column: 2; } @media (max-width: 700px) { .fields > .wherecount { grid-column: auto; } }
 #matrix th.mgroup { text-align: left; border-bottom: 1px solid var(--line); }
 /* its name: stays beside the columns on the left (--stickw: their width) while the box is scrolled sideways over its own */
-#matrix th.mgroup > .mglab { position: sticky; left: calc(var(--stickw) + 10px); display: inline-block; }
+#matrix th.mgroup > .mglab { position: sticky; left: calc(var(--stickw) + 10px); display: inline-block; } #matrix.compact th.mgroup > .mglab { left: calc(var(--stickw) + 4px); }  /* (+ the cell's padding) */
 #matrix th.mgroup, #matrix th.collapsed { border-left: 1px solid var(--line); }
 #matrix .tw { display: inline-block; width: 14px; color: var(--muted); cursor: pointer; user-select: none; }
 #matrix .tw:hover { color: var(--fg); }

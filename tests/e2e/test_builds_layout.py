@@ -273,12 +273,18 @@ class WideMatrixTest(PageTest):
     expect(row("solo")).to_have_count(0)
 
   def test_group_label_sticks(self):
-    """Scrolled sideways over multi's environments: its name stays beside the code column, in the box."""
+    """Scrolled sideways over multi's environments: its name stays beside the code column, in the box; as the first
+    column, not scrolled: where the cell's text begins (compact too, with less padding)."""
     pg = self.open("")
     expect(pg.locator(M01)).to_have_count(1)
     for compact, width in (("0", 900), ("1", 340)):
       with self.subTest(compact=compact):
         pg.locator(f'[data-mcompact="{compact}"]').click()
+        pg.locator("#mq").fill("multi")
+        expect(pg.locator("#matrix .mglab")).to_have_count(1)
+        self.assertAlmostEqual(pg.locator("#matrix .mglab").evaluate("""e => { const th = e.closest('th');
+          return e.getBoundingClientRect().left - th.getBoundingClientRect().left - th.clientLeft - parseFloat(getComputedStyle(th).paddingLeft); }"""), 0, delta=1)
+        pg.locator("#mq").fill("")
         pg.set_viewport_size({"width": width, "height": 800})  # (it scrolls past multi's first)
         got = pg.evaluate("""() => { const w = document.querySelector('.mwrap'), box = e => e.getBoundingClientRect();
           const l = [...document.querySelectorAll('#matrix .mglab')].find(e => /multi/.test(e.textContent)), th = l.closest('th');
