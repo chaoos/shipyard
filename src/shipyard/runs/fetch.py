@@ -147,6 +147,7 @@ class Fetching:
     for r in rows:
       now = self.row_now(r, states.get(r["id"]))
       local = self.local_run_dir(s, r)
+      self.copy_leftovers(local)
       jobs.append({"r": r, "now": now, "local": local, "lack": self.lacking(s, now), "take": {}, "kept": {}, "came": [], "unread": {}, "said": {},
                    "gone": not r["run_dir"] or bool(r["dir_gone"]), "copied": json.loads(r["copied"]) if r["copied"] else None if local.exists() else {}})
     error, t0 = None, time.time()

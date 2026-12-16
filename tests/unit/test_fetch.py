@@ -175,13 +175,17 @@ class FetchTest(FetchCase):
     self.study()
     a = self.ran(files={"out.json": "1"}, fetching=NOW - 50)
     self.study(tail=OUT.format("out.json"))
+    left = self.local(a).parent / f".{a}.copying-x"
+    left.mkdir()
+    (left / "lock").touch()
+    (left / "file").write_text("half")  # (what the one killed was unpacking)
     with self.y.fetch_lock("local"):  # (another shipyard is at it)
       self.y.poll_runs()
       self.assertEqual(self.row(a)["fetching"], NOW - 50)
     self.y.poll_runs()
     for t in self.y.starting:
       t.join(60)
-    self.assertEqual((self.row(a)["fetching"], self.why(a)), (None, {}))
+    self.assertEqual((self.row(a)["fetching"], self.why(a), self.here(a)["out.json"]), (None, {}, "1"))  # (here: nothing left beside it)
 
   def test_a_run_deleted_meanwhile(self):
     self.study()
