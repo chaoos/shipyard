@@ -342,7 +342,6 @@ export function renderDetail({poll = false} = {}) {
         <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', stageLabel('configure', 'Configure', 'configure'), why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', stageLabel('compile', 'Build', 'build'), why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', stageLabel('install', 'Install', 'install'), why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', stageLabel('test', 'Test', 'test'), why('test'))}${bbtn('clean', 'danger', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix too, if you choose", stageLabel('clean', 'Clean'), why('clean'))}</span>
         <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) || dead || !c ? 'disabled' : ''} title="${esc(dead || (c ? 'Compare the environment on the machine now with the one of the last build' : 'loading'))}">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
-        ${(mc => mc && lastDone(mc) ? `<button data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}
         ${closeBtn('data-do="close"', 'Close', '', 'Close (Esc)')}</span></div>
     ${gone ? `<div class="banner err">${esc(gone)}</div>` : failed ? `<div class="banner err">Could not load it: ${esc(failed.message)} <button class="small" data-do="reload">Try again</button></div>`
       : c && c.error ? `<div class="banner err">${esc(c.error)} (<a href="#/config/codes/${esc(app.sel.code)}">edit</a>)</div>` : ''}
@@ -365,8 +364,8 @@ export function renderDetail({poll = false} = {}) {
       <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${app.tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
 </div>
       ${body}</div>
-      <div><div class="tabs"><a class="on">History</a></div><div class="hist">${loading ? '<p class="meta pulse">loading…</p>' : d.builds.map(x => `<div data-b="${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
-        <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 8) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${agoT(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
+      <div><h4 class="histh">History${(mc => mc && lastDone(mc) ? ` <button class="small" data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}</h4><div class="hist">${loading ? '<p class="meta pulse">loading…</p>' : d.builds.map(x => `<div data-b="${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
+        <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 10) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${agoT(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
     </div>`}</div>`, {poll, again: () => renderDetail()});  // (a target being typed: kept, its caret too)
   if (wrote) {
     if (combo) comboRender();  // (an open list stays open)
@@ -430,7 +429,7 @@ function warnTabCount(b, wb) {
   if (cs.every(x => x)) { w = cs.reduce((a, x) => a + x[0], 0); e = cs.reduce((a, x) => a + x[1], 0); }
   else if (wb && wb.warnings != null) { w = wb.warnings; e = wb.errors; }
   else return '';
-  return ` (${w}${e ? ` · <span class="tab-err">${e}</span>` : ''})`;
+  return (w ? ` <span class="wn">⚠ ${w}</span>` : '') + (e ? ` <span class="wn err">✖ ${e}</span>` : '');
 }
 // the part shown first: the one chosen (also in the log), else one with errors, else the build, else one with any
 function diagPane() {
@@ -501,7 +500,7 @@ function targetRow(d, whyNot, pb) {
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
   const edit = `<a href="#/config/codes/${esc(app.sel.code)}">edit</a>`;
   if (!p.build_target)
-    return `<div class="btrow meta">To build single targets, give ${esc(cT(app.sel.code))} a <code>build_target</code> command with <code>{build_target}</code> (e.g. <code>make -j {jobs} {build_target}</code>, <code>cmake --build {build} --target {build_target}</code>; ${edit})${opts.length ? ` — ${opts.length} targets found` : ''}</div>`;
+    return `<div class="btrow meta"><span>To build single targets, give ${esc(cT(app.sel.code))} a <code>build_target</code> command with <code>{build_target}</code> (e.g. <code>make -j {jobs} {build_target}</code>, <code>cmake --build {build} --target {build_target}</code>; ${edit})${opts.length ? ` — ${opts.length} targets found` : ''}</span></div>`;
   const val = targetText[cellKey(app.sel)] || '';
   return `<div class="btrow"><span title="Build only these targets (separated by spaces) with the code's build_target command, in the same build directory: no configure, no install, not the codes it needs; the build stays as it was">build only</span>
     ${comboHtml('bt-target', val, opts, opts.length ? 'pick or type targets' : 'type a target', true)}
@@ -518,7 +517,7 @@ function testRow(d, whyNot, pb) {
   for (const [list, label] of [[t.configured, 'tests'], [t.failed, 'failed last time'], [ls.tests, 'build directory'], [t.ctest, 'CMake files']])
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
   if (!p.test_target)
-    return `<div class="btrow meta">To run single tests, give ${esc(cT(app.sel.code))} a <code>test_target</code> command with <code>{test_target}</code> (e.g. <code>ctest --test-dir {build} --output-on-failure -R {test_target}</code>; <a href="#/config/codes/${esc(app.sel.code)}">edit</a>)${opts.length ? ` — ${opts.length} tests found` : ''}</div>`;
+    return `<div class="btrow meta"><span>To run single tests, give ${esc(cT(app.sel.code))} a <code>test_target</code> command with <code>{test_target}</code> (e.g. <code>ctest --test-dir {build} --output-on-failure -R {test_target}</code>; <a href="#/config/codes/${esc(app.sel.code)}">edit</a>)${opts.length ? ` — ${opts.length} tests found` : ''}</span></div>`;
   const val = testText[cellKey(app.sel)] || '';
   return `<div class="btrow"><span title="Run only this test (a name or a regex, as the code's test_target command takes it) against what is built; its result is not the build's">test only</span>
     ${comboHtml('ts-target', val, opts, 'pick a test, or type a name or regex')}

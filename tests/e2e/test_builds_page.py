@@ -684,6 +684,43 @@ class FinishedBuildsTest(PageTest):
     expect(cell(pg)).not_to_have_class(re.compile(r"\bnew\b"))
     expect(pg.locator("#nav-builds .nact .ok")).to_have_count(0)
 
+  def test_detail_wording(self):
+    """The tab Warnings & errors counts them by sign (⚠ W, ✖ E; nothing without any); History is a heading, with Mark as
+    unread in it, its commits of 10 characters as elsewhere."""
+    f1, d2 = self.f1, self.d2
+    pg = self.open(f"#/build/{f1['id']}")
+    tab = pg.locator('#detail [data-tab="warn"]')
+    expect(tab).to_have_text(re.compile(r"^Warnings & errors(?: ⚠ \d+)? ✖ [1-9]\d*$"))
+    expect(tab.locator(".wn.err")).to_have_text(re.compile(r"^✖ \d+$"))
+    head = pg.locator("#detail h4.histh")
+    expect(head).to_have_text(re.compile(r"^History"))
+    expect(pg.locator(f'#detail .hist [data-b="{f1["id"]}"] .mono')).to_have_text(f1["sha"][:10])
+    expect(pg.locator('#detail [data-do="unread"]')).to_have_count(1)
+    expect(head.locator('[data-do="unread"]')).to_have_text("Mark as unread")
+    self.assertTrue(pg.evaluate("""() => { const mid = e => { const r = document.querySelector(e).getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+      return Math.abs(mid('#detail .histh') - mid('#detail [data-tab="log"]')) <= 2; }"""))  # (level with the tabs)
+    self.assertEqual((d2["warnings"], d2["errors"]), (0, 0))
+    pg = self.open(f"#/build/{d2['id']}")
+    expect(pg.locator(f'#detail .hist [data-b="{d2["id"]}"]')).to_have_class(ON)
+    expect(pg.locator('#detail [data-tab="warn"]')).to_have_text("Warnings & errors")
+
+  def test_target_hint_one_piece(self):
+    """The hints without a build_target or test_target command: one piece of text each, not a flex item per word of it."""
+    def answer(r):
+      a = r.fetch()
+      d = a.json()
+      d["preview"].update(build_target=False, test_target=False, test_sh="ctest",
+                          targets={"cmake": ["demo", "other"]}, tests={"configured": ["t1", "t2", "t3"]})
+      r.fulfill(response=a, json=d)
+    pg = self.open("#demo@local%25default", setup=lambda p: p.route("**/api/cell?**", answer))
+    rows = pg.locator("#detail .btrow.meta")
+    expect(rows).to_have_count(2)
+    for i, (key, n) in enumerate((("build_target", "targets found"), ("test_target", "tests found"))):
+      with self.subTest(hint=key):
+        self.assertEqual(rows.nth(i).evaluate("e => [...e.childNodes].map(x => x.nodeName)"), ["SPAN"])
+        expect(rows.nth(i).locator("> span")).to_contain_text(key)
+        expect(rows.nth(i).locator("> span")).to_contain_text(re.compile(rf"\) — \d+ {n}$"))
+
   def test_state_chip_and_query_filter_the_matrix(self):
     pg = self.open("")
     expect(cell(pg)).to_have_count(1)

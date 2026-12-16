@@ -185,7 +185,6 @@ select.psel:not(.on) { color: var(--muted); }
 .tabs .shared.outtag, .brlist .shared.outtag { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent); }  /* (a file an output names) */
 .tabs span.sharedfile { padding: 4px 10px; color: var(--muted); }
 .tabs .shared.heretag, .brlist .shared.heretag { border-style: dashed; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }  /* (not copied back by shipyard: made or changed here) */
-.tabs .tab-err { color: var(--err); }
 .segs { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; margin-bottom: 8px; }
 .segs a { padding: 3px 12px; color: var(--fg); font-size: 12.5px; border-right: 1px solid var(--line); }
 .segs a:last-child { border-right: none; }
@@ -202,6 +201,7 @@ pre.loadlog { color: var(--muted); }
 .tabs a:hover { text-decoration: none; background: var(--code); }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.histh { display: flex; align-items: center; gap: 8px; min-height: 29px; margin: 12px 0 8px; font-size: 12.5px; }  /* (level with the tabs beside it) */
 .hist { font-size: 12.5px; }
 .hist div { padding: 4px 6px; border-radius: 6px; cursor: pointer; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .hist div:hover, .hist div.on { background: var(--code); }
