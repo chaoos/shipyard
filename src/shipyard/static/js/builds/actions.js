@@ -86,9 +86,9 @@ async function queueJobs(specs, btn, url, extra, label) {
 // what it says (the page refreshed as they come)
 export let remChecking = new Set(), remCheckTotal = 0;
 let remRefreshing = null, remRefreshAgain = false;
-async function remRefresh() {  // (one refresh at a time: one more after it if asked meanwhile)
+async function remRefresh() {  // (one refresh at a time: one more after it if asked meanwhile; whole: what is said at the end is in the matrix, also once elsewhere)
   if (remRefreshing) { remRefreshAgain = true; return remRefreshing; }
-  remRefreshing = (async () => { do { remRefreshAgain = false; await refresh(); } while (remRefreshAgain); })();
+  remRefreshing = (async () => { do { remRefreshAgain = false; await refresh(false, true); } while (remRefreshAgain); })();
   try { await remRefreshing; } finally { remRefreshing = null; }
 }
 // The cell detail closed (✕, Escape)

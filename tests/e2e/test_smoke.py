@@ -219,6 +219,29 @@ class LightStateTest(PageTest):
     pg.wait_for_function("() => window.answered")
     self.assertTrue([u for u in urls[n:] if "light=1" not in u])
 
+  def test_check_remotes_ends_off_builds(self):
+    """Check remotes, and Runs opened before the answers: what it says at the end is of the matrix as it is then."""
+    held, behind = [], [0]
+
+    def state(r):
+      a = r.fetch()
+      d = a.json()
+      for x in d.get("rows", []):
+        x["remote"] = {"kind": "branch", "branch": "main", "ref": "main", "remote": "origin", "behind": behind[0]}
+      r.fulfill(response=a, json=d)
+
+    def setup(p):
+      p.route("**/api/state?**", state)
+      p.route("**/api/remotes/check", lambda r: held.append(r))
+    pg = self.open("", setup=setup)
+    pg.locator("#check-remotes").click()
+    self.sb.wait_for(lambda: pg.wait_for_timeout(50) or held, every=0, msg="the check")
+    pg.locator("#nav-run").click()
+    expect(pg.locator("#v-run")).to_be_visible()
+    behind[0] = 2
+    held[0].fulfill(json={"results": [{"codes": ["demo"], "sha": "0" * 40}]})
+    expect(pg.locator("#toasts")).to_contain_text("New commits on the remote of demo")
+
 
 if __name__ == "__main__":
   unittest.main()

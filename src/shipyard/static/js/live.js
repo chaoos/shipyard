@@ -17,16 +17,16 @@ export let state = null;
 let lastVersion = null, cfgMtime = null;  // (the configuration's files' newest time, as last seen: changed, loaded again)
 // The state, whole for Builds; elsewhere light, without the matrix and the builds (the costly part): the last ones kept
 // (the nav counts the finished builds not looked at from them), until a build was added or ended, or the configuration
-// changed (a code renamed or gone)
-async function loadState() {
+// changed (a code renamed or gone). whole: that one in every view
+async function loadState(whole) {
   const ask = light => api('/api/state?' + q({seen: JSON.stringify(rseen || {}), ...(light ? {light: 1} : {limit: app.recentLimit})}));
-  const a = await ask(!!state && view !== 'builds');
+  const a = await ask(!!state && view !== 'builds' && !whole);
   if (!a.light) return a;
   if (view === 'builds' || a.builds_stamp !== state.builds_stamp || a.config_mtime !== state.config_mtime) return ask(false);  // (Builds: opened meanwhile)
   return {...state, ...a, light: undefined};
 }
-export async function refresh(poll = false) {
-  try { state = await loadState(); } catch (e) { outage(e); return; }
+export async function refresh(poll = false, whole = false) {
+  try { state = await loadState(whole); } catch (e) { outage(e); return; }
   const back = outage(null);  // (back: the view's data again too, what failed meanwhile)
   const was = cfgMtime ?? (cfgData && !isFailed(cfgData) ? cfgData.config_mtime : null);  // (the first: as the configuration shown was read)
   const cfgMoved = was != null && state.config_mtime !== was; cfgMtime = state.config_mtime;
