@@ -629,6 +629,19 @@ class PathTest(unittest.TestCase):
       '/etc/x'].map(p => m.tildePath(p)))""")
     self.assertEqual(got, ["~/.config/shipyard/shipyard.toml", "~", "/home/ux/y", "/etc/x"])
 
+  def test_path_in_the_middle(self):
+    """pathCopy's max: one over max characters: its first part, '/…/', as many of its last as fit, at least one; nothing left out: as it is."""
+    got = run_js("lib/util.js", """[['/a/b/c', 60], ['/home/u/aaaa/bbbb/cccc/dd', 20], ['/home/u/aaaa/bbbb/cccc/dd', 19],
+      ['/home/u/aaaa/bbbb', 5], ['/home/uuuuuuuu', 5], ['a/b/cccccc/dd', 9], ['~/aaaa/bbbb/cc', 12]].map(([p, n]) => />([^<]*)</.exec(m.pathCopy(p, 'it', n))[1])""")
+    self.assertEqual(got, ["/a/b/c", "/home/…/bbbb/cccc/dd", "/home/…/cccc/dd", "/home/…/bbbb", "/home/uuuuuuuu", "a/…/dd", "~/…/bbbb/cc"])
+
+  def test_path_copy(self):
+    """With max: shown shortened, its full text in the title and copied; without: as it is."""
+    a, b = run_js("lib/util.js", "[m.pathCopy('/tmp/aa/bb', 'it', 8), m.pathCopy('/tmp/aa/bb')]")
+    self.assertIn('<span class="mono" title="/tmp/aa/bb">/tmp/…/bb</span>', a)
+    self.assertIn('data-copy="/tmp/aa/bb"', a)
+    self.assertIn('<span class="mono">/tmp/aa/bb</span>', b)
+
   def test_no_home_yet(self):
     self.assertEqual(run_js("lib/util.js", "m.shortPath('/home/u/projects/kronos')"), "/home/u/projects/kronos")
 

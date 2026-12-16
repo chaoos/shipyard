@@ -4,7 +4,7 @@ above the study; the filter, two lines a study, the deleted ones readable); the 
 repeats of its point, tick-all, shift-click ranges, clear); the counts of the list and the header the same; the
 outdated runs counted as runs, the runs chosen (Data) per study; a run's detail: when it ran, its values; a run that never ran
 (its build failed): its build a link, no output asked for; a completed run with nothing on stdout opens on its output
-file; its job.sh a tab; the machine
+file; its job.sh a tab; its paths in one line, its table's columns packed; the machine
 the buttons act on said once; the node-hours to run and used."""
 
 import json
@@ -570,6 +570,51 @@ class RunsPageTest(Runs, PageTest):
     self.assertIn("finished:", meta.locator("span[title*='finished:']").get_attribute("title"))
     expect(pg.locator("#run-detail .runvals")).to_contain_text("time = 0.5")
     self.assertIn("time = 0.5", pg.locator(f'#run-view td.rc[data-rid="{rid}"] .why.mono').get_attribute("title"))
+
+  ONE_LINE = "e => e.offsetHeight < 1.6 * parseFloat(getComputedStyle(e).lineHeight)"
+
+  def test_header_path_one_line(self):
+    """The study's directory and its results in one line, also in a narrow window: long, shortened in the middle, in full
+    in its title and copied; a run's directory the same."""
+    self.viewport = {"width": 1024, "height": 800}
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    d = self.sb.get("/api/study/rp")["dir"]
+    line = pg.locator("#run-view .pathline").first
+    path = line.locator(".mono").first
+    expect(line.locator(".mono").last).to_have_text("results/")
+    expect(line.locator(".mono").last).to_have_attribute("title", d + "/results")
+
+    def shown(loc, p, n):  # (p, or shortened: its first part, its last ones)
+      expect(loc).to_have_attribute("title", p)
+      text = loc.inner_text()
+      self.assertEqual("…" in text, len(p) > n, text)
+      self.assertLessEqual(len(text), max(n, len("/" + p.split("/")[1] + "/…/" + p.split("/")[-1])))
+      self.assertTrue(p.endswith(text.split("…")[-1]), text)
+    shown(path, d, 60)
+    expect(line.locator("button")).to_have_attribute("data-copy", d)
+    self.assertTrue(line.evaluate(self.ONE_LINE))
+    rid = self.run_id()
+    self.open_run(pg, rid)
+    run_dir = next(r["run"]["run_dir"] for r in self.sb.get("/api/study/rp")["runs"] if r["run"] and r["run"]["id"] == rid)
+    run = pg.locator("#run-detail .pathline")
+    shown(run.locator(".mono").first, run_dir, 70)
+    expect(run.locator("button")).to_have_attribute("data-copy", run_dir)
+    pg.set_viewport_size({"width": 420, "height": 800})  # (a phone's: the path cut, what is after it there)
+    for x in (line, run):
+      self.assertTrue(x.evaluate(self.ONE_LINE))
+      self.assertTrue(x.evaluate("e => e.lastElementChild.getBoundingClientRect().right <= e.getBoundingClientRect().right + 1"))
+
+  def test_table_packed(self):
+    """A value's column as narrow as its values, the machine's the rest; a completed cell: its time beside its state, then
+    its values, then which of its runs it is."""
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    n, all_ = pg.evaluate("""() => { const t = document.querySelector('#run-view table.runs'), n = [...t.querySelectorAll('th.vcol')].find(e => e.textContent === 'n');
+      return [n.offsetWidth, t.offsetWidth]; }""")
+    self.assertLess(n, 0.15 * all_)
+    cell = pg.locator(f'#run-view td.rc[data-rid="{self.run_id()}"]')
+    badge, time = cell.locator(".badge").bounding_box(), cell.locator(".why.inl").bounding_box()
+    self.assertLess(abs(badge["y"] + badge["height"] / 2 - time["y"] - time["height"] / 2), 4, (badge, time))
+    self.assertLess(cell.evaluate("e => e.offsetHeight / parseFloat(getComputedStyle(e).lineHeight)"), 3.6)
 
   def test_never_ran(self):
     """A run whose build failed (no job, no directory): its build a link in the cell, its detail says it never ran (no

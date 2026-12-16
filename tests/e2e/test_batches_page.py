@@ -189,7 +189,9 @@ class BatchesPageTest(PageTest):
     """The page not wider than the screen: a batch chosen, a run open whose directory is a long word."""
     pg = self.page_at(f"/run/{self.ids[2]}?batch={self.tri}")
     pg.set_viewport_size({"width": 420, "height": 900})
-    expect(pg.locator("#run-detail .meta", has_text=LONG)).to_be_visible()
+    path = pg.locator("#run-detail .pathline .mono").first
+    expect(path).to_have_text("/scratch/…/r1")
+    expect(path).to_have_attribute("title", f"/scratch/{LONG}/r1")
     self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), 420)
 
   def test_h_nothing_run(self):

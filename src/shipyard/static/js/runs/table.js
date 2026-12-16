@@ -37,7 +37,7 @@ export function runsTable(study) {
   const builds = buildsByPoint(study);  // (run groups, and builds in runs of their own: which a row is of)
   const cols = 1 + (builds ? 1 : 0) + names.length + (one.length ? 1 : 0) + targets.length;
   showPicked(all);
-  return `<table class="runs"><tr><th><input type="checkbox" data-ptsel-all title="Choose every point (or none)" aria-label="every point" ${rows.length && rows.every(row => runPoints.has(row.slug)) ? 'checked' : ''}>${every.length > 1 ? onFilter(all.flatMap(row => Object.keys(row.by).map(target => ({target}))), 'points') : ''}</th>${builds ? '<th title="The builds a run of the point runs: those of its run group, or one alone (Settings → What runs where)">builds</th>' : ''}${names.map(n => `<th>${esc(n)}</th>`).join('')}${one.length ? `<th title="${esc(oneTip)}">points</th>` : ''}${targets.map(t => `<th>${esc(tT(t))}</th>`).join('')}</tr>
+  return `<table class="runs"><tr><th class="vcol"><input type="checkbox" data-ptsel-all title="Choose every point (or none)" aria-label="every point" ${rows.length && rows.every(row => runPoints.has(row.slug)) ? 'checked' : ''}>${every.length > 1 ? onFilter(all.flatMap(row => Object.keys(row.by).map(target => ({target}))), 'points') : ''}</th>${builds ? '<th class="vcol" title="The builds a run of the point runs: those of its run group, or one alone (Settings → What runs where)">builds</th>' : ''}${names.map(n => `<th class="vcol">${esc(n)}</th>`).join('')}${one.length ? `<th class="vcol" title="${esc(oneTip)}">points</th>` : ''}${targets.map(t => `<th style="width:${(100 / targets.length).toFixed(1)}%">${esc(tT(t))}</th>`).join('')}</tr>
     ${rows.map(row => { const of = Object.keys(row.r.have || {}).filter(Boolean); return `<tr><td><input type="checkbox" data-ptsel="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="Choose this point: the buttons above act on the points chosen" aria-label="choose ${esc(row.slug)}"></td>
       ${builds ? `<td class="vals">${esc(buildsT(builds.get(row.slug)))}</td>` : ''}${names.map(n => `<td class="vals mono">${esc(row.r.values[n] === undefined ? '' : valText(shownVal(n, row.r.values[n])))}</td>`).join('')}${one.length ? `<td class="meta" data-sort="${of.length || 1}" title="${esc(of.length ? oneTip + '\n' + of.join('\n') : row.slug)}" style="white-space:nowrap">${of.length || 1} × <span class="mono">${esc(one.join(', '))}</span></td>` : ''}
       ${targets.map(t => pointCell(d, t, row)).join('')}</tr>${targets.filter(t => row.by[t] && row.by[t].runs.length > 1 && app.runOlder.has(olderKey(t, row.slug))).map(t => `<tr class="older" data-under><td colspan="${cols}">${olderHtml(d, t, row, b)}</td></tr>`).join('')}`; }).join('')}</table>` + goneHtml(d);
@@ -117,7 +117,7 @@ function nowHtml(r) {
 const stateHtml = r => `${runBadge(r.run.state)}${warmBadge(r)}${(b => b ? ' ' + b : '')(nowHtml(r))}
     ${infoHtml(r)}`;
 const FETCHING = 'fetching its missing files…';
-// how far a run is, how long it took, or why it failed
+// how far a run is, how long it took (beside its state), or why it failed (below it)
 function infoHtml(r) {
   const x = r.run, failed = RUN_FAILED.includes(x.state);
   if (x.state === 'waiting') return `<span class="why waits">${waitsHtml(x.waits, false, x.after)}</span>`;
@@ -128,7 +128,7 @@ function infoHtml(r) {
     : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours >= 0.005 ? ` · ${fmtH(x.node_hours)} nh` : '')
     : msgT(x.error) || (x.exit_code != null ? `exit ${String(x.exit_code).split(':')[0]}` : '');
-  return `<span class="${copyingBack(x) || fetching(x) || x.state === 'submitting' ? 'why pulse' : failed ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}${fetching(x) ? ` data-since="${x.fetching}" data-post="${FETCHING}"` : ''}>${failed ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
+  return `<span class="${copyingBack(x) || fetching(x) || x.state === 'submitting' ? 'why pulse' : failed ? 'bad' : ['completed', 'running'].includes(x.state) ? 'why inl' : 'why'}" title="${esc(info)}"${submitTick(x)}${fetching(x) ? ` data-since="${x.fetching}" data-post="${FETCHING}"` : ''}>${failed ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
 }
 // the values a run gave, and those that could not be taken
 function valuesHtml(r) {

@@ -225,7 +225,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
     ${d.description ? `<div class="sdesc">${mdBlock(d.description)}</div>` : ''}
     <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.map(cT).join(', '))} (${(d.run_groups || []).length ? runGroupsText(d) : 'a run of each'}) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].map(tT).join(', '))}` : `${esc(cT(d.code))} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.map(tT).join(', ')).join(' · '))}${(d.run_groups || []).length ? ' (' + runGroupsText(d) + ')' : ''}`} · ${studyRuns(d)} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)}${hoursHtml(d)}</div>
-    <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
+    <div class="meta pathline">${pathCopy(d.dir, 'the study\'s directory', 60)} → results ${d.results === d.dir + '/results' ? `<span class="mono" title="${esc(d.results)}">results/</span>` : pathCopy(d.results, 'the results directory', 60)}</div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${itemsHtml(d.problems, errHtml)}</div>` : ''}
     ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${itemsHtml(d.warnings, errHtml)}</div>` : ''}
     <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['verify', verifyTabLabel()], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${app.runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
@@ -376,7 +376,7 @@ function runLogHtml(d) {
     ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files) until Delete; it cannot be run again as it is${x.lacks ? ', unless it is given what it had (above)' : ''}.</div>` : ''}
     ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true, x.after)}${x.reason && !x.reason.startsWith('for the warm-up run') ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}
     ${x.state === 'submitting' ? `<div class="banner info pulse" style="margin:6px 0">Submitting: <span${submitTick(x)}>${esc(submitStep(x))}</span></div>` : ''}
-    ${x.run_dir ? `<div class="meta mono">${esc(x.run_dir)}${r.instance ? ' · ' + esc(instT(r.instance)) : ''}</div>` : ''}
+    ${x.run_dir ? `<div class="meta pathline">${pathCopy(x.run_dir, 'the run\'s directory on the machine', 70)}${r.instance ? ` <span class="mono" title="the build it ran with: ${esc(instT(r.instance))}">${esc(instT(r.instance))}</span>` : ''}</div>` : ''}
     ${never ? '' : runSourceHtml(r, L.source, L)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${buildLinks(esc(msgT(x.error))).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
     ${!never && RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}

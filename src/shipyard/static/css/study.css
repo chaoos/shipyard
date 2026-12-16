@@ -36,6 +36,11 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .s-verified { background: var(--ok-bg); color: var(--ok); } .s-outdated, .s-not-verified { background: var(--warn-bg); color: var(--warn); } .s-checking { background: var(--info-bg); color: var(--info); } .s-disconnected { background: var(--err-bg); color: var(--err); }  /* (tab Verify) */
 .badge.hollow { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .s-timeout, .s-oom, .s-node_fail, .s-preempted, .s-problem { background: var(--err-bg); color: var(--err); }
+/* a line of paths (a study's directory, a run's): one line; where it is too narrow the first is cut, its Copy stays */
+.pathline { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.pathline > * { flex: none; }
+.pathline > .mono { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.pathline > .mono:first-child { flex: 0 1 auto; min-width: 0; max-width: none; }
 .runs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 .runs th, .runs td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .runs th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
@@ -49,7 +54,9 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .runs tr.older .runs .why, .runs tr.older .runs .bad { display: inline-block; vertical-align: bottom; }
 .runs .num { text-align: right; font-variant-numeric: tabular-nums; }
 .runs .vals { white-space: nowrap; }
+.runs th.vcol { width: 1px; white-space: nowrap; }  /* (as narrow as its values: the machines have the rest, each as much) */
 .runs .why { color: var(--muted); font-size: 11.5px; display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.runs .why.inl { display: inline-block; vertical-align: middle; margin-left: 4px; }
 .runs .bad { color: var(--err); font-size: 11.5px; display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .chips.counts { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .chips.counts.small { gap: 3px; } .chips.counts.small .badge { font-size: 11px; padding: 0 5px; line-height: 16px; }

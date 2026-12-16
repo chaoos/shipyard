@@ -162,8 +162,18 @@ function tailPath(p, n = 2) {
   return p.length > 28 && parts.length > n + 1 ? (p.startsWith('~/') ? '~/…/' : '…/') + parts.slice(-n).join('/') : p;
 }
 export const shortPath = p => p ? tailPath(tildePath(p)) : '';
-// a path with a button that copies it (also where the clipboard API is not allowed: plain http)
-export const pathCopy = (p, what = 'the path') => p ? `<span class="mono">${esc(p)}</span> <button class="small" data-copy="${esc(p)}" title="Copy ${esc(what)} to the clipboard">Copy</button>` : '';
+// a path too long for its line (over max characters): its first part, '/…/', and as many of its last as fit (at least one)
+function midPath(p, max) {
+  const parts = p.split('/'), first = p.startsWith('/') ? 2 : 1;  // (of an absolute path the first is '')
+  if (p.length <= max || parts.length < first + 2) return p;
+  const head = parts.slice(0, first).join('/') + '/…/';
+  let i = parts.length - 1, tail = parts[i];
+  while (i > first + 1 && (head + parts[i - 1] + '/' + tail).length <= max) tail = parts[--i] + '/' + tail;
+  return head + tail;
+}
+// a path with a button that copies it (also where the clipboard API is not allowed: plain http); max: shown in at most
+// so many characters, its full text in a title (and copied)
+export const pathCopy = (p, what = 'the path', max = 0) => p ? `<span class="mono"${max ? ` title="${esc(p)}"` : ''}>${esc(max ? midPath(p, max) : p)}</span> <button class="small" data-copy="${esc(p)}" title="Copy ${esc(what)} to the clipboard">Copy</button>` : '';
 function copyText(text) {
   const ok = () => toast(`Copied: ${text}`);
   const old = () => { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select();
