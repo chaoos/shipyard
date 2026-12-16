@@ -105,7 +105,7 @@ export function renderCfgEditor() {
   }
   const withCmd = cmdOpen && kind === 'codes' && app.cfgTab !== 'history';  // (kept open: back on the form, there again)
   const was = onTab('ctab'), ae = document.activeElement;
-  const keep = app.cfgKeep && app.cfgKeep.key === key && app.cfgKeep.ed === ed.firstElementChild ? app.cfgKeep : null, fk = keep && focusKey(ae, ed);
+  const keep = app.cfgKeep && app.cfgKeep.key === key && app.cfgKeep.ed === ed.firstElementChild ? app.cfgKeep : null, fk = keep && (focusKey(ae, ed) || ae === document.body && keep.fk);
   app.cfgKeep = null;
   ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
     <div class="ehead"><div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(e.title || name)}</h3>
@@ -136,7 +136,7 @@ export function renderCfgEditor() {
   app.cfgOrig = cfgSnap(); cfgMarksOrig();
   if (keep) {  // (just saved: what is typed since stays, not saved; the focus where it was)
     if (keepTyped(ed.firstElementChild, keep)) { app.cfgDirty = true; ed.querySelectorAll('.fields').forEach(syncSource); bsMode(); }
-    if (fk) ae.isConnected ? refocus(ed, fk, ae) : refocus(ed, fk);
+    if (fk) ed.contains(ae) ? refocus(ed, fk, ae) : refocus(ed, fk);
   }
   if (kind === 'codes' && (name || f && f.path)) bsOfferNow();  // (the TOML tab's carry has no form)
   validateCfg(); cfgStepMarks(); cfgMarks(); subSumAll(ed);
@@ -272,7 +272,7 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       if (name) Object.assign(body, {base: app.cfgBase, force});
       const note = body.note = $('#cfg-note')?.value.trim() || null;
       const l = cfgDraft.last, stale = l && JSON.stringify(l.body) === JSON.stringify(cfgDraftBody()) ? staleNote(l.result) : '';  // (the draft of what is saved)
-      const keep = keepOf($('#cfg-editor .editor'));
+      const keep = {...keepOf($('#cfg-editor .editor')), fk: focusKey(document.activeElement, $('#cfg-editor'))};  // (fk: Save's own, off meanwhile)
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
       const here = view === 'config' && app.cfgSel === sel && keep.ed.isConnected;  // (else left meanwhile: what is shown instead stays)
       if (here) {

@@ -309,6 +309,25 @@ class CarryTest(ConfigHelpers, PageTest):
     expect(d).to_be_focused()
     self.assertEqual(asked, [])
 
+  def test_focus_after_save(self):
+    """Saved: the focus where it was in the editor drawn anew (one goes on typing), also in the title typed, a combo box,
+    on a step's tab and on Save itself (off meanwhile)."""
+    pg = self.edit("#/config/machines/saving")
+    title, host = self.field(pg, "machine", "title"), self.field(pg, "machine", "host")
+    title.fill("Savin")
+    self.saving(pg)()
+    expect(pg.locator(f"{EDITOR} h3").first).to_have_text("Machine Savin")
+    expect(title).to_be_focused()
+    pg.keyboard.type("g")
+    expect(title).to_have_value("Saving")
+    save, step = pg.locator(f'{EDITOR} .ehead [data-cfg="save"]'), pg.locator(f'{EDITOR} [role="tab"][data-cstep="builds"]')
+    for e in (host, step, save):
+      e.focus()
+      old = pg.locator(f"{EDITOR} .ehead").element_handle()
+      pg.keyboard.press("Enter" if e is save else "Control+s")
+      self.until(pg, lambda: not old.evaluate("e => e.isConnected"), msg="drawn anew")
+      expect(e).to_be_focused()
+
   def test_typed_while_adding(self):
     """A new machine's Add: what is typed since stays in the editor of the one added, not saved yet, on its step."""
     pg = self.edit("#/config/machines/_new")

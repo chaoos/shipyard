@@ -28,11 +28,14 @@ function busy(el) {
 // job script (data-jcard), its id, data-k or the attribute that names it (else its tag, name, href and data-*), the
 // how-manieth match; with its caret, selection and (a textarea) where it is scrolled to. null: not in root.
 const NAMED = ['id', 'data-k', 'data-s', 'data-r', 'data-j', 'data-sl', 'data-tg'];
+// not these: put there once drawn (lib/widgets.js, config/steps.js, config/editor.js), another once saved (config/keep.js);
+// nor a counted id, another each time it is drawn (fl-: lib/widgets.js fieldRow; cfg-KEY-N: config/layers.js' combo boxes)
+const LATER = ['data-sortkey', 'data-t0', 'data-typed', 'data-orig'], COUNTED = /^(fl-|cfg-\w+-\d+$)/;
 const attrSel = (n, v) => `[${n}="${CSS.escape(v)}"]`;
 function selOf(e) {
-  const n = NAMED.find(a => e.hasAttribute(a) && !(a === 'id' && e.id.startsWith('fl-')));  // (that: another each time it is drawn, lib/widgets.js fieldRow)
+  const n = NAMED.find(a => e.hasAttribute(a) && !(a === 'id' && COUNTED.test(e.id)));
   if (n) return attrSel(n, e.getAttribute(n)) + (n === 'data-sl' && e.hasAttribute('value') ? attrSel('value', e.getAttribute('value')) : '');
-  return e.tagName.toLowerCase() + [...e.attributes].filter(a => a.name === 'name' || a.name === 'href' || (a.name.startsWith('data-') && !['data-sortkey', 'data-orig'].includes(a.name)))  // (these: put there once drawn, lib/widgets.js; another once saved, config/keep.js)
+  return e.tagName.toLowerCase() + [...e.attributes].filter(a => a.name === 'name' || a.name === 'href' || (a.name.startsWith('data-') && !LATER.includes(a.name) && !COUNTED.test(a.value)))
     .map(a => attrSel(a.name, a.value)).sort().join('');
 }
 const cardOf = e => { const c = e.closest('[data-jcard]'); return c ? c.dataset.jcard : null; };
