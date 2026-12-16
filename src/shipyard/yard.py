@@ -187,6 +187,11 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
       self.set_setting(key, r)
     return r
 
+  def root_was(self, m: Machine) -> str | None:
+    """The root of a machine whose host was changed, as the host before had it, until its new one is asked (forget_roots;
+    else None): what was built is not stale by that alone."""
+    return None if self.root(m, resolve=False) else self.setting(f"old_root:{m.name}:{m.root_expr}")
+
   # what is built where
   def source_of(self, code, variant="default", cfg=None) -> tuple[str | None, bool]:
     """What a variant of a code is built from: (branch, tag or commit, None) and whether the current state of

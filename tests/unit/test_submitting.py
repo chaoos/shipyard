@@ -338,6 +338,10 @@ class SharedTest(SubmitCase):
     cold = lambda: [r["cold"] for r in self.y.study_plan(self.name)["runs"]]  # noqa: E731
     self.assertEqual(cold(), [[], []])
     self.assertEqual(self.new("again", batch={"runs": 1}), [("n=1", [], 0, 3)])  # (the directory they used)
+    key = f"root:local:{self.y.machine('local').root_expr}"
+    self.y.x("UPDATE settings SET key='old_' || key WHERE key=?", (key,))  # (its host changed: the root not asked again yet)
+    self.assertEqual(cold(), [[], []])
+    self.y.x("UPDATE settings SET key=? WHERE key='old_' || ?", (key, key))
     self.built("demo", T, "default")
     self.assertEqual(cold(), [[""], [""]])
     self.assertEqual(self.new(), [])  # (nothing to run: nothing to warm up)

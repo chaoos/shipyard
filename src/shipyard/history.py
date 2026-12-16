@@ -296,10 +296,12 @@ class History:
 
   def forget_roots(self, name, n):
     """A machine whose version n has another host than the one before (also one removed since): its root as resolved there
-    forgotten, asked anew where it is needed."""
+    forgotten, asked anew where it is needed; until then what was built is compared with it as it was (root_was)."""
     rows = self.q("SELECT * FROM versions WHERE kind='machines' AND name=? AND n<=? AND origin!='deleted' ORDER BY n DESC LIMIT 2", (name, n))
     if len({version_host(self.history_files(v)) for v in rows}) > 1:
-      self.x("DELETE FROM settings WHERE substr(key, 1, ?)=?", (len(f"root:{name}:"), f"root:{name}:"))
+      of = (len(f"root:{name}:"), f"root:{name}:")
+      self.x("INSERT OR REPLACE INTO settings SELECT 'old_' || key, value FROM settings WHERE substr(key, 1, ?)=?", of)
+      self.x("DELETE FROM settings WHERE substr(key, 1, ?)=?", of)
 
   def history_sync(self, kind, name):
     """Before a change: what is there now kept as a version first if the history does not have it (the first

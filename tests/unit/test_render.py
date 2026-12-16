@@ -891,6 +891,38 @@ class StatusTest(unittest.TestCase):
     self.assertIn("-  -DCMAKE_BUILD_TYPE=Release \\", diff)
     self.assertIn("+  -DCMAKE_BUILD_TYPE=Debug \\", diff)
 
+  def test_host_changed(self):
+    """A machine whose host was changed: its root forgotten, not asked again yet. What is built is stale by what else
+    changed only, and that is what is said."""
+    f = self.sb.cfg_dir / "machines/local.toml"
+    text = f.read_text()
+    with self.yard() as y:
+      key = f"root:local:{y.machine('local').root_expr}"
+      root = y.setting(key)
+      y.set_setting(key, "/as/resolved")
+      self.assertEqual(y.cell("demo", "local%default", "default")["reasons"], ["recipe changed"])
+      y.set_setting(key, root)
+      f.write_text(text.replace("[machines.local]\n", '[machines.local]\nhost = "box.invalid"\nroot = "${SCRATCH}"\n').replace(f'root = "{root}"\n', ""))
+      y.set_setting("root:local:${SCRATCH}", root)
+      try:
+        y._config = None
+        y.config()
+        self.assertIsNone(y.root(y.machine("local"), resolve=False))
+        c = y.cell("demo", "local%default", "default")
+        self.assertEqual((c["state"], c["reasons"], c["plan"].split(" → ")[0]), ("up to date", [], "configure only if needed"))
+        self.demo_with(bt="Debug")
+        self.assertEqual(y.cell("demo", "local%default", "default")["reasons"], ["recipe changed"])
+        [item] = y.stale_detail("demo", "local%default", "default")["items"]
+        self.assertEqual([f["name"] for f in item["files"]], ["configure.sh"])  # (not env.sh, by its root)
+        self.assertFalse([x for x in item["files"][0]["diff"] if "SCRATCH" in x])
+        y.set_setting("root:local:${SCRATCH}", "/elsewhere")  # (asked again: another one there)
+        self.assertEqual(len(y.stale_detail("demo", "local%default", "default")["items"][0]["files"]), 4)
+      finally:
+        f.write_text(text)
+        y._config = None
+        y.config()
+        y.set_setting(key, root)
+
   def test_env_line_changed(self):
     self.demo_with('env = "export DEMO_X=1"')
     c = self.cell()

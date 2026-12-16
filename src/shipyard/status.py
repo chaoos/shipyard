@@ -87,6 +87,10 @@ class Status:
                   (build_id, build_id))
     return dict(json.loads(rows[0]["tests"]), run=rows[0]["id"], kind=rows[0]["kind"] or "build") if rows else None
 
+  def render_then(self, code, machine, variant) -> dict:
+    """render, to compare with what is built: of a machine whose host was changed with the root it had (root_was)."""
+    return self.render(code, machine, variant, self.root_was(self.machine(machine)))
+
   def cell(self, code, machine, variant, memo=None) -> dict:
     """What is built of code:variant on machine, and why it is stale (reasons)."""
     memo = {} if memo is None else memo
@@ -102,7 +106,7 @@ class Status:
            "partial": brief(part) if (part := self.built(*key, targets_too=True)) and part["target"] and (not ok or part["id"] > ok["id"]) else None,
            "active": [dict(brief(b), progress=self.progress_of(b)) for b in active], "reasons": [], "error": None}
     try:
-      r = self.render(*key)
+      r = self.render_then(*key)
     except Exception as e:
       r, out["error"] = None, str(e)
     snap = self.snapshot(code, variant)
@@ -118,7 +122,8 @@ class Status:
         out["reasons"].append(f"renamed: built as {ok['renamed_from']}")
       if snap.get("sha") and snap["sha"] != ok["sha"]:
         out["reasons"].append("code changed")
-      recipe_changed = bool(r and self.root(self.machine(machine), resolve=False) and r["recipe"] != ok["recipe"])
+      m = self.machine(machine)
+      recipe_changed = bool(r and (self.root(m, resolve=False) or self.root_was(m)) and r["recipe"] != ok["recipe"])
       if recipe_changed and not ok["renamed_from"]:
         out["reasons"].append("recipe changed")
       elif r and r["configure_sh"] and cfg_state and cfg_state != r["configure_key"] and not ok["renamed_from"]:
@@ -195,7 +200,7 @@ class Status:
     c = self.cell(code, machine, variant)
     ok = self.built(code, machine, variant)
     try:
-      r = self.render(code, machine, variant)
+      r = self.render_then(code, machine, variant)
     except Exception:
       r = None
     own = lambda t: re.sub(r"^(# shipyard: .*?) \(build \d+\)$", r"\1", t or "", flags=re.M)  # noqa: E731  (its header: the build's id)

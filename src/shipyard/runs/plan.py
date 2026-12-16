@@ -66,7 +66,8 @@ class Planning:
     def there(run):
       v, t, (c, i) = view_of(s, run), run["target"], (split_multi(run["instance"]) or [(run["code"] or s.code, run["instance"])])[0]
       b = self.output(c, t, i) if v.shared["per_build"] and self.cell(c, t, i, memo)["state"] == "up to date" else None
-      root = self.root(self.machine(t), resolve=False)
+      m = self.machine(t)
+      root = self.root(m, resolve=False) or self.root_was(m)
       return self.shared_dir(v, f"{root}/studies/{s.name}", t, i, run["point"]["slug"], b["id"] if b else "NEW")
 
     def cold(run, key) -> bool:
