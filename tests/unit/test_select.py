@@ -4,6 +4,7 @@ and files, saved ones; a plot's data, Post-process of one, names of a study's ve
 import csv
 import io
 import json
+import os
 import time
 import unittest
 from unittest import mock
@@ -282,6 +283,15 @@ class SelectTest(Case):
     self.y.dont_count(self.name, [[cur, None]])  # (current: there still, to tick again; not in the results)
     self.assertEqual([(r["id"], r["in"]) for r in ran(data="current")["runs"]], [(cur, False), (bad, True)])
     self.assertEqual([r["id"] for r in ran(data="latest")["runs"]], [cur, aside])
+
+  def test_a_run_s_files_listed_once(self):
+    """Post-process and Plot: not again for each of its points and values (a study of 1945 points took too long)."""
+    self.study('one_run = ["n"]', script=ONE_RUN)
+    self.local(self.run_(self.y.runs_of(self.y.study(self.name))[0][0]["point"]["slug"]), **{"a.txt": "t 1\n", "b.txt": "u 2\n"})
+    post = {"extract": [{"name": k, "file": f, "regex": rf"{k} (\d+)"} for k, f in (("t", "a.txt"), ("u", "b.txt"))]}
+    with mock.patch("shipyard.runs.post.run_limited", lambda fn, timeout: fn()), mock.patch("shipyard.studies.extract.os.walk", wraps=os.walk) as walk:
+      out = self.y.process_preview(self.name, post, every=True, data="all")
+    self.assertEqual(([r["metrics"] for r in out["runs"]], walk.call_count), ([{"t": 1, "u": 2}] * 2, 1))
 
   def test_a_plot_naming_a_machine_renamed(self):
     """Its data is not written again: the note says which plot."""

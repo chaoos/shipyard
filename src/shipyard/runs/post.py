@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ..studies import (point_rows, csv_cells, csv_columns, BIG_FILE, glob_re, path_matches,
                        pick_files, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form,
-                       derive_values, file_pattern, row_env, run_files, summary_csv, FINAL, check_extract, run_path,
+                       derive_values, file_pattern, listing_cache, row_env, run_files, summary_csv, FINAL, check_extract, run_path,
                        extract_from_form, extract_metrics, point_dir_of)
 from .helpers import run_limited
 from .select import current_of
@@ -177,7 +177,11 @@ class PostProcessing:
               "outdated": n_old, "sets": sets, "data": picked and {k: picked[k] for k in ("data", "name", "said")},
               "same_file": [{k: x[k] for k in ("name", "code", "pattern", "why")} for x in s.same_file_values(extract)],
               "columns": columns, "targets": targets, "target": target if target in targets else None}
-    return run_limited(work, 6)
+
+    def listed():
+      with listing_cache():  # (each run's directory once, not for every point and value of it)
+        return work()
+    return run_limited(listed, 6)
 
   def output_matches(self, name, outputs, remote=False, run_id=None) -> dict:
     """What the output files' paths (as typed: [{name, path}]) match in a run of the study (run_id; default: the last
